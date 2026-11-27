@@ -1,0 +1,84 @@
+#!/bin/bash
+set -euo pipefail
+
+resolve_target_user() {
+    if [ -f /etc/tinexus/session-user ]; then
+        local cfg_user
+        cfg_user="$(tr -d ' \t\r\n' < /etc/tinexus/session-user || true)"
+        if [ -n "$cfg_user" ] && id "$cfg_user" >/dev/null 2>&1; then
+            printf '%s\n' "$cfg_user"
+            return 0
+        fi
+    fi
+
+    local detected_user
+    detected_user="$(awk -F: '$3 >= 1000 && $3 < 60000 && $1 != "nobody" && $1 != "tinexus" {print $1; exit}' /etc/passwd || true)"
+    if [ -n "$detected_user" ] && id "$detected_user" >/dev/null 2>&1; then
+        printf '%s\n' "$detected_user"
+        return 0
+    fi
+
+    if id tinexus >/dev/null 2>&1; then
+        printf 'tinexus\n'
+        return 0
+    fi
+
+    detected_user="$(awk -F: '$3 >= 1000 && $3 < 60000 && $1 != "nobody" {print $1; exit}' /etc/passwd || true)"
+    if [ -n "$detected_user" ]; then
+        printf '%s\n' "$detected_user"
+        return 0
+    fi
+
+    printf 'root\n'
+}
+
+TARGET_USER="$(resolve_target_user)"
+TARGET_UID="$(id -u "$TARGET_USER")"
+TARGET_GID="$(id -g "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
+
+mkdir -p "/run/user/$TARGET_UID" /run/tinexus
+chown "$TARGET_UID:$TARGET_GID" "/run/user/$TARGET_UID" /run/tinexus
+chmod 0700 "/run/user/$TARGET_UID"
+chmod 0755 /run/tinexus
+
+cat > /run/tinexus/session-user.env.tmp << EOF
+USER=$TARGET_USER
+LOGNAME=$TARGET_USER
+HOME=$TARGET_HOME
+XDG_RUNTIME_DIR=/run/user/$TARGET_UID
+XDG_CURRENT_DESKTOP=Tinexus:wlroots
+XDG_SESSION_TYPE=wayland
+EOF
+mv -f /run/tinexus/session-user.env.tmp /run/tinexus/session-user.env
+chmod 0644 /run/tinexus/session-user.env
+
+NEED_RELOAD=0
+for svc in tinexus-comp.service tinexus-serviced.service; do
+    perm_dropin="/etc/systemd/system/${svc}.d/10-user.conf"
+    if [ -f "$perm_dropin" ] && grep -q "^User=${TARGET_USER}$" "$perm_dropin"; then
+        continue
+    fi
+    run_dropin_dir="/run/systemd/system/${svc}.d"
+    run_dropin="${run_dropin_dir}/10-user.conf"
+    mkdir -p "$run_dropin_dir"
+    if [ ! -f "$run_dropin" ] || ! grep -q "^User=${TARGET_USER}$" "$run_dropin"; then
+        cat > "${run_dropin}.tmp" << EOF_DROPIN
+[Service]
+User=$TARGET_USER
+Group=$TARGET_USER
+Environment=USER=$TARGET_USER
+Environment=LOGNAME=$TARGET_USER
+Environment=HOME=$TARGET_HOME
+Environment=XDG_RUNTIME_DIR=/run/user/$TARGET_UID
+EOF_DROPIN
+        mv -f "${run_dropin}.tmp" "$run_dropin"
+        chmod 0644 "$run_dropin"
+        NEED_RELOAD=1
+    fi
+done
+
+if [ "$NEED_RELOAD" -eq 1 ]; then
+    systemctl daemon-reload 2>/dev/null || true
+fi

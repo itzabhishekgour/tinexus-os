@@ -383,6 +383,43 @@ bool TinexusServer::initialize() {
                 return;
             }
 
+            // ── Screenshot: Print, Super+Shift+3 (--full), Super+Shift+4 (--area) ──
+            if (shortcut_name == "screenshot_full" || shortcut_name == "screenshot_area") {
+                if (m_backend->is_locked()) {
+                    log::warn("[Server] Screenshot blocked — screen is locked.");
+                    return;
+                }
+                const char* mode_flag = (shortcut_name == "screenshot_area") ? "--area" : "--full";
+                log::info("[Server] Spawning tinexus-screenshot {}", mode_flag);
+                pid_t pid = fork();
+                if (pid < 0) { log::error("[Server] fork() failed for screenshot"); return; }
+                if (pid == 0) {
+                    pid_t grandchild = fork();
+                    if (grandchild < 0) { _exit(1); }
+                    if (grandchild == 0) {
+                        for (int fd = 3; fd < 256; ++fd) {
+                            ::close(fd);
+                        }
+                        std::string rundir_str;
+                        const char* rundir = getenv("XDG_RUNTIME_DIR");
+                        if (!rundir || !*rundir) {
+                            rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
+                            rundir = rundir_str.c_str();
+                        }
+                        setenv("XDG_RUNTIME_DIR", rundir, 1);
+                        setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
+                        setsid();
+                        execl("/usr/bin/tinexus-screenshot", "tinexus-screenshot", mode_flag, nullptr);
+                        execlp("tinexus-screenshot", "tinexus-screenshot", mode_flag, nullptr);
+                        _exit(127);
+                    }
+                    _exit(0);
+                }
+                int status = 0;
+                waitpid(pid, &status, 0);
+                return;
+            }
+
             log::warn("[Server] Unknown shortcut: {}", shortcut_name);
         });
     log::info("[Server] ShortcutEngine registered: Ctrl+K, Super+1–9, Super+L, Super+Arrows, Alt+Tab, Volume/Brightness keys");

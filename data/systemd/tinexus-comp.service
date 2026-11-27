@@ -3,8 +3,8 @@ Description=Tinexus Wayland Compositor (tinexus-comp)
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 # Compositor must start after the graphics stack and input devices are probed.
 # systemd-udev-settle.service ensures DRM nodes (/dev/dri/card*) exist.
-After=systemd-udev-settle.service dbus.service seatd.service tinexus-hardware-env.service
-Requires=dbus.service
+After=systemd-udev-settle.service dbus.service seatd.service tinexus-session-prep.service tinexus-hardware-env.service
+Requires=dbus.service tinexus-session-prep.service
 Wants=seatd.service
 Conflicts=tinexus-splash.service getty@tty1.service
 # The rest of the session depends on this unit.
@@ -12,7 +12,7 @@ PartOf=tinexus-session.target
 
 [Service]
 Type=simple
-# Run as the Tinexus desktop user (UID 1000). Seat access is granted by seatd.
+# Default live user; overridden cleanly on installed disks by 10-user.conf drop-in.
 User=tinexus
 Group=tinexus
 
@@ -20,20 +20,12 @@ Group=tinexus
 # libseat 'seatd' backend connects to /run/seatd.sock via video/seat group.
 SupplementaryGroups=video input render seat
 
-# Ensure runtime directories exist and are properly owned before dropping privileges
-RuntimeDirectory=user/1000 tinexus
-RuntimeDirectoryMode=0700
+RuntimeDirectory=tinexus
+RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 
-ExecStartPre=+/bin/mkdir -p /run/user/1000 /run/tinexus
-ExecStartPre=+/bin/chown -R tinexus:tinexus /run/user/1000 /run/tinexus
-ExecStartPre=+/bin/chmod 0700 /run/user/1000
-ExecStartPre=+/bin/chmod 0755 /run/tinexus
-
-# Environment: hardware renderer selection is performed by tinexus-hardware-env.service
-# and published to /run/tinexus/env. We source that file here, then strip DISPLAY and
-# WAYLAND_DISPLAY so a crash restart never inherits XWayland's dead DISPLAY=:0 and falls
-# into wlroots' X11 backend loop.
+# Environment: session user runtime paths + hardware renderer selection.
+EnvironmentFile=-/run/tinexus/session-user.env
 EnvironmentFile=-/run/tinexus/env
 UnsetEnvironment=DISPLAY WAYLAND_DISPLAY
 ExecStartPre=+/bin/sh -c 'if [ -f /run/tinexus/env ]; then sed -i "/^DISPLAY=/d;/^WAYLAND_DISPLAY=/d" /run/tinexus/env 2>/dev/null || true; fi'
@@ -45,7 +37,8 @@ Environment="XDG_VTNR=1"
 Environment="WLR_LOG_LEVEL=info"
 Environment="LANG=C.UTF-8"
 Environment="LC_ALL=C.UTF-8"
-Environment="XDG_RUNTIME_DIR=/run/user/1000"
+Environment="XDG_CURRENT_DESKTOP=Tinexus:wlroots"
+Environment="XDG_SESSION_TYPE=wayland"
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes

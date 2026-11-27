@@ -16,6 +16,7 @@ void ShortcutEngine::set_shortcut_callback(ShortcutCallback cb) {
 bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, bool is_pressed, uint32_t keysym) {
     if (!is_pressed) return false;
 
+    constexpr uint32_t MOD_SHIFT = (1 << 0);
     constexpr uint32_t MOD_CTRL  = (1 << 2);
     constexpr uint32_t MOD_ALT   = (1 << 3);
     constexpr uint32_t MOD_LOGO  = (1 << 6); // Super/Win key as modifier
@@ -32,8 +33,11 @@ bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, boo
     constexpr uint32_t KEY_UP         = 103;  // Super+Up    → maximize
     constexpr uint32_t KEY_DOWN       = 108;  // Super+Down  → restore
     constexpr uint32_t KEY_Q          = 16;   // Super+Q     → close window
+    constexpr uint32_t KEY_SYSRQ      = 99;   // PrintScreen
     // Number keys 1–9 (evdev codes 2–10)
     constexpr uint32_t KEY_1          = 2;
+    constexpr uint32_t KEY_3          = 4;
+    constexpr uint32_t KEY_4          = 5;
     constexpr uint32_t KEY_9          = 10;
     // Multimedia keys (evdev codes)
     constexpr uint32_t KEY_MUTE            = 113;
@@ -46,12 +50,18 @@ bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, boo
     constexpr uint32_t SYM_k          = 0x006b;
     constexpr uint32_t SYM_K          = 0x004b;
     constexpr uint32_t SYM_space      = 0x0020;
+    constexpr uint32_t SYM_3          = 0x0033;
+    constexpr uint32_t SYM_numbersign = 0x0023;
+    constexpr uint32_t SYM_4          = 0x0034;
+    constexpr uint32_t SYM_dollar     = 0x0024;
+    constexpr uint32_t SYM_Print      = 0xff61;
     constexpr uint32_t SYM_AudioLowerVolume = 0x1008ff11;
     constexpr uint32_t SYM_AudioMute        = 0x1008ff12;
     constexpr uint32_t SYM_AudioRaiseVolume = 0x1008ff13;
     constexpr uint32_t SYM_MonBrightnessDown= 0x1008ff03;
     constexpr uint32_t SYM_MonBrightnessUp  = 0x1008ff02;
 
+    bool has_shift = (modifiers & MOD_SHIFT) != 0;
     bool has_ctrl  = (modifiers & MOD_CTRL) != 0;
     bool has_alt   = (modifiers & MOD_ALT)  != 0;
     bool has_super = (modifiers & MOD_LOGO) != 0;
@@ -149,8 +159,28 @@ bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, boo
         return true;
     }
 
+    // ── Screenshots: Print / Super+Shift+3 (--full), Shift+Print / Super+Shift+4 (--area) ──
+    if (!has_ctrl && !has_alt && !has_super && (keycode == KEY_SYSRQ || keysym == SYM_Print)) {
+        const char* action = has_shift ? "screenshot_area" : "screenshot_full";
+        log::info("ShortcutEngine: {} (keycode={}, keysym=0x{:x})", action, keycode, keysym);
+        m_callback(action);
+        return true;
+    }
+    if (has_super && has_shift && !has_ctrl && !has_alt) {
+        if (keycode == KEY_3 || keysym == SYM_3 || keysym == SYM_numbersign) {
+            log::info("ShortcutEngine: screenshot_full (Super+Shift+3)");
+            m_callback("screenshot_full");
+            return true;
+        }
+        if (keycode == KEY_4 || keysym == SYM_4 || keysym == SYM_dollar) {
+            log::info("ShortcutEngine: screenshot_area (Super+Shift+4)");
+            m_callback("screenshot_area");
+            return true;
+        }
+    }
+
     // ── Workspace switching: Super+1–9 ────────────────────────────────────────
-    if (has_super && keycode >= KEY_1 && keycode <= KEY_9) {
+    if (has_super && !has_shift && keycode >= KEY_1 && keycode <= KEY_9) {
         uint32_t ws_num = keycode - KEY_1 + 1; // 1–9
         std::string action = "workspace_switch_" + std::to_string(ws_num);
         log::info("ShortcutEngine: {} (keycode={})", action, keycode);

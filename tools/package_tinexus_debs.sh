@@ -70,6 +70,10 @@ for b in tinexus-serviced tinexus-ipcd tinexus-session tinexus-searchd tinexus-s
         chmod 0755 "$CORE_DIR/usr/bin/$b"
     fi
 done
+if [ -f "$PROJECT_DIR/tools/tinexus-session-prep" ]; then
+    cp -L "$PROJECT_DIR/tools/tinexus-session-prep" "$CORE_DIR/usr/bin/tinexus-session-prep"
+    chmod 0755 "$CORE_DIR/usr/bin/tinexus-session-prep"
+fi
 [ -f "$CORE_DIR/usr/bin/tinexus-serviced" ] || fatal "tinexus-serviced missing from $BIN_DIR"
 
 # Copy shared libraries
@@ -147,7 +151,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, xwayland
+Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Wayland Compositor (wlroots based)
  Provides tinexus-comp compositor, hardware probe tools, and early splash.
@@ -210,7 +214,7 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy binaries
-for b in tinexus-shell tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-terminal tinexus-files tinexus-settings tinexus-settings-ui tinexus-monitor tinexus-app-installer; do
+for b in tinexus-shell tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-terminal tinexus-files tinexus-settings tinexus-settings-ui tinexus-monitor tinexus-app-installer tinexus-screenshot; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$DESK_DIR/usr/bin/"
         chmod 0755 "$DESK_DIR/usr/bin/$b"
@@ -333,7 +337,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, grub-efi-amd64-bin
+Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, grub-efi-amd64-bin, grub-pc-bin
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,

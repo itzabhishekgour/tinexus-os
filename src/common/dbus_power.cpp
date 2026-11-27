@@ -1,6 +1,10 @@
 #include "common/dbus_power.hpp"
 #include "common/logger.hpp"
 #include <systemd/sd-bus.h>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace tinexus::common::dbus_power {
 
@@ -47,6 +51,41 @@ bool reboot() {
 
 bool suspend() {
     return call_logind_method("Suspend");
+}
+
+static bool read_lock_on_sleep_toml(const std::filesystem::path& path, bool& out_val) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return false;
+
+    std::ifstream f(path);
+    if (!f.is_open()) return false;
+
+    std::string line;
+    while (std::getline(f, line)) {
+        auto pos = line.find("lock_on_sleep");
+        if (pos == std::string::npos) continue;
+        auto hash = line.find('#');
+        if (hash != std::string::npos && hash < pos) continue;
+        auto eq = line.find('=', pos);
+        if (eq == std::string::npos) continue;
+        std::string rhs = line.substr(eq + 1);
+        out_val = (rhs.find("true") != std::string::npos || rhs.find('1') != std::string::npos);
+        return true;
+    }
+    return false;
+}
+
+bool is_lock_on_sleep_enabled() {
+    bool enabled = true;
+    read_lock_on_sleep_toml("/etc/tinexus/settings.toml", enabled);
+
+    const char* xdg_cfg = std::getenv("XDG_CONFIG_HOME");
+    if (xdg_cfg && *xdg_cfg) {
+        read_lock_on_sleep_toml(std::filesystem::path(xdg_cfg) / "tinexus" / "settings.toml", enabled);
+    } else if (const char* home = std::getenv("HOME"); home && *home) {
+        read_lock_on_sleep_toml(std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml", enabled);
+    }
+    return enabled;
 }
 
 bool logout() {

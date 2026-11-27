@@ -6,6 +6,7 @@
 #include <common/BacklightUtils.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
+#include <common/dbus_power.hpp>
 #include <common/logger.hpp>
 #include <common/ui/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
@@ -18,6 +19,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
+#include <QtCore/QThread>
 #include <QtGui/QGuiApplication>
 #include <QtQuick/QQuickWindow>
 #include <QtNetwork/QLocalSocket>
@@ -1325,6 +1327,11 @@ void ShellBridge::powerShutdown() {
 void ShellBridge::powerSleep() {
     tinexus::log::info("[Shell] Executing system Suspend");
     closeAllFlyouts();
+    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled() &&
+        std::filesystem::exists("/usr/bin/tinexus-lock")) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+        QThread::msleep(200);
+    }
     bool dbusSuccess = false;
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
                           QStringLiteral("/org/freedesktop/login1"),

@@ -1,9 +1,11 @@
 #include "SystemController.hpp"
 #include <common/DBusNames.hpp>
+#include <common/dbus_power.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
+#include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusInterface>
@@ -217,6 +219,10 @@ void SystemController::sessionLock() {
 }
 
 void SystemController::sessionSuspend() {
+    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled() && fs::exists("/usr/bin/tinexus-lock")) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+        QThread::msleep(200);
+    }
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
                           QStringLiteral("/org/freedesktop/login1"),
                           QStringLiteral("org.freedesktop.login1.Manager"),

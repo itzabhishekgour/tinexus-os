@@ -7,6 +7,7 @@ bool poweroff();
 bool reboot();
 bool suspend();
 bool logout();
+bool is_lock_on_sleep_enabled();
 
 } // namespace tinexus::common::dbus_power
 

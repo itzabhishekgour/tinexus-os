@@ -314,6 +314,40 @@ void TinexusOutput::disable() {
     wlr_output_state_finish(&state);
 }
 
+void TinexusOutput::resume_after_session_reactivation() {
+    if (!m_output) return;
+
+    // Discard stale swapchain buffers before re-committing after suspend / VT switch
+    release_backdrop_resources();
+    BlurManager::instance().release_output_resources(m_output);
+
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    if (!m_output->current_mode) {
+        if (struct wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
+            wlr_output_state_set_mode(&state, mode);
+        } else {
+            wlr_output_state_set_custom_mode(&state, 1280, 720, 60000);
+        }
+    }
+    wlr_output_state_set_enabled(&state, true);
+    if (!wlr_output_commit_state(m_output, &state)) {
+        log::warn("OutputManager: Resume commit for '{}' deferred/failed; scheduling repaint",
+                  m_output->name ? m_output->name : "unknown");
+    }
+    wlr_output_state_finish(&state);
+
+    if (m_scene) {
+        if (auto* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output)) {
+            wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
+        }
+    }
+    mark_overlay_dirty(true);
+    if (m_output->enabled) {
+        wlr_output_schedule_frame(m_output);
+    }
+}
+
 void TinexusOutput::frame() {
     if (!m_scene || !m_output) return;
 

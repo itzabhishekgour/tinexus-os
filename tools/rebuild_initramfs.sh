@@ -35,8 +35,12 @@ echo "[INFO] Verifying original /init script:"
 grep -n "switch_root" init
 
 echo "[INFO] Patching /init script using sed to target /sbin/init (systemd)..."
-sed -i 's|log_step "STEP 11: ABOUT TO EXECUTE switch_root -c /dev/console /newroot /usr/bin/tinexus-serviced..."|log_step "STEP 11: ABOUT TO EXECUTE switch_root into systemd init (/sbin/init)..."|g' init
-sed -i 's|exec switch_root -c /dev/console /newroot /usr/bin/tinexus-serviced|exec switch_root -c /dev/console /newroot /sbin/init|g' init
+sed -i 's@log_step "STEP 11: ABOUT TO EXECUTE switch_root -c /dev/console /newroot /usr/bin/tinexus-serviced..."@mkdir -p /newroot/run/live/medium\n/bin/mount --move /mnt /newroot/run/live/medium 2>/dev/null || true\nlog_step "STEP 11: ABOUT TO EXECUTE switch_root into systemd init (/sbin/init)..."@g' init
+sed -i 's@exec switch_root -c /dev/console /newroot /usr/bin/tinexus-serviced@exec switch_root -c /dev/console /newroot /sbin/init@g' init
+# Guarantee /mnt -> /newroot/run/live/medium move is present even on newer base initramfs images
+if ! grep -q "mount --move /mnt /newroot/run/live/medium" init; then
+    sed -i 's@log_step "STEP 11:@mkdir -p /newroot/run/live/medium\n/bin/mount --move /mnt /newroot/run/live/medium 2>/dev/null || true\nlog_step "STEP 11:@g' init
+fi
 # Eliminate triplicated logging lines from log_step
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/console/d' init
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/tty0/d' init
@@ -47,11 +51,12 @@ cp -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$WORK_DIR/extracted/tinexus-l
 echo "[INFO] Verifying patched /init script:"
 grep -n -C 4 "switch_root" init
 
-# Assert tinexus-serviced is NO LONGER target of switch_root
+# Assert tinexus-serviced is NO LONGER target of switch_root and live medium move exists
 if grep "switch_root" init | grep "tinexus-serviced" >/dev/null 2>&1; then
     echo "[FATAL] tinexus-serviced is still present in switch_root call!"
     exit 1
 fi
+grep -q "mount --move /mnt /newroot/run/live/medium" init || { echo "[FATAL] /newroot/run/live/medium move missing in init!"; exit 1; }
 
 echo "[INFO] Staging full GPU firmware (Intel i915/xe, AMD amdgpu/radeon) into initramfs..."
 FW_SRC_ROOT=""

@@ -14,7 +14,7 @@ bool SessionLauncher::launch_session(const std::string& username, uid_t uid, gid
     setenv("USER", username.c_str(), 1);
     setenv("LOGNAME", username.c_str(), 1);
     setenv("XDG_SESSION_TYPE", "wayland", 1);
-    setenv("XDG_CURRENT_DESKTOP", "Tinexus", 1);
+    setenv("XDG_CURRENT_DESKTOP", "Tinexus:wlroots", 1);
     setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 
     log::info("SessionLauncher: Session environment populated successfully for user '{}'", username);

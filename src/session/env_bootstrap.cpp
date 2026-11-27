@@ -14,11 +14,12 @@ bool EnvironmentBootstrapper::bootstrap_environment() {
 }
 
 std::unordered_map<std::string, std::string> EnvironmentBootstrapper::get_environment_map() const {
+    const char* cur_wl = std::getenv("WAYLAND_DISPLAY");
     return {
         {"XDG_SESSION_TYPE", "wayland"},
-        {"XDG_CURRENT_DESKTOP", "Tinexus"},
+        {"XDG_CURRENT_DESKTOP", "Tinexus:wlroots"},
         {"DESKTOP_SESSION", "tinexus"},
-        {"WAYLAND_DISPLAY", "wayland-1"}
+        {"WAYLAND_DISPLAY", (cur_wl && *cur_wl) ? cur_wl : "wayland-0"}
     };
 }
 
@@ -33,13 +34,16 @@ bool EnvBootstrap::apply_environment() {
     log::info("EnvBootstrap: Exporting XDG session environment variables...");
 
     setenv("XDG_SESSION_TYPE", "wayland", 1);
-    setenv("XDG_CURRENT_DESKTOP", "Tinexus", 1);
+    setenv("XDG_CURRENT_DESKTOP", "Tinexus:wlroots", 1);
     setenv("DESKTOP_SESSION", "tinexus", 1);
-    setenv("WAYLAND_DISPLAY", "wayland-1", 1);
+    const char* cur_wl = std::getenv("WAYLAND_DISPLAY");
+    if (!cur_wl || !*cur_wl) {
+        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    }
     setenv("XDG_SESSION_CLASS", "user", 1);
     setenv("XDG_SESSION_DESKTOP", "tinexus", 1);
 
-    log::info("EnvBootstrap: Environment exported (XDG_SESSION_TYPE=wayland, XDG_CURRENT_DESKTOP=Tinexus)");
+    log::info("EnvBootstrap: Environment exported (XDG_SESSION_TYPE=wayland, XDG_CURRENT_DESKTOP=Tinexus:wlroots)");
     return true;
 }
 

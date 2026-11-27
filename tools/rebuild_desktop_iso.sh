@@ -94,7 +94,8 @@ chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     isc-dhcp-client procps libcap2-bin wget ca-certificates libssl-dev libwayland-dev libpixman-1-dev libfreetype-dev \
     libwlroots-0.19-dev libdrm-dev libvulkan-dev libxkbcommon-dev libpam0g-dev \
     systemd systemd-sysv libpam-systemd calamares calamares-settings-ubuntu-common \
-    linux-firmware shim-signed grub-efi-amd64-signed libnotify-bin xdg-desktop-portal xdg-desktop-portal-wlr \
+    linux-firmware shim-signed grub-efi-amd64-signed grub-pc-bin libnotify-bin \
+    xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk grim slurp wl-clipboard \
     libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers libegl-mesa0 libgbm1 zstd initramfs-tools \
     fonts-inter fonts-jetbrains-mono fonts-dejavu-core libqt6opengl6 qml6-module-qtquick-effects \
     papirus-icon-theme librsvg2-common gtk-update-icon-cache \
@@ -374,10 +375,30 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/session/env_bootstrap.cpp \
   /workspace/src/session/autostart_parser.cpp \
   /workspace/src/session/session_manager.cpp \
-  -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lpthread \
+  /workspace/src/session/sleep_inhibitor.cpp \
+  -L/workspace/build/lib -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lsystemd -lpthread \
   -o /workspace/build/bin/tinexus-session
 [ -f /workspace/build/bin/tinexus-session ] || fatal "tinexus-session compilation FAILED!"
 [ "$(stat -c %Y /workspace/build/bin/tinexus-session)" -ge "$BUILD_START_SESSION" ] || fatal "tinexus-session mtime is older than build start! Stale binary."
+
+# 8a2. tinexus-screenshot
+info "Compiling tinexus-screenshot..."
+rm -f /workspace/build/bin/tinexus-screenshot
+BUILD_START_SCREENSHOT=$(date +%s)
+chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 -Wall -Wextra \
+  -I/workspace/include -I/workspace/src -I/workspace/src/common/include \
+  /workspace/src/screenshot/main.cpp \
+  -L/workspace/build/lib -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lpthread \
+  -o /workspace/build/bin/tinexus-screenshot
+[ -f /workspace/build/bin/tinexus-screenshot ] || fatal "tinexus-screenshot compilation FAILED!"
+[ "$(stat -c %Y /workspace/build/bin/tinexus-screenshot)" -ge "$BUILD_START_SCREENSHOT" ] || fatal "tinexus-screenshot mtime is older than build start! Stale binary."
+cp -f /workspace/build/bin/tinexus-screenshot /mnt/rootfs/usr/bin/tinexus-screenshot
+chmod 0755 /mnt/rootfs/usr/bin/tinexus-screenshot
+
+if [ -f /workspace/tools/tinexus-session-prep ]; then
+    cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
+    chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
+fi
 
 # 8b. tinexus-launcher
 info "Compiling tinexus-launcher via compile_launcher.sh..."
@@ -553,22 +574,49 @@ chroot /mnt/rootfs /usr/bin/dpkg -i --force-overwrite \
     /workspace/build/debs/tinexus-desktop_1.0.0_amd64.deb \
     /workspace/build/debs/tinexus-apps_1.0.0_amd64.deb || chroot /mnt/rootfs /usr/bin/apt-get install -y --fix-broken
 
-# Stage Calamares configuration & branding
+# Stage Calamares configuration & branding (prune stale OEM leftovers first)
 if [ -d "/workspace/data/calamares" ]; then
     info "Staging Calamares configuration into /etc/calamares..."
-    mkdir -p /mnt/rootfs/etc/calamares
+    mkdir -p /mnt/rootfs/etc/calamares/modules
+    rm -f /mnt/rootfs/etc/calamares/modules/before_bootloader_context.conf \
+          /mnt/rootfs/etc/calamares/modules/shellprocess_before_bootloader_kerncopy.conf \
+          /mnt/rootfs/etc/calamares/modules/shellprocess_fix_oem_uid.conf \
+          /mnt/rootfs/etc/calamares/modules/shellprocess_add386arch.conf \
+          /mnt/rootfs/etc/calamares/modules/shellprocess_bug-LP#1829805.conf
     cp -r /workspace/data/calamares/* /mnt/rootfs/etc/calamares/
     chmod -R 0755 /mnt/rootfs/etc/calamares/
 fi
 
-# Stage Systemd services & Presets
+# Stage Desktop Portals (ScreenCast / Screenshot / FileChooser)
+info "Staging xdg-desktop-portal and xdg-desktop-portal-wlr configuration..."
+mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal /mnt/rootfs/usr/share/xdg-desktop-portal /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
+if [ -f "/workspace/assets/portals/tinexus-portals.conf" ]; then
+    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
+    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
+    chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf /mnt/rootfs/usr/share/xdg/xdg-desktop-portal/tinexus-portals.conf 2>/dev/null || true
+    chmod 0644 /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
+fi
+cat << 'EOF_PORTAL_WLR' > /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config
+[screencast]
+chooser_type=simple
+chooser_cmd=slurp -f %o -or
+EOF_PORTAL_WLR
+chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config
+
+# Stage Systemd services, logind power policy & Presets
 if [ -d "/workspace/data/systemd" ]; then
-    info "Staging systemd unit files and presets into rootfs..."
-    mkdir -p /mnt/rootfs/etc/systemd/system /mnt/rootfs/lib/systemd/system-preset /mnt/rootfs/etc/systemd/system-preset
+    info "Staging systemd unit files, logind policy, and presets into rootfs..."
+    mkdir -p /mnt/rootfs/etc/systemd/system /mnt/rootfs/etc/systemd/logind.conf.d /mnt/rootfs/lib/systemd/system-preset /mnt/rootfs/etc/systemd/system-preset
     cp -r /workspace/data/systemd/* /mnt/rootfs/etc/systemd/system/
+    if [ -f "/workspace/data/systemd/10-tinexus-power.conf" ]; then
+        cp -f /workspace/data/systemd/10-tinexus-power.conf /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
+        chmod 0644 /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
+        rm -f /mnt/rootfs/etc/systemd/system/10-tinexus-power.conf
+    fi
     if [ -f "/workspace/data/systemd/90-tinexus.preset" ]; then
         cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/lib/systemd/system-preset/
         cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/etc/systemd/system-preset/
+        rm -f /mnt/rootfs/etc/systemd/system/90-tinexus.preset
     fi
     chmod 0644 /mnt/rootfs/etc/systemd/system/*.service /mnt/rootfs/etc/systemd/system/*.target 2>/dev/null || true
     
@@ -649,6 +697,7 @@ plugins=keyfile
 wifi.backend=wpa_supplicant
 EOF_NM
         systemctl enable tinexus-session.target 2>/dev/null || true
+        systemctl enable tinexus-session-prep.service 2>/dev/null || true
         systemctl enable tinexus-splash.service 2>/dev/null || true
         systemctl enable tinexus-hardware-env.service 2>/dev/null || true
         systemctl enable seatd.service 2>/dev/null || true
@@ -661,6 +710,11 @@ EOF_NM
         systemctl mask console-getty.service 2>/dev/null || true
         systemctl set-default tinexus-session.target 2>/dev/null || true
     "
+
+    # Configure default Live ISO session user cleanly (overwritten by Calamares on installed systems)
+    mkdir -p /mnt/rootfs/etc/tinexus
+    printf 'tinexus\n' > /mnt/rootfs/etc/tinexus/session-user
+    chmod 0644 /mnt/rootfs/etc/tinexus/session-user
     
     # Assert default target is tinexus-session.target
     def_target="$(chroot /mnt/rootfs systemctl get-default 2>/dev/null || true)"
@@ -668,7 +722,7 @@ EOF_NM
     [ "$def_target" = "tinexus-session.target" ] || fatal "Failed to set default target to tinexus-session.target (got $def_target)!"
     
     # Assert all core units are enabled
-    for u in tinexus-session.target seatd.service tinexus-hardware-env.service tinexus-comp.service tinexus-serviced.service; do
+    for u in tinexus-session.target tinexus-session-prep.service seatd.service tinexus-hardware-env.service tinexus-comp.service tinexus-serviced.service; do
         is_en="$(chroot /mnt/rootfs systemctl is-enabled "$u" 2>/dev/null || true)"
         [ "$is_en" = "enabled" ] || fatal "Unit $u is NOT enabled (status: $is_en)!"
         success "Verified unit $u is enabled."

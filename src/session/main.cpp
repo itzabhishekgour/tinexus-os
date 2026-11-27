@@ -1,4 +1,6 @@
 #include "common/logger.hpp"
+#include "session/env_bootstrap.hpp"
+#include "session/sleep_inhibitor.hpp"
 #include <iostream>
 #include <fstream>
 #include <unistd.h>
@@ -188,6 +190,8 @@ int main(int argc, char* argv[]) {
     log::set_component_name("session");
     log::info("[Session] Tinexus Desktop Session Supervisor starting...");
 
+    tinexus::session::EnvBootstrap::apply_environment();
+
     const char* runtime_dir_env = std::getenv("XDG_RUNTIME_DIR");
     std::string fallback_runtime = "/run/user/" + std::to_string(::getuid());
     fs::path runtime_dir = (runtime_dir_env && *runtime_dir_env) ? runtime_dir_env : fallback_runtime;
@@ -321,6 +325,65 @@ int main(int argc, char* argv[]) {
             log::info("[Session] WirePlumber already active (systemd --user or process live).");
         }
     }
+
+    // Export Wayland/XDG/Audio environment to D-Bus activation & systemd --user for Portals / Firefox / Chrome
+    if (fs::exists("/usr/bin/dbus-update-activation-environment")) {
+        auto sync_activation_env = [](bool with_systemd) {
+            pid_t pid = fork();
+            if (pid == 0) {
+                int devnull = ::open("/dev/null", O_RDWR);
+                if (devnull >= 0) {
+                    ::dup2(devnull, STDIN_FILENO);
+                    ::dup2(devnull, STDOUT_FILENO);
+                    ::dup2(devnull, STDERR_FILENO);
+                    if (devnull > 2) ::close(devnull);
+                }
+                if (with_systemd) {
+                    execl("/usr/bin/dbus-update-activation-environment",
+                          "dbus-update-activation-environment",
+                          "--systemd",
+                          "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                          "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", nullptr);
+                } else {
+                    execl("/usr/bin/dbus-update-activation-environment",
+                          "dbus-update-activation-environment",
+                          "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                          "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", nullptr);
+                }
+                _exit(127);
+            }
+            if (pid > 0) {
+                int st = 0;
+                while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+                return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+            }
+            return false;
+        };
+        if (!sync_activation_env(true)) {
+            sync_activation_env(false);
+        }
+        log::info("[Session] Synced WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP to D-Bus activation environment.");
+    }
+
+    // Ensure xdg-desktop-portal-wlr & xdg-desktop-portal are running for browser ScreenCast / Screenshot
+    auto launch_portal_if_absent = [](const char* comm, const char* bin_path) {
+        if (!fs::exists(bin_path) || is_process_running_comm(comm)) return;
+        pid_t pid = fork();
+        if (pid == 0) {
+            ::setsid();
+            execl(bin_path, comm, nullptr);
+            _exit(127);
+        }
+        if (pid > 0) {
+            log::info("[Session] Started {} (PID={})", comm, pid);
+        }
+    };
+    launch_portal_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
+    launch_portal_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
+
+    // Start systemd-logind delay sleep inhibitor so lid close / suspend locks screen first
+    tinexus::session::SleepInhibitor sleep_inhibitor;
+    sleep_inhibitor.start(runtime_dir);
 
     // 3. Pre-warm hidden launcher daemon so Ctrl+K is ready immediately upon unlock
     launch_component("launcher");

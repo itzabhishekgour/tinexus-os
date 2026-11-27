@@ -45,6 +45,7 @@ public:
     bool initialize();
     void enable();
     void disable();
+    void resume_after_session_reactivation();
     void set_destroy_callback(DestroyCallback cb);
     void set_composite_delegate(IOutputCompositeDelegate* delegate);
     void mark_overlay_dirty(bool schedule_frame = true);

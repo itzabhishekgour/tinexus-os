@@ -176,12 +176,15 @@ void test_shortcut_engine() {
     });
 
     constexpr uint32_t MOD_NONE  = 0;
+    constexpr uint32_t MOD_SHIFT = (1 << 0);
     constexpr uint32_t MOD_CTRL  = (1 << 2);
     constexpr uint32_t MOD_ALT   = (1 << 3);
     constexpr uint32_t MOD_LOGO  = (1 << 6);
 
     constexpr uint32_t KEY_K          = 37;
     constexpr uint32_t KEY_A          = 30;
+    constexpr uint32_t KEY_3          = 4;
+    constexpr uint32_t KEY_4          = 5;
     constexpr uint32_t KEY_SPACE      = 57;
     constexpr uint32_t KEY_LEFTMETA   = 125;
     constexpr uint32_t KEY_RIGHTMETA  = 126;
@@ -191,6 +194,7 @@ void test_shortcut_engine() {
     constexpr uint32_t KEY_RIGHT      = 106;
     constexpr uint32_t KEY_UP         = 103;
     constexpr uint32_t KEY_DOWN       = 108;
+    constexpr uint32_t KEY_SYSRQ      = 99;
     constexpr uint32_t KEY_VOLUMEUP   = 115;
     constexpr uint32_t KEY_VOLUMEDOWN = 114;
     constexpr uint32_t KEY_MUTE       = 113;
@@ -265,6 +269,23 @@ void test_shortcut_engine() {
     last_shortcut.clear();
     assert(engine.process_key_event(MOD_NONE, KEY_MUTE, true, 0x1008ff12) == true);
     assert(last_shortcut == "volume_mute");
+
+    // 9. Screenshot shortcuts: Print, Shift+Print, Super+Shift+3, Super+Shift+4
+    last_shortcut.clear();
+    assert(engine.process_key_event(MOD_NONE, KEY_SYSRQ, true, 0xff61) == true);
+    assert(last_shortcut == "screenshot_full");
+
+    last_shortcut.clear();
+    assert(engine.process_key_event(MOD_SHIFT, KEY_SYSRQ, true, 0xff61) == true);
+    assert(last_shortcut == "screenshot_area");
+
+    last_shortcut.clear();
+    assert(engine.process_key_event(MOD_LOGO | MOD_SHIFT, KEY_3, true, 0x0023) == true);
+    assert(last_shortcut == "screenshot_full");
+
+    last_shortcut.clear();
+    assert(engine.process_key_event(MOD_LOGO | MOD_SHIFT, KEY_4, true, 0x0024) == true);
+    assert(last_shortcut == "screenshot_area");
 
     std::cout << "[PASS] test_shortcut_engine (Phase G: Ctrl+K & Input Swallowing Verified)\n";
 }

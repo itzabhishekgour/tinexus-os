@@ -12,6 +12,7 @@
 extern "C" {
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/session.h>
 #include <wlr/util/log.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/render/wlr_renderer.h>
@@ -385,7 +386,7 @@ public:
                               attempt + 1, kMaxAttempts, kBackoffMs[attempt]);
                     std::this_thread::sleep_for(std::chrono::milliseconds(kBackoffMs[attempt]));
                 }
-                struct wlr_backend* bk = wlr_backend_autocreate(wl_display_get_event_loop(m_display), nullptr);
+                struct wlr_backend* bk = wlr_backend_autocreate(wl_display_get_event_loop(m_display), &m_wlr_session);
                 if (bk) {
                     return bk;
                 }
@@ -819,6 +820,12 @@ public:
         m_request_set_primary_selection_listener.notify = handle_request_set_primary_selection;
         wl_signal_add(&m_seat->events.request_set_primary_selection, &m_request_set_primary_selection_listener);
 
+        if (m_wlr_session) {
+            m_session_active_listener.notify = handle_session_active;
+            wl_signal_add(&m_wlr_session->events.active, &m_session_active_listener);
+            log::info("[Session] Listening to wlr_session->events.active for suspend/VT resume recovery.");
+        }
+
         return true;
     }
 
@@ -846,6 +853,7 @@ public:
     void shutdown() override {
         m_shutting_down = true;
         if (m_wlr_backend) {
+            if (m_session_active_listener.link.next) { wl_list_remove(&m_session_active_listener.link); m_session_active_listener.link.next = nullptr; }
             if (m_new_output_listener.link.next) { wl_list_remove(&m_new_output_listener.link); m_new_output_listener.link.next = nullptr; }
             if (m_new_input_listener.link.next) { wl_list_remove(&m_new_input_listener.link); m_new_input_listener.link.next = nullptr; }
             if (m_cursor_motion_listener.link.next) { wl_list_remove(&m_cursor_motion_listener.link); m_cursor_motion_listener.link.next = nullptr; }
@@ -1375,6 +1383,32 @@ private:
     struct wl_listener m_new_xdg_popup_listener;
     struct wl_listener m_request_set_selection_listener;
     struct wl_listener m_request_set_primary_selection_listener;
+    struct wlr_session* m_wlr_session{nullptr};
+    struct wl_listener m_session_active_listener{};
+
+    static void handle_session_active(struct wl_listener* listener, void* /*data*/) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_session_active_listener);
+        if (!self || !self->m_wlr_session) return;
+
+        if (self->m_wlr_session->active) {
+            log::info("[Session] DRM/Seat session reactivated — restoring {} output(s), cursor, and lock focus",
+                      self->m_outputs.size());
+            for (auto& out : self->m_outputs) {
+                if (out) {
+                    out->resume_after_session_reactivation();
+                }
+            }
+            if (self->m_cursor && self->m_cursor_mgr) {
+                wlr_cursor_set_xcursor(self->m_cursor, self->m_cursor_mgr, "default");
+            }
+            self->mark_all_outputs_overlay_dirty(true);
+            if (self->m_is_locked && self->m_lock_surface) {
+                FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
+            }
+        } else {
+            log::info("[Session] DRM/Seat session paused (suspend / VT switch).");
+        }
+    }
 
     struct wlr_session_lock_manager_v1* m_session_lock_mgr{nullptr};
     struct wlr_session_lock_v1* m_current_lock{nullptr};
@@ -2069,6 +2103,20 @@ private:
             // shell+dock+wallpaper usage). "tinexus-launcher" exceeds SSO.
             const char* ns = w->layer_surface->wl_namespace;
             bool is_launcher = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
+            bool is_lock_ns = (ns && (strcmp(ns, "tinexus-lock") == 0 ||
+                                      strcmp(ns, "lock") == 0 ||
+                                      strcmp(ns, "lockscreen") == 0));
+
+            if (is_lock_ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                w->backend->m_is_locked = true;
+                w->backend->m_lock_surface = w->layer_surface->surface;
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                }
+                if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                    FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
+                }
+            }
 
             if (is_launcher) {
                 if (w->scene_layer && w->scene_layer->tree) {
