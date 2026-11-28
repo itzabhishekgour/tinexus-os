@@ -22,6 +22,7 @@ public:
     virtual bool initialize() = 0;
     virtual bool start() = 0;
     virtual void stop() = 0;
+    virtual void blank_outputs_for_shutdown() noexcept {}
     virtual void shutdown() = 0;
     virtual void close_active_window() noexcept = 0;
     virtual void snap_active_window(SnapMode mode) noexcept {}
@@ -29,6 +30,7 @@ public:
     virtual void restore_active_window() noexcept {}
     virtual void fullscreen_active_window() noexcept {}
     virtual void focus_app(const std::string& app_id) noexcept {}
+    virtual void cycle_focus(bool reverse = false) noexcept {}
     virtual bool restore_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool minimize_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }

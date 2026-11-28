@@ -207,8 +207,9 @@ Window {
         // ── Logo Menu Flyout (Spring-animated, Lazy-loaded on open) ─
         FlyoutHost {
             id: logoFlyoutHost
-            x: topBar.logoTriggerItem ? Math.max(8, Math.round(topBar.logoTriggerItem.mapToItem(container, 0, 0).x)) : 8
-            y: topBar.height + 4
+            readonly property real pad: 18
+            x: (topBar.logoTriggerItem ? Math.max(8, Math.round(topBar.logoTriggerItem.mapToItem(container, 0, 0).x)) : 8) - pad
+            y: topBar.height + 4 - pad
             open: typeof bridge !== "undefined" && bridge.logoMenuOpen
             sourceComponent: Component {
                 LogoMenuFlyout {
@@ -349,7 +350,7 @@ Window {
             anchors.right: parent.right
             anchors.rightMargin: 18
             y: 40
-            active: typeof bridge !== "undefined" && bridge.toastVisible
+            active: typeof bridge !== "undefined" && bridge.toastVisible && !bridge.notificationsOpen
             visible: active
             onLoaded: {
                 if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {

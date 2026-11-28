@@ -163,7 +163,7 @@ Window {
                             color: {
                                 if (typeof menuPopup === "undefined") return "#8E8E93"
                                 if (menuPopup.isActive) return "#30D158"
-                                if (menuPopup.isRunning) return "#0A84FF"
+                                if (menuPopup.isRunning) return (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
                                 return "#8E8E93"
                             }
                         }

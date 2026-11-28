@@ -39,6 +39,53 @@ QString runBtctl(const QStringList& args, int timeoutMs = 4000) {
     }
     return QString::fromUtf8(p.readAllStandardOutput());
 }
+
+QString discoverAdapterPath() {
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.bluez"),
+        QStringLiteral("/"),
+        QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+        QStringLiteral("GetManagedObjects"));
+    QDBusMessage reply = QDBusConnection::systemBus().call(call, QDBus::Block, 1200);
+    if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+        const QDBusArgument top = reply.arguments().first().value<QDBusArgument>();
+        if (top.currentType() == QDBusArgument::MapType) {
+            top.beginMap();
+            while (!top.atEnd()) {
+                top.beginMapEntry();
+                QDBusObjectPath objPath;
+                top >> objPath;
+                if (top.currentType() == QDBusArgument::MapType) {
+                    top.beginMap();
+                    while (!top.atEnd()) {
+                        top.beginMapEntry();
+                        QString iface;
+                        QVariantMap props;
+                        top >> iface >> props;
+                        top.endMapEntry();
+                        if (iface == QLatin1String("org.bluez.Adapter1") && !objPath.path().isEmpty()) {
+                            return objPath.path();
+                        }
+                    }
+                    top.endMap();
+                } else {
+                    QVariant skip;
+                    top >> skip;
+                }
+                top.endMapEntry();
+            }
+            top.endMap();
+        }
+    }
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/sys/class/bluetooth", ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("hci", 0) == 0 && name.find(':') == std::string::npos) {
+            return QStringLiteral("/org/bluez/") + QString::fromStdString(name);
+        }
+    }
+    return QStringLiteral("/org/bluez/hci0");
+}
 } // namespace
 
 BluetoothController::BluetoothController(QObject* parent)
@@ -75,14 +122,15 @@ void BluetoothController::refreshDevices() {
             }
         }
 
-        // Also confirm via org.bluez.Adapter1 D-Bus property check
+        // Also confirm via org.bluez.Adapter1 D-Bus property check (dynamic ObjectManager discovery)
+        const QString discoveredPath = discoverAdapterPath();
         QDBusInterface adapterProp(QStringLiteral("org.bluez"),
-                                   QStringLiteral("/org/bluez/hci0"),
+                                   discoveredPath,
                                    QStringLiteral("org.freedesktop.DBus.Properties"),
                                    QDBusConnection::systemBus());
         if (adapterProp.isValid()) {
             avail = true;
-            adapterPath = QStringLiteral("/org/bluez/hci0");
+            adapterPath = discoveredPath;
             QDBusReply<QDBusVariant> pwr = adapterProp.call(QStringLiteral("Get"), QStringLiteral("org.bluez.Adapter1"), QStringLiteral("Powered"));
             if (pwr.isValid()) powered = pwr.value().variant().toBool();
             QDBusReply<QDBusVariant> disc = adapterProp.call(QStringLiteral("Get"), QStringLiteral("org.bluez.Adapter1"), QStringLiteral("Discovering"));
@@ -153,10 +201,11 @@ void BluetoothController::setBluetoothEnabled(bool enabled) {
     m_enabled = enabled;
     emit bluetoothStateChanged();
     QPointer<BluetoothController> self(this);
-    std::thread([self, enabled]() {
+    const QString targetPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
+    std::thread([self, enabled, targetPath]() {
         bool ok = false;
         QDBusInterface prop(QStringLiteral("org.bluez"),
-                            QStringLiteral("/org/bluez/hci0"),
+                            targetPath,
                             QStringLiteral("org.freedesktop.DBus.Properties"),
                             QDBusConnection::systemBus());
         if (prop.isValid()) {
@@ -196,8 +245,9 @@ void BluetoothController::startDiscovery() {
 }
 
 void BluetoothController::stopDiscovery() {
+    const QString targetPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
     QDBusInterface adapter(QStringLiteral("org.bluez"),
-                           QStringLiteral("/org/bluez/hci0"),
+                           targetPath,
                            QStringLiteral("org.bluez.Adapter1"),
                            QDBusConnection::systemBus());
     if (adapter.isValid()) {

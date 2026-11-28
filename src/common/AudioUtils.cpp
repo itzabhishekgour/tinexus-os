@@ -16,16 +16,32 @@
 #include <cstdio>
 #include <memory>
 #include <array>
+#include <mutex>
 
 namespace fs = std::filesystem;
 
 namespace tinexus::hardware {
 
 namespace {
+static std::mutex s_audio_state_mutex;
+static std::mutex s_audio_write_mutex;
 static int s_cached_volume = -1;
 static bool s_cached_muted = false;
 static std::string s_detected_control{};
 static std::chrono::steady_clock::time_point s_last_audio_write{};
+
+// Locale-independent normalized float string for wpctl ("0.00" .. "1.00")
+std::string format_wpctl_volume(int pct) {
+    pct = std::clamp(pct, 0, 100);
+    if (pct == 100) return "1.00";
+    char buf[8];
+    buf[0] = '0';
+    buf[1] = '.';
+    buf[2] = static_cast<char>('0' + (pct / 10));
+    buf[3] = static_cast<char>('0' + (pct % 10));
+    buf[4] = '\0';
+    return std::string(buf);
+}
 
 // Inject PipeWire / PulseAudio / D-Bus user runtime env cleanly for child audio tools
 void inject_runtime_audio_env() {
@@ -316,12 +332,33 @@ int AudioUtils::get_volume_percent(const std::string& base_proc_asound) {
         std::string wp_out = run_cmd_output("/usr/bin/wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"});
         if (!wp_out.empty() && wp_out.find("Volume:") != std::string::npos) {
             std::istringstream iss(wp_out);
+            iss.imbue(std::locale::classic());
             std::string tag;
             double vol = 0.0;
             if (iss >> tag >> vol) {
+                std::lock_guard<std::mutex> lk(s_audio_state_mutex);
                 s_cached_volume = std::clamp(static_cast<int>(vol * 100.0 + 0.5), 0, 100);
                 s_cached_muted = (wp_out.find("[MUTED]") != std::string::npos) || (s_cached_volume == 0);
                 return s_cached_volume;
+            }
+        }
+    }
+
+    // 2. Fallback to pactl if PipeWire-Pulse / PulseAudio is running
+    if (fs::exists("/usr/bin/pactl")) {
+        std::string pa_vol = run_cmd_output("/usr/bin/pactl", {"get-sink-volume", "@DEFAULT_SINK@"}, 1000);
+        auto pct_pos = pa_vol.find('%');
+        if (pct_pos != std::string::npos) {
+            auto sp = pa_vol.rfind(' ', pct_pos);
+            if (sp != std::string::npos) {
+                try {
+                    int val = std::clamp(std::stoi(pa_vol.substr(sp + 1, pct_pos - sp - 1)), 0, 100);
+                    std::string pa_mute = run_cmd_output("/usr/bin/pactl", {"get-sink-mute", "@DEFAULT_SINK@"}, 1000);
+                    std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+                    s_cached_volume = val;
+                    s_cached_muted = (pa_mute.find("yes") != std::string::npos) || (val == 0);
+                    return s_cached_volume;
+                } catch (...) {}
             }
         }
     }
@@ -335,6 +372,7 @@ int AudioUtils::get_volume_percent(const std::string& base_proc_asound) {
         if (!out.empty()) {
             bool found_on = false;
             bool found_off = false;
+            int parsed_vol = -1;
             std::istringstream iss(out);
             std::string line;
             while (std::getline(iss, line)) {
@@ -345,7 +383,7 @@ int AudioUtils::get_volume_percent(const std::string& base_proc_asound) {
                         if (bracket_open != std::string::npos) {
                             try {
                                 int val = std::stoi(line.substr(bracket_open + 1, pct_pos - bracket_open - 1));
-                                s_cached_volume = std::clamp(val, 0, 100);
+                                parsed_vol = std::clamp(val, 0, 100);
                             } catch (...) {}
                         }
                     }
@@ -358,6 +396,8 @@ int AudioUtils::get_volume_percent(const std::string& base_proc_asound) {
                 }
             }
 
+            std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+            if (parsed_vol >= 0) s_cached_volume = parsed_vol;
             if (found_on) {
                 s_cached_muted = (s_cached_volume == 0);
             } else if (found_off) {
@@ -372,49 +412,56 @@ int AudioUtils::get_volume_percent(const std::string& base_proc_asound) {
         }
     }
 
-    if (s_cached_volume >= 0) {
-        return s_cached_volume;
+    {
+        std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+        if (s_cached_volume >= 0) {
+            return s_cached_volume;
+        }
     }
 
     auto cfg = HardwareConfig::load();
+    std::lock_guard<std::mutex> lk(s_audio_state_mutex);
     s_cached_volume = std::clamp(cfg.volume, 0, 100);
     s_cached_muted = cfg.muted;
     return s_cached_volume;
 }
 
 bool AudioUtils::set_volume_percent(int pct, bool persist, bool throttle) {
+    std::lock_guard<std::mutex> write_lk(s_audio_write_mutex);
     pct = std::clamp(pct, 0, 100);
-    s_cached_volume = pct;
-    s_cached_muted = (pct == 0);
+    {
+        std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+        s_cached_volume = pct;
+        s_cached_muted = (pct == 0);
 
-    if (throttle) {
-        auto now = std::chrono::steady_clock::now();
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_last_audio_write).count();
-        if (elapsed < 40) {
-            // Coalesce drag events
-            return true;
+        if (throttle) {
+            auto now = std::chrono::steady_clock::now();
+            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_last_audio_write).count();
+            if (elapsed < 20) {
+                // Coalesce rapid drag events cleanly without starving 40ms timers
+                return true;
+            }
+            s_last_audio_write = now;
+        } else {
+            s_last_audio_write = std::chrono::steady_clock::now();
         }
-        s_last_audio_write = now;
-    } else {
-        s_last_audio_write = std::chrono::steady_clock::now();
     }
 
-    // 1. Primary PipeWire / PulseAudio sink synchronization (fast path on drag)
+    // 1. Primary PipeWire (wpctl) + PulseAudio bridge (pactl) synchronization
     bool pw_ok = false;
     if (fs::exists("/usr/bin/wpctl")) {
-        char vol_buf[16];
-        snprintf(vol_buf, sizeof(vol_buf), "%.2f", pct / 100.0);
-        bool v_ok = run_cmd_status("/usr/bin/wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", vol_buf}, 1000);
+        const std::string vol_str = format_wpctl_volume(pct);
+        bool v_ok = run_cmd_status("/usr/bin/wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", vol_str}, 1000);
         bool m_ok = run_cmd_status("/usr/bin/wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", (pct == 0 ? "1" : "0")}, 1000);
         pw_ok = v_ok && m_ok;
     }
-    if (!pw_ok && fs::exists("/usr/bin/pactl")) {
+    if ((!pw_ok || !throttle) && fs::exists("/usr/bin/pactl")) {
         bool v_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-volume", "@DEFAULT_SINK@", std::to_string(pct) + "%"}, 1000);
         bool m_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", (pct == 0 ? "1" : "0")}, 1000);
-        pw_ok = v_ok || m_ok;
+        pw_ok = pw_ok || v_ok || m_ok;
     }
 
-    // 2. ALSA hardware mixer fallback/sync (skip multi-control sweep while actively dragging or when PipeWire already succeeded)
+    // 2. ALSA hardware mixer fallback/sync (unmutes analog stage cleanly)
     if (!throttle || !pw_ok) {
         auto cards = get_sound_cards();
         if (!cards.empty() && fs::exists("/usr/bin/amixer")) {
@@ -441,7 +488,7 @@ bool AudioUtils::set_volume_percent(int pct, bool persist, bool throttle) {
     if (persist) {
         auto cfg = HardwareConfig::load();
         cfg.volume = pct;
-        cfg.muted = s_cached_muted;
+        cfg.muted = (pct == 0);
         HardwareConfig::save(cfg);
     }
 
@@ -449,21 +496,34 @@ bool AudioUtils::set_volume_percent(int pct, bool persist, bool throttle) {
 }
 
 bool AudioUtils::is_muted() {
-    if (s_cached_volume < 0) {
+    bool needs_probe = false;
+    {
+        std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+        needs_probe = (s_cached_volume < 0);
+    }
+    if (needs_probe) {
         get_volume_percent();
     }
+    std::lock_guard<std::mutex> lk(s_audio_state_mutex);
     return s_cached_muted;
 }
 
 bool AudioUtils::toggle_mute(bool persist) {
-    s_cached_muted = !s_cached_muted;
+    std::lock_guard<std::mutex> write_lk(s_audio_write_mutex);
+    bool target_muted = false;
+    {
+        std::lock_guard<std::mutex> lk(s_audio_state_mutex);
+        s_cached_muted = !s_cached_muted;
+        target_muted = s_cached_muted;
+    }
 
     bool pw_ok = false;
     if (fs::exists("/usr/bin/wpctl")) {
-        pw_ok = run_cmd_status("/usr/bin/wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", s_cached_muted ? "1" : "0"}, 1000);
+        pw_ok = run_cmd_status("/usr/bin/wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", target_muted ? "1" : "0"}, 1000);
     }
-    if (!pw_ok && fs::exists("/usr/bin/pactl")) {
-        pw_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", s_cached_muted ? "1" : "0"}, 1000);
+    if ((!pw_ok || fs::exists("/usr/bin/pactl")) && fs::exists("/usr/bin/pactl")) {
+        bool pa_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", target_muted ? "1" : "0"}, 1000);
+        pw_ok = pw_ok || pa_ok;
     }
 
     auto cards = get_sound_cards();
@@ -471,16 +531,16 @@ bool AudioUtils::toggle_mute(bool persist) {
         int card_id = detect_primary_card_id();
         std::string card_str = std::to_string(card_id);
         std::string ctrl = detect_primary_control();
-        run_cmd_async("/usr/bin/amixer", {"-c", card_str, "sset", ctrl, s_cached_muted ? "mute" : "unmute"});
+        run_cmd_async("/usr/bin/amixer", {"-c", card_str, "sset", ctrl, target_muted ? "mute" : "unmute"});
     }
 
     if (persist) {
         auto cfg = HardwareConfig::load();
-        cfg.muted = s_cached_muted;
+        cfg.muted = target_muted;
         HardwareConfig::save(cfg);
     }
 
-    return s_cached_muted;
+    return target_muted;
 }
 
 int AudioUtils::step_volume(int delta_pct, bool persist) {

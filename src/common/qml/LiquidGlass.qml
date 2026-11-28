@@ -112,8 +112,8 @@ Item {
         anchors.topMargin: 1
         anchors.left: fluidBody.left
         anchors.right: fluidBody.right
-        anchors.leftMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius * 0.45) : 0
-        anchors.rightMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius * 0.45) : 0
+        anchors.leftMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 0
+        anchors.rightMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 0
         height: 1
         gradient: Gradient {
             orientation: Gradient.Horizontal
@@ -132,8 +132,8 @@ Item {
         anchors.bottomMargin: 1
         anchors.left: fluidBody.left
         anchors.right: fluidBody.right
-        anchors.leftMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius * 0.45) : 0
-        anchors.rightMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius * 0.45) : 0
+        anchors.leftMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 0
+        anchors.rightMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 0
         height: 1
         color: Qt.rgba(0.0, 0.0, 0.0, 0.34)
         visible: !root.reduceTransparency

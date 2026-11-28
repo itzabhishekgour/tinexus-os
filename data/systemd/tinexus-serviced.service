@@ -35,7 +35,7 @@ Environment="XDG_SESSION_TYPE=wayland"
 ExecStart=/usr/bin/tinexus-serviced
 
 KillSignal=SIGTERM
-TimeoutStopSec=5
+TimeoutStopSec=2
 Restart=on-failure
 RestartSec=3s
 

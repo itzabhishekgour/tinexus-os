@@ -28,6 +28,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString currentDate READ currentDate NOTIFY timeChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY networkChanged)
+    Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY networkChanged)
+    Q_PROPERTY(bool ethernetConnected READ ethernetConnected NOTIFY networkChanged)
     Q_PROPERTY(int networkBars READ networkBars NOTIFY networkChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY wifiChanged)
     Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiChanged)
@@ -75,6 +77,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString toastTitle READ toastTitle NOTIFY toastContentChanged)
     Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastContentChanged)
     Q_PROPERTY(QString toastIcon READ toastIcon NOTIFY toastContentChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
@@ -88,6 +92,8 @@ public:
     QString currentDate() const { return m_currentDate; }
     int batteryPercent() const { return m_batteryPercent; }
     bool networkConnected() const { return m_networkConnected; }
+    bool wifiConnected() const { return m_wifiConnected; }
+    bool ethernetConnected() const { return m_ethernetConnected; }
     int networkBars() const { return m_networkBars; }
     bool wifiEnabled() const { return m_wifiEnabled; }
     bool wifiScanning() const { return m_wifiScanning; }
@@ -166,6 +172,7 @@ public:
     Q_INVOKABLE void scanWifiNetworks();
     Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
     Q_INVOKABLE void disconnectWifi();
+    Q_INVOKABLE void setWifiInputActive(bool active);
     Q_INVOKABLE void beginVolumeDrag();
     Q_INVOKABLE void endVolumeDrag();
     Q_INVOKABLE void beginBrightnessDrag();
@@ -194,8 +201,13 @@ public slots:
     void onNotificationAdded(uint id, const QString& appName, const QString& appIcon,
                             const QString& summary, const QString& body, int expireTimeout);
     void onNotificationClosed(uint id, uint reason);
+    void reloadAppearance();
+
+    QString accentColor() const { return m_accentColor; }
+    bool darkMode() const { return m_darkMode; }
 
 signals:
+    void appearanceChanged();
     void timeChanged();
     void batteryChanged();
     void networkChanged();
@@ -232,10 +244,13 @@ private:
     QString m_currentDate{"Wed, Sep 10"};
     int     m_batteryPercent{-1};
     bool    m_networkConnected{false};
+    bool    m_wifiConnected{false};
+    bool    m_ethernetConnected{false};
     int     m_networkBars{0};
     bool    m_wifiEnabled{true};
     bool    m_wifiScanning{false};
     bool    m_wifiConnecting{false};
+    bool    m_wifiInputActive{false};
     QString m_connectedSsid;
     QString m_connectingSsid;
     QString m_wifiIpAddress;
@@ -291,6 +306,7 @@ private:
     QTimer       m_volumeApplyTimer;
     QTimer       m_brightnessApplyTimer;
     int          m_pendingVolume{-1};
+    bool         m_pendingPersist{false};
     int          m_pendingBrightness{-1};
     bool         m_draggingVolume{false};
     bool         m_draggingBrightness{false};
@@ -307,6 +323,8 @@ private:
     QRegion m_lastBlurRegion;
     bool    m_blurEnabled{true};
     int     m_blurRadius{28};
+    QString m_accentColor{QStringLiteral("#0A84FF")};
+    bool    m_darkMode{true};
 };
 
 } // namespace tinexus::shell

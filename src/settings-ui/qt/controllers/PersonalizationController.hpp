@@ -30,6 +30,7 @@ public slots:
     void setAccentIndex(int index);
     void setThemeMode(const QString& mode);
     void setSelectedWallpaperIndex(int index);
+    void applyLoadedConfig(int accentIndex, const QString& themeMode, const QString& wallpaperPath, int wallpaperIndex);
     void scanWallpapers();
 
 signals:

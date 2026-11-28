@@ -148,11 +148,25 @@ bool ProcessManager::stop_service(const std::string& service_id) {
 
     auto& state = it->second;
     if (state.pid > 0) {
+        pid_t target_pid = state.pid;
         state.status = DaemonStatus::Stopping;
         EventJournal::instance().log_event(service_id, "STATE_CHANGE", "STOPPING");
 
-        kill(state.pid, SIGTERM);
-        m_pid_map.erase(state.pid);
+        kill(target_pid, SIGTERM);
+        bool reaped = false;
+        for (int elapsed = 0; elapsed < 400; elapsed += 20) {
+            int st = 0;
+            if (waitpid(target_pid, &st, WNOHANG) == target_pid) {
+                reaped = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (!reaped) {
+            kill(target_pid, SIGKILL);
+            waitpid(target_pid, nullptr, WNOHANG);
+        }
+        m_pid_map.erase(target_pid);
         state.pid = -1;
         state.status = DaemonStatus::Stopped;
         EventJournal::instance().log_event(service_id, "STATE_CHANGE", "STOPPED");
@@ -198,6 +212,7 @@ bool ProcessManager::start_all_services() {
 }
 
 bool ProcessManager::stop_all_services() {
+    m_shutting_down = true;
     auto shutdown_order = m_graph.get_shutdown_order();
     for (const auto& id : shutdown_order) {
         stop_service(id);
@@ -217,6 +232,12 @@ void ProcessManager::handle_child_exit(pid_t pid, int exit_code, int signal) {
 
     auto& state = state_it->second;
     state.pid = -1;
+
+    if (m_shutting_down) {
+        state.status = DaemonStatus::Stopped;
+        return;
+    }
+
     state.restart_attempts++;
 
     EventJournal::instance().log_event(service_id, "CRASH", "PID " + std::to_string(pid) + " exited with code " + std::to_string(exit_code));

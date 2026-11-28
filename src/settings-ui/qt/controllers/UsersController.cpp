@@ -3,6 +3,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QRegularExpression>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <pwd.h>
@@ -40,6 +41,38 @@ QString initialsFromName(const QString& name) {
         return (parts[0].left(1) + parts[1].left(1)).toUpper();
     }
     return name.left(2).toUpper();
+}
+
+bool runPrivileged(const QStringList& cmdArgs, const QByteArray& stdinData, QString& errOut, int timeoutMs = 5000) {
+    // Try passwordless sudo -n first (live ISO / NOPASSWD), then pkexec (Polkit GUI prompt on installed disks)
+    QProcess p;
+    QStringList sudoArgs{QStringLiteral("-n")};
+    sudoArgs.append(cmdArgs);
+    p.start(QStringLiteral("/usr/bin/sudo"), sudoArgs);
+    if (!stdinData.isEmpty()) {
+        p.write(stdinData);
+    }
+    p.closeWriteChannel();
+    if (p.waitForFinished(timeoutMs) && p.exitCode() == 0) {
+        return true;
+    }
+    errOut = QString::fromUtf8(p.readAllStandardError()).trimmed();
+
+    if (std::filesystem::exists("/usr/bin/pkexec")) {
+        QProcess pk;
+        pk.start(QStringLiteral("/usr/bin/pkexec"), cmdArgs);
+        if (!stdinData.isEmpty()) {
+            pk.write(stdinData);
+        }
+        pk.closeWriteChannel();
+        if (pk.waitForFinished(30000) && pk.exitCode() == 0) {
+            errOut.clear();
+            return true;
+        }
+        const QString pkErr = QString::fromUtf8(pk.readAllStandardError()).trimmed();
+        if (!pkErr.isEmpty()) errOut = pkErr;
+    }
+    return false;
 }
 } // namespace
 
@@ -99,13 +132,18 @@ void UsersController::createUser(const QString& username, const QString& fullNam
     const QString safeReal = fullName.trimmed().isEmpty() ? uname : fullName.trimmed();
     QPointer<UsersController> self(this);
     std::thread([self, uname, safeReal, password, isAdmin]() {
-        QProcess add;
-        QStringList args{QStringLiteral("/usr/sbin/useradd"), QStringLiteral("-m"),
-                         QStringLiteral("-s"), QStringLiteral("/bin/bash"),
-                         QStringLiteral("-c"), safeReal, uname};
-        add.start(QStringLiteral("/usr/bin/sudo"), args);
-        if (!add.waitForFinished(5000) || add.exitCode() != 0) {
-            QString err = QString::fromUtf8(add.readAllStandardError()).trimmed();
+        QString groups = QStringLiteral("audio,video,input,render,seat,netdev");
+        if (isAdmin) {
+            groups += QStringLiteral(",sudo");
+        }
+        QString err;
+        bool okAdd = runPrivileged(
+            {QStringLiteral("/usr/sbin/useradd"), QStringLiteral("-m"),
+             QStringLiteral("-G"), groups,
+             QStringLiteral("-s"), QStringLiteral("/bin/bash"),
+             QStringLiteral("-c"), safeReal, uname},
+            {}, err, 5000);
+        if (!okAdd) {
             if (self) {
                 QMetaObject::invokeMethod(self, [self, err]() {
                     if (self) emit self->toastRequested(err.isEmpty() ? QStringLiteral("Failed to create user") : err, true);
@@ -114,18 +152,10 @@ void UsersController::createUser(const QString& username, const QString& fullNam
             return;
         }
 
-        QProcess chp;
-        chp.start(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("/usr/sbin/chpasswd")});
-        chp.write((uname + QLatin1Char(':') + password + QLatin1Char('\n')).toUtf8());
-        chp.closeWriteChannel();
-        chp.waitForFinished(5000);
-
-        if (isAdmin) {
-            QProcess mod;
-            mod.start(QStringLiteral("/usr/bin/sudo"),
-                      {QStringLiteral("/usr/sbin/usermod"), QStringLiteral("-aG"), QStringLiteral("sudo"), uname});
-            mod.waitForFinished(3000);
-        }
+        QString pwErr;
+        runPrivileged({QStringLiteral("/usr/sbin/chpasswd")},
+                      (uname + QLatin1Char(':') + password + QLatin1Char('\n')).toUtf8(),
+                      pwErr, 5000);
 
         if (self) {
             QMetaObject::invokeMethod(self, [self, uname]() {
@@ -146,11 +176,11 @@ void UsersController::changePassword(const QString& username, const QString& new
 
     QPointer<UsersController> self(this);
     std::thread([self, uname, newPassword]() {
-        QProcess chp;
-        chp.start(QStringLiteral("/usr/bin/sudo"), {QStringLiteral("/usr/sbin/chpasswd")});
-        chp.write((uname + QLatin1Char(':') + newPassword + QLatin1Char('\n')).toUtf8());
-        chp.closeWriteChannel();
-        const bool ok = chp.waitForFinished(5000) && chp.exitCode() == 0;
+        QString err;
+        const bool ok = runPrivileged(
+            {QStringLiteral("/usr/sbin/chpasswd")},
+            (uname + QLatin1Char(':') + newPassword + QLatin1Char('\n')).toUtf8(),
+            err, 5000);
         if (self) {
             QMetaObject::invokeMethod(self, [self, uname, ok]() {
                 if (!self) return;
@@ -170,10 +200,10 @@ void UsersController::deleteUser(const QString& username) {
 
     QPointer<UsersController> self(this);
     std::thread([self, uname]() {
-        QProcess del;
-        del.start(QStringLiteral("/usr/bin/sudo"),
-                  {QStringLiteral("/usr/sbin/userdel"), QStringLiteral("-r"), uname});
-        const bool ok = del.waitForFinished(6000) && del.exitCode() == 0;
+        QString err;
+        const bool ok = runPrivileged(
+            {QStringLiteral("/usr/sbin/userdel"), QStringLiteral("-r"), uname},
+            {}, err, 6000);
         if (self) {
             QMetaObject::invokeMethod(self, [self, uname, ok]() {
                 if (!self) return;

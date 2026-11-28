@@ -521,9 +521,27 @@ Window {
 
                 readonly property var    activeItem: shouldShow && iconRepeater.count > bridge.hoveredIndex ? iconRepeater.itemAt(bridge.hoveredIndex) : null
                 readonly property string tipText:    shouldShow && bridge.icons[bridge.hoveredIndex] ? bridge.icons[bridge.hoveredIndex].label : ""
-                readonly property real   tipCenterX: (bridge.icons[bridge.hoveredIndex] && bridge.icons[bridge.hoveredIndex].centerX !== undefined)
-                                                     ? bridge.icons[bridge.hoveredIndex].centerX
-                                                     : (activeItem ? (activeItem.x + activeItem.width / 2.0) : 0.0)
+                property real            lastValidCenterX: 0.0
+                property bool            animatePosition: false
+                readonly property real   tipCenterX: {
+                    if (shouldShow && bridge.icons[bridge.hoveredIndex] && bridge.icons[bridge.hoveredIndex].centerX !== undefined) {
+                        return bridge.icons[bridge.hoveredIndex].centerX
+                    }
+                    if (activeItem) return activeItem.x + activeItem.width / 2.0
+                    return lastValidCenterX
+                }
+                onTipCenterXChanged: {
+                    if (shouldShow) lastValidCenterX = tipCenterX
+                }
+                onShouldShowChanged: {
+                    if (shouldShow) {
+                        // Snap directly above first hovered icon; enable smooth X glide only across adjacent icons
+                        animatePosition = false
+                        Qt.callLater(function() { if (tooltip.shouldShow) tooltip.animatePosition = true })
+                    } else {
+                        animatePosition = false
+                    }
+                }
 
                 // Accurate visual top of the active squircle
                 readonly property real   iconTopY: {
@@ -547,8 +565,8 @@ Window {
                 y:       iconTopY - height - 14.0
                 visible: shouldShow
 
-                Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on x { enabled: tooltip.animatePosition; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on y { enabled: tooltip.animatePosition; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 opacity: shouldShow ? 1.0 : 0.0
 

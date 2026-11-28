@@ -29,18 +29,28 @@ int main(int argc, char* argv[]) {
     assert(bridge.currentDirName() == QStringLiteral("etc"));
 
     QVariantList items = bridge.fileList();
-    std::cout << "  bridge.itemCount: " << items.size() << std::endl;
+    std::cout << "  bridge.itemCount (hidden=false): " << items.size() << std::endl;
     assert(!items.isEmpty());
 
-    // Compare with QDir /etc
+    // Compare default (hidden=false) with QDir /etc without QDir::Hidden
     QDir actualDir(QStringLiteral("/etc"));
+    QStringList visibleEntries = actualDir.entryList(
+        QDir::AllEntries | QDir::NoDotAndDotDot,
+        QDir::DirsFirst | QDir::Name | QDir::IgnoreCase
+    );
+    std::cout << "  Visible filesystem entries in /etc: " << visibleEntries.size() << std::endl;
+    assert(items.size() == visibleEntries.size());
+
+    // Toggle showHiddenFiles=true and verify hidden entries are included
+    bridge.setShowHiddenFiles(true);
+    QVariantList allItems = bridge.fileList();
     QStringList actualEntries = actualDir.entryList(
         QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden,
         QDir::DirsFirst | QDir::Name | QDir::IgnoreCase
     );
-
-    std::cout << "  Filesystem entries in /etc: " << actualEntries.size() << std::endl;
-    assert(items.size() == actualEntries.size());
+    std::cout << "  Filesystem entries in /etc (hidden=true): " << actualEntries.size() << std::endl;
+    assert(allItems.size() == actualEntries.size());
+    bridge.setShowHiddenFiles(false);
 
     // Verify presence of standard entries (e.g. hosts, passwd)
     std::set<std::string> namesInBridge;

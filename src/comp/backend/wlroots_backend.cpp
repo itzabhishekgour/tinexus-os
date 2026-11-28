@@ -850,6 +850,14 @@ public:
         log::info("[Backend] Stopping wlroots backend...");
     }
 
+    void blank_outputs_for_shutdown() noexcept override {
+        for (auto& out : m_outputs) {
+            if (out) {
+                out->disable();
+            }
+        }
+    }
+
     void shutdown() override {
         m_shutting_down = true;
         if (m_wlr_backend) {
@@ -1746,6 +1754,10 @@ private:
     std::vector<std::unique_ptr<ToplevelWrapper>> m_toplevels;
     std::vector<std::unique_ptr<XwaylandWrapper>> m_xwayland_surfaces;
     std::vector<std::unique_ptr<XwaylandUnmanagedWrapper>> m_xwayland_unmanaged;
+    std::vector<WindowWrapperBase*> m_focus_mru;
+    std::vector<WindowWrapperBase*> m_alttab_snapshot;
+    size_t m_alttab_index{0};
+    bool m_in_alttab{false};
     std::vector<LayerSurfaceWrapper*> m_layer_surfaces;
     std::vector<PopupWrapper*> m_popups;
 
@@ -2281,6 +2293,101 @@ private:
         }
     }
 
+    void touch_focus_mru(WindowWrapperBase* w) noexcept {
+        if (!w) return;
+        std::erase(m_focus_mru, w);
+        m_focus_mru.insert(m_focus_mru.begin(), w);
+    }
+
+    void remove_focus_mru(WindowWrapperBase* w) noexcept {
+        if (!w) return;
+        std::erase(m_focus_mru, w);
+        std::erase(m_alttab_snapshot, w);
+    }
+
+    bool is_window_eligible_for_alttab(WindowWrapperBase* base, uint32_t active_ws) const noexcept {
+        if (!base) return false;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            auto* w = static_cast<ToplevelWrapper*>(base);
+            if (!w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
+            if (!w->toplevel->base->surface->mapped || w->is_closing) return false;
+            if (w->toplevel->base->surface == m_lock_surface) return false;
+            if (w->workspace_id != active_ws) return false;
+            const char* aid = w->toplevel->app_id;
+            if (aid && (std::string_view(aid) == "tinexus-launcher" ||
+                        std::string_view(aid) == "launcher" ||
+                        std::string_view(aid) == tinexus::common::dbus::service::Launcher)) {
+                return false;
+            }
+            return true;
+        }
+        if (base->wrapper_type == WrapperType::Xwayland) {
+            auto* xw = static_cast<XwaylandWrapper*>(base);
+            if (!xw->xsurface || !xw->xsurface->surface || !xw->xsurface->surface->mapped || xw->is_closing) return false;
+            return xw->workspace_id == active_ws;
+        }
+        return false;
+    }
+
+    void focus_wrapper_any(WindowWrapperBase* base) noexcept {
+        if (!base) return;
+        m_in_alttab = true;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            auto* w = static_cast<ToplevelWrapper*>(base);
+            if (w->state_machine.state() == WindowState::Minimized) {
+                toplevel_set_minimized(w, false);
+            }
+            focus_toplevel(w);
+        } else if (base->wrapper_type == WrapperType::Xwayland) {
+            auto* xw = static_cast<XwaylandWrapper*>(base);
+            if (xw->state_machine.state() == WindowState::Minimized) {
+                xwayland_set_minimized(xw, false);
+            }
+            focus_xwayland(xw);
+        }
+        m_in_alttab = false;
+    }
+
+    void cycle_focus(bool reverse = false) noexcept override {
+        if (m_is_locked) return;
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+
+        if (m_alttab_snapshot.empty()) {
+            for (WindowWrapperBase* w : m_focus_mru) {
+                if (is_window_eligible_for_alttab(w, active_ws)) {
+                    m_alttab_snapshot.push_back(w);
+                }
+            }
+            for (const auto& w : m_toplevels) {
+                if (w && is_window_eligible_for_alttab(w.get(), active_ws) &&
+                    std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), w.get()) == m_alttab_snapshot.end()) {
+                    m_alttab_snapshot.push_back(w.get());
+                }
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (xw && is_window_eligible_for_alttab(xw.get(), active_ws) &&
+                    std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), xw.get()) == m_alttab_snapshot.end()) {
+                    m_alttab_snapshot.push_back(xw.get());
+                }
+            }
+            m_alttab_index = 0;
+        }
+
+        if (m_alttab_snapshot.empty()) return;
+
+        if (m_alttab_snapshot.size() == 1) {
+            focus_wrapper_any(m_alttab_snapshot[0]);
+            return;
+        }
+
+        if (reverse) {
+            m_alttab_index = (m_alttab_index == 0) ? (m_alttab_snapshot.size() - 1) : (m_alttab_index - 1);
+        } else {
+            m_alttab_index = (m_alttab_index + 1) % m_alttab_snapshot.size();
+        }
+        focus_wrapper_any(m_alttab_snapshot[m_alttab_index]);
+    }
+
     void focus_xwayland(XwaylandWrapper* wrapper) {
         if (m_is_locked && m_lock_surface != nullptr) {
             return;
@@ -2309,6 +2416,13 @@ private:
             }
         }
         m_active_xwayland = wrapper;
+        if (wrapper) {
+            if (!m_in_alttab) {
+                m_alttab_snapshot.clear();
+                m_alttab_index = 0;
+                touch_focus_mru(wrapper);
+            }
+        }
         if (wrapper && wrapper->xsurface) {
             log::info("[XWayland] Focus X11 window class='{}' title='{}'",
                       wrapper->xsurface->c_class ? wrapper->xsurface->c_class : "unknown",
@@ -2535,6 +2649,13 @@ private:
             m_active_xwayland = nullptr;
         }
         m_active_toplevel = wrapper;
+        if (wrapper) {
+            if (!m_in_alttab) {
+                m_alttab_snapshot.clear();
+                m_alttab_index = 0;
+                touch_focus_mru(wrapper);
+            }
+        }
         log::info("[Window] Focus window app_id='{}' title='{}'",
                   wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "unknown",
                   wrapper->toplevel->title ? wrapper->toplevel->title : "untitled");
@@ -4483,6 +4604,10 @@ private:
         wrapper->is_closing = true;
         wrapper->state_machine.mark_closing();
         wrapper->opacity = 1.0;
+
+        // Notify the client immediately so apps like Calamares receive close without waiting for a fade
+        wlr_xdg_toplevel_send_close(wrapper->toplevel);
+
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         const int32_t base_x = wrapper->scene_tree ? wrapper->scene_tree->node.x : 0;
         const int32_t base_y = wrapper->scene_tree ? wrapper->scene_tree->node.y : 0;
@@ -4499,7 +4624,7 @@ private:
             .target_handle = wrapper,
             .type = WindowAnimationType::Close,
             .curve = AnimationCurve::EaseDecelerate,
-            .duration_sec = 0.200,
+            .duration_sec = 0.180,
             .start_opacity = 1.0,
             .target_opacity = 0.0,
             .start_scale = 1.0,
@@ -4516,9 +4641,13 @@ private:
                     wrapper->opacity = a.current_opacity;
                 }
             },
-            .on_complete = [wrapper](const WindowAnimation&) {
-                if (wrapper && wrapper->toplevel) {
-                    wlr_xdg_toplevel_send_close(wrapper->toplevel);
+            .on_complete = [wrapper, base_x, base_y](const WindowAnimation&) {
+                // If the client declined close (e.g., confirmation prompt), restore visibility & allow re-closing
+                if (wrapper && wrapper->scene_tree) {
+                    wrapper->is_closing = false;
+                    wrapper->opacity = 1.0;
+                    wlr_scene_node_set_position(&wrapper->scene_tree->node, base_x, base_y);
+                    apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, 1.0, 1.0);
                 }
             }
         });
@@ -4529,6 +4658,10 @@ private:
         wrapper->is_closing = true;
         wrapper->state_machine.mark_closing();
         wrapper->opacity = 1.0;
+
+        // Send X11 close / WM_DELETE_WINDOW immediately
+        wlr_xwayland_surface_close(wrapper->xsurface);
+
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         const int32_t base_x = wrapper->scene_tree ? wrapper->scene_tree->node.x : 0;
         const int32_t base_y = wrapper->scene_tree ? wrapper->scene_tree->node.y : 0;
@@ -4543,7 +4676,7 @@ private:
             .target_handle = wrapper,
             .type = WindowAnimationType::Close,
             .curve = AnimationCurve::EaseDecelerate,
-            .duration_sec = 0.200,
+            .duration_sec = 0.180,
             .start_opacity = 1.0,
             .target_opacity = 0.0,
             .start_scale = 1.0,
@@ -4560,9 +4693,12 @@ private:
                     wrapper->opacity = a.current_opacity;
                 }
             },
-            .on_complete = [wrapper](const WindowAnimation&) {
-                if (wrapper && wrapper->xsurface) {
-                    wlr_xwayland_surface_close(wrapper->xsurface);
+            .on_complete = [wrapper, base_x, base_y](const WindowAnimation&) {
+                if (wrapper && wrapper->scene_tree) {
+                    wrapper->is_closing = false;
+                    wrapper->opacity = 1.0;
+                    wlr_scene_node_set_position(&wrapper->scene_tree->node, base_x, base_y);
+                    apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, 1.0, 1.0);
                 }
             }
         });
@@ -5577,6 +5713,7 @@ private:
         }
 
         // 3. Cancel/remove references to the real wrapper
+        backend->remove_focus_mru(wrapper);
         if (backend->m_active_toplevel == wrapper) {
             backend->m_active_toplevel = nullptr;
         }
@@ -5919,6 +6056,9 @@ private:
             wrapper->surface_id = 0;
         }
 
+        if (backend) {
+            backend->remove_focus_mru(wrapper);
+        }
         if (backend && backend->m_active_xwayland == wrapper) {
             backend->m_active_xwayland = nullptr;
         }
@@ -6308,6 +6448,16 @@ private:
             }
         } else {
             log::warn("[Keyboard] xkb_state is NULL! Cannot resolve keycode {}", keycode);
+        }
+
+        // Commit Alt+Tab MRU choice once Alt modifier key is released
+        if (!is_pressed && (event->keycode == 56 || event->keycode == 100) &&
+            !wrapper->backend->m_alttab_snapshot.empty()) {
+            size_t idx = std::min(wrapper->backend->m_alttab_index, wrapper->backend->m_alttab_snapshot.size() - 1);
+            WindowWrapperBase* chosen = wrapper->backend->m_alttab_snapshot[idx];
+            wrapper->backend->m_alttab_snapshot.clear();
+            wrapper->backend->m_alttab_index = 0;
+            wrapper->backend->touch_focus_mru(chosen);
         }
 
         // ── Global shortcut interception (Ctrl+K → launcher) ──────────────────

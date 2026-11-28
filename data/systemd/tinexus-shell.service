@@ -19,7 +19,7 @@ Environment="LC_ALL=C.UTF-8"
 
 ExecStart=/usr/bin/tinexus-shell
 KillSignal=SIGTERM
-TimeoutStopSec=5
+TimeoutStopSec=2
 # Shell crash should not bring down the session — user can relaunch.
 Restart=on-failure
 RestartSec=2s

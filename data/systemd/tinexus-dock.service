@@ -19,7 +19,7 @@ Environment="LC_ALL=C.UTF-8"
 
 ExecStart=/usr/bin/tinexus-dock
 KillSignal=SIGTERM
-TimeoutStopSec=5
+TimeoutStopSec=2
 Restart=on-failure
 RestartSec=2s
 RestartSteps=3

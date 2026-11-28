@@ -82,6 +82,8 @@ class DockBridge : public QObject {
     Q_PROPERTY(double dockBotMargin READ dockBotMargin CONSTANT)
     Q_PROPERTY(double exclusiveZone READ exclusiveZone CONSTANT)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
 
     // Slice 4: Auto-Hide properties
     Q_PROPERTY(bool autoHideEnabled READ autoHideEnabled WRITE setAutoHideEnabled NOTIFY autoHideEnabledChanged)
@@ -194,6 +196,12 @@ public slots:
     void onMenuActionTriggered(const QString& action, const QString& appId, const QVariantMap& params);
 
     // D-Bus slots: window state change handlers
+public slots:
+    void reloadAppearance();
+
+    QString accentColor() const { return m_accentColor; }
+    bool darkMode() const { return m_darkMode; }
+
     void onDBusNotifyMinimized(const QString& appId, qulonglong surfaceId);
     void onDBusNotifyRestored(const QString& appId, qulonglong surfaceId);
     void onDBusNotifyFocusChanged(const QString& appId, bool isFocused);
@@ -255,6 +263,11 @@ private:
     double m_lastSentBlurRadius{-1.0};
     bool m_lastSentBlurVisible{false};
     std::unordered_map<std::string, uint32_t> m_badgeMap;
+    QString m_accentColor{QStringLiteral("#0A84FF")};
+    bool    m_darkMode{true};
+
+signals:
+    void appearanceChanged();
 };
 
 } // namespace tinexus::dock

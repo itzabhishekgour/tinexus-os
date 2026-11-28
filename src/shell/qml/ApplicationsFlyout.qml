@@ -45,41 +45,32 @@ Item {
 
                 Text {
                     anchors.left: parent.left
-                    anchors.leftMargin: 4
+                    anchors.leftMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Applications"
-                    color: "#FFFFFF"
+                    color: Qt.rgba(1, 1, 1, 0.92)
                     font.family: "Inter"
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
                 }
 
-                Rectangle {
+                Text {
                     anchors.right: parent.right
+                    anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
-                    width: countText.implicitWidth + 10
-                    height: 18
-                    radius: 9
-                    color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.18)
-                    border.color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.35)
+                    text: appList.count.toString() + " installed"
+                    color: Qt.rgba(1, 1, 1, 0.42)
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.Normal
                     visible: appList.count > 0
-
-                    Text {
-                        id: countText
-                        anchors.centerIn: parent
-                        text: appList.count.toString()
-                        color: "#38BDF8"
-                        font.family: "Inter"
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                    }
                 }
             }
 
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.09)
+                color: Qt.rgba(1, 1, 1, 0.08)
             }
 
             ListView {
@@ -97,13 +88,13 @@ Item {
                 delegate: Rectangle {
                     width: appList.width
                     height: 32
-                    radius: 8
-                    color: itemMouse.containsMouse
-                           ? Qt.rgba(0.36, 0.56, 0.96, 0.32)
-                           : "transparent"
+                    radius: 7
+                    color: itemMouse.pressed
+                           ? Qt.rgba(1, 1, 1, 0.18)
+                           : (itemMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.11) : "transparent")
 
                     Behavior on color {
-                        ColorAnimation { duration: 90 }
+                        ColorAnimation { duration: 80 }
                     }
 
                     Row {

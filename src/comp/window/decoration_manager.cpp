@@ -439,20 +439,21 @@ HitTarget TinexusWindowFrame::hit_test(double local_x, double local_y) const {
         return HitTarget::None;
     }
 
-    // Outer border resize zones (3px tolerance)
+    // Titlebar traffic lights first so top-edge pixels of close/min/max aren't stolen by BorderTop
+    if (local_y >= 1.0 && local_y <= 26.0) {
+        if (local_x >= 10.0 && local_x <= 28.0) return HitTarget::CloseButton;
+        if (local_x >= 28.0 && local_x <= 48.0) return HitTarget::MinimizeButton;
+        if (local_x >= 48.0 && local_x <= 68.0) return HitTarget::MaximizeButton;
+    }
+
+    // Outer border resize zones (2px top, 3px sides/bottom)
     if (local_y <= 2.0) return HitTarget::BorderTop;
     if (local_y >= total_h - 3.0) return HitTarget::BorderBottom;
     if (local_x <= 2.0) return HitTarget::BorderLeft;
     if (local_x >= total_w - 3.0) return HitTarget::BorderRight;
 
-    // Titlebar zone (y in [1..28])
+    // Titlebar drag zone (y in [1..28])
     if (local_y >= 1.0 && local_y <= 28.0) {
-        // Traffic lights click targets (matching 14px left margin and 20px circle centers)
-        if (local_y >= 4.0 && local_y <= 24.0) {
-            if (local_x >= 10.0 && local_x <= 28.0) return HitTarget::CloseButton;
-            if (local_x >= 28.0 && local_x <= 48.0) return HitTarget::MinimizeButton;
-            if (local_x >= 48.0 && local_x <= 68.0) return HitTarget::MaximizeButton;
-        }
         return HitTarget::TitlebarDrag;
     }
 

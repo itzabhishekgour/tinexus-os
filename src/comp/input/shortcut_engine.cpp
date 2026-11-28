@@ -146,7 +146,7 @@ bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, boo
 
     // ── Alt+Tab window switcher ───────────────────────────────────────────────
     if (has_alt && keycode == KEY_TAB) {
-        bool reverse = (modifiers & MOD_CTRL) != 0; // Alt+Ctrl+Tab = reverse
+        bool reverse = (modifiers & (MOD_SHIFT | MOD_CTRL)) != 0; // Alt+Shift+Tab or Alt+Ctrl+Tab
         log::info("ShortcutEngine: alttab_switch (reverse={})", reverse);
         m_callback(reverse ? "alttab_prev" : "alttab_next");
         return true;

@@ -46,7 +46,7 @@ ScrollView {
                             height: 56
                             radius: 8
                             color: "#e5e5ea"
-                            border.color: bridge.themeMode === "Light" ? "#0A84FF" : "#20ffffff"
+                            border.color: bridge.themeMode === "Light" ? bridge.accentColor : "#20ffffff"
                             border.width: bridge.themeMode === "Light" ? 2 : 1
 
                             Rectangle {
@@ -82,7 +82,7 @@ ScrollView {
                             height: 56
                             radius: 8
                             color: "#1c1c1e"
-                            border.color: bridge.themeMode === "Dark" ? "#0A84FF" : "#20ffffff"
+                            border.color: bridge.themeMode === "Dark" ? bridge.accentColor : "#20ffffff"
                             border.width: bridge.themeMode === "Dark" ? 2 : 1
 
                             Rectangle {
@@ -117,7 +117,7 @@ ScrollView {
                             width: 88
                             height: 56
                             radius: 8
-                            border.color: bridge.themeMode === "Auto" ? "#0A84FF" : "#20ffffff"
+                            border.color: bridge.themeMode === "Auto" ? bridge.accentColor : "#20ffffff"
                             border.width: bridge.themeMode === "Auto" ? 2 : 1
                             clip: true
 
@@ -241,7 +241,7 @@ ScrollView {
                             height: 70
                             radius: 6
                             readonly property bool isSelected: typeof bridge !== "undefined" && bridge.wallpaperIndex === index
-                            border.color: isSelected ? "#0A84FF" : "#1affffff"
+                            border.color: isSelected ? (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF") : "#1affffff"
                             border.width: isSelected ? 2 : 1
                             color: modelData.previewColor || "#18223c"
                             clip: true
@@ -249,6 +249,8 @@ ScrollView {
                             Image {
                                 anchors.fill: parent
                                 source: modelData.path ? ("file://" + modelData.path) : ""
+                                sourceSize.width: 280
+                                sourceSize.height: 160
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
                                 cache: true

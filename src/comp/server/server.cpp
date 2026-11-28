@@ -106,6 +106,9 @@ TinexusServer::~TinexusServer() {
         wl_display_destroy(m_wl_display);
         m_wl_display = nullptr;
     }
+
+    if (m_sig_pipe[0] >= 0) { ::close(m_sig_pipe[0]); m_sig_pipe[0] = -1; }
+    if (m_sig_pipe[1] >= 0) { ::close(m_sig_pipe[1]); m_sig_pipe[1] = -1; }
 }
 
 bool TinexusServer::initialize() {
@@ -121,6 +124,10 @@ bool TinexusServer::initialize() {
     if (!m_wl_loop) {
         log::error("TinexusServer: Failed to get Wayland event loop!");
         return false;
+    }
+
+    if (::pipe2(m_sig_pipe, O_NONBLOCK | O_CLOEXEC) == 0) {
+        wl_event_loop_add_fd(m_wl_loop, m_sig_pipe[0], WL_EVENT_READABLE, handle_signal_fd, this);
     }
 
     // 1. Initialize workspaces before backend so per-workspace scene trees are created
@@ -345,7 +352,9 @@ bool TinexusServer::initialize() {
 
             // ── Alt+Tab ───────────────────────────────────────────────────────
             if (shortcut_name == "alttab_next" || shortcut_name == "alttab_prev") {
-                log::info("[Server] {} — window switcher (Phase B)", shortcut_name);
+                bool reverse = (shortcut_name == "alttab_prev");
+                log::info("[Server] {} — cycling window focus", shortcut_name);
+                m_backend->cycle_focus(reverse);
                 return;
             }
 
@@ -442,6 +451,28 @@ bool TinexusServer::run() {
     // Hand over control to the Wayland event loop
     wl_display_run(m_wl_display);
     return true;
+}
+
+void TinexusServer::request_async_shutdown() noexcept {
+    if (m_sig_pipe[1] >= 0) {
+        char b = 1;
+        ssize_t n = ::write(m_sig_pipe[1], &b, 1);
+        (void)n;
+    }
+}
+
+int TinexusServer::handle_signal_fd(int fd, uint32_t /*mask*/, void* data) {
+    char buf[32];
+    while (::read(fd, buf, sizeof(buf)) > 0) {}
+    auto* srv = static_cast<TinexusServer*>(data);
+    if (srv) {
+        tinexus::log::info("Received shutdown signal on event loop, blanking outputs & terminating...");
+        if (srv->m_backend) {
+            srv->m_backend->blank_outputs_for_shutdown();
+        }
+        srv->stop();
+    }
+    return 0;
 }
 
 void TinexusServer::stop() {

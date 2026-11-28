@@ -650,9 +650,9 @@ Item {
             if (mouse.buttons & Qt.LeftButton) {
                 const pt = root.mapToItem(null, mouse.x, mouse.y)
                 if (!dragActive && root.isDraggable) {
-                    const dx = mouse.x - pressOrigin.x
-                    const dy = mouse.y - pressOrigin.y
-                    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+                    const dx = pt.x - pressSceneOrigin.x
+                    const dy = pt.y - pressSceneOrigin.y
+                    if ((dx * dx + dy * dy) > (12 * 12)) {
                         dragActive = true
                         root.isPressed = false
                         root.isBeingDragged = true

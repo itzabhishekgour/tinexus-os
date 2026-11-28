@@ -8,18 +8,26 @@ import "../../common/qml"
 Item {
     id: root
     readonly property int shadowPad: 18
-    readonly property int cardWidth: 300
+    readonly property int cardWidth: 308
     readonly property int listAreaHeight: {
         if (!bridge || !bridge.wifiEnabled) return 76
         var count = bridge.wifiNetworks ? bridge.wifiNetworks.length : 0
         if (count === 0) return 76
-        var rowsH = Math.min(212, count * 44)
-        return passwordTargetSsid.length > 0 ? Math.min(264, rowsH + 56) : rowsH
+        var rowsH = Math.min(220, count * 44)
+        return passwordTargetSsid.length > 0 ? Math.min(276, rowsH + 62) : rowsH
     }
     readonly property int cardHeight: 112 + listAreaHeight
 
     property string passwordTargetSsid: ""
+    property string passwordText: ""
+    property bool showPassword: false
     property string statusHint: ""
+
+    onPasswordTargetSsidChanged: {
+        if (typeof bridge !== "undefined" && typeof bridge.setWifiInputActive === "function") {
+            bridge.setWifiInputActive(passwordTargetSsid.length > 0)
+        }
+    }
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -29,7 +37,8 @@ Item {
         function onWifiFlyoutOpenChanged() {
             if (!bridge.wifiFlyoutOpen) {
                 root.passwordTargetSsid = ""
-                passwordInput.text = ""
+                root.passwordText = ""
+                root.showPassword = false
             }
         }
     }
@@ -121,7 +130,7 @@ Item {
                     width: 38
                     height: 22
                     radius: 11
-                    color: checked ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.18)
+                    color: checked ? ((typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF") : Qt.rgba(1, 1, 1, 0.18)
                     Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     Rectangle {
@@ -142,6 +151,8 @@ Item {
                         onClicked: {
                             if (typeof bridge !== "undefined") {
                                 root.passwordTargetSsid = ""
+                                root.passwordText = ""
+                                root.showPassword = false
                                 bridge.setWifiEnabled(!bridge.wifiEnabled)
                             }
                         }
@@ -303,13 +314,17 @@ Item {
                                 if (modelData.secured === true) {
                                     if (root.passwordTargetSsid === modelData.ssid) {
                                         root.passwordTargetSsid = ""
+                                        root.passwordText = ""
+                                        root.showPassword = false
                                     } else {
+                                        root.passwordText = ""
+                                        root.showPassword = false
                                         root.passwordTargetSsid = modelData.ssid
-                                        passwordInput.text = ""
-                                        passwordInput.forceActiveFocus()
+                                        Qt.callLater(function() { passwordInput.forceActiveFocus() })
                                     }
                                 } else {
                                     root.passwordTargetSsid = ""
+                                    root.passwordText = ""
                                     bridge.connectWifi(modelData.ssid, "")
                                 }
                             }
@@ -319,16 +334,18 @@ Item {
                     // Inline Password Entry Box for Secured AP
                     Rectangle {
                         width: parent.width
-                        height: 44
-                        radius: 8
+                        height: 46
+                        radius: 9
                         visible: isPrompting
-                        color: Qt.rgba(0, 0, 0, 0.36)
-                        border.color: Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.55)
+                        color: Qt.rgba(0, 0, 0, 0.38)
+                        border.color: passwordInput.activeFocus
+                                      ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.78)
+                                      : Qt.rgba(1, 1, 1, 0.14)
                         border.width: 1
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 8
+                            anchors.leftMargin: 10
                             anchors.rightMargin: 6
                             spacing: 6
 
@@ -337,22 +354,28 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 verticalAlignment: TextInput.AlignVCenter
-                                echoMode: TextInput.Password
+                                echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
                                 color: "#FFFFFF"
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 clip: true
                                 selectByMouse: true
+                                text: root.passwordText
+                                focus: isPrompting
+                                onTextEdited: root.passwordText = text
                                 Keys.onReturnPressed: {
-                                    if (text.length > 0 && typeof bridge !== "undefined") {
-                                        bridge.connectWifi(modelData.ssid, text)
+                                    if (root.passwordText.length > 0 && typeof bridge !== "undefined") {
+                                        var pw = root.passwordText
                                         root.passwordTargetSsid = ""
-                                        text = ""
+                                        root.passwordText = ""
+                                        root.showPassword = false
+                                        bridge.connectWifi(modelData.ssid, pw)
                                     }
                                 }
                                 Keys.onEscapePressed: {
                                     root.passwordTargetSsid = ""
-                                    text = ""
+                                    root.passwordText = ""
+                                    root.showPassword = false
                                 }
 
                                 Text {
@@ -361,36 +384,68 @@ Item {
                                     text: "Enter Wi-Fi password..."
                                     color: Qt.rgba(1, 1, 1, 0.42)
                                     font.family: "Inter"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     visible: !passwordInput.text
                                 }
                             }
 
+                            // Show / Hide Password Eye Toggle
                             Rectangle {
-                                Layout.preferredWidth: 62
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
+                                radius: 6
+                                color: eyeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 14
+                                    height: 14
+                                    sourceSize.width: 28
+                                    sourceSize.height: 28
+                                    fillMode: Image.PreserveAspectFit
+                                    opacity: root.showPassword ? 0.95 : 0.60
+                                    source: "image://icon/" + (root.showPassword ? "view-conceal-symbolic" : "view-reveal-symbolic") + "?color=#FFFFFF"
+                                }
+
+                                MouseArea {
+                                    id: eyeMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.showPassword = !root.showPassword
+                                        passwordInput.forceActiveFocus()
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 64
                                 Layout.preferredHeight: 28
                                 radius: 6
-                                color: (passwordInput.text.length > 0) ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.12)
-                                opacity: (passwordInput.text.length > 0) ? 1.0 : 0.5
+                                color: (root.passwordText.length > 0) ? ((typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF") : Qt.rgba(1, 1, 1, 0.12)
+                                opacity: (root.passwordText.length > 0) ? 1.0 : 0.5
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "Connect"
+                                    text: "Join"
                                     color: "#FFFFFF"
                                     font.family: "Inter"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.weight: Font.DemiBold
                                 }
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: passwordInput.text.length > 0
+                                    enabled: root.passwordText.length > 0
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         if (typeof bridge !== "undefined") {
-                                            bridge.connectWifi(modelData.ssid, passwordInput.text)
+                                            var pw = root.passwordText
                                             root.passwordTargetSsid = ""
-                                            passwordInput.text = ""
+                                            root.passwordText = ""
+                                            root.showPassword = false
+                                            bridge.connectWifi(modelData.ssid, pw)
                                         }
                                     }
                                 }

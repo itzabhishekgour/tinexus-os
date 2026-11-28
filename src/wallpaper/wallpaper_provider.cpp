@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <cassert>
+#include <mutex>
 
 namespace tinexus::wallpaper {
 
@@ -24,10 +25,13 @@ namespace tinexus::wallpaper {
 // WallpaperCache — LRU implementation
 // ─────────────────────────────────────────────────────────────────────────────
 
+static std::mutex s_cache_mutex;
+
 // Static definition
 WallpaperCache ImageProvider::s_cache;
 
 const CachedImage* WallpaperCache::get_or_load(const std::string& path) {
+    std::lock_guard<std::mutex> lk(s_cache_mutex);
     // Cache hit — move to front (most-recently-used)
     auto it = m_map.find(path);
     if (it != m_map.end()) {
@@ -95,6 +99,7 @@ void WallpaperCache::evict_lru_until_under_limit() {
 }
 
 void WallpaperCache::evict(const std::string& path) {
+    std::lock_guard<std::mutex> lk(s_cache_mutex);
     auto it = m_map.find(path);
     if (it == m_map.end()) return;
     m_total_bytes -= it->second->byte_size;
@@ -103,6 +108,7 @@ void WallpaperCache::evict(const std::string& path) {
 }
 
 void WallpaperCache::clear() {
+    std::lock_guard<std::mutex> lk(s_cache_mutex);
     m_lru_list.clear();
     m_map.clear();
     m_total_bytes = 0;

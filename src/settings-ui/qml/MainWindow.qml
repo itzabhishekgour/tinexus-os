@@ -20,6 +20,7 @@ ApplicationWindow {
     property bool internalNav: false
     property real pageTransitionOpacity: 1.0
     property real pageTransitionOffsetX: 0.0
+    readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
 
     function getPageTitle(pageIndex) {
         switch (pageIndex) {
@@ -119,7 +120,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "#1b1c22"
+                color: window.isDark ? "#1b1c22" : "#f3f4f8"
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -129,7 +130,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         height: 48
-                        color: Qt.rgba(0.11, 0.12, 0.15, 0.90)
+                        color: window.isDark ? Qt.rgba(0.11, 0.12, 0.15, 0.90) : Qt.rgba(0.97, 0.97, 0.99, 0.94)
 
                         MouseArea {
                             anchors.fill: parent
@@ -209,7 +210,7 @@ ApplicationWindow {
 
                             Text {
                                 text: window.getPageTitle(bridge.currentPage)
-                                color: "#f5f5f7"
+                                color: window.isDark ? "#f5f5f7" : "#1d1d1f"
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }

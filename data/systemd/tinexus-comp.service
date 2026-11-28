@@ -48,7 +48,7 @@ StandardError=journal
 ExecStart=/usr/bin/tinexus-comp
 # Graceful stop: SIGTERM → 10-second grace → SIGKILL
 KillSignal=SIGTERM
-TimeoutStopSec=10
+TimeoutStopSec=3
 # Auto-restart on crash with exponential backoff (matches old ProcessManager behaviour).
 Restart=on-failure
 RestartSec=2s

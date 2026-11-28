@@ -8,6 +8,7 @@
 #include "dock/DockWindow.hpp"
 #include "dock/StacksPopup.hpp"
 #include "dock/DockAdaptor.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <unordered_map>
 
@@ -54,6 +55,7 @@ DockBridge::DockBridge(QObject* parent)
     : QObject(parent)
 {
     loadConfig();
+    reloadAppearance();
 
     m_icons = {
         DockIconItem{"tinexus-terminal",  "Terminal",  "tinexus-terminal",    "terminal", DockIconAppState::NotRunning},
@@ -99,6 +101,17 @@ DockBridge::DockBridge(QObject* parent)
 }
 
 DockBridge::~DockBridge() = default;
+
+void DockBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const bool nextDark = st.dark_mode;
+    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+        m_accentColor = nextAccent;
+        m_darkMode = nextDark;
+        emit appearanceChanged();
+    }
+}
 
 void DockBridge::requestAnimation() {
     if (!m_reducedMotion && !m_animTimer.isActive()) {
@@ -997,6 +1010,14 @@ void DockBridge::setupDBus() {
             this,
             SLOT(onDBusNotifyFocusChanged(QString, bool))
         );
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
+                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
         tinexus::log::info("[DockBridge] Registered on session D-Bus as {} at {}",
                            tinexus::common::dbus::service::Dock,
                            tinexus::common::dbus::path::Dock);

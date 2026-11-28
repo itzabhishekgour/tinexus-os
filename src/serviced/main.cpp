@@ -213,11 +213,9 @@ void signal_handler(int signal) {
                 g_pm->handle_child_exit(pid, exit_code, term_sig);
             }
         }
-    } else if (g_socket) {
-        tinexus::log::info("Received signal {}, stopping tinexus-serviced...", signal);
-        g_socket->stop();
-        tinexus::serviced::IpcdClient::instance().stop();
-        tinexus::serviced::LogindMimic::instance().stop();
+    } else if (signal == SIGTERM || signal == SIGINT) {
+        if (g_pm) g_pm->set_shutting_down(true);
+        if (g_socket) g_socket->stop();
     }
 }
 } // namespace
@@ -289,5 +287,9 @@ int main(int argc, char** argv) {
     tinexus::serviced::IpcdClient::instance().start();
 
     runtime_sock.run_accept_loop();
+    tinexus::log::info("Stopping supervised services for clean shutdown...");
+    pm.stop_all_services();
+    tinexus::serviced::IpcdClient::instance().stop();
+    tinexus::serviced::LogindMimic::instance().stop();
     return 0;
 }

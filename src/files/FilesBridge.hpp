@@ -9,6 +9,7 @@
 #include <QtCore/QVariantMap>
 #include <QtCore/QStringList>
 #include <QtCore/QSocketNotifier>
+#include <QtCore/QFileSystemWatcher>
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <vector>
@@ -45,6 +46,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int clipboardCount READ clipboardCount NOTIFY clipboardChanged)
     Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY sortChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY sortChanged)
+    Q_PROPERTY(bool showHiddenFiles READ showHiddenFiles WRITE setShowHiddenFiles NOTIFY showHiddenFilesChanged)
     // Phase 1: Tag revision counter — incremented on every tag mutation
     Q_PROPERTY(int tagRevision READ tagRevision NOTIFY tagDataChanged)
 
@@ -71,6 +73,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
 
 public:
     explicit FilesBridge(const QString& initialPath = QString(), QObject* parent = nullptr);
@@ -102,6 +106,11 @@ public:
     int clipboardCount() const { return static_cast<int>(m_clipboardPaths.size()); }
     QString sortColumn() const { return m_sortColumn; }
     bool sortAscending() const { return m_sortAscending; }
+    bool showHiddenFiles() const { return m_showHiddenFiles; }
+    void setShowHiddenFiles(bool show);
+    Q_INVOKABLE void toggleHiddenFiles();
+    Q_INVOKABLE QString readTextPreview(const QString& path, int maxBytes = 16384) const;
+    Q_INVOKABLE void openInTerminal(const QString& path);
     int tagRevision() const { return m_tagRevision; }
 
     // Phase 2A: Async telemetry getters
@@ -190,8 +199,13 @@ public:
     // Phase 1: Tag apply
     Q_INVOKABLE void setTagOnItem(const QString& path, const QString& tagName);
     Q_INVOKABLE QString getTagForItem(const QString& path) const;
+    Q_INVOKABLE void reloadAppearance();
+
+    QString accentColor() const { return m_accentColor; }
+    bool darkMode() const { return m_darkMode; }
 
 signals:
+    void appearanceChanged();
     void currentPathChanged();
     void fileListChanged();
     void columnsDataChanged();
@@ -201,6 +215,7 @@ signals:
     void selectedPathsChanged();
     void clipboardChanged();
     void sortChanged();
+    void showHiddenFilesChanged();
     void tagDataChanged(); // fires on every tag mutation so QML bindings re-evaluate:
 
     // Phase 2A signals
@@ -251,6 +266,7 @@ private:
     // Sort state (Phase 1)
     QString m_sortColumn{QStringLiteral("name")};
     bool m_sortAscending{true};
+    bool m_showHiddenFiles{false};
     SortCriteria m_sortCriteria{SortCriteria::Name};
     SortDirection m_sortDirection{SortDirection::Ascending};
 
@@ -300,6 +316,9 @@ private:
     std::vector<TabInfo> m_tabs;
     int m_activeTabIndex{0};
     int m_nextTabId{0};
+    QString m_accentColor{QStringLiteral("#0A84FF")};
+    bool m_darkMode{true};
+    QFileSystemWatcher m_settingsWatcher;
 };
 
 

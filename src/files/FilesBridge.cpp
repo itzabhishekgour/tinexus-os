@@ -2,6 +2,7 @@
 // FilesBridge.cpp â€” Qt6 Bridge for tinexus-files with Real Filesystem Backend
 // ============================================================================
 #include "FilesBridge.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <files/TagManager.hpp>
 #include <files/trash_manager.hpp>
@@ -121,6 +122,39 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     initialTab.sortAscending = m_sortAscending;
     m_tabs.push_back(initialTab);
     m_activeTabIndex = 0;
+
+    reloadAppearance();
+    const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
+    const QString settingsDir = QFileInfo(settingsFile).absolutePath();
+    if (QDir(settingsDir).exists()) {
+        m_settingsWatcher.addPath(settingsDir);
+    }
+    if (QFile::exists(settingsFile)) {
+        m_settingsWatcher.addPath(settingsFile);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile](const QString&) {
+        reloadAppearance();
+        if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
+            m_settingsWatcher.addPath(settingsFile);
+        }
+    });
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, settingsFile](const QString&) {
+        reloadAppearance();
+        if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
+            m_settingsWatcher.addPath(settingsFile);
+        }
+    });
+}
+
+void FilesBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const bool nextDark = st.dark_mode;
+    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+        m_accentColor = nextAccent;
+        m_darkMode = nextDark;
+        emit appearanceChanged();
+    }
 }
 
 FilesBridge::~FilesBridge() {
@@ -234,12 +268,20 @@ QVariantList FilesBridge::sidebarLocations() const {
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
     addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("folder"), false, QStringLiteral("drive-harddisk"));
 
-    for (const auto& rootLoc : {QStringLiteral("/media"), QStringLiteral("/mnt")}) {
+    for (const auto& rootLoc : {QStringLiteral("/media"), QStringLiteral("/mnt"), QStringLiteral("/run/media")}) {
         QDir rootDir(rootLoc);
         if (rootDir.exists()) {
             const auto list = rootDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
             for (const auto& d : list) {
-                addLoc(d.fileName(), d.absoluteFilePath(), QStringLiteral("archive"), false, QStringLiteral("drive-removable-media"));
+                if (rootLoc == QStringLiteral("/run/media")) {
+                    QDir sub(d.absoluteFilePath());
+                    const auto subList = sub.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+                    for (const auto& sd : subList) {
+                        addLoc(sd.fileName(), sd.absoluteFilePath(), QStringLiteral("archive"), false, QStringLiteral("drive-removable-media"));
+                    }
+                } else {
+                    addLoc(d.fileName(), d.absoluteFilePath(), QStringLiteral("archive"), false, QStringLiteral("drive-removable-media"));
+                }
             }
         }
     }
@@ -470,7 +512,11 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
 
     m_fileList.clear();
 
-    QFileInfoList entries = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
+    if (m_showHiddenFiles || isInTrash()) {
+        filters |= QDir::Hidden;
+    }
+    QFileInfoList entries = dir.entryInfoList(filters, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
 
     for (const auto& info : entries) {
         QVariantMap item;
@@ -483,9 +529,11 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
         if (info.isDir()) {
             QDir subDir(info.absoluteFilePath());
             int count = static_cast<int>(subDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
+            item[QStringLiteral("sizeBytes")] = static_cast<qint64>(count);
             item[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
         } else {
             qint64 bytes = info.size();
+            item[QStringLiteral("sizeBytes")] = bytes;
             if (bytes < 1024) {
                 item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
             } else if (bytes < 1024 * 1024) {
@@ -497,7 +545,9 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
             }
         }
 
-        item[QStringLiteral("modified")] = info.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+        const QDateTime lm = info.lastModified();
+        item[QStringLiteral("modifiedMs")] = lm.toMSecsSinceEpoch();
+        item[QStringLiteral("modified")] = lm.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
 
         // Icon hint based on extension & folder role
         QString iconKind;
@@ -563,14 +613,11 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
                                  mb[QStringLiteral("name")].toString(),
                                  Qt::CaseInsensitive) < 0;
                 } else if (m_sortColumn == QStringLiteral("modified")) {
-                    result = ma[QStringLiteral("modified")].toString() <
-                             mb[QStringLiteral("modified")].toString();
+                    result = ma[QStringLiteral("modifiedMs")].toLongLong() <
+                             mb[QStringLiteral("modifiedMs")].toLongLong();
                 } else if (m_sortColumn == QStringLiteral("size")) {
-                    // sizeStr is human-readable; compare raw bytes via QFileInfo
-                    // We stored sizeStr not bytes, so fall back to lexicographic
-                    // on the sizeStr. For a proper fix, store size_bytes in the map.
-                    result = ma[QStringLiteral("sizeStr")].toString() <
-                             mb[QStringLiteral("sizeStr")].toString();
+                    result = ma[QStringLiteral("sizeBytes")].toLongLong() <
+                             mb[QStringLiteral("sizeBytes")].toLongLong();
                 } else if (m_sortColumn == QStringLiteral("kind")) {
                     const QString& ika = ma[QStringLiteral("iconKind")].toString();
                     const QString& ikb = mb[QStringLiteral("iconKind")].toString();
@@ -644,6 +691,45 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
 
 void FilesBridge::refresh() {
     loadDirectory(m_currentPath, false);
+}
+
+void FilesBridge::setShowHiddenFiles(bool show) {
+    if (m_showHiddenFiles != show) {
+        m_showHiddenFiles = show;
+        emit showHiddenFilesChanged();
+        refresh();
+    }
+}
+
+void FilesBridge::toggleHiddenFiles() {
+    setShowHiddenFiles(!m_showHiddenFiles);
+}
+
+QString FilesBridge::readTextPreview(const QString& path, int maxBytes) const {
+    if (path.isEmpty()) return {};
+    QFileInfo fi(path);
+    if (!fi.exists() || fi.isDir() || !fi.isReadable()) return {};
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QByteArray raw = f.read(std::clamp(maxBytes, 512, 65536));
+    if (raw.contains('\0')) {
+        return QStringLiteral("[Binary file — %1]").arg(fi.size() < 1024
+            ? QStringLiteral("%1 B").arg(fi.size())
+            : QStringLiteral("%1 KB").arg(fi.size() / 1024));
+    }
+    return QString::fromUtf8(raw);
+}
+
+void FilesBridge::openInTerminal(const QString& path) {
+    QString dirPath = path.isEmpty() ? m_currentPath : path;
+    QFileInfo fi(dirPath);
+    if (fi.exists() && !fi.isDir()) {
+        dirPath = fi.absolutePath();
+    }
+    if (!QDir(dirPath).exists()) dirPath = m_currentPath;
+    if (!QProcess::startDetached(QStringLiteral("/usr/bin/foot"), {QStringLiteral("--working-directory"), dirPath})) {
+        QProcess::startDetached(QStringLiteral("foot"), {QStringLiteral("--working-directory"), dirPath});
+    }
 }
 
 bool FilesBridge::createNewFolder(const QString& folderName) {

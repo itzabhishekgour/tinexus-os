@@ -60,7 +60,8 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/session/env_bootstrap.cpp \
   /workspace/src/session/autostart_parser.cpp \
   /workspace/src/session/session_manager.cpp \
-  -L/workspace/build/lib -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lpthread \
+  /workspace/src/session/sleep_inhibitor.cpp \
+  -L/workspace/build/lib -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lsystemd -lpthread \
   -o /workspace/build/bin/tinexus-session
 
 [ -f /workspace/build/bin/tinexus-session ] || { echo "tinexus-session build failed!"; exit 1; }

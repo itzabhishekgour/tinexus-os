@@ -31,6 +31,7 @@ public:
 
     void handle_child_exit(pid_t pid, int exit_code, int signal);
     void handle_sighup_reload();
+    void set_shutting_down(bool shutting_down) noexcept { m_shutting_down = shutting_down; }
 
     [[nodiscard]] std::unordered_map<std::string, ManagedServiceState> get_all_states() const;
     [[nodiscard]] std::optional<ManagedServiceState> get_state(const std::string& service_id) const;
@@ -39,6 +40,7 @@ private:
     DependencyGraph m_graph;
     std::unordered_map<std::string, ManagedServiceState> m_states;
     std::unordered_map<pid_t, std::string> m_pid_map;
+    bool m_shutting_down{false};
 
     uint32_t calculate_backoff_ms(int attempt, bool is_critical) noexcept;
 };

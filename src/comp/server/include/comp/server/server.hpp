@@ -23,6 +23,7 @@ public:
     bool initialize();
     bool run();
     void stop();
+    void request_async_shutdown() noexcept;
     
     void notify_window_minimized(const std::string& app_id);
     void notify_window_restored(const std::string& app_id);
@@ -50,7 +51,9 @@ private:
     SurfaceTree m_surface_tree;
 
     int m_ipc_socket{-1};
+    int m_sig_pipe[2]{-1, -1};
     static int handle_ipc_fd(int fd, uint32_t mask, void* data);
+    static int handle_signal_fd(int fd, uint32_t mask, void* data);
     void setup_ipc_connection();
     void process_ipc_message(uint16_t msg_type, const void* payload, uint32_t payload_len);
 };

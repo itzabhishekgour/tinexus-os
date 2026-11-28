@@ -5,7 +5,8 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     width: 240
-    color: Qt.rgba(0.08, 0.09, 0.13, 0.72) // Frosted LiquidGlass sidebar backed by compositor Dual-Kawase blur
+    readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
+    color: root.isDark ? Qt.rgba(0.08, 0.09, 0.13, 0.72) : Qt.rgba(0.92, 0.93, 0.96, 0.86) // Frosted LiquidGlass sidebar backed by compositor Dual-Kawase blur
 
     // Top 1px specular glass sheen
     Rectangle {
@@ -324,7 +325,7 @@ Rectangle {
 
                             Text {
                                 text: modelData.name
-                                color: itemDelegate.isSelected ? "#ffffff" : "#ebebf0"
+                                color: itemDelegate.isSelected ? "#ffffff" : (root.isDark ? "#ebebf0" : "#1d1d1f")
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 font.weight: itemDelegate.isSelected ? Font.DemiBold : Font.Normal

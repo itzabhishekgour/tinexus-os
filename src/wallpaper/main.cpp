@@ -27,8 +27,13 @@ extern "C" {
 #include <viewporter-client-protocol.h>
 }
 #include <sys/timerfd.h>
+#include <sys/eventfd.h>
 #include <csignal>
 #include <atomic>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <optional>
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
@@ -529,6 +534,121 @@ static void render_and_commit(OutputSurface& out, const std::string& path) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Async decode/scale worker + transition deduplication state
+// ─────────────────────────────────────────────────────────────────────────────
+struct AsyncOutputTask {
+    wl_output*                 output = nullptr;
+    uint32_t                   phys_w = 0;
+    uint32_t                   phys_h = 0;
+    wallpaper::FitMode         fit_mode = wallpaper::FitMode::Fill;
+    wallpaper::WallpaperBuffer buffer;
+};
+
+struct AsyncWallpaperJob {
+    uint64_t                     generation = 0;
+    std::string                  path;
+    uint8_t                      mode = 0;
+    bool                         dynamic = false;
+    uint16_t                     fade_ms = 500;
+    std::vector<AsyncOutputTask> outputs;
+};
+
+static int                               g_worker_eventfd = -1;
+static std::mutex                        g_worker_mutex;
+static std::condition_variable           g_worker_cv;
+static std::optional<AsyncWallpaperJob>  g_pending_worker_job;
+static std::optional<AsyncWallpaperJob>  g_ready_worker_job;
+static uint64_t                          g_worker_generation = 0;
+static std::string                       g_last_requested_path;
+static wallpaper::FitMode                g_last_requested_mode = wallpaper::FitMode::Fill;
+static bool                              g_has_requested_state = false;
+
+static void start_crossfade_with_buffer(OutputSurface& out, const std::string& new_path,
+                                        uint16_t fade_ms, const wallpaper::WallpaperBuffer& new_buf) {
+    if (!out.configured || out.phys_w == 0 || new_buf.pixels.empty()) return;
+    if (fade_ms == 0) {
+        if (!out.buf_a) return;
+        if (out.buf_a->width() != out.phys_w || out.buf_a->height() != out.phys_h)
+            out.buf_a->resize(out.phys_w, out.phys_h);
+        if (out.buf_a->data()) {
+            std::copy(new_buf.pixels.begin(), new_buf.pixels.end(), out.buf_a->data());
+            apply_output_viewport_zoom(out, g_zoom_scale);
+            out.buf_a->present();
+            out.active_path = new_path;
+            out.fade_frame = 0;
+            out.fade_total = 0;
+            out.fade_blend.clear();
+        }
+        return;
+    }
+    if (!out.buf_b) return;
+    if (out.buf_b->width() != out.phys_w || out.buf_b->height() != out.phys_h)
+        out.buf_b->resize(out.phys_w, out.phys_h);
+    if (out.buf_b->data())
+        std::copy(new_buf.pixels.begin(), new_buf.pixels.end(), out.buf_b->data());
+
+    out.fade_total = std::max(1, static_cast<int>(static_cast<uint32_t>(fade_ms) * 60 / 1000));
+    out.fade_frame = 1;
+    out.fade_blend.resize(static_cast<size_t>(out.phys_w) * out.phys_h);
+    out.pending_path = new_path;
+    log::info("[wallpaper] Cross-fade started '{}' → '{}' ({} frames)",
+              out.active_path, new_path, out.fade_total);
+}
+
+static bool queue_async_transition(const std::string& path, wallpaper::FitMode mode,
+                                   bool dynamic, uint16_t fade_ms, bool force = false) {
+    if (!force && g_has_requested_state &&
+        path == g_last_requested_path && mode == g_last_requested_mode) {
+        bool already_matches = true;
+        for (const auto& [_, out] : g_outputs) {
+            if (!out.configured || out.phys_w == 0) continue;
+            const std::string& eff = (out.fade_frame > 0) ? out.pending_path : out.active_path;
+            if (eff != path) {
+                already_matches = false;
+                break;
+            }
+        }
+        if (already_matches) {
+            log::debug("[wallpaper] Deduplicated redundant transition to '{}'", path);
+            return false;
+        }
+    }
+
+    g_has_requested_state = true;
+    g_last_requested_path = path;
+    g_last_requested_mode = mode;
+
+    AsyncWallpaperJob job;
+    job.path = path;
+    job.mode = static_cast<uint8_t>(mode);
+    job.dynamic = dynamic;
+    job.fade_ms = fade_ms;
+    for (auto& [key, out] : g_outputs) {
+        out.fit_mode = mode;
+        if (!out.configured || out.phys_w == 0) continue;
+        job.outputs.push_back(AsyncOutputTask{
+            .output = key,
+            .phys_w = out.phys_w,
+            .phys_h = out.phys_h,
+            .fit_mode = mode,
+            .buffer = {}
+        });
+    }
+
+    if (job.outputs.empty()) {
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_worker_mutex);
+        job.generation = ++g_worker_generation;
+        g_pending_worker_job = std::move(job);
+    }
+    g_worker_cv.notify_one();
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // begin_crossfade — loads new image into buf_b and starts fade
 // ─────────────────────────────────────────────────────────────────────────────
 static void begin_crossfade(OutputSurface& out, const std::string& new_path, uint16_t fade_ms) {
@@ -541,15 +661,7 @@ static void begin_crossfade(OutputSurface& out, const std::string& new_path, uin
 
     g_provider.load(new_path);
     auto new_buf = g_provider.render_buffer(out.phys_w, out.phys_h, out.fit_mode);
-    if (out.buf_b->data() && !new_buf.pixels.empty())
-        std::copy(new_buf.pixels.begin(), new_buf.pixels.end(), out.buf_b->data());
-
-    out.fade_total = std::max(1, static_cast<int>(static_cast<uint32_t>(fade_ms) * 60 / 1000));
-    out.fade_frame = 1;
-    out.fade_blend.resize(static_cast<size_t>(out.phys_w) * out.phys_h);
-    out.pending_path = new_path;
-    log::info("[wallpaper] Cross-fade started '{}' → '{}' ({} frames)",
-              out.active_path, new_path, out.fade_total);
+    start_crossfade_with_buffer(out, new_path, fade_ms, new_buf);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -708,30 +820,78 @@ int main() {
     std::string current_path    = init_path;
     uint16_t    current_fade_ms = 500;
     auto        current_mode    = wallpaper::FitMode::Fill;
+    g_has_requested_state = !init_path.empty();
+    g_last_requested_path = init_path;
+    g_last_requested_mode = current_mode;
+
+    g_worker_eventfd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    std::thread worker_thread([&]() {
+        wallpaper::ImageProvider worker_provider;
+        while (g_running.load(std::memory_order_acquire)) {
+            std::optional<AsyncWallpaperJob> job;
+            {
+                std::unique_lock<std::mutex> lock(g_worker_mutex);
+                g_worker_cv.wait(lock, [&]() {
+                    return !g_running.load(std::memory_order_acquire) || g_pending_worker_job.has_value();
+                });
+                if (!g_running.load(std::memory_order_acquire)) break;
+                job = std::move(g_pending_worker_job);
+                g_pending_worker_job.reset();
+            }
+            if (!job) continue;
+
+            std::string resolved = job->path;
+            bool loaded = !resolved.empty() && worker_provider.load(resolved);
+            if (!loaded) {
+                const char* fallbacks[] = {
+                    "/usr/share/backgrounds/emerald-matrix.png",
+                    "/usr/share/backgrounds/tinexus-default.jpg",
+                    "/usr/share/backgrounds/tinexus-os-primary.jpg",
+                    "assets/wallpaper/emerald-matrix.png"
+                };
+                for (const char* fb : fallbacks) {
+                    if (worker_provider.load(fb)) {
+                        resolved = fb;
+                        loaded = true;
+                        break;
+                    }
+                }
+            }
+            if (loaded) {
+                job->path = resolved;
+                for (auto& task : job->outputs) {
+                    task.buffer = worker_provider.render_buffer(task.phys_w, task.phys_h, task.fit_mode);
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(g_worker_mutex);
+                if (!g_pending_worker_job.has_value()) {
+                    g_ready_worker_job = std::move(job);
+                    if (g_worker_eventfd >= 0) {
+                        uint64_t one = 1;
+                        static_cast<void>(::write(g_worker_eventfd, &one, sizeof(one)));
+                    }
+                }
+            }
+        }
+    });
 
     // ── Initialize D-Bus service (io.tinexus.shell.Wallpaper) ──
     wallpaper::WallpaperDBus::instance().init(
         // on_set (SetWallpaper method call)
         [&](const std::string& path, uint8_t mode, bool dynamic, uint16_t fade_ms) {
-            current_path    = path;
             current_mode    = static_cast<wallpaper::FitMode>(mode);
             current_fade_ms = fade_ms > 0 ? fade_ms : 500;
 
-            const std::string& target = dynamic && g_schedule.is_loaded()
-                ? ([&]() -> const std::string& {
+            const std::string target = dynamic && g_schedule.is_loaded()
+                ? ([&]() -> std::string {
                        auto f = g_schedule.resolve_frame(static_cast<int64_t>(::time(nullptr)));
-                       return f ? f->path : current_path;
+                       return f ? f->path : path;
                    }())
-                : current_path;
+                : path;
 
-            for (auto& [_, out] : g_outputs) {
-                out.fit_mode = current_mode;
-                begin_crossfade(out, target, current_fade_ms);
-            }
-            if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
-
-            wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-                target, mode, dynamic);
+            current_path = target;
+            queue_async_transition(target, current_mode, dynamic, current_fade_ms);
         },
         // on_status (GetStatus method call)
         [&]() -> wallpaper::WallpaperStatus {
@@ -763,22 +923,16 @@ int main() {
             auto frame = g_schedule.resolve_frame(now);
             if (frame) {
                 current_path = frame->path;
-                for (auto& [_, out] : g_outputs)
-                    begin_crossfade(out, frame->path, 1000);
-                if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
-                wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-                    frame->path, static_cast<uint8_t>(current_mode), true);
+                queue_async_transition(frame->path, current_mode, true, 1000);
             }
         },
         // on_reload (io.tinexus.shell.Settings ThemeChanged/ConfigChanged signal)
         [&]() {
-            current_path = resolve_wallpaper_path_from_settings();
-            log::info("[wallpaper] Settings signal received -> crossfade to '{}'", current_path);
-            for (auto& [_, out] : g_outputs)
-                begin_crossfade(out, current_path, current_fade_ms);
-            if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
-            wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-                current_path, static_cast<uint8_t>(current_mode), false);
+            const std::string resolved = resolve_wallpaper_path_from_settings();
+            current_path = resolved;
+            if (queue_async_transition(resolved, current_mode, false, current_fade_ms)) {
+                log::info("[wallpaper] Settings signal received -> async crossfade to '{}'", resolved);
+            }
         },
         // on_launcher_visibility (io.tinexus.shell.Launcher LauncherVisibilityChanged signal)
         [](bool visible) {
@@ -810,12 +964,9 @@ int main() {
         if (g_reload_requested) {
             g_reload_requested = 0;
             current_path = resolve_wallpaper_path_from_settings();
-            log::info("[wallpaper] SIGUSR1 reload → '{}'", current_path);
-            for (auto& [_, out] : g_outputs)
-                begin_crossfade(out, current_path, current_fade_ms);
-            if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
-            wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-                current_path, static_cast<uint8_t>(current_mode), false);
+            if (queue_async_transition(current_path, current_mode, false, current_fade_ms)) {
+                log::info("[wallpaper] SIGUSR1 reload → async crossfade '{}'", current_path);
+            }
         }
 
         while (wl_display_prepare_read(g_display) != 0)
@@ -824,7 +975,7 @@ int main() {
 
         const int bus_fd = wallpaper::WallpaperDBus::instance().fd();
 
-        struct pollfd fds[5];
+        struct pollfd fds[6];
         int nfds = 0;
         fds[nfds++] = { .fd = wayland_fd, .events = POLLIN, .revents = 0 };
         if (bus_fd >= 0) {
@@ -837,6 +988,8 @@ int main() {
             fds[nfds++] = { .fd = g_zoom_timer_fd, .events = POLLIN, .revents = 0 };
         if (g_solar_timer.is_valid())
             fds[nfds++] = { .fd = g_solar_timer.fd(), .events = POLLIN, .revents = 0 };
+        if (g_worker_eventfd >= 0)
+            fds[nfds++] = { .fd = g_worker_eventfd, .events = POLLIN, .revents = 0 };
 
         int ret = ::poll(fds, static_cast<nfds_t>(nfds), -1);
 
@@ -895,11 +1048,7 @@ int main() {
                     if (frame && frame->path != current_path) {
                         log::info("[wallpaper] Solar frame advance → '{}'", frame->path);
                         current_path = frame->path;
-                        for (auto& [_, out] : g_outputs)
-                            begin_crossfade(out, frame->path, 2000); // 2-second solar fade
-                        if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
-                        wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-                            frame->path, static_cast<uint8_t>(current_mode), true);
+                        queue_async_transition(frame->path, current_mode, true, 2000);
                     }
                     const uint32_t secs = g_schedule.seconds_until_next_transition(now);
                     g_solar_timer.arm(secs);
@@ -908,10 +1057,51 @@ int main() {
                 }
             }
         }
+
+        // Async worker completion (commit pre-decoded buffers & arm crossfade)
+        if (g_worker_eventfd >= 0) {
+            for (int i = 0; i < nfds; ++i) {
+                if (fds[i].fd == g_worker_eventfd && (fds[i].revents & POLLIN)) {
+                    uint64_t count = 0;
+                    static_cast<void>(::read(g_worker_eventfd, &count, sizeof(count)));
+                    std::optional<AsyncWallpaperJob> job;
+                    uint64_t latest_gen = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(g_worker_mutex);
+                        latest_gen = g_worker_generation;
+                        if (g_ready_worker_job.has_value()) {
+                            job = std::move(g_ready_worker_job);
+                            g_ready_worker_job.reset();
+                        }
+                    }
+                    if (job && job->generation == latest_gen) {
+                        for (const auto& task : job->outputs) {
+                            auto it = g_outputs.find(task.output);
+                            if (it == g_outputs.end()) continue;
+                            auto& out = it->second;
+                            if (!out.configured || out.phys_w != task.phys_w || out.phys_h != task.phys_h)
+                                continue;
+                            start_crossfade_with_buffer(out, job->path, job->fade_ms, task.buffer);
+                        }
+                        if (any_output_fading()) set_timerfd_60fps(g_fade_timer_fd, true);
+                        wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
+                            job->path, job->mode, job->dynamic);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     // ── Clean shutdown ──
     log::info("[wallpaper] Shutting down...");
+    g_running.store(false, std::memory_order_release);
+    g_worker_cv.notify_all();
+    if (worker_thread.joinable()) worker_thread.join();
+    if (g_worker_eventfd >= 0) {
+        ::close(g_worker_eventfd);
+        g_worker_eventfd = -1;
+    }
     for (auto& [_, out] : g_outputs) {
         if (out.layer_surf)  zwlr_layer_surface_v1_destroy(out.layer_surf);
         if (out.frac_scale)  wp_fractional_scale_v1_destroy(out.frac_scale);

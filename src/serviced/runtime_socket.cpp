@@ -70,7 +70,8 @@ void RuntimeControlSocket::run_accept_loop() {
             num_fds = 2;
         }
 
-        int ret = poll(pfd, num_fds, 500); // 500ms timeout check
+        int ret = poll(pfd, num_fds, 100);
+        if (!m_running) break;
         if (ret > 0) {
             if (pfd[0].revents & POLLIN) {
                 int client_fd = accept(m_server_fd, nullptr, nullptr);

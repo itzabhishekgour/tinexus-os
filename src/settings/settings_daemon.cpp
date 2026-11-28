@@ -350,8 +350,9 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
                        category.c_str(),
                        "s", category.c_str());
 
-    // 2. If theme changed, emit ThemeChanged signal
-    if (category == "appearance" || category == "theme") {
+    // 2. If theme or accent changed, emit ThemeChanged signal
+    if (category == "appearance" || category == "theme" || category == "theme_mode" ||
+        category == "accent" || category == "accent_color" || category == "accent_index") {
         auto settings = ConfigStore::instance().get_settings();
         sd_bus_emit_signal(bus,
                            tinexus::common::dbus::path::Settings,

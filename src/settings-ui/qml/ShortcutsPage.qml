@@ -39,6 +39,11 @@ ScrollView {
                     { keys: ["Super", "L"], desc: "Lock desktop session immediately" },
                     { keys: ["Super", "← / → / ↑"], desc: "Snap window to left half, right half, or maximize" },
                     { keys: ["Alt", "Tab"], desc: "Interactive window switcher" },
+                    { keys: ["Super", "Tab"], desc: "Switch between recent windows / spaces" },
+                    { keys: ["Print"], desc: "Capture full screen screenshot" },
+                    { keys: ["Super", "Shift", "3"], desc: "Capture full screen screenshot" },
+                    { keys: ["Super", "Shift", "4"], desc: "Capture interactive area screenshot" },
+                    { keys: ["Shift", "Print"], desc: "Capture interactive area screenshot" },
                     { keys: ["Super", "Return"], desc: "Launch default terminal emulator" },
                     { keys: ["Super", "E"], desc: "Launch file manager" },
                     { keys: ["Super", "Q"], desc: "Close focused toplevel window" }

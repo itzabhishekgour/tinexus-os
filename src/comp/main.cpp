@@ -35,10 +35,9 @@ const char* crash_signal_name(int sig) noexcept {
     }
 }
 
-void signal_handler(int signal) {
+void signal_handler(int /*signal*/) {
     if (g_server) {
-        tinexus::log::info("Received signal {}, initiating compositor shutdown...", signal);
-        g_server->stop();
+        g_server->request_async_shutdown();
     }
 }
 

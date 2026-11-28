@@ -10,6 +10,7 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 272
     readonly property int cardHeight: 174
+    readonly property string accentHex: (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#38BDF8"
 
     property int localVolume: (typeof bridge !== "undefined") ? bridge.volume : 75
 
@@ -66,7 +67,7 @@ Item {
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/" + (typeof bridge !== "undefined" && (bridge.soundMuted || root.localVolume === 0)
                                 ? "audio-volume-muted-symbolic?color=#FF453A"
-                                : "audio-volume-high-symbolic?color=#38BDF8")
+                                : ("audio-volume-high-symbolic?color=" + root.accentHex))
                     }
 
                     MouseArea {
@@ -128,8 +129,8 @@ Item {
                         radius: 14
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#5E5E66" : "#4A7DFF" }
-                            GradientStop { position: 1.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#7A7A85" : "#38BDF8" }
+                            GradientStop { position: 0.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#5E5E66" : Qt.darker(root.accentHex, 1.15) }
+                            GradientStop { position: 1.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#7A7A85" : root.accentHex }
                         }
                     }
 
@@ -216,7 +217,7 @@ Item {
                         sourceSize.width: 14
                         sourceSize.height: 14
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/audio-speakers-symbolic?color=#38BDF8"
+                        source: "image://icon/audio-speakers-symbolic?color=" + root.accentHex
                     }
 
                     Text {

@@ -102,11 +102,43 @@ void PersonalizationController::setSelectedWallpaperIndex(int index) {
             curWall.close();
         }
 
-        pushWallpaperOverDbus(path);
         emit selectedWallpaperIndexChanged();
         emit toastRequested(QStringLiteral("Wallpaper applied: %1").arg(m_wallpapers[index].toMap().value(QStringLiteral("name")).toString()), false);
         emit settingModified(QStringLiteral("selected_wallpaper_idx"), index);
         emit settingModified(QStringLiteral("wallpaper_path"), path);
+        // SettingsDaemon::SetValue("wallpaper_path") already invokes SetWallpaper; call directly as fallback only if needed
+        pushWallpaperOverDbus(path);
+    }
+}
+
+void PersonalizationController::applyLoadedConfig(int accentIndex, const QString& themeMode,
+                                                  const QString& wallpaperPath, int wallpaperIndex) {
+    if (accentIndex >= 0 && accentIndex < ACCENT_COUNT && m_accentIndex != accentIndex) {
+        m_accentIndex = accentIndex;
+        emit accentIndexChanged();
+        emit accentColorChanged();
+    }
+    if (!themeMode.isEmpty() && m_themeMode != themeMode) {
+        m_themeMode = themeMode;
+        emit themeModeChanged();
+    }
+    int resolvedIdx = -1;
+    if (!wallpaperPath.isEmpty()) {
+        const QString targetCanon = QFileInfo(wallpaperPath).canonicalFilePath();
+        for (int i = 0; i < m_wallpapers.size(); ++i) {
+            const QString wp = m_wallpapers[i].toMap().value(QStringLiteral("path")).toString();
+            if (wp == wallpaperPath || (!targetCanon.isEmpty() && QFileInfo(wp).canonicalFilePath() == targetCanon)) {
+                resolvedIdx = i;
+                break;
+            }
+        }
+    }
+    if (resolvedIdx < 0 && wallpaperIndex >= 0 && wallpaperIndex < m_wallpapers.size()) {
+        resolvedIdx = wallpaperIndex;
+    }
+    if (resolvedIdx >= 0 && m_selectedWallpaperIndex != resolvedIdx) {
+        m_selectedWallpaperIndex = resolvedIdx;
+        emit selectedWallpaperIndexChanged();
     }
 }
 

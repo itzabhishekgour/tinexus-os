@@ -15,19 +15,20 @@ Rectangle {
 
     opacity: root.enabled ? 1.0 : 0.5
 
+    readonly property color accentBase: (typeof bridge !== "undefined" && bridge && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
     color: {
         if (!root.enabled) return "#2c2c2e"
         if (btnArea.pressed) {
-            return root.destructive ? "#b8241c" : (root.primary ? "#0062cc" : "#242426")
+            return root.destructive ? "#b8241c" : (root.primary ? Qt.darker(accentBase, 1.25) : "#242426")
         }
         if (btnArea.containsMouse) {
-            return root.destructive ? "#e63327" : (root.primary ? "#1a8cff" : "#444448")
+            return root.destructive ? "#e63327" : (root.primary ? Qt.lighter(accentBase, 1.15) : "#444448")
         }
-        return root.destructive ? "#ff3b30" : (root.primary ? "#0A84FF" : "#343438")
+        return root.destructive ? "#ff3b30" : (root.primary ? accentBase : "#343438")
     }
 
     border.color: {
-        if (root.primary) return "#0071e3"
+        if (root.primary) return Qt.darker(accentBase, 1.1)
         if (root.destructive) return "#cc291f"
         return "#1fffffff"
     }

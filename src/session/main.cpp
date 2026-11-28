@@ -28,6 +28,11 @@ struct ComponentState {
 };
 
 static std::unordered_map<pid_t, ComponentState> g_managed_components;
+static volatile sig_atomic_t g_shutdown_requested = 0;
+
+static void session_signal_handler(int /*sig*/) {
+    g_shutdown_requested = 1;
+}
 
 static pid_t launch_component(const std::string& name) {
     pid_t pid = fork();
@@ -451,10 +456,20 @@ int main(int argc, char* argv[]) {
     log::info("[Session] All desktop shell components launched.");
 
 
-    // Supervision loop: reap zombies & monitor daemons
-    while (true) {
+    // Supervision loop: reap zombies & monitor daemons until shutdown signal
+    struct sigaction sa{};
+    sa.sa_handler = session_signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; // Do NOT set SA_RESTART so waitpid wakes immediately on SIGTERM/SIGINT
+    ::sigaction(SIGTERM, &sa, nullptr);
+    ::sigaction(SIGINT, &sa, nullptr);
+
+    while (!g_shutdown_requested) {
         int status = 0;
         pid_t p = waitpid(-1, &status, 0);
+        if (g_shutdown_requested) {
+            break;
+        }
         if (p > 0) {
             log::warn("[Session] A shell component process (PID={}) exited with status {}.", p, WEXITSTATUS(status));
             
@@ -484,7 +499,10 @@ int main(int argc, char* argv[]) {
                     if (state.backoff_ms > 8000) state.backoff_ms = 8000;
                     
                     log::info("[Session] Restarting component '{}' in {} ms (attempt {})...", state.name, state.backoff_ms, state.restart_count);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(state.backoff_ms));
+                    for (int slept = 0; slept < state.backoff_ms && !g_shutdown_requested; slept += 50) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    }
+                    if (g_shutdown_requested) break;
                     
                     pid_t new_pid = -1;
                     if (state.name == "dbus-session") {
@@ -529,17 +547,45 @@ int main(int argc, char* argv[]) {
                 }
             }
         } else if (p == -1) {
+            if (errno == EINTR && g_shutdown_requested) {
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
             if (errno == ECHILD) {
-                // All supervised children have exited — nothing left to watch.
                 log::info("[Session] All shell components have exited. Session supervisor terminating cleanly.");
                 break;
             }
-            // Unexpected waitpid error (e.g. EINTR from a signal we did not handle).
-            // Log and exit rather than spinning.
             log::error("[Session] waitpid() returned unexpected error (errno={}). Terminating.", errno);
             break;
         }
     }
+
+    // Terminate all managed session components rapidly without respawning
+    if (g_shutdown_requested && !g_managed_components.empty()) {
+        log::info("[Session] Shutdown signal received — terminating {} managed children...", g_managed_components.size());
+        for (const auto& [cpid, _] : g_managed_components) {
+            if (cpid > 0) ::kill(cpid, SIGTERM);
+        }
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+        while (!g_managed_components.empty() && std::chrono::steady_clock::now() < deadline) {
+            int st = 0;
+            pid_t reaped = ::waitpid(-1, &st, WNOHANG);
+            if (reaped > 0) {
+                g_managed_components.erase(reaped);
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+        for (const auto& [cpid, _] : g_managed_components) {
+            if (cpid > 0) ::kill(cpid, SIGKILL);
+        }
+        for (const auto& [cpid, _] : g_managed_components) {
+            if (cpid > 0) ::waitpid(cpid, nullptr, WNOHANG);
+        }
+    }
+    sleep_inhibitor.stop();
 
     return 0;
 }

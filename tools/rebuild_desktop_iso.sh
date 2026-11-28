@@ -679,6 +679,37 @@ EOF_TTYS0
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-settings 2>/dev/null || true
     cp -f /workspace/build/bin/tinexus-settings-ui /mnt/rootfs/usr/bin/tinexus-settings-ui 2>/dev/null || true
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-settings-ui 2>/dev/null || true
+
+    # Headless offscreen QML smoke-test gate (aborts ISO build on any QML syntax/type/ReferenceError)
+    info "Running headless offscreen QML smoke-test gate across all Qt6/QML apps..."
+    chroot /mnt/rootfs /bin/bash -c '
+        set -euo pipefail
+        export HOME=/tmp
+        export XDG_RUNTIME_DIR=/tmp/qml_smoke_rt
+        mkdir -p "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/tinexus"
+        chmod 700 "$XDG_RUNTIME_DIR"
+        export QT_QPA_PLATFORM=offscreen
+        for app in tinexus-shell tinexus-dock tinexus-launcher tinexus-settings-ui tinexus-files tinexus-monitor; do
+            rm -f "$XDG_RUNTIME_DIR"/*.lock "$XDG_RUNTIME_DIR/tinexus"/*.lock 2>/dev/null || true
+            LOG_FILE="/tmp/qml_smoke_${app}.log"
+            set +e
+            timeout 2 "/usr/bin/${app}" >"$LOG_FILE" 2>&1
+            RC=$?
+            set -e
+            if [ "$RC" -ne 0 ] && [ "$RC" -ne 124 ]; then
+                echo "[FATAL] ${app} crashed during QML offscreen load (exit=$RC):" >&2
+                cat "$LOG_FILE" >&2
+                exit 1
+            fi
+            if grep -qE "QQmlApplicationEngine failed to load component|Invalid property assignment|ReferenceError:|FAIL: Failed to load root QML" "$LOG_FILE"; then
+                echo "[FATAL] ${app} emitted fatal QML load/runtime error:" >&2
+                grep -E "QQmlApplicationEngine failed to load component|Invalid property assignment|ReferenceError:|FAIL: Failed to load root QML" "$LOG_FILE" >&2
+                exit 1
+            fi
+            echo "[PASS] QML smoke-test clean: ${app} (rc=$RC)"
+        done
+        rm -rf "$XDG_RUNTIME_DIR" /tmp/qml_smoke_*.log
+    ' || fatal "Headless offscreen QML smoke-test gate FAILED!"
     chroot /mnt/rootfs /bin/bash -c "
         groupadd -r -f seat 2>/dev/null || true
         groupadd -r -f netdev 2>/dev/null || true

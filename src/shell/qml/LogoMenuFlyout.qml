@@ -7,94 +7,138 @@ import "../../common/qml"
 
 Item {
     id: root
-    width: 224
-    height: 274
+    readonly property int shadowPad: 18
+    readonly property int cardWidth: 232
+    readonly property int cardHeight: menuCol.implicitHeight + 14
 
-    LiquidGlass {
-        id: bg
-        anchors.fill: parent
-        materialType: "popover"
-        cornerRadius: 12
-        fluidOpacity: 0.65
-    }
+    width: cardWidth + shadowPad * 2
+    height: cardHeight + shadowPad * 2
 
-    Column {
-        anchors.fill: parent
-        anchors.margins: 6
-        spacing: 2
+    Item {
+        id: glassCard
+        x: root.shadowPad
+        y: root.shadowPad
+        width: root.cardWidth
+        height: root.cardHeight
 
-        Repeater {
-            model: [
-                { label: "About Tinexus",      action: "launch", arg: "tinexus-about",       dividerAfter: true },
-                { label: "System Settings...", action: "launch", arg: "tinexus-settings-ui", dividerAfter: false },
-                { label: "App Store",          action: "launch", arg: "tinexus-store",       dividerAfter: false },
-                { label: "Activity Monitor",   action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
-                { label: "Lock Screen",        action: "launch", arg: "tinexus-lock",        dividerAfter: false },
-                { label: "Sleep",              action: "sleep",  arg: "",                    dividerAfter: true },
-                { label: "Restart...",         action: "reboot", arg: "",                    dividerAfter: false },
-                { label: "Shut Down...",       action: "power",  arg: "",                    dividerAfter: false }
-            ]
+        LiquidGlass {
+            id: bg
+            anchors.fill: parent
+            materialType: "popover"
+            cornerRadius: 14
+            blurAmount: 28
+            fluidOpacity: 0.68
+            shadowEnabled: true
+            topSpecularOpacity: 0.14
+        }
 
-            delegate: Column {
-                width: root.width - 12
-                spacing: 0
+        Column {
+            id: menuCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 7
+            spacing: 2
 
-                Rectangle {
-                    width: parent.width
-                    height: 30
-                    radius: 8
-                    color: rowMouse.containsMouse
-                           ? Qt.rgba(0.36, 0.56, 0.96, 0.32)
-                           : "transparent"
+            Repeater {
+                model: [
+                    { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: true },
+                    { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false },
+                    { label: "App Store",          icon: "system-software-install-symbolic", shortcut: "",   action: "launch", arg: "tinexus-store",       dividerAfter: false },
+                    { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
+                    { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
+                    { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
+                    { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
+                    { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
+                ]
 
-                    Behavior on color {
-                        ColorAnimation { duration: 90 }
-                    }
+                delegate: Column {
+                    width: menuCol.width
+                    spacing: 0
 
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: "#FFFFFF"
-                        font.pixelSize: 13
-                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 30
+                        radius: 7
+                        color: rowMouse.pressed
+                               ? Qt.rgba(1, 1, 1, 0.18)
+                               : (rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent")
 
-                    MouseArea {
-                        id: rowMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge === "undefined") return;
-                            if (modelData.action === "launch") {
-                                bridge.launchApp(modelData.arg);
-                                bridge.closeAllFlyouts();
-                            } else if (modelData.action === "sleep") {
-                                bridge.powerSleep();
-                                bridge.closeAllFlyouts();
-                            } else if (modelData.action === "reboot") {
-                                bridge.requestReboot();
-                            } else if (modelData.action === "power") {
-                                bridge.requestShutdown();
+                        Behavior on color {
+                            ColorAnimation { duration: 80 }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            Image {
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                                sourceSize.width: 28
+                                sourceSize.height: 28
+                                fillMode: Image.PreserveAspectFit
+                                opacity: rowMouse.containsMouse ? 0.95 : 0.72
+                                source: "image://icon/" + modelData.icon + "?color=#FFFFFF"
+                            }
+
+                            Text {
+                                text: modelData.label
+                                color: "#FFFFFF"
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                                font.weight: rowMouse.containsMouse ? Font.Medium : Font.Normal
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                visible: modelData.shortcut.length > 0
+                                text: modelData.shortcut
+                                color: Qt.rgba(1, 1, 1, 0.42)
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        MouseArea {
+                            id: rowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge === "undefined") return;
+                                if (modelData.action === "launch") {
+                                    bridge.launchApp(modelData.arg);
+                                    bridge.closeAllFlyouts();
+                                } else if (modelData.action === "sleep") {
+                                    bridge.powerSleep();
+                                    bridge.closeAllFlyouts();
+                                } else if (modelData.action === "reboot") {
+                                    bridge.requestReboot();
+                                } else if (modelData.action === "power") {
+                                    bridge.requestShutdown();
+                                }
                             }
                         }
                     }
-                }
 
-                Item {
-                    width: parent.width
-                    height: 6
-                    visible: modelData.dividerAfter
+                    Item {
+                        width: parent.width
+                        height: 7
+                        visible: modelData.dividerAfter
 
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        height: 1
-                        color: Qt.rgba(1, 1, 1, 0.11)
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            height: 1
+                            color: Qt.rgba(1, 1, 1, 0.09)
+                        }
                     }
                 }
             }

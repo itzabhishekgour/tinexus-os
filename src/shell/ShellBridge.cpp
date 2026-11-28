@@ -2,8 +2,10 @@
 // ShellBridge.cpp — C++20 QObject Bridge for tinexus-shell
 // ============================================================================
 #include "ShellBridge.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
+#include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
 #include <common/dbus_power.hpp>
@@ -163,11 +165,20 @@ ShellBridge::ShellBridge(QObject* parent)
     m_brightness = 80;
 
     resolveLogoUrl();
+    reloadAppearance();
 
     // Defer all I/O, subprocess audio probing, .desktop scanning, and D-Bus subscription
     // until immediately after the TopBar maps cleanly onto the compositor output.
     QTimer::singleShot(0, this, [this]() {
         auto bus = QDBusConnection::sessionBus();
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
+                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
         bool addedOk = bus.connect(
             QString(),
             QStringLiteral("/org/freedesktop/Notifications"),
@@ -222,26 +233,29 @@ ShellBridge::ShellBridge(QObject* parent)
     m_audioTimer.start(8000);
 
     connect(&m_wifiTimer, &QTimer::timeout, this, [this]() {
-        syncWifiState(m_wifiFlyoutOpen);
+        // Active rescan only when flyout is open and user is not actively typing a password
+        syncWifiState(m_wifiFlyoutOpen && !m_wifiInputActive);
     });
-    m_wifiTimer.start(15000);
+    m_wifiTimer.start(4000);
 
     m_volumeApplyTimer.setSingleShot(true);
-    m_volumeApplyTimer.setInterval(40);
+    m_volumeApplyTimer.setInterval(35);
     connect(&m_volumeApplyTimer, &QTimer::timeout, this, [this]() {
         if (m_pendingVolume < 0 || m_audioWriting->exchange(true)) {
             if (m_pendingVolume >= 0 && !m_volumeApplyTimer.isActive()) {
-                m_volumeApplyTimer.start(40);
+                m_volumeApplyTimer.start(35);
             }
             return;
         }
         const int targetVol = m_pendingVolume;
-        const bool dragActive = m_draggingVolume;
+        const bool persistNow = m_pendingPersist || !m_draggingVolume;
+        const bool dragActive = m_draggingVolume && !m_pendingPersist;
         m_pendingVolume = -1;
+        m_pendingPersist = false;
         QPointer<ShellBridge> self(this);
         auto writingFlag = m_audioWriting;
-        std::thread([self, writingFlag, targetVol, dragActive]() {
-            hardware::AudioUtils::set_volume_percent(targetVol, /*persist=*/!dragActive, /*throttle=*/dragActive);
+        std::thread([self, writingFlag, targetVol, persistNow, dragActive]() {
+            hardware::AudioUtils::set_volume_percent(targetVol, /*persist=*/persistNow, /*throttle=*/dragActive);
             const int actualVol = hardware::AudioUtils::get_volume_percent();
             const bool actualMuted = hardware::AudioUtils::is_muted() || (actualVol == 0);
             if (!self) {
@@ -305,6 +319,17 @@ ShellBridge::~ShellBridge() = default;
 
 void ShellBridge::setShellWindow(QQuickWindow* window) {
     m_shellWindow = window;
+}
+
+void ShellBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const bool nextDark = st.dark_mode;
+    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+        m_accentColor = nextAccent;
+        m_darkMode = nextDark;
+        emit appearanceChanged();
+    }
 }
 
 void ShellBridge::syncBlurRegion(const QRegion& region) {
@@ -716,8 +741,11 @@ void ShellBridge::setVolume(int vol) {
         emit volumeChanged();
     }
     m_pendingVolume = vol;
+    if (!m_draggingVolume) {
+        m_pendingPersist = true;
+    }
     if (!m_volumeApplyTimer.isActive()) {
-        m_volumeApplyTimer.start(40);
+        m_volumeApplyTimer.start(m_draggingVolume ? 35 : 0);
     }
 }
 
@@ -761,11 +789,9 @@ void ShellBridge::beginVolumeDrag() {
 
 void ShellBridge::endVolumeDrag() {
     m_draggingVolume = false;
-    const int targetVol = m_volume;
-    QPointer<ShellBridge> self(this);
-    std::thread([self, targetVol]() {
-        hardware::AudioUtils::set_volume_percent(targetVol, /*persist=*/true, /*throttle=*/false);
-    }).detach();
+    m_pendingVolume = m_volume;
+    m_pendingPersist = true;
+    m_volumeApplyTimer.start(0);
 }
 
 void ShellBridge::beginBrightnessDrag() {
@@ -809,6 +835,7 @@ void ShellBridge::closeAllFlyouts() {
     m_wifiFlyoutOpen           = false;
     m_rebootConfirmationOpen   = false;
     m_shutdownConfirmationOpen = false;
+    m_wifiInputActive          = false;
 
     if (changed) {
         emit flyoutStateChanged();
@@ -834,7 +861,10 @@ void ShellBridge::setCalendarOpen(bool open) {
 }
 
 void ShellBridge::setNotificationsOpen(bool open) {
-    if (open) closeAllFlyouts();
+    if (open) {
+        closeAllFlyouts();
+        dismissToast();
+    }
     m_notificationsOpen = open;
     emit flyoutStateChanged();
 }
@@ -899,6 +929,9 @@ void ShellBridge::toggleCalendar() {
 void ShellBridge::toggleNotifications() {
     bool next = !m_notificationsOpen;
     closeAllFlyouts();
+    if (next) {
+        dismissToast();
+    }
     m_notificationsOpen = next;
     emit flyoutStateChanged();
 }
@@ -961,9 +994,11 @@ void ShellBridge::syncWifiState(bool activeRescan) {
         std::string radio = trim_shell_str(run_shell_nmcli({"radio", "wifi"}, 1200, &rc));
         bool enabled = (radio != "disabled");
 
-        // Check if any ethernet/wifi device is connected
+        // Check if ethernet/wifi devices are connected separately
         bool anyConnected = false;
-        int bestBars = 0;
+        bool wifiConnected = false;
+        bool ethConnected = false;
+        int wifiBars = 0;
         std::string dev_raw = run_shell_nmcli({"-t", "-f", "TYPE,STATE", "dev"}, 1200, &rc);
         if (rc == 0) {
             std::istringstream diss(dev_raw);
@@ -972,7 +1007,8 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                 auto cols = split_nmcli_line(dline);
                 if (cols.size() >= 2 && cols[1] == "connected") {
                     anyConnected = true;
-                    if (cols[0] == "ethernet") bestBars = std::max(bestBars, 4);
+                    if (cols[0] == "ethernet") ethConnected = true;
+                    if (cols[0] == "wifi") wifiConnected = true;
                 }
             }
         }
@@ -1021,7 +1057,8 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     if (isAct) {
                         activeSsid = qSsid;
                         anyConnected = true;
-                        bestBars = std::max(bestBars, bars);
+                        wifiConnected = true;
+                        wifiBars = std::max(wifiBars, bars);
                     }
 
                     auto it = std::find_if(parsed.begin(), parsed.end(), [&](const NetTmp& n) { return n.ssid == qSsid; });
@@ -1078,25 +1115,39 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             }
         }
 
+        const int finalBars = wifiConnected ? wifiBars : (ethConnected ? 4 : 0);
         if (!self) {
             pollingFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, bestBars, activeSsid, ipAddr, statusMsg, nets]() {
+        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, wifiConnected, ethConnected, finalBars, activeSsid, ipAddr, statusMsg, nets]() {
             pollingFlag->store(false);
             if (!self) return;
             self->m_wifiScanning = false;
             self->m_wifiEnabled = enabled;
-            if (self->m_networkConnected != anyConnected || self->m_networkBars != bestBars) {
+            if (self->m_networkConnected != anyConnected ||
+                self->m_wifiConnected != wifiConnected ||
+                self->m_ethernetConnected != ethConnected ||
+                self->m_networkBars != finalBars) {
                 self->m_networkConnected = anyConnected;
-                self->m_networkBars = bestBars;
+                self->m_wifiConnected = wifiConnected;
+                self->m_ethernetConnected = ethConnected;
+                self->m_networkBars = finalBars;
                 emit self->networkChanged();
             }
+            const bool metaChanged = (self->m_connectedSsid != activeSsid ||
+                                      self->m_wifiIpAddress != ipAddr ||
+                                      self->m_wifiStatusMessage != statusMsg);
             self->m_connectedSsid = activeSsid;
             self->m_wifiIpAddress = ipAddr;
             self->m_wifiStatusMessage = statusMsg;
-            self->m_wifiNetworks = nets;
-            emit self->wifiChanged();
+            // Preserve existing ListView delegates while user is typing an inline Wi-Fi password
+            if (!self->m_wifiInputActive && self->m_wifiNetworks != nets) {
+                self->m_wifiNetworks = nets;
+                emit self->wifiChanged();
+            } else if (metaChanged) {
+                emit self->wifiChanged();
+            }
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -1194,6 +1245,10 @@ void ShellBridge::disconnectWifi() {
             self->syncWifiState(false);
         }, Qt::QueuedConnection);
     }).detach();
+}
+
+void ShellBridge::setWifiInputActive(bool active) {
+    m_wifiInputActive = active;
 }
 
 void ShellBridge::clearNotifications() {
@@ -1484,16 +1539,18 @@ void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QSt
     m_notifications.prepend(item);
     emit notificationsChanged();
 
-    // Show popup toast
-    m_toastTitle = item[QStringLiteral("title")].toString();
-    m_toastMessage = body;
-    m_toastIcon = item[QStringLiteral("icon")].toString();
-    emit toastContentChanged();
+    // Show popup toast only when Notification Center is closed
+    if (!m_notificationsOpen) {
+        m_toastTitle = item[QStringLiteral("title")].toString();
+        m_toastMessage = body;
+        m_toastIcon = item[QStringLiteral("icon")].toString();
+        emit toastContentChanged();
 
-    setToastVisible(true);
+        setToastVisible(true);
 
-    int duration = (expireTimeout > 0) ? expireTimeout : 5000;
-    m_toastTimer.start(duration);
+        int duration = (expireTimeout > 0) ? expireTimeout : 5000;
+        m_toastTimer.start(duration);
+    }
 }
 
 void ShellBridge::toggleMediaPlayback() {

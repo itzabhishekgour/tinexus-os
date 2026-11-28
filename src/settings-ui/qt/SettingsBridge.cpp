@@ -190,22 +190,34 @@ void SettingsBridge::loadConfig() {
     std::ifstream in(config_path);
     if (!in.is_open()) return;
 
+    int loadedAccentIdx = 0;
+    int loadedWallIdx = 0;
+    QString loadedTheme = QStringLiteral("Dark");
+    QString loadedWallPath;
+
     std::string line;
     while (std::getline(in, line)) {
         auto pos = line.find('=');
         if (pos == std::string::npos) continue;
 
-        if (line.starts_with("accent_index")) {
-            try { m_personalization->setAccentIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("selected_wallpaper_idx")) {
-            try { m_personalization->setSelectedWallpaperIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
-        } else if (line.starts_with("theme_mode")) {
-            std::string mode = line.substr(pos + 1);
-            auto f = mode.find_first_not_of(" \t\"");
-            auto l = mode.find_last_not_of(" \t\"\r");
+        auto stripQuotes = [](std::string raw) -> QString {
+            auto f = raw.find_first_not_of(" \t\"");
+            auto l = raw.find_last_not_of(" \t\"\r");
             if (f != std::string::npos && l != std::string::npos && l >= f) {
-                m_personalization->setThemeMode(QString::fromStdString(mode.substr(f, l - f + 1)));
+                return QString::fromStdString(raw.substr(f, l - f + 1));
             }
+            return {};
+        };
+
+        if (line.starts_with("accent_index")) {
+            try { loadedAccentIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
+        } else if (line.starts_with("selected_wallpaper_idx")) {
+            try { loadedWallIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
+        } else if (line.starts_with("wallpaper_path")) {
+            loadedWallPath = stripQuotes(line.substr(pos + 1));
+        } else if (line.starts_with("theme_mode")) {
+            QString tm = stripQuotes(line.substr(pos + 1));
+            if (!tm.isEmpty()) loadedTheme = tm;
         } else if (line.starts_with("display_scale_idx")) {
             try { m_display->setDisplayScaleIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("night_light")) {
@@ -230,6 +242,8 @@ void SettingsBridge::loadConfig() {
             m_privacy->setSandboxEnabled(line.find("true") != std::string::npos);
         }
     }
+
+    m_personalization->applyLoadedConfig(loadedAccentIdx, loadedTheme, loadedWallPath, loadedWallIdx);
 }
 
 void SettingsBridge::saveConfig() {
