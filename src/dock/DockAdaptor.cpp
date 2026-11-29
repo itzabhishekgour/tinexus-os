@@ -107,6 +107,10 @@ void DockAdaptor::ForceQuitApp(const QString& appId) {
     if (m_bridge) m_bridge->forceQuitApp(appId);
 }
 
+void DockAdaptor::SetDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators) {
+    if (m_bridge) m_bridge->applyDockPreferences(iconSize, magnification, magnifyScale, autoHide, showIndicators);
+}
+
 } // namespace tinexus::dock
 
 #include "moc_DockAdaptor.cpp"

@@ -54,6 +54,15 @@ static fs::path getDockConfigPath() {
     return fs::path(home ? home : "/tmp") / ".config" / "tinexus" / "dock.toml";
 }
 
+static fs::path getSettingsConfigPath() {
+    const char* xdgConfig = std::getenv("XDG_CONFIG_HOME");
+    if (xdgConfig && *xdgConfig) {
+        return fs::path(xdgConfig) / "tinexus" / "settings.toml";
+    }
+    const char* home = std::getenv("HOME");
+    return fs::path(home ? home : "/tmp") / ".config" / "tinexus" / "settings.toml";
+}
+
 DockBridge::DockBridge(QObject* parent)
     : QObject(parent)
 {
@@ -264,7 +273,7 @@ void DockBridge::recomputeLayout(bool syncIpc) {
             width += 1.0;
         } else {
             double scale = icon.scaleSpring.value;
-            width += BASE_SIZE * scale;
+            width += m_baseSize * scale;
         }
     }
     width += GAP * static_cast<double>(std::max(0, static_cast<int>(m_icons.size()) - 1));
@@ -277,7 +286,7 @@ void DockBridge::recomputeLayout(bool syncIpc) {
         double itemW = 1.0;
         if (icon.iconType != QStringLiteral("separator")) {
             double scale = icon.scaleSpring.value;
-            itemW = BASE_SIZE * scale;
+            itemW = m_baseSize * scale;
         }
         icon.centerX = curX + itemW / 2.0;
         curX += itemW + GAP;
@@ -301,12 +310,13 @@ void DockBridge::handleHover(double mouseX) {
     for (size_t i = 0; i < m_icons.size(); ++i) {
         auto& icon = m_icons[i];
         double target = 1.0;
-        if (m_mouseX >= 0.0 && icon.iconType != QStringLiteral("separator")) {
+        if (m_magnifyEnabled && m_maxScale > 1.01 &&
+            m_mouseX >= 0.0 && icon.iconType != QStringLiteral("separator")) {
             const double dist = std::abs(m_mouseX - icon.centerX);
             if (dist < INFLUENCE_R) {
                 const double norm = std::clamp(dist / INFLUENCE_R, 0.0, 1.0);
                 const double bell = (1.0 - norm * norm);
-                target = 1.0 + (MAX_SCALE - 1.0) * (bell * bell);
+                target = 1.0 + (m_maxScale - 1.0) * (bell * bell);
             }
         }
 
@@ -317,7 +327,7 @@ void DockBridge::handleHover(double mouseX) {
         }
 
         double scale = icon.scaleSpring.value;
-        double half = (BASE_SIZE * scale) / 2.0 + (GAP * 0.50);
+        double half = (m_baseSize * scale) / 2.0 + (GAP * 0.50);
         if (icon.iconType != QStringLiteral("separator") && std::abs(m_mouseX - icon.centerX) <= half) {
             m_hoveredIndex = static_cast<int>(i);
         }
@@ -433,8 +443,12 @@ void DockBridge::attachModel(DockModel* model) {
     m_model = model;
     if (!m_model) return;
 
-    m_autoHideEnabled = m_model->autoHideEnabled();
-    emit autoHideEnabledChanged(m_autoHideEnabled);
+    if (m_hasSettingsAutoHide) {
+        m_model->setAutoHideEnabled(m_autoHideEnabled);
+    } else {
+        m_autoHideEnabled = m_model->autoHideEnabled();
+        emit autoHideEnabledChanged(m_autoHideEnabled);
+    }
 
     connect(m_model, &DockModel::dockItemsChanged, this, &DockBridge::syncFromModel);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &DockBridge::syncFromModel);
@@ -503,10 +517,28 @@ void DockBridge::syncFromModel() {
         newIcons.push_back(std::move(icon));
     }
 
+    std::vector<QString> oldIds;
+    oldIds.reserve(m_icons.size());
+    for (const auto& old : m_icons) {
+        oldIds.push_back(old.appId);
+    }
+
     m_icons = std::move(newIcons);
     recomputeLayout();
     emit layoutChanged();
     emit iconsChanged();
+    bool structureChanged = (oldIds.size() != m_icons.size());
+    if (!structureChanged) {
+        for (size_t i = 0; i < m_icons.size(); ++i) {
+            if (oldIds[i] != m_icons[i].appId) {
+                structureChanged = true;
+                break;
+            }
+        }
+    }
+    if (structureChanged) {
+        emit iconStructureChanged();
+    }
     if (anyLaunching) {
         requestAnimation();
     }
@@ -568,7 +600,82 @@ void DockBridge::setAutoHideEnabled(bool val) {
         if (m_dockWindow) {
             m_dockWindow->setAutoHideEnabled(m_autoHideEnabled);
         }
+        if (!m_applyingFromSettings) {
+            QDBusConnection bus = QDBusConnection::sessionBus();
+            if (bus.isConnected()) {
+                QDBusMessage msg = QDBusMessage::createMethodCall(
+                    tinexus::common::dbus::qservice::Settings(),
+                    tinexus::common::dbus::qpath::Settings(),
+                    tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("SetValue")
+                );
+                msg << QStringLiteral("dock_auto_hide") << QVariant::fromValue(QDBusVariant(m_autoHideEnabled));
+                bus.send(msg);
+            }
+        }
     }
+}
+
+void DockBridge::applyAutoHideFromSettings(bool val) {
+    m_hasSettingsAutoHide = true;
+    m_applyingFromSettings = true;
+    setAutoHideEnabled(val);
+    m_applyingFromSettings = false;
+}
+
+void DockBridge::setIconSizeInternal(int size) {
+    const double clamped = static_cast<double>(std::clamp(size, 36, 72));
+    if (std::abs(m_baseSize - clamped) >= 0.5) {
+        m_baseSize = clamped;
+        recomputeLayout(true);
+        emit layoutChanged();
+        emit iconsChanged();
+    }
+}
+
+void DockBridge::setMagnifyEnabledInternal(bool enabled) {
+    if (m_magnifyEnabled != enabled) {
+        m_magnifyEnabled = enabled;
+        if (!m_magnifyEnabled) {
+            for (auto& icon : m_icons) {
+                icon.scaleSpring.target = 1.0;
+                if (m_reducedMotion) {
+                    icon.scaleSpring.value = 1.0;
+                    icon.scaleSpring.velocity = 0.0;
+                }
+            }
+            requestAnimation();
+        } else if (m_mouseX >= 0.0) {
+            handleHover(m_mouseX);
+        }
+        emit dockPreferencesChanged();
+    }
+}
+
+void DockBridge::setMaxScaleInternal(double scale) {
+    const double clamped = std::clamp(scale, 1.0, 1.8);
+    if (std::abs(m_maxScale - clamped) >= 0.005) {
+        m_maxScale = clamped;
+        if (m_magnifyEnabled && m_mouseX >= 0.0) {
+            handleHover(m_mouseX);
+        }
+        emit dockPreferencesChanged();
+    }
+}
+
+void DockBridge::setShowIndicatorsInternal(bool enabled) {
+    if (m_showIndicators != enabled) {
+        m_showIndicators = enabled;
+        emit dockPreferencesChanged();
+    }
+}
+
+void DockBridge::applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators) {
+    setIconSizeInternal(iconSize);
+    setMagnifyEnabledInternal(magnification);
+    setMaxScaleInternal(magnifyScale);
+    applyAutoHideFromSettings(autoHide);
+    setShowIndicatorsInternal(showIndicators);
 }
 
 void DockBridge::setAutoHideState(int val) {
@@ -939,37 +1046,76 @@ void DockBridge::onMenuActionTriggered(const QString& action, const QString& app
     }
 }
 
-void DockBridge::loadConfig() {
-    fs::path configPath = getDockConfigPath();
-    if (!fs::exists(configPath)) {
-        tinexus::log::info("[DockBridge] No dock.toml found at '{}' — using defaults", configPath.string());
-        return;
-    }
+void DockBridge::loadSettingsConfig() {
+    fs::path settingsPath = getSettingsConfigPath();
+    if (!fs::exists(settingsPath)) return;
 
-    std::ifstream in(configPath);
-    if (!in.is_open()) {
-        tinexus::log::warn("[DockBridge] Could not open config file '{}'", configPath.string());
-        return;
-    }
+    std::ifstream in(settingsPath);
+    if (!in.is_open()) return;
 
     std::string line;
     while (std::getline(in, line)) {
+        auto hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
         auto pos = line.find('=');
         if (pos == std::string::npos) continue;
         std::string key = line.substr(0, pos);
         std::string val = line.substr(pos + 1);
 
-        // Trim whitespace
-        key.erase(0, key.find_first_not_of(" \t"));
-        key.erase(key.find_last_not_of(" \t") + 1);
-        val.erase(0, val.find_first_not_of(" \t\"'"));
-        val.erase(val.find_last_not_of(" \t\"'") + 1);
+        auto b1 = key.find_first_not_of(" \t\r\n");
+        if (b1 == std::string::npos) continue;
+        key = key.substr(b1, key.find_last_not_of(" \t\r\n") - b1 + 1);
+        auto b2 = val.find_first_not_of(" \t\r\n\"'");
+        if (b2 == std::string::npos) val.clear();
+        else val = val.substr(b2, val.find_last_not_of(" \t\r\n\"'") - b2 + 1);
 
-        if (key == "auto_hide") {
-            m_autoHideEnabled = (val == "true" || val == "1");
-            tinexus::log::info("[DockBridge] Loaded auto_hide={} from {}", m_autoHideEnabled, configPath.string());
-        }
+        try {
+            if (key == "dock_icon_size") {
+                setIconSizeInternal(std::stoi(val));
+            } else if (key == "dock_magnification") {
+                setMagnifyEnabledInternal(val == "true" || val == "1");
+            } else if (key == "dock_magnify_scale") {
+                setMaxScaleInternal(std::stod(val));
+            } else if (key == "dock_auto_hide") {
+                m_autoHideEnabled = (val == "true" || val == "1");
+                m_hasSettingsAutoHide = true;
+            } else if (key == "dock_show_indicators") {
+                setShowIndicatorsInternal(val == "true" || val == "1");
+            }
+        } catch (...) {}
     }
+}
+
+void DockBridge::loadConfig() {
+    fs::path configPath = getDockConfigPath();
+    if (fs::exists(configPath)) {
+        std::ifstream in(configPath);
+        if (!in.is_open()) {
+            tinexus::log::warn("[DockBridge] Could not open config file '{}'", configPath.string());
+        } else {
+            std::string line;
+            while (std::getline(in, line)) {
+                auto pos = line.find('=');
+                if (pos == std::string::npos) continue;
+                std::string key = line.substr(0, pos);
+                std::string val = line.substr(pos + 1);
+
+                key.erase(0, key.find_first_not_of(" \t"));
+                key.erase(key.find_last_not_of(" \t") + 1);
+                val.erase(0, val.find_first_not_of(" \t\"'"));
+                val.erase(val.find_last_not_of(" \t\"'") + 1);
+
+                if (key == "auto_hide") {
+                    m_autoHideEnabled = (val == "true" || val == "1");
+                    tinexus::log::info("[DockBridge] Loaded auto_hide={} from {}", m_autoHideEnabled, configPath.string());
+                }
+            }
+        }
+    } else {
+        tinexus::log::info("[DockBridge] No dock.toml found at '{}' — using defaults", configPath.string());
+    }
+
+    loadSettingsConfig();
 }
 
 void DockBridge::emptyTrash() {
@@ -1142,11 +1288,11 @@ void DockBridge::setupDBus() {
             SLOT(onDBusNotifyFocusChanged(QString, bool))
         );
         bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
-                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+                    QStringLiteral("ConfigChanged"), this, SLOT(onSettingsConfigChanged(QString,QDBusVariant)));
         bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
                     QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
         bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
-                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+                    QStringLiteral("ConfigChanged"), this, SLOT(onSettingsConfigChanged(QString,QDBusVariant)));
         bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
                     QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
         tinexus::log::info("[DockBridge] Registered on session D-Bus as {} at {}",
@@ -1154,6 +1300,31 @@ void DockBridge::setupDBus() {
                            tinexus::common::dbus::path::Dock);
     } else {
         tinexus::log::warn("[DockBridge] Session D-Bus not connected — running in standalone mode");
+    }
+}
+
+void DockBridge::onSettingsConfigChanged(const QString& key, const QDBusVariant& value) {
+    const QString lower = key.trimmed().toLower();
+    const QVariant val = value.variant();
+    if (lower == QStringLiteral("dock_icon_size")) {
+        bool ok = false;
+        const int sz = val.toInt(&ok);
+        if (ok) setIconSizeInternal(sz);
+    } else if (lower == QStringLiteral("dock_magnification")) {
+        setMagnifyEnabledInternal(val.toBool());
+    } else if (lower == QStringLiteral("dock_magnify_scale")) {
+        bool ok = false;
+        const double sc = val.toDouble(&ok);
+        if (ok) setMaxScaleInternal(sc);
+    } else if (lower == QStringLiteral("dock_auto_hide")) {
+        applyAutoHideFromSettings(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_indicators")) {
+        setShowIndicatorsInternal(val.toBool());
+    } else if (lower == QStringLiteral("all")) {
+        loadSettingsConfig();
+        reloadAppearance();
+    } else {
+        reloadAppearance();
     }
 }
 

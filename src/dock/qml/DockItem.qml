@@ -20,6 +20,7 @@ Item {
     property bool   isPressed:       false
     property bool   isRunning:       false
     property bool   isActive:        false
+    property bool   showIndicators:  true
     property bool   needsAttention:  false
     property bool   isLaunching:     false
     property int    toplevelCount:   0
@@ -56,9 +57,14 @@ Item {
     property real magnifySpread: 136.0
     property real maxScale:      1.38
     property real externalScale: 1.0
+    property Item dockHoverTarget: null
+    readonly property alias pointerHovering: mouseArea.containsMouse
 
     signal clicked()
     signal contextMenuRequested()
+    signal hoverEntered(real globalX, real globalY)
+    signal hoverMoved(real globalX, real globalY)
+    signal hoverExited()
     signal dragStarted(int index, real globalX, real globalY, string appId)
     signal dragMoved(real globalX, real globalY)
     signal dragFinished(real globalX, real globalY)
@@ -518,7 +524,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y:                        root.pillFloorY > 0 ? (root.pillFloorY - root.y - height / 2.0) : (root.height + 3)
         spacing:                  4
-        visible:                  root.isRunning && root.iconType !== "separator"
+        visible:                  root.showIndicators && root.isRunning && root.iconType !== "separator"
 
         Repeater {
             model: root.isRunning ? Math.min(3, Math.max(1, root.toplevelCount)) : 0
@@ -615,6 +621,7 @@ Item {
         id: mouseArea
         anchors.fill:    parent
         enabled:         root.iconType !== "separator"
+        hoverEnabled:    true
         cursorShape:     dragActive ? Qt.ClosedHandCursor : (root.isLaunching ? Qt.BusyCursor : Qt.PointingHandCursor)
         z:               20
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -640,6 +647,15 @@ Item {
             }
         }
 
+        onEntered: {
+            const pt = root.mapToItem(root.dockHoverTarget, mouseArea.mouseX, mouseArea.mouseY)
+            root.hoverEntered(pt.x, pt.y)
+        }
+
+        onExited: {
+            root.hoverExited()
+        }
+
         onPressed: function(mouse) {
             pressOrigin = Qt.point(mouse.x, mouse.y)
             pressSceneOrigin = root.mapToItem(null, mouse.x, mouse.y)
@@ -648,6 +664,8 @@ Item {
         }
 
         onPositionChanged: function(mouse) {
+            const hoverPt = root.mapToItem(root.dockHoverTarget, mouse.x, mouse.y)
+            root.hoverMoved(hoverPt.x, hoverPt.y)
             if (mouse.buttons & Qt.LeftButton) {
                 const pt = root.mapToItem(null, mouse.x, mouse.y)
                 if (!dragActive && root.isDraggable) {

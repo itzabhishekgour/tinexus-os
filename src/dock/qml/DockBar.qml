@@ -50,18 +50,66 @@ Window {
         readonly property real gap:            typeof bridge !== "undefined" ? bridge.gap      : 14.0
         readonly property real dockPad:        typeof bridge !== "undefined" ? bridge.dockPad  : 16.0
         readonly property real botMargin:      typeof bridge !== "undefined" ? bridge.dockBotMargin : 14.0
-        readonly property real pillRadius:     22.0
-        readonly property real iconRadius:     11.5
+        readonly property real pillRadius:     Math.round(pillHeight * (22.0 / 68.0))
+        readonly property real iconRadius:     Math.round(baseSize * (11.5 / 48.0))
         readonly property real pillHeight:     typeof bridge !== "undefined" ? bridge.pillHeight : 68.0
-        readonly property real windowHeight:   pillHeight + baseSize * 0.85 + 64 // headroom for fisheye, tooltip, & bottom shadow
+        readonly property real maxScale:       typeof bridge !== "undefined" ? bridge.maxScale : 1.38
+        readonly property real windowHeight:   pillHeight + Math.max(40.0, baseSize * Math.max(0.85, maxScale - 1.0 + 0.35)) + 64 // headroom for fisheye, tooltip, & bottom shadow
         readonly property real separatorWidth: 1.0
         readonly property real separatorHeight: baseSize * 0.55
     }
 
-    // ── Mouse tracking (single MouseArea drives ALL fisheye) ─────────────────
+    // ── Mouse tracking (single MouseArea + DockItem forwarding drives ALL fisheye) ──
     property real globalMouseX: (typeof bridge !== "undefined" && bridge.hoveredIndex >= 0 && bridge.hoveredIndex < bridge.icons.length) ? bridge.icons[bridge.hoveredIndex].centerX : -1.0
     property real globalMouseY: -1.0
     property bool mouseInDock:  (typeof bridge !== "undefined" && bridge.hoveredIndex >= 0)
+
+    function isAnyIconHovered() {
+        for (let i = 0; i < iconRepeater.count; ++i) {
+            const item = iconRepeater.itemAt(i)
+            if (item && item.pointerHovering) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function updateDockHover(winX, winY) {
+        hoverExitDebounceTimer.stop()
+        hideDebounceTimer.stop()
+        rootWindow.globalMouseX = winX
+        rootWindow.globalMouseY = winY
+        rootWindow.mouseInDock  = true
+
+        if (rootWindow.autoHide && (rootWindow.autoHideState === "HIDDEN" || rootWindow.autoHideState === "PEAKING")) {
+            rootWindow.autoHideState = "VISIBLE"
+            if (typeof bridge !== "undefined") bridge.setAutoHideState(0)
+        }
+
+        if (typeof bridge !== "undefined") bridge.handleHover(winX)
+    }
+
+    function scheduleDockHoverExit() {
+        hoverExitDebounceTimer.restart()
+    }
+
+    Timer {
+        id: hoverExitDebounceTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            if (globalHoverArea.containsMouse || rootWindow.isAnyIconHovered() || rootWindow.isDraggingIcon) {
+                return
+            }
+            rootWindow.globalMouseX = -1.0
+            rootWindow.globalMouseY = -1.0
+            rootWindow.mouseInDock  = false
+            if (typeof bridge !== "undefined") bridge.resetHover()
+            if (rootWindow.autoHide) {
+                hideDebounceTimer.restart()
+            }
+        }
+    }
 
     // Derived pill geometry from bridge
     readonly property real pillWidth: typeof bridge !== "undefined" ? bridge.pillWidth : 380.0
@@ -79,7 +127,7 @@ Window {
             dockWindow.updateInputRegion(sx, Math.max(0, rootWindow.height - 2), sw, 2);
         } else {
             const rx = Math.max(0, Math.floor(rootWindow.pillX - 10));
-            const ry = Math.max(0, Math.floor(rootWindow.pillY - dockConstants.baseSize * 0.85 - 25));
+            const ry = Math.max(0, Math.floor(rootWindow.pillY - dockConstants.baseSize * Math.max(0.85, dockConstants.maxScale - 1.0 + 0.35) - 25));
             const rw = Math.ceil(rootWindow.pillWidth + 20);
             const rh = Math.ceil(rootWindow.height - ry);
             dockWindow.updateInputRegion(rx, ry, rw, rh);
@@ -197,52 +245,22 @@ Window {
             x: Math.max(0, rootWindow.pillX - 10)
             y: rootWindow.autoHideState === "HIDDEN"
                ? Math.max(0, rootWindow.height - 4)
-               : Math.max(0, rootWindow.pillY - dockConstants.baseSize * 0.85 - 25)
+               : Math.max(0, rootWindow.pillY - dockConstants.baseSize * Math.max(0.85, dockConstants.maxScale - 1.0 + 0.35) - 25)
             width: rootWindow.pillWidth + 20
             height: rootWindow.height - y
             hoverEnabled: true
             acceptedButtons: Qt.NoButton
-            cursorShape: Qt.ArrowCursor
 
             onEntered: {
-                rootWindow.mouseInDock = true
-                hideDebounceTimer.stop()
-                if (rootWindow.autoHide && (rootWindow.autoHideState === "HIDDEN" || rootWindow.autoHideState === "PEAKING")) {
-                    rootWindow.autoHideState = "VISIBLE"
-                    if (typeof bridge !== "undefined") bridge.setAutoHideState(0)
-                }
+                rootWindow.updateDockHover(x + mouseX, y + mouseY)
             }
 
             onPositionChanged: function(mouse) {
-                // Map local coordinate to window coordinate
-                const winX = x + mouse.x
-                const winY = y + mouse.y
-                rootWindow.globalMouseX = winX
-                rootWindow.globalMouseY = winY
-                rootWindow.mouseInDock = true
-
-                // Cancel hide debounce if pointer is active in dock
-                hideDebounceTimer.stop()
-
-                // If currently hidden or peaking, reveal immediately on contact
-                if (rootWindow.autoHide && (rootWindow.autoHideState === "HIDDEN" || rootWindow.autoHideState === "PEAKING")) {
-                    rootWindow.autoHideState = "VISIBLE"
-                    if (typeof bridge !== "undefined") bridge.setAutoHideState(0)
-                }
-
-                if (typeof bridge !== "undefined") bridge.handleHover(winX)
+                rootWindow.updateDockHover(x + mouse.x, y + mouse.y)
             }
 
             onExited: {
-                rootWindow.globalMouseX = -1.0
-                rootWindow.globalMouseY = -1.0
-                rootWindow.mouseInDock  = false
-                if (typeof bridge !== "undefined") bridge.resetHover()
-
-                // Start 300ms hide debounce timer when pointer exits
-                if (rootWindow.autoHide) {
-                    hideDebounceTimer.restart()
-                }
+                rootWindow.scheduleDockHoverExit()
             }
         }
 
@@ -338,21 +356,24 @@ Window {
             // ────────────────────────────────────────────────────────────────
             Repeater {
                 id: iconRepeater
-                model: typeof bridge !== "undefined" ? bridge.icons : []
+                model: typeof bridge !== "undefined" ? bridge.iconCount : 0
 
                 delegate: DockItem {
                     id: iconDelegate
                     z: 10
 
-                    // Data from DockBridge QVariantList
-                    readonly property var  md:        modelData
-                    readonly property real bounceOff: md.bounceOffset
+                    // Data from DockBridge QVariantList (reactive without recreating delegate items)
+                    readonly property var md: (typeof bridge !== "undefined" && bridge.icons && index >= 0 && index < bridge.icons.length)
+                        ? bridge.icons[index]
+                        : ({ appId: "", label: "", iconType: "separator", centerX: 0, bounceOffset: 0, appState: 0 })
+                    readonly property real bounceOff: md.bounceOffset !== undefined ? md.bounceOffset : 0.0
                     readonly property bool isSep:     md.iconType === "separator"
 
                     // Pure QML Fisheye Math Inputs
-                    cursorX:       rootWindow.globalMouseX
-                    mouseInDock:   rootWindow.mouseInDock
-                    centerX:       md.centerX
+                    dockHoverTarget: rootItem
+                    cursorX:         rootWindow.globalMouseX
+                    mouseInDock:     rootWindow.mouseInDock
+                    centerX:         md.centerX
 
                     // Slice 5: Drag & Rearrange binding
                     itemIndex:      index
@@ -361,9 +382,10 @@ Window {
                     // Geometry (single unified source of truth from DockBridge spring math)
                     readonly property real baseSize: dockConstants.baseSize
                     baseIconSize: dockConstants.baseSize
+                    maxScale: dockConstants.maxScale
                     externalScale: (!isSep && md.scale !== undefined) ? md.scale : 1.0
                     readonly property real iconSize: baseSize * scaleFactor
-                    readonly property real iconBaseY: rootWindow.pillY + 7.0
+                    readonly property real iconBaseY: rootWindow.pillY + Math.round((dockConstants.pillHeight - dockConstants.baseSize) * 0.35)
                     readonly property real liftY: iconBaseY - (iconSize - baseSize) - (Math.abs(bounceOff) * 38.0)
 
                     visible: true
@@ -416,6 +438,7 @@ Window {
                     badgeCount:    md.badgeCount !== undefined ? md.badgeCount : 0
                     isRunning:     md.isRunning !== undefined ? md.isRunning : (md.appState > 0)
                     isActive:      md.isActive !== undefined ? md.isActive : (md.appState === 1)
+                    showIndicators: typeof bridge !== "undefined" ? bridge.showIndicators : true
                     needsAttention: md.needsAttention !== undefined ? md.needsAttention : false
                     isLaunching:    md.isLaunching === true
                     toplevelCount: md.toplevelCount !== undefined ? md.toplevelCount : (md.appState > 0 ? 1 : 0)
@@ -426,6 +449,15 @@ Window {
                     }
                     onContextMenuRequested: {
                         if (typeof bridge !== "undefined") bridge.requestContextMenu(index)
+                    }
+                    onHoverEntered: function(gx, gy) {
+                        rootWindow.updateDockHover(gx, gy)
+                    }
+                    onHoverMoved: function(gx, gy) {
+                        rootWindow.updateDockHover(gx, gy)
+                    }
+                    onHoverExited: {
+                        rootWindow.scheduleDockHoverExit()
                     }
 
                     // Slice 5: Drag gesture handlers (live visual slot shifting without mid-drag model resets)

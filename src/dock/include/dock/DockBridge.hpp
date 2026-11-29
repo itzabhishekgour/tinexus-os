@@ -21,6 +21,7 @@
 #include <QtCore/QUrl>
 #include <QtCore/QRect>
 #include <QtCore/QFileSystemWatcher>
+#include <QtDBus/QDBusVariant>
 #include <common/SpringStatePortable.hpp>
 #include <memory>
 #include <vector>
@@ -76,14 +77,18 @@ class DockBridge : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QVariantList icons READ iconsList NOTIFY iconsChanged)
+    Q_PROPERTY(int iconCount READ iconCount NOTIFY iconStructureChanged)
     Q_PROPERTY(int hoveredIndex READ hoveredIndex NOTIFY hoverChanged)
     Q_PROPERTY(double pillWidth READ pillWidth NOTIFY layoutChanged)
-    Q_PROPERTY(double pillHeight READ pillHeight CONSTANT)
-    Q_PROPERTY(double baseSize READ baseSize CONSTANT)
+    Q_PROPERTY(double pillHeight READ pillHeight NOTIFY layoutChanged)
+    Q_PROPERTY(double baseSize READ baseSize NOTIFY layoutChanged)
     Q_PROPERTY(double gap READ gap CONSTANT)
     Q_PROPERTY(double dockPad READ dockPad CONSTANT)
     Q_PROPERTY(double dockBotMargin READ dockBotMargin CONSTANT)
-    Q_PROPERTY(double exclusiveZone READ exclusiveZone CONSTANT)
+    Q_PROPERTY(double exclusiveZone READ exclusiveZone NOTIFY layoutChanged)
+    Q_PROPERTY(bool magnifyEnabled READ magnifyEnabled NOTIFY dockPreferencesChanged)
+    Q_PROPERTY(double maxScale READ maxScale NOTIFY dockPreferencesChanged)
+    Q_PROPERTY(bool showIndicators READ showIndicators NOTIFY dockPreferencesChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
@@ -108,14 +113,18 @@ public:
     ~DockBridge() override;
 
     [[nodiscard]] QVariantList iconsList() const;
+    [[nodiscard]] int iconCount() const { return static_cast<int>(m_icons.size()); }
     [[nodiscard]] int hoveredIndex() const { return m_hoveredIndex; }
     [[nodiscard]] double pillWidth() const { return m_pillWidth; }
-    [[nodiscard]] double pillHeight() const { return PILL_HEIGHT; }
-    [[nodiscard]] double baseSize() const { return BASE_SIZE; }
+    [[nodiscard]] double pillHeight() const { return m_baseSize + 20.0; }
+    [[nodiscard]] double baseSize() const { return m_baseSize; }
     [[nodiscard]] double gap() const { return GAP; }
     [[nodiscard]] double dockPad() const { return DOCK_PAD; }
     [[nodiscard]] double dockBotMargin() const { return DOCK_BOT_MARGIN; }
-    [[nodiscard]] double exclusiveZone() const { return DOCK_BOT_MARGIN + PILL_HEIGHT + 8.0; } // 84.0
+    [[nodiscard]] double exclusiveZone() const { return DOCK_BOT_MARGIN + pillHeight() + 8.0; }
+    [[nodiscard]] bool magnifyEnabled() const { return m_magnifyEnabled; }
+    [[nodiscard]] double maxScale() const { return m_maxScale; }
+    [[nodiscard]] bool showIndicators() const { return m_showIndicators; }
     [[nodiscard]] bool reducedMotion() const { return m_reducedMotion; }
     void setReducedMotion(bool val);
 
@@ -185,6 +194,7 @@ public:
 
 signals:
     void iconsChanged();
+    void iconStructureChanged();
     void hoverChanged();
     void layoutChanged();
     void reducedMotionChanged();
@@ -193,6 +203,7 @@ signals:
     void revealRequested();
     void hideRequested();
     void dropTargetChanged(int index);
+    void dockPreferencesChanged();
 
 public slots:
     void syncFromModel();
@@ -201,6 +212,8 @@ public slots:
     // D-Bus slots: window state change handlers
 public slots:
     void reloadAppearance();
+    void onSettingsConfigChanged(const QString& key, const QDBusVariant& value);
+    void applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators);
 
     QString accentColor() const { return m_accentColor; }
     bool darkMode() const { return m_darkMode; }
@@ -230,7 +243,13 @@ private:
     void recomputeLayout(bool syncIpc = true);
     void requestAnimation();
     void loadConfig();
+    void loadSettingsConfig();
     void saveConfig();
+    void applyAutoHideFromSettings(bool val);
+    void setIconSizeInternal(int size);
+    void setMagnifyEnabledInternal(bool enabled);
+    void setMaxScaleInternal(double scale);
+    void setShowIndicatorsInternal(bool enabled);
     void setupAppAndIconWatcher();
     void sendAppLaunchingIpc(const QString& appId);
 
@@ -248,6 +267,12 @@ private:
     double m_screenX{0.0};
     double m_screenY{0.0};
     double m_pillWidth{0.0};
+    double m_baseSize{BASE_SIZE};
+    bool   m_magnifyEnabled{true};
+    double m_maxScale{MAX_SCALE};
+    bool   m_showIndicators{true};
+    bool   m_applyingFromSettings{false};
+    bool   m_hasSettingsAutoHide{false};
     bool   m_reducedMotion{false};
     bool   m_autoHideEnabled{false};
     int    m_autoHideState{0}; // 0=Visible, 1=Peaking, 2=Hidden
