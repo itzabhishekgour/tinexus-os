@@ -22,6 +22,9 @@ mountpoint -q /mnt/workdisk || mount -o loop "$BUILD_DIR/workdisk.img" /mnt/work
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/extracted" "$WORK_DIR/isomnt_init"
 
+echo "[INFO] Ensuring rootfs overlay mounts before staging firmware/modules..."
+bash /workspace/tools/ensure_mounts.sh >/dev/null 2>&1 || true
+
 echo "[INFO] Mounting original ISO to obtain base initramfs..."
 mount -o loop,ro "$ORIG_ISO" "$WORK_DIR/isomnt_init"
 cp -f "$WORK_DIR/isomnt_init/boot/initramfs.img" "$WORK_DIR/initramfs_orig.img"
@@ -41,11 +44,108 @@ sed -i 's@exec switch_root -c /dev/console /newroot /usr/bin/tinexus-serviced@ex
 if ! grep -q "mount --move /mnt /newroot/run/live/medium" init; then
     sed -i 's@log_step "STEP 11:@mkdir -p /newroot/run/live/medium\n/bin/mount --move /mnt /newroot/run/live/medium 2>/dev/null || true\nlog_step "STEP 11:@g' init
 fi
-# Eliminate triplicated logging lines from log_step
+# Eliminate console log leaks & inject quiet/debug-gated logging + splash progress markers (pure POSIX awk/sed)
+awk '
+BEGIN { skipping = 0; }
+/^# (Re-open stdin, stdout, stderr on \/dev\/console|Parse debug \/ shell break flags)/ {
+    print "# Parse debug / shell break flags BEFORE binding any stdio to /dev/console"
+    print "IS_DEBUG=0"
+    print "CMDLINE=\"\""
+    print "if [ -f /proc/cmdline ]; then"
+    print "    CMDLINE=$(cat /proc/cmdline)"
+    print "    case \"$CMDLINE\" in"
+    print "        *tinexus.debug*|*rd.break*|*break*|*single*)"
+    print "            IS_DEBUG=1"
+    print "            ;;"
+    print "    esac"
+    print "fi"
+    print ""
+    print "mkdir -p /run/initramfs"
+    print "if [ \"$IS_DEBUG\" = \"1\" ]; then"
+    print "    if [ -c /dev/console ]; then"
+    print "        exec </dev/console >/dev/console 2>&1"
+    print "    fi"
+    print "else"
+    print "    exec >/run/initramfs/init.log 2>&1"
+    print "    printf '\''\\033[?25l\\033[?1c\\033[2J\\033[H'\'' > /dev/tty0 2>/dev/null || true"
+    print "    printf '\''\\033[?25l\\033[?1c\\033[2J\\033[H'\'' > /dev/tty1 2>/dev/null || true"
+    print "fi"
+    print ""
+    print "log_step() {"
+    print "    echo \">>> [TINEXUS-STEP] $1\" >> /run/initramfs/init.log"
+    print "    if [ \"$IS_DEBUG\" = \"1\" ]; then"
+    print "        echo \">>> [TINEXUS-STEP] $1\""
+    print "        echo \"<6>>>> [TINEXUS-STEP] $1\" > /dev/kmsg 2>/dev/null || true"
+    print "    fi"
+    print "}"
+    print ""
+    print "log_step \"STEP 1: Initramfs mounted /proc, /sys, /dev successfully.\""
+    print "if [ \"$IS_DEBUG\" = \"1\" ]; then"
+    print "    log_step \"DEBUG MODE ACTIVE (detected in cmdline: $CMDLINE)\""
+    print "fi"
+    print "echo 15 > /tmp/splash_progress 2>/dev/null || true"
+    print ""
+    print "# Start splash immediately at t ≈ 0s on simpledrm/efifb before hardware driver probing"
+    print "if [ \"$IS_DEBUG\" != \"1\" ] && [ -x /bin/tinexus-splash ]; then"
+    print "    /bin/tinexus-splash &"
+    print "fi"
+    skipping = 1
+    next
+}
+skipping == 1 {
+    if (/^log_step "STEP 2:/) {
+        skipping = 0
+        print $0
+    }
+    next
+}
+/^# Graphics modules loaded, start splash screen if present/ {
+    skip_late = 1
+    next
+}
+skip_late == 1 {
+    if (/^fi$/) {
+        skip_late = 0
+    }
+    next
+}
+{ print $0 }
+' init > init.tmp && mv init.tmp init
+
+# Strip any duplicate /dev/console or /dev/tty0 echoes and add splash progress milestones
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/console/d' init
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/tty0/d' init
+if ! grep -q "echo 40 > /tmp/splash_progress" init; then
+    sed -i 's@log_step "STEP 4:@echo 40 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 4:@' init
+    sed -i 's@log_step "STEP 6:@echo 70 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 6:@' init
+    sed -i 's@log_step "STEP 11:@echo 95 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 11:@' init
+fi
 
 chmod 0755 init
+grep -q "/bin/tinexus-splash &" init || { echo "[FATAL] /bin/tinexus-splash launch missing in init!"; exit 1; }
+if [ -f "$PROJECT_DIR/build/bin/tinexus-splash" ]; then
+    mkdir -p "$WORK_DIR/extracted/bin"
+    cp -f "$PROJECT_DIR/build/bin/tinexus-splash" "$WORK_DIR/extracted/bin/tinexus-splash"
+    chmod 0755 "$WORK_DIR/extracted/bin/tinexus-splash"
+fi
+    if [ -f "$PROJECT_DIR/build/bin/tinexus-splash" ]; then
+        (chroot /mnt/rootfs ldd /workspace/build/bin/tinexus-splash 2>/dev/null || ldd "$PROJECT_DIR/build/bin/tinexus-splash" 2>/dev/null || true) | sed -n 's/.*=> \(.*\) (0x.*/\1/p' | while read -r lib; do
+            src_lib="/mnt/rootfs$lib"
+            [ -f "$src_lib" ] || src_lib="$lib"
+            if [ -f "$src_lib" ]; then
+                mkdir -p "$WORK_DIR/extracted$(dirname "$lib")"
+                cp -Ln "$src_lib" "$WORK_DIR/extracted$lib" 2>/dev/null || cp -L "$src_lib" "$WORK_DIR/extracted$lib" 2>/dev/null || true
+            fi
+        done
+        (chroot /mnt/rootfs ldd /workspace/build/bin/tinexus-splash 2>/dev/null || ldd "$PROJECT_DIR/build/bin/tinexus-splash" 2>/dev/null || true) | sed -n 's/^[[:space:]]*\(\/.*\) (0x.*/\1/p' | while read -r ld_loader; do
+            src_ld="/mnt/rootfs$ld_loader"
+            [ -f "$src_ld" ] || src_ld="$ld_loader"
+            if [ -f "$src_ld" ]; then
+                mkdir -p "$WORK_DIR/extracted$(dirname "$ld_loader")"
+                cp -Ln "$src_ld" "$WORK_DIR/extracted$ld_loader" 2>/dev/null || cp -L "$src_ld" "$WORK_DIR/extracted$ld_loader" 2>/dev/null || true
+            fi
+        done
+    fi
 cp -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$WORK_DIR/extracted/tinexus-logo.png"
 
 echo "[INFO] Verifying patched /init script:"
@@ -57,6 +157,13 @@ if grep "switch_root" init | grep "tinexus-serviced" >/dev/null 2>&1; then
     exit 1
 fi
 grep -q "mount --move /mnt /newroot/run/live/medium" init || { echo "[FATAL] /newroot/run/live/medium move missing in init!"; exit 1; }
+
+# Fast boot optimization: replace slow fixed sleeps and redundant chroot fork with bounded polling
+sed -i 's/^sleep 2$/for _w in 1 2 3 4 5 6 7 8; do ls \/sys\/block\/sd* \/sys\/block\/nvme* \/sys\/block\/sr* \/sys\/block\/vd* >\/dev\/null 2>\&1 \&\& break; usleep 100000 2>\/dev\/null || sleep 1; done/' init
+sed -i 's/^    sleep 1$/    usleep 200000 2>\/dev\/null || sleep 1/' init
+sed -i '/^sleep 0\.5$/d' init
+sed -i '/chroot_test=/d' init
+sed -i '/df -h \/newroot/d' init
 
 echo "[INFO] Staging full GPU firmware (Intel i915/xe, AMD amdgpu/radeon) into initramfs..."
 FW_SRC_ROOT=""
@@ -114,7 +221,7 @@ if root and os.path.isdir(root):
         KVER_DIR="$(ls -1 "$MOD_SRC_BASE" 2>/dev/null | head -n 1)"
         if [ -n "$KVER_DIR" ] && [ -d "$MOD_SRC_BASE/$KVER_DIR" ]; then
             mkdir -p "$WORK_DIR/extracted/lib/modules/$KVER_DIR" "$WORK_DIR/extracted/lib/modules"
-            for mod_name in i915.ko xe.ko amdgpu.ko radeon.ko drm_suballoc_helper.ko drm_exec.ko gpu-sched.ko; do
+            for mod_name in i915.ko xe.ko amdgpu.ko radeon.ko drm_suballoc_helper.ko drm_exec.ko gpu-sched.ko usbnet.ko cdc_ether.ko cdc_ncm.ko cdc_eem.ko rndis_host.ko ipheth.ko; do
                 found_mod="$(find "$MOD_SRC_BASE/$KVER_DIR" -type f \( -name "$mod_name" -o -name "${mod_name}.zst" \) | head -n 1 || true)"
                 if [ -n "$found_mod" ]; then
                     if [[ "$found_mod" == *.zst ]]; then
@@ -149,7 +256,7 @@ echo "[INFO] Repacking updated initramfs..."
 mkdir -p "$BUILD_DIR/kernel"
 OUTPUT_INITRAMFS="$BUILD_DIR/kernel/initramfs.img"
 rm -f "$OUTPUT_INITRAMFS"
-find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$OUTPUT_INITRAMFS"
+find . | cpio -o -H newc 2>/dev/null | gzip -6 > "$OUTPUT_INITRAMFS"
 
 echo "[SUCCESS] New initramfs generated at $OUTPUT_INITRAMFS:"
 ls -lh "$OUTPUT_INITRAMFS"

@@ -1,0 +1,72 @@
+# Tinexus OS 1.0 (Aura) — Minimal Authentic Obsidian-Black GRUB2 Theme
+title-text: ""
+desktop-color: "#000000"
+terminal-font: "Inter Regular 14"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+
+# Subtle Centered Emblem & Clean Typography
++ image {
+    left = 50%-40
+    top = 18%
+    width = 80
+    height = 80
+    file = "logo.png"
+}
+
++ label {
+    left = 0
+    top = 18%+100
+    width = 100%
+    height = 32
+    align = "center"
+    color = "#F8FAFC"
+    font = "Inter Bold 24"
+    text = "Tinexus OS"
+}
+
+# Borderless Menu Container (No outer box borders, subtle frosted pill selection)
++ boot_menu {
+    left = 50%-270
+    top = 44%
+    width = 540
+    height = 240
+    item_font = "Inter Regular 18"
+    selected_item_font = "Inter Bold 18"
+    item_color = "#94A3B8"
+    selected_item_color = "#F8FAFC"
+    item_height = 44
+    item_padding = 14
+    item_spacing = 10
+    selected_item_pixmap_style = "select_*.png"
+    icon_width = 0
+    icon_height = 0
+    item_icon_space = 0
+    scrollbar = false
+}
+
+# Razor-thin 2px bottom progress line
++ progress_bar {
+    id = "__timeout__"
+    left = 50%-120
+    top = 89%
+    width = 240
+    height = 2
+    show_text = false
+    bar_style = "progress_bar_*.png"
+    highlight_style = "progress_highlight_*.png"
+}
+
++ label {
+    left = 0
+    top = 92%
+    width = 100%
+    height = 22
+    align = "center"
+    color = "#64748B"
+    font = "Inter Regular 13"
+    text = "↑ ↓ Select   •   Enter Boot   •   E Edit"
+}

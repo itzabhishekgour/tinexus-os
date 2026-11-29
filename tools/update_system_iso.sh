@@ -28,6 +28,7 @@ CORE_BINARIES=(
     "tinexus-session"
     "tinexus-notifications"
     "tinexus-shell"
+    "tinexus-polkit-agent"
     "tinexus-comp"
     "tinexus-dock"
     "tinexus-launcher"
@@ -40,6 +41,9 @@ CORE_BINARIES=(
     "tinexus-monitor"
     "tinexus-about"
     "tinexus-store"
+    "tinexus-splash"
+    "tinexus-edit"
+    "tinexus-photos"
 )
 
 for b in "${CORE_BINARIES[@]}"; do
@@ -57,10 +61,13 @@ if [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
     cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
     cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
     chroot /mnt/rootfs /sbin/ldconfig 2>/dev/null || true
+    if [ -e /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0.0.0 ]; then
+        ln -sf libxcb-xfixes.so.0.0.0 /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0
+    fi
 fi
 
 echo "[INFO] Syncing updated QML files into rootfs..."
-QML_MODULES=("shell" "settings-ui" "dock" "launcher" "lock" "wallpaper" "files" "monitor" "terminal" "common")
+QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "common")
 for m in "${QML_MODULES[@]}"; do
     if [ -d "/workspace/src/$m/qml" ]; then
         mkdir -p "/mnt/rootfs/usr/share/tinexus/$m/qml"
@@ -75,6 +82,180 @@ done
 mkdir -p /mnt/rootfs/usr/share/tinexus-settings/qml 2>/dev/null || true
 cp -rf /workspace/src/settings-ui/qml/* /mnt/rootfs/usr/share/tinexus-settings/qml/ 2>/dev/null || true
 
+# Sync branding (/etc/os-release), Calamares grubcfg, and compositor unit into rootfs
+cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
+NAME="Tinexus OS"
+VERSION="1.0 (Aura)"
+VERSION_ID="1.0"
+VERSION_CODENAME=aura
+ID=tinexus
+ID_LIKE=ubuntu
+PRETTY_NAME="Tinexus OS 1.0 (Aura)"
+HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
+EOF_OS
+
+if [ -d /mnt/rootfs/etc/calamares/modules ]; then
+    cp -f /workspace/data/calamares/modules/grubcfg.conf /mnt/rootfs/etc/calamares/modules/grubcfg.conf
+fi
+for svc_u in tinexus-comp.service tinexus-session-prep.service tinexus-hardware-env.service tinexus-splash.service tinexus-serviced.service tinexus-session.target; do
+    if [ -f "/workspace/data/systemd/$svc_u" ]; then
+        cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/lib/systemd/system/$svc_u" 2>/dev/null || true
+        cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/etc/systemd/system/$svc_u" 2>/dev/null || true
+    fi
+done
+if [ -f /workspace/data/systemd/10-tinexus-power.conf ]; then
+    mkdir -p /mnt/rootfs/etc/systemd/logind.conf.d
+    cp -f /workspace/data/systemd/10-tinexus-power.conf /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
+fi
+if [ -f /workspace/data/udev/90-tinexus-power.rules ]; then
+    mkdir -p /mnt/rootfs/etc/udev/rules.d
+    cp -f /workspace/data/udev/90-tinexus-power.rules /mnt/rootfs/etc/udev/rules.d/90-tinexus-power.rules
+fi
+if [ -f /workspace/data/dbus/io.tinexus.shell.Supervisor.conf ]; then
+    mkdir -p /mnt/rootfs/etc/dbus-1/system.d
+    cp -f /workspace/data/dbus/io.tinexus.shell.Supervisor.conf /mnt/rootfs/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf
+fi
+if [ -f /workspace/data/pam/tinexus-session ]; then
+    mkdir -p /mnt/rootfs/etc/pam.d
+    cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
+    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
+fi
+rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
+if [ -f /workspace/tools/tinexus-session-prep ]; then
+    cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
+    chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
+fi
+if [ -f /workspace/data/applications/tinexus-edit.desktop ]; then
+    mkdir -p /mnt/rootfs/usr/share/applications
+    cp -f /workspace/data/applications/tinexus-edit.desktop /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
+    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
+fi
+if [ -f /workspace/data/applications/tinexus-photos.desktop ]; then
+    mkdir -p /mnt/rootfs/usr/share/applications
+    cp -f /workspace/data/applications/tinexus-photos.desktop /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
+    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
+fi
+if [ -f /workspace/data/applications/mimeapps.list ]; then
+    mkdir -p /mnt/rootfs/etc/xdg /mnt/rootfs/usr/share/applications
+    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list
+    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
+    chmod 0644 /mnt/rootfs/etc/xdg/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
+fi
+for qapp in tinexus-edit tinexus-photos; do
+    if [ -f /workspace/src/common/qml/MacTrafficLights.qml ]; then
+        cp -f /workspace/src/common/qml/MacTrafficLights.qml "/mnt/rootfs/usr/share/$qapp/qml/" 2>/dev/null || true
+    fi
+done
+# Ensure license-clean open-source archive tools (7zip DFSG-free, unzip, zip) without proprietary unrar
+if ! chroot /mnt/rootfs which 7z >/dev/null 2>&1 || ! chroot /mnt/rootfs which unzip >/dev/null 2>&1 || ! chroot /mnt/rootfs which zip >/dev/null 2>&1; then
+    chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
+    chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends 7zip unzip zip 2>/dev/null || true
+fi
+chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
+if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
+    mkdir -p /mnt/rootfs/etc/sysctl.d
+    cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+fi
+if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
+    printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+fi
+if [ -f /workspace/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
+    chroot /mnt/rootfs /bin/bash -c '
+        if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then
+            dpkg-divert --local --rename --divert /usr/bin/bwrap.real --add /usr/bin/bwrap
+        fi
+    '
+    cp -f /workspace/tools/tinexus-bwrap-shim /mnt/rootfs/usr/bin/bwrap
+    chmod 0755 /mnt/rootfs/usr/bin/bwrap
+fi
+chroot /mnt/rootfs /bin/bash -c '
+    if [ -x /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders ]; then
+        /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache || true
+    fi
+    update-mime-database /usr/share/mime 2>/dev/null || true
+    gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
+    gtk-update-icon-cache -f -q /usr/share/icons/Papirus 2>/dev/null || true
+    fc-cache -f 2>/dev/null || true
+'
+mkdir -p /mnt/rootfs/etc/NetworkManager/conf.d /mnt/rootfs/etc/modules-load.d
+cat > /mnt/rootfs/etc/NetworkManager/conf.d/10-tinexus-managed.conf << 'EOF_NM_MAN'
+[keyfile]
+unmanaged-devices=none
+EOF_NM_MAN
+printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /mnt/rootfs/etc/modules-load.d/tinexus-usbnet.conf
+if [ -f /workspace/data/polkit/50-tinexus-power.rules ]; then
+    mkdir -p /mnt/rootfs/etc/polkit-1/rules.d
+    cp -f /workspace/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
+fi
+if [ -d /workspace/data/grub/themes/tinexus ]; then
+    rm -rf /mnt/rootfs/boot/grub/themes/tinexus
+    mkdir -p /mnt/rootfs/boot/grub/themes/tinexus
+    cp -rf /workspace/data/grub/themes/tinexus/* /mnt/rootfs/boot/grub/themes/tinexus/
+fi
+
+echo "[INFO] Preparing graphical GRUB EFI/BIOS images, modules, and ESP..."
+GRUB_STAGING="/tmp/tinexus_grub_staging"
+rm -rf "$GRUB_STAGING"
+mkdir -p "$GRUB_STAGING/x86_64-efi" "$GRUB_STAGING/i386-pc"
+
+cat > /mnt/rootfs/tmp/grub_embedded.cfg << 'EOEMBEDDED'
+search --no-floppy --set=root --label TINEXUS_LIVE
+set prefix=($root)/boot/grub
+configfile $prefix/grub.cfg
+EOEMBEDDED
+
+EFI_MODULES=(
+    part_gpt part_msdos fat exfat iso9660
+    normal boot linux linux16 configfile
+    search search_fs_uuid search_fs_file search_label
+    gfxterm gfxterm_background gfxmenu png jpeg tga bitmap bitmap_scale
+    all_video video_fb video efi_gop font gettext
+    echo test true ls cat reboot halt
+)
+BIOS_MODULES=(
+    biosdisk iso9660 normal linux search search_label search_fs_uuid
+    configfile echo test reboot halt gfxterm gfxterm_background gfxmenu
+    png jpeg tga bitmap bitmap_scale all_video video video_fb vbe vga font gettext
+)
+
+chroot /mnt/rootfs /usr/bin/grub-mkimage -O x86_64-efi \
+    -d /usr/lib/grub/x86_64-efi \
+    -p /boot/grub \
+    -c /tmp/grub_embedded.cfg \
+    -o /tmp/BOOTX64.EFI \
+    "${EFI_MODULES[@]}"
+cp -f /mnt/rootfs/tmp/BOOTX64.EFI "$GRUB_STAGING/BOOTX64.EFI"
+
+chroot /mnt/rootfs /usr/bin/grub-mkimage -O i386-pc \
+    -d /usr/lib/grub/i386-pc \
+    -p /boot/grub \
+    -c /tmp/grub_embedded.cfg \
+    -o /tmp/core.img \
+    "${BIOS_MODULES[@]}"
+cat /mnt/rootfs/usr/lib/grub/i386-pc/cdboot.img /mnt/rootfs/tmp/core.img > "$GRUB_STAGING/eltorito.img"
+cp -f "$GRUB_STAGING/eltorito.img" "$GRUB_STAGING/i386-pc/eltorito.img"
+
+for mod in "${EFI_MODULES[@]}"; do
+    [ -f "/mnt/rootfs/usr/lib/grub/x86_64-efi/${mod}.mod" ] && cp -f "/mnt/rootfs/usr/lib/grub/x86_64-efi/${mod}.mod" "$GRUB_STAGING/x86_64-efi/" || true
+done
+for mod in "${BIOS_MODULES[@]}"; do
+    [ -f "/mnt/rootfs/usr/lib/grub/i386-pc/${mod}.mod" ] && cp -f "/mnt/rootfs/usr/lib/grub/i386-pc/${mod}.mod" "$GRUB_STAGING/i386-pc/" || true
+done
+cp -f /mnt/rootfs/usr/lib/grub/i386-pc/boot_hybrid.img "$GRUB_STAGING/boot_hybrid.img"
+
+ESP_IMG="$GRUB_STAGING/esp.img"
+dd if=/dev/zero of=/mnt/rootfs/tmp/esp_update.img bs=1M count=32 status=none
+chroot /mnt/rootfs /usr/sbin/mkfs.vfat -n "TINEXUS_EFI" /tmp/esp_update.img >/dev/null
+mv -f /mnt/rootfs/tmp/esp_update.img "$ESP_IMG"
+mkdir -p "$GRUB_STAGING/esp_mnt"
+mount -o loop,rw "$ESP_IMG" "$GRUB_STAGING/esp_mnt"
+mkdir -p "$GRUB_STAGING/esp_mnt/EFI/BOOT"
+cp -f "$GRUB_STAGING/BOOTX64.EFI" "$GRUB_STAGING/esp_mnt/EFI/BOOT/BOOTX64.EFI"
+sync
+umount "$GRUB_STAGING/esp_mnt"
+rm -f /mnt/rootfs/tmp/BOOTX64.EFI /mnt/rootfs/tmp/core.img /mnt/rootfs/tmp/grub_embedded.cfg
+
 # Ensure seatd, presets, and disable duplicate shell/dock services
 echo "[INFO] Ensuring systemd unit presets, seatd, and device permissions..."
 if [ -f "/workspace/data/systemd/90-tinexus.preset" ]; then
@@ -86,6 +267,10 @@ chroot /mnt/rootfs /bin/bash -c "
     groupadd -r -f seat 2>/dev/null || true
     usermod -aG video,input,render,seat tinexus 2>/dev/null || true
     systemctl enable seatd.service 2>/dev/null || true
+    systemctl enable usbmuxd.service 2>/dev/null || true
+    systemctl enable power-profiles-daemon.service 2>/dev/null || true
+    systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
+    systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
     systemctl disable tinexus-shell.service 2>/dev/null || true
     systemctl disable tinexus-dock.service 2>/dev/null || true
 "
@@ -98,7 +283,10 @@ ls -lh /mnt/rootfs/usr/bin/tinexus-settings \
        /mnt/rootfs/usr/bin/tinexus-shell \
        /mnt/rootfs/usr/bin/tinexus-dock \
        /mnt/rootfs/usr/bin/tinexus-launcher \
-       /mnt/rootfs/usr/bin/tinexus-comp
+       /mnt/rootfs/usr/bin/tinexus-comp \
+       /mnt/rootfs/usr/bin/tinexus-edit \
+       /mnt/rootfs/usr/bin/tinexus-photos \
+       /mnt/rootfs/usr/bin/tinexus-files
 
 echo "[INFO] Unmounting chroot bind mounts before squashfs..."
 umount -l /mnt/rootfs/mnt/rootfs/workspace 2>/dev/null || true
@@ -117,7 +305,7 @@ umount -l /mnt/rootfs/proc 2>/dev/null || true
 umount -l /mnt/rootfs/sys 2>/dev/null || true
 umount -l /mnt/rootfs/tmp 2>/dev/null || true
 
-rm -rf /mnt/rootfs/mnt/* /mnt/rootfs/tmp/* /mnt/rootfs/var/tmp/* /mnt/rootfs/root/.bash_history 2>/dev/null || true
+rm -rf /mnt/rootfs/mnt/* /mnt/rootfs/tmp/* /mnt/rootfs/tmp/.[!.]* /mnt/rootfs/tmp/..?* /mnt/rootfs/var/tmp/* /mnt/rootfs/root/.bash_history 2>/dev/null || true
 
 echo "[INFO] Compressing updated rootfs into squashfs..."
 rm -f "$NEW_SQUASHFS"
@@ -129,12 +317,90 @@ mksquashfs /mnt/rootfs "$NEW_SQUASHFS" \
     -wildcards \
     -e 'workspace' 'workspace/*' 'tmp/*' 'var/tmp/*' 'mnt/*' 'proc/*' 'sys/*' 'dev/*'
 
-echo "[INFO] Updating ISO with new squashfs via xorriso replay..."
+echo "[INFO] Updating ISO with new squashfs, initramfs, GRUB theme, modules, and EFI/BIOS boot images..."
+TEMP_GRUB_CFG="/tmp/tinexus_live_grub.cfg"
+cat > "$TEMP_GRUB_CFG" << 'EOGRUB'
+set default=0
+set timeout=2
+
+set gfxmode=1920x1080,1366x768,auto
+set gfxpayload=keep
+insmod all_video
+insmod gfxterm
+insmod gfxterm_background
+insmod gfxmenu
+insmod png
+insmod jpeg
+insmod tga
+insmod bitmap
+insmod bitmap_scale
+insmod gettext
+insmod font
+
+loadfont ($root)/boot/grub/fonts/unicode.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_13.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_14.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_18.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_b18.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_b24.pf2
+
+terminal_output gfxterm
+set theme=($root)/boot/grub/themes/tinexus/theme.txt
+
+set menu_color_normal=light-gray/black
+set menu_color_highlight=white/black
+set color_normal=light-gray/black
+set color_highlight=white/black
+
+menuentry "Tinexus OS Live (Wayland Desktop)" {
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    initrd  /boot/initramfs.img
+}
+
+menuentry "Tinexus OS Live (Safe Graphics / nomodeset)" {
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    initrd  /boot/initramfs.img
+}
+
+menuentry "Tinexus OS Live (Debug Console & Shell Break)" {
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs tinexus.debug=1 console=ttyS0,115200n8 console=tty0
+    initrd  /boot/initramfs.img
+}
+EOGRUB
+
+XORRISO_UPDATES=(
+    -update "$NEW_SQUASHFS" /live/rootfs.squashfs
+    -update "$TEMP_GRUB_CFG" /boot/grub/grub.cfg
+    -update "$GRUB_STAGING/BOOTX64.EFI" /EFI/BOOT/BOOTX64.EFI
+    -update_r "$GRUB_STAGING/x86_64-efi" /boot/grub/x86_64-efi
+    -update_r "$GRUB_STAGING/i386-pc" /boot/grub/i386-pc
+)
+if [ -d /workspace/data/grub/themes/tinexus ]; then
+    XORRISO_UPDATES+=( -update_r /workspace/data/grub/themes/tinexus /boot/grub/themes/tinexus )
+fi
+if [ -f "$BUILD_DIR/kernel/initramfs.img" ]; then
+    echo "[INFO] Also updating /boot/initramfs.img from $BUILD_DIR/kernel/initramfs.img..."
+    XORRISO_UPDATES+=( -update "$BUILD_DIR/kernel/initramfs.img" /boot/initramfs.img )
+fi
+
 rm -f "$NEW_ISO"
 xorriso -indev "$ORIG_ISO" \
         -outdev "$NEW_ISO" \
-        -update "$NEW_SQUASHFS" /live/rootfs.squashfs \
-        -boot_image any replay
+        "${XORRISO_UPDATES[@]}" \
+        -boot_image any discard \
+        -boot_image grub system_area="$GRUB_STAGING/boot_hybrid.img" \
+        -boot_image grub partition_table=on \
+        -boot_image grub bin_path=/boot/grub/i386-pc/eltorito.img \
+        -boot_image any emul_type=no_emulation \
+        -boot_image any load_size=2048 \
+        -boot_image any boot_info_table=on \
+        -boot_image any next \
+        -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$ESP_IMG" \
+        -boot_image any appended_part_as=gpt \
+        -boot_image any efi_path=--interval:appended_partition_2:all:: \
+        -boot_image any emul_type=no_emulation \
+        -boot_image any cat_path=/boot.catalog
+rm -rf "$TEMP_GRUB_CFG" "$GRUB_STAGING"
 
 echo "[INFO] Verifying updated ISO boot catalog..."
 xorriso -indev "$NEW_ISO" -report_el_torito plain

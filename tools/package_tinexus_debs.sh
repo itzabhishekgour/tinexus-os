@@ -214,7 +214,7 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy binaries
-for b in tinexus-shell tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-terminal tinexus-files tinexus-settings tinexus-settings-ui tinexus-monitor tinexus-app-installer tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-terminal tinexus-files tinexus-settings tinexus-settings-ui tinexus-monitor tinexus-app-installer tinexus-screenshot; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$DESK_DIR/usr/bin/"
         chmod 0755 "$DESK_DIR/usr/bin/$b"
@@ -225,7 +225,7 @@ for b in tinexus-shell tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpa
 done
 
 # Copy QML components
-for comp in common dock shell launcher lock settings-ui terminal monitor; do
+for comp in common dock shell launcher lock polkit-agent settings-ui terminal monitor; do
     if [ -d "$PROJECT_DIR/src/$comp/qml" ]; then
         mkdir -p "$DESK_DIR/usr/share/tinexus/$comp/qml"
         cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus/$comp/qml/"
@@ -307,6 +307,16 @@ auth      include   common-auth
 account   include   common-account
 EOF
 
+cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-session"
+#%PAM-1.0
+auth      sufficient pam_permit.so
+account   sufficient pam_permit.so
+session   optional   pam_systemd.so
+session   required   pam_unix.so
+session   optional   pam_env.so readenv=1
+EOF
+chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-session"
+
 # Desktop and Autostart registration for tinexus-dock
 mkdir -p "$DESK_DIR/etc/xdg/autostart" "$DESK_DIR/usr/share/applications"
 cat << 'EOF_DOCK_DESKTOP' > "$DESK_DIR/usr/share/applications/tinexus-dock.desktop"
@@ -344,7 +354,7 @@ Description: Tinexus Core User Applications
  Terminal Emulator, and App Store.
 EOF
 
-for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus-store tinexus-terminal; do
+for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus-store tinexus-terminal tinexus-edit tinexus-photos; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$APPS_DIR/usr/bin/"
         chmod 0755 "$APPS_DIR/usr/bin/$b"
@@ -355,12 +365,16 @@ for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus
 done
 
 # Copy app QML directories
-for app in settings-ui about monitor files terminal; do
+for app in settings-ui about monitor files terminal editor photos; do
     if [ -d "$PROJECT_DIR/src/$app/qml" ]; then
         target_name="tinexus-$app"
         [ "$app" = "settings-ui" ] && target_name="tinexus-settings"
+        [ "$app" = "editor" ] && target_name="tinexus-edit"
         mkdir -p "$APPS_DIR/usr/share/$target_name/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/$target_name/qml/"
+        if [ -f "$PROJECT_DIR/src/common/qml/MacTrafficLights.qml" ]; then
+            cp -f "$PROJECT_DIR/src/common/qml/MacTrafficLights.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
+        fi
         mkdir -p "$APPS_DIR/usr/share/tinexus/$app/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus/$app/qml/"
         if [ "$app" = "settings-ui" ]; then
@@ -375,6 +389,17 @@ for app in settings-ui about monitor files terminal; do
         fi
     done
 done
+
+for dfile in tinexus-edit.desktop tinexus-photos.desktop; do
+    if [ -f "$PROJECT_DIR/data/applications/$dfile" ]; then
+        cp -f "$PROJECT_DIR/data/applications/$dfile" "$APPS_DIR/usr/share/applications/$dfile"
+    fi
+done
+if [ -f "$PROJECT_DIR/data/applications/mimeapps.list" ]; then
+    mkdir -p "$APPS_DIR/etc/xdg"
+    cp -f "$PROJECT_DIR/data/applications/mimeapps.list" "$APPS_DIR/etc/xdg/mimeapps.list"
+    cp -f "$PROJECT_DIR/data/applications/mimeapps.list" "$APPS_DIR/usr/share/applications/defaults.list"
+fi
 
 # Generate .desktop application launcher entries
 cat > "$APPS_DIR/usr/share/applications/tinexus-store.desktop" << 'EOF'

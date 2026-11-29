@@ -108,7 +108,7 @@ set timeout=2
 
 menuentry "Tinexus OS" {
     search --no-floppy --fs-uuid --set=root $ROOT_UUID
-    linux /boot/$VMLINUZ_INSTALLED root=UUID=$ROOT_UUID rw quiet splash console=ttyS0,115200n8 console=tty0
+    linux /boot/$VMLINUZ_INSTALLED root=UUID=$ROOT_UUID rw quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=tty0
     initrd /boot/$INITRD_INSTALLED
 }
 EOF_GRUB

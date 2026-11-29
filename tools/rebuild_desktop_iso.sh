@@ -100,9 +100,9 @@ chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     fonts-inter fonts-jetbrains-mono fonts-dejavu-core libqt6opengl6 qml6-module-qtquick-effects \
     papirus-icon-theme librsvg2-common gtk-update-icon-cache \
     pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libpulse0 libasound2-plugins alsa-utils \
-    bluez upower network-manager
-chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-svg-plugins || \
-    chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-image-formats-plugins || true
+    bluez upower network-manager usbmuxd usb-modeswitch usb-modeswitch-data pkexec libpolkit-qt6-1-1 libpolkit-qt6-1-dev power-profiles-daemon \
+    vlc 7zip unzip zip xz-utils zstd
+chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-svg-plugins qt6-image-formats-plugins || true
 chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver || true
 
@@ -347,6 +347,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/serviced/launch_authority.cpp \
   /workspace/src/serviced/install_handler.cpp \
   /workspace/src/serviced/logind_mimic.cpp \
+  /workspace/src/serviced/power_profile_service.cpp \
   /workspace/src/serviced/main.cpp \
   -L/workspace/build/lib -L/usr/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -ltinexus-guard -lcrypto -lsystemd -lpthread \
   -o /workspace/build/bin/tinexus-serviced
@@ -411,7 +412,7 @@ info "Compiling tinexus-settings daemon..."
 rm -f /workspace/build/bin/tinexus-settings
 BUILD_START_SETTINGSD=$(date +%s)
 chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
-  $COMMON_INC -I/workspace/src/settings/include -I/workspace/src/settings \
+  $COMMON_INC -I/workspace/src/ipcd/include -I/workspace/src/settings/include -I/workspace/src/settings \
   /workspace/src/settings/main.cpp \
   /workspace/src/settings/config_store.cpp \
   /workspace/src/settings/schema_validator.cpp \
@@ -429,11 +430,11 @@ rm -f /workspace/build/bin/tinexus-settings-ui
 BUILD_START_SETTINGS=$(date +%s)
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/SettingsBridge.hpp -o /tmp/build_apps/moc_SettingsBridge.cpp
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/include/settings-ui /workspace/src/settings-ui/include/settings-ui/SettingsAdaptor.hpp -o /tmp/build_apps/moc_SettingsAdaptor.cpp
-for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController; do
+for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController ShortcutsController; do
   chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/controllers/${ctl}.hpp -o /tmp/build_apps/moc_${ctl}.cpp
 done
 chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
-  $QT6_INC $COMMON_INC -I/workspace/build/protocols -I/workspace/src/guard/include -I/workspace/src/settings-ui -I/workspace/src/settings-ui/qt -I/workspace/src/settings-ui/include -I/usr/include/x86_64-linux-gnu/qt6/QtDBus \
+  $QT6_INC $COMMON_INC -I/workspace/build/protocols -I/workspace/src/guard/include -I/workspace/src/settings-ui -I/workspace/src/settings-ui/qt -I/workspace/src/settings-ui/include -I/usr/include/x86_64-linux-gnu/qt6/QtDBus -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets \
   /workspace/src/settings-ui/qt/main_qt.cpp \
   /workspace/src/settings-ui/qt/SettingsBridge.cpp \
   /workspace/src/settings-ui/qt/SettingsAdaptor.cpp \
@@ -447,6 +448,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/settings-ui/qt/controllers/SearchController.cpp \
   /workspace/src/settings-ui/qt/controllers/BluetoothController.cpp \
   /workspace/src/settings-ui/qt/controllers/UsersController.cpp \
+  /workspace/src/settings-ui/qt/controllers/ShortcutsController.cpp \
   /workspace/src/settings-ui/WifiManager.cpp \
   /tmp/build_apps/org-kde-kwin-blur-protocol.o \
   /tmp/build_apps/moc_SettingsBridge.cpp \
@@ -460,7 +462,8 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /tmp/build_apps/moc_SearchController.cpp \
   /tmp/build_apps/moc_BluetoothController.cpp \
   /tmp/build_apps/moc_UsersController.cpp \
-  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus-guard -ltinexus_common -lQt6Core -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6DBus -lQt6WaylandClient -lwayland-client -lcrypto \
+  /tmp/build_apps/moc_ShortcutsController.cpp \
+  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus-guard -ltinexus_common -lQt6Core -lQt6Gui -lQt6Widgets -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6DBus -lQt6WaylandClient -lwayland-client -lcrypto \
   -o /workspace/build/bin/tinexus-settings-ui
 [ -f /workspace/build/bin/tinexus-settings-ui ] || fatal "tinexus-settings-ui compilation FAILED!"
 [ "$(stat -c %Y /workspace/build/bin/tinexus-settings-ui)" -ge "$BUILD_START_SETTINGS" ] || fatal "tinexus-settings-ui mtime is older than build start! Stale binary."
@@ -473,10 +476,22 @@ info "Compiling tinexus-dock via compile_dock.sh..."
 /workspace/tools/compile_dock.sh
 [ -f /workspace/build/bin/tinexus-dock ] || fatal "tinexus-dock compilation FAILED!"
 
-# 8e. tinexus-shell
+# 8e. tinexus-shell & tinexus-polkit-agent
 info "Compiling tinexus-shell via compile_shell.sh..."
 /workspace/tools/compile_shell.sh
 [ -f /workspace/build/bin/tinexus-shell ] || fatal "tinexus-shell compilation FAILED!"
+
+info "Compiling tinexus-polkit-agent via compile_polkit_agent.sh..."
+/workspace/tools/compile_polkit_agent.sh
+[ -f /workspace/build/bin/tinexus-polkit-agent ] || fatal "tinexus-polkit-agent compilation FAILED!"
+
+info "Compiling tinexus-edit via compile_editor.sh..."
+/workspace/tools/compile_editor.sh
+[ -f /workspace/build/bin/tinexus-edit ] || fatal "tinexus-edit compilation FAILED!"
+
+info "Compiling tinexus-photos via compile_photos.sh..."
+/workspace/tools/compile_photos.sh
+[ -f /workspace/build/bin/tinexus-photos ] || fatal "tinexus-photos compilation FAILED!"
 
 # 8f. Phase 4 daemons & Qt6/QML apps (tinexus-wallpaper, tinexus-notifications, tinexus-terminal)
 info "Compiling Phase 4 daemons via compile_phase4_qml.sh..."
@@ -640,6 +655,14 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/usr/share/tinexus-lock/qml /mnt/rootfs/usr/share/tinexus/lock/qml
     cp -rf /workspace/src/lock/qml/* /mnt/rootfs/usr/share/tinexus-lock/qml/ 2>/dev/null || true
     cp -rf /workspace/src/lock/qml/* /mnt/rootfs/usr/share/tinexus/lock/qml/ 2>/dev/null || true
+    mkdir -p /mnt/rootfs/usr/share/tinexus-polkit-agent/qml /mnt/rootfs/usr/share/tinexus/polkit-agent/qml
+    cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus-polkit-agent/qml/ 2>/dev/null || true
+    cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus/polkit-agent/qml/ 2>/dev/null || true
+    if [ -f /workspace/data/pam/tinexus-session ]; then
+        cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
+        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
+    fi
+    rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
     mkdir -p /mnt/rootfs/usr/share/tinexus-dock/qml /mnt/rootfs/usr/share/tinexus/dock/qml
     cp -rf /workspace/src/dock/qml/* /mnt/rootfs/usr/share/tinexus-dock/qml/ 2>/dev/null || true
     cp -rf /workspace/src/dock/qml/* /mnt/rootfs/usr/share/tinexus/dock/qml/ 2>/dev/null || true
@@ -679,6 +702,46 @@ EOF_TTYS0
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-settings 2>/dev/null || true
     cp -f /workspace/build/bin/tinexus-settings-ui /mnt/rootfs/usr/bin/tinexus-settings-ui 2>/dev/null || true
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-settings-ui 2>/dev/null || true
+    for extra_app in tinexus-edit tinexus-photos; do
+        cp -f "/workspace/build/bin/$extra_app" "/mnt/rootfs/usr/bin/$extra_app" 2>/dev/null || true
+        chmod 0755 "/mnt/rootfs/usr/bin/$extra_app" 2>/dev/null || true
+    done
+    mkdir -p /mnt/rootfs/usr/share/tinexus-edit/qml /mnt/rootfs/usr/share/tinexus-photos/qml
+    cp -rf /workspace/src/editor/qml/* /mnt/rootfs/usr/share/tinexus-edit/qml/ 2>/dev/null || true
+    cp -rf /workspace/src/photos/qml/* /mnt/rootfs/usr/share/tinexus-photos/qml/ 2>/dev/null || true
+    cp -f /workspace/src/common/qml/MacTrafficLights.qml /mnt/rootfs/usr/share/tinexus-edit/qml/ 2>/dev/null || true
+    cp -f /workspace/src/common/qml/MacTrafficLights.qml /mnt/rootfs/usr/share/tinexus-photos/qml/ 2>/dev/null || true
+    cp -f /workspace/data/applications/*.desktop /mnt/rootfs/usr/share/applications/ 2>/dev/null || true
+    mkdir -p /mnt/rootfs/etc/xdg
+    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list 2>/dev/null || true
+    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list 2>/dev/null || true
+    chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
+    if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
+        mkdir -p /mnt/rootfs/etc/sysctl.d
+        cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+        chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    fi
+    if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
+        printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+    fi
+    if [ -f /workspace/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
+        chroot /mnt/rootfs /bin/bash -c '
+            if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then
+                dpkg-divert --local --rename --divert /usr/bin/bwrap.real --add /usr/bin/bwrap
+            fi
+        '
+        cp -f /workspace/tools/tinexus-bwrap-shim /mnt/rootfs/usr/bin/bwrap
+        chmod 0755 /mnt/rootfs/usr/bin/bwrap
+    fi
+    chroot /mnt/rootfs /bin/bash -c '
+        if [ -x /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders ]; then
+            /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache || true
+        fi
+        update-mime-database /usr/share/mime 2>/dev/null || true
+        gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
+        gtk-update-icon-cache -f -q /usr/share/icons/Papirus 2>/dev/null || true
+        fc-cache -f 2>/dev/null || true
+    '
 
     # Headless offscreen QML smoke-test gate (aborts ISO build on any QML syntax/type/ReferenceError)
     info "Running headless offscreen QML smoke-test gate across all Qt6/QML apps..."
@@ -689,7 +752,7 @@ EOF_TTYS0
         mkdir -p "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/tinexus"
         chmod 700 "$XDG_RUNTIME_DIR"
         export QT_QPA_PLATFORM=offscreen
-        for app in tinexus-shell tinexus-dock tinexus-launcher tinexus-settings-ui tinexus-files tinexus-monitor; do
+        for app in tinexus-shell tinexus-dock tinexus-launcher tinexus-settings-ui tinexus-files tinexus-monitor tinexus-edit tinexus-photos tinexus-polkit-agent; do
             rm -f "$XDG_RUNTIME_DIR"/*.lock "$XDG_RUNTIME_DIR/tinexus"/*.lock 2>/dev/null || true
             LOG_FILE="/tmp/qml_smoke_${app}.log"
             set +e
@@ -727,6 +790,16 @@ plugins=keyfile
 [device]
 wifi.backend=wpa_supplicant
 EOF_NM
+        cat << 'EOF_NM_MANAGED' > /etc/NetworkManager/conf.d/10-tinexus-managed.conf
+[keyfile]
+unmanaged-devices=none
+EOF_NM_MANAGED
+        mkdir -p /etc/modules-load.d
+        printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /etc/modules-load.d/tinexus-usbnet.conf
+        systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
+        systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
+        systemctl enable usbmuxd.service 2>/dev/null || true
+        systemctl enable power-profiles-daemon.service 2>/dev/null || true
         systemctl enable tinexus-session.target 2>/dev/null || true
         systemctl enable tinexus-session-prep.service 2>/dev/null || true
         systemctl enable tinexus-splash.service 2>/dev/null || true

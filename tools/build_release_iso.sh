@@ -279,6 +279,7 @@ EOF_POLICY
             linux-firmware \
             xdg-desktop-portal xdg-desktop-portal-wlr \
             pipewire pipewire-pulse pipewire-alsa pulseaudio-utils libasound2-plugins wireplumber grim slurp xwayland \
+            vlc 7zip unzip zip xz-utils zstd \
             firefox || true
 
     # Attempt to install signed bootloader packages if available in repository
@@ -401,11 +402,39 @@ EOF_FFDESKTOP
         chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
     fi
 
-    # Run ldconfig to update shared library cache inside rootfs
-    info "Running ldconfig inside rootfs chroot..."
+    # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches & userns sysctl inside rootfs
+    info "Running ldconfig and cache refreshes inside rootfs chroot..."
+    if [ -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
+        cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+        chmod 0644 "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+    fi
+    if ! grep -q '^GLYCIN_NO_SANDBOX=' "$ROOTFS_DIR/etc/environment" 2>/dev/null; then
+        printf '\nGLYCIN_NO_SANDBOX=1\n' >> "$ROOTFS_DIR/etc/environment"
+    fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-bwrap-shim" ] && [ -x "$ROOTFS_DIR/usr/bin/bwrap" ]; then
+        chroot "$ROOTFS_DIR" env -i \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/bash -c '
+                if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then
+                    dpkg-divert --local --rename --divert /usr/bin/bwrap.real --add /usr/bin/bwrap
+                fi
+            '
+        cp -f "$PROJECT_DIR/tools/tinexus-bwrap-shim" "$ROOTFS_DIR/usr/bin/bwrap"
+        chmod 0755 "$ROOTFS_DIR/usr/bin/bwrap"
+    fi
     chroot "$ROOTFS_DIR" env -i \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        ldconfig
+        /bin/bash -c '
+            ldconfig
+            if [ -x /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders ]; then
+                /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders --update-cache || true
+            fi
+            update-mime-database /usr/share/mime 2>/dev/null || true
+            gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
+            gtk-update-icon-cache -f -q /usr/share/icons/Papirus 2>/dev/null || true
+            fc-cache -f 2>/dev/null || true
+        '
 
     # ── Grant file capabilities to network binaries (setcap model) ─────────────
     # This allows tinexus user (UID 1000) to invoke dhclient/wpa_supplicant/ip
@@ -534,10 +563,12 @@ EOF_FFDESKTOP
     # System identification & Hostname
     cat > "$ROOTFS_DIR/etc/os-release" << 'EOF_OS'
 NAME="Tinexus OS"
-VERSION="1.0"
+VERSION="1.0 (Aura)"
+VERSION_ID="1.0"
+VERSION_CODENAME=aura
 ID=tinexus
 ID_LIKE=ubuntu
-PRETTY_NAME="Tinexus OS 1.0 (Live)"
+PRETTY_NAME="Tinexus OS 1.0 (Aura)"
 HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
 EOF_OS
 
@@ -585,13 +616,24 @@ EOF_PROFILE
 
     # Stage Tinexus systemd services, targets, and presets
     info "Staging Tinexus systemd services, targets, and presets..."
-    mkdir -p "$ROOTFS_DIR/etc/systemd/system" "$ROOTFS_DIR/lib/systemd/system-preset" "$ROOTFS_DIR/etc/systemd/system-preset"
+    mkdir -p "$ROOTFS_DIR/etc/systemd/system" "$ROOTFS_DIR/etc/systemd/logind.conf.d" "$ROOTFS_DIR/lib/systemd/system-preset" "$ROOTFS_DIR/etc/systemd/system-preset"
     if [ -d "$PROJECT_DIR/data/systemd" ]; then
         cp -L "$PROJECT_DIR/data/systemd/"* "$ROOTFS_DIR/etc/systemd/system/"
+        if [ -f "$ROOTFS_DIR/etc/systemd/system/10-tinexus-power.conf" ]; then
+            mv -f "$ROOTFS_DIR/etc/systemd/system/10-tinexus-power.conf" "$ROOTFS_DIR/etc/systemd/logind.conf.d/10-tinexus-power.conf"
+        fi
         if [ -f "$PROJECT_DIR/data/systemd/90-tinexus.preset" ]; then
             cp -f "$PROJECT_DIR/data/systemd/90-tinexus.preset" "$ROOTFS_DIR/lib/systemd/system-preset/"
             cp -f "$PROJECT_DIR/data/systemd/90-tinexus.preset" "$ROOTFS_DIR/etc/systemd/system-preset/" 2>/dev/null || true
         fi
+    fi
+    if [ -d "$PROJECT_DIR/data/udev" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/udev/rules.d"
+        cp -f "$PROJECT_DIR/data/udev/"*.rules "$ROOTFS_DIR/etc/udev/rules.d/" 2>/dev/null || true
+    fi
+    if [ -d "$PROJECT_DIR/data/dbus" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/dbus-1/system.d"
+        cp -f "$PROJECT_DIR/data/dbus/"*.conf "$ROOTFS_DIR/etc/dbus-1/system.d/" 2>/dev/null || true
     fi
 
     # Configure autologin drop-ins for tty1 and ttyS0 so live session boots cleanly without password prompts
@@ -831,19 +873,7 @@ EOF
 /bin/mount -t sysfs sysfs /sys 2>/dev/null
 /bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || /bin/mdev -s 2>/dev/null
 
-# Re-open stdin, stdout, stderr on /dev/console so that all user-space output appears on the laptop screen
-if [ -c /dev/console ]; then
-    exec </dev/console >/dev/console 2>&1
-fi
-
-log_step() {
-    echo ">>> [TINEXUS-STEP] $1"
-    echo "<6>>>> [TINEXUS-STEP] $1" > /dev/kmsg 2>/dev/null || true
-}
-
-log_step "STEP 1: Initramfs mounted /proc, /sys, /dev successfully."
-
-# Check if debug mode was requested on the kernel command line
+# Parse debug / shell break flags BEFORE binding any stdio to /dev/console
 IS_DEBUG=0
 CMDLINE=""
 if [ -f /proc/cmdline ]; then
@@ -855,8 +885,34 @@ if [ -f /proc/cmdline ]; then
     esac
 fi
 
+mkdir -p /run/initramfs
+if [ "$IS_DEBUG" = "1" ]; then
+    if [ -c /dev/console ]; then
+        exec </dev/console >/dev/console 2>&1
+    fi
+else
+    exec >/run/initramfs/init.log 2>&1
+    printf '\033[?25l\033[?1c\033[2J\033[H' > /dev/tty0 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[2J\033[H' > /dev/tty1 2>/dev/null || true
+fi
+
+log_step() {
+    echo ">>> [TINEXUS-STEP] $1" >> /run/initramfs/init.log
+    if [ "$IS_DEBUG" = "1" ]; then
+        echo ">>> [TINEXUS-STEP] $1"
+        echo "<6>>>> [TINEXUS-STEP] $1" > /dev/kmsg 2>/dev/null || true
+    fi
+}
+
+log_step "STEP 1: Initramfs mounted /proc, /sys, /dev successfully."
 if [ "$IS_DEBUG" = "1" ]; then
     log_step "DEBUG MODE ACTIVE (detected in cmdline: $CMDLINE)"
+fi
+echo 15 > /tmp/splash_progress 2>/dev/null || true
+
+# Start splash at t ≈ 0s on simpledrm/efifb immediately after /proc, /sys, /dev mount
+if [ "$IS_DEBUG" != "1" ] && [ -x /bin/tinexus-splash ]; then
+    /bin/tinexus-splash &
 fi
 
 log_step "STEP 2: Loading hardware drivers in strict dependency order..."
@@ -907,8 +963,11 @@ for m in rc-core cec drm_display_helper wmi video ttm drm_buddy \
     load_mod "$m" || true
 done
 
-# Allow USB bus and storage controllers settling time
-sleep 2
+# 4. Wait briefly only if block devices haven't enumerated yet
+for _w in 1 2 3 4 5 6 7 8; do
+    ls /sys/block/sd* /sys/block/nvme* /sys/block/sr* /sys/block/vd* >/dev/null 2>&1 && break
+    usleep 100000 2>/dev/null || sleep 1
+done
 /bin/mdev -s 2>/dev/null
 
 log_step "STEP 3: Hardware drivers loaded. Verifying DRI / DRM subsystem..."
@@ -938,13 +997,7 @@ else
 fi
 
 log_step "STEP 4: Scanning for Live CD / USB media..."
-
-# Graphics modules loaded, start splash screen if present (skip in debug mode)
-if [ "$IS_DEBUG" != "1" ] && [ -x /bin/tinexus-splash ]; then
-    /bin/tinexus-splash &
-    sleep 0.1
-    echo 20 > /tmp/splash_progress 2>/dev/null
-fi
+echo 25 > /tmp/splash_progress 2>/dev/null || true
 
 # Parse kernel command line parameters for hints
 TARGET_LABEL="TINEXUS_LIVE"
@@ -1100,7 +1153,7 @@ for attempt in $(seq 1 20); do
         fi
     done
 
-    sleep 1
+    usleep 200000 2>/dev/null || sleep 1
 done
 
 if [ -z "$ROOT_DEV" ] || [ ! -f "/mnt/$SQUASH_PATH" ]; then
@@ -1192,7 +1245,6 @@ fi
 
 log_step "STEP 11: ABOUT TO EXECUTE switch_root into init system..."
 echo 100 > /tmp/splash_progress 2>/dev/null
-sleep 0.5
 
 INIT_EXEC="/sbin/init"
 if [ ! -x "/newroot$INIT_EXEC" ]; then
@@ -1222,11 +1274,11 @@ EOINIT
 
 # ── GRUB Configurations ───────────────────────────────────────────────────────
 generate_grub_config() {
-    mkdir -p "$ISO_TREE/boot/grub/fonts"
+    mkdir -p "$ISO_TREE/boot/grub/fonts" "$ISO_TREE/boot/grub/themes/tinexus" "$ISO_TREE/boot/grub/x86_64-efi"
     
     # Stage unicode font for gfxterm graphical rendering
     local font_src=""
-    for candidate in /usr/share/grub/unicode.pf2 /boot/grub/unicode.pf2 /boot/grub/fonts/unicode.pf2; do
+    for candidate in /usr/share/grub/unicode.pf2 /boot/grub/unicode.pf2 /boot/grub/fonts/unicode.pf2 "$ROOTFS_DIR/usr/share/grub/unicode.pf2"; do
         if [ -f "$candidate" ]; then
             font_src="$candidate"
             break
@@ -1241,35 +1293,59 @@ generate_grub_config() {
         warn "unicode.pf2 not found! GRUB gfxterm box borders may render as ???."
     fi
 
+    # Stage sleek dark Tinexus GRUB2 theme assets & Inter .pf2 fonts
+    if [ -d "$PROJECT_DIR/data/grub/themes/tinexus" ]; then
+        rm -rf "$ISO_TREE/boot/grub/themes/tinexus"
+        mkdir -p "$ISO_TREE/boot/grub/themes/tinexus"
+        cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ISO_TREE/boot/grub/themes/tinexus/"
+        rm -rf "$ROOTFS_DIR/boot/grub/themes/tinexus"
+        mkdir -p "$ROOTFS_DIR/boot/grub/themes/tinexus"
+        cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ROOTFS_DIR/boot/grub/themes/tinexus/"
+        info "Staged Tinexus GRUB theme into ISO and rootfs."
+    fi
+
     cat > "$ISO_TREE/boot/grub/grub.cfg" << 'EOGRUB'
 set default=0
-set timeout=5
+set timeout=2
 
 # Modern graphical high-definition display configuration
 set gfxmode=1920x1080,1366x768,auto
 set gfxpayload=keep
 insmod all_video
 insmod gfxterm
+insmod gfxterm_background
+insmod gfxmenu
+insmod png
+insmod jpeg
+insmod tga
+insmod bitmap
+insmod bitmap_scale
 insmod gettext
 insmod font
 
-if loadfont ($root)/boot/grub/fonts/unicode.pf2 ; then
-    terminal_output gfxterm
-fi
+loadfont ($root)/boot/grub/fonts/unicode.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_13.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_14.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_18.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_b18.pf2
+loadfont ($root)/boot/grub/themes/tinexus/inter_b24.pf2
 
-# High-definition dark macOS-style palette
+terminal_output gfxterm
+set theme=($root)/boot/grub/themes/tinexus/theme.txt
+
+# Fallback obsidian palette
 set menu_color_normal=light-gray/black
-set menu_color_highlight=white/blue
+set menu_color_highlight=white/black
 set color_normal=light-gray/black
-set color_highlight=white/blue
+set color_highlight=white/black
 
 menuentry "Tinexus OS Live (Wayland Desktop)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet loglevel=3 vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8 console=tty0
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
     initrd  /boot/initramfs.img
 }
 
 menuentry "Tinexus OS Live (Safe Graphics / nomodeset)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset console=ttyS0,115200n8 console=tty0
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
     initrd  /boot/initramfs.img
 }
 
@@ -1323,9 +1399,15 @@ build_grub_efi_x64() {
             part_gpt part_msdos fat exfat iso9660
             normal boot linux linux16 configfile
             search search_fs_uuid search_fs_file search_label
-            gfxterm gfxterm_background all_video video_fb video efi_gop font gettext
+            gfxterm gfxterm_background gfxmenu png jpeg tga bitmap bitmap_scale
+            all_video video_fb video efi_gop font gettext
             echo test true ls cat reboot halt
         )
+
+        mkdir -p "$ISO_TREE/boot/grub/x86_64-efi"
+        for mod in "${efi_modules[@]}"; do
+            [ -f "$GRUB_EFI_MODS/${mod}.mod" ] && cp "$GRUB_EFI_MODS/${mod}.mod" "$ISO_TREE/boot/grub/x86_64-efi/" || true
+        done
 
         grub-mkimage -O x86_64-efi \
             -d "$GRUB_EFI_MODS" \
@@ -1354,7 +1436,8 @@ build_grub_bios() {
 
     local bios_modules=(
         biosdisk iso9660 normal linux search search_label search_fs_uuid
-        configfile echo test reboot halt gfxterm all_video video video_fb vbe vga font gettext
+        configfile echo test reboot halt gfxterm gfxterm_background gfxmenu
+        png jpeg tga bitmap bitmap_scale all_video video video_fb vbe vga font gettext
     )
 
     grub-mkimage -O i386-pc \
