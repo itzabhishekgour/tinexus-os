@@ -671,7 +671,8 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         if (m_backend) {
             m_backend->apply_display_config(
                 safe_conn, p->width, p->height, p->refresh_mhz, p->scale,
-                p->vrr_enabled != 0, p->night_light != 0, p->flags);
+                p->vrr_enabled != 0, p->night_light != 0, p->flags,
+                p->night_light_temp > 0 ? p->night_light_temp : 4000);
         }
         return;
     }

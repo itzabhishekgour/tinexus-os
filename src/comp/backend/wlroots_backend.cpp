@@ -714,10 +714,19 @@ public:
         m_cursor = wlr_cursor_create();
         wlr_cursor_attach_output_layout(m_cursor, m_output_layout);
         m_cursor_scale = 1.0f;
+        const char* xcursor_env = std::getenv("XCURSOR_THEME");
+        const char* theme_name = (xcursor_env && *xcursor_env) ? xcursor_env : "Adwaita";
         for (size_t i = 0; i < kCursorSizeSteps.size(); ++i) {
-            m_cursor_size_mgrs[i] = wlr_xcursor_manager_create(nullptr, kCursorSizeSteps[i]);
-            if (m_cursor_size_mgrs[i]) {
-                wlr_xcursor_manager_load(m_cursor_size_mgrs[i], m_cursor_scale);
+            m_cursor_size_mgrs[i] = wlr_xcursor_manager_create(theme_name, kCursorSizeSteps[i]);
+            if (!m_cursor_size_mgrs[i] ||
+                !wlr_xcursor_manager_load(m_cursor_size_mgrs[i], m_cursor_scale)) {
+                if (m_cursor_size_mgrs[i]) {
+                    wlr_xcursor_manager_destroy(m_cursor_size_mgrs[i]);
+                }
+                m_cursor_size_mgrs[i] = wlr_xcursor_manager_create(nullptr, kCursorSizeSteps[i]);
+                if (m_cursor_size_mgrs[i]) {
+                    wlr_xcursor_manager_load(m_cursor_size_mgrs[i], m_cursor_scale);
+                }
             }
         }
         m_cursor_mgr = m_cursor_size_mgrs[0];
@@ -1288,6 +1297,31 @@ public:
                 cr = st->corner_radius;
             }
 
+            const bool is_launcher_ns = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
+            const bool launcher_blur_allowed = is_launcher_ns && (
+                (m_has_launcher_blur_rect && m_launcher_blur_visible && m_launcher_blur_w > 0 && m_launcher_blur_h > 0) ||
+                (!m_has_launcher_blur_rect && st && st->has_custom_region));
+            if (is_launcher_ns && m_has_launcher_blur_rect && !launcher_blur_allowed) {
+                continue;
+            }
+            if (launcher_blur_allowed && sw >= out_box.width - 4 && sh >= out_box.height - 4) {
+                BlurTargetBox backdrop_tb{};
+                backdrop_tb.x = static_cast<int32_t>(std::lround((sx - out_box.x) * scale));
+                backdrop_tb.y = static_cast<int32_t>(std::lround((sy - out_box.y) * scale));
+                backdrop_tb.width = static_cast<int32_t>(std::lround(sw * scale));
+                backdrop_tb.height = static_cast<int32_t>(std::lround(sh * scale));
+                backdrop_tb.corner_radius = 0.0f;
+                backdrop_tb.tint_rgba[0] = 0.05f;
+                backdrop_tb.tint_rgba[1] = 0.07f;
+                backdrop_tb.tint_rgba[2] = 0.11f;
+                backdrop_tb.tint_rgba[3] = 0.18f;
+                backdrop_tb.vibrancy = 1.08f;
+                backdrop_tb.opacity = 1.0f;
+                backdrop_tb.radius = 7;
+                backdrop_tb.is_snap_preview = false;
+                out_info.blur_targets.push_back(backdrop_tb);
+            }
+
             if (st && st->has_custom_region) {
                 int n_rects = 0;
                 const pixman_box32_t* rects = pixman_region32_rectangles(
@@ -1355,7 +1389,6 @@ public:
                 continue;
             }
 
-            const bool is_launcher_ns = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
             if (is_launcher_ns) {
                 if (m_has_launcher_blur_rect && m_launcher_blur_visible && m_launcher_blur_w > 0 && m_launcher_blur_h > 0) {
                     const int rx0 = std::max(0, m_launcher_blur_x);
@@ -1391,6 +1424,7 @@ public:
             const int sh = static_cast<int>(surf->current.height);
             int sx = top->scene_tree->node.x + (top->frame ? 1 : 0);
             int sy = top->scene_tree->node.y + (top->frame ? 29 : 0);
+
             if (st && st->has_custom_region) {
                 int n_rects = 0;
                 const pixman_box32_t* rects = pixman_region32_rectangles(
@@ -1497,12 +1531,12 @@ public:
     void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
                                      float corner_radius, bool visible) noexcept override {
         m_has_launcher_blur_rect = true;
+        m_launcher_blur_visible = visible && w > 0 && h > 0;
         m_launcher_blur_x = x;
         m_launcher_blur_y = y;
-        m_launcher_blur_w = w;
-        m_launcher_blur_h = h;
+        m_launcher_blur_w = m_launcher_blur_visible ? w : 0;
+        m_launcher_blur_h = m_launcher_blur_visible ? h : 0;
         m_launcher_blur_radius = corner_radius;
-        m_launcher_blur_visible = visible;
         mark_all_outputs_overlay_dirty(true);
     }
 
@@ -1533,12 +1567,16 @@ private:
     struct wlr_output_layout* m_output_layout{nullptr};
     struct wlr_seat* m_seat{nullptr};
     struct wlr_cursor* m_cursor{nullptr};
-    static constexpr std::array<uint32_t, 6> kCursorSizeSteps{24, 32, 40, 48, 56, 64};
+    static constexpr std::array<uint32_t, 6> kCursorSizeSteps{24, 30, 36, 48, 72, 96};
     std::array<struct wlr_xcursor_manager*, 6> m_cursor_size_mgrs{};
     struct wlr_xcursor_manager* m_cursor_mgr{nullptr};
     size_t m_cursor_size_idx{0};
     float m_cursor_scale{1.0f};
     std::string m_current_cursor_name{"default"};
+    std::string m_applied_cursor_name{};
+    size_t m_applied_cursor_size_idx{999};
+    struct wlr_surface* m_applied_client_cursor{nullptr};
+    bool m_applied_busy_cursor{false};
     struct wlr_surface* m_client_cursor_surface{nullptr};
     int32_t m_client_cursor_hx{0};
     int32_t m_client_cursor_hy{0};
@@ -1551,6 +1589,7 @@ private:
     int m_shake_dir{0};
     double m_shake_seg_dist{0.0};
     double m_shake_seg_dy{0.0};
+    double m_shake_opp_accum{0.0};
     int64_t m_shake_seg_start_ms{0};
     int64_t m_shake_last_motion_ms{0};
     std::deque<int64_t> m_shake_reversals;
@@ -1669,6 +1708,8 @@ private:
             }
         }
         if (m_cursor) {
+            m_applied_cursor_name.clear();
+            m_applied_cursor_size_idx = 999;
             set_cursor_shape_xcursor(m_current_cursor_name.c_str());
         }
         mark_all_outputs_overlay_dirty(true);
@@ -4102,6 +4143,7 @@ private:
     void finish_apply_display_config(struct wlr_output* target,
                                      bool vrr_enabled,
                                      bool night_light,
+                                     uint16_t night_light_temp,
                                      bool ok) noexcept {
         try {
             bool target_alive = false;
@@ -4139,6 +4181,8 @@ private:
                         wlr_xcursor_manager_load(mgr, m_cursor_scale);
                     }
                 }
+                m_applied_cursor_name.clear();
+                m_applied_cursor_size_idx = 999;
                 apply_active_cursor_visual();
                 for (auto& out_ptr : m_outputs) {
                     if (out_ptr && out_ptr->get_wlr_output() == target) {
@@ -4169,8 +4213,8 @@ private:
                 }
                 mark_all_outputs_overlay_dirty(true);
                 schedule_all_outputs_frame();
-                log::info("[DisplayConfig] Applied display config on '{}': {}x{}@{}mHz scale={} vrr={} night_light={}",
-                          cfg.name, eff_w, eff_h, eff_mhz, target->scale, vrr_enabled, night_light);
+                log::info("[DisplayConfig] Applied display config on '{}': {}x{}@{}mHz scale={} vrr={} night_light={} ({}K)",
+                          cfg.name, eff_w, eff_h, eff_mhz, target->scale, vrr_enabled, night_light, night_light_temp);
             } else {
                 log::warn("[DisplayConfig] Compositor rejected output commit on '{}'",
                           target->name ? target->name : "Unknown");
@@ -4185,7 +4229,8 @@ private:
                               float scale,
                               bool vrr_enabled,
                               bool night_light,
-                              uint8_t flags) noexcept override {
+                              uint8_t flags,
+                              uint16_t night_light_temp = 4000) noexcept override {
         try {
             TinexusOutput* target_out = nullptr;
             struct wlr_output* target = nullptr;
@@ -4206,9 +4251,10 @@ private:
 
             return target_out->request_display_config(
                 width, height, refresh_mhz, scale, vrr_enabled, night_light, flags,
-                [this, target, vrr_enabled, night_light](bool ok) {
-                    finish_apply_display_config(target, vrr_enabled, night_light, ok);
-                });
+                [this, target, vrr_enabled, night_light, night_light_temp](bool ok) {
+                    finish_apply_display_config(target, vrr_enabled, night_light, night_light_temp, ok);
+                },
+                night_light_temp);
         } catch (...) {
             return false;
         }
@@ -7679,12 +7725,21 @@ private:
         if (!m_cursor) return;
         const char* resolved = (name && *name) ? name : "default";
         m_current_cursor_name = resolved;
+        if (!m_applied_busy_cursor && m_applied_client_cursor == nullptr &&
+            m_applied_cursor_size_idx == m_cursor_size_idx &&
+            m_applied_cursor_name == m_current_cursor_name) {
+            return;
+        }
         if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
             if (!wlr_xcursor_manager_get_xcursor(mgr, resolved, m_cursor_scale)) {
                 resolved = wlr_xcursor_manager_get_xcursor(mgr, "left_ptr", m_cursor_scale)
                     ? "left_ptr" : "default";
             }
             wlr_cursor_set_xcursor(m_cursor, mgr, resolved);
+            m_applied_cursor_name = m_current_cursor_name;
+            m_applied_cursor_size_idx = m_cursor_size_idx;
+            m_applied_client_cursor = nullptr;
+            m_applied_busy_cursor = false;
         }
     }
 
@@ -7708,6 +7763,7 @@ private:
             m_client_cursor_destroy_listener.link.next = nullptr;
         }
         m_client_cursor_surface = nullptr;
+        m_applied_client_cursor = nullptr;
     }
 
     bool is_surface_layer_shell(struct wlr_surface* surface) const noexcept {
@@ -7861,13 +7917,26 @@ private:
         if (!m_pending_launches.empty() && m_cursor_mode == CursorMode::Passthrough &&
             m_current_cursor_name == "default" && !m_is_locked) {
             if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
-                wlr_cursor_set_xcursor(m_cursor, mgr, resolve_busy_cursor_name());
+                if (!m_applied_busy_cursor || m_applied_cursor_size_idx != m_cursor_size_idx) {
+                    wlr_cursor_set_xcursor(m_cursor, mgr, resolve_busy_cursor_name());
+                    m_applied_busy_cursor = true;
+                    m_applied_cursor_size_idx = m_cursor_size_idx;
+                    m_applied_client_cursor = nullptr;
+                    m_applied_cursor_name.clear();
+                }
                 return;
             }
         }
         if (m_cursor_size_idx == 0 && m_cursor_mode == CursorMode::Passthrough &&
             m_current_cursor_name == "default" && m_client_cursor_surface) {
-            wlr_cursor_set_surface(m_cursor, m_client_cursor_surface, m_client_cursor_hx, m_client_cursor_hy);
+            if (m_applied_client_cursor != m_client_cursor_surface ||
+                m_applied_cursor_size_idx != 0 || m_applied_busy_cursor) {
+                wlr_cursor_set_surface(m_cursor, m_client_cursor_surface, m_client_cursor_hx, m_client_cursor_hy);
+                m_applied_client_cursor = m_client_cursor_surface;
+                m_applied_cursor_size_idx = 0;
+                m_applied_busy_cursor = false;
+                m_applied_cursor_name.clear();
+            }
             return;
         }
         set_cursor_shape_xcursor(m_current_cursor_name.c_str());
@@ -7888,6 +7957,7 @@ private:
         self->m_client_cursor_surface = event->surface;
         self->m_client_cursor_hx = event->hotspot_x;
         self->m_client_cursor_hy = event->hotspot_y;
+        self->m_applied_client_cursor = nullptr;
         if (self->m_client_cursor_surface) {
             self->m_client_cursor_destroy_listener.notify = [](struct wl_listener* l, void*) {
                 WlrootsBackend* b = wl_container_of(l, b, m_client_cursor_destroy_listener);
@@ -7896,15 +7966,25 @@ private:
                     b->m_client_cursor_destroy_listener.link.next = nullptr;
                 }
                 b->m_client_cursor_surface = nullptr;
+                b->m_applied_client_cursor = nullptr;
             };
             wl_signal_add(&self->m_client_cursor_surface->events.destroy, &self->m_client_cursor_destroy_listener);
         }
-        if (self->m_cursor_mode == CursorMode::Passthrough &&
-            self->m_cursor_size_idx == 0 &&
-            self->m_current_cursor_name == "default" &&
-            self->m_pending_launches.empty()) {
-            wlr_cursor_set_surface(self->m_cursor, self->m_client_cursor_surface,
-                                   self->m_client_cursor_hx, self->m_client_cursor_hy);
+        if (self->m_cursor_size_idx > 0 || self->m_shake_magnify_target) {
+            self->apply_active_cursor_visual();
+        } else if (self->m_cursor_mode == CursorMode::Passthrough &&
+                   self->m_current_cursor_name == "default" &&
+                   self->m_pending_launches.empty()) {
+            if (self->m_client_cursor_surface) {
+                wlr_cursor_set_surface(self->m_cursor, self->m_client_cursor_surface,
+                                       self->m_client_cursor_hx, self->m_client_cursor_hy);
+                self->m_applied_client_cursor = self->m_client_cursor_surface;
+                self->m_applied_cursor_size_idx = 0;
+                self->m_applied_busy_cursor = false;
+                self->m_applied_cursor_name.clear();
+            } else {
+                self->set_cursor_shape_xcursor("default");
+            }
         }
     }
 
@@ -7912,27 +7992,31 @@ private:
         auto* self = static_cast<WlrootsBackend*>(data);
         if (!self || self->m_shutting_down) return 0;
         const int64_t now_ms = monotonic_ms();
-        if (self->m_shake_magnify_target && (now_ms - self->m_last_shake_ms) >= 800) {
+        if (self->m_shake_magnify_target && (now_ms - self->m_last_shake_ms) >= 950) {
             self->m_shake_magnify_target = false;
         }
-        bool changed = false;
+        const size_t prev_idx = self->m_cursor_size_idx;
         if (self->m_shake_magnify_target) {
             if (self->m_cursor_size_idx + 1 < kCursorSizeSteps.size()) {
                 ++self->m_cursor_size_idx;
-                changed = true;
             }
         } else {
             if (self->m_cursor_size_idx > 0) {
                 --self->m_cursor_size_idx;
-                changed = true;
             }
         }
-        if (changed) {
+        if (self->m_cursor_size_idx != prev_idx) {
+            if (prev_idx == 0 && self->m_cursor_size_idx > 0) {
+                log::info("[Cursor] Shake-to-magnify triggered (size {}px -> {}px)",
+                          kCursorSizeSteps[0], kCursorSizeSteps[self->m_cursor_size_idx]);
+            } else if (prev_idx > 0 && self->m_cursor_size_idx == 0) {
+                log::info("[Cursor] Shake-to-magnify restored to {}px", kCursorSizeSteps[0]);
+            }
             self->apply_active_cursor_visual();
         }
         if (self->m_shake_magnify_target || self->m_cursor_size_idx > 0) {
             if (self->m_cursor_shake_timer) {
-                wl_event_source_timer_update(self->m_cursor_shake_timer, 32);
+                wl_event_source_timer_update(self->m_cursor_shake_timer, 24);
             }
         }
         return 0;
@@ -7943,6 +8027,7 @@ private:
             m_shake_dir = 0;
             m_shake_seg_dist = 0.0;
             m_shake_seg_dy = 0.0;
+            m_shake_opp_accum = 0.0;
             m_shake_reversals.clear();
             m_shake_last_x = new_x;
             m_shake_last_y = new_y;
@@ -7962,61 +8047,72 @@ private:
         m_shake_last_x = new_x;
         m_shake_last_y = new_y;
 
-        if ((now_ms - m_shake_last_motion_ms) > 260) {
+        if ((now_ms - m_shake_last_motion_ms) > 320) {
             m_shake_reversals.clear();
             m_shake_dir = 0;
             m_shake_seg_dist = 0.0;
             m_shake_seg_dy = 0.0;
+            m_shake_opp_accum = 0.0;
             m_shake_seg_start_ms = now_ms;
+        }
+        if (dx == 0.0 && dy == 0.0) {
+            return;
         }
         m_shake_last_motion_ms = now_ms;
 
-        if (std::abs(dx) < 2.0 && std::abs(dy) < 2.0) {
+        const int step_dir = (dx > 0.0) ? 1 : ((dx < 0.0) ? -1 : 0);
+        if (step_dir == 0) {
+            m_shake_seg_dy += std::abs(dy);
             return;
         }
-        m_shake_seg_dy += std::abs(dy);
-        if (std::abs(dx) < 2.0) {
-            return;
-        }
-
-        const int dir = (dx > 0.0) ? 1 : -1;
         if (m_shake_dir == 0) {
-            m_shake_dir = dir;
+            m_shake_dir = step_dir;
             m_shake_seg_dist = std::abs(dx);
             m_shake_seg_dy = std::abs(dy);
+            m_shake_opp_accum = 0.0;
             m_shake_seg_start_ms = now_ms;
             return;
         }
-        if (dir == m_shake_dir) {
+        if (step_dir == m_shake_dir) {
             m_shake_seg_dist += std::abs(dx);
+            m_shake_seg_dy += std::abs(dy);
+            m_shake_opp_accum = 0.0;
             // Sustained unidirectional travel is deliberate panning, not a shake: clear stale reversals.
-            if (m_shake_seg_dist > 340.0 || (now_ms - m_shake_seg_start_ms) > 320) {
+            if (m_shake_seg_dist > 360.0 || (now_ms - m_shake_seg_start_ms) > 360) {
                 m_shake_reversals.clear();
             }
             return;
         }
 
-        // Direction reversed: qualify stroke only when rapid, long enough, and predominantly horizontal.
+        // Accumulate opposite-direction sub-pixel reports before committing a reversal so
+        // 1000Hz high-polling mice and trackpads integrate smoothly without polluting vertical drift.
+        m_shake_opp_accum += std::abs(dx);
+        if (m_shake_opp_accum < 3.0) {
+            return;
+        }
+
         const double seg_ms = static_cast<double>(std::max<int64_t>(1, now_ms - m_shake_seg_start_ms));
         const double speed = m_shake_seg_dist / seg_ms;
-        if (m_shake_seg_dist >= 32.0 && speed >= 0.55 && m_shake_seg_dist > (m_shake_seg_dy * 1.6)) {
+        if (m_shake_seg_dist >= 22.0 && speed >= 0.35 && m_shake_seg_dist > (m_shake_seg_dy * 1.10)) {
             m_shake_reversals.push_back(now_ms);
-            while (!m_shake_reversals.empty() && (now_ms - m_shake_reversals.front()) > 380) {
+            while (!m_shake_reversals.empty() && (now_ms - m_shake_reversals.front()) > 450) {
                 m_shake_reversals.pop_front();
             }
             if (m_shake_reversals.size() >= 4) {
+                const bool already_magnifying = m_shake_magnify_target;
                 m_last_shake_ms = now_ms;
                 m_shake_magnify_target = true;
-                if (m_cursor_shake_timer) {
+                if (!already_magnifying && m_cursor_shake_timer) {
                     wl_event_source_timer_update(m_cursor_shake_timer, 16);
                 }
             }
-        } else if ((now_ms - m_shake_seg_start_ms) > 260) {
+        } else if ((now_ms - m_shake_seg_start_ms) > 300) {
             m_shake_reversals.clear();
         }
-        m_shake_dir = dir;
-        m_shake_seg_dist = std::abs(dx);
+        m_shake_dir = step_dir;
+        m_shake_seg_dist = m_shake_opp_accum;
         m_shake_seg_dy = std::abs(dy);
+        m_shake_opp_accum = 0.0;
         m_shake_seg_start_ms = now_ms;
     }
 
@@ -8381,6 +8477,13 @@ private:
             }
             if (hover_edges != WLR_EDGE_NONE) {
                 set_cursor_for_resize_edges(hover_edges);
+            } else if (over_layer_shell) {
+                // Keep active client cursor steady on layer-shell surfaces (e.g., Dock icons)
+                // unless returning from a resize border or showing shake/launch cursor feedback.
+                if (!m_pending_launches.empty() || m_cursor_size_idx > 0 || m_current_cursor_name != "default") {
+                    m_current_cursor_name = "default";
+                    apply_active_cursor_visual();
+                }
             } else {
                 m_current_cursor_name = "default";
                 apply_active_cursor_visual();

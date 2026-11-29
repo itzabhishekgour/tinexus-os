@@ -167,6 +167,15 @@ void main() {
 }
 )GLSL";
 
+constexpr const char* kColorTempFragSrc = R"GLSL(
+#version 100
+precision highp float;
+uniform vec4 u_tint;
+void main() {
+    gl_FragColor = u_tint;
+}
+)GLSL";
+
 struct ScopedEglContext {
     EGLDisplay prev_dpy{EGL_NO_DISPLAY};
     EGLSurface prev_draw{EGL_NO_SURFACE};
@@ -360,10 +369,13 @@ struct BlurLevelFbo {
 struct OutputBlurPyramid {
     static constexpr int kLevels = 4;
     std::array<BlurLevelFbo, kLevels> levels{};
+    BlurLevelFbo light{};
     int32_t base_width{0};
     int32_t base_height{0};
     int32_t last_radius{0};
+    int32_t last_light_radius{0};
     bool valid{false};
+    bool light_valid{false};
 };
 
 void destroy_output_pyramid(OutputBlurPyramid& pyr) {
@@ -379,25 +391,34 @@ void destroy_output_pyramid(OutputBlurPyramid& pyr) {
         lvl.width = 0;
         lvl.height = 0;
     }
+    if (pyr.light.fbo != 0) {
+        glDeleteFramebuffers(1, &pyr.light.fbo);
+        pyr.light.fbo = 0;
+    }
+    if (pyr.light.tex != 0) {
+        glDeleteTextures(1, &pyr.light.tex);
+        pyr.light.tex = 0;
+    }
+    pyr.light.width = 0;
+    pyr.light.height = 0;
     pyr.base_width = 0;
     pyr.base_height = 0;
+    pyr.last_radius = 0;
+    pyr.last_light_radius = 0;
     pyr.valid = false;
+    pyr.light_valid = false;
 }
 
 bool ensure_output_pyramid(OutputBlurPyramid& pyr, int32_t buf_w, int32_t buf_h) {
     if (buf_w <= 0 || buf_h <= 0) return false;
-    if (pyr.base_width == buf_w && pyr.base_height == buf_h && pyr.levels[0].fbo != 0) {
+    if (pyr.base_width == buf_w && pyr.base_height == buf_h &&
+        pyr.levels[0].fbo != 0 && pyr.light.fbo != 0) {
         return true;
     }
 
     destroy_output_pyramid(pyr);
 
-    int32_t w = buf_w;
-    int32_t h = buf_h;
-    for (int i = 0; i < OutputBlurPyramid::kLevels; ++i) {
-        w = std::max(1, w / 2);
-        h = std::max(1, h / 2);
-
+    auto create_level_fbo = [](int32_t lw, int32_t lh, BlurLevelFbo& out_lvl) -> bool {
         GLuint tex = 0, fbo = 0;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
@@ -405,7 +426,7 @@ bool ensure_output_pyramid(OutputBlurPyramid& pyr, int32_t buf_w, int32_t buf_h)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, lw, lh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 
         glGenFramebuffers(1, &fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -414,12 +435,30 @@ bool ensure_output_pyramid(OutputBlurPyramid& pyr, int32_t buf_w, int32_t buf_h)
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             glDeleteFramebuffers(1, &fbo);
             glDeleteTextures(1, &tex);
+            return false;
+        }
+        out_lvl = {fbo, tex, lw, lh};
+        return true;
+    };
+
+    if (!create_level_fbo(std::max(1, buf_w / 2), std::max(1, buf_h / 2), pyr.light)) {
+        destroy_output_pyramid(pyr);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
+    }
+
+    int32_t w = buf_w;
+    int32_t h = buf_h;
+    for (int i = 0; i < OutputBlurPyramid::kLevels; ++i) {
+        w = std::max(1, w / 2);
+        h = std::max(1, h / 2);
+        if (!create_level_fbo(w, h, pyr.levels[i])) {
             destroy_output_pyramid(pyr);
             glBindTexture(GL_TEXTURE_2D, 0);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             return false;
         }
-        pyr.levels[i] = {fbo, tex, w, h};
     }
 
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -427,6 +466,7 @@ bool ensure_output_pyramid(OutputBlurPyramid& pyr, int32_t buf_w, int32_t buf_h)
     pyr.base_width = buf_w;
     pyr.base_height = buf_h;
     pyr.valid = false;
+    pyr.light_valid = false;
     return true;
 }
 
@@ -580,6 +620,7 @@ struct BlurManager::GLImpl {
     ShaderProgram prog_down_oes;
     ShaderProgram prog_up;
     ShaderProgram prog_composite;
+    ShaderProgram prog_color_temp;
 
     std::unordered_map<struct wlr_output*, OutputBlurPyramid> outputs;
     struct wl_listener renderer_destroy{};
@@ -606,6 +647,7 @@ struct BlurManager::GLImpl {
                 prog_down_oes.destroy();
                 prog_up.destroy();
                 prog_composite.destroy();
+                prog_color_temp.destroy();
             }
         }
         outputs.clear();
@@ -876,10 +918,12 @@ bool BlurManager::init_gl(struct wlr_renderer* renderer) {
 
     if (!m_gl->prog_down_2d.build(kVertexShaderSrc, kDownsampleFrag2DSrc) ||
         !m_gl->prog_up.build(kVertexShaderSrc, kUpsampleFragSrc) ||
-        !m_gl->prog_composite.build(kVertexShaderSrc, kCompositeFragSrc)) {
+        !m_gl->prog_composite.build(kVertexShaderSrc, kCompositeFragSrc) ||
+        !m_gl->prog_color_temp.build(kVertexShaderSrc, kColorTempFragSrc)) {
         m_gl->prog_down_2d.destroy();
         m_gl->prog_up.destroy();
         m_gl->prog_composite.destroy();
+        m_gl->prog_color_temp.destroy();
         return false;
     }
 
@@ -998,8 +1042,18 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
     }
 
     int max_rad = m_config.radius;
+    bool has_deep = false;
+    bool has_light = false;
+    int32_t light_rad = 7;
     for (const auto& t : targets) {
-        if (t.radius > max_rad) max_rad = t.radius;
+        if (t.width <= 0 || t.height <= 0 || t.opacity <= 0.001f) continue;
+        if (t.radius > 0 && t.radius <= 10) {
+            has_light = true;
+            light_rad = t.radius;
+        } else {
+            has_deep = true;
+            if (t.radius > max_rad) max_rad = t.radius;
+        }
     }
     const float offset_scale = std::clamp(static_cast<float>(max_rad) / 28.0f, 0.5f, 2.0f);
 
@@ -1014,8 +1068,11 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
         return false;
     }
 
-    // Skip expensive GPU passes entirely if cached pyramid already matches backdrop & radius
-    if (pyr.valid && !backdrop_near_blur_dirty && pyr.last_radius == max_rad) {
+    const bool need_deep_update = has_deep && (!pyr.valid || backdrop_near_blur_dirty || pyr.last_radius != max_rad);
+    const bool need_light_update = has_light && (!pyr.light_valid || backdrop_near_blur_dirty || pyr.last_light_radius != light_rad);
+
+    // Skip expensive GPU passes entirely if cached pyramid(s) already match backdrop & radius
+    if (!need_deep_update && !need_light_update) {
         return true;
     }
 
@@ -1037,11 +1094,8 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
 
-    // 1. Downsample Pass 0: Full-res backdrop texture -> Pyramid Level 0 (half res)
+    // 1. Capture original backdrop tex params & set linear clamp for Kawase passes
     const ShaderProgram& p0 = use_oes ? m_gl->prog_down_oes : m_gl->prog_down_2d;
-    glBindFramebuffer(GL_FRAMEBUFFER, pyr.levels[0].fbo);
-    glViewport(0, 0, pyr.levels[0].width, pyr.levels[0].height);
-    glUseProgram(p0.id);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(attribs.target, attribs.tex);
     GLint prev_min_filter = GL_LINEAR, prev_mag_filter = GL_LINEAR;
@@ -1054,16 +1108,41 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
     glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(attribs.target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(attribs.target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glUniform1i(p0.u_tex, 0);
-    glUniform2f(p0.u_halfpixel, 0.5f / static_cast<float>(bw), 0.5f / static_cast<float>(bh));
-    glUniform1f(p0.u_offset, offset_scale);
-    draw_fullscreen_quad(p0);
+
+    if (need_light_update) {
+        const float light_offset = std::clamp(static_cast<float>(light_rad) / 14.0f, 0.30f, 0.70f);
+        glBindFramebuffer(GL_FRAMEBUFFER, pyr.light.fbo);
+        glViewport(0, 0, pyr.light.width, pyr.light.height);
+        glUseProgram(p0.id);
+        glUniform1i(p0.u_tex, 0);
+        glUniform2f(p0.u_halfpixel, 0.5f / static_cast<float>(bw), 0.5f / static_cast<float>(bh));
+        glUniform1f(p0.u_offset, light_offset);
+        draw_fullscreen_quad(p0);
+        pyr.last_light_radius = light_rad;
+        pyr.light_valid = true;
+    }
+
+    if (need_deep_update) {
+        // Deep Pass 0: Full-res backdrop texture -> Pyramid Level 0 (half res)
+        glBindFramebuffer(GL_FRAMEBUFFER, pyr.levels[0].fbo);
+        glViewport(0, 0, pyr.levels[0].width, pyr.levels[0].height);
+        glUseProgram(p0.id);
+        glUniform1i(p0.u_tex, 0);
+        glUniform2f(p0.u_halfpixel, 0.5f / static_cast<float>(bw), 0.5f / static_cast<float>(bh));
+        glUniform1f(p0.u_offset, offset_scale);
+        draw_fullscreen_quad(p0);
+    }
+
     glTexParameteri(attribs.target, GL_TEXTURE_MIN_FILTER, prev_min_filter);
     glTexParameteri(attribs.target, GL_TEXTURE_MAG_FILTER, prev_mag_filter);
     glTexParameteri(attribs.target, GL_TEXTURE_WRAP_S, prev_wrap_s);
     glTexParameteri(attribs.target, GL_TEXTURE_WRAP_T, prev_wrap_t);
     glBindTexture(attribs.target, 0);
     wlr_texture_destroy(bd_tex);
+
+    if (!need_deep_update) {
+        return true;
+    }
 
     // 2. Remaining Downsample Passes (L0 -> L1 -> L2 -> L3)
     glUseProgram(m_gl->prog_down_2d.id);
@@ -1115,7 +1194,9 @@ bool BlurManager::composite_output_blur(struct wlr_output* output,
     }
 
     const auto& pyr = it->second;
-    const auto& src = pyr.levels[0];
+    if (!pyr.valid && !pyr.light_valid) {
+        return false;
+    }
 
     ScopedEglContext guard(m_gl->egl_dpy, m_gl->egl_ctx);
     if (!guard.valid) return false;
@@ -1138,12 +1219,15 @@ bool BlurManager::composite_output_blur(struct wlr_output* output,
     const ShaderProgram& comp = m_gl->prog_composite;
     glUseProgram(comp.id);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, src.tex);
     glUniform1i(comp.u_tex, 0);
-    glUniform2f(comp.u_halfpixel, 0.5f / static_cast<float>(src.width), 0.5f / static_cast<float>(src.height));
 
+    GLuint bound_tex = 0;
     for (const auto& t : targets) {
         if (t.width <= 0 || t.height <= 0 || t.opacity <= 0.001f) continue;
+
+        const bool use_light = (t.radius > 0 && t.radius <= 10 && pyr.light_valid);
+        if (!use_light && !pyr.valid) continue;
+        const auto& src = use_light ? pyr.light : pyr.levels[0];
 
         const int32_t sx0 = std::clamp(t.x, 0, fb_w);
         const int32_t sy0 = std::clamp(t.y, 0, fb_h);
@@ -1151,7 +1235,15 @@ bool BlurManager::composite_output_blur(struct wlr_output* output,
         const int32_t sy1 = std::clamp(t.y + t.height, 0, fb_h);
         if (sx1 <= sx0 || sy1 <= sy0) continue;
 
-        const float offset_scale = std::clamp(static_cast<float>(t.radius) / 28.0f, 0.5f, 2.0f);
+        if (bound_tex != src.tex) {
+            bound_tex = src.tex;
+            glBindTexture(GL_TEXTURE_2D, src.tex);
+            glUniform2f(comp.u_halfpixel, 0.5f / static_cast<float>(src.width), 0.5f / static_cast<float>(src.height));
+        }
+
+        const float offset_scale = use_light
+            ? std::clamp(static_cast<float>(t.radius) / 14.0f, 0.30f, 0.70f)
+            : std::clamp(static_cast<float>(t.radius) / 28.0f, 0.5f, 2.0f);
         glUniform1f(comp.u_offset, offset_scale);
         glUniform2f(comp.u_rect_size, static_cast<float>(t.width), static_cast<float>(t.height));
         glUniform1f(comp.u_corner_radius, t.corner_radius);
@@ -1168,6 +1260,37 @@ bool BlurManager::composite_output_blur(struct wlr_output* output,
                        static_cast<float>(fb_w), static_cast<float>(fb_h));
     }
 
+    return true;
+}
+
+bool BlurManager::apply_color_temperature(struct wlr_output* output,
+                                          struct wlr_renderer* renderer,
+                                          struct wlr_buffer* dst_buffer,
+                                          float g_gain,
+                                          float b_gain) {
+    if (!output || !renderer || !dst_buffer) return false;
+    if (g_gain >= 0.999f && b_gain >= 0.999f) return true;
+    if (!init_gl(renderer)) return false;
+
+    ScopedEglContext guard(m_gl->egl_dpy, m_gl->egl_ctx);
+    if (!guard.valid) return false;
+    ScopedGles2State gl_guard;
+
+    const GLuint out_fbo = wlr_gles2_renderer_get_buffer_fbo(renderer, dst_buffer);
+    if (out_fbo == 0) {
+        return false;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
+    glViewport(0, 0, dst_buffer->width, dst_buffer->height);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_DST_COLOR, GL_ZERO);
+
+    const ShaderProgram& ct = m_gl->prog_color_temp;
+    glUseProgram(ct.id);
+    glUniform4f(ct.u_tint, 1.0f, std::clamp(g_gain, 0.2f, 1.0f), std::clamp(b_gain, 0.1f, 1.0f), 1.0f);
+    draw_fullscreen_quad(ct);
     return true;
 }
 

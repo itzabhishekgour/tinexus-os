@@ -52,7 +52,8 @@ public:
                                       float scale,
                                       bool vrr_enabled,
                                       bool night_light,
-                                      uint8_t flags) noexcept {
+                                      uint8_t flags,
+                                      uint16_t night_light_temp = 4000) noexcept {
         return false;
     }
 

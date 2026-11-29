@@ -54,7 +54,8 @@ public:
                                 bool vrr_enabled,
                                 bool night_light,
                                 uint8_t flags,
-                                std::function<void(bool)> on_applied = {});
+                                std::function<void(bool)> on_applied = {},
+                                uint16_t night_light_temp = 4000);
     void set_destroy_callback(DestroyCallback cb);
     void set_composite_delegate(IOutputCompositeDelegate* delegate);
     void mark_overlay_dirty(bool schedule_frame = true);
@@ -75,6 +76,7 @@ private:
         bool vrr_enabled{false};
         bool night_light{false};
         uint8_t flags{0};
+        uint16_t night_light_temp{4000};
         std::function<void(bool)> on_applied;
     };
 
@@ -91,6 +93,11 @@ private:
     struct wlr_buffer* m_last_backdrop_buffer{nullptr};
     bool m_overlay_dirty{false};
     bool m_was_compositing{false};
+    bool m_night_light_enabled{false};
+    bool m_night_light_hw_gamma{true};
+    uint16_t m_night_light_temp{4000};
+    float m_night_light_g{1.0f};
+    float m_night_light_b{1.0f};
     std::vector<BlurTargetBox> m_prev_blur_targets;
     OutputCompositeInfo m_composite_info;
     PendingDisplayConfig m_pending_config{};

@@ -96,8 +96,9 @@ struct __attribute__((packed)) DisplayApplyPayload {
     uint8_t  night_light;
     uint8_t  flags;
     uint8_t  reserved;
+    uint16_t night_light_temp;
 };
 
-static_assert(sizeof(DisplayApplyPayload) == 84, "DisplayApplyPayload size mismatch");
+static_assert(sizeof(DisplayApplyPayload) == 86, "DisplayApplyPayload size mismatch");
 
 } // namespace tinexus::ipcd::protocol

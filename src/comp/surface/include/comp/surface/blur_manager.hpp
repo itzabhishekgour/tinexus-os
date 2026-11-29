@@ -107,6 +107,13 @@ public:
                                struct wlr_buffer* dst_buffer,
                                const std::vector<BlurTargetBox>& targets);
 
+    // Applies multiplicative Planckian color temperature attenuation directly on dst_buffer FBO.
+    bool apply_color_temperature(struct wlr_output* output,
+                                 struct wlr_renderer* renderer,
+                                 struct wlr_buffer* dst_buffer,
+                                 float g_gain,
+                                 float b_gain);
+
     // Diagnostic telemetry for resource leak verification
     [[nodiscard]] size_t active_gpu_output_count() const noexcept;
 

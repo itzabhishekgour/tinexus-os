@@ -37,6 +37,20 @@ namespace tinexus::comp {
 
 namespace {
 
+void compute_night_light_gains(bool enabled, uint16_t kelvin, double& out_g, double& out_b) {
+    out_g = 1.0;
+    out_b = 1.0;
+    if (!enabled) return;
+    const int clamped_k = std::clamp(static_cast<int>(kelvin), 2700, 6500);
+    const double t_scaled = static_cast<double>(clamped_k) / 100.0;
+    const double g_ref = (99.4708025861 * std::log(65.0) - 161.1195681661) / 255.0;
+    const double b_ref = (138.5177312231 * std::log(55.0) - 305.0447927307) / 255.0;
+    const double g_raw = (99.4708025861 * std::log(t_scaled) - 161.1195681661) / 255.0;
+    const double b_raw = (138.5177312231 * std::log(t_scaled - 10.0) - 305.0447927307) / 255.0;
+    out_g = std::clamp(g_raw / g_ref, 0.35, 1.0);
+    out_b = std::clamp(b_raw / b_ref, 0.20, 1.0);
+}
+
 bool node_is_descendant_of(struct wlr_scene_node* node, struct wlr_scene_tree* ancestor) {
     if (!node || !ancestor) return false;
     for (struct wlr_scene_node* cur = node; cur != nullptr; cur = (cur->parent ? &cur->parent->node : nullptr)) {
@@ -483,8 +497,21 @@ void TinexusOutput::resume_after_session_reactivation() {
 bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer) {
     if (!m_output) return false;
 
-    release_backdrop_resources();
-    BlurManager::instance().release_output_resources(m_output);
+    const bool pure_night_light = (cfg.flags == (1 << 3));
+    if (!pure_night_light) {
+        release_backdrop_resources();
+        BlurManager::instance().release_output_resources(m_output);
+    }
+
+    if ((cfg.flags & (1 << 3)) != 0) {
+        double g_gain = 1.0;
+        double b_gain = 1.0;
+        compute_night_light_gains(cfg.night_light, cfg.night_light_temp, g_gain, b_gain);
+        m_night_light_enabled = cfg.night_light;
+        m_night_light_temp = static_cast<uint16_t>(std::clamp(static_cast<int>(cfg.night_light_temp), 2700, 6500));
+        m_night_light_g = static_cast<float>(g_gain);
+        m_night_light_b = static_cast<float>(b_gain);
+    }
 
     auto find_best_mode = [&]() -> struct wlr_output_mode* {
         struct wlr_output_mode* best = nullptr;
@@ -539,8 +566,9 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
             const size_t gamma_sz = wlr_output_get_gamma_size(m_output);
             if (gamma_sz > 1) {
                 gamma_table.resize(gamma_sz * 3);
-                const double g_gain = cfg.night_light ? 0.84 : 1.0;
-                const double b_gain = cfg.night_light ? 0.62 : 1.0;
+                double g_gain = 1.0;
+                double b_gain = 1.0;
+                compute_night_light_gains(cfg.night_light, cfg.night_light_temp, g_gain, b_gain);
                 for (size_t i = 0; i < gamma_sz; ++i) {
                     double t = static_cast<double>(i) / static_cast<double>(gamma_sz - 1);
                     gamma_table[i] = static_cast<uint16_t>(std::clamp(t, 0.0, 1.0) * 65535.0);
@@ -570,14 +598,59 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
         return ok;
     };
 
-    bool ok = try_commit(allow_scene_buffer, false, false);
-    if (!ok && allow_scene_buffer) {
-        ok = try_commit(false, false, false);
-    }
-    if (!ok && (cfg.flags & (1 << 0)) != 0 && (cfg.flags & (1 << 2)) == 0 &&
-        m_output->adaptive_sync_supported &&
-        m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
-        ok = try_commit(allow_scene_buffer, true, false) || try_commit(false, true, false);
+    bool ok = false;
+    if (pure_night_light) {
+        const size_t gamma_sz = wlr_output_get_gamma_size(m_output);
+        if (gamma_sz > 1) {
+            ok = try_commit(false, false, false);
+            if (!ok && allow_scene_buffer) {
+                ok = try_commit(true, false, false);
+            }
+            m_night_light_hw_gamma = ok;
+            if (!ok && m_night_light_enabled) {
+                // Reset CRTC gamma LUT to linear identity before falling back to SW pass
+                // so a previously programmed warm LUT never stacks with color-temp shader.
+                struct wlr_output_state id_state{};
+                wlr_output_state_init(&id_state);
+                std::vector<uint16_t> id_lut(gamma_sz * 3);
+                for (size_t i = 0; i < gamma_sz; ++i) {
+                    const uint16_t v = static_cast<uint16_t>(
+                        (static_cast<double>(i) / static_cast<double>(gamma_sz - 1)) * 65535.0);
+                    id_lut[i] = v;
+                    id_lut[gamma_sz + i] = v;
+                    id_lut[2 * gamma_sz + i] = v;
+                }
+                wlr_output_state_set_gamma_lut(&id_state, gamma_sz,
+                                               id_lut.data(),
+                                               id_lut.data() + gamma_sz,
+                                               id_lut.data() + 2 * gamma_sz);
+                if (wlr_output_test_state(m_output, &id_state)) {
+                    wlr_output_commit_state(m_output, &id_state);
+                }
+                wlr_output_state_finish(&id_state);
+            }
+        } else {
+            m_night_light_hw_gamma = false;
+        }
+        if (!ok) {
+            // Fall back cleanly to compositor color-temperature shader pass when CRTC GAMMA_LUT
+            // is unsupported or rejected on this display driver.
+            ok = true;
+            m_overlay_dirty = true;
+        }
+    } else {
+        ok = try_commit(allow_scene_buffer, false, false);
+        if (!ok && allow_scene_buffer) {
+            ok = try_commit(false, false, false);
+        }
+        if (!ok && (cfg.flags & (1 << 0)) != 0 && (cfg.flags & (1 << 2)) == 0 &&
+            m_output->adaptive_sync_supported &&
+            m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+            ok = try_commit(allow_scene_buffer, true, false) || try_commit(false, true, false);
+        }
+        if ((cfg.flags & (1 << 3)) != 0) {
+            m_night_light_hw_gamma = ok && (wlr_output_get_gamma_size(m_output) > 1);
+        }
     }
     if (ok && m_scene) {
         if (struct wlr_scene_output* so = wlr_scene_get_scene_output(m_scene, m_output)) {
@@ -594,7 +667,8 @@ bool TinexusOutput::request_display_config(int32_t width,
                                            bool vrr_enabled,
                                            bool night_light,
                                            uint8_t flags,
-                                           std::function<void(bool)> on_applied) {
+                                           std::function<void(bool)> on_applied,
+                                           uint16_t night_light_temp) {
     if (!m_output) return false;
 
     PendingDisplayConfig cfg{};
@@ -606,7 +680,26 @@ bool TinexusOutput::request_display_config(int32_t width,
     cfg.vrr_enabled = vrr_enabled;
     cfg.night_light = night_light;
     cfg.flags = flags;
+    cfg.night_light_temp = night_light_temp;
     cfg.on_applied = std::move(on_applied);
+
+    // Coalesce pure Planckian night-light temperature updates onto the next frame()
+    // so at most one deterministic CRTC GAMMA_LUT / shader commit runs per vblank.
+    if (flags == (1 << 3) && m_output->enabled) {
+        if (m_pending_config.active) {
+            m_pending_config.night_light = night_light;
+            m_pending_config.night_light_temp = night_light_temp;
+            m_pending_config.flags |= (1 << 3);
+            if (cfg.on_applied) {
+                m_pending_config.on_applied = std::move(cfg.on_applied);
+            }
+        } else {
+            m_pending_config = std::move(cfg);
+        }
+        m_overlay_dirty = true;
+        wlr_output_schedule_frame(m_output);
+        return true;
+    }
 
     // If a DRM page-flip is already in-flight, defer atomic KMS mode commit to next frame()
     // so DRM never rejects with -EBUSY.
@@ -683,9 +776,10 @@ void TinexusOutput::frame() {
         m_composite_info = OutputCompositeInfo{};
     }
 
-    const bool fullscreen_scanout_bypass = (m_composite_info.fullscreen_active && !m_composite_info.has_modal_overlay);
+    const bool need_sw_night_light = m_night_light_enabled && !m_night_light_hw_gamma;
+    const bool fullscreen_scanout_bypass = (m_composite_info.fullscreen_active && !m_composite_info.has_modal_overlay && !need_sw_night_light);
     const bool need_composite = !fullscreen_scanout_bypass &&
-                                (m_composite_info.has_visible_overlay || !m_composite_info.blur_targets.empty()) &&
+                                (m_composite_info.has_visible_overlay || !m_composite_info.blur_targets.empty() || need_sw_night_light) &&
                                 m_composite_info.overlay_scene != nullptr;
 
     if (!need_composite) {
@@ -849,7 +943,20 @@ void TinexusOutput::frame() {
                 }
 
                 wlr_output_add_software_cursors_to_render_pass(m_output, ov_pass, nullptr);
+                if (need_sw_night_light && !wlr_renderer_is_gles2(m_renderer)) {
+                    const float warmth = std::clamp(1.0f - m_night_light_b, 0.0f, 0.85f);
+                    const float a = 0.24f * warmth;
+                    struct wlr_render_rect_options nl_rect{};
+                    nl_rect.box = {0, 0, out_buffer->width, out_buffer->height};
+                    nl_rect.color = {1.0f * a, 0.62f * a, 0.22f * a, a};
+                    nl_rect.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                    wlr_render_pass_add_rect(ov_pass, &nl_rect);
+                }
                 wlr_render_pass_submit(ov_pass);
+            }
+            if (need_sw_night_light && wlr_renderer_is_gles2(m_renderer)) {
+                BlurManager::instance().apply_color_temperature(
+                    m_output, m_renderer, out_buffer, m_night_light_g, m_night_light_b);
             }
             for (auto* tex : ov_ctx.drawn_textures) {
                 if (tex) {
