@@ -32,11 +32,13 @@ void SettingsBridge::initControllers() {
     m_bluetooth = std::make_unique<BluetoothController>(this);
     m_users = std::make_unique<UsersController>(this);
     m_shortcuts = std::make_unique<ShortcutsController>(this);
+    m_dock = std::make_unique<DockController>(this);
 
     // Display
     connect(m_display.get(), &DisplayController::displayScaleIndexChanged, this, &SettingsBridge::displayScaleIndexChanged);
     connect(m_display.get(), &DisplayController::brightnessChanged, this, &SettingsBridge::brightnessChanged);
     connect(m_display.get(), &DisplayController::nightLightChanged, this, &SettingsBridge::nightLightChanged);
+    connect(m_display.get(), &DisplayController::nightLightTempChanged, this, &SettingsBridge::nightLightTempChanged);
     connect(m_display.get(), &DisplayController::vrrEnabledChanged, this, &SettingsBridge::vrrEnabledChanged);
     connect(m_display.get(), &DisplayController::compositorInfoChanged, this, &SettingsBridge::compositorInfoChanged);
     connect(m_display.get(), &DisplayController::displayHardwareChanged, this, &SettingsBridge::displayHardwareChanged);
@@ -123,6 +125,15 @@ void SettingsBridge::initControllers() {
     // Search
     connect(m_search.get(), &SearchController::searchQueryChanged, this, &SettingsBridge::searchQueryChanged);
     connect(m_search.get(), &SearchController::searchResultsChanged, this, &SettingsBridge::searchResultsChanged);
+
+    // Dock
+    connect(m_dock.get(), &DockController::dockIconSizeChanged, this, &SettingsBridge::dockIconSizeChanged);
+    connect(m_dock.get(), &DockController::dockMagnificationChanged, this, &SettingsBridge::dockMagnificationChanged);
+    connect(m_dock.get(), &DockController::dockMagnifyScaleChanged, this, &SettingsBridge::dockMagnifyScaleChanged);
+    connect(m_dock.get(), &DockController::dockAutoHideChanged, this, &SettingsBridge::dockAutoHideChanged);
+    connect(m_dock.get(), &DockController::dockShowIndicatorsChanged, this, &SettingsBridge::dockShowIndicatorsChanged);
+    connect(m_dock.get(), &DockController::toastRequested, this, &SettingsBridge::toastNotification);
+    connect(m_dock.get(), &DockController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 }
 
 void SettingsBridge::initDbusClient() {
@@ -136,27 +147,11 @@ void SettingsBridge::initDbusClient() {
             this,
             SLOT(onDaemonConfigChanged(QString,QDBusVariant))
         );
-        bus.connect(
-            tinexus::common::dbus::qservice::legacy::Settings(),
-            tinexus::common::dbus::qpath::legacy::Settings(),
-            tinexus::common::dbus::qinterface::legacy::Settings(),
-            QStringLiteral("ConfigChanged"),
-            this,
-            SLOT(onDaemonConfigChanged(QString,QDBusVariant))
-        );
-        bus.connect(
-            tinexus::common::dbus::qservice::legacy::Settings(),
-            QStringLiteral("/Settings"),
-            tinexus::common::dbus::qinterface::legacy::Settings(),
-            QStringLiteral("ConfigChanged"),
-            this,
-            SLOT(onDaemonConfigChanged(QString,QDBusVariant))
-        );
     }
 }
 
 void SettingsBridge::selectPage(int page) {
-    page = std::clamp(page, 0, 9);
+    page = std::clamp(page, 0, 10);
     if (page == 7) {
         m_about->refreshSystemInfo();
     }
@@ -201,8 +196,28 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         bool ok = false;
         int mode = val.toInt(&ok);
         if (ok) m_system->setBatteryPctModeSilent(mode);
+    } else if (lower == QStringLiteral("night_light_temp")) {
+        bool ok = false;
+        int temp = val.toInt(&ok);
+        if (ok && temp != m_display->nightLightTemp()) m_display->setNightLightTempSilent(temp);
+    } else if (lower == QStringLiteral("night_light") && val.typeId() == QMetaType::Bool) {
+        if (val.toBool() != m_display->nightLight()) m_display->setNightLight(val.toBool());
     } else if (lower == QStringLiteral("vrr_enabled") && val.typeId() == QMetaType::Bool) {
         if (m_display->vrrSupported()) m_display->setVrrEnabled(val.toBool());
+    } else if (lower == QStringLiteral("dock_icon_size")) {
+        bool ok = false;
+        int sz = val.toInt(&ok);
+        if (ok) m_dock->setDockIconSizeSilent(sz);
+    } else if (lower == QStringLiteral("dock_magnification") && val.typeId() == QMetaType::Bool) {
+        m_dock->setDockMagnificationSilent(val.toBool());
+    } else if (lower == QStringLiteral("dock_magnify_scale")) {
+        bool ok = false;
+        double sc = val.toDouble(&ok);
+        if (ok) m_dock->setDockMagnifyScaleSilent(sc);
+    } else if (lower == QStringLiteral("dock_auto_hide") && val.typeId() == QMetaType::Bool) {
+        m_dock->setDockAutoHideSilent(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_indicators") && val.typeId() == QMetaType::Bool) {
+        m_dock->setDockShowIndicatorsSilent(val.toBool());
     }
 }
 
@@ -251,6 +266,8 @@ void SettingsBridge::loadConfig() {
             if (!r.isEmpty()) loadedResolution = r;
         } else if (line.starts_with("refresh_mhz")) {
             try { loadedRefreshMhz = std::stoi(line.substr(pos + 1)); } catch (...) {}
+        } else if (line.starts_with("night_light_temp")) {
+            try { m_display->setNightLightTempSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("night_light")) {
             m_display->setNightLight(line.find("true") != std::string::npos);
         } else if (line.starts_with("vrr_enabled")) {
@@ -277,6 +294,16 @@ void SettingsBridge::loadConfig() {
             m_privacy->setGuardEnabled(line.find("true") != std::string::npos);
         } else if (line.starts_with("sandbox_enabled")) {
             m_privacy->setSandboxEnabled(line.find("true") != std::string::npos);
+        } else if (line.starts_with("dock_icon_size")) {
+            try { m_dock->setDockIconSizeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
+        } else if (line.starts_with("dock_magnification")) {
+            m_dock->setDockMagnificationSilent(line.find("true") != std::string::npos);
+        } else if (line.starts_with("dock_magnify_scale")) {
+            try { m_dock->setDockMagnifyScaleSilent(std::stod(line.substr(pos + 1))); } catch (...) {}
+        } else if (line.starts_with("dock_auto_hide")) {
+            m_dock->setDockAutoHideSilent(line.find("true") != std::string::npos);
+        } else if (line.starts_with("dock_show_indicators")) {
+            m_dock->setDockShowIndicatorsSilent(line.find("true") != std::string::npos);
         }
     }
 
@@ -324,6 +351,7 @@ void SettingsBridge::saveConfig() {
         out << "resolution = \"" << resStr.toStdString() << "\"\n";
         if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";
         out << "night_light = " << (m_display->nightLight() ? "true" : "false") << "\n";
+        out << "night_light_temp = " << m_display->nightLightTemp() << "\n";
         out << "vrr_enabled = " << (m_display->vrrEnabled() ? "true" : "false") << "\n";
         out << "ask_to_join = " << m_network->askToJoinMode() << "\n";
         out << "screen_timeout_min = " << m_system->screenTimeoutMin() << "\n";
@@ -334,7 +362,13 @@ void SettingsBridge::saveConfig() {
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";
         out << "guard_enabled = " << (m_privacy->guardEnabled() ? "true" : "false") << "\n";
-        out << "sandbox_enabled = " << (m_privacy->sandboxEnabled() ? "true" : "false") << "\n";
+        out << "sandbox_enabled = " << (m_privacy->sandboxEnabled() ? "true" : "false") << "\n\n";
+        out << "[dock]\n";
+        out << "dock_icon_size = " << m_dock->dockIconSize() << "\n";
+        out << "dock_magnification = " << (m_dock->dockMagnification() ? "true" : "false") << "\n";
+        out << "dock_magnify_scale = " << m_dock->dockMagnifyScale() << "\n";
+        out << "dock_auto_hide = " << (m_dock->dockAutoHide() ? "true" : "false") << "\n";
+        out << "dock_show_indicators = " << (m_dock->dockShowIndicators() ? "true" : "false") << "\n";
         out.close();
 
         std::filesystem::rename(tmp_path, config_path, ec);

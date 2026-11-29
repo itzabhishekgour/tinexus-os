@@ -26,6 +26,7 @@ struct PlatformSettings {
     std::string resolution{"auto"};
     int refresh_mhz{0};
     bool night_light{false};
+    int night_light_temp{4000};
     bool vrr_enabled{false};
 
     // Network
@@ -48,6 +49,13 @@ struct PlatformSettings {
     // Security & Privacy
     bool guard_enabled{true};
     bool sandbox_enabled{true};
+
+    // Dock
+    int dock_icon_size{48};
+    bool dock_magnification{true};
+    double dock_magnify_scale{1.38};
+    bool dock_auto_hide{false};
+    bool dock_show_indicators{true};
 };
 
 class ConfigStore {

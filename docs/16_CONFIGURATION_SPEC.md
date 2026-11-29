@@ -18,7 +18,8 @@
 6. [`theme.toml` Schema](#6-themetoml-schema)
 7. [`notifications.toml` Schema](#7-notificationstoml-schema)
 8. [`shortcuts.toml` Schema](#8-shortcutstoml-schema)
-9. [Atomic Write Algorithm & Hot-Reload Protocol](#9-atomic-write-algorithm--hot-reload-protocol)
+9. [`settings.toml` (`[dock]`) Schema](#9-settingstoml-dock-schema)
+10. [Atomic Write Algorithm & Hot-Reload Protocol](#10-atomic-write-algorithm--hot-reload-protocol)
 
 ---
 
@@ -188,7 +189,22 @@ workspace_4 = "Super+4"
 
 ---
 
-## 9. Atomic Write Algorithm & Hot-Reload Protocol
+## 9. `settings.toml` (`[dock]`) Schema
+
+Live Dock customization persisted in `~/.config/tinexus/settings.toml` under `[dock]` and broadcast over `io.tinexus.shell.Settings.ConfigChanged`:
+
+```toml
+[dock]
+dock_icon_size = 48            # Base icon size in logical px (36..72)
+dock_magnification = true      # Enable smooth hover magnification
+dock_magnify_scale = 1.38      # Peak hover magnification scale (1.0..1.8)
+dock_auto_hide = false         # Automatically hide and show the dock
+dock_show_indicators = true    # Show indicators for open applications
+```
+
+---
+
+## 10. Atomic Write Algorithm & Hot-Reload Protocol
 
 ```cpp
 void ConfigStore::saveAtomic(const std::string& path, const std::string& data) {

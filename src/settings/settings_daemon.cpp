@@ -86,6 +86,16 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         r = sd_bus_message_append(reply, "v", "s", settings.accent_color.c_str());
     } else if (k == "scale" || k == "display_scale" || k == "displayscale") {
         r = sd_bus_message_append(reply, "v", "d", static_cast<double>(settings.display_scale));
+    } else if (k == "dock_icon_size") {
+        r = sd_bus_message_append(reply, "v", "i", settings.dock_icon_size);
+    } else if (k == "dock_magnification") {
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_magnification ? 1 : 0);
+    } else if (k == "dock_magnify_scale") {
+        r = sd_bus_message_append(reply, "v", "d", settings.dock_magnify_scale);
+    } else if (k == "dock_auto_hide") {
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_auto_hide ? 1 : 0);
+    } else if (k == "dock_show_indicators") {
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_show_indicators ? 1 : 0);
     } else {
         r = sd_bus_message_append(reply, "v", "s", "");
     }
@@ -111,6 +121,7 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
     if (r < 0) return r;
 
     auto settings = ConfigStore::instance().get_settings();
+    const auto prev_settings = settings;
     std::string k = key ? key : "";
     std::transform(k.begin(), k.end(), k.begin(), ::tolower);
 
@@ -134,6 +145,8 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         sd_bus_message_read(m, "d", &val);
         if (k == "scale" || k == "display_scale") {
             settings.display_scale = static_cast<float>(val);
+        } else if (k == "dock_magnify_scale") {
+            settings.dock_magnify_scale = std::clamp(val, 1.0, 1.8);
         }
     } else if (type == SD_BUS_TYPE_INT32 || type == SD_BUS_TYPE_UINT32) {
         int32_t val = 0;
@@ -150,7 +163,9 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         else if (k == "sleep_after_min") settings.idle_sleep_timeout_mins = static_cast<uint32_t>(std::max(5, val));
         else if (k == "power_profile_idx") settings.power_profile_idx = val;
         else if (k == "battery_pct_mode") settings.battery_pct_mode = std::clamp(val, 0, 2);
+        else if (k == "night_light_temp") settings.night_light_temp = std::clamp(val, 2700, 6500);
         else if (k == "clipboard_history_size") settings.clipboard_history_size = val;
+        else if (k == "dock_icon_size") settings.dock_icon_size = std::clamp(val, 36, 72);
     } else if (type == SD_BUS_TYPE_BOOLEAN) {
         int val = 0;
         sd_bus_message_read(m, "b", &val);
@@ -161,8 +176,18 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         else if (k == "pam_auth") settings.pam_auth = b;
         else if (k == "guard_enabled") settings.guard_enabled = b;
         else if (k == "sandbox_enabled") settings.sandbox_enabled = b;
+        else if (k == "dock_magnification") settings.dock_magnification = b;
+        else if (k == "dock_auto_hide") settings.dock_auto_hide = b;
+        else if (k == "dock_show_indicators") settings.dock_show_indicators = b;
     }
     sd_bus_message_exit_container(m);
+
+    if (k == "night_light_temp" && settings.night_light_temp == prev_settings.night_light_temp) {
+        return sd_bus_reply_method_return(m, "b", 1);
+    }
+    if (k == "night_light" && settings.night_light == prev_settings.night_light) {
+        return sd_bus_reply_method_return(m, "b", 1);
+    }
 
     ConfigStore::instance().update_settings(settings);
     ConfigStore::instance().save_settings_atomic(resolve_config_path());
@@ -366,6 +391,18 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.vrr_enabled ? 1 : 0);
         } else if (category == "night_light") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.night_light ? 1 : 0);
+        } else if (category == "night_light_temp") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.night_light_temp);
+        } else if (category == "dock_icon_size") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.dock_icon_size);
+        } else if (category == "dock_magnification") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_magnification ? 1 : 0);
+        } else if (category == "dock_magnify_scale") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "d", settings.dock_magnify_scale);
+        } else if (category == "dock_auto_hide") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_auto_hide ? 1 : 0);
+        } else if (category == "dock_show_indicators") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_indicators ? 1 : 0);
         } else if (category == "theme" || category == "theme_mode" || category == "currenttheme") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.theme.c_str());
         } else {

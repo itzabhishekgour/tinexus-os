@@ -30,7 +30,7 @@ echo "[INFO] Running moc on settings-ui..."
 $MOC_BIN $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/SettingsBridge.hpp -o /tmp/build_settings/moc_SettingsBridge.cpp
 $MOC_BIN $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/include/settings-ui /workspace/src/settings-ui/include/settings-ui/SettingsAdaptor.hpp -o /tmp/build_settings/moc_SettingsAdaptor.cpp
 
-for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController ShortcutsController; do
+for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController ShortcutsController DockController; do
   $MOC_BIN $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/controllers/${ctl}.hpp -o /tmp/build_settings/moc_${ctl}.cpp
 done
 

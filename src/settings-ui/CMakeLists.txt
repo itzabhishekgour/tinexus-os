@@ -16,6 +16,7 @@ if(Qt6_FOUND)
         qt/controllers/BluetoothController.cpp
         qt/controllers/UsersController.cpp
         qt/controllers/ShortcutsController.cpp
+        qt/controllers/DockController.cpp
     )
 
     # Qt6 QML Settings Application

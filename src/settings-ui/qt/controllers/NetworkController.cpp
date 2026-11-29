@@ -4,6 +4,7 @@
 #include <common/logger.hpp>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
+#include <QtCore/QTimer>
 #include <algorithm>
 #include <thread>
 
@@ -74,6 +75,22 @@ void NetworkController::setWifiEnabled(bool enabled) {
     emit wifiNetworksChanged();
     emit toastRequested(enabled ? QStringLiteral("Wi-Fi subsystem enabled") : QStringLiteral("Wi-Fi subsystem disabled"), false);
     emit settingModified(QStringLiteral("wifi_enabled"), enabled);
+    if (enabled) {
+        QPointer<NetworkController> self(this);
+        QTimer::singleShot(1500, self, [self]() {
+            if (!self || !WifiManager::instance().is_wifi_enabled()) return;
+            WifiManager::instance().trigger_scan();
+            emit self->isScanningChanged();
+        });
+        QTimer::singleShot(3200, self, [self]() {
+            if (!self || !WifiManager::instance().is_wifi_enabled()) return;
+            if (WifiManager::instance().get_networks().empty()) {
+                WifiManager::instance().trigger_scan();
+                emit self->isScanningChanged();
+            }
+            emit self->wifiNetworksChanged();
+        });
+    }
 }
 
 void NetworkController::triggerWifiScan() {

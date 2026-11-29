@@ -10,8 +10,17 @@ Item {
     property real stepSize: 1
     property real value: 50
     property bool enabled: true
+    property real _liveValue: value
+    readonly property bool pressed: sliderMouse.pressed
 
     signal moved(real val)
+    signal released(real val)
+
+    onValueChanged: {
+        if (!sliderMouse.pressed) {
+            _liveValue = value
+        }
+    }
 
     opacity: root.enabled ? 1.0 : 0.45
 
@@ -27,8 +36,8 @@ Item {
             rawVal = Math.round((rawVal - root.from) / root.stepSize) * root.stepSize + root.from
         }
         rawVal = Math.max(root.from, Math.min(root.to, rawVal))
-        if (root.value !== rawVal) {
-            root.value = rawVal
+        if (root._liveValue !== rawVal) {
+            root._liveValue = rawVal
             root.moved(rawVal)
         }
     }
@@ -52,7 +61,7 @@ Item {
             width: {
                 var range = root.to - root.from
                 if (range <= 0) return 0
-                var pct = Math.max(0, Math.min(1.0, (root.value - root.from) / range))
+                var pct = Math.max(0, Math.min(1.0, (root._liveValue - root.from) / range))
                 return pct * parent.width
             }
             color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF"
@@ -73,7 +82,7 @@ Item {
         x: {
             var range = root.to - root.from
             if (range <= 0) return 0
-            var pct = Math.max(0, Math.min(1.0, (root.value - root.from) / range))
+            var pct = Math.max(0, Math.min(1.0, (root._liveValue - root.from) / range))
             return pct * (root.width - width)
         }
         color: "#ffffff"
@@ -93,6 +102,10 @@ Item {
             if (pressed) {
                 root.updateValueFromMouse(mouse.x)
             }
+        }
+        onReleased: (mouse) => {
+            root.updateValueFromMouse(mouse.x)
+            root.released(root._liveValue)
         }
     }
 }

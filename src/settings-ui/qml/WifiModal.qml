@@ -42,6 +42,7 @@ Rectangle {
     // Full-screen Scrim Blocker (prevents click-through & hover leaks onto rows underneath)
     MouseArea {
         anchors.fill: parent
+        visible: root.modalOpen
         enabled: root.modalOpen
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
@@ -69,6 +70,7 @@ Rectangle {
         // Card Blocker (absorbs clicks/hover inside card so nothing leaks to scrim or underlying page)
         MouseArea {
             anchors.fill: parent
+            visible: root.modalOpen
             enabled: root.modalOpen
             hoverEnabled: true
             acceptedButtons: Qt.AllButtons

@@ -36,6 +36,7 @@ ApplicationWindow {
             case 7: return "About Tinexus"
             case 8: return "Bluetooth"
             case 9: return "Users & Accounts"
+            case 10: return "Dock"
             default: return "Settings"
         }
     }
@@ -259,6 +260,7 @@ ApplicationWindow {
                             }
                             BluetoothPage {}
                             UsersPage {}
+                            DockPage {}
                         }
                     }
                 }
@@ -288,7 +290,12 @@ ApplicationWindow {
             }
         }
 
-        MouseArea { anchors.fill: parent; enabled: window.reportOpen; onClicked: window.reportOpen = false }
+        MouseArea {
+            anchors.fill: parent
+            visible: window.reportOpen
+            enabled: window.reportOpen
+            onClicked: window.reportOpen = false
+        }
 
         Rectangle {
             anchors.centerIn: parent
@@ -306,7 +313,7 @@ ApplicationWindow {
                 }
             }
 
-            MouseArea { anchors.fill: parent }
+            MouseArea { anchors.fill: parent; visible: window.reportOpen; enabled: window.reportOpen }
 
             ColumnLayout {
                 anchors.fill: parent

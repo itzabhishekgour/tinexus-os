@@ -206,12 +206,94 @@ ScrollView {
 
                 MacSettingRow {
                     title: "Night Light"
-                    subtitle: "Apply warm 4000K gamma curve to reduce eye strain"
+                    subtitle: bridge.nightLight
+                              ? ("Apply warm " + bridge.nightLightTemp + "K gamma curve to reduce eye strain")
+                              : "Apply warm color curve to reduce eye strain"
                     showSeparator: true
 
                     MacSwitch {
                         checked: bridge.nightLight
                         onToggled: (val) => bridge.setNightLight(val)
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    height: 54
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text {
+                                text: "Color Temperature"
+                                color: bridge.nightLight ? "#f5f5f7" : "#86868b"
+                                font.pixelSize: 13
+                            }
+
+                            Text {
+                                text: "2700K Warm  —  6500K Cool"
+                                color: "#86868b"
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 8
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Text {
+                                text: "Warm"
+                                color: "#f59e0b"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                opacity: bridge.nightLight ? 0.9 : 0.45
+                            }
+
+                            MacSlider {
+                                id: nightLightTempSlider
+                                width: 170
+                                from: 2700
+                                to: 6500
+                                stepSize: 100
+                                enabled: bridge.nightLight
+                                value: bridge.nightLightTemp
+                                onPressedChanged: bridge.setNightLightDragging(pressed)
+                                onMoved: (val) => bridge.previewNightLightTemp(Math.round(val))
+                                onReleased: (val) => bridge.setNightLightTemp(Math.round(val))
+                            }
+
+                            Text {
+                                text: "Cool"
+                                color: "#38bdf8"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                opacity: bridge.nightLight ? 0.9 : 0.45
+                            }
+
+                            Text {
+                                width: 48
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(nightLightTempSlider._liveValue) + "K"
+                                color: bridge.nightLight ? "#f5f5f7" : "#86868b"
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: "#12ffffff"
                     }
                 }
 

@@ -19,6 +19,7 @@
 #include "controllers/BluetoothController.hpp"
 #include "controllers/UsersController.hpp"
 #include "controllers/ShortcutsController.hpp"
+#include "controllers/DockController.hpp"
 
 namespace tinexus::settings_ui {
 
@@ -32,6 +33,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int displayScaleIndex READ displayScaleIndex WRITE setDisplayScaleIndex NOTIFY displayScaleIndexChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
     Q_PROPERTY(bool nightLight READ nightLight WRITE setNightLight NOTIFY nightLightChanged)
+    Q_PROPERTY(int nightLightTemp READ nightLightTemp WRITE setNightLightTemp NOTIFY nightLightTempChanged)
     Q_PROPERTY(bool vrrEnabled READ vrrEnabled WRITE setVrrEnabled NOTIFY vrrEnabledChanged)
     Q_PROPERTY(bool vrrSupported READ vrrSupported NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString compositorInfo READ compositorInfo NOTIFY compositorInfoChanged)
@@ -134,6 +136,13 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool isSearching READ isSearching NOTIFY searchQueryChanged)
     Q_PROPERTY(QVariantList searchResults READ searchResults NOTIFY searchResultsChanged)
 
+    // ── Dock ──────────────────────────────────────────────────────────────
+    Q_PROPERTY(int dockIconSize READ dockIconSize WRITE setDockIconSize NOTIFY dockIconSizeChanged)
+    Q_PROPERTY(bool dockMagnification READ dockMagnification WRITE setDockMagnification NOTIFY dockMagnificationChanged)
+    Q_PROPERTY(double dockMagnifyScale READ dockMagnifyScale WRITE setDockMagnifyScale NOTIFY dockMagnifyScaleChanged)
+    Q_PROPERTY(bool dockAutoHide READ dockAutoHide WRITE setDockAutoHide NOTIFY dockAutoHideChanged)
+    Q_PROPERTY(bool dockShowIndicators READ dockShowIndicators WRITE setDockShowIndicators NOTIFY dockShowIndicatorsChanged)
+
 public:
     explicit SettingsBridge(QObject* parent = nullptr);
     ~SettingsBridge() override;
@@ -144,6 +153,7 @@ public:
     int displayScaleIndex() const { return m_display->displayScaleIndex(); }
     int brightness() const { return m_display->brightness(); }
     bool nightLight() const { return m_display->nightLight(); }
+    int nightLightTemp() const { return m_display->nightLightTemp(); }
     bool vrrEnabled() const { return m_display->vrrEnabled(); }
     bool vrrSupported() const { return m_display->vrrSupported(); }
     QString compositorInfo() const { return m_display->compositorInfo(); }
@@ -246,6 +256,13 @@ public:
     QVariantList searchResults() const { return m_search->searchResults(); }
     Q_INVOKABLE bool isPageMatching(int pageIndex) const { return m_search->isPageMatching(pageIndex); }
 
+    // Dock
+    int dockIconSize() const { return m_dock->dockIconSize(); }
+    bool dockMagnification() const { return m_dock->dockMagnification(); }
+    double dockMagnifyScale() const { return m_dock->dockMagnifyScale(); }
+    bool dockAutoHide() const { return m_dock->dockAutoHide(); }
+    bool dockShowIndicators() const { return m_dock->dockShowIndicators(); }
+
 public slots:
     void selectPage(int page);
 
@@ -255,6 +272,9 @@ public slots:
     void setDisplayRefreshIndex(int index) { m_display->setRefreshIndex(index); }
     void setBrightness(int percent) { m_display->setBrightness(percent); }
     void setNightLight(bool enabled) { m_display->setNightLight(enabled); }
+    void setNightLightDragging(bool dragging) { m_display->setNightLightDragging(dragging); }
+    void previewNightLightTemp(int kelvin) { m_display->previewNightLightTemp(kelvin); }
+    void setNightLightTemp(int kelvin) { m_display->setNightLightTemp(kelvin); }
     void setVrrEnabled(bool enabled) { m_display->setVrrEnabled(enabled); }
     void refreshDisplayHardware() { m_display->refreshHardware(); }
 
@@ -347,6 +367,18 @@ public slots:
     void setSearchQuery(const QString& query) { m_search->setSearchQuery(query); }
     void clearSearch() { m_search->clearSearch(); }
 
+    // Dock
+    void setDockIconSizeDragging(bool dragging) { m_dock->setDockIconSizeDragging(dragging); }
+    void previewDockIconSize(int size) { m_dock->previewDockIconSize(size); }
+    void setDockIconSize(int size) { m_dock->setDockIconSize(size); }
+    void setDockMagnification(bool enabled) { m_dock->setDockMagnification(enabled); }
+    void setDockMagnifyScaleDragging(bool dragging) { m_dock->setDockMagnifyScaleDragging(dragging); }
+    void previewDockMagnifyScale(double scale) { m_dock->previewDockMagnifyScale(scale); }
+    void setDockMagnifyScale(double scale) { m_dock->setDockMagnifyScale(scale); }
+    void setDockAutoHide(bool enabled) { m_dock->setDockAutoHide(enabled); }
+    void setDockShowIndicators(bool enabled) { m_dock->setDockShowIndicators(enabled); }
+    void resetDockDefaults() { m_dock->resetDefaults(); }
+
     // Wi-Fi Modal triggers
     void openWifiModal(const QString& ssid) { emit requestWifiModal(ssid); }
     void closeWifiModal() { emit dismissWifiModal(); }
@@ -363,6 +395,7 @@ signals:
     void displayScaleIndexChanged();
     void brightnessChanged();
     void nightLightChanged();
+    void nightLightTempChanged();
     void vrrEnabledChanged();
     void compositorInfoChanged();
     void displayHardwareChanged();
@@ -421,6 +454,12 @@ signals:
     void shortcutsChanged();
     void shortcutRecordingChanged();
 
+    void dockIconSizeChanged();
+    void dockMagnificationChanged();
+    void dockMagnifyScaleChanged();
+    void dockAutoHideChanged();
+    void dockShowIndicatorsChanged();
+
     void toastNotification(const QString& message, bool isError);
 
 private:
@@ -441,6 +480,7 @@ private:
     std::unique_ptr<BluetoothController> m_bluetooth;
     std::unique_ptr<UsersController> m_users;
     std::unique_ptr<ShortcutsController> m_shortcuts;
+    std::unique_ptr<DockController> m_dock;
 };
 
 } // namespace tinexus::settings_ui

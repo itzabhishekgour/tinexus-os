@@ -48,6 +48,8 @@ QDBusVariant SettingsAdaptor::GetValue(const QString& key) {
         return QDBusVariant(m_bridge->muted());
     } else if (lower == QStringLiteral("nightlight")) {
         return QDBusVariant(m_bridge->nightLight());
+    } else if (lower == QStringLiteral("nightlighttemp")) {
+        return QDBusVariant(m_bridge->nightLightTemp());
     } else if (lower == QStringLiteral("vrrenabled")) {
         return QDBusVariant(m_bridge->vrrEnabled());
     } else if (lower == QStringLiteral("accentindex")) {
@@ -68,6 +70,16 @@ QDBusVariant SettingsAdaptor::GetValue(const QString& key) {
         return QDBusVariant(m_bridge->lockOnSleep());
     } else if (lower == QStringLiteral("clipboardhistorysize")) {
         return QDBusVariant(m_bridge->clipboardHistorySize());
+    } else if (lower == QStringLiteral("dock_icon_size") || lower == QStringLiteral("dockiconsize")) {
+        return QDBusVariant(m_bridge->dockIconSize());
+    } else if (lower == QStringLiteral("dock_magnification") || lower == QStringLiteral("dockmagnification")) {
+        return QDBusVariant(m_bridge->dockMagnification());
+    } else if (lower == QStringLiteral("dock_magnify_scale") || lower == QStringLiteral("dockmagnifyscale")) {
+        return QDBusVariant(m_bridge->dockMagnifyScale());
+    } else if (lower == QStringLiteral("dock_auto_hide") || lower == QStringLiteral("dockautohide")) {
+        return QDBusVariant(m_bridge->dockAutoHide());
+    } else if (lower == QStringLiteral("dock_show_indicators") || lower == QStringLiteral("dockshowindicators")) {
+        return QDBusVariant(m_bridge->dockShowIndicators());
     }
 
     return QDBusVariant(QVariant());
@@ -91,6 +103,8 @@ bool SettingsAdaptor::SetValue(const QString& key, const QDBusVariant& value) {
         m_bridge->setMuted(val.toBool());
     } else if (lower == QStringLiteral("nightlight")) {
         m_bridge->setNightLight(val.toBool());
+    } else if (lower == QStringLiteral("nightlighttemp")) {
+        m_bridge->setNightLightTemp(val.toInt());
     } else if (lower == QStringLiteral("vrrenabled")) {
         m_bridge->setVrrEnabled(val.toBool());
     } else if (lower == QStringLiteral("accentindex")) {
@@ -109,6 +123,16 @@ bool SettingsAdaptor::SetValue(const QString& key, const QDBusVariant& value) {
         m_bridge->setLockOnSleep(val.toBool());
     } else if (lower == QStringLiteral("clipboardhistorysize")) {
         m_bridge->setClipboardHistorySize(val.toInt());
+    } else if (lower == QStringLiteral("dock_icon_size") || lower == QStringLiteral("dockiconsize")) {
+        m_bridge->setDockIconSize(val.toInt());
+    } else if (lower == QStringLiteral("dock_magnification") || lower == QStringLiteral("dockmagnification")) {
+        m_bridge->setDockMagnification(val.toBool());
+    } else if (lower == QStringLiteral("dock_magnify_scale") || lower == QStringLiteral("dockmagnifyscale")) {
+        m_bridge->setDockMagnifyScale(val.toDouble());
+    } else if (lower == QStringLiteral("dock_auto_hide") || lower == QStringLiteral("dockautohide")) {
+        m_bridge->setDockAutoHide(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_indicators") || lower == QStringLiteral("dockshowindicators")) {
+        m_bridge->setDockShowIndicators(val.toBool());
     }
 
     emit ConfigChanged(key, value);
@@ -125,6 +149,7 @@ QVariantMap SettingsAdaptor::GetAllSettings() {
     map.insert(QStringLiteral("Volume"), m_bridge->volume());
     map.insert(QStringLiteral("Muted"), m_bridge->muted());
     map.insert(QStringLiteral("NightLight"), m_bridge->nightLight());
+    map.insert(QStringLiteral("NightLightTemp"), m_bridge->nightLightTemp());
     map.insert(QStringLiteral("VrrEnabled"), m_bridge->vrrEnabled());
     map.insert(QStringLiteral("AccentIndex"), m_bridge->accentIndex());
     map.insert(QStringLiteral("AccentColor"), m_bridge->accentColor());

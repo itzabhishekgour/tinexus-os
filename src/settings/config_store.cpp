@@ -1,6 +1,7 @@
 #include "settings/config_store.hpp"
 #include "settings/schema_validator.hpp"
 #include "common/logger.hpp"
+#include <algorithm>
 #include <fstream>
 #include <unistd.h>
 #include <fcntl.h>
@@ -71,6 +72,7 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "display_scale_idx") m_settings.display_scale_idx = std::stoi(val);
             else if (key == "resolution") m_settings.resolution = val;
             else if (key == "refresh_mhz") m_settings.refresh_mhz = std::stoi(val);
+            else if (key == "night_light_temp") m_settings.night_light_temp = std::clamp(std::stoi(val), 2700, 6500);
             else if (key == "night_light") m_settings.night_light = (val == "true" || val == "1");
             else if (key == "vrr_enabled") m_settings.vrr_enabled = (val == "true" || val == "1");
             else if (key == "ask_to_join") m_settings.ask_to_join_mode = std::stoi(val);
@@ -83,6 +85,11 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "clipboard_history_size") m_settings.clipboard_history_size = std::stoi(val);
             else if (key == "guard_enabled") m_settings.guard_enabled = (val == "true" || val == "1");
             else if (key == "sandbox_enabled") m_settings.sandbox_enabled = (val == "true" || val == "1");
+            else if (key == "dock_icon_size") m_settings.dock_icon_size = std::clamp(std::stoi(val), 36, 72);
+            else if (key == "dock_magnification") m_settings.dock_magnification = (val == "true" || val == "1");
+            else if (key == "dock_magnify_scale") m_settings.dock_magnify_scale = std::clamp(std::stod(val), 1.0, 1.8);
+            else if (key == "dock_auto_hide") m_settings.dock_auto_hide = (val == "true" || val == "1");
+            else if (key == "dock_show_indicators") m_settings.dock_show_indicators = (val == "true" || val == "1");
         } catch (...) {}
     }
 
@@ -110,6 +117,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "resolution = \"" << m_settings.resolution << "\"\n"
         << "refresh_mhz = " << m_settings.refresh_mhz << "\n"
         << "night_light = " << (m_settings.night_light ? "true" : "false") << "\n"
+        << "night_light_temp = " << m_settings.night_light_temp << "\n"
         << "vrr_enabled = " << (m_settings.vrr_enabled ? "true" : "false") << "\n"
         << "ask_to_join = " << m_settings.ask_to_join_mode << "\n"
         << "screen_timeout_min = " << m_settings.screen_timeout_min << "\n"
@@ -130,7 +138,13 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "mode = \"" << m_settings.wallpaper_mode << "\"\n\n"
         << "[display]\n"
         << "scale = " << m_settings.display_scale << "\n"
-        << "resolution = \"" << m_settings.resolution << "\"\n";
+        << "resolution = \"" << m_settings.resolution << "\"\n\n"
+        << "[dock]\n"
+        << "dock_icon_size = " << m_settings.dock_icon_size << "\n"
+        << "dock_magnification = " << (m_settings.dock_magnification ? "true" : "false") << "\n"
+        << "dock_magnify_scale = " << m_settings.dock_magnify_scale << "\n"
+        << "dock_auto_hide = " << (m_settings.dock_auto_hide ? "true" : "false") << "\n"
+        << "dock_show_indicators = " << (m_settings.dock_show_indicators ? "true" : "false") << "\n";
     out.flush();
 
     // Flush OS file buffers via fsync

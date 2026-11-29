@@ -244,12 +244,16 @@ void WifiManager::set_wifi_enabled(bool enabled) {
 }
 
 void WifiManager::trigger_scan() {
-    if (m_is_scanning.load()) return;
+    if (m_is_scanning.load()) {
+        m_pending_rescan.store(true);
+        return;
+    }
 
     if (m_scan_thread.joinable()) {
         m_scan_thread.join();
     }
 
+    m_pending_rescan.store(false);
     m_is_scanning.store(true);
     m_scan_thread = std::thread(&WifiManager::scan_worker, this);
 }
@@ -784,6 +788,14 @@ void WifiManager::parse_iw_scan_results(const std::string& iface) {
 }
 
 void WifiManager::scan_worker() {
+    do {
+        m_is_scanning.store(true);
+        scan_worker_once();
+    } while (m_pending_rescan.exchange(false));
+    m_is_scanning.store(false);
+}
+
+void WifiManager::scan_worker_once() {
     try {
         if (is_nm_running()) {
             int rc = 1;

@@ -3,7 +3,9 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariant>
+#include <cstdint>
 #include <vector>
 
 namespace tinexus::settings_ui {
@@ -14,6 +16,7 @@ class DisplayController : public QObject {
     Q_PROPERTY(int displayScaleIndex READ displayScaleIndex WRITE setDisplayScaleIndex NOTIFY displayScaleIndexChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
     Q_PROPERTY(bool nightLight READ nightLight WRITE setNightLight NOTIFY nightLightChanged)
+    Q_PROPERTY(int nightLightTemp READ nightLightTemp WRITE setNightLightTemp NOTIFY nightLightTempChanged)
     Q_PROPERTY(bool vrrEnabled READ vrrEnabled WRITE setVrrEnabled NOTIFY vrrEnabledChanged)
     Q_PROPERTY(bool vrrSupported READ vrrSupported NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString compositorInfo READ compositorInfo NOTIFY compositorInfoChanged)
@@ -33,6 +36,7 @@ public:
     int displayScaleIndex() const { return m_displayScaleIndex; }
     int brightness() const { return m_brightness; }
     bool nightLight() const { return m_nightLight; }
+    int nightLightTemp() const { return m_nightLightTemp; }
     bool vrrEnabled() const { return m_vrrEnabled; }
     bool vrrSupported() const { return m_vrrSupported; }
     QString compositorInfo() const { return m_compositorInfo; }
@@ -51,6 +55,10 @@ public slots:
     void setRefreshIndex(int index);
     void setBrightness(int percent);
     void setNightLight(bool enabled);
+    void setNightLightDragging(bool dragging);
+    void previewNightLightTemp(int kelvin);
+    void setNightLightTemp(int kelvin);
+    void setNightLightTempSilent(int kelvin);
     void setVrrEnabled(bool enabled);
     void applyLoadedMode(const QString& resolution, int refreshMhz);
     void refreshHardware();
@@ -59,6 +67,7 @@ signals:
     void displayScaleIndexChanged();
     void brightnessChanged();
     void nightLightChanged();
+    void nightLightTempChanged();
     void vrrEnabledChanged();
     void compositorInfoChanged();
     void displayHardwareChanged();
@@ -79,6 +88,7 @@ private:
     int m_displayScaleIndex{0};
     int m_brightness{100};
     bool m_nightLight{false};
+    int m_nightLightTemp{4000};
     bool m_vrrEnabled{false};
     bool m_vrrSupported{false};
     QString m_compositorInfo;
@@ -105,6 +115,10 @@ private:
     int m_requestedHeight{0};
     int m_requestedRefreshMhz{0};
     mutable int m_ipcFd{-1};
+    bool m_nightLightDragging{false};
+    qint64 m_nightLightSuppressUntilMs{0};
+    QTimer* m_nightLightPreviewTimer{nullptr};
+    bool m_nightLightPreviewPending{false};
 };
 
 } // namespace tinexus::settings_ui

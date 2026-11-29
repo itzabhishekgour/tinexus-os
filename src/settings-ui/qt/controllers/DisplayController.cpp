@@ -5,6 +5,7 @@
 #include <common/logger.hpp>
 #include <ipcd/protocol/header.hpp>
 #include <ipcd/protocol/display_protocol.hpp>
+#include <QDateTime>
 #include <QTimer>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -38,6 +39,18 @@ int nearestScaleIndex(float scale) {
 DisplayController::DisplayController(QObject* parent)
     : QObject(parent)
 {
+    m_nightLightPreviewTimer = new QTimer(this);
+    m_nightLightPreviewTimer->setSingleShot(true);
+    m_nightLightPreviewTimer->setInterval(35);
+    connect(m_nightLightPreviewTimer, &QTimer::timeout, this, [this]() {
+        if (m_nightLightPreviewPending) {
+            m_nightLightPreviewPending = false;
+            if (m_nightLight) {
+                sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_NIGHT_LIGHT);
+            }
+        }
+    });
+
     refreshHardware();
     m_brightness = hardware::BacklightUtils::get_brightness_percent();
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
@@ -364,6 +377,7 @@ void DisplayController::sendDisplayIpc(uint8_t flags) {
     msg.pld.vrr_enabled = m_vrrEnabled ? 1 : 0;
     msg.pld.night_light = m_nightLight ? 1 : 0;
     msg.pld.flags = flags;
+    msg.pld.night_light_temp = static_cast<uint16_t>(std::clamp(m_nightLightTemp, 2700, 6500));
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (m_ipcFd < 0) {
@@ -386,7 +400,9 @@ void DisplayController::sendDisplayIpc(uint8_t flags) {
         m_ipcFd = -1;
     }
 
-    QTimer::singleShot(260, this, &DisplayController::refreshHardware);
+    if ((flags & (DISPLAY_FLAG_MODE | DISPLAY_FLAG_SCALE | DISPLAY_FLAG_VRR)) != 0) {
+        QTimer::singleShot(260, this, &DisplayController::refreshHardware);
+    }
 }
 
 void DisplayController::setDisplayScaleIndex(int index) {
@@ -485,8 +501,64 @@ void DisplayController::setNightLight(bool enabled) {
         sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_NIGHT_LIGHT);
         emit nightLightChanged();
         emit settingModified(QStringLiteral("night_light"), enabled);
-        emit toastRequested(enabled ? QStringLiteral("Night Light enabled (warm color curve)")
+        emit toastRequested(enabled ? QStringLiteral("Night Light enabled (%1K warm curve)").arg(m_nightLightTemp)
                                     : QStringLiteral("Night Light disabled"), false);
+    }
+}
+
+void DisplayController::setNightLightDragging(bool dragging) {
+    m_nightLightDragging = dragging;
+    if (!dragging) {
+        m_nightLightSuppressUntilMs = QDateTime::currentMSecsSinceEpoch() + 300;
+    }
+}
+
+void DisplayController::previewNightLightTemp(int kelvin) {
+    kelvin = std::clamp(kelvin, 2700, 6500);
+    m_nightLightSuppressUntilMs = QDateTime::currentMSecsSinceEpoch() + 300;
+    if (m_nightLightTemp != kelvin) {
+        m_nightLightTemp = kelvin;
+        emit nightLightTempChanged();
+        if (m_nightLight && m_nightLightPreviewTimer) {
+            m_nightLightPreviewPending = true;
+            if (!m_nightLightPreviewTimer->isActive()) {
+                m_nightLightPreviewTimer->start();
+            }
+        }
+    }
+}
+
+void DisplayController::setNightLightTemp(int kelvin) {
+    kelvin = std::clamp(kelvin, 2700, 6500);
+    m_nightLightDragging = false;
+    m_nightLightSuppressUntilMs = QDateTime::currentMSecsSinceEpoch() + 300;
+    const bool hadPending = m_nightLightPreviewPending;
+    m_nightLightPreviewPending = false;
+    if (m_nightLightPreviewTimer && m_nightLightPreviewTimer->isActive()) {
+        m_nightLightPreviewTimer->stop();
+    }
+    const bool changed = (m_nightLightTemp != kelvin);
+    m_nightLightTemp = kelvin;
+    if (m_nightLight && (changed || hadPending)) {
+        sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_NIGHT_LIGHT);
+    }
+    if (changed) {
+        emit nightLightTempChanged();
+    }
+    emit settingModified(QStringLiteral("night_light_temp"), kelvin);
+}
+
+void DisplayController::setNightLightTempSilent(int kelvin) {
+    kelvin = std::clamp(kelvin, 2700, 6500);
+    if (m_nightLightDragging || QDateTime::currentMSecsSinceEpoch() < m_nightLightSuppressUntilMs) {
+        return;
+    }
+    if (m_nightLightTemp != kelvin) {
+        m_nightLightTemp = kelvin;
+        if (m_nightLight) {
+            sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_NIGHT_LIGHT);
+        }
+        emit nightLightTempChanged();
     }
 }
 

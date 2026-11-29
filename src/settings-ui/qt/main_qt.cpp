@@ -12,17 +12,111 @@
 #include <QTimer>
 #include <QFileInfo>
 #include <QUrl>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <common/RuntimePaths.hpp>
 #include <iostream>
 #include <filesystem>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace {
+int resolveSettingsPageArg(const QString& raw) {
+    const QString page = raw.trimmed().toLower();
+    if (page == QStringLiteral("display") || page == QStringLiteral("displays") ||
+        page == QStringLiteral("monitor") || page == QStringLiteral("night") ||
+        page == QStringLiteral("nightlight") || page == QStringLiteral("brightness") ||
+        page == QStringLiteral("resolution") || page == QStringLiteral("scale")) {
+        return 0;
+    }
+    if (page == QStringLiteral("sound") || page == QStringLiteral("audio") ||
+        page == QStringLiteral("volume") || page == QStringLiteral("mic")) {
+        return 1;
+    }
+    if (page == QStringLiteral("personalization") || page == QStringLiteral("appearance") ||
+        page == QStringLiteral("theme") || page == QStringLiteral("wallpaper") ||
+        page == QStringLiteral("accent")) {
+        return 2;
+    }
+    if (page == QStringLiteral("network") || page == QStringLiteral("wifi") ||
+        page == QStringLiteral("wi-fi") || page == QStringLiteral("ethernet")) {
+        return 3;
+    }
+    if (page == QStringLiteral("system") || page == QStringLiteral("power") ||
+        page == QStringLiteral("battery") || page == QStringLiteral("sleep")) {
+        return 4;
+    }
+    if (page == QStringLiteral("shortcuts") || page == QStringLiteral("keyboard")) {
+        return 5;
+    }
+    if (page == QStringLiteral("privacy") || page == QStringLiteral("security") ||
+        page == QStringLiteral("guard")) {
+        return 6;
+    }
+    if (page == QStringLiteral("about") || page == QStringLiteral("updates") ||
+        page == QStringLiteral("info")) {
+        return 7;
+    }
+    if (page == QStringLiteral("bluetooth") || page == QStringLiteral("bt")) {
+        return 8;
+    }
+    if (page == QStringLiteral("users") || page == QStringLiteral("accounts") ||
+        page == QStringLiteral("user")) {
+        return 9;
+    }
+    if (page == QStringLiteral("dock") || page == QStringLiteral("panel") ||
+        page == QStringLiteral("taskbar")) {
+        return 10;
+    }
+    return -1;
+}
+
+QString extractPageTokenFromArgs(int argc, char* argv[]) {
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromUtf8(argv[i]);
+        if (arg == QStringLiteral("--page") && i + 1 < argc) {
+            return QString::fromUtf8(argv[i + 1]);
+        }
+        if (arg.startsWith(QStringLiteral("--page="))) {
+            return arg.mid(7);
+        }
+        if (arg == QStringLiteral("-n") || arg == QStringLiteral("--network") || arg == QStringLiteral("--wifi")) {
+            return QStringLiteral("network");
+        }
+    }
+    return {};
+}
+} // namespace
 
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("tinexus-settings-ui-qt6");
     tinexus::log::info("Starting Tinexus Control Center (Qt6/QML) v{}", tinexus::VERSION_STRING);
 
-    // Single-instance enforcement: focus existing instance and exit if already open
+    const QString requestedPage = extractPageTokenFromArgs(argc, argv);
+    const std::string controlSockStd = tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-settings-ui.sock";
+    const QString controlSockPath = QString::fromStdString(controlSockStd);
+
+    // Single-instance enforcement before constructing QApplication so only one QCoreApplication
+    // exists and QT_QPA_PLATFORM=wayland is in effect before Qt initializes platform plugins.
     txui::SingleInstance single_instance("tinexus-settings");
     if (!single_instance.is_primary()) {
-        tinexus::log::info("[settings-ui-qt6] Existing instance of tinexus-settings detected — requesting focus and exiting.");
+        tinexus::log::info("[settings-ui-qt6] Existing instance of tinexus-settings detected — forwarding command '{}' and requesting focus.",
+                           requestedPage.toStdString());
+        if (!requestedPage.isEmpty()) {
+            const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (fd >= 0) {
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                std::strncpy(addr.sun_path, controlSockStd.c_str(), sizeof(addr.sun_path) - 1);
+                if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                    const QByteArray payload = (QStringLiteral("page:") + requestedPage + QLatin1Char('\n')).toUtf8();
+                    ::send(fd, payload.constData(), static_cast<size_t>(payload.size()), MSG_NOSIGNAL);
+                }
+                ::close(fd);
+            }
+        }
         single_instance.request_focus_primary();
         return 0;
     }
@@ -40,37 +134,43 @@ int main(int argc, char* argv[]) {
     tinexus::settings_ui::SettingsBridge bridge;
 
     // Parse CLI parameters for initial page
-    for (int i = 1; i < argc; ++i) {
-        QString arg = QString::fromUtf8(argv[i]);
-        if (arg == QStringLiteral("--page") && i + 1 < argc) {
-            QString page = QString::fromUtf8(argv[++i]).toLower();
-            if (page == QStringLiteral("display")) {
-                bridge.selectPage(0);
-            } else if (page == QStringLiteral("sound") || page == QStringLiteral("audio")) {
-                bridge.selectPage(1);
-            } else if (page == QStringLiteral("personalization") || page == QStringLiteral("theme")) {
-                bridge.selectPage(2);
-            } else if (page == QStringLiteral("network") || page == QStringLiteral("wifi")) {
-                bridge.selectPage(3);
-            } else if (page == QStringLiteral("system") || page == QStringLiteral("power")) {
-                bridge.selectPage(4);
-            } else if (page == QStringLiteral("shortcuts") || page == QStringLiteral("keyboard")) {
-                bridge.selectPage(5);
-            } else if (page == QStringLiteral("privacy") || page == QStringLiteral("security")) {
-                bridge.selectPage(6);
-            } else if (page == QStringLiteral("about")) {
-                bridge.selectPage(7);
-            } else if (page == QStringLiteral("bluetooth") || page == QStringLiteral("bt")) {
-                bridge.selectPage(8);
-            } else if (page == QStringLiteral("users") || page == QStringLiteral("accounts")) {
-                bridge.selectPage(9);
-            }
-        } else if (arg == QStringLiteral("-n") || arg == QStringLiteral("--network") || arg == QStringLiteral("--wifi")) {
-            bridge.selectPage(3);
+    if (!requestedPage.isEmpty()) {
+        const int idx = resolveSettingsPageArg(requestedPage);
+        if (idx >= 0) {
+            bridge.selectPage(idx);
         }
     }
 
     QQuickWindow* mainWindowPtr = nullptr;
+
+    // Control socket for live page switching from subsequent `--page` invocations
+    QLocalServer controlServer;
+    QLocalServer::removeServer(controlSockPath);
+    if (controlServer.listen(controlSockPath)) {
+        QObject::connect(&controlServer, &QLocalServer::newConnection, &app, [&]() {
+            while (QLocalSocket* client = controlServer.nextPendingConnection()) {
+                QObject::connect(client, &QLocalSocket::readyRead, &app, [client, &bridge, &mainWindowPtr]() {
+                    const QByteArray data = client->readAll();
+                    const QList<QByteArray> lines = data.split('\n');
+                    for (const QByteArray& rawLine : lines) {
+                        const QString cmd = QString::fromUtf8(rawLine).trimmed();
+                        if (cmd.startsWith(QStringLiteral("page:"))) {
+                            const int idx = resolveSettingsPageArg(cmd.mid(5));
+                            if (idx >= 0) {
+                                bridge.selectPage(idx);
+                            }
+                        }
+                    }
+                    if (mainWindowPtr) {
+                        mainWindowPtr->show();
+                        mainWindowPtr->raise();
+                        mainWindowPtr->requestActivate();
+                    }
+                });
+                QObject::connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            }
+        });
+    }
 
     // Wi-Fi periodic poller (throttled and gated to active Wi-Fi page for 0% idle CPU)
     QTimer wifiTimer;

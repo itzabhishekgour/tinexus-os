@@ -198,6 +198,26 @@ void SearchController::buildIndex() {
             "Manage local user accounts, passwords, and administrator roles",
             9, "users", "#5E5CE6",
             {"users", "accounts", "password", "admin", "administrator", "create user", "delete user", "profile", "login"}
+        },
+
+        // ── 10. Dock ──────────────────────────────────────────────────────────
+        {
+            "Dock",
+            "Dock icon size, hover magnification, auto-hide, and open app indicators",
+            10, "dock", "#38BDF8",
+            {"dock", "taskbar", "panel", "icon size", "magnification", "zoom", "auto-hide", "autohide", "indicators", "running dots"}
+        },
+        {
+            "Dock Icon Size & Magnification",
+            "Adjust Dock icon size (36–72px) and hover zoom scale",
+            10, "dock", "#38BDF8",
+            {"dock icon size", "magnify", "hover magnification", "scale", "large", "small"}
+        },
+        {
+            "Dock Auto-Hide & Indicators",
+            "Automatically hide Dock or show running application indicators",
+            10, "dock", "#38BDF8",
+            {"dock auto-hide", "hide dock", "indicators", "running", "open applications"}
         }
     };
 }

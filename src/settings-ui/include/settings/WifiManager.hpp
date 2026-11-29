@@ -60,6 +60,7 @@ public:
 private:
     std::atomic<bool> m_wifi_enabled{true};
     std::atomic<bool> m_is_scanning{false};
+    std::atomic<bool> m_pending_rescan{false};
     std::atomic<bool> m_is_connecting{false};
 
     mutable std::mutex m_mutex;
@@ -81,6 +82,7 @@ private:
     void parse_scan_results(const std::string& raw);
     void parse_iw_scan_results(const std::string& iface);
     void scan_worker();
+    void scan_worker_once();
     void connect_worker(std::string ssid, std::string password);
 };
 
