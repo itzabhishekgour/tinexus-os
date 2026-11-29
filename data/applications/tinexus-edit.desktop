@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+GenericName=Text Editor
+Comment=Clean tabbed plain-text and code editor for Tinexus OS
+Exec=/usr/bin/tinexus-edit %F
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/x-markdown;application/json;application/x-toml;application/toml;application/x-shellscript;text/x-python;text/x-c++src;text/x-csrc;text/x-chdr;text/x-c++hdr;application/xml;text/xml;
+StartupNotify=true
+Keywords=text;editor;code;notes;markdown;

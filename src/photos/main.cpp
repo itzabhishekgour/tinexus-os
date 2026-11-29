@@ -1,0 +1,83 @@
+#include "PhotosBridge.hpp"
+
+#include <common/logger.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
+#include <common/version.hpp>
+
+#include <QApplication>
+#include <QFileInfo>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QUrl>
+#include <QVector>
+
+static QString findPhotosQmlPath() {
+    if (const QByteArray env = qgetenv("TINEXUS_PHOTOS_QML"); !env.isEmpty()) {
+        const QString p = QString::fromUtf8(env);
+        if (QFileInfo::exists(p)) return p;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QVector<QString> candidates = {
+        appDir + QStringLiteral("/qml/photos/PhotosWindow.qml"),
+        appDir + QStringLiteral("/qml/PhotosWindow.qml"),
+        QStringLiteral("/usr/share/tinexus-photos/qml/PhotosWindow.qml"),
+        QStringLiteral("/workspace/src/photos/qml/PhotosWindow.qml"),
+        QStringLiteral("src/photos/qml/PhotosWindow.qml")
+    };
+    for (const auto& c : candidates) {
+        if (QFileInfo::exists(c)) return c;
+    }
+    return {};
+}
+
+int main(int argc, char* argv[]) {
+    tinexus::log::set_component_name("tinexus-photos");
+    tinexus::log::info("Starting Tinexus Photo Viewer v{}", tinexus::VERSION_STRING);
+
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "wayland");
+    }
+
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("tinexus-photos"));
+    app.setApplicationDisplayName(QStringLiteral("Tinexus Photos"));
+    app.setDesktopFileName(QStringLiteral("tinexus-photos"));
+
+    tinexus::photos::PhotosBridge bridge;
+    const QStringList args = app.arguments();
+    for (int i = 1; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+        if (!arg.startsWith(QLatin1Char('-'))) {
+            bridge.openImage(arg);
+            break;
+        }
+    }
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImportPath(QStringLiteral("/usr/share/tinexus-photos/qml"));
+    engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
+    engine.addImportPath(QStringLiteral("/workspace/src/common/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+
+    const QString qmlPath = findPhotosQmlPath();
+    if (qmlPath.isEmpty()) {
+        tinexus::log::error("[tinexus-photos] Could not locate PhotosWindow.qml");
+        return 1;
+    }
+
+    engine.load(QUrl::fromLocalFile(qmlPath));
+    if (engine.rootObjects().isEmpty()) {
+        tinexus::log::error("[tinexus-photos] Failed to load PhotosWindow.qml");
+        return 1;
+    }
+
+    if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+        win->show();
+        win->raise();
+        win->requestActivate();
+    }
+
+    return app.exec();
+}

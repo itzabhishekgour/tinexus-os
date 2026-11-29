@@ -182,6 +182,10 @@ public:
     Q_INVOKABLE void copySelected();
     Q_INVOKABLE void cutSelected();
     Q_INVOKABLE bool pasteItem(const QString& targetDir = QString());
+    Q_INVOKABLE bool isArchiveFile(const QString& path) const;
+    Q_INVOKABLE bool extractArchive(const QString& archivePath);
+    Q_INVOKABLE bool compressItem(const QString& path);
+    Q_INVOKABLE bool compressToZip(const QStringList& paths);
     Q_INVOKABLE QVariantList getFolderContents(const QString& folderPath);
     Q_INVOKABLE QVariantMap getFileDetails(const QString& path);
 

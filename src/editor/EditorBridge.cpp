@@ -1,0 +1,402 @@
+#include "EditorBridge.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTextStream>
+#include <QVariantMap>
+#include <algorithm>
+
+namespace tinexus::editor {
+
+EditorBridge::EditorBridge(QObject* parent)
+    : QObject(parent)
+{
+    loadThemeConfig();
+    const QString cfgPath =
+        QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
+        QStringLiteral("/tinexus/settings.toml");
+    if (QFileInfo::exists(cfgPath)) {
+        m_settingsWatcher.addPath(cfgPath);
+    }
+    const QString cfgDir = QFileInfo(cfgPath).absolutePath();
+    if (QDir(cfgDir).exists()) {
+        m_settingsWatcher.addPath(cfgDir);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged,
+            this, [this, cfgPath](const QString&) {
+                if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+                    m_settingsWatcher.addPath(cfgPath);
+                }
+                loadThemeConfig();
+            });
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, [this, cfgPath](const QString&) {
+                if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+                    m_settingsWatcher.addPath(cfgPath);
+                }
+                loadThemeConfig();
+            });
+
+    newTab();
+}
+
+void EditorBridge::loadThemeConfig() {
+    const QString cfgPath =
+        QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
+        QStringLiteral("/tinexus/settings.toml");
+    QFile f(cfgPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return;
+    }
+
+    bool changed = false;
+    QString newAccent = m_accentColor;
+    bool newDark = m_darkMode;
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QLatin1Char('#')) || !line.contains(QLatin1Char('='))) continue;
+        const int eq = line.indexOf(QLatin1Char('='));
+        const QString key = line.left(eq).trimmed();
+        QString val = line.mid(eq + 1).trimmed();
+        if (val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"')) && val.size() >= 2) {
+            val = val.mid(1, val.size() - 2);
+        }
+        if (key == QStringLiteral("accent_color") && val.startsWith(QLatin1Char('#'))) {
+            newAccent = val;
+        } else if (key == QStringLiteral("theme") || key == QStringLiteral("theme_mode")) {
+            newDark = (val.compare(QStringLiteral("light"), Qt::CaseInsensitive) != 0);
+        }
+    }
+    if (newAccent != m_accentColor) {
+        m_accentColor = newAccent;
+        changed = true;
+    }
+    if (newDark != m_darkMode) {
+        m_darkMode = newDark;
+        changed = true;
+    }
+    if (changed) {
+        emit themeChanged();
+    }
+}
+
+void EditorBridge::setStatus(const QString& msg) {
+    m_statusMessage = msg;
+    emit statusMessageChanged();
+}
+
+QVariantList EditorBridge::tabs() const {
+    QVariantList out;
+    for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
+        const auto& t = m_tabs[static_cast<size_t>(i)];
+        QVariantMap m;
+        m[QStringLiteral("id")] = t.id;
+        m[QStringLiteral("title")] = t.title;
+        m[QStringLiteral("filePath")] = t.filePath;
+        m[QStringLiteral("dirty")] = t.dirty;
+        m[QStringLiteral("active")] = (i == m_activeTabIndex);
+        out.append(m);
+    }
+    return out;
+}
+
+QString EditorBridge::activeTitle() const {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return QStringLiteral("Untitled");
+    }
+    return m_tabs[static_cast<size_t>(m_activeTabIndex)].title;
+}
+
+QString EditorBridge::activeFilePath() const {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return QString();
+    }
+    return m_tabs[static_cast<size_t>(m_activeTabIndex)].filePath;
+}
+
+QString EditorBridge::activeContent() const {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return QString();
+    }
+    return m_tabs[static_cast<size_t>(m_activeTabIndex)].content;
+}
+
+bool EditorBridge::activeDirty() const {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return false;
+    }
+    return m_tabs[static_cast<size_t>(m_activeTabIndex)].dirty;
+}
+
+void EditorBridge::setFontSize(int size) {
+    const int clamped = std::clamp(size, 9, 32);
+    if (clamped != m_fontSize) {
+        m_fontSize = clamped;
+        emit fontSizeChanged();
+    }
+}
+
+int EditorBridge::newTab() {
+    EditorTab t;
+    t.id = m_nextTabId++;
+    t.title = QStringLiteral("Untitled");
+    m_tabs.push_back(std::move(t));
+    m_activeTabIndex = static_cast<int>(m_tabs.size()) - 1;
+    emit tabsChanged();
+    emit activeTabChanged();
+    emit activeContentChanged();
+    return m_activeTabIndex;
+}
+
+bool EditorBridge::openFile(const QString& filePath) {
+    if (filePath.trimmed().isEmpty()) return false;
+    QFileInfo fi(filePath);
+    const QString absPath = fi.absoluteFilePath();
+
+    // Reuse existing tab if already open
+    for (int i = 0; i < static_cast<int>(m_tabs.size()); ++i) {
+        if (m_tabs[static_cast<size_t>(i)].filePath == absPath) {
+            switchTab(i);
+            return true;
+        }
+    }
+
+    QFile file(absPath);
+    QString text;
+    if (fi.exists()) {
+        if (!file.open(QIODevice::ReadOnly)) {
+            setStatus(QStringLiteral("Failed to open: %1").arg(file.errorString()));
+            return false;
+        }
+        text = QString::fromUtf8(file.readAll());
+    } else if (!fi.dir().exists()) {
+        setStatus(QStringLiteral("Parent folder does not exist: %1").arg(fi.dir().absolutePath()));
+        return false;
+    }
+
+    // Replace untouched initial empty tab if applicable
+    if (m_tabs.size() == 1 && !m_tabs[0].dirty && m_tabs[0].filePath.isEmpty() && m_tabs[0].content.isEmpty()) {
+        m_tabs[0].title = fi.fileName().isEmpty() ? absPath : fi.fileName();
+        m_tabs[0].filePath = absPath;
+        m_tabs[0].content = text;
+        m_tabs[0].savedContent = text;
+        m_tabs[0].dirty = !fi.exists();
+        m_activeTabIndex = 0;
+    } else {
+        EditorTab t;
+        t.id = m_nextTabId++;
+        t.title = fi.fileName().isEmpty() ? absPath : fi.fileName();
+        t.filePath = absPath;
+        t.content = text;
+        t.savedContent = text;
+        t.dirty = !fi.exists();
+        m_tabs.push_back(std::move(t));
+        m_activeTabIndex = static_cast<int>(m_tabs.size()) - 1;
+    }
+
+    setStatus(fi.exists() ? QStringLiteral("Opened %1").arg(fi.fileName())
+                          : QStringLiteral("New file: %1").arg(fi.fileName()));
+    emit tabsChanged();
+    emit activeTabChanged();
+    emit activeContentChanged();
+    return true;
+}
+
+void EditorBridge::openFileDialog() {
+    QString startDir = QDir::homePath();
+    if (!activeFilePath().isEmpty()) {
+        startDir = QFileInfo(activeFilePath()).absolutePath();
+    }
+    const QString chosen = QFileDialog::getOpenFileName(
+        nullptr,
+        QStringLiteral("Open File"),
+        startDir,
+        QStringLiteral("All Files (*);;Text & Code (*.txt *.md *.json *.toml *.yaml *.yml *.sh *.py *.cpp *.hpp *.c *.h *.qml)"));
+    if (!chosen.isEmpty()) {
+        openFile(chosen);
+    }
+}
+
+bool EditorBridge::writeFileAtomically(const QString& filePath, const QString& content, QString& errOut) {
+    QSaveFile out(filePath);
+    if (!out.open(QIODevice::WriteOnly)) {
+        errOut = out.errorString();
+        return false;
+    }
+    const QByteArray utf8 = content.toUtf8();
+    if (out.write(utf8) != utf8.size()) {
+        errOut = out.errorString();
+        out.cancelWriting();
+        return false;
+    }
+    if (!out.commit()) {
+        errOut = out.errorString();
+        return false;
+    }
+    return true;
+}
+
+bool EditorBridge::saveCurrent() {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return false;
+    }
+    auto& tab = m_tabs[static_cast<size_t>(m_activeTabIndex)];
+    if (tab.filePath.isEmpty()) {
+        saveAsDialog();
+        return !tab.filePath.isEmpty() && !tab.dirty;
+    }
+    QString err;
+    if (!writeFileAtomically(tab.filePath, tab.content, err)) {
+        setStatus(QStringLiteral("Save failed: %1").arg(err));
+        return false;
+    }
+    tab.savedContent = tab.content;
+    tab.dirty = false;
+    setStatus(QStringLiteral("Saved %1").arg(tab.title));
+    emit tabsChanged();
+    return true;
+}
+
+bool EditorBridge::saveCurrentAs(const QString& filePath) {
+    if (filePath.trimmed().isEmpty()) return false;
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return false;
+    }
+    QFileInfo fi(filePath);
+    const QString absPath = fi.absoluteFilePath();
+    auto& tab = m_tabs[static_cast<size_t>(m_activeTabIndex)];
+
+    QString err;
+    if (!writeFileAtomically(absPath, tab.content, err)) {
+        setStatus(QStringLiteral("Save failed: %1").arg(err));
+        return false;
+    }
+    tab.filePath = absPath;
+    tab.title = fi.fileName().isEmpty() ? absPath : fi.fileName();
+    tab.savedContent = tab.content;
+    tab.dirty = false;
+    setStatus(QStringLiteral("Saved %1").arg(tab.title));
+    emit tabsChanged();
+    emit activeTabChanged();
+    return true;
+}
+
+void EditorBridge::saveAsDialog() {
+    QString startPath = QDir::homePath() + QStringLiteral("/untitled.txt");
+    if (!activeFilePath().isEmpty()) {
+        startPath = activeFilePath();
+    }
+    const QString chosen = QFileDialog::getSaveFileName(
+        nullptr,
+        QStringLiteral("Save File As"),
+        startPath,
+        QStringLiteral("All Files (*);;Text Files (*.txt *.md *.json *.toml *.sh *.py *.cpp *.hpp)"));
+    if (!chosen.isEmpty()) {
+        saveCurrentAs(chosen);
+    }
+}
+
+void EditorBridge::switchTab(int index) {
+    if (index < 0 || index >= static_cast<int>(m_tabs.size()) || index == m_activeTabIndex) {
+        return;
+    }
+    m_activeTabIndex = index;
+    emit tabsChanged();
+    emit activeTabChanged();
+    emit activeContentChanged();
+}
+
+void EditorBridge::closeTab(int index) {
+    if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
+        return;
+    }
+    m_tabs.erase(m_tabs.begin() + index);
+    if (m_tabs.empty()) {
+        newTab();
+        return;
+    }
+    if (m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        m_activeTabIndex = static_cast<int>(m_tabs.size()) - 1;
+    } else if (m_activeTabIndex > index) {
+        --m_activeTabIndex;
+    }
+    emit tabsChanged();
+    emit activeTabChanged();
+    emit activeContentChanged();
+}
+
+void EditorBridge::updateActiveContent(const QString& text) {
+    if (m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return;
+    }
+    auto& tab = m_tabs[static_cast<size_t>(m_activeTabIndex)];
+    if (tab.content == text) {
+        return;
+    }
+    tab.content = text;
+    const bool newDirty = (tab.content != tab.savedContent);
+    if (newDirty != tab.dirty) {
+        tab.dirty = newDirty;
+        emit tabsChanged();
+    }
+}
+
+void EditorBridge::zoomIn() {
+    setFontSize(m_fontSize + 1);
+}
+
+void EditorBridge::zoomOut() {
+    setFontSize(m_fontSize - 1);
+}
+
+void EditorBridge::resetZoom() {
+    setFontSize(13);
+}
+
+int EditorBridge::countOccurrences(const QString& query, bool caseSensitive) const {
+    if (query.isEmpty() || m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return 0;
+    }
+    const QString& haystack = m_tabs[static_cast<size_t>(m_activeTabIndex)].content;
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    int count = 0;
+    int pos = 0;
+    while ((pos = haystack.indexOf(query, pos, cs)) != -1) {
+        ++count;
+        pos += std::max(1, static_cast<int>(query.size()));
+    }
+    return count;
+}
+
+int EditorBridge::findNext(const QString& query, int fromPos, bool backward, bool caseSensitive) const {
+    if (query.isEmpty() || m_activeTabIndex < 0 || m_activeTabIndex >= static_cast<int>(m_tabs.size())) {
+        return -1;
+    }
+    const QString& haystack = m_tabs[static_cast<size_t>(m_activeTabIndex)].content;
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    if (haystack.isEmpty()) return -1;
+
+    if (!backward) {
+        int start = std::clamp(fromPos, 0, static_cast<int>(haystack.size()));
+        int idx = haystack.indexOf(query, start, cs);
+        if (idx == -1 && start > 0) {
+            idx = haystack.indexOf(query, 0, cs);
+        }
+        return idx;
+    } else {
+        int start = std::clamp(fromPos, 0, static_cast<int>(haystack.size()) - 1);
+        int idx = haystack.lastIndexOf(query, start, cs);
+        if (idx == -1) {
+            idx = haystack.lastIndexOf(query, -1, cs);
+        }
+        return idx;
+    }
+}
+
+} // namespace tinexus::editor
+
+#include "moc_EditorBridge.cpp"

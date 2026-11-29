@@ -1,0 +1,82 @@
+#include "EditorBridge.hpp"
+
+#include <common/logger.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
+#include <common/version.hpp>
+
+#include <QApplication>
+#include <QFileInfo>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QUrl>
+#include <QVector>
+
+static QString findEditorQmlPath() {
+    if (const QByteArray env = qgetenv("TINEXUS_EDITOR_QML"); !env.isEmpty()) {
+        const QString p = QString::fromUtf8(env);
+        if (QFileInfo::exists(p)) return p;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QVector<QString> candidates = {
+        appDir + QStringLiteral("/qml/editor/EditorWindow.qml"),
+        appDir + QStringLiteral("/qml/EditorWindow.qml"),
+        QStringLiteral("/usr/share/tinexus-edit/qml/EditorWindow.qml"),
+        QStringLiteral("/workspace/src/editor/qml/EditorWindow.qml"),
+        QStringLiteral("src/editor/qml/EditorWindow.qml")
+    };
+    for (const auto& c : candidates) {
+        if (QFileInfo::exists(c)) return c;
+    }
+    return {};
+}
+
+int main(int argc, char* argv[]) {
+    tinexus::log::set_component_name("tinexus-edit");
+    tinexus::log::info("Starting Tinexus Text Editor v{}", tinexus::VERSION_STRING);
+
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "wayland");
+    }
+
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("tinexus-edit"));
+    app.setApplicationDisplayName(QStringLiteral("Tinexus Text Editor"));
+    app.setDesktopFileName(QStringLiteral("tinexus-edit"));
+
+    tinexus::editor::EditorBridge bridge;
+    const QStringList args = app.arguments();
+    for (int i = 1; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+        if (!arg.startsWith(QLatin1Char('-'))) {
+            bridge.openFile(arg);
+        }
+    }
+
+    QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImportPath(QStringLiteral("/usr/share/tinexus-edit/qml"));
+    engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
+    engine.addImportPath(QStringLiteral("/workspace/src/common/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+
+    const QString qmlPath = findEditorQmlPath();
+    if (qmlPath.isEmpty()) {
+        tinexus::log::error("[tinexus-edit] Could not locate EditorWindow.qml");
+        return 1;
+    }
+
+    engine.load(QUrl::fromLocalFile(qmlPath));
+    if (engine.rootObjects().isEmpty()) {
+        tinexus::log::error("[tinexus-edit] Failed to load EditorWindow.qml");
+        return 1;
+    }
+
+    if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+        win->show();
+        win->raise();
+        win->requestActivate();
+    }
+
+    return app.exec();
+}

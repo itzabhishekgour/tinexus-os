@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+GenericName=Image Viewer
+Comment=Fast GPU-smooth image viewer with zoom, rotation, and wallpaper setter
+Exec=/usr/bin/tinexus-photos %F
+Icon=image-x-generic
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/svg+xml;image/gif;
+StartupNotify=true
+Keywords=photo;image;picture;viewer;wallpaper;

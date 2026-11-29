@@ -1238,7 +1238,9 @@ Window {
                     anchors.fill: parent
                     anchors.margins: 14
                     clip: true
-                    visible: typeof bridge !== "undefined" && bridge.currentViewMode === 0
+                    opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 0) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     GridView {
                         id: grid
@@ -1368,7 +1370,9 @@ Window {
                 // ── VIEW 1: LIST / TABLE VIEW ───────────────────────
                 Item {
                     anchors.fill: parent
-                    visible: typeof bridge !== "undefined" && bridge.currentViewMode === 1
+                    opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 1) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     // Table Column Headers — Phase 1: clickable sort
                     Rectangle {
@@ -1639,7 +1643,9 @@ Window {
                 RowLayout {
                     anchors.fill: parent
                     spacing: 0
-                    visible: typeof bridge !== "undefined" && bridge.currentViewMode === 2
+                    opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     // Horizontal Column Browser
                     ScrollView {
@@ -1998,7 +2004,9 @@ Window {
                 ColumnLayout {
                     anchors.fill: parent
                     spacing: 10
-                    visible: typeof bridge !== "undefined" && bridge.currentViewMode === 3
+                    opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 3) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     // Large Gallery Preview Hero
                     Rectangle {
@@ -2165,7 +2173,10 @@ Window {
 
     Rectangle {
         id: contextMenu
-        visible: rootWindow.contextMenuVisible
+        opacity: rootWindow.contextMenuVisible ? 1.0 : 0.0
+        scale: rootWindow.contextMenuVisible ? 1.0 : 0.96
+        transformOrigin: Item.TopLeft
+        visible: opacity > 0.01 || rootWindow.contextMenuVisible
         x: Math.max(8, Math.min(rootWindow.width - width - 8, rootWindow.contextMenuX))
         y: Math.max(8, Math.min(rootWindow.height - height - 8, rootWindow.contextMenuY))
         width: 210
@@ -2175,6 +2186,8 @@ Window {
         border.color: Qt.rgba(1, 1, 1, 0.16)
         border.width: 1
         z: 99
+        Behavior on opacity { NumberAnimation { duration: rootWindow.contextMenuVisible ? 130 : 95; easing.type: rootWindow.contextMenuVisible ? Easing.OutCubic : Easing.InCubic } }
+        Behavior on scale { NumberAnimation { duration: rootWindow.contextMenuVisible ? 140 : 95; easing.type: rootWindow.contextMenuVisible ? Easing.OutCubic : Easing.InCubic } }
 
         readonly property bool inTrash: typeof bridge !== "undefined" && bridge.isInTrash
 
@@ -2279,6 +2292,38 @@ Window {
                 MouseArea {
                     id: itmOpenMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openItem(rootWindow.contextMenuTarget, rootWindow.contextMenuIsDir); }
+                }
+            }
+            Rectangle {
+                width: parent.width; height: 26; radius: 5
+                visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash && !rootWindow.contextMenuIsDir && typeof bridge !== "undefined" && bridge.selectedCount <= 1 && bridge.isArchiveFile(rootWindow.contextMenuTarget)
+                color: itmExtractMouse.containsMouse ? "#0A84FF" : "transparent"
+                Text { text: "Extract Here"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                MouseArea {
+                    id: itmExtractMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.extractArchive(rootWindow.contextMenuTarget); }
+                }
+            }
+            Rectangle {
+                width: parent.width; height: 26; radius: 5
+                visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash
+                color: itmCompressMouse.containsMouse ? "#0A84FF" : "transparent"
+                Text {
+                    text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Compress (" + bridge.selectedCount + " items) to .zip") : "Compress to .zip"
+                    color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                }
+                MouseArea {
+                    id: itmCompressMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        rootWindow.contextMenuVisible = false;
+                        if (typeof bridge !== "undefined") {
+                            if (bridge.selectedCount > 1) {
+                                bridge.compressToZip(bridge.selectedPaths);
+                            } else {
+                                bridge.compressItem(rootWindow.contextMenuTarget);
+                            }
+                        }
+                    }
                 }
             }
             Rectangle {
@@ -2463,10 +2508,12 @@ Window {
     // ── 3A. QuickLook Preview Modal (Space) ─────────────────────────
     Rectangle {
         id: quickLookModal
-        visible: rootWindow.quickLookVisible
+        opacity: rootWindow.quickLookVisible ? 1.0 : 0.0
+        visible: opacity > 0.01 || rootWindow.quickLookVisible
         anchors.fill: parent
         color: Qt.rgba(0, 0, 0, 0.72)
         z: 110
+        Behavior on opacity { NumberAnimation { duration: rootWindow.quickLookVisible ? 160 : 110; easing.type: rootWindow.quickLookVisible ? Easing.OutCubic : Easing.InCubic } }
 
         readonly property var details: (visible && typeof bridge !== "undefined" && rootWindow.quickLookTarget !== "")
                                        ? bridge.getFileDetails(rootWindow.quickLookTarget)
@@ -2480,6 +2527,7 @@ Window {
 
         MouseArea {
             anchors.fill: parent
+            enabled: rootWindow.quickLookVisible
             acceptedButtons: Qt.AllButtons
             onClicked: rootWindow.quickLookVisible = false
         }
@@ -2492,6 +2540,8 @@ Window {
             color: "#1B1F2B"
             border.color: Qt.rgba(1, 1, 1, 0.16)
             border.width: 1
+            scale: rootWindow.quickLookVisible ? 1.0 : 0.95
+            Behavior on scale { NumberAnimation { duration: rootWindow.quickLookVisible ? 160 : 110; easing.type: rootWindow.quickLookVisible ? Easing.OutCubic : Easing.InCubic } }
 
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 
@@ -2609,10 +2659,12 @@ Window {
     // ── 3B. Get Info Modal ──────────────────────────────────────────
     Rectangle {
         id: getInfoModal
-        visible: rootWindow.getInfoVisible
+        opacity: rootWindow.getInfoVisible ? 1.0 : 0.0
+        visible: opacity > 0.01 || rootWindow.getInfoVisible
         anchors.fill: parent
         color: Qt.rgba(0, 0, 0, 0.65)
         z: 110
+        Behavior on opacity { NumberAnimation { duration: rootWindow.getInfoVisible ? 160 : 110; easing.type: rootWindow.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
 
         readonly property var details: (visible && typeof bridge !== "undefined" && rootWindow.getInfoTarget !== "")
                                        ? bridge.getFileDetails(rootWindow.getInfoTarget)
@@ -2620,6 +2672,7 @@ Window {
 
         MouseArea {
             anchors.fill: parent
+            enabled: rootWindow.getInfoVisible
             acceptedButtons: Qt.AllButtons
             onClicked: rootWindow.getInfoVisible = false
         }
@@ -2632,6 +2685,8 @@ Window {
             color: "#1E222E"
             border.color: Qt.rgba(1, 1, 1, 0.16)
             border.width: 1
+            scale: rootWindow.getInfoVisible ? 1.0 : 0.95
+            Behavior on scale { NumberAnimation { duration: rootWindow.getInfoVisible ? 160 : 110; easing.type: rootWindow.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
 
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
 

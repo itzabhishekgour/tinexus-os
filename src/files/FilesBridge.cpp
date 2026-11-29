@@ -12,6 +12,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
+#include <QtCore/QStandardPaths>
 #include <algorithm>
 #include <filesystem>
 
@@ -681,6 +682,9 @@ void FilesBridge::goForward() {
 void FilesBridge::openItem(const QString& path, bool isDir) {
     if (isDir) {
         cd(path);
+    } else if (isArchiveFile(path)) {
+        tinexus::log::info("[files] Extracting archive on open: {}", path.toStdString());
+        extractArchive(path);
     } else {
         tinexus::log::info("[files] Opening file: {}", path.toStdString());
         if (!QProcess::startDetached(QStringLiteral("xdg-open"), {path})) {
@@ -1126,6 +1130,273 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
             emit operationStateChanged();
             emit conflictDialogVisibleChanged();
             emit operationCompleted(allSucceeded, QString::fromStdString(lastError));
+            refresh();
+        }, Qt::QueuedConnection);
+    });
+
+    return true;
+}
+
+namespace {
+QString archiveBaseName(const QString& fileName) {
+    const QString lower = fileName.toLower();
+    static const QStringList kCompound = {
+        QStringLiteral(".tar.gz"), QStringLiteral(".tar.xz"),
+        QStringLiteral(".tar.zst"), QStringLiteral(".tar.bz2")
+    };
+    for (const auto& ext : kCompound) {
+        if (lower.endsWith(ext) && fileName.size() > ext.size()) {
+            return fileName.left(fileName.size() - ext.size());
+        }
+    }
+    const int dot = fileName.lastIndexOf(QLatin1Char('.'));
+    return (dot > 0) ? fileName.left(dot) : (fileName + QStringLiteral("_extracted"));
+}
+
+QString uniqueSiblingPath(const QString& dirPath, const QString& baseName, const QString& suffix) {
+    QDir dir(dirPath);
+    QString candidate = dir.filePath(baseName + suffix);
+    int n = 1;
+    while (QFileInfo::exists(candidate) && n < 1000) {
+        candidate = dir.filePath(QStringLiteral("%1 (%2)%3").arg(baseName).arg(n).arg(suffix));
+        ++n;
+    }
+    return candidate;
+}
+
+QString resolveExe(std::initializer_list<const char*> candidates) {
+    for (const char* name : candidates) {
+        const QString found = QStandardPaths::findExecutable(QString::fromLatin1(name));
+        if (!found.isEmpty()) return found;
+        const QString usrBin = QStringLiteral("/usr/bin/") + QString::fromLatin1(name);
+        if (QFileInfo::exists(usrBin)) return usrBin;
+    }
+    return {};
+}
+} // namespace
+
+bool FilesBridge::isArchiveFile(const QString& path) const {
+    const QString lower = path.toLower();
+    return lower.endsWith(QStringLiteral(".zip")) ||
+           lower.endsWith(QStringLiteral(".7z")) ||
+           lower.endsWith(QStringLiteral(".tar")) ||
+           lower.endsWith(QStringLiteral(".tar.gz")) ||
+           lower.endsWith(QStringLiteral(".tgz")) ||
+           lower.endsWith(QStringLiteral(".tar.xz")) ||
+           lower.endsWith(QStringLiteral(".txz")) ||
+           lower.endsWith(QStringLiteral(".tar.zst")) ||
+           lower.endsWith(QStringLiteral(".tzst")) ||
+           lower.endsWith(QStringLiteral(".tar.bz2")) ||
+           lower.endsWith(QStringLiteral(".tbz2"));
+}
+
+bool FilesBridge::extractArchive(const QString& archivePath) {
+    if (m_isOperating) return false;
+    QFileInfo fi(archivePath);
+    if (!fi.exists() || !fi.isFile() || !isArchiveFile(archivePath)) {
+        emit operationCompleted(false, QStringLiteral("Unsupported or missing archive file."));
+        return false;
+    }
+
+    const QString absArchive = fi.absoluteFilePath();
+    const QString parentDir = fi.absolutePath();
+    const QString destDir = uniqueSiblingPath(parentDir, archiveBaseName(fi.fileName()), QString());
+    if (!QDir().mkpath(destDir)) {
+        emit operationCompleted(false, QStringLiteral("Failed to create extraction directory."));
+        return false;
+    }
+
+    m_isOperating = true;
+    m_operationProgress = 0.0;
+    m_bytesTransferred = 0;
+    m_totalBytes = 0;
+    m_operationSpeedStr.clear();
+    m_currentOperationName = QStringLiteral("Extracting %1...").arg(fi.fileName());
+    emit operationStateChanged();
+    emit operationProgressChanged();
+
+    if (m_workerThread.joinable()) {
+        m_workerThread.join();
+    }
+
+    m_workerThread = std::jthread([this, absArchive, destDir](std::stop_token st) {
+        bool ok = false;
+        QString errMsg;
+        const QString lower = absArchive.toLower();
+
+        QString exe;
+        QStringList args;
+        if (lower.endsWith(QStringLiteral(".zip"))) {
+            exe = resolveExe({"unzip"});
+            if (!exe.isEmpty()) {
+                args = {QStringLiteral("-o"), absArchive, QStringLiteral("-d"), destDir};
+            } else {
+                exe = resolveExe({"7z", "7zz"});
+                if (!exe.isEmpty()) {
+                    args = {QStringLiteral("x"), QStringLiteral("-y"), absArchive, QStringLiteral("-o") + destDir};
+                }
+            }
+        } else if (lower.endsWith(QStringLiteral(".7z"))) {
+            exe = resolveExe({"7z", "7zz"});
+            if (!exe.isEmpty()) {
+                args = {QStringLiteral("x"), QStringLiteral("-y"), absArchive, QStringLiteral("-o") + destDir};
+            }
+        } else {
+            exe = resolveExe({"tar"});
+            if (!exe.isEmpty()) {
+                args = {QStringLiteral("-xf"), absArchive, QStringLiteral("-C"), destDir};
+            }
+        }
+
+        if (exe.isEmpty()) {
+            errMsg = QStringLiteral("Required open-source archive tool (unzip/7z/tar) not installed.");
+        } else if (!st.stop_requested()) {
+            QProcess proc;
+            proc.start(exe, args);
+            if (!proc.waitForStarted(5000)) {
+                errMsg = QStringLiteral("Failed to start %1").arg(exe);
+            } else {
+                while (!proc.waitForFinished(100)) {
+                    if (st.stop_requested()) {
+                        proc.kill();
+                        proc.waitForFinished(1000);
+                        errMsg = QStringLiteral("Extraction cancelled.");
+                        break;
+                    }
+                }
+                if (errMsg.isEmpty()) {
+                    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+                        ok = true;
+                    } else {
+                        const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+                        errMsg = stderrStr.isEmpty()
+                            ? QStringLiteral("Extraction exited with code %1").arg(proc.exitCode())
+                            : stderrStr;
+                    }
+                }
+            }
+        }
+
+        if (!ok) {
+            QDir(destDir).removeRecursively();
+        }
+
+        QMetaObject::invokeMethod(this, [this, ok, errMsg]() {
+            m_isOperating = false;
+            m_operationProgress = ok ? 1.0 : 0.0;
+            m_currentOperationName.clear();
+            emit operationProgressChanged();
+            emit operationStateChanged();
+            emit operationCompleted(ok, errMsg);
+            refresh();
+        }, Qt::QueuedConnection);
+    });
+
+    return true;
+}
+
+bool FilesBridge::compressItem(const QString& path) {
+    if (path.trimmed().isEmpty()) return false;
+    return compressToZip(QStringList{path});
+}
+
+bool FilesBridge::compressToZip(const QStringList& paths) {
+    if (m_isOperating || paths.isEmpty()) return false;
+
+    QString parentDir;
+    QStringList relNames;
+    for (const auto& rawPath : paths) {
+        QFileInfo fi(rawPath);
+        if (!fi.exists()) continue;
+        if (parentDir.isEmpty()) {
+            parentDir = fi.absolutePath();
+        }
+        if (fi.absolutePath() == parentDir) {
+            relNames.append(fi.fileName());
+        }
+    }
+    if (relNames.isEmpty() || parentDir.isEmpty()) {
+        emit operationCompleted(false, QStringLiteral("No valid files selected to compress."));
+        return false;
+    }
+
+    const QString stem = (relNames.size() == 1)
+        ? QFileInfo(relNames.first()).completeBaseName()
+        : QStringLiteral("Archive");
+    const QString base = stem.isEmpty() ? QStringLiteral("Archive") : stem;
+    const QString destZip = uniqueSiblingPath(parentDir, base, QStringLiteral(".zip"));
+
+    m_isOperating = true;
+    m_operationProgress = 0.0;
+    m_bytesTransferred = 0;
+    m_totalBytes = 0;
+    m_operationSpeedStr.clear();
+    m_currentOperationName = QStringLiteral("Compressing to %1...").arg(QFileInfo(destZip).fileName());
+    emit operationStateChanged();
+    emit operationProgressChanged();
+
+    if (m_workerThread.joinable()) {
+        m_workerThread.join();
+    }
+
+    m_workerThread = std::jthread([this, parentDir, relNames, destZip](std::stop_token st) {
+        bool ok = false;
+        QString errMsg;
+
+        QString exe = resolveExe({"zip"});
+        QStringList args;
+        if (!exe.isEmpty()) {
+            args = {QStringLiteral("-r"), QStringLiteral("-q"), destZip};
+            args.append(relNames);
+        } else {
+            exe = resolveExe({"7z", "7zz"});
+            if (!exe.isEmpty()) {
+                args = {QStringLiteral("a"), QStringLiteral("-tzip"), QStringLiteral("-y"), destZip};
+                args.append(relNames);
+            }
+        }
+
+        if (exe.isEmpty()) {
+            errMsg = QStringLiteral("Required open-source zip/7z tool not installed.");
+        } else {
+            QProcess proc;
+            proc.setWorkingDirectory(parentDir);
+            proc.start(exe, args);
+            if (!proc.waitForStarted(5000)) {
+                errMsg = QStringLiteral("Failed to start %1").arg(exe);
+            } else {
+                while (!proc.waitForFinished(100)) {
+                    if (st.stop_requested()) {
+                        proc.kill();
+                        proc.waitForFinished(1000);
+                        errMsg = QStringLiteral("Compression cancelled.");
+                        break;
+                    }
+                }
+                if (errMsg.isEmpty()) {
+                    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+                        ok = true;
+                    } else {
+                        const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+                        errMsg = stderrStr.isEmpty()
+                            ? QStringLiteral("Compression exited with code %1").arg(proc.exitCode())
+                            : stderrStr;
+                    }
+                }
+            }
+        }
+
+        if (!ok) {
+            QFile::remove(destZip);
+        }
+
+        QMetaObject::invokeMethod(this, [this, ok, errMsg]() {
+            m_isOperating = false;
+            m_operationProgress = ok ? 1.0 : 0.0;
+            m_currentOperationName.clear();
+            emit operationProgressChanged();
+            emit operationStateChanged();
+            emit operationCompleted(ok, errMsg);
             refresh();
         }, Qt::QueuedConnection);
     });
