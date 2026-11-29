@@ -3,6 +3,7 @@
 // ============================================================================
 #include "FilesBridge.hpp"
 #include <common/AppearanceUtils.hpp>
+#include <common/DesktopEntryResolver.hpp>
 #include <common/logger.hpp>
 #include <files/TagManager.hpp>
 #include <files/trash_manager.hpp>
@@ -11,6 +12,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
+#include <QtCore/QMimeDatabase>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
@@ -659,8 +661,13 @@ void FilesBridge::selectItem(const QString& path) {
         clearSelection();
         return;
     }
-    if (m_selectedPaths.size() == 1 && m_selectedPaths.first() == path) return;
+    if (m_selectedPaths.size() == 1 && m_selectedPaths.first() == path &&
+        m_selectionAnchorPath == path && m_selectionLeadPath == path) {
+        return;
+    }
     m_selectedPaths = QStringList{path};
+    m_selectionAnchorPath = path;
+    m_selectionLeadPath = path;
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
     }
@@ -671,6 +678,15 @@ void FilesBridge::selectItem(const QString& path) {
 void FilesBridge::setSelectedPaths(const QStringList& paths) {
     if (m_selectedPaths != paths) {
         m_selectedPaths = paths;
+        if (m_selectedPaths.isEmpty()) {
+            m_selectionAnchorPath.clear();
+            m_selectionLeadPath.clear();
+        } else {
+            if (m_selectionAnchorPath.isEmpty() || !m_selectedPaths.contains(m_selectionAnchorPath)) {
+                m_selectionAnchorPath = m_selectedPaths.first();
+            }
+            m_selectionLeadPath = m_selectedPaths.last();
+        }
         if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
             m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
         }
@@ -683,8 +699,14 @@ void FilesBridge::toggleSelectItem(const QString& path) {
     if (path.isEmpty()) return;
     if (m_selectedPaths.contains(path)) {
         m_selectedPaths.removeAll(path);
+        if (m_selectionAnchorPath == path) {
+            m_selectionAnchorPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first();
+        }
+        m_selectionLeadPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.last();
     } else {
         m_selectedPaths.append(path);
+        m_selectionAnchorPath = path;
+        m_selectionLeadPath = path;
     }
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
@@ -700,7 +722,9 @@ void FilesBridge::selectRange(const QString& targetPath) {
 
     int targetIdx = -1;
     int anchorIdx = -1;
-    QString anchorPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.last();
+    QString anchorPath = !m_selectionAnchorPath.isEmpty()
+        ? m_selectionAnchorPath
+        : (m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first());
 
     for (int i = 0; i < items.size(); ++i) {
         QString p = items[i].toMap()[QStringLiteral("path")].toString();
@@ -709,7 +733,13 @@ void FilesBridge::selectRange(const QString& targetPath) {
     }
 
     if (targetIdx == -1) return;
-    if (anchorIdx == -1) anchorIdx = 0;
+    if (anchorIdx == -1) {
+        anchorIdx = 0;
+        m_selectionAnchorPath = items[0].toMap()[QStringLiteral("path")].toString();
+    } else if (m_selectionAnchorPath.isEmpty()) {
+        m_selectionAnchorPath = anchorPath;
+    }
+    m_selectionLeadPath = targetPath;
 
     int start = std::min(anchorIdx, targetIdx);
     int end = std::max(anchorIdx, targetIdx);
@@ -730,6 +760,8 @@ void FilesBridge::selectAll() {
     for (const auto& item : fileList()) {
         m_selectedPaths.append(item.toMap()[QStringLiteral("path")].toString());
     }
+    m_selectionAnchorPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first();
+    m_selectionLeadPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.last();
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
     }
@@ -738,6 +770,8 @@ void FilesBridge::selectAll() {
 }
 
 void FilesBridge::clearSelection() {
+    m_selectionAnchorPath.clear();
+    m_selectionLeadPath.clear();
     if (!m_selectedPaths.isEmpty()) {
         m_selectedPaths.clear();
         if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
@@ -780,6 +814,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
     if (canonical.isEmpty()) canonical = path;
 
     m_currentPath = canonical;
+    clearAddressError();
 
     if (addToHistory) {
         if (m_historyIndex >= 0 && m_historyIndex + 1 < static_cast<int>(m_history.size())) {
@@ -1962,7 +1997,8 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     QString searchDir = m_currentPath;
 
     // 2. Launch background search worker with cooperative stop_token
-    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, recursive](std::stop_token st) {
+    const bool includeHidden = m_showHiddenFiles || isInTrash();
+    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, recursive, includeHidden](std::stop_token st) {
         std::filesystem::path searchPath(searchDir.toStdString());
         std::error_code ec;
         if (!std::filesystem::exists(searchPath, ec) || !std::filesystem::is_directory(searchPath, ec)) {
@@ -1978,15 +2014,26 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
         QVariantList batch;
         int totalFound = 0;
 
+        auto shouldSkipDir = [includeHidden](const std::string& name) -> bool {
+            if (name == ".cache" || name == ".git" || name == "node_modules" || name == "__pycache__") {
+                return true;
+            }
+            if (!includeHidden && !name.empty() && name[0] == '.') {
+                return true;
+            }
+            return false;
+        };
+
         auto processEntry = [&](const std::filesystem::directory_entry& entry) {
             if (st.stop_requested()) return false;
 
             std::string filenameStr = entry.path().filename().string();
             if (filenameStr == "." || filenameStr == "..") return true;
+            if (!includeHidden && !filenameStr.empty() && filenameStr[0] == '.') return true;
 
             QString fileName = QString::fromStdString(filenameStr);
-            std::filesystem::path rel = std::filesystem::relative(entry.path(), searchPath, ec);
-            QString relPathStr = QString::fromStdString(rel.string());
+            std::filesystem::path rel = entry.path().lexically_relative(searchPath);
+            QString relPathStr = QString::fromStdString(rel.empty() ? filenameStr : rel.string());
 
             bool matches = fileName.contains(trimmed, Qt::CaseInsensitive) ||
                            relPathStr.contains(trimmed, Qt::CaseInsensitive);
@@ -1996,18 +2043,13 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                 item[QStringLiteral("name")] = fileName;
                 item[QStringLiteral("relativePath")] = relPathStr;
                 item[QStringLiteral("path")] = QString::fromStdString(entry.path().string());
-                item[QStringLiteral("isDir")] = entry.is_directory(ec);
+                const bool isDir = entry.is_directory(ec);
+                item[QStringLiteral("isDir")] = isDir;
                 item[QStringLiteral("isSymLink")] = entry.is_symlink(ec);
                 item[QStringLiteral("isHidden")] = fileName.startsWith('.');
 
-                if (entry.is_directory(ec)) {
-                    int count = 0;
-                    std::error_code countEc;
-                    for (auto const& sub : std::filesystem::directory_iterator(entry.path(), countEc)) {
-                        (void)sub;
-                        count++;
-                    }
-                    item[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
+                if (isDir) {
+                    item[QStringLiteral("sizeStr")] = QStringLiteral("Folder");
                 } else {
                     auto bytes = entry.file_size(ec);
                     if (ec) bytes = 0;
@@ -2029,7 +2071,7 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                 // Icon kind
                 QString ext = qfi.suffix().toLower();
                 QString iconKind = QStringLiteral("file");
-                if (entry.is_directory(ec)) {
+                if (isDir) {
                     iconKind = QStringLiteral("folder");
                 } else if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" || ext == "bmp") {
                     iconKind = QStringLiteral("image");
@@ -2057,7 +2099,8 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                 batch.append(item);
                 totalFound++;
 
-                if (batch.size() >= 25) {
+                const int flushThreshold = (totalFound <= 8) ? 1 : 12;
+                if (batch.size() >= flushThreshold) {
                     QMetaObject::invokeMethod(this, [this, currentGen, b = std::move(batch)]() {
                         if (m_searchGeneration != currentGen || !m_isSearching) return;
                         m_searchResults.append(b);
@@ -2079,7 +2122,13 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
             auto end = std::filesystem::recursive_directory_iterator();
             while (!ec && it != end && !st.stop_requested()) {
                 const auto& entry = *it;
+                if (entry.is_directory(ec) && shouldSkipDir(entry.path().filename().string())) {
+                    it.disable_recursion_pending();
+                    it.increment(ec);
+                    continue;
+                }
                 if (!processEntry(entry)) break;
+                if (totalFound >= 400) break;
                 it.increment(ec);
             }
         } else {
@@ -2136,8 +2185,12 @@ bool FilesBridge::navigateToPath(const QString& rawPath) {
     QFileInfo fi(p);
     if (!fi.exists()) {
         tinexus::log::warn("[files] navigateToPath: path does not exist '{}'", p.toStdString());
+        m_addressError = QStringLiteral("Location not found: %1").arg(p);
+        emit addressErrorChanged();
         return false;
     }
+
+    clearAddressError();
 
     // 4. Navigate
     if (fi.isDir()) {
@@ -2151,6 +2204,108 @@ bool FilesBridge::navigateToPath(const QString& rawPath) {
 
     cd(fi.canonicalFilePath());
     return true;
+}
+
+void FilesBridge::clearAddressError() {
+    if (!m_addressError.isEmpty()) {
+        m_addressError.clear();
+        emit addressErrorChanged();
+    }
+}
+
+void FilesBridge::setPreviewVisible(bool visible) {
+    if (m_previewVisible != visible) {
+        m_previewVisible = visible;
+        emit previewVisibleChanged();
+    }
+}
+
+void FilesBridge::togglePreview() {
+    setPreviewVisible(!m_previewVisible);
+}
+
+QVariantMap FilesBridge::getOpenWithApps(const QString& path) {
+    QVariantMap result;
+    QFileInfo fi(path);
+    QMimeDatabase mimeDb;
+    const QMimeType mime = mimeDb.mimeTypeForFile(fi);
+    const QString mimeName = mime.name().isEmpty() ? QStringLiteral("application/octet-stream") : mime.name();
+
+    QString defaultDesktopFile;
+    {
+        QProcess proc;
+        proc.start(QStringLiteral("gio"), {QStringLiteral("mime"), mimeName});
+        if (proc.waitForFinished(120)) {
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
+            const int idx = out.indexOf(QLatin1Char(':'));
+            if (idx >= 0) {
+                const QString firstLine = out.left(out.indexOf(QLatin1Char('\n'), idx));
+                const QString cand = firstLine.mid(idx + 1).trimmed();
+                if (cand.endsWith(QStringLiteral(".desktop"))) {
+                    defaultDesktopFile = cand;
+                }
+            }
+        }
+    }
+
+    auto toMap = [&](const tinexus::common::DesktopEntryInfo& e) -> QVariantMap {
+        QVariantMap m;
+        const QString dFile = QString::fromStdString(e.desktop_file_name);
+        const bool isDef = !defaultDesktopFile.isEmpty() &&
+                           dFile.compare(defaultDesktopFile, Qt::CaseInsensitive) == 0;
+        m[QStringLiteral("desktopId")] = QString::fromStdString(e.desktop_id);
+        m[QStringLiteral("desktopFile")] = dFile;
+        m[QStringLiteral("name")] = QString::fromStdString(e.name);
+        m[QStringLiteral("exec")] = QString::fromStdString(e.exec);
+        m[QStringLiteral("icon")] = QString::fromStdString(e.icon);
+        m[QStringLiteral("isDefault")] = isDef;
+        return m;
+    };
+
+    QVariantList recommended;
+    std::set<std::string> recIds;
+    const auto recEntries = tinexus::common::DesktopEntryResolver::instance().list_apps_for_mime(mimeName.toStdString());
+    for (const auto& e : recEntries) {
+        recIds.insert(e.desktop_id);
+        QVariantMap m = toMap(e);
+        if (m[QStringLiteral("isDefault")].toBool()) {
+            recommended.prepend(m);
+        } else {
+            recommended.append(m);
+        }
+    }
+
+    QVariantList otherApps;
+    const auto allEntries = tinexus::common::DesktopEntryResolver::instance().list_visible_apps();
+    for (const auto& e : allEntries) {
+        if (recIds.contains(e.desktop_id)) continue;
+        otherApps.append(toMap(e));
+    }
+
+    result[QStringLiteral("mimeType")] = mimeName;
+    result[QStringLiteral("defaultDesktopFile")] = defaultDesktopFile;
+    result[QStringLiteral("recommended")] = recommended;
+    result[QStringLiteral("otherApps")] = otherApps;
+    return result;
+}
+
+bool FilesBridge::openWithApp(const QString& path, const QString& execCmd,
+                              const QString& desktopFile, bool setAsDefault) {
+    if (path.isEmpty() || execCmd.isEmpty()) return false;
+
+    if (setAsDefault && !desktopFile.isEmpty()) {
+        QMimeDatabase mimeDb;
+        const QString mimeName = mimeDb.mimeTypeForFile(QFileInfo(path)).name();
+        if (!mimeName.isEmpty()) {
+            QProcess::startDetached(QStringLiteral("xdg-mime"), {QStringLiteral("default"), desktopFile, mimeName});
+        }
+    }
+
+    QStringList args = QProcess::splitCommand(execCmd);
+    if (args.isEmpty()) return false;
+    const QString prog = args.takeFirst();
+    args.append(path);
+    return QProcess::startDetached(prog, args);
 }
 
 QVariantList FilesBridge::tabs() const {

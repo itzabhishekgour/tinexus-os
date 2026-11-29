@@ -42,6 +42,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths WRITE setSelectedPaths NOTIFY selectedPathsChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectedPathsChanged)
     Q_PROPERTY(QString selectedPath READ selectedPath WRITE selectItem NOTIFY selectedPathChanged)
+    Q_PROPERTY(QString selectionLeadPath READ selectionLeadPath NOTIFY selectedPathsChanged)
     Q_PROPERTY(QVariantMap selectedItemDetails READ selectedItemDetails NOTIFY selectedPathChanged)
     Q_PROPERTY(bool hasClipboard READ hasClipboard NOTIFY clipboardChanged)
     Q_PROPERTY(int clipboardCount READ clipboardCount NOTIFY clipboardChanged)
@@ -69,6 +70,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(bool isSearchFinished READ isSearchFinished NOTIFY searchFinishedChanged)
+    Q_PROPERTY(QString addressError READ addressError NOTIFY addressErrorChanged)
+    Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
 
     // Phase 4: Multi-Tab Navigation
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
@@ -98,6 +101,7 @@ public:
 
     // Phase 5: Multi-Select getters & setters
     QString selectedPath() const { return m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first(); }
+    QString selectionLeadPath() const { return m_selectionLeadPath; }
     QStringList selectedPaths() const { return m_selectedPaths; }
     int selectedCount() const { return static_cast<int>(m_selectedPaths.size()); }
     void selectItem(const QString& path);
@@ -138,6 +142,14 @@ public:
     Q_INVOKABLE void startSearch(const QString& query, bool recursive = true);
     Q_INVOKABLE void clearSearch();
     Q_INVOKABLE bool navigateToPath(const QString& rawPath);
+    QString addressError() const { return m_addressError; }
+    Q_INVOKABLE void clearAddressError();
+    bool previewVisible() const { return m_previewVisible; }
+    void setPreviewVisible(bool visible);
+    Q_INVOKABLE void togglePreview();
+    Q_INVOKABLE QVariantMap getOpenWithApps(const QString& path);
+    Q_INVOKABLE bool openWithApp(const QString& path, const QString& execCmd,
+                                 const QString& desktopFile = QString(), bool setAsDefault = false);
 
     // Phase 4: Multi-Tab Navigation
     QVariantList tabs() const;
@@ -241,6 +253,8 @@ signals:
     void searchResultsChanged();
     void searchFinishedChanged();
     void searchFinished(int totalFound);
+    void addressErrorChanged();
+    void previewVisibleChanged();
 
     // Phase 4 signals
     void tabsChanged();
@@ -266,6 +280,8 @@ private:
     int m_historyIndex{-1};
     int m_viewMode{0}; // 0=Icons, 1=List, 2=Columns, 3=Gallery
     QStringList m_selectedPaths;
+    QString m_selectionAnchorPath;
+    QString m_selectionLeadPath;
     QStringList m_clipboardPaths;
     bool m_clipboardIsCut{false};
     int m_columnsVersion{0};
@@ -306,6 +322,8 @@ private:
     QString m_searchQuery;
     QVariantList m_searchResults;
     uint64_t m_searchGeneration{0};
+    QString m_addressError;
+    bool m_previewVisible{false};
 
     // Phase 4: Multi-Tab State
     struct TabInfo {

@@ -62,102 +62,103 @@ Item {
             opacity: 1.0
             visible: opacity > 0.01
 
-            Row {
+            // Time Capsule text (fixed tabular width prevents per-second layout jitter)
+            TextMetrics {
+                id: timeMetrics
+                font: timeText.font
+                text: "12:00:00 PM"
+            }
+
+            Rectangle {
+                id: timeCapsule
+                width: Math.max(96, Math.ceil(timeMetrics.advanceWidth) + 16)
+                height: 20
+                radius: 10
+                color: Qt.rgba(0, 0, 0, 0.25)
+                border.color: Qt.rgba(1, 1, 1, 0.08)
+                anchors.right: logoAvatar.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                    id: timeText
+                    anchors.centerIn: parent
+                    text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
+                    color: "#F5F5FA"
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    font.features: ({ "tnum": 1 })
+                }
+            }
+
+            // Center Glowing Emblem (strictly centered horizontally & vertically in idleContent)
+            Rectangle {
+                id: logoAvatar
+                width: 22
+                height: 22
+                radius: 11
+                color: avatarMouse.containsMouse ? "#38BDF8" : "#2563EB"
+                border.color: Qt.rgba(147 / 255.0, 197 / 255.0, 253 / 255.0, 0.75)
+                border.width: 1.2
                 anchors.centerIn: parent
-                spacing: 8
 
-                // Time Capsule text (fixed tabular width prevents per-second layout jitter)
-                TextMetrics {
-                    id: timeMetrics
-                    font: timeText.font
-                    text: "12:00:00 PM"
+                Image {
+                    anchors.centerIn: parent
+                    source: "image://icon/tinexus-logo"
+                    width: 14
+                    height: 14
+                    sourceSize: Qt.size(28, 28)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
                 }
 
-                Rectangle {
-                    width: Math.max(96, Math.ceil(timeMetrics.advanceWidth) + 16)
-                    height: 20
-                    radius: 10
-                    color: Qt.rgba(0, 0, 0, 0.25)
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Text {
-                        id: timeText
-                        anchors.centerIn: parent
-                        text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
-                        color: "#F5F5FA"
-                        font.family: "Inter"
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        font.features: ({ "tnum": 1 })
-                    }
-                }
-
-                // Center Glowing Avatar Logo
-                Rectangle {
-                    id: logoAvatar
-                    width: 22
-                    height: 22
-                    radius: 11
-                    color: avatarMouse.containsMouse ? "#38BDF8" : "#2563EB"
-                    border.color: Qt.rgba(147 / 255.0, 197 / 255.0, 253 / 255.0, 0.75)
-                    border.width: 1.2
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    Image {
-                        anchors.centerIn: parent
-                        source: "image://icon/tinexus-logo"
-                        width: 14
-                        height: 14
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                    }
-
-                    MouseArea {
-                        id: avatarMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.setNotchExpanded(!bridge.notchExpanded);
-                            } else {
-                                root.state = (root.state === "idle" ? "media" : "idle");
-                            }
+                MouseArea {
+                    id: avatarMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof bridge !== "undefined") {
+                            bridge.setNotchExpanded(!bridge.notchExpanded);
+                        } else {
+                            root.state = (root.state === "idle" ? "media" : "idle");
                         }
                     }
                 }
+            }
 
-                // Date Capsule text (triggers calendar on click)
-                Rectangle {
-                    id: dateCapsule
-                    width: dateText.implicitWidth + 14
-                    height: 20
-                    radius: 10
-                    readonly property bool isOpen: typeof bridge !== "undefined" && bridge.calendarOpen
-                    color: (dateMouse.containsMouse || isOpen) ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.25)
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
-                    anchors.verticalCenter: parent.verticalCenter
+            // Date Capsule text (triggers calendar on click)
+            Rectangle {
+                id: dateCapsule
+                width: Math.ceil(dateText.implicitWidth) + 14
+                height: 20
+                radius: 10
+                readonly property bool isOpen: typeof bridge !== "undefined" && bridge.calendarOpen
+                color: (dateMouse.containsMouse || isOpen) ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.25)
+                border.color: Qt.rgba(1, 1, 1, 0.08)
+                anchors.left: logoAvatar.right
+                anchors.leftMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
 
-                    Text {
-                        id: dateText
-                        anchors.centerIn: parent
-                        text: typeof bridge !== "undefined" ? bridge.currentDate : "Mon, Sep 14"
-                        color: (dateMouse.containsMouse || dateCapsule.isOpen) ? "#38BDF8" : "#F5F5FA"
-                        font.family: "Inter"
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                    }
+                Text {
+                    id: dateText
+                    anchors.centerIn: parent
+                    text: typeof bridge !== "undefined" ? bridge.currentDate : "Mon, Sep 14"
+                    color: (dateMouse.containsMouse || dateCapsule.isOpen) ? "#38BDF8" : "#F5F5FA"
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
 
-                    MouseArea {
-                        id: dateMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.toggleCalendar();
-                            }
+                MouseArea {
+                    id: dateMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof bridge !== "undefined") {
+                            bridge.toggleCalendar();
                         }
                     }
                 }

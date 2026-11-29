@@ -1587,6 +1587,18 @@ void ShellBridge::setWifiEnabled(bool enabled) {
         QMetaObject::invokeMethod(self, [self, enabled]() {
             if (!self) return;
             self->syncWifiState(enabled);
+            if (enabled) {
+                QTimer::singleShot(1500, self, [self]() {
+                    if (self && self->m_wifiEnabled) {
+                        self->syncWifiState(true);
+                    }
+                });
+                QTimer::singleShot(3000, self, [self]() {
+                    if (self && self->m_wifiEnabled && self->m_wifiNetworks.isEmpty()) {
+                        self->syncWifiState(true);
+                    }
+                });
+            }
         }, Qt::QueuedConnection);
     }).detach();
 }
