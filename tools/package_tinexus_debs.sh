@@ -304,16 +304,19 @@ account   sufficient pam_permit.so
 password  sufficient pam_permit.so
 session   sufficient pam_permit.so
 auth      include   common-auth
+auth      optional  pam_gnome_keyring.so
 account   include   common-account
 EOF
 
 cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-session"
 #%PAM-1.0
+auth      optional   pam_gnome_keyring.so
 auth      sufficient pam_permit.so
 account   sufficient pam_permit.so
 session   optional   pam_systemd.so
 session   required   pam_unix.so
 session   optional   pam_env.so readenv=1
+session   optional   pam_gnome_keyring.so auto_start
 EOF
 chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-session"
 

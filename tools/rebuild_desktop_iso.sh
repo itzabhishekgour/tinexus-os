@@ -101,7 +101,9 @@ chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     papirus-icon-theme librsvg2-common gtk-update-icon-cache \
     pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libpulse0 libasound2-plugins alsa-utils \
     bluez upower network-manager usbmuxd usb-modeswitch usb-modeswitch-data pkexec libpolkit-qt6-1-1 libpolkit-qt6-1-dev power-profiles-daemon \
-    vlc 7zip unzip zip xz-utils zstd
+    vlc 7zip unzip zip xz-utils zstd \
+    udisks2 udiskie exfatprogs ntfs-3g \
+    gnome-keyring libpam-gnome-keyring
 chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-svg-plugins qt6-image-formats-plugins || true
 chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver || true

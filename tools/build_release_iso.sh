@@ -280,6 +280,8 @@ EOF_POLICY
             xdg-desktop-portal xdg-desktop-portal-wlr \
             pipewire pipewire-pulse pipewire-alsa pulseaudio-utils libasound2-plugins wireplumber grim slurp xwayland \
             vlc 7zip unzip zip xz-utils zstd \
+            udisks2 udiskie exfatprogs ntfs-3g \
+            gnome-keyring libpam-gnome-keyring \
             firefox || true
 
     # Attempt to install signed bootloader packages if available in repository

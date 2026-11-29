@@ -151,6 +151,15 @@ if ! chroot /mnt/rootfs which 7z >/dev/null 2>&1 || ! chroot /mnt/rootfs which u
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends 7zip unzip zip 2>/dev/null || true
 fi
+# Storage, filesystem and OS keyring packages required for USB auto-mount and credential storage
+if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1; then
+    chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
+    chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
+        udisks2 udiskie exfatprogs ntfs-3g \
+        gnome-keyring libpam-gnome-keyring \
+        2>/dev/null || true
+fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
 if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d

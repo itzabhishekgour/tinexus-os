@@ -16,6 +16,7 @@
 #include <thread>
 #include <chrono>
 #include <unordered_map>
+#include <sstream>
 
 using namespace tinexus;
 namespace fs = std::filesystem;
@@ -369,6 +370,10 @@ int main(int argc, char* argv[]) {
             args.push_back("DBUS_SESSION_BUS_ADDRESS");
             args.push_back("PULSE_SERVER");
             args.push_back("GLYCIN_NO_SANDBOX");
+            const char* gk_ctrl = std::getenv("GNOME_KEYRING_CONTROL");
+            if (gk_ctrl && *gk_ctrl) args.push_back("GNOME_KEYRING_CONTROL");
+            const char* ssh_sock = std::getenv("SSH_AUTH_SOCK");
+            if (ssh_sock && *ssh_sock) args.push_back("SSH_AUTH_SOCK");
             args.push_back(nullptr);
 
             pid_t pid = fork();
@@ -414,6 +419,63 @@ int main(int argc, char* argv[]) {
     launch_bg_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
     launch_bg_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
     launch_bg_if_absent("tinexus-polkit-agent", "/usr/bin/tinexus-polkit-agent");
+
+    // Start gnome-keyring-daemon with pkcs11, secrets and SSH components; parse exported
+    // environment variables from its stdout so GNOME_KEYRING_CONTROL and SSH_AUTH_SOCK
+    // are propagated to child processes (Firefox, SSH, libsecret applications).
+    if (fs::exists("/usr/bin/gnome-keyring-daemon") && !is_process_running_comm("gnome-keyring-daemon")) {
+        int pipefd[2];
+        if (::pipe2(pipefd, O_CLOEXEC) == 0) {
+            pid_t gk_pid = fork();
+            if (gk_pid == 0) {
+                ::dup2(pipefd[1], STDOUT_FILENO);
+                ::close(pipefd[0]);
+                ::close(pipefd[1]);
+                execl("/usr/bin/gnome-keyring-daemon", "gnome-keyring-daemon",
+                      "--start", "--components=pkcs11,secrets,ssh", nullptr);
+                _exit(127);
+            }
+            ::close(pipefd[1]);
+            if (gk_pid > 0) {
+                g_managed_components[gk_pid] = {"gnome-keyring-daemon", 0, 0, {}};
+                char buf[512] = {};
+                ssize_t n = ::read(pipefd[0], buf, sizeof(buf) - 1);
+                ::close(pipefd[0]);
+                if (n > 0) {
+                    std::istringstream ss(std::string(buf, static_cast<size_t>(n)));
+                    std::string kv_line;
+                    while (std::getline(ss, kv_line)) {
+                        auto eq = kv_line.find('=');
+                        if (eq == std::string::npos) continue;
+                        std::string key = kv_line.substr(0, eq);
+                        std::string val = kv_line.substr(eq + 1);
+                        if (!key.empty() && !val.empty()) {
+                            ::setenv(key.c_str(), val.c_str(), 1);
+                            log::info("[Session] gnome-keyring: {}={}", key, val);
+                        }
+                    }
+                }
+                log::info("[Session] Started gnome-keyring-daemon (PID={})", gk_pid);
+            } else {
+                ::close(pipefd[0]);
+            }
+        }
+    }
+
+    // Auto-mount removable media via udiskie — no GTK AppIndicator tray, no libnotify
+    if (fs::exists("/usr/bin/udiskie") && !is_process_running_comm("udiskie")) {
+        pid_t uid_pid = fork();
+        if (uid_pid == 0) {
+            ::setsid();
+            execl("/usr/bin/udiskie", "udiskie",
+                  "--no-tray", "--automount", "--no-notify", nullptr);
+            _exit(127);
+        }
+        if (uid_pid > 0) {
+            g_managed_components[uid_pid] = {"udiskie", 0, 0, {}};
+            log::info("[Session] Started udiskie auto-mount daemon (PID={})", uid_pid);
+        }
+    }
 
     // Start systemd-logind delay sleep inhibitor so lid close / suspend locks screen first
     tinexus::session::SleepInhibitor sleep_inhibitor;
