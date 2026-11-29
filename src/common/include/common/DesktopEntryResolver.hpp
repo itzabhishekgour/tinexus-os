@@ -24,11 +24,13 @@
 namespace tinexus::common {
 
 struct DesktopEntryInfo {
-    std::string desktop_id;   // e.g. "firefox" or "tinexus-terminal"
-    std::string name;         // e.g. "Firefox"
-    std::string icon;         // e.g. "firefox" or "/usr/share/..."
-    std::string exec;         // cleaned Exec without field codes (%u, %F)
-    std::string wm_class;     // StartupWMClass if present
+    std::string desktop_id;        // e.g. "firefox" or "tinexus-terminal"
+    std::string desktop_file_name; // e.g. "firefox.desktop"
+    std::string name;              // e.g. "Web Browser"
+    std::string icon;              // e.g. "web-browser" or "/usr/share/..."
+    std::string exec;              // cleaned Exec without field codes (%u, %F)
+    std::string wm_class;          // StartupWMClass if present
+    std::vector<std::string> mime_types; // lowercase MimeType entries
     bool        no_display{false};
 };
 
@@ -102,6 +104,77 @@ public:
         return std::nullopt;
     }
 
+    std::vector<DesktopEntryInfo> list_apps_for_mime(std::string_view mime_type) {
+        std::vector<DesktopEntryInfo> exact;
+        std::vector<DesktopEntryInfo> wildcard;
+        const std::string target = to_lower(trim(mime_type));
+        if (target.empty()) return exact;
+
+        const auto slash = target.find('/');
+        const std::string target_super = (slash != std::string::npos) ? target.substr(0, slash) + "/*" : std::string{};
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_loaded) {
+            m_mutex.unlock();
+            reload();
+            m_mutex.lock();
+        }
+
+        std::unordered_map<std::string, bool> seen;
+        for (const auto& entry : m_entries) {
+            if (entry.no_display || entry.exec.empty()) continue;
+            if (seen.contains(entry.desktop_id)) continue;
+
+            bool matched_exact = false;
+            bool matched_wild = false;
+            for (const auto& m : entry.mime_types) {
+                if (m == target) {
+                    matched_exact = true;
+                    break;
+                }
+                if (!target_super.empty() && m == target_super) {
+                    matched_wild = true;
+                }
+            }
+            if (matched_exact) {
+                seen[entry.desktop_id] = true;
+                exact.push_back(entry);
+            } else if (matched_wild) {
+                seen[entry.desktop_id] = true;
+                wildcard.push_back(entry);
+            }
+        }
+
+        auto cmp = [](const DesktopEntryInfo& a, const DesktopEntryInfo& b) {
+            return to_lower(a.name) < to_lower(b.name);
+        };
+        std::sort(exact.begin(), exact.end(), cmp);
+        std::sort(wildcard.begin(), wildcard.end(), cmp);
+        exact.insert(exact.end(), wildcard.begin(), wildcard.end());
+        return exact;
+    }
+
+    std::vector<DesktopEntryInfo> list_visible_apps() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_loaded) {
+            m_mutex.unlock();
+            reload();
+            m_mutex.lock();
+        }
+        std::vector<DesktopEntryInfo> out;
+        std::unordered_map<std::string, bool> seen;
+        for (const auto& entry : m_entries) {
+            if (entry.no_display || entry.exec.empty()) continue;
+            if (seen.contains(entry.desktop_id)) continue;
+            seen[entry.desktop_id] = true;
+            out.push_back(entry);
+        }
+        std::sort(out.begin(), out.end(), [](const DesktopEntryInfo& a, const DesktopEntryInfo& b) {
+            return to_lower(a.name) < to_lower(b.name);
+        });
+        return out;
+    }
+
 private:
     DesktopEntryResolver() = default;
 
@@ -173,6 +246,7 @@ private:
 
         DesktopEntryInfo info;
         info.desktop_id = path.stem().string();
+        info.desktop_file_name = path.filename().string();
         bool in_desktop_entry = false;
         bool hidden = false;
         std::string type;
@@ -199,6 +273,17 @@ private:
             else if (key == "Icon" && info.icon.empty()) info.icon = val;
             else if (key == "Exec" && info.exec.empty()) info.exec = clean_exec(val);
             else if (key == "StartupWMClass" && info.wm_class.empty()) info.wm_class = val;
+            else if (key == "MimeType" && !val.empty()) {
+                size_t start = 0;
+                while (start < val.size()) {
+                    size_t semi = val.find(';', start);
+                    std::string token = (semi == std::string::npos) ? val.substr(start) : val.substr(start, semi - start);
+                    token = to_lower(trim(token));
+                    if (!token.empty()) info.mime_types.push_back(std::move(token));
+                    if (semi == std::string::npos) break;
+                    start = semi + 1;
+                }
+            }
         }
 
         if (hidden || type != "Application" || info.name.empty()) {

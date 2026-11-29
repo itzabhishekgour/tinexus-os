@@ -194,11 +194,15 @@ int main(int argc, char* argv[]) {
         lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
         lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
         lsWin->setScope("launcher");
-        lsWin->setAnchors(LayerShellQt::Window::Anchors::fromInt(LayerShellQt::Window::AnchorTop));
-        // MarginTop=0 + ExclusiveZone=-1 lets the Liquid Drop emerge directly from AuraNotch (y=6px)
+        lsWin->setAnchors(LayerShellQt::Window::Anchors::fromInt(
+            LayerShellQt::Window::AnchorTop |
+            LayerShellQt::Window::AnchorBottom |
+            LayerShellQt::Window::AnchorLeft |
+            LayerShellQt::Window::AnchorRight));
+        // Full-screen overlay + ExclusiveZone=-1 allows backdrop blur & click-outside dismiss
         lsWin->setMargins(QMargins(0, 0, 0, 0));
         lsWin->setExclusiveZone(-1);
-        tinexus::log::info("[Launcher] LayerShellQt initialized: Layer=Overlay, Anchor=Top, MarginTop=0, ExclusiveZone=-1, Scope=launcher");
+        tinexus::log::info("[Launcher] LayerShellQt initialized: Layer=Overlay, Anchors=All, MarginTop=0, ExclusiveZone=-1, Scope=launcher");
     } else {
         tinexus::log::warn("[Launcher] LayerShellQt::Window::get returned nullptr; running in standard window mode.");
     }

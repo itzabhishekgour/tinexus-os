@@ -13,7 +13,7 @@ Window {
 
     readonly property int shadowPad: 24
     readonly property int screenH: Screen.height > 0 ? Screen.height : 1080
-    readonly property int impactY: Math.round(screenH * 0.28)
+    readonly property int impactY: Math.round((height > 0 ? height : screenH) * 0.25)
     readonly property int capsuleWidth: 620
     readonly property int capsuleHeight: 56
     readonly property int expandedWidth: 640
@@ -23,9 +23,9 @@ Window {
     readonly property int cardRadius: hasResults ? 18 : 28
     readonly property bool useReducedMotion: typeof bridge !== "undefined" && bridge.reducedMotion
 
-    // Fixed surface geometry prevents Wayland swapchain reallocation while morphing
-    width: expandedWidth + shadowPad * 2
-    height: impactY + 540 + shadowPad
+    // Full-screen transparent overlay enables frosted backdrop blur & click-outside dismiss
+    width: Screen.width > 0 ? Screen.width : 1920
+    height: Screen.height > 0 ? Screen.height : 1080
     color: "transparent"
     flags: Qt.FramelessWindowHint
 
@@ -193,7 +193,13 @@ Window {
         if (typeof bridge !== "undefined") {
             bridge.query = "";
             bridge.notifyVisibilityChanged(true);
-            bridge.syncBlurRegion(0, 0, 0, 0, false);
+            if (useReducedMotion) {
+                bridge.syncBlurRegion(Math.round((rootWindow.width - capsuleWidth) / 2.0),
+                                      impactY, capsuleWidth, capsuleHeight, true, 28.0);
+            } else {
+                // Keep compositor blur hidden during Stage 1 teardrop fall (0ms -> 150ms).
+                bridge.syncBlurRegion(0, 0, 0, 0, false, 0);
+            }
         }
         smoothCardWidth = capsuleWidth;
         smoothCardHeight = capsuleHeight;
@@ -300,71 +306,140 @@ Window {
         }
     }
 
-    // ── Stage 1: Falling Liquid Teardrop (💧) from AuraNotch (blur OFF) ─
+    // ── Dark-Neutral Frosted Fullscreen Backdrop & Click-Outside Dismiss ───
+    Rectangle {
+        id: frostedBackdropScrim
+        anchors.fill: parent
+        color: Qt.rgba(0.05, 0.07, 0.11, 0.18)
+        opacity: (rootWindow.isOpen && (rootWindow.useReducedMotion || rootWindow.expandProgress > 0.01)) ? 1.0 : 0.0
+        Behavior on opacity {
+            enabled: !rootWindow.useReducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        // Gentle radial highlight behind spotlight zone
+        Rectangle {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: Math.round(-rootWindow.height * 0.12)
+            width: Math.min(rootWindow.width, 960)
+            height: 460
+            radius: 230
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(0.133, 0.827, 0.933, 0.07) }
+                GradientStop { position: 0.5; color: Qt.rgba(0.506, 0.549, 0.973, 0.04) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+    }
+
+    MouseArea {
+        id: backdropDismissMouse
+        anchors.fill: parent
+        enabled: rootWindow.visible && rootWindow.isOpen
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        onClicked: rootWindow.dismissLauncher()
+    }
+
+    // ── Stage 1: Glowing Tinexus Liquid Drop from AuraNotch ────────────────
     Item {
         id: teardropItem
-        width: 28
-        height: 34
+        width: 56
+        height: 60
         x: (rootWindow.width - width) / 2.0
-        y: rootWindow.fallY - 12.0
+        y: rootWindow.fallY - 24.0
         opacity: rootWindow.dropletOpacity
         visible: opacity > 0.01 && rootWindow.visible && !rootWindow.useReducedMotion
 
         transform: Scale {
-            origin.x: 14
-            origin.y: 22
+            origin.x: 28
+            origin.y: 34
             xScale: rootWindow.dropletScaleX
             yScale: rootWindow.dropletScaleY
         }
 
+        // Luminous Tinexus cyan-violet outer bloom aura
+        Rectangle {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: 4
+            width: 48
+            height: 52
+            radius: 24
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(0.133, 0.827, 0.933, 0.34) }
+                GradientStop { position: 0.55; color: Qt.rgba(0.506, 0.549, 0.973, 0.24) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.486, 0.227, 0.929, 0.0) }
+            }
+        }
+
         Shape {
-            anchors.fill: parent
+            x: 12; y: 12
+            width: 32
+            height: 36
             preferredRendererType: Shape.CurveRenderer
 
             ShapePath {
-                strokeColor: Qt.rgba(1, 1, 1, 0.36)
-                strokeWidth: 1.0
+                strokeColor: Qt.rgba(0.49, 0.83, 0.99, 0.78)
+                strokeWidth: 1.3
                 fillGradient: RadialGradient {
-                    centerX: 14; centerY: 22
-                    focalX: 11; focalY: 18
-                    centerRadius: 15
-                    GradientStop { position: 0.0; color: Qt.rgba(0.24, 0.28, 0.40, 0.94) }
-                    GradientStop { position: 0.65; color: Qt.rgba(0.11, 0.13, 0.20, 0.95) }
-                    GradientStop { position: 1.0; color: Qt.rgba(0.06, 0.07, 0.12, 0.96) }
+                    centerX: 16; centerY: 23
+                    focalX: 13; focalY: 18
+                    centerRadius: 17
+                    GradientStop { position: 0.0; color: "#22D3EE" }
+                    GradientStop { position: 0.38; color: "#38BDF8" }
+                    GradientStop { position: 0.72; color: "#818CF8" }
+                    GradientStop { position: 1.0; color: "#312E81" }
                 }
 
                 PathSvg {
-                    path: "M 14 1 C 14 1 25 14 25 22 C 25 28.075 20.075 33 14 33 C 7.925 33 3 28.075 3 22 C 3 14 14 1 14 1 Z"
+                    path: "M 16 1 C 16 1 28 15 28 24 C 28 30.627 22.627 36 16 36 C 9.373 36 4 30.627 4 24 C 4 15 16 1 16 1 Z"
                 }
             }
         }
 
-        // Specular catchlight inside droplet bulb
+        // Specular catchlight & emerald-cyan bottom Fresnel caustic
         Rectangle {
-            x: 8
-            y: 17
+            x: 20
+            y: 28
             width: 5
-            height: 7
+            height: 8
             radius: 2.5
-            rotation: -18
-            color: Qt.rgba(1, 1, 1, 0.45)
+            rotation: -20
+            color: Qt.rgba(1, 1, 1, 0.72)
+        }
+        Rectangle {
+            x: 24
+            y: 41
+            width: 9
+            height: 3
+            radius: 1.5
+            color: Qt.rgba(0.204, 0.827, 0.600, 0.75)
         }
     }
 
-    // ── Stage 2: Impact Splash Ripple Ring ───────────────────────────────
+    // ── Stage 2: Dual-Ring Chromatic Splash Ripple ─────────────────────────
     Rectangle {
         id: impactRipple
-        width: 44
-        height: 44
-        radius: 22
+        width: 48
+        height: 48
+        radius: 24
         x: (rootWindow.width - width) / 2.0
         y: rootWindow.impactY + (rootWindow.capsuleHeight - height) / 2.0
         color: "transparent"
-        border.width: 1.5
-        border.color: Qt.rgba(0.65, 0.85, 1.0, 0.78)
-        scale: 0.4 + 2.0 * rootWindow.rippleProgress
+        border.width: 2.0
+        border.color: Qt.rgba(0.133, 0.827, 0.933, 0.85)
+        scale: 0.4 + 2.2 * rootWindow.rippleProgress
         opacity: rootWindow.rippleOpacity
         visible: opacity > 0.01 && rootWindow.visible && !rootWindow.useReducedMotion
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 34
+            height: 34
+            radius: 17
+            color: "transparent"
+            border.width: 1.2
+            border.color: Qt.rgba(0.506, 0.549, 0.973, 0.72)
+        }
     }
 
     // ── Stage 2: Expanding Spotlight Capsule (28x22 -> 620x56 -> results) ─
@@ -378,17 +453,23 @@ Window {
         opacity: p > 0.01 ? Math.min(1.0, p * 4.5) : 0.0
         visible: opacity > 0.01
 
+        // Swallow pointer clicks inside the search card so they never dismiss
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        }
+
         function scheduleBlurSync() {
             if (typeof bridge === "undefined" || typeof bridge.syncBlurRegion !== "function") return;
-            const vis = rootWindow.visible && container.visible && container.width >= 48 &&
-                        container.opacity > 0.1 && rootWindow.expandProgress > 0.02;
-            if (!vis) {
-                bridge.syncBlurRegion(0, 0, 0, 0, false, 0);
+            if (rootWindow.visible && rootWindow.isOpen &&
+                container.visible && container.width >= 32 && container.height >= 22 &&
+                container.opacity > 0.05 && rootWindow.expandProgress > 0.02) {
+                bridge.syncBlurRegion(Math.round(container.x), Math.round(container.y),
+                                      Math.max(1, Math.round(container.width)),
+                                      Math.max(1, Math.round(container.height)), true, glassBg.cornerRadius);
                 return;
             }
-            bridge.syncBlurRegion(Math.round(container.x), Math.round(container.y),
-                                  Math.max(1, Math.round(container.width)),
-                                  Math.max(1, Math.round(container.height)), true, glassBg.cornerRadius);
+            bridge.syncBlurRegion(0, 0, 0, 0, false, 0);
         }
 
         onXChanged: scheduleBlurSync()
@@ -405,13 +486,69 @@ Window {
             cornerRadius: rootWindow.hasResults
                           ? Math.round(28 - 10 * Math.min(1.0, Math.max(0.0, (container.height - rootWindow.capsuleHeight) / 40.0)))
                           : Math.round(Math.min(28.0, container.height / 2.0))
-            onCornerRadiusChanged: container.scheduleBlurSync()
+            onCornerRadiusChanged: {
+                container.scheduleBlurSync();
+                borderSweepCanvas.requestPaint();
+            }
+            onWidthChanged: borderSweepCanvas.requestPaint()
+            onHeightChanged: borderSweepCanvas.requestPaint()
             blurAmount: 36
-            fluidOpacity: 0.68
-            topSpecularOpacity: 0.18
+            fluidOpacity: 0.78
+            topSpecularOpacity: 0.22
+            rimOpacity: 0.30
             shadowEnabled: true
-            tintColor: "#14151B"
-            fallbackColor: "#14151B"
+            tintColor: "#10121D"
+            fallbackColor: "#10121D"
+        }
+
+        // Animated Tinexus Spectral Light Sweep around Launcher perimeter
+        Canvas {
+            id: borderSweepCanvas
+            anchors.fill: parent
+            visible: container.visible && container.width > 40 && container.height > 20
+            opacity: container.p
+
+            property real sweepPhase: 0.0
+            onSweepPhaseChanged: requestPaint()
+
+            NumberAnimation on sweepPhase {
+                from: 0.0
+                to: Math.PI * 2.0
+                duration: 4200
+                loops: Animation.Infinite
+                running: rootWindow.visible && rootWindow.isOpen && container.p > 0.35 && !rootWindow.useReducedMotion
+            }
+
+            onPaint: {
+                var ctx = getContext("2d");
+                if (!ctx || width <= 4 || height <= 4) return;
+                ctx.clearRect(0, 0, width, height);
+
+                var inset = 1.0;
+                var w = width - inset * 2.0;
+                var h = height - inset * 2.0;
+                var r = Math.min(glassBg.cornerRadius, Math.min(w, h) * 0.5);
+
+                var cx = width * 0.5;
+                var cy = height * 0.5;
+                var rad = Math.max(w, h) * 0.55;
+                var dx = Math.cos(sweepPhase) * rad;
+                var dy = Math.sin(sweepPhase) * rad;
+
+                var grad = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+                grad.addColorStop(0.0, "rgba(34, 211, 238, 0.08)");
+                grad.addColorStop(0.32, "rgba(56, 189, 248, 0.25)");
+                grad.addColorStop(0.55, "rgba(129, 140, 248, 0.78)");
+                grad.addColorStop(0.76, "rgba(34, 211, 238, 0.92)");
+                grad.addColorStop(0.90, "rgba(52, 211, 153, 0.60)");
+                grad.addColorStop(1.0, "rgba(124, 58, 237, 0.14)");
+
+                ctx.beginPath();
+                ctx.roundedRect(inset, inset, w, h, r, r);
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = grad;
+                ctx.stroke();
+            }
         }
 
         Item {
@@ -591,9 +728,11 @@ Window {
                                 radius: 9
                                 visible: !launcherRealIcon.visible
                                 color: {
-                                    if (modelData.kind === "Calculator") return "#FF9F0A";
-                                    if (modelData.kind === "Store") return "#30B0C7";
-                                    if (modelData.name.indexOf("Firefox") !== -1) return "#EA580C";
+                                    if (modelData.kind === "Calculator") return "#F59E0B";
+                                    if (modelData.kind === "Settings") return "#6366F1";
+                                    if (modelData.kind === "File") return "#0EA5E9";
+                                    if (modelData.kind === "Web") return "#10B981";
+                                    if (modelData.kind === "Store") return "#22D3EE";
                                     return isSelected ? Qt.rgba(1, 1, 1, 0.25) : "#252834";
                                 }
                             }
@@ -616,7 +755,10 @@ Window {
                                 visible: !launcherRealIcon.visible
                                 text: {
                                     if (modelData.kind === "Calculator") return "=";
-                                    if (modelData.kind === "Store") return "S";
+                                    if (modelData.kind === "Settings") return "S";
+                                    if (modelData.kind === "File") return "F";
+                                    if (modelData.kind === "Web") return "W";
+                                    if (modelData.kind === "Store") return "P";
                                     if (modelData.name.indexOf("Terminal") !== -1) return ">_";
                                     return modelData.name.length > 0 ? modelData.name.substring(0, 1).toUpperCase() : "A";
                                 }
@@ -664,7 +806,12 @@ Window {
                                 height: 22
                                 radius: 6
                                 anchors.verticalCenter: parent.verticalCenter
-                                visible: (rowMouse.containsMouse || isSelected) && modelData.kind !== "Calculator" && modelData.kind !== "Store"
+                                visible: (rowMouse.containsMouse || isSelected) &&
+                                         modelData.kind !== "Calculator" &&
+                                         modelData.kind !== "Store" &&
+                                         modelData.kind !== "Settings" &&
+                                         modelData.kind !== "File" &&
+                                         modelData.kind !== "Web"
                                 color: pinMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.14)
                                 border.color: Qt.rgba(1, 1, 1, 0.16)
                                 border.width: 1

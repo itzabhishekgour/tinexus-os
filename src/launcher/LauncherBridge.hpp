@@ -12,7 +12,10 @@
 #include <QtCore/QFileSystemWatcher>
 #include <QtGui/QRegion>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 class QQuickWindow;
@@ -30,8 +33,14 @@ struct LauncherItem {
     QString exec;
     QString description;
     QString icon;
-    QString kind; // "App", "System", "Calculator", "Store"
+    QString kind; // "App", "System", "Calculator", "Settings", "File", "Web", "Store"
     bool    isTerminal{false};
+    QString keywords{};
+
+    LauncherItem() = default;
+    LauncherItem(QString n, QString e, QString d, QString i, QString k, bool t = false, QString kw = {})
+        : name(std::move(n)), exec(std::move(e)), description(std::move(d)),
+          icon(std::move(i)), kind(std::move(k)), isTerminal(t), keywords(std::move(kw)) {}
 };
 
 class LauncherBridge : public QObject {
@@ -89,6 +98,7 @@ signals:
 private:
     void refreshResults();
     void scanDesktopApps();
+    void indexUserFilesAsync();
     void setupAppAndIconWatcher();
     void spawnApp(const QString& execCmd, bool inTerminal);
     void setupIpcdClient();
@@ -101,9 +111,22 @@ private:
     bool    m_reducedMotion{false};
     bool    m_lastBroadcastVisible{false};
 
+    struct IndexedFileEntry {
+        QString name;
+        QString lowerName;
+        QString fullPath;
+        QString lowerRelPath;
+        QString description;
+        QString icon;
+    };
+
     std::vector<LauncherItem> m_builtInApps;
+    std::vector<LauncherItem> m_settingsEntries;
     std::vector<LauncherItem> m_allApps;
     std::vector<LauncherItem> m_results;
+    std::vector<IndexedFileEntry> m_indexedFiles;
+    mutable std::mutex m_filesMutex;
+    std::thread m_fileIndexThread;
     QFileSystemWatcher m_appWatcher;
     QTimer* m_appWatchDebounceTimer{nullptr};
     tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};

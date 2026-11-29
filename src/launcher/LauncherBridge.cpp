@@ -4,10 +4,13 @@
 #include "LauncherBridge.hpp"
 #include <QtCore/QProcess>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTextStream>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusConnection>
@@ -58,6 +61,20 @@ LauncherBridge::LauncherBridge(QObject* parent)
         LauncherItem{"Log Out", "tinexus-session logout", "End current user session", "system-log-out", "System", false}
     };
 
+    m_settingsEntries = {
+        LauncherItem{"Display & Night Light Settings", "tinexus-settings-ui --page display", "Resolution, scaling, brightness & color temperature", "preferences-desktop-display", "Settings", false, "display screen monitor resolution scale brightness night light vrr refresh rate"},
+        LauncherItem{"Sound & Audio Settings", "tinexus-settings-ui --page sound", "Volume, output sink, microphone & alert sounds", "preferences-desktop-sound", "Settings", false, "sound audio volume mute speaker headphones microphone pipewire"},
+        LauncherItem{"Appearance & Wallpaper Settings", "tinexus-settings-ui --page personalization", "Theme mode, accent colors & desktop wallpaper", "preferences-desktop-theme", "Settings", false, "appearance personalization theme dark light wallpaper background accent"},
+        LauncherItem{"Wi-Fi & Network Settings", "tinexus-settings-ui --page network", "Wireless networks, Ethernet & IP status", "network-wireless", "Settings", false, "wifi wi-fi network internet ip ethernet wireless"},
+        LauncherItem{"Power & Battery Settings", "tinexus-settings-ui --page system", "Screen timeout, sleep & battery profile", "preferences-system-power", "Settings", false, "power battery sleep timeout energy lock charging"},
+        LauncherItem{"Keyboard Shortcuts", "tinexus-settings-ui --page shortcuts", "View and customize desktop keybindings", "preferences-desktop-keyboard", "Settings", false, "shortcuts keyboard hotkeys keybindings"},
+        LauncherItem{"Privacy & Security Settings", "tinexus-settings-ui --page privacy", "App sandbox, guard & trust permissions", "preferences-system-privacy", "Settings", false, "privacy security guard sandbox permissions"},
+        LauncherItem{"About This System", "tinexus-settings-ui --page about", "Hardware specs, OS version & software updates", "help-about", "Settings", false, "about system info hardware cpu gpu version updates"},
+        LauncherItem{"Bluetooth Settings", "tinexus-settings-ui --page bluetooth", "Pair and manage wireless accessories", "preferences-system-bluetooth", "Settings", false, "bluetooth pairing wireless headphones audio"},
+        LauncherItem{"Users & Accounts", "tinexus-settings-ui --page users", "Manage local accounts & authentication", "system-users", "Settings", false, "users accounts profile password"},
+        LauncherItem{"Dock Settings", "tinexus-settings-ui --page dock", "Icon size, hover magnification, auto-hide & indicators", "dockbarx", "Settings", false, "dock taskbar icon size magnification auto-hide indicators"}
+    };
+
     m_appWatchDebounceTimer = new QTimer(this);
     m_appWatchDebounceTimer->setSingleShot(true);
     m_appWatchDebounceTimer->setInterval(250);
@@ -68,11 +85,16 @@ LauncherBridge::LauncherBridge(QObject* parent)
     setupAppAndIconWatcher();
 
     scanDesktopApps();
+    indexUserFilesAsync();
     refreshResults();
     setupIpcdClient();
 }
 
-LauncherBridge::~LauncherBridge() = default;
+LauncherBridge::~LauncherBridge() {
+    if (m_fileIndexThread.joinable()) {
+        m_fileIndexThread.join();
+    }
+}
 
 void LauncherBridge::setLauncherWindow(QQuickWindow* window) {
     m_launcherWindow = window;
@@ -354,7 +376,17 @@ void LauncherBridge::launchIndex(int idx) {
     const auto& item = m_results[static_cast<size_t>(idx)];
 
     if (item.kind == QStringLiteral("Calculator")) {
-        // Calculator copies result or closes
+        closeLauncher();
+        return;
+    }
+
+    if (item.kind == QStringLiteral("File") || item.kind == QStringLiteral("Web")) {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        QProcess proc;
+        proc.setProgram(QStringLiteral("xdg-open"));
+        proc.setArguments({item.exec});
+        proc.setProcessEnvironment(env);
+        proc.startDetached();
         closeLauncher();
         return;
     }
@@ -366,7 +398,13 @@ void LauncherBridge::launchIndex(int idx) {
 void LauncherBridge::pinToDock(int idx) {
     if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
     const auto& item = m_results[static_cast<size_t>(idx)];
-    if (item.kind == QStringLiteral("Calculator") || item.kind == QStringLiteral("Store")) return;
+    if (item.kind == QStringLiteral("Calculator") ||
+        item.kind == QStringLiteral("Store") ||
+        item.kind == QStringLiteral("Settings") ||
+        item.kind == QStringLiteral("File") ||
+        item.kind == QStringLiteral("Web")) {
+        return;
+    }
 
     QString appId = item.exec;
     if (appId.startsWith(QStringLiteral("env "))) {
@@ -423,6 +461,9 @@ void LauncherBridge::closeLauncher() {
 }
 
 void LauncherBridge::notifyVisibilityChanged(bool visible) {
+    if (visible) {
+        indexUserFilesAsync();
+    }
     if (m_lastBroadcastVisible == visible) return;
     m_lastBroadcastVisible = visible;
     QDBusMessage msg = QDBusMessage::createSignal(
@@ -521,15 +562,97 @@ bool LauncherBridge::tryEvalCalc(const QString& q, double& outVal) {
     }
 }
 
+void LauncherBridge::indexUserFilesAsync() {
+    if (m_fileIndexThread.joinable()) {
+        m_fileIndexThread.join();
+    }
+    const QString home = QDir::homePath();
+    if (home.isEmpty()) return;
+
+    m_fileIndexThread = std::thread([this, home]() {
+        struct RootDef {
+            QString path;
+            QString label;
+        };
+        const QList<RootDef> roots = {
+            {home + QStringLiteral("/Documents"), QStringLiteral("Documents")},
+            {home + QStringLiteral("/Downloads"), QStringLiteral("Downloads")},
+            {home + QStringLiteral("/Desktop"), QStringLiteral("Desktop")},
+            {home + QStringLiteral("/Pictures"), QStringLiteral("Pictures")},
+            {home + QStringLiteral("/Videos"), QStringLiteral("Videos")}
+        };
+
+        auto iconForEntry = [](const QFileInfo& fi) -> QString {
+            if (fi.isDir()) return QStringLiteral("folder");
+            const QString ext = fi.suffix().toLower();
+            if (ext == QStringLiteral("pdf")) return QStringLiteral("application-pdf");
+            if (ext == QStringLiteral("png") || ext == QStringLiteral("jpg") ||
+                ext == QStringLiteral("jpeg") || ext == QStringLiteral("webp") ||
+                ext == QStringLiteral("svg") || ext == QStringLiteral("bmp")) {
+                return QStringLiteral("image-x-generic");
+            }
+            if (ext == QStringLiteral("mp4") || ext == QStringLiteral("mkv") ||
+                ext == QStringLiteral("webm") || ext == QStringLiteral("mov")) {
+                return QStringLiteral("video-x-generic");
+            }
+            if (ext == QStringLiteral("mp3") || ext == QStringLiteral("flac") ||
+                ext == QStringLiteral("wav") || ext == QStringLiteral("ogg")) {
+                return QStringLiteral("audio-x-generic");
+            }
+            if (ext == QStringLiteral("zip") || ext == QStringLiteral("tar") ||
+                ext == QStringLiteral("gz") || ext == QStringLiteral("xz") ||
+                ext == QStringLiteral("7z")) {
+                return QStringLiteral("package-x-generic");
+            }
+            return QStringLiteral("text-x-generic");
+        };
+
+        std::vector<IndexedFileEntry> collected;
+        collected.reserve(512);
+        constexpr size_t kMaxIndexedFiles = 2500;
+
+        for (const auto& r : roots) {
+            QDir rootDir(r.path);
+            if (!rootDir.exists()) continue;
+
+            QDirIterator it(r.path,
+                            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+                            QDirIterator::Subdirectories);
+            while (it.hasNext() && collected.size() < kMaxIndexedFiles) {
+                it.next();
+                const QFileInfo fi = it.fileInfo();
+                const QString name = fi.fileName();
+                if (name.startsWith(QLatin1Char('.'))) continue;
+
+                const QString rel = rootDir.relativeFilePath(fi.absoluteFilePath());
+                if (rel.count(QLatin1Char('/')) > 2) continue;
+
+                IndexedFileEntry entry;
+                entry.name = name;
+                entry.lowerName = name.toLower();
+                entry.fullPath = fi.absoluteFilePath();
+                entry.lowerRelPath = (r.label + QLatin1Char('/') + rel).toLower();
+                entry.description = (fi.isDir() ? QStringLiteral("Folder  •  ~/") : QStringLiteral("File  •  ~/"))
+                                  + r.label + (rel.contains(QLatin1Char('/')) ? (QLatin1Char('/') + rel.left(rel.lastIndexOf(QLatin1Char('/')))) : QString());
+                entry.icon = iconForEntry(fi);
+                collected.push_back(std::move(entry));
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(m_filesMutex);
+        m_indexedFiles = std::move(collected);
+    });
+}
+
 void LauncherBridge::refreshResults() {
     m_results.clear();
     const QString trimmed = m_query.trimmed();
 
     // 1. Calculator Check
     double calcResult = 0.0;
-    if (!trimmed.isEmpty() && tryEvalCalc(trimmed, calcResult)) {
+    const bool isCalc = !trimmed.isEmpty() && tryEvalCalc(trimmed, calcResult);
+    if (isCalc) {
         LauncherItem calcItem;
-        // Format nicely (e.g. 336 instead of 336.0000)
         std::ostringstream oss;
         if (std::floor(calcResult) == calcResult) {
             oss << static_cast<int64_t>(calcResult);
@@ -545,28 +668,83 @@ void LauncherBridge::refreshResults() {
         m_results.push_back(calcItem);
     }
 
-    // 2. Filter installed apps (keep empty query empty for sleek single-line Spotlight capsule)
     if (!trimmed.isEmpty()) {
         const QString lowerQ = trimmed.toLower();
+
+        // 2. Installed Apps (prefix matches first, then substring matches)
+        std::vector<LauncherItem> appSubstringHits;
         for (const auto& app : m_allApps) {
-            if (app.name.toLower().contains(lowerQ) ||
-                app.exec.toLower().contains(lowerQ) ||
-                app.description.toLower().contains(lowerQ)) {
+            const QString lowerName = app.name.toLower();
+            if (lowerName.startsWith(lowerQ)) {
                 m_results.push_back(app);
+            } else if (lowerName.contains(lowerQ) ||
+                       app.exec.toLower().contains(lowerQ) ||
+                       app.description.toLower().contains(lowerQ)) {
+                appSubstringHits.push_back(app);
             }
         }
-    }
+        for (const auto& app : appSubstringHits) {
+            m_results.push_back(app);
+        }
 
-    // 3. App Store Fallback Search
-    if (m_results.empty() && !trimmed.isEmpty()) {
-        LauncherItem storeItem;
-        storeItem.name = QStringLiteral("Search App Store for \"") + trimmed + QStringLiteral("\"");
-        storeItem.exec = QStringLiteral("tinexus-store");
-        storeItem.description = QStringLiteral("Find and install \"") + trimmed + QStringLiteral("\" from the package repository");
-        storeItem.icon = QStringLiteral("system-software-install");
-        storeItem.kind = QStringLiteral("Store");
-        storeItem.isTerminal = false;
-        m_results.push_back(storeItem);
+        // 3. Tinexus Settings Pages (up to 4)
+        int settingsHits = 0;
+        for (const auto& setting : m_settingsEntries) {
+            if (setting.name.toLower().contains(lowerQ) ||
+                setting.description.toLower().contains(lowerQ) ||
+                setting.keywords.contains(lowerQ)) {
+                m_results.push_back(setting);
+                if (++settingsHits >= 4) break;
+            }
+        }
+
+        // 4. Local User Files (up to 5 matches, non-blocking snapshot under mutex)
+        std::vector<IndexedFileEntry> filesSnapshot;
+        {
+            std::lock_guard<std::mutex> lock(m_filesMutex);
+            filesSnapshot = m_indexedFiles;
+        }
+        int fileHits = 0;
+        for (const auto& f : filesSnapshot) {
+            if (f.lowerName.startsWith(lowerQ)) {
+                m_results.push_back(LauncherItem{f.name, f.fullPath, f.description, f.icon, QStringLiteral("File"), false});
+                if (++fileHits >= 5) break;
+            }
+        }
+        if (fileHits < 5) {
+            for (const auto& f : filesSnapshot) {
+                if (!f.lowerName.startsWith(lowerQ) &&
+                    (f.lowerName.contains(lowerQ) || f.lowerRelPath.contains(lowerQ))) {
+                    m_results.push_back(LauncherItem{f.name, f.fullPath, f.description, f.icon, QStringLiteral("File"), false});
+                    if (++fileHits >= 5) break;
+                }
+            }
+        }
+
+        // 5. App Store fallback when no installed app matched
+        if (appSubstringHits.empty() && m_results.empty()) {
+            LauncherItem storeItem;
+            storeItem.name = QStringLiteral("Search App Store for \"") + trimmed + QStringLiteral("\"");
+            storeItem.exec = QStringLiteral("tinexus-store");
+            storeItem.description = QStringLiteral("Find and install \"") + trimmed + QStringLiteral("\" from the package repository");
+            storeItem.icon = QStringLiteral("system-software-install");
+            storeItem.kind = QStringLiteral("Store");
+            storeItem.isTerminal = false;
+            m_results.push_back(storeItem);
+        }
+
+        // 6. Web Search fallback / action
+        if (!isCalc && trimmed.length() >= 2) {
+            const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(trimmed));
+            LauncherItem webItem;
+            webItem.name = QStringLiteral("Search Web for \"") + trimmed + QStringLiteral("\"");
+            webItem.exec = QStringLiteral("https://duckduckgo.com/?q=") + encoded;
+            webItem.description = QStringLiteral("Open web search in default browser");
+            webItem.icon = QStringLiteral("internet-web-browser");
+            webItem.kind = QStringLiteral("Web");
+            webItem.isTerminal = false;
+            m_results.push_back(webItem);
+        }
     }
 
     emit resultsChanged();
