@@ -3,6 +3,7 @@
 #include "serviced/heartbeat_watchdog.hpp"
 #include "serviced/launch_authority.hpp"
 #include "serviced/logind_mimic.hpp"
+#include "serviced/power_profile_service.hpp"
 #include "common/logger.hpp"
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -58,16 +59,36 @@ bool RuntimeControlSocket::start() {
 
 void RuntimeControlSocket::run_accept_loop() {
     while (m_running && m_server_fd >= 0) {
-        struct pollfd pfd[2];
+        struct pollfd pfd[4]{};
         pfd[0].fd = m_server_fd;
         pfd[0].events = POLLIN;
+        nfds_t num_fds = 1;
 
         int dbus_fd = LogindMimic::instance().get_fd();
-        nfds_t num_fds = 1;
+        int dbus_idx = -1;
         if (dbus_fd >= 0) {
-            pfd[1].fd = dbus_fd;
-            pfd[1].events = POLLIN;
-            num_fds = 2;
+            dbus_idx = static_cast<int>(num_fds);
+            pfd[num_fds].fd = dbus_fd;
+            pfd[num_fds].events = POLLIN;
+            ++num_fds;
+        }
+
+        int pwr_sys_fd = PowerProfileService::instance().get_system_fd();
+        int pwr_sys_idx = -1;
+        if (pwr_sys_fd >= 0) {
+            pwr_sys_idx = static_cast<int>(num_fds);
+            pfd[num_fds].fd = pwr_sys_fd;
+            pfd[num_fds].events = POLLIN;
+            ++num_fds;
+        }
+
+        int pwr_sess_fd = PowerProfileService::instance().get_session_fd();
+        int pwr_sess_idx = -1;
+        if (pwr_sess_fd >= 0) {
+            pwr_sess_idx = static_cast<int>(num_fds);
+            pfd[num_fds].fd = pwr_sess_fd;
+            pfd[num_fds].events = POLLIN;
+            ++num_fds;
         }
 
         int ret = poll(pfd, num_fds, 100);
@@ -85,8 +106,12 @@ void RuntimeControlSocket::run_accept_loop() {
                     close(client_fd);
                 }
             }
-            if (num_fds == 2 && (pfd[1].revents & POLLIN)) {
+            if (dbus_idx >= 0 && (pfd[dbus_idx].revents & POLLIN)) {
                 LogindMimic::instance().process_pending();
+            }
+            if ((pwr_sys_idx >= 0 && (pfd[pwr_sys_idx].revents & POLLIN)) ||
+                (pwr_sess_idx >= 0 && (pfd[pwr_sess_idx].revents & POLLIN))) {
+                PowerProfileService::instance().process_pending();
             }
         }
     }

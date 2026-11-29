@@ -4,7 +4,7 @@ Documentation=https://github.com/itzabhishekgour/TinexusShell
 # Runs once at session start, after udev has settled and DRM nodes exist.
 # Publishes /run/tinexus/env with WLR_RENDERER and WLR_DRM_DEVICES so that
 # tinexus-comp.service picks them up via EnvironmentFile=.
-After=systemd-udev-settle.service
+After=local-fs.target systemd-udev-trigger.service
 Before=tinexus-comp.service
 ConditionPathExists=/dev/dri
 
@@ -24,7 +24,7 @@ User=root
 ExecStart=/usr/bin/tinexus-hardware-probe
 
 ExecStartPost=/bin/sh -c 'test -f /run/tinexus/env || (mkdir -p /run/tinexus && printf "WLR_DRM_NO_ATOMIC=1\nWLR_NO_HARDWARE_CURSORS=1\nLIBSEAT_BACKEND=seatd\n" > /run/tinexus/env)'
-ExecStartPost=-/bin/sh -c 'for f in /sys/class/backlight/*/brightness; do [ -f "$f" ] && chgrp video "$f" && chmod 0664 "$f"; done || true'
+ExecStartPost=-/bin/sh -c 'for f in /sys/class/backlight/*/brightness /sys/firmware/acpi/platform_profile /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do [ -f "$f" ] && chgrp video "$f" && chmod 0664 "$f"; done || true'
 
 [Install]
 WantedBy=tinexus-session.target

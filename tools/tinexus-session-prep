@@ -39,9 +39,18 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 [ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
 
 mkdir -p "/run/user/$TARGET_UID" /run/tinexus
+if command -v mountpoint >/dev/null 2>&1; then
+    if ! mountpoint -q "/run/user/$TARGET_UID"; then
+        mount -t tmpfs -o "rw,nosuid,nodev,relatime,mode=0700,uid=$TARGET_UID,gid=$TARGET_GID,size=10%" tmpfs "/run/user/$TARGET_UID" 2>/dev/null || true
+    fi
+fi
 chown "$TARGET_UID:$TARGET_GID" "/run/user/$TARGET_UID" /run/tinexus
 chmod 0700 "/run/user/$TARGET_UID"
 chmod 0755 /run/tinexus
+
+# Ensure unprivileged user namespaces are enabled for bwrap (glycin-svg) & browser sandboxes
+sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+sysctl -w kernel.unprivileged_userns_clone=1 >/dev/null 2>&1 || true
 
 cat > /run/tinexus/session-user.env.tmp << EOF
 USER=$TARGET_USER

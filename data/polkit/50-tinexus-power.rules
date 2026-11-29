@@ -1,20 +1,29 @@
 // /etc/polkit-1/rules.d/50-tinexus-power.rules
-// Allow tinexus desktop users to shut down, restart, and suspend without password prompt
+// Allow active local desktop sessions and tinexus/sudo/wheel users to manage power & profiles
 
 polkit.addRule(function(action, subject) {
-    if ((action.id == "org.freedesktop.login1.power-off" ||
-         action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
-         action.id == "org.freedesktop.login1.power-off-ignore-inhibit" ||
-         action.id == "org.freedesktop.login1.reboot" ||
-         action.id == "org.freedesktop.login1.reboot-multiple-sessions" ||
-         action.id == "org.freedesktop.login1.reboot-ignore-inhibit" ||
-         action.id == "org.freedesktop.login1.suspend" ||
-         action.id == "org.freedesktop.login1.suspend-multiple-sessions" ||
-         action.id == "org.freedesktop.login1.suspend-ignore-inhibit" ||
-         action.id == "org.freedesktop.login1.hibernate" ||
-         action.id == "org.freedesktop.login1.hibernate-multiple-sessions" ||
-         action.id == "org.freedesktop.login1.hibernate-ignore-inhibit") &&
-        (subject.isInGroup("tinexus") || subject.isInGroup("sudo"))) {
+    var authorizedUser = (subject.local && subject.active) ||
+                         subject.isInGroup("tinexus") ||
+                         subject.isInGroup("sudo") ||
+                         subject.isInGroup("wheel");
+    if (!authorizedUser) {
+        return;
+    }
+
+    if (action.id == "org.freedesktop.login1.power-off" ||
+        action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.power-off-ignore-inhibit" ||
+        action.id == "org.freedesktop.login1.reboot" ||
+        action.id == "org.freedesktop.login1.reboot-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.reboot-ignore-inhibit" ||
+        action.id == "org.freedesktop.login1.suspend" ||
+        action.id == "org.freedesktop.login1.suspend-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.suspend-ignore-inhibit" ||
+        action.id == "org.freedesktop.login1.hibernate" ||
+        action.id == "org.freedesktop.login1.hibernate-multiple-sessions" ||
+        action.id == "org.freedesktop.login1.hibernate-ignore-inhibit" ||
+        action.id.indexOf("org.freedesktop.UPower.PowerProfiles.") == 0 ||
+        action.id.indexOf("net.hadess.PowerProfiles.") == 0) {
         return polkit.Result.YES;
     }
 });

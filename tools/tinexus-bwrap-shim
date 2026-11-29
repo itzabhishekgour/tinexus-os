@@ -1,0 +1,29 @@
+#!/bin/sh
+# Tinexus bubblewrap compatibility shim (dpkg-divert -> /usr/bin/bwrap.real).
+# On Live OverlayFS or when GLYCIN_NO_SANDBOX=1 is set, signal standard
+# userns fallback to libglycin so glycin-svg runs directly without crashing
+# on OverlayFS bind-mounts while keeping bwrap intact for all other callers.
+root_fs="$(stat -f -c '%T' / 2>/dev/null || true)"
+last_arg=""
+has_unshare=0
+is_glycin_loader=0
+for arg in "$@"; do
+    last_arg="$arg"
+    case "$arg" in
+        --unshare-all) has_unshare=1 ;;
+        /usr/libexec/glycin-loaders/*) is_glycin_loader=1 ;;
+    esac
+done
+
+if [ "${GLYCIN_NO_SANDBOX:-0}" = "1" ] || [ "$root_fs" = "overlayfs" ]; then
+    if [ "$has_unshare" = "1" ] && [ "$last_arg" = "/usr/bin/true" ]; then
+        printf 'bwrap: No permissions to create a new namespace\n' >&2
+        exit 1
+    fi
+    if [ "$is_glycin_loader" = "1" ]; then
+        printf 'bwrap: No permissions to create a new namespace\n' >&2
+        exit 1
+    fi
+fi
+
+exec /usr/bin/bwrap.real "$@"

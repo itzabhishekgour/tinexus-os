@@ -3,10 +3,10 @@ Description=Tinexus Wayland Compositor (tinexus-comp)
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 # Compositor must start after the graphics stack and input devices are probed.
 # systemd-udev-settle.service ensures DRM nodes (/dev/dri/card*) exist.
-After=systemd-udev-settle.service dbus.service seatd.service tinexus-session-prep.service tinexus-hardware-env.service
+After=dbus.service seatd.service tinexus-session-prep.service tinexus-hardware-env.service
 Requires=dbus.service tinexus-session-prep.service
 Wants=seatd.service
-Conflicts=tinexus-splash.service getty@tty1.service
+Conflicts=getty@tty1.service
 # The rest of the session depends on this unit.
 PartOf=tinexus-session.target
 
@@ -40,8 +40,8 @@ Environment="LC_ALL=C.UTF-8"
 Environment="XDG_CURRENT_DESKTOP=Tinexus:wlroots"
 Environment="XDG_SESSION_TYPE=wayland"
 TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
+TTYReset=no
+TTYVHangup=no
 StandardOutput=journal
 StandardError=journal
 

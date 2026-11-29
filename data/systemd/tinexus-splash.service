@@ -18,8 +18,8 @@ StandardInput=null
 StandardOutput=null
 StandardError=journal
 TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
+TTYReset=no
+TTYVHangup=no
 # Splash exits cleanly once SIGTERM arrives — no restart needed.
 Restart=no
 KillSignal=SIGTERM

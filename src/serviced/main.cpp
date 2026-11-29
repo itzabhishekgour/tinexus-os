@@ -36,6 +36,7 @@
 #include "serviced/heartbeat_watchdog.hpp"
 #include "serviced/ipcd_client.hpp"
 #include "serviced/logind_mimic.hpp"
+#include "serviced/power_profile_service.hpp"
 #include "common/HardwareConfig.hpp"
 #include "common/AudioUtils.hpp"
 #include "common/BacklightUtils.hpp"
@@ -230,22 +231,12 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, signal_handler);
     std::signal(SIGCHLD, signal_handler);
 
-    // ── Stale AppImage Cleanup ────────────────────────────────────────────
-    sweep_stale_appimage_dirs();
+    // Apply persisted display brightness immediately (<1ms) without delaying session launch
+    {
+        auto cfg = tinexus::hardware::HardwareConfig::load();
+        tinexus::hardware::BacklightUtils::set_brightness_percent(cfg.brightness, /*persist=*/false, /*throttle=*/false);
+    }
 
-    // ── Hardware State Restore ────────────────────────────────────────────
-    // Applies persisted brightness and ALSA volume from hardware.toml.
-    // This is Tinexus-specific state management — not kernel init work.
-    restore_hardware_state();
-
-    // ── Tinexus Supervision Graph ─────────────────────────────────────────
-    // serviced supervises Tinexus-specific session daemons via its own
-    // HeartbeatWatchdog + ProcessManager, complementing systemd's unit restart
-    // with application-level health checks (e.g., IPC heartbeat timeouts).
-    //
-    // NOTE: dbus-daemon, tinexus-comp, and tinexus-splash are now managed
-    // entirely by systemd units. Only tinexus-session (the Qt application session
-    // proxy, not the target) remains here as a supervised child.
     tinexus::serviced::DependencyGraph graph;
 
     tinexus::serviced::DaemonSpec session;
@@ -281,8 +272,17 @@ int main(int argc, char** argv) {
                            "either logind is running (OK) or system bus is unavailable.");
     }
 
+    tinexus::serviced::PowerProfileService::instance().start();
+
     tinexus::log::info("Platform Watchdog ready. Starting supervised session tree...");
     pm.start_all_services();
+
+    // Defer slow ALSA / AppImage cleanup off the critical boot path so tinexus-session
+    // launches immediately while audio codec initialization runs concurrently.
+    std::thread([]() {
+        sweep_stale_appimage_dirs();
+        restore_hardware_state();
+    }).detach();
 
     tinexus::serviced::IpcdClient::instance().start();
 
@@ -290,6 +290,7 @@ int main(int argc, char** argv) {
     tinexus::log::info("Stopping supervised services for clean shutdown...");
     pm.stop_all_services();
     tinexus::serviced::IpcdClient::instance().stop();
+    tinexus::serviced::PowerProfileService::instance().stop();
     tinexus::serviced::LogindMimic::instance().stop();
     return 0;
 }

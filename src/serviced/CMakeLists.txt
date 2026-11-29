@@ -8,6 +8,7 @@ add_executable(tinexus-serviced
     launch_authority.cpp
     install_handler.cpp
     logind_mimic.cpp
+    power_profile_service.cpp
     main.cpp
 )
 

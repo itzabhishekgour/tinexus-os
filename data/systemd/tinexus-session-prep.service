@@ -2,7 +2,7 @@
 Description=Tinexus Dynamic Session User & Runtime Prep
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 DefaultDependencies=no
-After=local-fs.target systemd-udev-settle.service
+After=local-fs.target
 Before=tinexus-hardware-env.service tinexus-comp.service tinexus-serviced.service tinexus-session.target
 PartOf=tinexus-session.target
 

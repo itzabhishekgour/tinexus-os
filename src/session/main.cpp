@@ -157,6 +157,7 @@ static bool is_user_systemd_unit_active(const char* unit_name) {
 
 static bool is_process_running_comm(const char* proc_name) {
     if (!proc_name) return false;
+    const std::string_view target(proc_name);
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator("/proc", ec)) {
         if (!entry.is_directory(ec)) continue;
@@ -164,11 +165,42 @@ static bool is_process_running_comm(const char* proc_name) {
         if (fname.empty() || !std::isdigit(static_cast<unsigned char>(fname[0]))) continue;
         std::ifstream comm(entry.path() / "comm");
         std::string line;
-        if (std::getline(comm, line) && line == proc_name) {
-            return true;
+        if (std::getline(comm, line)) {
+            if (line == target) return true;
+            // Linux /proc/<pid>/comm truncates process names at 15 chars; verify cmdline basename
+            if (target.size() > 15 && line == target.substr(0, 15)) {
+                std::ifstream cmd(entry.path() / "cmdline");
+                std::string arg0;
+                if (std::getline(cmd, arg0, '\0')) {
+                    auto base = fs::path(arg0).filename().string();
+                    if (base == target) return true;
+                }
+            }
         }
     }
     return false;
+}
+
+static void load_compositor_env_vars(const fs::path& runtime_dir) {
+    auto apply_file = [](const fs::path& env_file) {
+        std::error_code ec;
+        if (!fs::exists(env_file, ec)) return;
+        std::ifstream in(env_file);
+        if (!in.is_open()) return;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("WAYLAND_DISPLAY=", 0) == 0) {
+                std::string val = line.substr(16);
+                if (!val.empty()) setenv("WAYLAND_DISPLAY", val.c_str(), 1);
+            } else if (line.rfind("DISPLAY=", 0) == 0) {
+                std::string val = line.substr(8);
+                if (!val.empty()) setenv("DISPLAY", val.c_str(), 1);
+            }
+        }
+    };
+    apply_file("/run/tinexus/env");
+    apply_file(runtime_dir / "env");
 }
 
 static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms = 5000) {
@@ -200,6 +232,7 @@ int main(int argc, char* argv[]) {
     const char* runtime_dir_env = std::getenv("XDG_RUNTIME_DIR");
     std::string fallback_runtime = "/run/user/" + std::to_string(::getuid());
     fs::path runtime_dir = (runtime_dir_env && *runtime_dir_env) ? runtime_dir_env : fallback_runtime;
+    load_compositor_env_vars(runtime_dir);
     const char* wayland_disp_env = std::getenv("WAYLAND_DISPLAY");
     std::string wayland_disp = (wayland_disp_env && *wayland_disp_env) ? wayland_disp_env : "wayland-0";
 
@@ -225,10 +258,21 @@ int main(int argc, char* argv[]) {
         log::warn("[Session] Timeout waiting for /run/tinexus/display; proceeding with session startup.");
     }
 
-    // 2. Launch background infrastructure daemons (respecting systemd --user sockets if already live)
+    // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated /run/tinexus/env
+    for (int i = 0; i < 40; ++i) {
+        load_compositor_env_vars(runtime_dir);
+        const char* xdisp = std::getenv("DISPLAY");
+        if (xdisp && *xdisp) {
+            log::info("[Session] Imported XWayland DISPLAY='{}'", xdisp);
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    // 2. Launch background infrastructure daemons (non-blocking initial socket checks avoid wasted pre-waits)
     fs::path session_bus_sock = runtime_dir / "bus";
     std::string dbus_addr = "unix:path=" + session_bus_sock.string();
-    if (wait_for_socket_ready(session_bus_sock, 300)) {
+    if (fs::exists(session_bus_sock)) {
         log::info("[Session] D-Bus session socket already active at {}", session_bus_sock.string());
     } else {
         log::info("[Session] Starting D-Bus Session Bus...");
@@ -241,26 +285,22 @@ int main(int argc, char* argv[]) {
         if (dbus_pid > 0) {
             g_managed_components[dbus_pid] = {"dbus-session", 0, 0, {}};
         }
-        if (wait_for_socket_ready(session_bus_sock, 5000)) {
+        if (wait_for_socket_ready(session_bus_sock, 3000)) {
             log::info("[Session] D-Bus session socket is ready at {}", session_bus_sock.string());
         }
     }
     setenv("DBUS_SESSION_BUS_ADDRESS", dbus_addr.c_str(), 1);
 
-    // Launch IPC Daemon
+    // Launch IPC Daemon first, while immediately kicking off searchd/settings in parallel
     launch_component("ipcd");
+    launch_component("searchd");
+    launch_component("settings");
     fs::path ipcd_sock = runtime_dir / "tinexus" / "ipc.sock";
-    if (wait_for_socket_ready(ipcd_sock)) {
+    if (wait_for_socket_ready(ipcd_sock, 8000)) {
         log::info("[Session] IPC daemon socket ready at {}", ipcd_sock.string());
     }
 
-    // Launch Search Daemon
-    launch_component("searchd");
-
-    // Launch Settings Daemon (io.tinexus.shell.Settings authoritative config daemon)
-    launch_component("settings");
-
-    // Launch Universal PipeWire / WirePlumber Audio Daemons (if present and not managed by systemd --user)
+    // Launch Universal PipeWire / WirePlumber Audio Daemons without wasted 400ms pre-sleep
     if (fs::exists("/usr/bin/pipewire")) {
         fs::path pw_sock = runtime_dir / "pipewire-0";
         fs::path pulse_dir = runtime_dir / "pulse";
@@ -270,10 +310,8 @@ int main(int argc, char* argv[]) {
         std::string pulse_server = "unix:" + pulse_sock.string();
         setenv("PULSE_SERVER", pulse_server.c_str(), 1);
 
-        const bool user_pw_active = is_user_systemd_unit_active("pipewire.service") ||
-                                    is_user_systemd_unit_active("pipewire.socket") ||
-                                    is_process_running_comm("pipewire");
-        if (!wait_for_socket_ready(pw_sock, user_pw_active ? 2000 : 400) && !is_process_running_comm("pipewire")) {
+        const bool user_pw_active = fs::exists(pw_sock) || is_process_running_comm("pipewire");
+        if (!user_pw_active) {
             log::info("[Session] Starting PipeWire daemon (PULSE_SERVER={})...", pulse_server);
             pid_t pw_pid = fork();
             if (pw_pid == 0) {
@@ -283,21 +321,10 @@ int main(int argc, char* argv[]) {
             if (pw_pid > 0) {
                 g_managed_components[pw_pid] = {"pipewire", 0, 0, {}};
             }
-            if (wait_for_socket_ready(pw_sock, 3000)) {
-                log::info("[Session] PipeWire socket ready at {}", pw_sock.string());
-            } else {
-                log::warn("[Session] Timeout waiting for PipeWire socket at {}", pw_sock.string());
-            }
-        } else {
-            log::info("[Session] PipeWire already active (systemd --user or process live).");
         }
 
-        const bool user_pwp_active = is_user_systemd_unit_active("pipewire-pulse.service") ||
-                                     is_user_systemd_unit_active("pipewire-pulse.socket") ||
-                                     is_process_running_comm("pipewire-pulse");
-        if (fs::exists("/usr/bin/pipewire-pulse") &&
-            !wait_for_socket_ready(pulse_sock, user_pwp_active ? 2000 : 400) &&
-            !is_process_running_comm("pipewire-pulse")) {
+        const bool user_pwp_active = fs::exists(pulse_sock) || is_process_running_comm("pipewire-pulse");
+        if (fs::exists("/usr/bin/pipewire-pulse") && !user_pwp_active) {
             log::info("[Session] Starting PipeWire-Pulse compatibility daemon...");
             pid_t pwp_pid = fork();
             if (pwp_pid == 0) {
@@ -307,16 +334,9 @@ int main(int argc, char* argv[]) {
             if (pwp_pid > 0) {
                 g_managed_components[pwp_pid] = {"pipewire-pulse", 0, 0, {}};
             }
-            if (wait_for_socket_ready(pulse_sock, 3000)) {
-                log::info("[Session] PipeWire-Pulse socket ready at {}", pulse_sock.string());
-            }
-        } else {
-            log::info("[Session] PipeWire-Pulse already active.");
         }
 
-        const bool wp_active = is_user_systemd_unit_active("wireplumber.service") ||
-                               is_process_running_comm("wireplumber");
-        if (fs::exists("/usr/bin/wireplumber") && !wp_active) {
+        if (fs::exists("/usr/bin/wireplumber") && !is_process_running_comm("wireplumber")) {
             log::info("[Session] Starting WirePlumber session manager...");
             pid_t wp_pid = fork();
             if (wp_pid == 0) {
@@ -326,14 +346,31 @@ int main(int argc, char* argv[]) {
             if (wp_pid > 0) {
                 g_managed_components[wp_pid] = {"wireplumber", 0, 0, {}};
             }
-        } else if (wp_active) {
-            log::info("[Session] WirePlumber already active (systemd --user or process live).");
         }
     }
 
-    // Export Wayland/XDG/Audio environment to D-Bus activation & systemd --user for Portals / Firefox / Chrome
+    // Export Wayland/XWayland/XDG/Audio environment to D-Bus activation & systemd --user for Portals / Firefox / Chrome
+    load_compositor_env_vars(runtime_dir);
     if (fs::exists("/usr/bin/dbus-update-activation-environment")) {
         auto sync_activation_env = [](bool with_systemd) {
+            std::vector<const char*> args;
+            args.push_back("dbus-update-activation-environment");
+            if (with_systemd) {
+                args.push_back("--systemd");
+            }
+            args.push_back("WAYLAND_DISPLAY");
+            const char* disp = std::getenv("DISPLAY");
+            if (disp && *disp) {
+                args.push_back("DISPLAY");
+            }
+            args.push_back("XDG_CURRENT_DESKTOP");
+            args.push_back("XDG_SESSION_TYPE");
+            args.push_back("XDG_RUNTIME_DIR");
+            args.push_back("DBUS_SESSION_BUS_ADDRESS");
+            args.push_back("PULSE_SERVER");
+            args.push_back("GLYCIN_NO_SANDBOX");
+            args.push_back(nullptr);
+
             pid_t pid = fork();
             if (pid == 0) {
                 int devnull = ::open("/dev/null", O_RDWR);
@@ -343,18 +380,8 @@ int main(int argc, char* argv[]) {
                     ::dup2(devnull, STDERR_FILENO);
                     if (devnull > 2) ::close(devnull);
                 }
-                if (with_systemd) {
-                    execl("/usr/bin/dbus-update-activation-environment",
-                          "dbus-update-activation-environment",
-                          "--systemd",
-                          "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
-                          "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", nullptr);
-                } else {
-                    execl("/usr/bin/dbus-update-activation-environment",
-                          "dbus-update-activation-environment",
-                          "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
-                          "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", nullptr);
-                }
+                execv("/usr/bin/dbus-update-activation-environment",
+                      const_cast<char* const*>(args.data()));
                 _exit(127);
             }
             if (pid > 0) {
@@ -367,11 +394,12 @@ int main(int argc, char* argv[]) {
         if (!sync_activation_env(true)) {
             sync_activation_env(false);
         }
-        log::info("[Session] Synced WAYLAND_DISPLAY and XDG_CURRENT_DESKTOP to D-Bus activation environment.");
+        log::info("[Session] Synced WAYLAND_DISPLAY, DISPLAY='{}', and XDG_CURRENT_DESKTOP to D-Bus activation environment.",
+                  std::getenv("DISPLAY") ? std::getenv("DISPLAY") : "");
     }
 
-    // Ensure xdg-desktop-portal-wlr & xdg-desktop-portal are running for browser ScreenCast / Screenshot
-    auto launch_portal_if_absent = [](const char* comm, const char* bin_path) {
+    // Ensure xdg-desktop-portal-wlr, xdg-desktop-portal & Polkit authentication agent are running
+    auto launch_bg_if_absent = [](const char* comm, const char* bin_path) {
         if (!fs::exists(bin_path) || is_process_running_comm(comm)) return;
         pid_t pid = fork();
         if (pid == 0) {
@@ -383,14 +411,16 @@ int main(int argc, char* argv[]) {
             log::info("[Session] Started {} (PID={})", comm, pid);
         }
     };
-    launch_portal_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
-    launch_portal_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
+    launch_bg_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
+    launch_bg_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
+    launch_bg_if_absent("tinexus-polkit-agent", "/usr/bin/tinexus-polkit-agent");
 
     // Start systemd-logind delay sleep inhibitor so lid close / suspend locks screen first
     tinexus::session::SleepInhibitor sleep_inhibitor;
     sleep_inhibitor.start(runtime_dir);
 
-    // 3. Pre-warm hidden launcher daemon so Ctrl+K is ready immediately upon unlock
+    // 3. Pre-warm wallpaper + hidden launcher right alongside lock screen so unlock is instantaneous
+    launch_component("wallpaper");
     launch_component("launcher");
 
     // 4. Present lock screen on startup
@@ -446,9 +476,8 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 5. Spawn desktop UI components without delay (top bar shell prioritized right after wallpaper)
+    // 5. Spawn desktop UI components without delay (wallpaper already warmed up)
     log::info("[Session] Spawning desktop components...");
-    launch_component("wallpaper");
     launch_component("shell");
     launch_component("dock");
     launch_component("notifications");
