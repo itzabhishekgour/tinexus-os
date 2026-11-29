@@ -11,6 +11,7 @@
 
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QHash>
 #include <QtCore/QStringList>
 #include <QtGui/QIcon>
@@ -33,9 +34,10 @@ public:
         QIcon::setFallbackThemeName(QStringLiteral("Adwaita"));
 
         m_searchDirs = {
+            QStringLiteral("/usr/share/icons/Papirus/128x128/apps"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/apps"),
-            QStringLiteral("/usr/share/icons/Papirus/128x128/apps"),
+            QStringLiteral("/usr/share/icons/Papirus/32x32/apps"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/places"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/places"),
             QStringLiteral("/usr/share/icons/Papirus/24x24/places"),
@@ -55,11 +57,18 @@ public:
             QStringLiteral("/usr/share/icons/Papirus-Dark/48x48/apps"),
             QStringLiteral("/usr/share/icons/Papirus-Dark/64x64/places"),
             QStringLiteral("/usr/share/icons/Papirus-Dark/64x64/mimetypes"),
+            QStringLiteral("/usr/share/icons/hicolor/512x512/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
             QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
             QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
             QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
             QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
             QStringLiteral("/usr/share/icons/hicolor/32x32/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/256x256/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/64x64/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/48x48/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/scalable/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/places"),
@@ -71,20 +80,86 @@ public:
             QStringLiteral("/usr/share/tinexus/logo"),
             QStringLiteral("/workspace/assets/logo"),
         };
+
+        const QString home = QDir::homePath();
+        if (!home.isEmpty()) {
+            const QStringList userIconDirs = {
+                home + QStringLiteral("/.local/share/icons/hicolor/scalable/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/256x256/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/128x128/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/64x64/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/48x48/apps"),
+                home + QStringLiteral("/.local/share/icons"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/scalable/apps"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/256x256/apps"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/128x128/apps"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/64x64/apps"),
+            };
+            for (qsizetype i = userIconDirs.size() - 1; i >= 0; --i) {
+                m_searchDirs.prepend(userIconDirs.at(i));
+            }
+        }
     }
 
     ~AppIconProvider() override = default;
 
+    void clearCache() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_cache.clear();
+    }
+
+    static void reloadSystemIconThemes() {
+        const QString cur = QIcon::themeName();
+        const QString target = (cur.isEmpty() || cur == QStringLiteral("hicolor"))
+                                   ? QStringLiteral("Papirus")
+                                   : cur;
+        QIcon::setThemeName(QStringLiteral("__tinexus_reload__"));
+        QIcon::setThemeName(target);
+    }
+
+    static void populateDesktopAndIconWatcher(QFileSystemWatcher& watcher) {
+        QStringList dirs = {
+            QStringLiteral("/usr/share/applications"),
+            QStringLiteral("/usr/local/share/applications"),
+            QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+            QStringLiteral("/usr/share/icons/hicolor"),
+            QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+            QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
+            QStringLiteral("/usr/share/pixmaps"),
+        };
+        const QString home = QDir::homePath();
+        if (!home.isEmpty()) {
+            QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
+            dirs << (home + QStringLiteral("/.local/share/applications"))
+                 << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
+                 << (home + QStringLiteral("/.local/share/icons"))
+                 << (home + QStringLiteral("/.local/share"));
+        }
+        const QStringList currentlyWatched = watcher.directories();
+        for (const auto& dir : dirs) {
+            if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
+                watcher.addPath(dir);
+            }
+        }
+    }
+
     static bool canResolveIcon(const QString& iconName) {
-        if (iconName.isEmpty()) return false;
+        QString clean = iconName.trimmed();
+        const int qIdx = clean.indexOf(QLatin1Char('?'));
+        if (qIdx >= 0) clean = clean.left(qIdx);
+        if (clean.isEmpty()) return false;
         static AppIconProvider s_probe;
-        if (!s_probe.findIconFile(iconName).isEmpty()) return true;
+        if (!s_probe.findIconFile(clean).isEmpty()) return true;
         const QString origTheme = QIcon::themeName();
         for (const char* theme : { "Papirus", "Papirus-Dark", "Adwaita", "hicolor" }) {
             QIcon::setThemeName(QString::fromLatin1(theme));
-            if (!QIcon::fromTheme(iconName).isNull() ||
-                (!iconName.endsWith(QStringLiteral("-symbolic")) &&
-                 !QIcon::fromTheme(iconName + QStringLiteral("-symbolic")).isNull())) {
+            if (!QIcon::fromTheme(clean).isNull() ||
+                (!clean.endsWith(QStringLiteral("-symbolic")) &&
+                 !QIcon::fromTheme(clean + QStringLiteral("-symbolic")).isNull())) {
                 if (!origTheme.isEmpty()) QIcon::setThemeName(origTheme);
                 return true;
             }
@@ -94,7 +169,13 @@ public:
     }
 
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
-        const QString cleanName = id.trimmed();
+        QString cleanName = id.trimmed();
+        QString revParam;
+        const int queryIdx = cleanName.indexOf(QLatin1Char('?'));
+        if (queryIdx >= 0) {
+            revParam = cleanName.mid(queryIdx + 1);
+            cleanName = cleanName.left(queryIdx).trimmed();
+        }
         const QSize targetSize = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
                                      ? requestedSize
                                      : QSize(64, 64);
@@ -102,7 +183,8 @@ public:
 
         const QString cacheKey = cleanName + QLatin1Char('@') +
                                  QString::number(targetSize.width()) + QLatin1Char('x') +
-                                 QString::number(targetSize.height());
+                                 QString::number(targetSize.height()) +
+                                 (revParam.isEmpty() ? QString() : (QLatin1Char('?') + revParam));
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             auto it = m_cache.find(cacheKey);
@@ -126,8 +208,10 @@ public:
             *size = pixmap.size();
         }
 
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_cache.insert(cacheKey, pixmap);
+        if (!pixmap.isNull()) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_cache.insert(cacheKey, pixmap);
+        }
         return pixmap;
     }
 

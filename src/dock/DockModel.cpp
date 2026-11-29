@@ -473,10 +473,50 @@ QUrl DockModel::resolveIconUrl(const QString& appId, const QString& iconType, co
 
     for (const auto& cand : candidates) {
         if (DockIconProvider::canResolveIcon(cand)) {
-            return QUrl(QStringLiteral("image://tinexus/") + cand);
+            QString url = QStringLiteral("image://tinexus/") + cand;
+            if (m_iconRevision > 0) {
+                url += QStringLiteral("?rev=") + QString::number(m_iconRevision);
+            }
+            return QUrl(url);
         }
     }
     return {};
+}
+
+void DockModel::refreshDesktopEntriesAndIcons() {
+    tinexus::common::DesktopEntryResolver::instance().reload();
+    DockIconProvider::reloadSystemIconThemes();
+    if (m_iconProvider) {
+        m_iconProvider->clearCache();
+    }
+    ++m_iconRevision;
+
+    auto refreshList = [this](QList<DockItemData>& list) {
+        for (auto& item : list) {
+            if (item.kind == DockItemKind::Separator || item.kind == DockItemKind::Stack) {
+                continue;
+            }
+            const QString targetId = (item.kind == DockItemKind::TrashCan)
+                                         ? QStringLiteral("user-trash")
+                                         : item.appId;
+            item.iconUrl = resolveIconUrl(targetId, item.iconType, item.execCmd);
+            if (item.displayName.isEmpty() || item.displayName == item.appId) {
+                item.displayName = resolveDisplayName(item.appId, item.displayName);
+            }
+        }
+    };
+
+    refreshList(m_pinned);
+    refreshList(m_transient);
+    refreshList(m_stacks);
+    refreshList(m_merged);
+
+    if (!m_merged.isEmpty()) {
+        emit dataChanged(index(0),
+                         index(static_cast<int>(m_merged.size()) - 1),
+                         {DockRole::IconUrl, DockRole::DisplayName});
+    }
+    emit dockItemsChanged();
 }
 
 void DockModel::recomputeItemState(DockItemData& item) {

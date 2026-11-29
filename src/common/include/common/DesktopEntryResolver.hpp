@@ -48,9 +48,12 @@ public:
         std::vector<std::filesystem::path> dirs;
         if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
             dirs.emplace_back(std::filesystem::path(xdg_home) / "applications");
+            dirs.emplace_back(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
         } else if (const char* home = std::getenv("HOME"); home && *home) {
             dirs.emplace_back(std::filesystem::path(home) / ".local/share/applications");
+            dirs.emplace_back(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
         }
+        dirs.emplace_back("/var/lib/flatpak/exports/share/applications");
         dirs.emplace_back("/usr/local/share/applications");
         dirs.emplace_back("/usr/share/applications");
 

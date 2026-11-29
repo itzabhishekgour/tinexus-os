@@ -13,6 +13,10 @@
 
 struct zwlr_foreign_toplevel_handle_v1;
 
+namespace tinexus::common::ui {
+class AppIconProvider;
+}
+
 namespace tinexus::dock {
 
 class ToplevelTracker;
@@ -147,8 +151,12 @@ public:
 
     void setTracker(ToplevelTracker* tracker) { m_tracker = tracker; }
     [[nodiscard]] ToplevelTracker* tracker() const { return m_tracker; }
+    void setIconProvider(tinexus::common::ui::AppIconProvider* provider) { m_iconProvider = provider; }
 
 public slots:
+    /// Reload .desktop entries, flush icon theme caches, and notify QML views
+    void refreshDesktopEntriesAndIcons();
+
     /// Reorder a pinned item — called after drag-and-drop (Slice 5).
     void moveItem(int fromDisplayIndex, int toDisplayIndex);
     void commitMove();
@@ -201,6 +209,8 @@ private:
     QList<DockItemData> m_merged;
 
     ToplevelTracker* m_tracker{nullptr};
+    tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};
+    int  m_iconRevision{0};
     bool m_autoHide{false};
     bool m_hasMaximizedWindows{false};
 };

@@ -202,6 +202,7 @@ Window {
             height: rootWindow.height - y
             hoverEnabled: true
             acceptedButtons: Qt.NoButton
+            cursorShape: Qt.ArrowCursor
 
             onEntered: {
                 rootWindow.mouseInDock = true
@@ -416,6 +417,7 @@ Window {
                     isRunning:     md.isRunning !== undefined ? md.isRunning : (md.appState > 0)
                     isActive:      md.isActive !== undefined ? md.isActive : (md.appState === 1)
                     needsAttention: md.needsAttention !== undefined ? md.needsAttention : false
+                    isLaunching:    md.isLaunching === true
                     toplevelCount: md.toplevelCount !== undefined ? md.toplevelCount : (md.appState > 0 ? 1 : 0)
                     isDropTarget:  md.isDropTarget !== undefined ? md.isDropTarget : (typeof bridge !== "undefined" && bridge.dropTargetIndex === index)
 

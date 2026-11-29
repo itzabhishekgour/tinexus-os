@@ -21,6 +21,7 @@ Item {
     property bool   isRunning:       false
     property bool   isActive:        false
     property bool   needsAttention:  false
+    property bool   isLaunching:     false
     property int    toplevelCount:   0
     property int    badgeCount:      0
     property bool   isDeleted:       false      // Show "?" badge
@@ -614,7 +615,7 @@ Item {
         id: mouseArea
         anchors.fill:    parent
         enabled:         root.iconType !== "separator"
-        cursorShape:     dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+        cursorShape:     dragActive ? Qt.ClosedHandCursor : (root.isLaunching ? Qt.BusyCursor : Qt.PointingHandCursor)
         z:               20
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 

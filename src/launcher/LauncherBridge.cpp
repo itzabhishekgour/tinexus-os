@@ -41,7 +41,7 @@ LauncherBridge::LauncherBridge(QObject* parent)
         return fallbackIcon;
     };
 
-    m_allApps = {
+    m_builtInApps = {
         LauncherItem{"Tinexus Terminal", "tinexus-terminal", "Default Wayland GPU Terminal", resolveIcon("tinexus-terminal", "utilities-terminal"), "App", true},
         LauncherItem{"Firefox", "env MOZ_ENABLE_WAYLAND=1 firefox", "Mozilla Firefox Web Browser", resolveIcon("firefox", "firefox"), "App", false},
         LauncherItem{"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", resolveIcon("tinexus-files", "system-file-manager"), "App", false},
@@ -58,6 +58,15 @@ LauncherBridge::LauncherBridge(QObject* parent)
         LauncherItem{"Log Out", "tinexus-session logout", "End current user session", "system-log-out", "System", false}
     };
 
+    m_appWatchDebounceTimer = new QTimer(this);
+    m_appWatchDebounceTimer->setSingleShot(true);
+    m_appWatchDebounceTimer->setInterval(250);
+    connect(m_appWatchDebounceTimer, &QTimer::timeout, this, &LauncherBridge::reloadAppsAndIcons);
+    connect(&m_appWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString&) {
+        m_appWatchDebounceTimer->start();
+    });
+    setupAppAndIconWatcher();
+
     scanDesktopApps();
     refreshResults();
     setupIpcdClient();
@@ -67,6 +76,52 @@ LauncherBridge::~LauncherBridge() = default;
 
 void LauncherBridge::setLauncherWindow(QQuickWindow* window) {
     m_launcherWindow = window;
+}
+
+void LauncherBridge::setAppIconProvider(tinexus::common::ui::AppIconProvider* provider) {
+    m_iconProvider = provider;
+}
+
+void LauncherBridge::setupAppAndIconWatcher() {
+    QStringList dirs = {
+        QStringLiteral("/usr/share/applications"),
+        QStringLiteral("/usr/local/share/applications"),
+        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+        QStringLiteral("/usr/share/icons/hicolor"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+        QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
+        QStringLiteral("/usr/share/pixmaps"),
+    };
+    const QString home = QDir::homePath();
+    if (!home.isEmpty()) {
+        QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
+        dirs << (home + QStringLiteral("/.local/share/applications"))
+             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
+             << (home + QStringLiteral("/.local/share/icons"))
+             << (home + QStringLiteral("/.local/share"));
+    }
+    const QStringList currentlyWatched = m_appWatcher.directories();
+    for (const auto& dir : dirs) {
+        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
+            m_appWatcher.addPath(dir);
+        }
+    }
+}
+
+void LauncherBridge::reloadAppsAndIcons() {
+    setupAppAndIconWatcher();
+    tinexus::common::DesktopEntryResolver::instance().reload();
+    tinexus::common::ui::AppIconProvider::reloadSystemIconThemes();
+    if (m_iconProvider) {
+        m_iconProvider->clearCache();
+    }
+    ++m_iconRevision;
+    scanDesktopApps();
+    refreshResults();
 }
 
 void LauncherBridge::setupIpcdClient() {
@@ -154,11 +209,22 @@ void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool vi
 }
 
 void LauncherBridge::scanDesktopApps() {
-    const QStringList appDirs = {
-        QStringLiteral("/usr/share/applications"),
-        QStringLiteral("/usr/local/share/applications"),
-        QDir::homePath() + QStringLiteral("/.local/share/applications")
-    };
+    m_allApps = m_builtInApps;
+
+    QStringList appDirs;
+    const QByteArray xdgDataHome = qgetenv("XDG_DATA_HOME");
+    if (!xdgDataHome.isEmpty()) {
+        const QString xdgDir = QString::fromUtf8(xdgDataHome);
+        appDirs << (xdgDir + QStringLiteral("/applications"))
+                << (xdgDir + QStringLiteral("/flatpak/exports/share/applications"));
+    } else {
+        const QString home = QDir::homePath();
+        appDirs << (home + QStringLiteral("/.local/share/applications"))
+                << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"));
+    }
+    appDirs << QStringLiteral("/var/lib/flatpak/exports/share/applications")
+            << QStringLiteral("/usr/local/share/applications")
+            << QStringLiteral("/usr/share/applications");
 
     for (const auto& dirPath : appDirs) {
         QDir appsDir(dirPath);
@@ -171,6 +237,7 @@ void LauncherBridge::scanDesktopApps() {
 
             QString name, exec, icon, comment;
             bool noDisplay = false;
+            bool hidden = false;
             bool isDesktopEntry = false;
             bool terminal = false;
 
@@ -198,12 +265,14 @@ void LauncherBridge::scanDesktopApps() {
                     comment = line.mid(8).trimmed();
                 } else if (line.startsWith(QStringLiteral("Terminal=true"))) {
                     terminal = true;
-                } else if (line.startsWith(QStringLiteral("NoDisplay=true"))) {
+                } else if (line.startsWith(QStringLiteral("NoDisplay=true")) || line == QStringLiteral("NoDisplay=1")) {
                     noDisplay = true;
+                } else if (line.startsWith(QStringLiteral("Hidden=true")) || line == QStringLiteral("Hidden=1")) {
+                    hidden = true;
                 }
             }
 
-            if (!noDisplay && !name.isEmpty() && !exec.isEmpty()) {
+            if (!noDisplay && !hidden && !name.isEmpty() && !exec.isEmpty()) {
                 // Check if already in list
                 bool duplicate = false;
                 for (const auto& app : m_allApps) {
@@ -364,6 +433,28 @@ void LauncherBridge::notifyVisibilityChanged(bool visible) {
     QDBusConnection::sessionBus().send(msg);
 }
 
+void LauncherBridge::sendAppLaunchingIpc(const QString& appId) {
+    if (appId.isEmpty()) return;
+    if (!m_ipcSocket || m_ipcSocket->state() != QLocalSocket::ConnectedState) {
+        tryConnectIpcd();
+        return;
+    }
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::AppLaunchStartedPayload pld;
+    } __attribute__((packed)) msg{};
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    QByteArray utf8 = appId.toUtf8();
+    std::strncpy(msg.pld.app_id, utf8.constData(), sizeof(msg.pld.app_id) - 1);
+
+    const char* raw = reinterpret_cast<const char*>(&msg);
+    m_ipcSocket->write(raw, sizeof(msg));
+    m_ipcSocket->flush();
+}
+
 void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     enrichEnvironmentWithRuntime(env);
@@ -373,7 +464,9 @@ void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
         process.setProgram(QStringLiteral("tinexus-terminal"));
         process.setArguments({QStringLiteral("-e"), execCmd});
         process.setProcessEnvironment(env);
-        process.startDetached();
+        if (process.startDetached()) {
+            sendAppLaunchingIpc(QStringLiteral("tinexus-terminal"));
+        }
     } else {
         QStringList args = QProcess::splitCommand(execCmd);
         if (!args.isEmpty()) {
@@ -382,7 +475,9 @@ void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
             process.setProgram(prog);
             process.setArguments(args);
             process.setProcessEnvironment(env);
-            process.startDetached();
+            if (process.startDetached()) {
+                sendAppLaunchingIpc(execCmd);
+            }
         }
     }
 }
@@ -501,6 +596,9 @@ QVariantList LauncherBridge::resultsList() const {
         QString iconUrl;
         if (!resolvedIcon.isEmpty() && tinexus::common::ui::AppIconProvider::canResolveIcon(resolvedIcon)) {
             iconUrl = QStringLiteral("image://tinexus/") + resolvedIcon;
+            if (m_iconRevision > 0) {
+                iconUrl += QStringLiteral("?rev=") + QString::number(m_iconRevision);
+            }
         }
 
         QVariantMap map;

@@ -9,6 +9,7 @@
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
+#include <QtCore/QFileSystemWatcher>
 #include <QtGui/QRegion>
 #include <memory>
 #include <string>
@@ -17,6 +18,10 @@
 class QQuickWindow;
 class QLocalSocket;
 class QTimer;
+
+namespace tinexus::common::ui {
+class AppIconProvider;
+}
 
 namespace tinexus::launcher {
 
@@ -43,6 +48,7 @@ public:
     ~LauncherBridge() override;
 
     void setLauncherWindow(QQuickWindow* window);
+    void setAppIconProvider(tinexus::common::ui::AppIconProvider* provider);
 
     [[nodiscard]] QString query() const { return m_query; }
     [[nodiscard]] int selectedIndex() const { return m_selectedIndex; }
@@ -65,6 +71,7 @@ public:
     Q_INVOKABLE void pinToDock(int idx);
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
+    Q_INVOKABLE void reloadAppsAndIcons();
 
     // Test Harness Support
     void setAllApps(const std::vector<LauncherItem>& apps);
@@ -82,18 +89,25 @@ signals:
 private:
     void refreshResults();
     void scanDesktopApps();
+    void setupAppAndIconWatcher();
     void spawnApp(const QString& execCmd, bool inTerminal);
     void setupIpcdClient();
     void tryConnectIpcd();
     void sendLauncherBlurIpc(int x, int y, int w, int h, double cornerRadius, bool visible);
+    void sendAppLaunchingIpc(const QString& appId);
 
     QString m_query;
     int     m_selectedIndex{0};
     bool    m_reducedMotion{false};
     bool    m_lastBroadcastVisible{false};
 
+    std::vector<LauncherItem> m_builtInApps;
     std::vector<LauncherItem> m_allApps;
     std::vector<LauncherItem> m_results;
+    QFileSystemWatcher m_appWatcher;
+    QTimer* m_appWatchDebounceTimer{nullptr};
+    tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};
+    int     m_iconRevision{0};
 
     struct BlurProtocolState;
     std::unique_ptr<BlurProtocolState> m_blurState;

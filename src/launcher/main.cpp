@@ -147,7 +147,9 @@ int main(int argc, char* argv[]) {
     tinexus::launcher::LauncherBridge bridge;
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    auto* appIconProvider = new tinexus::common::ui::AppIconProvider();
+    bridge.setAppIconProvider(appIconProvider);
+    engine.addImageProvider(QStringLiteral("tinexus"), appIconProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;

@@ -53,6 +53,9 @@ struct DockIconItem {
     int     toplevelCount{0};
     uint32_t badgeCount{0};
     bool    needsAttention{false};
+    bool    isLaunching{false};
+    qint64  launchStartMs{0};
+    qint64  lastBounceHopMs{0};
 
     tinexus::animation::SpringState scaleSpring{};
     tinexus::animation::SpringState bounceSpring{};
@@ -228,6 +231,8 @@ private:
     void requestAnimation();
     void loadConfig();
     void saveConfig();
+    void setupAppAndIconWatcher();
+    void sendAppLaunchingIpc(const QString& appId);
 
     std::vector<DockIconItem> m_icons;
     DockModel* m_model{nullptr};
@@ -249,8 +254,10 @@ private:
 
     QTimer m_animTimer;
     QTimer m_hoverTimer;
+    QTimer m_appWatchDebounceTimer;
     QElapsedTimer m_animClock;
     QFileSystemWatcher m_trashWatcher;
+    QFileSystemWatcher m_appWatcher;
     QDBusInterface* m_compIface{nullptr};
     DockAdaptor* m_dockAdaptor{nullptr};
     QLocalSocket* m_ipcSocket{nullptr};

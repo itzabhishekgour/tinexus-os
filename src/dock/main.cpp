@@ -127,7 +127,9 @@ int main(int argc, char* argv[]) {
 
     // ── QML Engine ───────────────────────────────────────────────────────────
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::dock::DockIconProvider());
+    auto* dockIconProvider = new tinexus::dock::DockIconProvider();
+    dockModel.setIconProvider(dockIconProvider);
+    engine.addImageProvider(QStringLiteral("tinexus"), dockIconProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"),      &bridge);
     engine.rootContext()->setContextProperty(QStringLiteral("dockModel"),   &dockModel);
     engine.rootContext()->setContextProperty(QStringLiteral("tracker"),     &tracker);

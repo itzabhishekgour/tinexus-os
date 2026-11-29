@@ -14,8 +14,10 @@
 
 #include <QtCore/QProcess>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QUrl>
+#include <QtCore/QDateTime>
 #include <QtCore/QCoreApplication>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusInterface>
@@ -27,6 +29,7 @@
 #include <common/AppId.hpp>
 #include "ipcd/protocol/header.hpp"
 #include "ipcd/protocol/dock_protocol.hpp"
+#include "ipcd/protocol/display_protocol.hpp"
 #include <files/trash_manager.hpp>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -82,6 +85,19 @@ DockBridge::DockBridge(QObject* parent)
     connect(&m_trashWatcher, &QFileSystemWatcher::directoryChanged, this, &DockBridge::updateTrashBadge);
     updateTrashBadge();
 
+    m_appWatchDebounceTimer.setSingleShot(true);
+    m_appWatchDebounceTimer.setInterval(250);
+    connect(&m_appWatchDebounceTimer, &QTimer::timeout, this, [this]() {
+        setupAppAndIconWatcher();
+        if (m_model) {
+            m_model->refreshDesktopEntriesAndIcons();
+        }
+    });
+    connect(&m_appWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString&) {
+        m_appWatchDebounceTimer.start();
+    });
+    setupAppAndIconWatcher();
+
     connect(&m_animTimer, &QTimer::timeout, this, &DockBridge::onAnimationTimer);
     // m_animTimer starts strictly on-demand (hover/bounce) and stops when static (0% idle CPU)
 
@@ -110,6 +126,36 @@ void DockBridge::reloadAppearance() {
         m_accentColor = nextAccent;
         m_darkMode = nextDark;
         emit appearanceChanged();
+    }
+}
+
+void DockBridge::setupAppAndIconWatcher() {
+    QStringList dirs = {
+        QStringLiteral("/usr/share/applications"),
+        QStringLiteral("/usr/local/share/applications"),
+        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+        QStringLiteral("/usr/share/icons/hicolor"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+        QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
+        QStringLiteral("/usr/share/pixmaps"),
+    };
+    const QString home = QDir::homePath();
+    if (!home.isEmpty()) {
+        QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
+        dirs << (home + QStringLiteral("/.local/share/applications"))
+             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
+             << (home + QStringLiteral("/.local/share/icons"))
+             << (home + QStringLiteral("/.local/share"));
+    }
+    const QStringList currentlyWatched = m_appWatcher.directories();
+    for (const auto& dir : dirs) {
+        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
+            m_appWatcher.addPath(dir);
+        }
     }
 }
 
@@ -161,6 +207,7 @@ QVariantList DockBridge::iconsList() const {
         map[QStringLiteral("isRunning")]     = (icon.toplevelCount > 0 || icon.appState != DockIconAppState::NotRunning);
         map[QStringLiteral("isActive")]      = (icon.appState == DockIconAppState::RunningFocused);
         map[QStringLiteral("needsAttention")] = icon.needsAttention;
+        map[QStringLiteral("isLaunching")]   = icon.isLaunching;
         map[QStringLiteral("isSeparator")]   = (icon.iconType == QStringLiteral("separator"));
         map[QStringLiteral("isDropTarget")]  = (m_dropTargetIndex == static_cast<int>(i));
         list.append(map);
@@ -310,15 +357,44 @@ void DockBridge::resetHover() {
 }
 
 void DockBridge::tickAnimations(double dt) {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     if (m_reducedMotion) {
         if (m_animTimer.isActive()) {
             m_animTimer.stop();
+        }
+        bool launchChanged = false;
+        for (auto& icon : m_icons) {
+            if (icon.isLaunching &&
+                (icon.toplevelCount > 0 ||
+                 icon.appState != DockIconAppState::NotRunning ||
+                 (nowMs - icon.launchStartMs) >= 8000)) {
+                icon.isLaunching = false;
+                launchChanged = true;
+            }
+        }
+        if (launchChanged) {
+            emit iconsChanged();
         }
         return;
     }
 
     bool animating = false;
+    bool launchStateCleared = false;
     for (auto& icon : m_icons) {
+        if (icon.isLaunching) {
+            if (icon.toplevelCount > 0 ||
+                icon.appState != DockIconAppState::NotRunning ||
+                (nowMs - icon.launchStartMs) >= 8000) {
+                icon.isLaunching = false;
+                launchStateCleared = true;
+            } else {
+                animating = true;
+                if ((nowMs - icon.lastBounceHopMs) >= 620 && icon.bounceSpring.value < 0.06) {
+                    icon.bounceSpring.reset(0.42, 0.0);
+                    icon.lastBounceHopMs = nowMs;
+                }
+            }
+        }
         bool s = icon.scaleSpring.step(dt);
         bool b = icon.bounceSpring.step(dt, 420.0, 12.5);
         if (!s || !b) animating = true;
@@ -333,8 +409,13 @@ void DockBridge::tickAnimations(double dt) {
             m_animTimer.stop();
         }
         recomputeLayout(true);
-        emit layoutChanged();
-        emit iconsChanged();
+        if (launchStateCleared) {
+            emit layoutChanged();
+            emit iconsChanged();
+        } else {
+            emit layoutChanged();
+            emit iconsChanged();
+        }
     }
 }
 
@@ -370,14 +451,26 @@ void DockBridge::syncFromModel() {
     if (!m_model) return;
     const auto& items = m_model->mergedItems();
 
-    std::unordered_map<std::string, std::pair<tinexus::animation::SpringState, tinexus::animation::SpringState>> prevSprings;
+    struct SavedIconAnim {
+        tinexus::animation::SpringState scaleSpring;
+        tinexus::animation::SpringState bounceSpring;
+        bool isLaunching{false};
+        qint64 launchStartMs{0};
+        qint64 lastBounceHopMs{0};
+    };
+    std::unordered_map<std::string, SavedIconAnim> prevSprings;
     for (const auto& old : m_icons) {
-        prevSprings[old.appId.toStdString()] = {old.scaleSpring, old.bounceSpring};
+        prevSprings[old.appId.toStdString()] = {
+            old.scaleSpring, old.bounceSpring,
+            old.isLaunching, old.launchStartMs, old.lastBounceHopMs
+        };
     }
 
     std::vector<DockIconItem> newIcons;
     newIcons.reserve(items.size());
 
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    bool anyLaunching = false;
     for (const auto& item : items) {
         DockIconAppState st = DockIconAppState::NotRunning;
         switch (item.appState) {
@@ -393,12 +486,20 @@ void DockBridge::syncFromModel() {
 
         auto it = prevSprings.find(item.appId.toStdString());
         if (it != prevSprings.end()) {
-            icon.scaleSpring  = it->second.first;
-            icon.bounceSpring = it->second.second;
+            icon.scaleSpring     = it->second.scaleSpring;
+            icon.bounceSpring    = it->second.bounceSpring;
+            icon.isLaunching     = it->second.isLaunching;
+            icon.launchStartMs   = it->second.launchStartMs;
+            icon.lastBounceHopMs = it->second.lastBounceHopMs;
+            if (icon.isLaunching &&
+                (icon.toplevelCount > 0 || icon.appState != DockIconAppState::NotRunning || (nowMs - icon.launchStartMs) >= 8000)) {
+                icon.isLaunching = false;
+            }
         } else {
             icon.scaleSpring.reset(1.0, 1.0);
             icon.bounceSpring.reset(0.0, 0.0);
         }
+        if (icon.isLaunching) anyLaunching = true;
         newIcons.push_back(std::move(icon));
     }
 
@@ -406,6 +507,9 @@ void DockBridge::syncFromModel() {
     recomputeLayout();
     emit layoutChanged();
     emit iconsChanged();
+    if (anyLaunching) {
+        requestAnimation();
+    }
 }
 
 void DockBridge::attachMenuPopup(DockMenuPopup* popup) {
@@ -667,8 +771,32 @@ void DockBridge::activateApp(const QString& appId) {
         m_model->setNeedsAttention(icon.appId, false);
     }
 
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    icon.isLaunching     = true;
+    icon.launchStartMs   = nowMs;
+    icon.lastBounceHopMs = nowMs;
+
     spawnApp(icon.exec);
-    if (!m_reducedMotion) { icon.bounceSpring.reset(0.46, 0.0); requestAnimation(); }
+    sendAppLaunchingIpc(!icon.appId.isEmpty() ? icon.appId : icon.exec);
+    if (!m_reducedMotion) {
+        icon.bounceSpring.reset(0.46, 0.0);
+        requestAnimation();
+    }
+    emit iconsChanged();
+}
+
+void DockBridge::sendAppLaunchingIpc(const QString& appId) {
+    if (appId.isEmpty()) return;
+    if (!m_ipcSocket || m_ipcSocket->state() != QLocalSocket::ConnectedState) {
+        tryConnectIpcd();
+        return;
+    }
+    tinexus::ipcd::protocol::AppLaunchStartedPayload pld{};
+    QByteArray utf8 = appId.toUtf8();
+    std::strncpy(pld.app_id, utf8.constData(), sizeof(pld.app_id) - 1);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED),
+                 &pld, sizeof(pld));
+    m_ipcSocket->flush();
 }
 
 void DockBridge::requestContextMenu(int index) {
@@ -965,6 +1093,9 @@ void DockBridge::updateIconState(const QString& appId, DockIconAppState state) {
     for (auto& icon : m_icons) {
         if (icon.appId == appId) {
             icon.appState = state;
+            if (state != DockIconAppState::NotRunning) {
+                icon.isLaunching = false;
+            }
             emit iconsChanged();
             if (m_dockAdaptor) {
                 emit m_dockAdaptor->AppStateChanged(appId, static_cast<int>(state));
