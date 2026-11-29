@@ -1090,9 +1090,22 @@ Window {
                                     color: sidebarItemRect.isCurrent ? rootWindow.accentColor : (sbMouse.pressed ? Qt.rgba(1, 1, 1, 0.16) : (sbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent"))
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
+                                    MouseArea {
+                                        id: sbMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (typeof bridge !== "undefined" && modelData.path) {
+                                                bridge.cd(modelData.path)
+                                            }
+                                        }
+                                    }
+
                                     Row {
                                         anchors.fill: parent
                                         anchors.leftMargin: 8
+                                        anchors.rightMargin: 6
                                         spacing: 8
                                         anchors.verticalCenter: parent.verticalCenter
 
@@ -1109,18 +1122,45 @@ Window {
                                             font.family: "Inter"
                                             font.pixelSize: 13
                                             font.weight: sidebarItemRect.isCurrent ? Font.Medium : Font.Normal
+                                            elide: Text.ElideRight
+                                            width: modelData.canEject ? (parent.width - 52) : (parent.width - 28)
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
-                                    }
 
-                                    MouseArea {
-                                        id: sbMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (typeof bridge !== "undefined" && modelData.path) {
-                                                bridge.cd(modelData.path)
+                                        // 1-click safe Eject button for removable external drives
+                                        Rectangle {
+                                            visible: modelData.canEject === true
+                                            width: 22
+                                            height: 22
+                                            radius: 6
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            color: ejectMouse.pressed
+                                                   ? Qt.rgba(1, 1, 1, 0.25)
+                                                   : (ejectMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                                            ToolTip.visible: ejectMouse.containsMouse
+                                            ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                                          ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
+                                                          : ("Eject " + modelData.label)
+                                            ToolTip.delay: 350
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\u23CF"
+                                                color: ejectMouse.containsMouse ? "#FFFFFF" : "#A0A8B8"
+                                                font.pixelSize: 11
+                                            }
+
+                                            MouseArea {
+                                                id: ejectMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: function(mouse) {
+                                                    mouse.accepted = true
+                                                    if (typeof bridge !== "undefined") {
+                                                        bridge.ejectDevice(modelData.path, modelData.deviceNode ? modelData.deviceNode : "")
+                                                    }
+                                                }
                                             }
                                         }
                                     }

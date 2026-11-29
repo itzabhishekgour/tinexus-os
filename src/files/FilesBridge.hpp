@@ -10,6 +10,7 @@
 #include <QtCore/QStringList>
 #include <QtCore/QSocketNotifier>
 #include <QtCore/QFileSystemWatcher>
+#include <QtCore/QTimer>
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <vector>
@@ -29,7 +30,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString homePath READ homePath CONSTANT)
     Q_PROPERTY(bool isInTrash READ isInTrash NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
-    Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations CONSTANT)
+    Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList fileList READ fileList NOTIFY fileListChanged)
     Q_PROPERTY(QVariantList columnsData READ columnsData NOTIFY columnsDataChanged)
     Q_PROPERTY(int columnsVersion READ columnsVersion NOTIFY columnsDataChanged)
@@ -204,12 +205,14 @@ public:
     Q_INVOKABLE void setTagOnItem(const QString& path, const QString& tagName);
     Q_INVOKABLE QString getTagForItem(const QString& path) const;
     Q_INVOKABLE void reloadAppearance();
+    Q_INVOKABLE bool ejectDevice(const QString& mountPath, const QString& deviceNode = QString());
 
     QString accentColor() const { return m_accentColor; }
     bool darkMode() const { return m_darkMode; }
 
 signals:
     void appearanceChanged();
+    void sidebarLocationsChanged();
     void currentPathChanged();
     void fileListChanged();
     void columnsDataChanged();
@@ -323,6 +326,16 @@ private:
     QString m_accentColor{QStringLiteral("#0A84FF")};
     bool m_darkMode{true};
     QFileSystemWatcher m_settingsWatcher;
+    QFileSystemWatcher m_mediaWatcher;
+    QTimer m_storageDebounceTimer;
+    QSocketNotifier* m_mountinfoNotifier{nullptr};
+    int m_mountinfoFd{-1};
+
+private slots:
+    void onStorageMountsChanged();
+
+private:
+    void setupStorageMonitor();
 };
 
 

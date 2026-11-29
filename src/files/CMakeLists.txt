@@ -6,6 +6,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Quick
     Qml
     Svg
+    DBus
     WaylandClient
 )
 
@@ -39,6 +40,7 @@ target_link_libraries(tinexus-files PRIVATE
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
+    Qt6::DBus
     Qt6::WaylandClient
 )
 
@@ -66,6 +68,7 @@ target_link_libraries(test-files-live PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-files-live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -91,6 +94,7 @@ target_link_libraries(test-phase1-sort-tag PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase1-sort-tag PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -116,6 +120,7 @@ target_link_libraries(test-phase2-async PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase2-async PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -141,6 +146,7 @@ target_link_libraries(test-phase2b-conflict PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase2b-conflict PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -166,6 +172,7 @@ target_link_libraries(test-phase3-search PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase3-search PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -191,6 +198,7 @@ target_link_libraries(test-phase4-tabs PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase4-tabs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -216,6 +224,7 @@ target_link_libraries(test-phase5-multiselect PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase5-multiselect PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -241,6 +250,7 @@ target_link_libraries(test-phase6-watcher PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase6-watcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -266,6 +276,7 @@ target_link_libraries(test-phase7-shortcuts PRIVATE
     tinexus_warnings
     Qt6::Core
     Qt6::Gui
+    Qt6::DBus
 )
 set_target_properties(test-phase7-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 

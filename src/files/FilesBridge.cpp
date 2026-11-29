@@ -10,11 +10,17 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QMetaObject>
+#include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QStorageInfo>
+#include <QtDBus/QDBusConnection>
+#include <fcntl.h>
 #include <algorithm>
 #include <filesystem>
+#include <set>
 
 namespace tinexus::files {
 
@@ -145,6 +151,8 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
             m_settingsWatcher.addPath(settingsFile);
         }
     });
+
+    setupStorageMonitor();
 }
 
 void FilesBridge::reloadAppearance() {
@@ -163,6 +171,10 @@ FilesBridge::~FilesBridge() {
     if (m_inotifyFd >= 0) {
         ::close(m_inotifyFd);
         m_inotifyFd = -1;
+    }
+    if (m_mountinfoFd >= 0) {
+        ::close(m_mountinfoFd);
+        m_mountinfoFd = -1;
     }
     clearSearch();
     cancelCurrentOperation();
@@ -245,14 +257,28 @@ QVariantList FilesBridge::sidebarLocations() const {
     QString home = homePath();
 
     auto addLoc = [&](const QString& label, const QString& path, const QString& iconKind, bool isHeader,
-                      const QString& iconName = QString()) {
+                      const QString& iconName = QString(), bool canEject = false,
+                      const QString& deviceNode = QString(), const QString& sizeStr = QString()) {
         QVariantMap m;
         m[QStringLiteral("label")] = label;
         m[QStringLiteral("path")] = path;
         m[QStringLiteral("iconKind")] = iconKind;
         m[QStringLiteral("iconName")] = iconName;
         m[QStringLiteral("isHeader")] = isHeader;
+        m[QStringLiteral("canEject")] = canEject;
+        m[QStringLiteral("deviceNode")] = deviceNode;
+        m[QStringLiteral("sizeStr")] = sizeStr;
         locations.append(m);
+    };
+
+    auto formatVolumeSize = [](qint64 bytes) -> QString {
+        if (bytes <= 0) return QString();
+        constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+        constexpr double kMiB = 1024.0 * 1024.0;
+        if (bytes >= static_cast<qint64>(kGiB)) {
+            return QString::number(static_cast<double>(bytes) / kGiB, 'f', 1) + QStringLiteral(" GB");
+        }
+        return QString::number(std::max<qint64>(1, bytes / static_cast<qint64>(kMiB))) + QStringLiteral(" MB");
     };
 
     // FAVORITES
@@ -269,21 +295,111 @@ QVariantList FilesBridge::sidebarLocations() const {
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
     addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("folder"), false, QStringLiteral("drive-harddisk"));
 
+    // EXTERNAL STORAGE — live QStorageInfo volumes + /media /mnt /run/media fallback
+    struct ExternalEntry {
+        QString label;
+        QString path;
+        QString deviceNode;
+        QString sizeStr;
+        bool canEject{false};
+    };
+    QList<ExternalEntry> externalVolumes;
+    std::set<QString> seenPaths;
+
+    for (const QStorageInfo& vol : QStorageInfo::mountedVolumes()) {
+        if (!vol.isValid() || !vol.isReady()) continue;
+        const QString root = QDir::cleanPath(vol.rootPath());
+        if (root.isEmpty() || root == QStringLiteral("/")) continue;
+        if (root.startsWith(QStringLiteral("/boot")) ||
+            root.startsWith(QStringLiteral("/snap")) ||
+            root.startsWith(QStringLiteral("/var")) ||
+            root.startsWith(QStringLiteral("/usr")) ||
+            root.startsWith(QStringLiteral("/dev")) ||
+            root.startsWith(QStringLiteral("/proc")) ||
+            root.startsWith(QStringLiteral("/sys")) ||
+            root == QStringLiteral("/tmp") ||
+            (root.startsWith(QStringLiteral("/run")) && !root.startsWith(QStringLiteral("/run/media")))) {
+            continue;
+        }
+
+        const QString fsType = QString::fromLatin1(vol.fileSystemType()).toLower();
+        if (fsType == QStringLiteral("overlay") || fsType == QStringLiteral("squashfs") ||
+            fsType == QStringLiteral("tmpfs") || fsType == QStringLiteral("devtmpfs") ||
+            fsType == QStringLiteral("proc") || fsType == QStringLiteral("sysfs") ||
+            fsType == QStringLiteral("cgroup2") || fsType == QStringLiteral("efivarfs") ||
+            fsType == QStringLiteral("iso9660")) {
+            // Allow iso9660 under /media or /run/media (mounted USB ISOs), skip system live-medium ISO elsewhere
+            if (fsType != QStringLiteral("iso9660") ||
+                (!root.startsWith(QStringLiteral("/media/")) && !root.startsWith(QStringLiteral("/run/media/")))) {
+                continue;
+            }
+        }
+
+        const QString dev = QString::fromUtf8(vol.device());
+        const bool isMediaMount = root.startsWith(QStringLiteral("/media/")) ||
+                                  root.startsWith(QStringLiteral("/run/media/")) ||
+                                  root.startsWith(QStringLiteral("/mnt/"));
+        const bool isBlockDev = dev.startsWith(QStringLiteral("/dev/sd")) ||
+                                dev.startsWith(QStringLiteral("/dev/nvme")) ||
+                                dev.startsWith(QStringLiteral("/dev/mmcblk"));
+        if (!isMediaMount && !isBlockDev) continue;
+
+        if (seenPaths.insert(root).second) {
+            QString label = vol.name().trimmed();
+            if (label.isEmpty()) label = QFileInfo(root).fileName();
+            if (label.isEmpty()) label = vol.displayName();
+            externalVolumes.push_back(ExternalEntry{
+                label,
+                root,
+                dev,
+                formatVolumeSize(vol.bytesTotal()),
+                true
+            });
+        }
+    }
+
     for (const auto& rootLoc : {QStringLiteral("/media"), QStringLiteral("/mnt"), QStringLiteral("/run/media")}) {
         QDir rootDir(rootLoc);
-        if (rootDir.exists()) {
-            const auto list = rootDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-            for (const auto& d : list) {
-                if (rootLoc == QStringLiteral("/run/media")) {
-                    QDir sub(d.absoluteFilePath());
-                    const auto subList = sub.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-                    for (const auto& sd : subList) {
-                        addLoc(sd.fileName(), sd.absoluteFilePath(), QStringLiteral("archive"), false, QStringLiteral("drive-removable-media"));
+        if (!rootDir.exists()) continue;
+        const auto list = rootDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const auto& d : list) {
+            if (rootLoc == QStringLiteral("/run/media")) {
+                QDir sub(d.absoluteFilePath());
+                const auto subList = sub.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+                for (const auto& sd : subList) {
+                    const QString clean = QDir::cleanPath(sd.absoluteFilePath());
+                    if (seenPaths.insert(clean).second) {
+                        QStorageInfo st(clean);
+                        const QString dev = st.isValid() ? QString::fromUtf8(st.device()) : QString();
+                        externalVolumes.push_back(ExternalEntry{
+                            sd.fileName(), clean, dev, formatVolumeSize(st.bytesTotal()), !dev.isEmpty()
+                        });
                     }
-                } else {
-                    addLoc(d.fileName(), d.absoluteFilePath(), QStringLiteral("archive"), false, QStringLiteral("drive-removable-media"));
+                }
+            } else {
+                const QString clean = QDir::cleanPath(d.absoluteFilePath());
+                if (seenPaths.insert(clean).second) {
+                    QStorageInfo st(clean);
+                    const QString dev = st.isValid() ? QString::fromUtf8(st.device()) : QString();
+                    externalVolumes.push_back(ExternalEntry{
+                        d.fileName(), clean, dev, formatVolumeSize(st.bytesTotal()), !dev.isEmpty()
+                    });
                 }
             }
+        }
+    }
+
+    if (!externalVolumes.isEmpty()) {
+        addLoc(QStringLiteral("EXTERNAL STORAGE"), QString(), QString(), true);
+        for (const auto& ev : externalVolumes) {
+            addLoc(ev.label,
+                   ev.path,
+                   QStringLiteral("archive"),
+                   false,
+                   QStringLiteral("drive-removable-media"),
+                   ev.canEject,
+                   ev.deviceNode,
+                   ev.sizeStr);
         }
     }
 
@@ -292,6 +408,169 @@ QVariantList FilesBridge::sidebarLocations() const {
     addLoc(QStringLiteral("Trash"), home + QStringLiteral("/.local/share/Trash/files"), QStringLiteral("file"), false, QStringLiteral("user-trash"));
 
     return locations;
+}
+
+void FilesBridge::setupStorageMonitor() {
+    m_storageDebounceTimer.setSingleShot(true);
+    m_storageDebounceTimer.setInterval(150);
+    connect(&m_storageDebounceTimer, &QTimer::timeout, this, &FilesBridge::onStorageMountsChanged);
+
+    connect(&m_mediaWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString&) {
+        m_storageDebounceTimer.start();
+    });
+
+    const QString userName = qEnvironmentVariable("USER");
+    QStringList watchDirs = {
+        QStringLiteral("/media"),
+        QStringLiteral("/run/media"),
+        QStringLiteral("/mnt"),
+    };
+    if (!userName.isEmpty()) {
+        watchDirs << (QStringLiteral("/media/") + userName)
+                  << (QStringLiteral("/run/media/") + userName);
+    }
+    for (const auto& dir : watchDirs) {
+        if (QFileInfo(dir).isDir() && !m_mediaWatcher.directories().contains(dir)) {
+            m_mediaWatcher.addPath(dir);
+        }
+    }
+
+    // Monitor kernel /proc/self/mountinfo POLLPRI/POLLERR events for instant mount/unmount updates
+    m_mountinfoFd = ::open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+    if (m_mountinfoFd >= 0) {
+        m_mountinfoNotifier = new QSocketNotifier(m_mountinfoFd, QSocketNotifier::Exception, this);
+        connect(m_mountinfoNotifier, &QSocketNotifier::activated, this, [this](QSocketDescriptor) {
+            m_storageDebounceTimer.start();
+        });
+    }
+
+    auto sysBus = QDBusConnection::systemBus();
+    if (sysBus.isConnected()) {
+        sysBus.connect(
+            QStringLiteral("org.freedesktop.UDisks2"),
+            QStringLiteral("/org/freedesktop/UDisks2"),
+            QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+            QStringLiteral("InterfacesAdded"),
+            this,
+            SLOT(onStorageMountsChanged())
+        );
+        sysBus.connect(
+            QStringLiteral("org.freedesktop.UDisks2"),
+            QStringLiteral("/org/freedesktop/UDisks2"),
+            QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+            QStringLiteral("InterfacesRemoved"),
+            this,
+            SLOT(onStorageMountsChanged())
+        );
+    }
+}
+
+void FilesBridge::onStorageMountsChanged() {
+    const QString userName = qEnvironmentVariable("USER");
+    for (const auto& dir : {
+             QStringLiteral("/media"),
+             QStringLiteral("/run/media"),
+             QStringLiteral("/mnt"),
+             userName.isEmpty() ? QString() : (QStringLiteral("/media/") + userName),
+             userName.isEmpty() ? QString() : (QStringLiteral("/run/media/") + userName),
+         }) {
+        if (!dir.isEmpty() && QFileInfo(dir).isDir() && !m_mediaWatcher.directories().contains(dir)) {
+            m_mediaWatcher.addPath(dir);
+        }
+    }
+    emit sidebarLocationsChanged();
+}
+
+bool FilesBridge::ejectDevice(const QString& mountPath, const QString& deviceNode) {
+    const QString cleanMount = QDir::cleanPath(mountPath);
+    if (cleanMount.isEmpty() || cleanMount == QStringLiteral("/")) {
+        return false;
+    }
+
+    // Release active inotify watch and navigate any open tabs out of the USB mount first
+    const QString fallbackHome = homePath();
+    auto isInsideMount = [&cleanMount](const QString& p) {
+        return p == cleanMount || p.startsWith(cleanMount + QLatin1Char('/'));
+    };
+    if (isInsideMount(m_currentPath)) {
+        unwatchDirectory();
+        cd(fallbackHome);
+    }
+    bool tabsUpdated = false;
+    for (auto& tab : m_tabs) {
+        if (isInsideMount(tab.currentPath)) {
+            tab.currentPath = fallbackHome;
+            tab.title = QFileInfo(fallbackHome).fileName();
+            tabsUpdated = true;
+        }
+    }
+    if (tabsUpdated) {
+        emit tabsChanged();
+    }
+
+    QString dev = deviceNode.trimmed();
+    if (dev.isEmpty()) {
+        QStorageInfo st(cleanMount);
+        if (st.isValid()) {
+            dev = QString::fromUtf8(st.device());
+        }
+    }
+
+    QString driveDev = dev;
+    if (driveDev.startsWith(QStringLiteral("/dev/"))) {
+        // Strip partition suffix to obtain the physical parent drive for safe power-off
+        if (driveDev.contains(QStringLiteral("nvme")) || driveDev.contains(QStringLiteral("mmcblk"))) {
+            const qsizetype pIdx = driveDev.lastIndexOf(QLatin1Char('p'));
+            if (pIdx > 5) {
+                bool ok = false;
+                driveDev.mid(pIdx + 1).toInt(&ok);
+                if (ok) driveDev = driveDev.left(pIdx);
+            }
+        } else {
+            while (!driveDev.isEmpty() && driveDev.back().isDigit()) {
+                driveDev.chop(1);
+            }
+        }
+    }
+
+    QPointer<FilesBridge> self(this);
+    std::thread([self, cleanMount, dev, driveDev]() {
+        bool unmounted = false;
+        if (QFileInfo::exists(QStringLiteral("/usr/bin/udisksctl")) && dev.startsWith(QStringLiteral("/dev/"))) {
+            QProcess proc;
+            proc.start(QStringLiteral("/usr/bin/udisksctl"),
+                       {QStringLiteral("unmount"), QStringLiteral("-b"), dev, QStringLiteral("--no-user-interaction")});
+            proc.waitForFinished(12000);
+            unmounted = (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0);
+            if (unmounted && driveDev.startsWith(QStringLiteral("/dev/"))) {
+                QProcess poProc;
+                poProc.start(QStringLiteral("/usr/bin/udisksctl"),
+                             {QStringLiteral("power-off"), QStringLiteral("-b"), driveDev, QStringLiteral("--no-user-interaction")});
+                poProc.waitForFinished(8000);
+            }
+        }
+        if (!unmounted && QFileInfo::exists(QStringLiteral("/usr/bin/gio"))) {
+            QProcess proc;
+            proc.start(QStringLiteral("/usr/bin/gio"), {QStringLiteral("mount"), QStringLiteral("-u"), cleanMount});
+            proc.waitForFinished(10000);
+            unmounted = (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0);
+        }
+        if (!unmounted) {
+            QProcess proc;
+            proc.start(QStringLiteral("/bin/umount"), {cleanMount});
+            proc.waitForFinished(10000);
+        }
+
+        if (self) {
+            QMetaObject::invokeMethod(self, [self]() {
+                if (self) {
+                    emit self->sidebarLocationsChanged();
+                }
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+
+    return true;
 }
 
 void FilesBridge::rebuildColumnsData() {
