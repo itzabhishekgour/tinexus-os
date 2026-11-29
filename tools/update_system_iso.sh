@@ -15,7 +15,10 @@ NEW_ISO="$BUILD_DIR/Tinexus-x86_64-updated.iso"
 echo "[INFO] Ensuring mounts..."
 bash /workspace/tools/ensure_mounts.sh
 
-if mountpoint -q /mnt/workdisk; then
+VAR_TMP_AVAIL_MB=$(df -Pm /var/tmp 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+if [ "${VAR_TMP_AVAIL_MB:-0}" -ge 5120 ]; then
+    NEW_SQUASHFS="/var/tmp/rootfs.squashfs"
+elif mountpoint -q /mnt/workdisk; then
     NEW_SQUASHFS="/mnt/workdisk/rootfs.squashfs"
 else
     NEW_SQUASHFS="/dev/shm/rootfs.squashfs"
