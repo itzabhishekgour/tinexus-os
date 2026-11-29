@@ -94,8 +94,9 @@ struct WaylandBlurHelper {
                 org_kde_kwin_blur_release(blur);
                 blur = nullptr;
             }
-            if (bound_surface) {
-                org_kde_kwin_blur_manager_unset(manager, bound_surface);
+            struct wl_surface* target = bound_surface ? bound_surface : surface;
+            if (target) {
+                org_kde_kwin_blur_manager_unset(manager, target);
                 bound_surface = nullptr;
             }
             if (display) wl_display_flush(display);

@@ -2,6 +2,7 @@
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/DBusNames.hpp"
+#include "common/DisplayUtils.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
 #include <vector>
@@ -57,6 +58,9 @@ extern "C" {
 #define class c_class
 #include <wlr/xwayland/xwayland.h>
 #undef class
+#include <wlr/backend/libinput.h>
+#include <wlr/types/wlr_switch.h>
+#include <libinput.h>
 }
 
 #include "comp/input/seat_manager.hpp"
@@ -66,15 +70,19 @@ extern "C" {
 #include "comp/server/server.hpp"
 #include "comp/window/window_state.hpp"
 #include "comp/window/decoration_manager.hpp"
+#include "comp/window/decoration_assets.hpp"
 #include "comp/animation/animation_manager.hpp"
 #include "comp/render/frame_scheduler.hpp"
 #include "comp/workspace/workspace_manager.hpp"
 #include "comp/surface/blur_manager.hpp"
 #include "comp/surface/surface_manager.hpp"
 #include "common/AppId.hpp"
+#include "common/SplashRenderer.hpp"
+#include "common/TinexusLogo.hpp"
 #include <unistd.h>
 #include <cstdlib>
 #include <cstdarg>
+#include <csignal>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -324,6 +332,7 @@ public:
 
         // Inspect GL_RENDERER/GL_VENDOR from the active wlr_gles2_renderer EGL context
         // to reject software rasterizers (llvmpipe / softpipe / lavapipe).
+        std::string detected_gpu_name;
         auto is_software_gles2_renderer = [&](struct wlr_renderer* renderer) -> bool {
             if (!renderer || !wlr_renderer_is_gles2(renderer)) return false;
             struct wlr_egl* egl = wlr_gles2_renderer_get_egl(renderer);
@@ -343,6 +352,7 @@ public:
                 const char* gl_ren = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
                 std::string vendor_s = vendor ? vendor : "";
                 std::string ren_s = gl_ren ? gl_ren : "";
+                detected_gpu_name = tinexus::hardware::DisplayUtils::sanitize_gpu_name(ren_s);
                 log::info("[Renderer] Active GL vendor='{}', renderer='{}'", vendor_s, ren_s);
                 std::string lower_ren = to_lower_ascii(ren_s);
                 if (lower_ren.find("llvmpipe") != std::string::npos ||
@@ -569,6 +579,15 @@ public:
             if (rf_legacy.is_open()) {
                 rf_legacy << active_renderer_str << "\n";
             }
+            const std::string gpu_label = (active_renderer_str == "pixman")
+                ? "Pixman Software Rasterizer"
+                : detected_gpu_name;
+            if (!gpu_label.empty()) {
+                std::ofstream gf(tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
+                if (gf.is_open()) gf << gpu_label << "\n";
+                std::ofstream gf_legacy("/run/tinexus/gpu");
+                if (gf_legacy.is_open()) gf_legacy << gpu_label << "\n";
+            }
             if (active_renderer_str == "pixman") {
                 std::ofstream sf("/run/tinexus/safe_graphics_mode");
                 if (sf.is_open()) {
@@ -774,6 +793,15 @@ public:
             log::info("[Backend] wlr_pointer_gestures_v1 protocol initialized.");
         }
 
+        clock_gettime(CLOCK_MONOTONIC, &m_last_input_time);
+        reload_runtime_settings();
+        if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+            m_idle_timer = wl_event_loop_add_timer(loop, handle_idle_timer, this);
+            if (m_idle_timer) {
+                wl_event_source_timer_update(m_idle_timer, 1000);
+            }
+        }
+
         // Create wl_data_device_manager so Wayland clients (foot, etc.) can bind
         // clipboard / drag-and-drop protocol. Without this, clients report
         // "no clipboard available" even though the global appears in registry.
@@ -826,6 +854,32 @@ public:
             log::info("[Session] Listening to wlr_session->events.active for suspend/VT resume recovery.");
         }
 
+        // Subscribe directly to systemd-logind PrepareForSleep(bool) on system D-Bus
+        // so S3/s2idle sleep and wake reset DPMS and restore outputs reliably under seatd.
+        if (sd_bus_open_system(&m_sys_bus) >= 0 && m_sys_bus) {
+            int mr = sd_bus_match_signal(
+                m_sys_bus,
+                &m_prepare_sleep_slot,
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "PrepareForSleep",
+                handle_prepare_for_sleep,
+                this);
+            if (mr >= 0) {
+                sd_bus_process(m_sys_bus, nullptr);
+                if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                    int sfd = sd_bus_get_fd(m_sys_bus);
+                    if (sfd >= 0) {
+                        m_sys_bus_src = wl_event_loop_add_fd(loop, sfd, WL_EVENT_READABLE, handle_sys_bus_fd, this);
+                    }
+                }
+                log::info("[Power] Subscribed to logind PrepareForSleep signal on system D-Bus.");
+            } else {
+                log::warn("[Power] Failed to add logind PrepareForSleep D-Bus match: {}", std::strerror(-mr));
+            }
+        }
+
         return true;
     }
 
@@ -860,6 +914,22 @@ public:
 
     void shutdown() override {
         m_shutting_down = true;
+        if (m_idle_timer) {
+            wl_event_source_remove(m_idle_timer);
+            m_idle_timer = nullptr;
+        }
+        if (m_sys_bus_src) {
+            wl_event_source_remove(m_sys_bus_src);
+            m_sys_bus_src = nullptr;
+        }
+        if (m_prepare_sleep_slot) {
+            sd_bus_slot_unref(m_prepare_sleep_slot);
+            m_prepare_sleep_slot = nullptr;
+        }
+        if (m_sys_bus) {
+            sd_bus_unref(m_sys_bus);
+            m_sys_bus = nullptr;
+        }
         if (m_wlr_backend) {
             if (m_session_active_listener.link.next) { wl_list_remove(&m_session_active_listener.link); m_session_active_listener.link.next = nullptr; }
             if (m_new_output_listener.link.next) { wl_list_remove(&m_new_output_listener.link); m_new_output_listener.link.next = nullptr; }
@@ -947,6 +1017,18 @@ public:
             }
 
             TinexusDecorationManager::instance().shutdown();
+
+            if (m_idle_timer) {
+                wl_event_source_remove(m_idle_timer);
+                m_idle_timer = nullptr;
+            }
+            for (auto& sw : m_switches) {
+                if (sw->toggle.link.next) { wl_list_remove(&sw->toggle.link); sw->toggle.link.next = nullptr; }
+                if (sw->destroy.link.next) { wl_list_remove(&sw->destroy.link); sw->destroy.link.next = nullptr; }
+            }
+            m_switches.clear();
+
+            destroy_splash_curtain();
 
             if (m_scene) {
                 wlr_scene_node_destroy(&m_scene->tree.node);
@@ -1140,6 +1222,7 @@ public:
             else if (ns && (strcmp(ns, "tinexus-launcher") == 0 || strcmp(ns, "launcher") == 0)) cr = 18.0f;
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 14.0f;
+            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 0.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const uint32_t tint_hex = st ? st->tint : BlurManager::instance().config().tint;
@@ -1164,6 +1247,8 @@ public:
                     if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0) &&
                         ry0 == 0 && rw >= (sw - 4) && rh <= 36) {
                         rect_cr = 0.0f;
+                    } else if (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0)) {
+                        rect_cr = (rh <= 64) ? std::min(28.0f, static_cast<float>(rh) * 0.5f) : 18.0f;
                     }
                     emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
                 }
@@ -1213,12 +1298,24 @@ public:
                 continue;
             }
 
-            if (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0) && sh > 48 && sw > 48) {
-                // LauncherWindow container is inset by 24px shadowPad on all 4 sides
-                emit_blur_box(sx + 24, sy + 24, sw - 48, sh - 48, cr, tint_hex, radius);
-            } else {
-                emit_blur_box(sx, sy, sw, sh, cr, tint_hex, radius);
+            const bool is_launcher_ns = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
+            if (is_launcher_ns) {
+                if (m_has_launcher_blur_rect && m_launcher_blur_visible && m_launcher_blur_w > 0 && m_launcher_blur_h > 0) {
+                    const int rx0 = std::max(0, m_launcher_blur_x);
+                    const int ry0 = std::max(0, m_launcher_blur_y);
+                    const int rx1 = std::min(sw, m_launcher_blur_x + m_launcher_blur_w);
+                    const int ry1 = std::min(sh, m_launcher_blur_y + m_launcher_blur_h);
+                    const int rw  = rx1 - rx0;
+                    const int rh  = ry1 - ry0;
+                    if (rw > 0 && rh > 0) {
+                        const float rect_cr = (m_launcher_blur_radius > 0.0f) ? m_launcher_blur_radius : cr;
+                        emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
+                    }
+                }
+                continue;
             }
+
+            emit_blur_box(sx, sy, sw, sh, cr, tint_hex, radius);
         }
 
         // Also support org_kde_kwin_blur on mapped non-layer-shell toplevel windows
@@ -1260,12 +1357,13 @@ public:
             OutputGeometry og = get_output_geometry(output);
             WorkArea wa = og.work_area();
             WindowBox sb = WindowStateMachine::compute_snap_box(m_snap_preview_mode, wa);
-            const int32_t inset = 4;
+            const double spring_v = std::clamp(m_snap_preview_spring.value, 0.0, 1.0);
+            const int32_t inset = static_cast<int32_t>(std::lround(16.0 - 12.0 * spring_v));
             const int32_t px = sb.x + inset;
             const int32_t py = sb.y + inset;
             const int32_t pw = std::max(1, sb.width - 2 * inset);
             const int32_t ph = std::max(1, sb.height - 2 * inset);
-            float sp_opacity = static_cast<float>(std::clamp(m_snap_preview_spring.value, 0.0, 1.0));
+            float sp_opacity = static_cast<float>(spring_v);
             BlurTargetBox prev_box{};
             prev_box.x      = static_cast<int32_t>(std::lround((px - out_box.x) * scale));
             prev_box.y      = static_cast<int32_t>(std::lround((py - out_box.y) * scale));
@@ -1286,17 +1384,36 @@ public:
     }
 
     bool has_active_overlay_animations() const override {
-        return m_snap_preview_animating;
+        return m_snap_preview_animating || m_splash_curtain_fading;
     }
 
     void step_overlay_animations(double dt) override {
         if (m_snap_preview_animating || m_snap_preview_visible || m_snap_preview_spring.value > 0.001) {
-            bool settled = m_snap_preview_spring.step(dt, 480.0, 32.0);
+            bool settled = m_snap_preview_spring.step(dt, 420.0, 39.5);
             m_snap_preview_animating = !settled;
             if (!m_snap_preview_visible && settled) {
                 m_snap_preview_spring.value = 0.0;
                 m_snap_preview_mode = SnapMode::None;
                 m_snap_preview_output = nullptr;
+            }
+        }
+        if (m_splash_curtain_fading) {
+            if (!m_splash_curtain_tree || !m_splash_curtain_node) {
+                m_splash_curtain_fading = false;
+                m_splash_curtain_dismissed = true;
+            } else {
+                const double step_dt = std::clamp(dt, 0.001, 0.05);
+                m_splash_curtain_opacity = std::max(0.0, m_splash_curtain_opacity - (step_dt / 0.18));
+                if (m_splash_curtain_opacity <= 0.01) {
+                    log::info("[Splash] KMS boot splash curtain fade completed; handing over cleanly.");
+                    destroy_splash_curtain();
+                    m_splash_curtain_dismissed = true;
+                } else {
+                    wlr_scene_buffer_set_opacity(
+                        m_splash_curtain_node,
+                        static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0)));
+                }
+                schedule_all_outputs_frame();
             }
         }
     }
@@ -1317,6 +1434,18 @@ public:
         m_dock_blur_h = h;
         m_dock_blur_radius = corner_radius;
         m_dock_blur_visible = visible;
+        mark_all_outputs_overlay_dirty(true);
+    }
+
+    void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
+                                     float corner_radius, bool visible) noexcept override {
+        m_has_launcher_blur_rect = true;
+        m_launcher_blur_x = x;
+        m_launcher_blur_y = y;
+        m_launcher_blur_w = w;
+        m_launcher_blur_h = h;
+        m_launcher_blur_radius = corner_radius;
+        m_launcher_blur_visible = visible;
         mark_all_outputs_overlay_dirty(true);
     }
 
@@ -1371,6 +1500,31 @@ private:
     struct wlr_foreign_toplevel_manager_v1* m_foreign_toplevel_mgr{nullptr};
     // Dynamic output-layout spanning background rect synchronized across hotplug/unplug
     struct wlr_scene_rect* m_bg_rect{nullptr};
+    // KMS splash handover curtain held in m_scene->tree until tinexus-lock / shell maps
+    struct wlr_scene_tree* m_splash_curtain_tree{nullptr};
+    struct wlr_scene_buffer* m_splash_curtain_node{nullptr};
+    struct wlr_buffer* m_splash_curtain_buf{nullptr};
+    struct wl_event_source* m_splash_curtain_timer{nullptr};
+    int32_t m_splash_curtain_w{0};
+    int32_t m_splash_curtain_h{0};
+    bool m_splash_curtain_dismissed{false};
+    bool m_splash_curtain_fading{false};
+    bool m_splash_process_signaled{false};
+    double m_splash_curtain_opacity{1.0};
+    struct wl_event_source* m_idle_timer{nullptr};
+    struct timespec m_last_input_time{0, 0};
+    int32_t m_screen_timeout_min{5};
+    int32_t m_sleep_after_min{15};
+    bool m_lock_on_sleep{true};
+    bool m_dpms_blanked{false};
+    bool m_sleep_triggered{false};
+    struct SwitchWrapper {
+        struct wlr_switch* sw{nullptr};
+        WlrootsBackend* backend{nullptr};
+        struct wl_listener toggle{};
+        struct wl_listener destroy{};
+    };
+    std::vector<std::unique_ptr<SwitchWrapper>> m_switches;
     bool m_shutting_down{false};
     pid_t m_seatd_pid{-1};
 
@@ -1393,27 +1547,84 @@ private:
     struct wl_listener m_request_set_primary_selection_listener;
     struct wlr_session* m_wlr_session{nullptr};
     struct wl_listener m_session_active_listener{};
+    sd_bus* m_sys_bus{nullptr};
+    sd_bus_slot* m_prepare_sleep_slot{nullptr};
+    struct wl_event_source* m_sys_bus_src{nullptr};
+    bool m_suppress_workspace_focus_sync{false};
+    bool m_pending_wake_restore{false};
+
+    void wake_outputs_from_sleep_or_dpms(const char* reason) noexcept {
+        clock_gettime(CLOCK_MONOTONIC, &m_last_input_time);
+        m_dpms_blanked = false;
+        m_sleep_triggered = false;
+
+        if (m_wlr_session && !m_wlr_session->active) {
+            m_pending_wake_restore = true;
+            log::info("[Power] {} — session not active yet; deferring DRM output restore until seat reactivates",
+                      reason ? reason : "Resume");
+            return;
+        }
+
+        m_pending_wake_restore = false;
+        log::info("[Power] {} — restoring {} output(s), resetting idle timers, scheduling redraws",
+                  reason ? reason : "Resume", m_outputs.size());
+        for (auto& out : m_outputs) {
+            if (out) {
+                out->enable();
+                out->invalidate_backdrop_cache();
+                if (struct wlr_output* wlr_out = out->get_wlr_output()) {
+                    if (m_scene) {
+                        if (auto* so = wlr_scene_get_scene_output(m_scene, wlr_out)) {
+                            wlr_damage_ring_add_whole(&so->damage_ring);
+                        }
+                    }
+                    wlr_output_schedule_frame(wlr_out);
+                }
+            }
+        }
+        if (m_cursor && m_cursor_mgr) {
+            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "default");
+        }
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+        if (m_is_locked && m_lock_surface) {
+            FocusManager::instance().set_keyboard_focus(m_lock_surface);
+        }
+    }
+
+    static int handle_sys_bus_fd(int /*fd*/, uint32_t /*mask*/, void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || !self->m_sys_bus) return 0;
+        while (sd_bus_process(self->m_sys_bus, nullptr) > 0) {}
+        return 0;
+    }
+
+    static int handle_prepare_for_sleep(sd_bus_message* m, void* userdata, sd_bus_error* /*ret_error*/) {
+        auto* self = static_cast<WlrootsBackend*>(userdata);
+        if (!self || !m) return 0;
+        int active = 0;
+        if (sd_bus_message_read(m, "b", &active) < 0) return 0;
+        if (active) {
+            log::info("[Power] logind PrepareForSleep(true) — preparing session for sleep");
+            self->trigger_session_lock_if_enabled();
+            // Ensure DPMS blank state won't trap displays off across suspend if suspend proceeds
+            self->m_dpms_blanked = false;
+            self->m_sleep_triggered = true;
+            self->m_pending_wake_restore = true;
+        } else {
+            self->wake_outputs_from_sleep_or_dpms("logind PrepareForSleep(false) resume");
+        }
+        return 0;
+    }
 
     static void handle_session_active(struct wl_listener* listener, void* /*data*/) {
         WlrootsBackend* self = wl_container_of(listener, self, m_session_active_listener);
         if (!self || !self->m_wlr_session) return;
 
         if (self->m_wlr_session->active) {
-            log::info("[Session] DRM/Seat session reactivated — restoring {} output(s), cursor, and lock focus",
-                      self->m_outputs.size());
-            for (auto& out : self->m_outputs) {
-                if (out) {
-                    out->resume_after_session_reactivation();
-                }
-            }
-            if (self->m_cursor && self->m_cursor_mgr) {
-                wlr_cursor_set_xcursor(self->m_cursor, self->m_cursor_mgr, "default");
-            }
-            self->mark_all_outputs_overlay_dirty(true);
-            if (self->m_is_locked && self->m_lock_surface) {
-                FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
-            }
+            self->wake_outputs_from_sleep_or_dpms("DRM/Seat session reactivated");
         } else {
+            self->m_pending_wake_restore = true;
             log::info("[Session] DRM/Seat session paused (suspend / VT switch).");
         }
     }
@@ -1475,6 +1686,10 @@ private:
     bool    m_dock_blur_visible{true};
     int32_t m_dock_blur_x{0}, m_dock_blur_y{0}, m_dock_blur_w{0}, m_dock_blur_h{0};
     float   m_dock_blur_radius{22.0f};
+    bool    m_has_launcher_blur_rect{false};
+    bool    m_launcher_blur_visible{false};
+    int32_t m_launcher_blur_x{0}, m_launcher_blur_y{0}, m_launcher_blur_w{0}, m_launcher_blur_h{0};
+    float   m_launcher_blur_radius{28.0f};
 
     // Snap preview spring state (0=hidden → 1=fully shown)
     SpringState m_snap_preview_spring;
@@ -1847,6 +2062,7 @@ private:
             if (surface && surface->mapped) {
                 wrap->backend->m_lock_surface = surface;
                 FocusManager::instance().set_keyboard_focus(surface);
+                wrap->backend->dismiss_splash_curtain("ext-session-lock");
                 wrap->backend->mark_all_outputs_overlay_dirty(true);
             }
         };
@@ -2051,11 +2267,7 @@ private:
             }
 
             if (b && (was_lock_layer || had_kb_focus) && !b->m_is_locked) {
-                if (b->m_active_toplevel) {
-                    b->focus_toplevel(b->m_active_toplevel);
-                } else if (b->m_active_xwayland) {
-                    b->focus_xwayland(b->m_active_xwayland);
-                }
+                b->restore_top_window_focus();
             }
 
             if (b && out) {
@@ -2070,11 +2282,11 @@ private:
         wrapper->unmap.notify = [](struct wl_listener* l, void* d) {
             LayerSurfaceWrapper* w = wl_container_of(l, w, unmap);
             if (w && w->layer_surface && w->layer_surface->surface) {
-                if (FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
-                    if (w->backend && w->backend->m_active_toplevel && w->backend->m_active_toplevel->toplevel) {
-                        FocusManager::instance().set_keyboard_focus(w->backend->m_active_toplevel->toplevel->base->surface);
+                if (w->backend && FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
+                    if (w->backend->m_lock_surface) {
+                        FocusManager::instance().set_keyboard_focus(w->backend->m_lock_surface);
                     } else {
-                        FocusManager::instance().set_keyboard_focus(nullptr);
+                        w->backend->restore_top_window_focus();
                     }
                 }
                 if (w->backend && w->layer_surface->output) {
@@ -2128,6 +2340,12 @@ private:
                 if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
                     FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                 }
+                w->backend->dismiss_splash_curtain("layer-lock");
+            } else if (!w->backend->m_is_locked && ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                if (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "shell") == 0 ||
+                    strcmp(ns, "tinexus-dock") == 0 || strcmp(ns, "dock") == 0) {
+                    w->backend->dismiss_splash_curtain(ns);
+                }
             }
 
             if (is_launcher) {
@@ -2142,17 +2360,47 @@ private:
                 }
             }
 
+            // Generic ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE support for
+            // overlay/top modal layer surfaces (e.g. tinexus-polkit-agent auth dialogs).
+            const bool is_shell_ns = (ns && strcmp(ns, "tinexus-shell") == 0);
+            if (!is_lock_ns && !is_launcher && !is_shell_ns &&
+                !w->backend->m_is_locked &&
+                w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                const bool is_top_or_overlay =
+                    (w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
+                     w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+                if (is_top_or_overlay &&
+                    w->layer_surface->current.keyboard_interactive ==
+                        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+                    if (w->scene_layer && w->scene_layer->tree) {
+                        wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                    }
+                    if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                        log::info("[LayerShell] Granting EXCLUSIVE keyboard focus to '{}'",
+                                  ns ? ns : "unnamed");
+                        FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
+                    }
+                } else if (w->layer_surface->current.keyboard_interactive ==
+                               ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE &&
+                           FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
+                    w->backend->restore_top_window_focus();
+                }
+            }
+
             // Auto-focus heuristic for the unified shell using active input region extents
-            // (fixed 440px window height shrinks input_region to <= 32px when flyouts are closed)
+            // and layer-shell keyboard_interactive policy (so non-interactive toasts never steal focus).
             if (w->layer_surface->wl_namespace && strcmp(w->layer_surface->wl_namespace, "tinexus-shell") == 0) {
                 const pixman_box32_t* ext = pixman_region32_extents(&w->layer_surface->surface->input_region);
-                const bool has_interactive_flyout = ext && (ext->y2 > 100);
-                if (has_interactive_flyout) {
+                const bool kb_allowed =
+                    (w->layer_surface->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+                const bool has_interactive_flyout = kb_allowed && ext && (ext->y2 > 100);
+                const bool overlay_modal_active = w->backend->has_exclusive_overlay_surface(w->layer_surface->surface);
+                if (has_interactive_flyout && !overlay_modal_active) {
                     if (w->backend->m_lock_surface == nullptr && FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
                         log::info("[LayerShell] Active flyout input_region y2={} > 100. Granting keyboard focus to Shell.", ext->y2);
                         FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                     }
-                } else {
+                } else if (!overlay_modal_active) {
                     if (FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
                         FocusManager::instance().set_keyboard_focus(nullptr);
                         
@@ -2348,8 +2596,45 @@ private:
         m_in_alttab = false;
     }
 
+    void broadcast_alttab_state(bool visible) noexcept {
+        if (!TinexusServer::instance()) return;
+        tinexus::ipcd::protocol::AltTabStatePayload pld{};
+        pld.visible = (visible && !m_alttab_snapshot.empty() && !m_is_locked) ? 1 : 0;
+        const size_t cnt = pld.visible ? std::min<size_t>(m_alttab_snapshot.size(), 8) : 0;
+        pld.count = static_cast<uint8_t>(cnt);
+        pld.active_index = (cnt > 0) ? static_cast<uint8_t>(std::min(m_alttab_index, cnt - 1)) : 0;
+
+        for (size_t i = 0; i < cnt; ++i) {
+            WindowWrapperBase* base = m_alttab_snapshot[i];
+            std::string app_id;
+            std::string title;
+            if (base && base->wrapper_type == WrapperType::NativeToplevel) {
+                auto* w = static_cast<ToplevelWrapper*>(base);
+                if (w->toplevel) {
+                    app_id = w->toplevel->app_id ? get_canonical_app_id(w->toplevel->app_id) : "application-x-executable";
+                    title = w->toplevel->title ? w->toplevel->title : app_id;
+                }
+            } else if (base && base->wrapper_type == WrapperType::Xwayland) {
+                auto* xw = static_cast<XwaylandWrapper*>(base);
+                if (xw->xsurface) {
+                    const char* cls = xw->xsurface->c_class ? xw->xsurface->c_class : "";
+                    app_id = *cls ? get_canonical_app_id(cls) : "xwayland";
+                    title = xw->xsurface->title ? xw->xsurface->title : app_id;
+                }
+            }
+            if (app_id.empty()) app_id = "application-x-executable";
+            if (title.empty()) title = app_id;
+            std::strncpy(pld.entries[i].app_id, app_id.c_str(), sizeof(pld.entries[i].app_id) - 1);
+            std::strncpy(pld.entries[i].title, title.c_str(), sizeof(pld.entries[i].title) - 1);
+        }
+        TinexusServer::instance()->notify_alttab_state(pld);
+    }
+
     void cycle_focus(bool reverse = false) noexcept override {
-        if (m_is_locked) return;
+        if (m_is_locked) {
+            broadcast_alttab_state(false);
+            return;
+        }
         const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
 
         if (m_alttab_snapshot.empty()) {
@@ -2373,10 +2658,14 @@ private:
             m_alttab_index = 0;
         }
 
-        if (m_alttab_snapshot.empty()) return;
+        if (m_alttab_snapshot.empty()) {
+            broadcast_alttab_state(false);
+            return;
+        }
 
         if (m_alttab_snapshot.size() == 1) {
             focus_wrapper_any(m_alttab_snapshot[0]);
+            broadcast_alttab_state(true);
             return;
         }
 
@@ -2386,6 +2675,7 @@ private:
             m_alttab_index = (m_alttab_index + 1) % m_alttab_snapshot.size();
         }
         focus_wrapper_any(m_alttab_snapshot[m_alttab_index]);
+        broadcast_alttab_state(true);
     }
 
     void focus_xwayland(XwaylandWrapper* wrapper) {
@@ -2418,8 +2708,10 @@ private:
         m_active_xwayland = wrapper;
         if (wrapper) {
             if (!m_in_alttab) {
+                const bool had_alttab = !m_alttab_snapshot.empty();
                 m_alttab_snapshot.clear();
                 m_alttab_index = 0;
+                if (had_alttab) broadcast_alttab_state(false);
                 touch_focus_mru(wrapper);
             }
         }
@@ -2500,8 +2792,10 @@ private:
                 .start_scale = 1.0,
                 .target_scale = kEndScale,
                 .use_spring = true,
-                .spring_stiffness = 440.0,
-                .spring_damping = 36.0,
+                .curved_suction = true,
+                .suction_restore = false,
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
                 .on_step = [wrapper](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
                         wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -2559,8 +2853,10 @@ private:
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
                 .use_spring = true,
-                .spring_stiffness = 460.0,
-                .spring_damping = 34.0,
+                .curved_suction = true,
+                .suction_restore = true,
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
                 .on_step = [wrapper](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
                         wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -2651,8 +2947,10 @@ private:
         m_active_toplevel = wrapper;
         if (wrapper) {
             if (!m_in_alttab) {
+                const bool had_alttab = !m_alttab_snapshot.empty();
                 m_alttab_snapshot.clear();
                 m_alttab_index = 0;
+                if (had_alttab) broadcast_alttab_state(false);
                 touch_focus_mru(wrapper);
             }
         }
@@ -3062,6 +3360,517 @@ private:
         }
         log::info("[Backend] Output layout canvas synchronized: {}x{} at ({}, {})",
                   layout_box.width, layout_box.height, layout_box.x, layout_box.y);
+        ensure_splash_curtain(layout_box);
+    }
+
+    struct TouchpadPreferences {
+        bool tap_to_click{true};
+        bool natural_scroll{true};
+    };
+
+    static TouchpadPreferences load_touchpad_preferences() {
+        TouchpadPreferences prefs;
+        std::vector<std::filesystem::path> candidates;
+        if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+            candidates.emplace_back(std::filesystem::path(xdg) / "tinexus" / "settings.toml");
+        }
+        if (const char* home = std::getenv("HOME"); home && *home) {
+            candidates.emplace_back(std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml");
+        }
+        candidates.emplace_back("/etc/tinexus/settings.toml");
+
+        auto parse_bool = [](const std::string& val, bool& out) {
+            if (val == "true" || val == "1" || val == "yes") {
+                out = true;
+                return true;
+            }
+            if (val == "false" || val == "0" || val == "no") {
+                out = false;
+                return true;
+            }
+            return false;
+        };
+
+        for (const auto& path : candidates) {
+            std::error_code ec;
+            if (!std::filesystem::exists(path, ec)) continue;
+            std::ifstream in(path);
+            if (!in.is_open()) continue;
+            std::string line;
+            while (std::getline(in, line)) {
+                const auto hash = line.find('#');
+                if (hash != std::string::npos) line.erase(hash);
+                const auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string s) {
+                    const size_t a = s.find_first_not_of(" \t\r\n");
+                    if (a == std::string::npos) return std::string{};
+                    const size_t b = s.find_last_not_of(" \t\r\n");
+                    return s.substr(a, b - a + 1);
+                };
+                const std::string key = trim(line.substr(0, eq));
+                const std::string val = trim(line.substr(eq + 1));
+                if (key == "tap_to_click") {
+                    parse_bool(val, prefs.tap_to_click);
+                } else if (key == "natural_scroll") {
+                    parse_bool(val, prefs.natural_scroll);
+                }
+            }
+            break;
+        }
+        return prefs;
+    }
+
+    static void configure_pointer_device(struct wlr_input_device* device) {
+        if (!device || !wlr_input_device_is_libinput(device)) {
+            return;
+        }
+        struct libinput_device* li_dev = wlr_libinput_get_device_handle(device);
+        if (!li_dev) {
+            return;
+        }
+        const int finger_count = libinput_device_config_tap_get_finger_count(li_dev);
+        if (finger_count <= 0) {
+            return; // External mice and trackballs are left untouched.
+        }
+
+        const TouchpadPreferences prefs = load_touchpad_preferences();
+        const enum libinput_config_status tap_st = libinput_device_config_tap_set_enabled(
+            li_dev, prefs.tap_to_click ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+        const enum libinput_config_status map_st = libinput_device_config_tap_set_button_map(
+            li_dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
+        const enum libinput_config_status drag_st = libinput_device_config_tap_set_drag_enabled(
+            li_dev, LIBINPUT_CONFIG_DRAG_ENABLED);
+
+        bool nat_applied = false;
+        if (libinput_device_config_scroll_has_natural_scroll(li_dev)) {
+            const enum libinput_config_status nat_st =
+                libinput_device_config_scroll_set_natural_scroll_enabled(li_dev, prefs.natural_scroll ? 1 : 0);
+            nat_applied = (nat_st == LIBINPUT_CONFIG_STATUS_SUCCESS);
+        }
+
+        const char* dev_name = libinput_device_get_name(li_dev);
+        log::info("[Input] Touchpad '{}' ({} fingers): tap={} (status={}), map=LRM (status={}), drag=enabled (status={}), natural_scroll={} (applied={})",
+                  dev_name ? dev_name : "unknown",
+                  finger_count,
+                  prefs.tap_to_click ? "enabled" : "disabled",
+                  static_cast<int>(tap_st),
+                  static_cast<int>(map_st),
+                  static_cast<int>(drag_st),
+                  prefs.natural_scroll ? "enabled" : "disabled",
+                  nat_applied ? "yes" : "no");
+    }
+
+    void schedule_all_outputs_frame() noexcept {
+        for (auto& out : m_outputs) {
+            if (out && out->get_wlr_output()) {
+                wlr_output_schedule_frame(out->get_wlr_output());
+            }
+        }
+    }
+
+    static std::vector<uint8_t> extract_unpremultiplied_logo_rgba(int& out_w, int& out_h) {
+        out_w = 0;
+        out_h = 0;
+        const auto logo = tinexus::logo::get_logo(256);
+        if (!logo.is_valid()) {
+            return {};
+        }
+        out_w = static_cast<int>(logo.width);
+        out_h = static_cast<int>(logo.height);
+        std::vector<uint8_t> rgba(logo.pixels->size() * 4u, 0);
+        for (size_t i = 0; i < logo.pixels->size(); ++i) {
+            const uint32_t px = (*logo.pixels)[i];
+            const uint8_t a = static_cast<uint8_t>((px >> 24) & 0xFFu);
+            uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFFu);
+            uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFFu);
+            uint8_t b = static_cast<uint8_t>(px & 0xFFu);
+            if (a > 0 && a < 255) {
+                r = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(r) * 255u) / a));
+                g = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(g) * 255u) / a));
+                b = static_cast<uint8_t>(std::min<uint32_t>(255u, (static_cast<uint32_t>(b) * 255u) / a));
+            }
+            rgba[i * 4u + 0] = r;
+            rgba[i * 4u + 1] = g;
+            rgba[i * 4u + 2] = b;
+            rgba[i * 4u + 3] = a;
+        }
+        return rgba;
+    }
+
+    static void signal_boot_splash_handover() noexcept {
+        for (const char* pid_path : {"/run/tinexus-splash.pid", "/tmp/tinexus-splash.pid"}) {
+            std::ifstream pf(pid_path);
+            if (!pf.is_open()) continue;
+            pid_t pid = 0;
+            if (!(pf >> pid) || pid <= 1) continue;
+            std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+            std::string comm_name;
+            if (comm.is_open() && std::getline(comm, comm_name)) {
+                if (comm_name.rfind("tinexus-splash", 0) == 0) {
+                    if (::kill(pid, SIGTERM) == 0) {
+                        log::info("[Splash] Sent SIGTERM handover to early boot splash (pid={})", pid);
+                    }
+                }
+            }
+        }
+    }
+
+    static int handle_splash_failsafe_timeout(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (self) {
+            self->dismiss_splash_curtain("failsafe-timer");
+        }
+        return 0;
+    }
+
+    void destroy_splash_curtain() noexcept {
+        m_splash_curtain_fading = false;
+        if (m_splash_curtain_timer) {
+            wl_event_source_remove(m_splash_curtain_timer);
+            m_splash_curtain_timer = nullptr;
+        }
+        if (m_splash_curtain_tree) {
+            wlr_scene_node_destroy(&m_splash_curtain_tree->node);
+            m_splash_curtain_tree = nullptr;
+            m_splash_curtain_node = nullptr;
+        }
+        if (m_splash_curtain_buf) {
+            wlr_buffer_drop(m_splash_curtain_buf);
+            m_splash_curtain_buf = nullptr;
+        }
+        m_splash_curtain_w = 0;
+        m_splash_curtain_h = 0;
+    }
+
+    void ensure_splash_curtain(const struct wlr_box& layout_box) {
+        if (m_shutting_down || m_splash_curtain_dismissed || !m_scene ||
+            layout_box.width <= 0 || layout_box.height <= 0) {
+            return;
+        }
+
+        if (m_splash_curtain_tree &&
+            m_splash_curtain_w == layout_box.width &&
+            m_splash_curtain_h == layout_box.height) {
+            wlr_scene_node_set_position(&m_splash_curtain_tree->node, layout_box.x, layout_box.y);
+            wlr_scene_node_raise_to_top(&m_splash_curtain_tree->node);
+            return;
+        }
+
+        int logo_w = 0, logo_h = 0;
+        std::vector<uint8_t> logo_rgba = extract_unpremultiplied_logo_rgba(logo_w, logo_h);
+        const auto bgrt = tinexus::common::splash::load_acpi_bgrt();
+        std::vector<uint32_t> argb = tinexus::common::splash::render_fullscreen_splash_argb(
+            layout_box.width, layout_box.height,
+            logo_rgba.empty() ? nullptr : logo_rgba.data(), logo_w, logo_h, bgrt);
+
+        struct wlr_buffer* new_buf = create_argb_buffer(layout_box.width, layout_box.height, std::move(argb));
+        if (!new_buf) {
+            return;
+        }
+
+        const bool preserve_fading = m_splash_curtain_fading;
+        const double preserved_opacity = m_splash_curtain_opacity;
+        struct wl_event_source* existing_timer = m_splash_curtain_timer;
+        m_splash_curtain_timer = nullptr;
+        destroy_splash_curtain();
+        m_splash_curtain_timer = existing_timer;
+
+        m_splash_curtain_tree = wlr_scene_tree_create(&m_scene->tree);
+        if (!m_splash_curtain_tree) {
+            wlr_buffer_drop(new_buf);
+            return;
+        }
+        m_splash_curtain_node = wlr_scene_buffer_create(m_splash_curtain_tree, new_buf);
+        if (!m_splash_curtain_node) {
+            wlr_scene_node_destroy(&m_splash_curtain_tree->node);
+            m_splash_curtain_tree = nullptr;
+            wlr_buffer_drop(new_buf);
+            return;
+        }
+
+        m_splash_curtain_buf = new_buf;
+        m_splash_curtain_w = layout_box.width;
+        m_splash_curtain_h = layout_box.height;
+        m_splash_curtain_fading = preserve_fading;
+        m_splash_curtain_opacity = preserve_fading ? preserved_opacity : 1.0;
+
+        wlr_scene_node_set_position(&m_splash_curtain_tree->node, layout_box.x, layout_box.y);
+        wlr_scene_node_raise_to_top(&m_splash_curtain_tree->node);
+        wlr_scene_buffer_set_opacity(
+            m_splash_curtain_node,
+            static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0)));
+
+        if (!m_splash_curtain_timer && m_display) {
+            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                m_splash_curtain_timer = wl_event_loop_add_timer(loop, handle_splash_failsafe_timeout, this);
+                if (m_splash_curtain_timer) {
+                    wl_event_source_timer_update(m_splash_curtain_timer, 5000);
+                }
+            }
+        }
+
+        schedule_all_outputs_frame();
+        if (!m_splash_process_signaled) {
+            m_splash_process_signaled = true;
+            signal_boot_splash_handover();
+        }
+        log::info("[Splash] KMS boot curtain active ({}x{} bgrt={})",
+                  layout_box.width, layout_box.height, bgrt.valid ? "yes" : "no");
+    }
+
+    void dismiss_splash_curtain(const char* reason) noexcept {
+        if (m_splash_curtain_dismissed || m_splash_curtain_fading) {
+            return;
+        }
+        if (!m_splash_curtain_tree || !m_splash_curtain_node) {
+            m_splash_curtain_dismissed = true;
+            return;
+        }
+        log::info("[Splash] Dismissing KMS boot curtain (reason='{}')", reason ? reason : "unknown");
+        m_splash_curtain_fading = true;
+        m_splash_curtain_opacity = 1.0;
+        schedule_all_outputs_frame();
+    }
+
+    void reload_runtime_settings() noexcept override {
+        try {
+            std::vector<std::filesystem::path> candidates;
+            if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+                candidates.emplace_back(std::filesystem::path(xdg) / "tinexus" / "settings.toml");
+            }
+            if (const char* home = std::getenv("HOME"); home && *home) {
+                candidates.emplace_back(std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml");
+            }
+            candidates.emplace_back("/etc/tinexus/settings.toml");
+
+            for (const auto& p : candidates) {
+                std::error_code ec;
+                if (!std::filesystem::exists(p, ec)) continue;
+                std::ifstream in(p);
+                if (!in.is_open()) continue;
+                std::string line;
+                while (std::getline(in, line)) {
+                    auto eq = line.find('=');
+                    if (eq == std::string::npos) continue;
+                    auto trim = [](std::string s) {
+                        const size_t a = s.find_first_not_of(" \t\r\n\"");
+                        if (a == std::string::npos) return std::string{};
+                        const size_t b = s.find_last_not_of(" \t\r\n\"");
+                        return s.substr(a, b - a + 1);
+                    };
+                    const std::string k = trim(line.substr(0, eq));
+                    const std::string v = trim(line.substr(eq + 1));
+                    if (k == "screen_timeout_min") {
+                        try { m_screen_timeout_min = std::clamp(std::stoi(v), 1, 180); } catch (...) {}
+                    } else if (k == "sleep_after_min") {
+                        try { m_sleep_after_min = std::clamp(std::stoi(v), 5, 360); } catch (...) {}
+                    } else if (k == "lock_on_sleep") {
+                        m_lock_on_sleep = (v == "true" || v == "1");
+                    }
+                }
+                break;
+            }
+            log::info("[Power] Loaded idle policy: screen_off={}m (on battery), sleep={}m, lock_on_sleep={}",
+                      m_screen_timeout_min, m_sleep_after_min, m_lock_on_sleep);
+        } catch (...) {}
+    }
+
+    static bool is_system_on_battery() noexcept {
+        try {
+            std::error_code ec;
+            if (!std::filesystem::exists("/sys/class/power_supply", ec)) return false;
+            bool saw_battery = false;
+            bool discharging = false;
+            for (const auto& e : std::filesystem::directory_iterator("/sys/class/power_supply", ec)) {
+                std::ifstream tf(e.path() / "type");
+                std::string t;
+                if (!(tf >> t)) continue;
+                if (t == "Mains" || t == "USB" || t == "USB_PD") {
+                    std::ifstream onf(e.path() / "online");
+                    int online = 0;
+                    if ((onf >> online) && online == 1) {
+                        return false; // AC online
+                    }
+                } else if (t == "Battery") {
+                    saw_battery = true;
+                    std::ifstream stf(e.path() / "status");
+                    std::string st;
+                    if (std::getline(stf, st) && st.find("Discharging") != std::string::npos) {
+                        discharging = true;
+                    }
+                }
+            }
+            return saw_battery && discharging;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    void trigger_session_lock_if_enabled() noexcept {
+        if (!m_lock_on_sleep || m_is_locked) return;
+        log::info("[Power] Locking session before blank/sleep");
+        m_is_locked = true;
+        pid_t pid = fork();
+        if (pid < 0) {
+            m_is_locked = false;
+            return;
+        }
+        if (pid == 0) {
+            pid_t grandchild = fork();
+            if (grandchild < 0) _exit(1);
+            if (grandchild == 0) {
+                for (int fd = 3; fd < 256; ++fd) ::close(fd);
+                if (m_display) {
+                    // Best-effort WAYLAND_DISPLAY inherited from compositor env
+                }
+                setsid();
+                execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);
+                execlp("tinexus-lock", "tinexus-lock", nullptr);
+                _exit(127);
+            }
+            _exit(0);
+        }
+        int status = 0;
+        waitpid(pid, &status, 0);
+    }
+
+    static bool request_logind_suspend() noexcept {
+        sd_bus* bus = nullptr;
+        int r = sd_bus_open_system(&bus);
+        if (r < 0 || !bus) {
+            return false;
+        }
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        sd_bus_message* reply = nullptr;
+        r = sd_bus_call_method(
+            bus,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Suspend",
+            &err,
+            &reply,
+            "b",
+            0);
+        const bool ok = (r >= 0);
+        if (!ok) {
+            log::warn("[Power] logind Suspend failed: {}", err.message ? err.message : std::strerror(-r));
+        }
+        sd_bus_error_free(&err);
+        if (reply) sd_bus_message_unref(reply);
+        sd_bus_unref(bus);
+        return ok;
+    }
+
+    void note_user_activity() noexcept {
+        clock_gettime(CLOCK_MONOTONIC, &m_last_input_time);
+        m_sleep_triggered = false;
+        if (m_dpms_blanked) {
+            wake_outputs_from_sleep_or_dpms("User input waking from DPMS blanking");
+        }
+    }
+
+    static int handle_idle_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+
+        struct timespec now{};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        const double idle_sec = static_cast<double>(now.tv_sec - self->m_last_input_time.tv_sec) +
+                                static_cast<double>(now.tv_nsec - self->m_last_input_time.tv_nsec) / 1e9;
+
+        const double screen_off_sec = static_cast<double>(std::max(1, self->m_screen_timeout_min)) * 60.0;
+        const double sleep_sec = static_cast<double>(std::max(5, self->m_sleep_after_min)) * 60.0;
+
+        if (!self->m_dpms_blanked && idle_sec >= screen_off_sec && is_system_on_battery()) {
+            log::info("[Power] Idle {}s >= {}s on battery — blanking outputs (DPMS off)",
+                      static_cast<int>(idle_sec), static_cast<int>(screen_off_sec));
+            self->m_dpms_blanked = true;
+            for (auto& out : self->m_outputs) {
+                if (out) out->disable();
+            }
+            self->trigger_session_lock_if_enabled();
+        }
+
+        if (!self->m_sleep_triggered && idle_sec >= sleep_sec) {
+            log::info("[Power] Idle {}s >= {}s — requesting logind Suspend",
+                      static_cast<int>(idle_sec), static_cast<int>(sleep_sec));
+            self->m_sleep_triggered = true;
+            self->trigger_session_lock_if_enabled();
+            request_logind_suspend();
+        }
+
+        if (self->m_idle_timer) {
+            wl_event_source_timer_update(self->m_idle_timer, 1000);
+        }
+        return 0;
+    }
+
+    void setup_switch(struct wlr_input_device* device) {
+        if (!device) return;
+        struct wlr_switch* sw = wlr_switch_from_input_device(device);
+        if (!sw) return;
+
+        auto wrapper = std::make_unique<SwitchWrapper>();
+        wrapper->sw = sw;
+        wrapper->backend = this;
+
+        wrapper->toggle.notify = [](struct wl_listener* listener, void* data) {
+            SwitchWrapper* w = wl_container_of(listener, w, toggle);
+            auto* ev = static_cast<struct wlr_switch_toggle_event*>(data);
+            if (!w || !w->backend || !ev) return;
+            if (ev->switch_type == WLR_SWITCH_TYPE_LID) {
+                if (ev->switch_state == WLR_SWITCH_STATE_ON) {
+                    bool has_external = false;
+                    for (const auto& o : w->backend->m_outputs) {
+                        if (!o || !o->get_wlr_output() || !o->get_wlr_output()->name) continue;
+                        std::string name = o->get_wlr_output()->name;
+                        if (name.rfind("eDP", 0) != 0 && name.rfind("LVDS", 0) != 0 && name.rfind("DSI", 0) != 0) {
+                            has_external = true;
+                            break;
+                        }
+                    }
+                    if (has_external) {
+                        log::info("[Power] Lid closed with external monitor attached — disabling internal panel");
+                        for (auto& o : w->backend->m_outputs) {
+                            if (o && o->get_wlr_output() && o->get_wlr_output()->name) {
+                                std::string name = o->get_wlr_output()->name;
+                                if (name.rfind("eDP", 0) == 0 || name.rfind("LVDS", 0) == 0 || name.rfind("DSI", 0) == 0) {
+                                    o->disable();
+                                }
+                            }
+                        }
+                    } else {
+                        log::info("[Power] Laptop lid closed — locking and suspending via logind");
+                        w->backend->trigger_session_lock_if_enabled();
+                        request_logind_suspend();
+                    }
+                } else if (ev->switch_state == WLR_SWITCH_STATE_OFF) {
+                    log::info("[Power] Laptop lid opened — waking outputs");
+                    for (auto& o : w->backend->m_outputs) {
+                        if (o) {
+                            o->enable();
+                            o->invalidate_backdrop_cache();
+                        }
+                    }
+                    w->backend->note_user_activity();
+                }
+            }
+        };
+        wl_signal_add(&sw->events.toggle, &wrapper->toggle);
+
+        wrapper->destroy.notify = [](struct wl_listener* listener, void* /*data*/) {
+            SwitchWrapper* w = wl_container_of(listener, w, destroy);
+            if (!w || !w->backend) return;
+            if (w->toggle.link.next) { wl_list_remove(&w->toggle.link); w->toggle.link.next = nullptr; }
+            if (w->destroy.link.next) { wl_list_remove(&w->destroy.link); w->destroy.link.next = nullptr; }
+            auto& vec = w->backend->m_switches;
+            vec.erase(std::remove_if(vec.begin(), vec.end(), [w](const auto& p) { return p.get() == w; }), vec.end());
+        };
+        wl_signal_add(&device->events.destroy, &wrapper->destroy);
+
+        m_switches.push_back(std::move(wrapper));
     }
 
     void update_workspace_viewport() {
@@ -3114,11 +3923,57 @@ private:
                         cur_mhz = o->current_mode->refresh > 0 ? o->current_mode->refresh : cur_mhz;
                     }
                     std::string modes_csv;
+                    std::vector<std::pair<int32_t, int32_t>> uniq_wh;
+                    auto add_unique_wh = [&](int32_t w, int32_t h) {
+                        for (const auto& p : uniq_wh) {
+                            if (p.first == w && p.second == h) return;
+                        }
+                        uniq_wh.emplace_back(w, h);
+                    };
+
+                    struct wlr_output_mode* pref = wlr_output_preferred_mode(o);
+                    int32_t pref_w = pref ? pref->width : cur_w;
+                    int32_t pref_h = pref ? pref->height : cur_h;
+                    int32_t pref_mhz = (pref && pref->refresh > 0) ? pref->refresh : cur_mhz;
+
                     struct wlr_output_mode* m = nullptr;
                     wl_list_for_each(m, &o->modes, link) {
                         if (!modes_csv.empty()) modes_csv += ',';
                         modes_csv += std::to_string(m->width) + "x" + std::to_string(m->height) +
                                      "@" + std::to_string(m->refresh > 0 ? m->refresh : 60000);
+                        add_unique_wh(m->width, m->height);
+                    }
+                    if ((modes_csv.empty() || uniq_wh.size() <= 1) && o->name) {
+                        std::error_code drm_ec;
+                        const std::string conn_name = o->name;
+                        for (const auto& de : std::filesystem::directory_iterator("/sys/class/drm", drm_ec)) {
+                            const std::string fname = de.path().filename().string();
+                            const auto dash = fname.find('-');
+                            if (dash == std::string::npos) continue;
+                            if (fname.substr(dash + 1) != conn_name) continue;
+                            std::ifstream mf(de.path() / "modes");
+                            std::string mline;
+                            while (std::getline(mf, mline)) {
+                                const auto xp = mline.find('x');
+                                if (xp == std::string::npos) continue;
+                                try {
+                                    int mw = std::stoi(mline.substr(0, xp));
+                                    int mh = std::stoi(mline.substr(xp + 1));
+                                    if (mw > 0 && mh > 0) {
+                                        bool already = false;
+                                        for (const auto& p : uniq_wh) {
+                                            if (p.first == mw && p.second == mh) { already = true; break; }
+                                        }
+                                        if (!already) {
+                                            if (!modes_csv.empty()) modes_csv += ',';
+                                            modes_csv += std::to_string(mw) + "x" + std::to_string(mh) + "@" + std::to_string(cur_mhz);
+                                            uniq_wh.emplace_back(mw, mh);
+                                        }
+                                    }
+                                } catch (...) {}
+                            }
+                            break;
+                        }
                     }
                     if (modes_csv.empty() && cur_w > 0 && cur_h > 0) {
                         modes_csv = std::to_string(cur_w) + "x" + std::to_string(cur_h) + "@" + std::to_string(cur_mhz);
@@ -3129,7 +3984,8 @@ private:
                         << "|" << o->scale
                         << "|" << (o->adaptive_sync_supported ? 1 : 0)
                         << "|" << (o->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? 1 : 0)
-                        << "|" << modes_csv << "\n";
+                        << "|" << modes_csv
+                        << "|" << pref_w << "x" << pref_h << "@" << pref_mhz << "\n";
                 }
             };
             write_outputs(user_path);
@@ -3137,84 +3993,19 @@ private:
         } catch (...) {}
     }
 
-    bool apply_display_config(const std::string& connector,
-                              int32_t width,
-                              int32_t height,
-                              int32_t refresh_mhz,
-                              float scale,
-                              bool vrr_enabled,
-                              bool night_light,
-                              uint8_t flags) noexcept override {
+    void finish_apply_display_config(struct wlr_output* target,
+                                     bool vrr_enabled,
+                                     bool night_light,
+                                     bool ok) noexcept {
         try {
-            struct wlr_output* target = nullptr;
+            bool target_alive = false;
             for (const auto& o_ptr : m_outputs) {
-                if (!o_ptr || !o_ptr->get_wlr_output()) continue;
-                struct wlr_output* o = o_ptr->get_wlr_output();
-                if (connector.empty() || (o->name && connector == o->name)) {
-                    target = o;
+                if (o_ptr && o_ptr->get_wlr_output() == target) {
+                    target_alive = true;
                     break;
                 }
             }
-            if (!target) {
-                target = get_primary_output();
-            }
-            if (!target) return false;
-
-            struct wlr_output_state state{};
-            wlr_output_state_init(&state);
-
-            if ((flags & (1 << 0)) != 0 && width > 0 && height > 0) {
-                struct wlr_output_mode* best_mode = nullptr;
-                int32_t best_diff = INT32_MAX;
-                struct wlr_output_mode* m = nullptr;
-                wl_list_for_each(m, &target->modes, link) {
-                    if (m->width == width && m->height == height) {
-                        int32_t diff = (refresh_mhz > 0) ? std::abs(m->refresh - refresh_mhz) : 0;
-                        if (!best_mode || diff < best_diff) {
-                            best_mode = m;
-                            best_diff = diff;
-                        }
-                    }
-                }
-                if (best_mode) {
-                    wlr_output_state_set_mode(&state, best_mode);
-                } else {
-                    wlr_output_state_set_custom_mode(&state, width, height,
-                                                     refresh_mhz > 0 ? refresh_mhz : 60000);
-                }
-            }
-
-            if ((flags & (1 << 1)) != 0 && scale >= 0.5f && scale <= 4.0f) {
-                wlr_output_state_set_scale(&state, scale);
-            }
-
-            if ((flags & (1 << 2)) != 0 && target->adaptive_sync_supported) {
-                wlr_output_state_set_adaptive_sync_enabled(&state, vrr_enabled);
-            }
-
-            std::vector<uint16_t> gamma_table;
-            if ((flags & (1 << 3)) != 0) {
-                const size_t gamma_sz = wlr_output_get_gamma_size(target);
-                if (gamma_sz > 1) {
-                    gamma_table.resize(gamma_sz * 3);
-                    const double r_gain = night_light ? 1.0 : 1.0;
-                    const double g_gain = night_light ? 0.84 : 1.0;
-                    const double b_gain = night_light ? 0.62 : 1.0;
-                    for (size_t i = 0; i < gamma_sz; ++i) {
-                        double t = static_cast<double>(i) / static_cast<double>(gamma_sz - 1);
-                        gamma_table[i] = static_cast<uint16_t>(std::clamp(t * r_gain, 0.0, 1.0) * 65535.0);
-                        gamma_table[gamma_sz + i] = static_cast<uint16_t>(std::clamp(t * g_gain, 0.0, 1.0) * 65535.0);
-                        gamma_table[2 * gamma_sz + i] = static_cast<uint16_t>(std::clamp(t * b_gain, 0.0, 1.0) * 65535.0);
-                    }
-                    wlr_output_state_set_gamma_lut(&state, gamma_sz,
-                                                   gamma_table.data(),
-                                                   gamma_table.data() + gamma_sz,
-                                                   gamma_table.data() + 2 * gamma_sz);
-                }
-            }
-
-            bool ok = wlr_output_commit_state(target, &state);
-            wlr_output_state_finish(&state);
+            if (!target_alive || !target) return;
 
             if (ok) {
                 int32_t eff_w = target->width;
@@ -3233,25 +4024,81 @@ private:
                 cfg.scale = target->scale;
                 cfg.enabled = true;
                 OutputManager::instance().add_output(cfg);
+                FrameScheduler::instance().set_target_refresh_rate(
+                    static_cast<uint32_t>(std::max(1L, std::lround(static_cast<double>(eff_mhz) / 1000.0))));
+
+                if (m_cursor_mgr) {
+                    wlr_xcursor_manager_load(m_cursor_mgr, std::max(1.0f, target->scale));
+                }
+                for (auto& out_ptr : m_outputs) {
+                    if (out_ptr && out_ptr->get_wlr_output() == target) {
+                        out_ptr->invalidate_backdrop_cache();
+                    }
+                }
 
                 rearrange_layers(target);
                 update_background_fill();
                 update_workspace_viewport();
                 publish_display_telemetry();
+                WorkArea new_wa = get_output_work_area(target);
                 for (const auto& w : m_toplevels) {
                     if (w && w->toplevel && w->toplevel->base && w->toplevel->base->surface &&
                         get_output_for_toplevel(w.get()) == target) {
                         wlr_fractional_scale_v1_notify_scale(w->toplevel->base->surface, target->scale);
+                        if (!w->is_maximized && !w->is_fullscreen && w->scene_tree &&
+                            new_wa.width > 0 && new_wa.height > 0) {
+                            const int32_t cur_w = w->toplevel->base->current.geometry.width;
+                            const int32_t cur_h = w->toplevel->base->current.geometry.height;
+                            const int32_t nx = std::clamp(w->scene_tree->node.x, new_wa.x,
+                                                          std::max(new_wa.x, new_wa.x + new_wa.width - std::max(1, cur_w)));
+                            const int32_t ny = std::clamp(w->scene_tree->node.y, new_wa.y,
+                                                          std::max(new_wa.y, new_wa.y + new_wa.height - std::max(1, cur_h)));
+                            wlr_scene_node_set_position(&w->scene_tree->node, nx, ny);
+                        }
                     }
                 }
                 mark_all_outputs_overlay_dirty(true);
+                schedule_all_outputs_frame();
                 log::info("[DisplayConfig] Applied display config on '{}': {}x{}@{}mHz scale={} vrr={} night_light={}",
                           cfg.name, eff_w, eff_h, eff_mhz, target->scale, vrr_enabled, night_light);
             } else {
                 log::warn("[DisplayConfig] Compositor rejected output commit on '{}'",
                           target->name ? target->name : "Unknown");
             }
-            return ok;
+        } catch (...) {}
+    }
+
+    bool apply_display_config(const std::string& connector,
+                              int32_t width,
+                              int32_t height,
+                              int32_t refresh_mhz,
+                              float scale,
+                              bool vrr_enabled,
+                              bool night_light,
+                              uint8_t flags) noexcept override {
+        try {
+            TinexusOutput* target_out = nullptr;
+            struct wlr_output* target = nullptr;
+            for (const auto& o_ptr : m_outputs) {
+                if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+                struct wlr_output* o = o_ptr->get_wlr_output();
+                if (connector.empty() || (o->name && connector == o->name)) {
+                    target_out = o_ptr.get();
+                    target = o;
+                    break;
+                }
+            }
+            if (!target_out && !m_outputs.empty() && m_outputs.front()) {
+                target_out = m_outputs.front().get();
+                target = target_out->get_wlr_output();
+            }
+            if (!target_out || !target) return false;
+
+            return target_out->request_display_config(
+                width, height, refresh_mhz, scale, vrr_enabled, night_light, flags,
+                [this, target, vrr_enabled, night_light](bool ok) {
+                    finish_apply_display_config(target, vrr_enabled, night_light, ok);
+                });
         } catch (...) {
             return false;
         }
@@ -3600,6 +4447,21 @@ private:
         }
     }
 
+    bool has_exclusive_overlay_surface(struct wlr_surface* exclude = nullptr) const noexcept {
+        if (m_is_locked) return false;
+        for (const auto* ls : m_layer_surfaces) {
+            if (!ls || !ls->layer_surface || !ls->layer_surface->surface) continue;
+            if (ls->layer_surface->surface == exclude) continue;
+            if (!ls->layer_surface->surface->mapped) continue;
+            if (ls->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                ls->layer_surface->current.keyboard_interactive ==
+                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void rearrange_layers(struct wlr_output* out) {
         if (!out || !m_output_layout) return;
         struct wlr_box full_area{};
@@ -3625,6 +4487,13 @@ private:
                     wlr_scene_layer_surface_v1_configure(item->scene_layer, &full_area, &usable_area);
                     if (item->layer_surface->surface) {
                         wlr_fractional_scale_v1_notify_scale(item->layer_surface->surface, out->scale);
+                    }
+                    if (layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                        item->layer_surface->surface && item->layer_surface->surface->mapped &&
+                        item->layer_surface->current.keyboard_interactive ==
+                            ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
+                        item->scene_layer->tree) {
+                        wlr_scene_node_raise_to_top(&item->scene_layer->tree->node);
                     }
                 }
             }
@@ -3895,8 +4764,8 @@ private:
                     .start_scale = 1.0,
                     .target_scale = 1.0,
                     .use_spring = true,
-                    .spring_stiffness = 440.0,
-                    .spring_damping = 36.0,
+                    .spring_stiffness = 420.0,
+                    .spring_damping = 39.5,
                     .on_step = [wrapper](const WindowAnimation& a) {
                         if (wrapper && wrapper->scene_tree) {
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -3965,8 +4834,8 @@ private:
                     .start_scale = 1.0,
                     .target_scale = 1.0,
                     .use_spring = true,
-                    .spring_stiffness = 440.0,
-                    .spring_damping = 36.0,
+                    .spring_stiffness = 420.0,
+                    .spring_damping = 39.5,
                     .on_step = [wrapper](const WindowAnimation& a) {
                         if (wrapper && wrapper->scene_tree) {
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4026,8 +4895,8 @@ private:
                                 .start_geom = start_box,
                                 .target_geom = target_box,
                                 .use_spring = true,
-                                .spring_stiffness = 440.0,
-                                .spring_damping = 36.0,
+                                .spring_stiffness = 420.0,
+                                .spring_damping = 39.5,
                                 .on_step = [wrapper](const WindowAnimation& a) {
                                     if (wrapper && wrapper->scene_tree) {
                                         wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4077,8 +4946,8 @@ private:
                         .start_geom = start_box,
                         .target_geom = target_box,
                         .use_spring = true,
-                        .spring_stiffness = 440.0,
-                        .spring_damping = 36.0,
+                        .spring_stiffness = 420.0,
+                        .spring_damping = 39.5,
                         .on_step = [wrapper](const WindowAnimation& a) {
                             if (wrapper && wrapper->scene_tree) {
                                 wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4141,6 +5010,7 @@ private:
             std::string label = (wrapper->xsurface->title && wrapper->xsurface->title[0])
                 ? wrapper->xsurface->title
                 : ((wrapper->xsurface->c_class && wrapper->xsurface->c_class[0]) ? wrapper->xsurface->c_class : "Fullscreen");
+            m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
                 wrapper->restore_workspace_id,
@@ -4148,6 +5018,7 @@ private:
                 label,
                 fs_tree);
             wrapper->workspace_id = fs_ws_id;
+            m_suppress_workspace_focus_sync = false;
             if (fs_tree) {
                 wlr_scene_node_reparent(&wrapper->scene_tree->node, fs_tree);
                 wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
@@ -4164,14 +5035,17 @@ private:
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
+            focus_xwayland(wrapper);
             mark_all_outputs_overlay_dirty(true);
             log::info("[XWayland] Fullscreen window to {}x{} at ({}, {})", output_box.width, output_box.height, output_box.x, output_box.y);
         } else {
             uint32_t restore_ws = wrapper->restore_workspace_id > 0 ? wrapper->restore_workspace_id : 1;
             if (WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(wrapper)) != 0) {
+                m_suppress_workspace_focus_sync = true;
                 restore_ws = WorkspaceManager::instance().demote_fullscreen_space(reinterpret_cast<uint64_t>(wrapper), false);
             }
             wrapper->workspace_id = restore_ws;
+            m_suppress_workspace_focus_sync = false;
             restore_window_node(wrapper->scene_tree, restore_ws);
 
             wlr_xwayland_surface_set_fullscreen(wrapper->xsurface, false);
@@ -4181,6 +5055,7 @@ private:
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, false);
             }
+            focus_xwayland(wrapper);
 
             const bool restore_max = wrapper->is_maximized || wrapper->was_maximized_before_fullscreen;
             wrapper->was_maximized_before_fullscreen = false;
@@ -4260,8 +5135,8 @@ private:
             .start_geom = start_box,
             .target_geom = snap_box,
             .use_spring = true,
-            .spring_stiffness = 440.0,
-            .spring_damping = 36.0,
+            .spring_stiffness = 420.0,
+            .spring_damping = 39.5,
             .on_step = [wrapper](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4364,8 +5239,8 @@ private:
             .start_scale = 1.0,
             .target_scale = 1.0,
             .use_spring = true,
-            .spring_stiffness = 440.0,
-            .spring_damping = 36.0,
+            .spring_stiffness = 420.0,
+            .spring_damping = 39.5,
             .on_step = [wrapper](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4416,8 +5291,8 @@ private:
             .start_scale = 1.0,
             .target_scale = 1.0,
             .use_spring = true,
-            .spring_stiffness = 440.0,
-            .spring_damping = 36.0,
+            .spring_stiffness = 420.0,
+            .spring_damping = 39.5,
             .on_step = [wrapper](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4489,8 +5364,10 @@ private:
                 .start_scale = 1.0,
                 .target_scale = kEndScale,
                 .use_spring = true,
-                .spring_stiffness = 440.0,
-                .spring_damping = 36.0,
+                .curved_suction = true,
+                .suction_restore = false,
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
                 .on_step = [wrapper](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
                         wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4511,8 +5388,12 @@ private:
             if (m_active_toplevel == wrapper) {
                 m_active_toplevel = nullptr;
                 ToplevelWrapper* next_focus = nullptr;
+                const uint32_t cur_ws = WorkspaceManager::instance().active_workspace_id();
                 for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
-                    if (it->get() != wrapper && it->get()->state_machine.state() != WindowState::Minimized) {
+                    if (it->get() != wrapper &&
+                        it->get()->workspace_id == cur_ws &&
+                        !it->get()->is_closing &&
+                        it->get()->state_machine.state() != WindowState::Minimized) {
                         next_focus = it->get();
                         break;
                     }
@@ -4556,8 +5437,10 @@ private:
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
                 .use_spring = true,
-                .spring_stiffness = 460.0,
-                .spring_damping = 34.0,
+                .curved_suction = true,
+                .suction_restore = true,
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
                 .on_step = [wrapper](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
                         wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
@@ -4630,8 +5513,8 @@ private:
             .start_scale = 1.0,
             .target_scale = 0.94,
             .use_spring = true,
-            .spring_stiffness = 520.0,
-            .spring_damping = 36.0,
+            .spring_stiffness = 440.0,
+            .spring_damping = 40.5,
             .on_step = [wrapper, base_x, base_y, total_w, total_h](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
                     const int32_t ox = static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
@@ -4682,8 +5565,8 @@ private:
             .start_scale = 1.0,
             .target_scale = 0.94,
             .use_spring = true,
-            .spring_stiffness = 520.0,
-            .spring_damping = 36.0,
+            .spring_stiffness = 440.0,
+            .spring_damping = 40.5,
             .on_step = [wrapper, base_x, base_y, total_w, total_h](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
                     const int32_t ox = static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
@@ -4705,12 +5588,74 @@ private:
     }
 
     void close_active_window() noexcept override {
-        if (m_active_xwayland && !m_active_xwayland->is_closing) {
+        (void)try_close_active_window();
+    }
+
+    bool try_close_active_window() noexcept override {
+        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
+        if (m_active_xwayland && !m_active_xwayland->is_closing &&
+            m_active_xwayland->workspace_id == active_ws) {
             close_xwayland_with_fade(m_active_xwayland);
+            return true;
+        }
+        if (m_active_toplevel && !m_active_toplevel->is_closing &&
+            m_active_toplevel->state_machine.state() != WindowState::Minimized &&
+            m_active_toplevel->workspace_id == active_ws) {
+            close_toplevel_with_fade(m_active_toplevel);
+            return true;
+        }
+        return false;
+    }
+
+    void sync_focus_for_workspace(uint32_t ws_id) noexcept override {
+        if (m_suppress_workspace_focus_sync) {
             return;
         }
-        if (m_active_toplevel && !m_active_toplevel->is_closing) {
-            close_toplevel_with_fade(m_active_toplevel);
+        auto on_ws_top = [ws_id](const ToplevelWrapper* w) {
+            if (!w) return false;
+            return w->workspace_id == ws_id ||
+                   WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(w)) == ws_id;
+        };
+        auto on_ws_xw = [ws_id](const XwaylandWrapper* w) {
+            if (!w) return false;
+            return w->workspace_id == ws_id ||
+                   WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(w)) == ws_id;
+        };
+
+        if (m_active_toplevel && !on_ws_top(m_active_toplevel)) {
+            m_active_toplevel = nullptr;
+        }
+        if (m_active_xwayland && !on_ws_xw(m_active_xwayland)) {
+            m_active_xwayland = nullptr;
+        }
+        if (!m_active_toplevel && !m_active_xwayland) {
+            ToplevelWrapper* top_ws = nullptr;
+            for (const auto& w : m_toplevels) {
+                if (w && on_ws_top(w.get()) &&
+                    w->state_machine.state() != WindowState::Minimized &&
+                    !w->is_closing) {
+                    top_ws = w.get();
+                }
+            }
+            if (top_ws && top_ws->toplevel && top_ws->toplevel->base && top_ws->toplevel->base->surface) {
+                m_active_toplevel = top_ws;
+                FocusManager::instance().set_keyboard_focus(top_ws->toplevel->base->surface);
+                return;
+            }
+            XwaylandWrapper* xw_ws = nullptr;
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (xw && on_ws_xw(xw.get()) &&
+                    xw->state_machine.state() != WindowState::Minimized &&
+                    !xw->is_closing) {
+                    xw_ws = xw.get();
+                }
+            }
+            if (xw_ws && xw_ws->xsurface && xw_ws->xsurface->surface) {
+                m_active_xwayland = xw_ws;
+                FocusManager::instance().set_keyboard_focus(xw_ws->xsurface->surface);
+            } else {
+                FocusManager::instance().set_keyboard_focus(nullptr);
+            }
         }
     }
 
@@ -4793,6 +5738,7 @@ private:
             std::string label = (wrapper->toplevel->title && wrapper->toplevel->title[0])
                 ? wrapper->toplevel->title
                 : ((wrapper->toplevel->app_id && wrapper->toplevel->app_id[0]) ? get_canonical_app_id(wrapper->toplevel->app_id) : "Fullscreen");
+            m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
                 wrapper->restore_workspace_id,
@@ -4800,6 +5746,7 @@ private:
                 label,
                 fs_tree);
             wrapper->workspace_id = fs_ws_id;
+            m_suppress_workspace_focus_sync = false;
             if (fs_tree) {
                 wlr_scene_node_reparent(&wrapper->scene_tree->node, fs_tree);
                 wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
@@ -4814,13 +5761,16 @@ private:
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
+            focus_toplevel(wrapper);
             mark_all_outputs_overlay_dirty(true);
         } else {
             uint32_t restore_ws = wrapper->restore_workspace_id > 0 ? wrapper->restore_workspace_id : 1;
             if (WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(wrapper)) != 0) {
+                m_suppress_workspace_focus_sync = true;
                 restore_ws = WorkspaceManager::instance().demote_fullscreen_space(reinterpret_cast<uint64_t>(wrapper), false);
             }
             wrapper->workspace_id = restore_ws;
+            m_suppress_workspace_focus_sync = false;
             restore_window_node(wrapper->scene_tree, restore_ws);
 
             // Always clear XDG FULLSCREEN bit first even when restoring to Maximized
@@ -4846,6 +5796,7 @@ private:
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, norm.x, norm.y);
                 wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
             }
+            focus_toplevel(wrapper);
             mark_all_outputs_overlay_dirty(true);
         }
         if (fullscreen && wrapper->frame && wrapper->toplevel) {
@@ -5445,6 +6396,9 @@ private:
         const char* app_id = wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "";
         log::info("[XDGShell] Toplevel mapped — app_id='{}' surface={}",
                   app_id, static_cast<void*>(surface));
+        if (wrapper->backend) {
+            wrapper->backend->dismiss_splash_curtain("xdg-toplevel");
+        }
 
         // Initialize state machine with initial mapped position and geometry
         int32_t init_w = wrapper->toplevel->base->current.geometry.width;
@@ -5520,11 +6474,12 @@ private:
             const int32_t target_y = wrapper->scene_tree->node.y;
             const int32_t total_w = init_w + (wrapper->frame ? 2 : 0);
             const int32_t total_h = init_h + (wrapper->frame ? 30 : 0);
-            constexpr double kStartScale = 0.92;
+            constexpr double kStartScale = 0.94;
+            constexpr int32_t kOpenLiftPx = 10;
             const int32_t init_ox = static_cast<int32_t>(std::lround(total_w * (1.0 - kStartScale) * 0.5));
             const int32_t init_oy = static_cast<int32_t>(std::lround(total_h * (1.0 - kStartScale) * 0.5));
 
-            wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x + init_ox, target_y + init_oy);
+            wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x + init_ox, target_y + kOpenLiftPx + init_oy);
             apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, kStartScale, 0.0);
             wrapper->opacity = 0.0;
 
@@ -5534,19 +6489,21 @@ private:
                 .type = WindowAnimationType::Open,
                 .curve = AnimationCurve::EaseDecelerate,
                 .duration_sec = 0.250,
+                .start_geom = {target_x, target_y + kOpenLiftPx, total_w, total_h},
+                .target_geom = {target_x, target_y, total_w, total_h},
                 .start_opacity = 0.0,
                 .target_opacity = 1.0,
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
                 .use_spring = true,
-                .spring_stiffness = 460.0,
-                .spring_damping = 34.0,
-                .on_step = [target_x, target_y, total_w, total_h](const WindowAnimation& a) {
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
+                .on_step = [total_w, total_h](const WindowAnimation& a) {
                     auto* w = static_cast<ToplevelWrapper*>(a.target_handle);
                     if (!w || !w->scene_tree) return;
                     const int32_t ox = static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
                     const int32_t oy = static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
-                    wlr_scene_node_set_position(&w->scene_tree->node, target_x + ox, target_y + oy);
+                    wlr_scene_node_set_position(&w->scene_tree->node, a.current_geom.x + ox, a.current_geom.y + oy);
                     apply_window_visual_transform(w->scene_tree, w->frame, a.current_scale, a.current_opacity);
                     w->opacity = a.current_opacity;
                 },
@@ -5899,11 +6856,12 @@ private:
             const int32_t target_y = wrapper->scene_tree->node.y;
             const int32_t total_w = init_w + (wrapper->frame ? 2 : 0);
             const int32_t total_h = init_h + (wrapper->frame ? 30 : 0);
-            constexpr double kStartScale = 0.92;
+            constexpr double kStartScale = 0.94;
+            constexpr int32_t kOpenLiftPx = 10;
             const int32_t init_ox = static_cast<int32_t>(std::lround(total_w * (1.0 - kStartScale) * 0.5));
             const int32_t init_oy = static_cast<int32_t>(std::lround(total_h * (1.0 - kStartScale) * 0.5));
 
-            wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x + init_ox, target_y + init_oy);
+            wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x + init_ox, target_y + kOpenLiftPx + init_oy);
             apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, kStartScale, 0.0);
             wrapper->opacity = 0.0;
 
@@ -5913,18 +6871,20 @@ private:
                 .type = WindowAnimationType::Open,
                 .curve = AnimationCurve::EaseDecelerate,
                 .duration_sec = 0.250,
+                .start_geom = {target_x, target_y + kOpenLiftPx, total_w, total_h},
+                .target_geom = {target_x, target_y, total_w, total_h},
                 .start_opacity = 0.0,
                 .target_opacity = 1.0,
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
                 .use_spring = true,
-                .spring_stiffness = 460.0,
-                .spring_damping = 34.0,
-                .on_step = [wrapper, target_x, target_y, total_w, total_h](const WindowAnimation& a) {
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
+                .on_step = [wrapper, total_w, total_h](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
                         const int32_t ox = static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
                         const int32_t oy = static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, target_x + ox, target_y + oy);
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x + ox, a.current_geom.y + oy);
                         apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, a.current_scale, a.current_opacity);
                         wrapper->opacity = a.current_opacity;
                     }
@@ -6378,6 +7338,7 @@ private:
                 break;
             case WLR_INPUT_DEVICE_SWITCH:
                 log::info("[Input] Detected Switch: {}", device->name);
+                self->setup_switch(device);
                 break;
             default:
                 log::info("[Input] Detected Unknown Device: {}", device->name);
@@ -6430,6 +7391,9 @@ private:
     static void handle_keyboard_key(struct wl_listener* listener, void* data) {
         KeyboardWrapper* wrapper = wl_container_of(listener, wrapper, key);
         auto* event = static_cast<struct wlr_keyboard_key_event*>(data);
+        if (wrapper && wrapper->backend) {
+            wrapper->backend->note_user_activity();
+        }
 
         // XKB keycode = evdev keycode + 8
         uint32_t keycode = event->keycode + 8;
@@ -6457,6 +7421,7 @@ private:
             WindowWrapperBase* chosen = wrapper->backend->m_alttab_snapshot[idx];
             wrapper->backend->m_alttab_snapshot.clear();
             wrapper->backend->m_alttab_index = 0;
+            wrapper->backend->broadcast_alttab_state(false);
             wrapper->backend->touch_focus_mru(chosen);
         }
 
@@ -6494,6 +7459,7 @@ private:
         wl_signal_add(&device->events.destroy, &wrapper->destroy);
 
         wlr_cursor_attach_input_device(m_cursor, device);
+        configure_pointer_device(device);
         m_pointers.push_back(std::move(wrapper));
     }
 
@@ -6534,6 +7500,7 @@ private:
     static void handle_cursor_motion(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_motion_listener);
         auto* event = static_cast<struct wlr_pointer_motion_event*>(data);
+        self->note_user_activity();
         wlr_cursor_move(self->m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
         self->process_cursor_motion(event->time_msec);
     }
@@ -6541,6 +7508,7 @@ private:
     static void handle_cursor_motion_absolute(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_motion_absolute_listener);
         auto* event = static_cast<struct wlr_pointer_motion_absolute_event*>(data);
+        self->note_user_activity();
         wlr_cursor_warp_absolute(self->m_cursor, &event->pointer->base, event->x, event->y);
         self->process_cursor_motion(event->time_msec);
     }
@@ -6772,6 +7740,7 @@ private:
     static void handle_cursor_button(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_button_listener);
         auto* event = static_cast<struct wlr_pointer_button_event*>(data);
+        self->note_user_activity();
 
         // Click-to-focus: on button press, find window from clicked scene node, focus & raise it
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -6792,13 +7761,16 @@ private:
                 }
                 if (node) {
                     ToplevelWrapper* clicked_wrapper = self->find_toplevel_from_node(node);
+                    const bool exclusive_overlay = self->has_exclusive_overlay_surface();
                     if (clicked_wrapper != nullptr) {
                         const char* app_name = (clicked_wrapper->toplevel && clicked_wrapper->toplevel->app_id)
                             ? clicked_wrapper->toplevel->app_id : "unknown";
                         log::info("[Window] Click at ({:.1f}, {:.1f}) focused toplevel '{}' ({})",
                                   self->m_cursor->x, self->m_cursor->y,
                                   app_name, static_cast<void*>(clicked_wrapper));
-                        self->focus_toplevel(clicked_wrapper);
+                        if (!exclusive_overlay) {
+                            self->focus_toplevel(clicked_wrapper);
+                        }
 
                         // If clicked window has an SSD frame, check if titlebar/traffic lights consume the event
                         if (clicked_wrapper->frame != nullptr) {
@@ -6838,9 +7810,11 @@ private:
                                                 log::info("[LayerShell] Click focused layer surface '{}'",
                                                           ls->layer_surface->wl_namespace ? ls->layer_surface->wl_namespace : "unnamed");
                                                 FocusManager::instance().set_keyboard_focus(ls->layer_surface->surface);
-                                            } else {
+                                            } else if (!exclusive_overlay) {
                                                 // Clicking a non-keyboard-interactive layer (wallpaper/dock) must unfocus
                                                 // interactive overlays like tinexus-shell flyouts so they dismiss cleanly.
+                                                self->m_active_toplevel = nullptr;
+                                                self->m_active_xwayland = nullptr;
                                                 FocusManager::instance().set_keyboard_focus(nullptr);
                                             }
                                             found_layer = true;
@@ -6851,18 +7825,22 @@ private:
                                     if (found_layer) break;
                                 }
                             }
-                            if (!found_layer) {
+                            if (!found_layer && !exclusive_overlay) {
                                 if (self->m_cursor->y <= 60.0) {
                                     log::debug("[Window] Click at ({:.1f}, {:.1f}) hit non-toplevel node {}",
                                                self->m_cursor->x, self->m_cursor->y, static_cast<void*>(node));
                                 }
-                                // Clear keyboard focus when clicking desktop background / non-interactive layer
+                                // Clear active window & keyboard focus when clicking desktop background / non-interactive layer
+                                self->m_active_toplevel = nullptr;
+                                self->m_active_xwayland = nullptr;
                                 FocusManager::instance().set_keyboard_focus(nullptr);
                             }
                         }
                     }
-                } else {
+                } else if (!self->has_exclusive_overlay_surface()) {
                     // Click hit empty background area with no node
+                    self->m_active_toplevel = nullptr;
+                    self->m_active_xwayland = nullptr;
                     FocusManager::instance().set_keyboard_focus(nullptr);
                 }
             }
@@ -6910,6 +7888,12 @@ private:
         }
 
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            // Refresh pointer enter/motion at current cursor coords before delivering press,
+            // so newly mapped overlay modals under a stationary cursor receive button clicks.
+            if (!FocusManager::instance().has_pointer_grab()) {
+                const PickResult pick = FocusManager::instance().pick_surface(self->m_cursor->x, self->m_cursor->y);
+                FocusManager::instance().update_pointer_focus(pick, event->time_msec);
+            }
             FocusManager::instance().handle_pointer_button(self->m_cursor->x, self->m_cursor->y, true);
         }
 
@@ -6929,6 +7913,7 @@ private:
     static void handle_cursor_axis(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_axis_listener);
         auto* event = static_cast<struct wlr_pointer_axis_event*>(data);
+        self->note_user_activity();
         self->process_cursor_motion(event->time_msec);
         SeatManager::instance().notify_axis(
             event->time_msec,
@@ -6946,6 +7931,7 @@ private:
     static void handle_cursor_swipe_begin(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_swipe_begin_listener);
         auto* event = static_cast<struct wlr_pointer_swipe_begin_event*>(data);
+        self->note_user_activity();
 
         log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
 

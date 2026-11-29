@@ -409,4 +409,15 @@ struct wlr_buffer* DecorationAssetCache::traffic_button(ButtonKind kind, bool ac
     return m_close_active;
 }
 
+struct wlr_buffer* create_argb_buffer(int32_t width, int32_t height, std::vector<uint32_t>&& pixels) {
+    if (width <= 0 || height <= 0) {
+        return nullptr;
+    }
+    const size_t required = static_cast<size_t>(width) * static_cast<size_t>(height);
+    if (pixels.size() < required) {
+        return nullptr;
+    }
+    return make_pixel_buffer(width, height, std::move(pixels));
+}
+
 } // namespace tinexus::comp

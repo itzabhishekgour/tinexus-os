@@ -87,7 +87,7 @@ void dispatch_message(int sender_fd,
     if ((hdr.msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
          hdr.msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         (hdr.msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
-         hdr.msg_type <= static_cast<uint16_t>(DSM::WORKSPACE_SWITCH_REQUEST))) {
+         hdr.msg_type <= static_cast<uint16_t>(DSM::POWER_DIALOG_REQUEST))) {
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(hdr.msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;
@@ -405,24 +405,14 @@ void handle_client_data(int fd,
     std::lock_guard<std::mutex> lock(g_state_mutex);
     auto& state = g_client_states[fd];
 
-    // Edge-triggered: read until EAGAIN
+    // Edge-triggered: read until EAGAIN or EOF, then ALWAYS process complete buffered messages
+    // before tearing down on EOF (short-lived clients send + close in one burst).
+    bool peer_closed = false;
     while (true) {
         ssize_t n = tinexus::ipcd::transport::recvmsg_with_fds(fd, state.read_buf, state.pending_fds);
         if (n == 0 || (n == -1 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-            // Connection closed or error
-            tinexus::log::debug("[ipcd] Client fd={} disconnected", fd);
-            tinexus::ipcd::registry::ServiceRegistry::instance().unregister_by_fd(fd);
-            tinexus::ipcd::broker::PubSubBroker::instance().unsubscribe_all(fd);
-            loop.unregister_fd(fd);
-            
-            // Close any leaked FDs in the buffer
-            for (int pfd : state.pending_fds) {
-                close(pfd);
-            }
-            
-            g_client_states.erase(fd);
-            close(fd);
-            return;
+            peer_closed = true;
+            break;
         } else if (n == -1) {
             break; // EAGAIN — no more data
         }
@@ -440,6 +430,7 @@ void handle_client_data(int fd,
                 state.hdr.version != TINEXUS_IPC_VERSION_1) {
                 tinexus::log::warn("[ipcd] Bad magic/version from fd={}, closing", fd);
                 loop.unregister_fd(fd);
+                for (int pfd : state.pending_fds) close(pfd);
                 g_client_states.erase(fd);
                 close(fd);
                 return;
@@ -450,6 +441,7 @@ void handle_client_data(int fd,
                 tinexus::log::warn("[ipcd] Payload too large ({} bytes) from fd={}",
                                    state.hdr.payload_len, fd);
                 loop.unregister_fd(fd);
+                for (int pfd : state.pending_fds) close(pfd);
                 g_client_states.erase(fd);
                 close(fd);
                 return;
@@ -483,6 +475,20 @@ void handle_client_data(int fd,
         state.read_buf.erase(state.read_buf.begin(),
                              state.read_buf.begin() + payload_len);
         state.header_complete = false;
+    }
+
+    if (peer_closed) {
+        tinexus::log::debug("[ipcd] Client fd={} disconnected", fd);
+        tinexus::ipcd::registry::ServiceRegistry::instance().unregister_by_fd(fd);
+        tinexus::ipcd::broker::PubSubBroker::instance().unsubscribe_all(fd);
+        loop.unregister_fd(fd);
+
+        for (int pfd : state.pending_fds) {
+            close(pfd);
+        }
+
+        g_client_states.erase(fd);
+        close(fd);
     }
 }
 
@@ -554,18 +560,27 @@ int main(int argc, char** argv) {
                 }
             }
         } else {
-            // Disconnection / error
-            if (ev.events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
-                tinexus::log::debug("[ipcd] Client fd={} hang-up", fd);
-                tinexus::ipcd::registry::ServiceRegistry::instance().unregister_by_fd(fd);
-                tinexus::ipcd::broker::PubSubBroker::instance().unsubscribe_all(fd);
-                loop.unregister_fd(fd);
-                std::lock_guard<std::mutex> lock(g_state_mutex);
-                g_client_states.erase(fd);
-                close(fd);
-            } else if (ev.events & EPOLLIN) {
-                // Full framing + dispatch
+            // Always drain readable socket data BEFORE tearing down on peer close (EPOLLRDHUP),
+            // otherwise short-lived clients (send + close) lose their buffered message.
+            if (ev.events & EPOLLIN) {
                 handle_client_data(fd, loop);
+            }
+            if (ev.events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
+                bool still_open = false;
+                {
+                    std::lock_guard<std::mutex> lock(g_state_mutex);
+                    still_open = (g_client_states.find(fd) != g_client_states.end());
+                    if (still_open) {
+                        g_client_states.erase(fd);
+                    }
+                }
+                if (still_open) {
+                    tinexus::log::debug("[ipcd] Client fd={} hang-up", fd);
+                    tinexus::ipcd::registry::ServiceRegistry::instance().unregister_by_fd(fd);
+                    tinexus::ipcd::broker::PubSubBroker::instance().unsubscribe_all(fd);
+                    loop.unregister_fd(fd);
+                    close(fd);
+                }
             }
         }
     });

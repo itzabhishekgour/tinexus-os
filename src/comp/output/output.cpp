@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 extern "C" {
 #include <pixman.h>
@@ -226,39 +228,135 @@ bool TinexusOutput::initialize() {
     struct wlr_output_state state;
     wlr_output_state_init(&state);
 
-    struct wlr_output_mode* mode = wlr_output_preferred_mode(m_output);
-    if (mode != nullptr) {
-        log::info("OutputManager: Setting preferred mode {}x{}@{}mHz for '{}'",
-            mode->width, mode->height, mode->refresh, m_output->name);
-        wlr_output_state_set_mode(&state, mode);
+    // Load saved resolution, refresh rate, scale, and VRR preferences from settings.toml
+    struct StartupDisplayPrefs {
+        int width{0};
+        int height{0};
+        int refresh_mhz{0};
+        float scale{1.0f};
+        bool has_vrr{false};
+        bool vrr_enabled{true};
+    } prefs;
+    {
+        auto read_toml = [&](const std::string& p) {
+            std::ifstream in(p);
+            if (!in.is_open()) return false;
+            std::string line;
+            while (std::getline(in, line)) {
+                auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                auto trim = [](std::string s) {
+                    const size_t a = s.find_first_not_of(" \t\r\n\"");
+                    if (a == std::string::npos) return std::string{};
+                    const size_t b = s.find_last_not_of(" \t\r\n\"");
+                    return s.substr(a, b - a + 1);
+                };
+                const std::string k = trim(line.substr(0, eq));
+                const std::string v = trim(line.substr(eq + 1));
+                if (k == "resolution") {
+                    auto xpos = v.find('x');
+                    if (xpos != std::string::npos) {
+                        try {
+                            prefs.width = std::stoi(v.substr(0, xpos));
+                            prefs.height = std::stoi(v.substr(xpos + 1));
+                        } catch (...) {}
+                    }
+                } else if (k == "refresh_mhz") {
+                    try { prefs.refresh_mhz = std::stoi(v); } catch (...) {}
+                } else if (k == "display_scale") {
+                    try { prefs.scale = std::clamp(std::stof(v), 0.5f, 4.0f); } catch (...) {}
+                } else if (k == "display_scale_idx") {
+                    static constexpr float kScales[] = {1.0f, 1.25f, 1.5f, 2.0f};
+                    try {
+                        int idx = std::stoi(v);
+                        if (idx >= 0 && idx < 4) prefs.scale = kScales[idx];
+                    } catch (...) {}
+                } else if (k == "vrr_enabled") {
+                    prefs.has_vrr = true;
+                    prefs.vrr_enabled = (v == "true" || v == "1");
+                }
+            }
+            return true;
+        };
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const char* home = std::getenv("HOME");
+        std::string cfg_path = (xdg && *xdg)
+            ? (std::string(xdg) + "/tinexus/settings.toml")
+            : (std::string(home && *home ? home : "/root") + "/.config/tinexus/settings.toml");
+        if (!read_toml(cfg_path)) {
+            read_toml("/etc/tinexus/settings.toml");
+        }
+    }
+
+    struct wlr_output_mode* chosen_mode = nullptr;
+    if (prefs.width > 0 && prefs.height > 0) {
+        int32_t best_diff = INT32_MAX;
+        struct wlr_output_mode* m = nullptr;
+        wl_list_for_each(m, &m_output->modes, link) {
+            if (m->width == prefs.width && m->height == prefs.height) {
+                int32_t diff = (prefs.refresh_mhz > 0) ? std::abs(m->refresh - prefs.refresh_mhz) : 0;
+                if (!chosen_mode || diff < best_diff) {
+                    chosen_mode = m;
+                    best_diff = diff;
+                }
+            }
+        }
+    }
+    if (!chosen_mode) {
+        chosen_mode = wlr_output_preferred_mode(m_output);
+    }
+
+    if (chosen_mode != nullptr) {
+        log::info("OutputManager: Setting mode {}x{}@{}mHz for '{}'",
+            chosen_mode->width, chosen_mode->height, chosen_mode->refresh, m_output->name);
+        wlr_output_state_set_mode(&state, chosen_mode);
+    } else if (prefs.width > 0 && prefs.height > 0) {
+        wlr_output_state_set_custom_mode(&state, prefs.width, prefs.height,
+                                         prefs.refresh_mhz > 0 ? prefs.refresh_mhz : 60000);
     } else {
         log::info("OutputManager: No preferred mode for '{}'. Setting custom mode 1280x720@60Hz.", m_output->name);
         wlr_output_state_set_custom_mode(&state, 1280, 720, 60000);
     }
 
+    if (prefs.scale >= 0.5f && prefs.scale <= 4.0f) {
+        wlr_output_state_set_scale(&state, prefs.scale);
+    }
+
     wlr_output_state_set_enabled(&state, true);
 
     if (!wlr_output_commit_state(m_output, &state)) {
-        log::error("OutputManager: Failed to commit output state for '{}'", m_output->name);
+        log::error("OutputManager: Failed to commit saved/preferred output state for '{}', retrying preferred fallback", m_output->name);
         wlr_output_state_finish(&state);
-        return false;
+        wlr_output_state_init(&state);
+        if (struct wlr_output_mode* fb = wlr_output_preferred_mode(m_output)) {
+            wlr_output_state_set_mode(&state, fb);
+        }
+        wlr_output_state_set_enabled(&state, true);
+        if (!wlr_output_commit_state(m_output, &state)) {
+            wlr_output_state_finish(&state);
+            return false;
+        }
     }
 
     wlr_output_state_finish(&state);
     log::info("OutputManager: Output '{}' successfully enabled.", m_output->name);
 
+    const bool want_vrr = prefs.has_vrr ? prefs.vrr_enabled : true;
     if (m_output->adaptive_sync_supported &&
-        m_output->adaptive_sync_status != WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+        ((want_vrr && m_output->adaptive_sync_status != WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) ||
+         (!want_vrr && m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED))) {
         struct wlr_output_state vrr_state;
         wlr_output_state_init(&vrr_state);
-        wlr_output_state_set_adaptive_sync_enabled(&vrr_state, true);
+        wlr_output_state_set_adaptive_sync_enabled(&vrr_state, want_vrr);
         if (wlr_output_commit_state(m_output, &vrr_state)) {
-            log::info("OutputManager: Adaptive sync (VRR) enabled for '{}'", m_output->name);
+            log::info("OutputManager: Adaptive sync (VRR) {} for '{}'", want_vrr ? "enabled" : "disabled", m_output->name);
         } else {
-            log::debug("OutputManager: Adaptive sync rejected for '{}' (using fixed refresh)", m_output->name);
+            log::debug("OutputManager: Adaptive sync state rejected for '{}'", m_output->name);
         }
         wlr_output_state_finish(&vrr_state);
     }
+
+    struct wlr_output_mode* mode = m_output->current_mode ? m_output->current_mode : chosen_mode;
 
     int32_t refresh_mhz = 60000;
     int mode_w = m_output->width;
@@ -299,19 +397,30 @@ bool TinexusOutput::initialize() {
 }
 
 void TinexusOutput::enable() {
-    struct wlr_output_state state;
-    wlr_output_state_init(&state);
-    wlr_output_state_set_enabled(&state, true);
-    wlr_output_commit_state(m_output, &state);
-    wlr_output_state_finish(&state);
+    resume_after_session_reactivation();
 }
 
 void TinexusOutput::disable() {
+    if (!m_output) return;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_output_state_set_enabled(&state, false);
     wlr_output_commit_state(m_output, &state);
     wlr_output_state_finish(&state);
+}
+
+void TinexusOutput::invalidate_backdrop_cache() {
+    release_backdrop_resources();
+    if (m_output) {
+        if (m_scene) {
+            if (struct wlr_scene_output* bd = wlr_scene_get_scene_output(m_scene, m_output)) {
+                wlr_damage_ring_add_whole(&bd->damage_ring);
+            }
+        }
+        BlurManager::instance().release_output_resources(m_output);
+    }
+    m_prev_blur_targets.clear();
+    m_overlay_dirty = true;
 }
 
 void TinexusOutput::resume_after_session_reactivation() {
@@ -323,19 +432,44 @@ void TinexusOutput::resume_after_session_reactivation() {
 
     struct wlr_output_state state;
     wlr_output_state_init(&state);
-    if (!m_output->current_mode) {
-        if (struct wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
-            wlr_output_state_set_mode(&state, mode);
-        } else {
-            wlr_output_state_set_custom_mode(&state, 1280, 720, 60000);
-        }
+    if (m_output->current_mode) {
+        wlr_output_state_set_mode(&state, m_output->current_mode);
+    } else if (struct wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
+        wlr_output_state_set_mode(&state, mode);
+    } else {
+        wlr_output_state_set_custom_mode(&state, 1280, 720, 60000);
     }
     wlr_output_state_set_enabled(&state, true);
     if (!wlr_output_commit_state(m_output, &state)) {
-        log::warn("OutputManager: Resume commit for '{}' deferred/failed; scheduling repaint",
-                  m_output->name ? m_output->name : "unknown");
+        wlr_output_state_finish(&state);
+        struct wlr_output_state retry;
+        wlr_output_state_init(&retry);
+        if (m_output->current_mode) {
+            wlr_output_state_set_mode(&retry, m_output->current_mode);
+        } else if (struct wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
+            wlr_output_state_set_mode(&retry, mode);
+        }
+        wlr_output_state_set_enabled(&retry, true);
+        if (m_scene) {
+            if (auto* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output)) {
+                wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
+                if (wlr_output_configure_primary_swapchain(m_output, &retry, &m_output->swapchain) && m_output->swapchain) {
+                    struct wlr_scene_output_state_options s_opts{};
+                    s_opts.swapchain = m_output->swapchain;
+                    wlr_scene_output_build_state(bd_scene_out, &retry, &s_opts);
+                } else {
+                    wlr_scene_output_build_state(bd_scene_out, &retry, nullptr);
+                }
+            }
+        }
+        if (!wlr_output_commit_state(m_output, &retry)) {
+            log::warn("OutputManager: Resume commit for '{}' deferred/failed; scheduling repaint",
+                      m_output->name ? m_output->name : "unknown");
+        }
+        wlr_output_state_finish(&retry);
+    } else {
+        wlr_output_state_finish(&state);
     }
-    wlr_output_state_finish(&state);
 
     if (m_scene) {
         if (auto* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output)) {
@@ -343,9 +477,152 @@ void TinexusOutput::resume_after_session_reactivation() {
         }
     }
     mark_overlay_dirty(true);
-    if (m_output->enabled) {
-        wlr_output_schedule_frame(m_output);
+    wlr_output_schedule_frame(m_output);
+}
+
+bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer) {
+    if (!m_output) return false;
+
+    release_backdrop_resources();
+    BlurManager::instance().release_output_resources(m_output);
+
+    auto find_best_mode = [&]() -> struct wlr_output_mode* {
+        struct wlr_output_mode* best = nullptr;
+        int32_t best_diff = INT32_MAX;
+        struct wlr_output_mode* m = nullptr;
+        wl_list_for_each(m, &m_output->modes, link) {
+            if (m->width == cfg.width && m->height == cfg.height) {
+                int32_t diff = (cfg.refresh_mhz > 0) ? std::abs(m->refresh - cfg.refresh_mhz) : 0;
+                if (!best || diff < best_diff) {
+                    best = m;
+                    best_diff = diff;
+                }
+            }
+        }
+        return best;
+    };
+
+    auto try_commit = [&](bool with_scene, bool override_vrr, bool force_vrr_val) -> bool {
+        struct wlr_output_state state{};
+        wlr_output_state_init(&state);
+        wlr_output_state_set_enabled(&state, true);
+
+        if ((cfg.flags & (1 << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
+            if (struct wlr_output_mode* best_mode = find_best_mode()) {
+                log::info("[DisplayConfig] Selected hardware mode {}x{}@{}mHz (requested {}x{}@{}mHz)",
+                          best_mode->width, best_mode->height, best_mode->refresh,
+                          cfg.width, cfg.height, cfg.refresh_mhz);
+                wlr_output_state_set_mode(&state, best_mode);
+            } else {
+                log::info("[DisplayConfig] Requesting custom mode {}x{}@{}mHz on '{}'",
+                          cfg.width, cfg.height, cfg.refresh_mhz > 0 ? cfg.refresh_mhz : 60000,
+                          m_output->name ? m_output->name : "Unknown");
+                wlr_output_state_set_custom_mode(&state, cfg.width, cfg.height,
+                                                 cfg.refresh_mhz > 0 ? cfg.refresh_mhz : 60000);
+            }
+        }
+
+        if ((cfg.flags & (1 << 1)) != 0 && cfg.scale >= 0.5f && cfg.scale <= 4.0f) {
+            wlr_output_state_set_scale(&state, cfg.scale);
+        }
+
+        if (m_output->adaptive_sync_supported) {
+            if ((cfg.flags & (1 << 2)) != 0) {
+                wlr_output_state_set_adaptive_sync_enabled(&state, cfg.vrr_enabled);
+            } else if (override_vrr) {
+                wlr_output_state_set_adaptive_sync_enabled(&state, force_vrr_val);
+            }
+        }
+
+        std::vector<uint16_t> gamma_table;
+        if ((cfg.flags & (1 << 3)) != 0) {
+            const size_t gamma_sz = wlr_output_get_gamma_size(m_output);
+            if (gamma_sz > 1) {
+                gamma_table.resize(gamma_sz * 3);
+                const double g_gain = cfg.night_light ? 0.84 : 1.0;
+                const double b_gain = cfg.night_light ? 0.62 : 1.0;
+                for (size_t i = 0; i < gamma_sz; ++i) {
+                    double t = static_cast<double>(i) / static_cast<double>(gamma_sz - 1);
+                    gamma_table[i] = static_cast<uint16_t>(std::clamp(t, 0.0, 1.0) * 65535.0);
+                    gamma_table[gamma_sz + i] = static_cast<uint16_t>(std::clamp(t * g_gain, 0.0, 1.0) * 65535.0);
+                    gamma_table[2 * gamma_sz + i] = static_cast<uint16_t>(std::clamp(t * b_gain, 0.0, 1.0) * 65535.0);
+                }
+                wlr_output_state_set_gamma_lut(&state, gamma_sz,
+                                               gamma_table.data(),
+                                               gamma_table.data() + gamma_sz,
+                                               gamma_table.data() + 2 * gamma_sz);
+            }
+        }
+
+        if (with_scene && m_scene) {
+            if (struct wlr_scene_output* so = wlr_scene_get_scene_output(m_scene, m_output)) {
+                wlr_damage_ring_add_whole(&so->damage_ring);
+                if (wlr_output_configure_primary_swapchain(m_output, &state, &m_output->swapchain) && m_output->swapchain) {
+                    struct wlr_scene_output_state_options s_opts{};
+                    s_opts.swapchain = m_output->swapchain;
+                    wlr_scene_output_build_state(so, &state, &s_opts);
+                }
+            }
+        }
+
+        const bool ok = wlr_output_test_state(m_output, &state) && wlr_output_commit_state(m_output, &state);
+        wlr_output_state_finish(&state);
+        return ok;
+    };
+
+    bool ok = try_commit(allow_scene_buffer, false, false);
+    if (!ok && allow_scene_buffer) {
+        ok = try_commit(false, false, false);
     }
+    if (!ok && (cfg.flags & (1 << 0)) != 0 && (cfg.flags & (1 << 2)) == 0 &&
+        m_output->adaptive_sync_supported &&
+        m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED) {
+        ok = try_commit(allow_scene_buffer, true, false) || try_commit(false, true, false);
+    }
+    if (ok && m_scene) {
+        if (struct wlr_scene_output* so = wlr_scene_get_scene_output(m_scene, m_output)) {
+            wlr_damage_ring_add_whole(&so->damage_ring);
+        }
+    }
+    return ok;
+}
+
+bool TinexusOutput::request_display_config(int32_t width,
+                                           int32_t height,
+                                           int32_t refresh_mhz,
+                                           float scale,
+                                           bool vrr_enabled,
+                                           bool night_light,
+                                           uint8_t flags,
+                                           std::function<void(bool)> on_applied) {
+    if (!m_output) return false;
+
+    PendingDisplayConfig cfg{};
+    cfg.active = true;
+    cfg.width = width;
+    cfg.height = height;
+    cfg.refresh_mhz = refresh_mhz;
+    cfg.scale = scale;
+    cfg.vrr_enabled = vrr_enabled;
+    cfg.night_light = night_light;
+    cfg.flags = flags;
+    cfg.on_applied = std::move(on_applied);
+
+    // If a DRM page-flip is already in-flight, defer atomic KMS mode commit to next frame()
+    // so DRM never rejects with -EBUSY.
+    if (m_output->enabled && !m_output->frame_pending) {
+        if (apply_config_internal(cfg, true)) {
+            if (cfg.on_applied) cfg.on_applied(true);
+            mark_overlay_dirty(true);
+            wlr_output_schedule_frame(m_output);
+            return true;
+        }
+    }
+
+    m_pending_config = std::move(cfg);
+    m_overlay_dirty = true;
+    wlr_output_schedule_frame(m_output);
+    return true;
 }
 
 void TinexusOutput::frame() {
@@ -354,6 +631,17 @@ void TinexusOutput::frame() {
     struct wlr_scene_output* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output);
     if (!bd_scene_out) {
         return;
+    }
+
+    if (m_pending_config.active) {
+        PendingDisplayConfig cfg = std::move(m_pending_config);
+        m_pending_config = PendingDisplayConfig{};
+        const bool ok = apply_config_internal(cfg, true);
+        if (cfg.on_applied) {
+            cfg.on_applied(ok);
+        }
+        wlr_damage_ring_add_whole(&bd_scene_out->damage_ring);
+        m_overlay_dirty = true;
     }
 
     const bool has_anims = AnimationManager::instance().has_active_animations() ||

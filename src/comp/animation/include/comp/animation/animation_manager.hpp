@@ -64,8 +64,10 @@ struct WindowAnimation {
 
     // Physical Spring Mode (Slice D): uses damped harmonic SpringState when true
     bool use_spring{false};
+    bool curved_suction{false};
+    bool suction_restore{false};
     double spring_stiffness{420.0};
-    double spring_damping{30.0};
+    double spring_damping{39.5};
     double initial_velocity{0.0};
     SpringState spring_progress{};
 

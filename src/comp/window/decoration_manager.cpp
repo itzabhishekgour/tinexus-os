@@ -362,10 +362,29 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
     const float bdr_col[4]{raw_bdr[0] * op, raw_bdr[1] * op, raw_bdr[2] * op, raw_bdr[3] * op};
 
     if (shadow_tree) {
-        wlr_scene_node_set_enabled(&shadow_tree->node, !is_fullscreen && !is_maximized && s >= 0.88);
+        const float shadow_fade = static_cast<float>(std::clamp((s - 0.72) / 0.28, 0.0, 1.0));
+        const float shadow_op = op * shadow_fade;
+        wlr_scene_node_set_enabled(&shadow_tree->node, !is_fullscreen && !is_maximized && shadow_op > 0.01f);
+        if (shadow_op > 0.01f) {
+            if (shadow_tl) wlr_scene_buffer_set_opacity(shadow_tl, shadow_op);
+            if (shadow_t)  wlr_scene_buffer_set_opacity(shadow_t,  shadow_op);
+            if (shadow_tr) wlr_scene_buffer_set_opacity(shadow_tr, shadow_op);
+            if (shadow_l)  wlr_scene_buffer_set_opacity(shadow_l,  shadow_op);
+            if (shadow_r)  wlr_scene_buffer_set_opacity(shadow_r,  shadow_op);
+            if (shadow_bl) wlr_scene_buffer_set_opacity(shadow_bl, shadow_op);
+            if (shadow_b)  wlr_scene_buffer_set_opacity(shadow_b,  shadow_op);
+            if (shadow_br) wlr_scene_buffer_set_opacity(shadow_br, shadow_op);
+        }
     }
     if (traffic_tree) {
-        wlr_scene_node_set_enabled(&traffic_tree->node, !is_fullscreen && s >= 0.70);
+        const float btn_fade = static_cast<float>(std::clamp((s - 0.58) / 0.32, 0.0, 1.0));
+        const float btn_op = op * btn_fade;
+        wlr_scene_node_set_enabled(&traffic_tree->node, !is_fullscreen && btn_op > 0.01f);
+        if (btn_op > 0.01f) {
+            if (btn_close) wlr_scene_buffer_set_opacity(btn_close, btn_op);
+            if (btn_min)   wlr_scene_buffer_set_opacity(btn_min,   btn_op);
+            if (btn_max)   wlr_scene_buffer_set_opacity(btn_max,   btn_op);
+        }
     }
 
     const int32_t sw = std::max(1, static_cast<int32_t>(std::lround(client_width * s)));

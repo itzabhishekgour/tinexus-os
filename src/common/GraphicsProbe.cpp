@@ -1,4 +1,5 @@
 #include "common/GraphicsProbe.hpp"
+#include "common/DisplayUtils.hpp"
 #include "common/logger.hpp"
 
 #include <filesystem>
@@ -23,6 +24,24 @@
 namespace fs = std::filesystem;
 
 namespace tinexus::hardware {
+
+namespace {
+thread_local std::string tl_last_gl_renderer;
+
+void capture_active_gl_renderer() {
+    using GlGetStringFn = const unsigned char* (*)(unsigned int);
+    constexpr unsigned int kGlRenderer = 0x1F01;
+    tl_last_gl_renderer.clear();
+    auto gl_get_string = reinterpret_cast<GlGetStringFn>(eglGetProcAddress("glGetString"));
+    if (gl_get_string) {
+        if (const unsigned char* raw = gl_get_string(kGlRenderer)) {
+            tl_last_gl_renderer = DisplayUtils::sanitize_gpu_name(reinterpret_cast<const char*>(raw));
+            log::info("[GraphicsProbe] Queried GL_RENDERER='{}' -> '{}'",
+                      reinterpret_cast<const char*>(raw), tl_last_gl_renderer);
+        }
+    }
+}
+} // namespace
 
 namespace {
 
@@ -289,16 +308,23 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
         return false;
     }
     ScopedEglContext scoped_ctx(egl_display, context);
+    capture_active_gl_renderer();
 
     return true;
 }
 
 bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out_egl_version, std::string& out_gpu_name, std::string& out_error) {
+    tl_last_gl_renderer.clear();
     if (!probe_egl_gbm(node_path, out_egl_version, out_error)) {
         return false;
     }
 
-    // Try reading device marketing name from sysfs
+    if (!tl_last_gl_renderer.empty() && tl_last_gl_renderer != "Hardware GPU") {
+        out_gpu_name = tl_last_gl_renderer;
+        return true;
+    }
+
+    // Fallback: reading device marketing name from sysfs
     try {
         fs::path p(node_path);
         std::string fname = p.filename().string();
@@ -306,9 +332,9 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
         std::string vendor = read_trimmed_file(dev_path / "vendor");
         std::string device = read_trimmed_file(dev_path / "device");
         if (vendor == "0x8086") {
-            out_gpu_name = "Intel(R) Iris(R) Xe / UHD Graphics";
+            out_gpu_name = "Intel\xC2\xAE Integrated Graphics";
         } else if (vendor == "0x1002") {
-            out_gpu_name = "AMD Radeon Graphics";
+            out_gpu_name = "AMD Radeon\xE2\x84\xA2 Graphics";
         } else if (vendor == "0x10de") {
             out_gpu_name = "NVIDIA GeForce GPU";
         } else {

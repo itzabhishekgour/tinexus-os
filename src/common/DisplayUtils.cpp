@@ -1,9 +1,11 @@
 #include "common/DisplayUtils.hpp"
+#include "common/GraphicsProbe.hpp"
 #include "common/RuntimePaths.hpp"
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
 #include <algorithm>
+#include <cctype>
 #include <vector>
 #include <cstdint>
 #include <cstdio>
@@ -99,6 +101,183 @@ std::string DisplayUtils::get_compositor_version_string() {
     std::string renderer = resolve_active_renderer();
     std::string tag = (renderer == "OpenGL" || renderer == "Vulkan") ? "Hardware Renderer" : "Renderer";
     return "tinexus-comp (wlroots " + std::string(TINEXUS_WLROOTS_VERSION) + " + " + renderer + " " + tag + ")";
+}
+
+namespace {
+
+void replace_all(std::string& str, const std::string& from, const std::string& to) {
+    if (from.empty()) return;
+    size_t pos = 0;
+    while ((pos = str.find(from, pos)) != std::string::npos) {
+        str.replace(pos, from.length(), to);
+        pos += to.length();
+    }
+}
+
+std::string trim_copy(std::string s) {
+    auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), not_space));
+    s.erase(std::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
+    return s;
+}
+
+bool iequals_prefix(const std::string& s, const std::string& prefix) {
+    if (s.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(s[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string read_first_nonempty_line(const std::string& path) {
+    std::ifstream f(path);
+    if (!f.is_open()) return {};
+    std::string line;
+    while (std::getline(f, line)) {
+        line = trim_copy(line);
+        if (!line.empty()) return line;
+    }
+    return {};
+}
+
+} // namespace
+
+std::string DisplayUtils::sanitize_gpu_name(const std::string& raw_renderer) {
+    std::string s = trim_copy(raw_renderer);
+    if (s.empty()) return {};
+
+    std::string lower = s;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+    if (lower.find("llvmpipe") != std::string::npos) {
+        return "Software Rasterizer (LLVMpipe)";
+    }
+    if (lower.find("softpipe") != std::string::npos) {
+        return "Software Rasterizer (Softpipe)";
+    }
+    if (lower.find("swrast") != std::string::npos) {
+        return "Software Rasterizer (swrast)";
+    }
+
+    // Handle Mesa Zink wrapper e.g. "zink Vulkan 1.3(Intel(R) ...)"
+    if (iequals_prefix(s, "zink")) {
+        auto open_p = s.find('(');
+        auto close_p = s.rfind(')');
+        if (open_p != std::string::npos && close_p != std::string::npos && close_p > open_p + 1) {
+            s = trim_copy(s.substr(open_p + 1, close_p - open_p - 1));
+        }
+    }
+
+    // Strip leading "Mesa " driver tag
+    if (iequals_prefix(s, "Mesa ")) {
+        s = trim_copy(s.substr(5));
+    }
+
+    // Strip NVIDIA "/PCIe/SSE2" suffix
+    for (const char* suffix : {"/PCIe", "/SSE2", "/SSE"}) {
+        auto pos = s.find(suffix);
+        if (pos != std::string::npos && pos > 0) {
+            s = trim_copy(s.substr(0, pos));
+        }
+    }
+
+    // Strip trailing Mesa/LLVM/DRM chipset/codename parentheticals, e.g.
+    // " (ADL GT2)", " (radeonsi, renoir, LLVM 18.1.8, DRM 3.57, ...)"
+    while (!s.empty() && s.back() == ')') {
+        auto open_p = s.rfind(" (");
+        if (open_p == std::string::npos || open_p == 0) break;
+        std::string inside = s.substr(open_p + 2, s.size() - open_p - 3);
+        std::string inside_lower = inside;
+        std::transform(inside_lower.begin(), inside_lower.end(), inside_lower.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (inside_lower == "r" || inside_lower == "tm" || inside_lower == "c") {
+            break;
+        }
+        s = trim_copy(s.substr(0, open_p));
+    }
+
+    // Normalize trademark symbols cleanly
+    replace_all(s, "(R)", "\xC2\xAE");
+    replace_all(s, "(r)", "\xC2\xAE");
+    replace_all(s, "(TM)", "\xE2\x84\xA2");
+    replace_all(s, "(tm)", "\xE2\x84\xA2");
+    replace_all(s, "(C)", "\xC2\xA9");
+
+    // Add ™ to AMD Radeon when Mesa omits it
+    const std::string radeon_plain = "AMD Radeon ";
+    if (s.find("AMD Radeon\xE2\x84\xA2") == std::string::npos) {
+        auto pos = s.find(radeon_plain);
+        if (pos != std::string::npos) {
+            s.replace(pos, radeon_plain.size(), "AMD Radeon\xE2\x84\xA2 ");
+        }
+    }
+
+    return trim_copy(s);
+}
+
+std::string DisplayUtils::get_gpu_hardware_string() {
+    // Prefer live compositor-reported sanitized GPU name when available
+    const std::string runtime_gpu = read_first_nonempty_line(
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
+    if (!runtime_gpu.empty()) {
+        return runtime_gpu;
+    }
+    const std::string legacy_gpu = read_first_nonempty_line("/run/tinexus/gpu");
+    if (!legacy_gpu.empty()) {
+        return legacy_gpu;
+    }
+
+    std::string gpu = resolve_active_gpu_name();
+    if (!gpu.empty() && gpu != "Hardware GPU" && gpu != "Software Rasterizer") {
+        return sanitize_gpu_name(gpu);
+    }
+
+    auto probe = GraphicsProbe::evaluate();
+    if (!probe.gpu_name.empty()) {
+        std::string sanitized = sanitize_gpu_name(probe.gpu_name);
+        if (!sanitized.empty()) return sanitized;
+        return probe.gpu_name;
+    }
+
+    return (resolve_active_renderer() == "Pixman")
+        ? "Pixman Software Rasterizer"
+        : "Hardware GPU";
+}
+
+std::string DisplayUtils::get_os_pretty_name(const std::string& os_release_path) {
+    std::ifstream f(os_release_path);
+    if (f.is_open()) {
+        std::string line;
+        std::string name_val;
+        std::string version_val;
+        while (std::getline(f, line)) {
+            auto strip_quotes = [](std::string v) {
+                v = trim_copy(v);
+                if (v.size() >= 2 &&
+                    ((v.front() == '"' && v.back() == '"') ||
+                     (v.front() == '\'' && v.back() == '\''))) {
+                    v = v.substr(1, v.size() - 2);
+                }
+                return v;
+            };
+            if (line.rfind("PRETTY_NAME=", 0) == 0) {
+                std::string pretty = strip_quotes(line.substr(12));
+                if (!pretty.empty()) return pretty;
+            } else if (line.rfind("NAME=", 0) == 0) {
+                name_val = strip_quotes(line.substr(5));
+            } else if (line.rfind("VERSION=", 0) == 0) {
+                version_val = strip_quotes(line.substr(8));
+            }
+        }
+        if (!name_val.empty()) {
+            return version_val.empty() ? name_val : (name_val + " " + version_val);
+        }
+    }
+    return "Tinexus OS 1.0 (Aura)";
 }
 
 DisplayInfo DisplayUtils::get_primary_display(const std::string& base_drm) {

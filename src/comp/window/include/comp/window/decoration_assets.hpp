@@ -2,6 +2,7 @@
 #define TINEXUS_COMP_DECORATION_ASSETS_HPP
 
 #include <cstdint>
+#include <vector>
 
 extern "C" {
 struct wlr_buffer;
@@ -86,6 +87,12 @@ private:
     struct wlr_buffer* m_max_hover{nullptr};
     struct wlr_buffer* m_btn_inactive{nullptr};
 };
+
+/**
+ * Wraps a caller-provided ARGB8888 pixel buffer (row-major, width * height uint32_t)
+ * in a reference-counted wlr_buffer for zero-copy wlr_scene_buffer submission.
+ */
+struct wlr_buffer* create_argb_buffer(int32_t width, int32_t height, std::vector<uint32_t>&& pixels);
 
 } // namespace tinexus::comp
 

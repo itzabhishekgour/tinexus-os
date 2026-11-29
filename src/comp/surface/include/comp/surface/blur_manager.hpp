@@ -127,7 +127,7 @@ private:
     std::unordered_map<struct wlr_surface*, std::unique_ptr<BlurSurfaceState>> m_surfaces;
     std::unordered_set<struct wlr_surface*> m_explicitly_unset;
     std::unordered_set<std::string> m_blurred_namespaces{
-        "topbar", "tinexus-shell", "tinexus-panel",
+        "topbar", "tinexus-shell", "tinexus-panel", "tinexus-alttab",
         "launcher", "tinexus-launcher",
         "dock", "tinexus-dock", "dock-menu", "dock-stacks",
         "notifications", "tinexus-notifications"

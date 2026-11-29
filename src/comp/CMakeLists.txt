@@ -62,6 +62,11 @@ target_include_directories(tinexus-comp PRIVATE
 
 add_compile_definitions(WLR_USE_UNSTABLE=1)
 
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LIBINPUT QUIET IMPORTED_TARGET libinput)
+endif()
+
 target_link_libraries(tinexus-comp PRIVATE
     tinexus_common
     tinexus_warnings
@@ -76,6 +81,7 @@ target_link_libraries(tinexus-comp PRIVATE
     PkgConfig::XKBCOMMON
     PkgConfig::PIXMAN
     PkgConfig::SYSTEMD
+    $<IF:$<TARGET_EXISTS:PkgConfig::LIBINPUT>,PkgConfig::LIBINPUT,input>
 )
 
 target_link_options(tinexus-comp PRIVATE -rdynamic)

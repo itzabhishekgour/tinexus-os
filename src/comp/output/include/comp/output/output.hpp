@@ -46,6 +46,15 @@ public:
     void enable();
     void disable();
     void resume_after_session_reactivation();
+    void invalidate_backdrop_cache();
+    bool request_display_config(int32_t width,
+                                int32_t height,
+                                int32_t refresh_mhz,
+                                float scale,
+                                bool vrr_enabled,
+                                bool night_light,
+                                uint8_t flags,
+                                std::function<void(bool)> on_applied = {});
     void set_destroy_callback(DestroyCallback cb);
     void set_composite_delegate(IOutputCompositeDelegate* delegate);
     void mark_overlay_dirty(bool schedule_frame = true);
@@ -57,6 +66,19 @@ public:
     struct wlr_output* get_wlr_output() const { return m_output; }
 
 private:
+    struct PendingDisplayConfig {
+        bool active{false};
+        int32_t width{0};
+        int32_t height{0};
+        int32_t refresh_mhz{0};
+        float scale{1.0f};
+        bool vrr_enabled{false};
+        bool night_light{false};
+        uint8_t flags{0};
+        std::function<void(bool)> on_applied;
+    };
+
+    bool apply_config_internal(const PendingDisplayConfig& cfg, bool allow_scene_buffer);
     void release_backdrop_resources();
 
     struct wlr_output* m_output{nullptr};
@@ -71,6 +93,7 @@ private:
     bool m_was_compositing{false};
     std::vector<BlurTargetBox> m_prev_blur_targets;
     OutputCompositeInfo m_composite_info;
+    PendingDisplayConfig m_pending_config{};
 
     struct timespec m_last_frame_time{0, 0};
     DestroyCallback m_destroy_callback;

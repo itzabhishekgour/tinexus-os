@@ -77,16 +77,28 @@ void AnimationManager::tick(double dt) {
                 }
             } else {
                 const double t = anim.spring_progress.value;
-                anim.current_geom.x = anim.start_geom.x + static_cast<int32_t>(std::round((anim.target_geom.x - anim.start_geom.x) * t));
-                anim.current_geom.y = anim.start_geom.y + static_cast<int32_t>(std::round((anim.target_geom.y - anim.start_geom.y) * t));
-                anim.current_geom.width = anim.start_geom.width + static_cast<int32_t>(std::round((anim.target_geom.width - anim.start_geom.width) * t));
-                anim.current_geom.height = anim.start_geom.height + static_cast<int32_t>(std::round((anim.target_geom.height - anim.start_geom.height) * t));
-
                 const double t_clamped = std::clamp(t, 0.0, 1.0);
+                double tx = t;
+                double ty = t;
+                if (anim.curved_suction) {
+                    if (!anim.suction_restore) {
+                        tx = t_clamped * t_clamped;
+                        ty = t_clamped * (1.35 - 0.35 * t_clamped);
+                    } else {
+                        const double inv = 1.0 - t_clamped;
+                        tx = 1.0 - (inv * inv);
+                        ty = t_clamped;
+                    }
+                }
+                anim.current_geom.x = anim.start_geom.x + static_cast<int32_t>(std::round((anim.target_geom.x - anim.start_geom.x) * tx));
+                anim.current_geom.y = anim.start_geom.y + static_cast<int32_t>(std::round((anim.target_geom.y - anim.start_geom.y) * ty));
+                anim.current_geom.width = anim.start_geom.width + static_cast<int32_t>(std::round((anim.target_geom.width - anim.start_geom.width) * t_clamped));
+                anim.current_geom.height = anim.start_geom.height + static_cast<int32_t>(std::round((anim.target_geom.height - anim.start_geom.height) * t_clamped));
+
                 anim.current_opacity = std::clamp(
                     anim.start_opacity + (anim.target_opacity - anim.start_opacity) * t_clamped,
                     0.0, 1.0);
-                anim.current_scale = std::max(0.05, anim.start_scale + (anim.target_scale - anim.start_scale) * t);
+                anim.current_scale = std::max(0.05, anim.start_scale + (anim.target_scale - anim.start_scale) * t_clamped);
 
                 if (anim.on_step) {
                     anim.on_step(anim);

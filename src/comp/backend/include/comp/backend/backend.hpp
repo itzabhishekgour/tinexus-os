@@ -23,8 +23,11 @@ public:
     virtual bool start() = 0;
     virtual void stop() = 0;
     virtual void blank_outputs_for_shutdown() noexcept {}
+    virtual void reload_runtime_settings() noexcept {}
     virtual void shutdown() = 0;
     virtual void close_active_window() noexcept = 0;
+    virtual bool try_close_active_window() noexcept { close_active_window(); return true; }
+    virtual void sync_focus_for_workspace(uint32_t /*workspace_id*/) noexcept {}
     virtual void snap_active_window(SnapMode mode) noexcept {}
     virtual void maximize_active_window() noexcept {}
     virtual void restore_active_window() noexcept {}
@@ -39,6 +42,8 @@ public:
                                            int32_t w, int32_t h) noexcept {}
     virtual void update_dock_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
                                          float corner_radius, bool visible) noexcept {}
+    virtual void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
+                                             float corner_radius, bool visible) noexcept {}
     virtual bool apply_display_config(const std::string& connector,
                                       int32_t width,
                                       int32_t height,

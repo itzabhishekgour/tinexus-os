@@ -218,6 +218,7 @@ bool TinexusServer::initialize() {
     }
 
     // wl_shm is now initialized via wlr_shm_create_with_renderer() inside the backend
+    setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
     log::info("TinexusServer: Successfully initialized wayland server on socket '{}'", m_display_socket);
 
     // Setup cursor theme
@@ -345,8 +346,54 @@ bool TinexusServer::initialize() {
                 return;
             }
             if (shortcut_name == "close_window") {
-                log::info("[Server] close_window — closing focused window");
-                m_backend->close_active_window();
+                if (m_backend->try_close_active_window()) {
+                    log::info("[Server] close_window — closed active focused window");
+                } else if (!m_backend->is_locked()) {
+                    log::info("[Server] close_window on empty desktop — opening Power Dialog");
+                    notify_power_dialog_requested();
+                }
+                return;
+            }
+
+            if (shortcut_name == "open_terminal" || shortcut_name == "open_files") {
+                if (m_backend->is_locked()) {
+                    log::warn("[Server] {} blocked — screen is locked.", shortcut_name);
+                    return;
+                }
+                const char* const term_bins[] = {"tinexus-terminal", "foot", "kitty", "alacritty", "weston-terminal", nullptr};
+                const char* const file_bins[] = {"tinexus-files", "thunar", "pcmanfm", "nautilus", nullptr};
+                const char* const* candidates = (shortcut_name == "open_terminal") ? term_bins : file_bins;
+                pid_t pid = fork();
+                if (pid < 0) {
+                    log::error("[Server] fork() failed for {}", shortcut_name);
+                    return;
+                }
+                if (pid == 0) {
+                    pid_t grandchild = fork();
+                    if (grandchild < 0) _exit(1);
+                    if (grandchild == 0) {
+                        for (int fd = 3; fd < 256; ++fd) {
+                            ::close(fd);
+                        }
+                        std::string rundir_str;
+                        const char* rundir = getenv("XDG_RUNTIME_DIR");
+                        if (!rundir || !*rundir) {
+                            rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
+                            rundir = rundir_str.c_str();
+                        }
+                        setenv("XDG_RUNTIME_DIR", rundir, 1);
+                        setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
+                        setenv("QT_QPA_PLATFORM", "wayland", 1);
+                        setsid();
+                        for (size_t i = 0; candidates[i] != nullptr; ++i) {
+                            execlp(candidates[i], candidates[i], nullptr);
+                        }
+                        _exit(127);
+                    }
+                    _exit(0);
+                }
+                int status = 0;
+                waitpid(pid, &status, 0);
                 return;
             }
 
@@ -431,9 +478,17 @@ bool TinexusServer::initialize() {
 
             log::warn("[Server] Unknown shortcut: {}", shortcut_name);
         });
-    log::info("[Server] ShortcutEngine registered: Ctrl+K, Super+1–9, Super+L, Super+Arrows, Alt+Tab, Volume/Brightness keys");
+    ShortcutEngine::instance().load_from_toml();
+    log::info("[Server] ShortcutEngine registered: Ctrl+K, Alt+F4, Super+Q/Return/E/L/Arrows/1-9, Alt+Tab, Volume/Brightness keys");
 
     setup_ipc_connection();
+    if (m_ipc_socket < 0 && m_wl_loop) {
+        m_ipc_retry_count = 0;
+        m_ipc_retry_timer = wl_event_loop_add_timer(m_wl_loop, handle_ipc_retry_timer, this);
+        if (m_ipc_retry_timer) {
+            wl_event_source_timer_update(m_ipc_retry_timer, 500);
+        }
+    }
 
     return true;
 }
@@ -476,6 +531,10 @@ int TinexusServer::handle_signal_fd(int fd, uint32_t /*mask*/, void* data) {
 }
 
 void TinexusServer::stop() {
+    if (m_ipc_retry_timer) {
+        wl_event_source_remove(m_ipc_retry_timer);
+        m_ipc_retry_timer = nullptr;
+    }
     if (m_running) {
         m_running = false;
         log::info("TinexusServer stopping event loop...");
@@ -492,6 +551,27 @@ const std::string& TinexusServer::wayland_display() const noexcept {
     return m_display_socket;
 }
 
+
+int TinexusServer::handle_ipc_retry_timer(void* data) {
+    auto* srv = static_cast<TinexusServer*>(data);
+    if (!srv) return 0;
+    if (srv->m_ipc_socket < 0) {
+        srv->setup_ipc_connection();
+    }
+    if (srv->m_ipc_socket >= 0) {
+        if (srv->m_ipc_retry_timer) {
+            wl_event_source_remove(srv->m_ipc_retry_timer);
+            srv->m_ipc_retry_timer = nullptr;
+        }
+        return 0;
+    }
+    ++srv->m_ipc_retry_count;
+    if (srv->m_ipc_retry_timer) {
+        const int next_ms = (srv->m_ipc_retry_count < 30) ? 500 : 2000;
+        wl_event_source_timer_update(srv->m_ipc_retry_timer, next_ms);
+    }
+    return 0;
+}
 
 void TinexusServer::setup_ipc_connection() {
     m_ipc_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
@@ -512,7 +592,11 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_RAISE_AND_FOCUS),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_SET_CONFIG),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::LAUNCHER_BLUR_REGION),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_RELOAD),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_INHIBIT),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD)
             };
             
             for (uint16_t t : sub_types) {
@@ -562,9 +646,16 @@ int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
         }
 
     } else if (n <= 0 && errno != EAGAIN) {
-        log::warn("[Server] IPC socket closed");
+        log::warn("[Server] IPC socket closed — scheduling reconnect");
         close(fd);
         srv->m_ipc_socket = -1;
+        if (!srv->m_ipc_retry_timer && srv->m_wl_loop) {
+            srv->m_ipc_retry_count = 0;
+            srv->m_ipc_retry_timer = wl_event_loop_add_timer(srv->m_wl_loop, handle_ipc_retry_timer, srv);
+            if (srv->m_ipc_retry_timer) {
+                wl_event_source_timer_update(srv->m_ipc_retry_timer, 500);
+            }
+        }
     }
     return 1;
 }
@@ -607,6 +698,31 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         if (m_backend) {
             m_backend->update_dock_blur_region(p->x, p->y, p->w, p->h,
                                                p->corner_radius, p->visible != 0);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::LAUNCHER_BLUR_REGION) &&
+        payload_len >= sizeof(LauncherBlurRegionPayload)) {
+        const auto* p = static_cast<const LauncherBlurRegionPayload*>(payload);
+        if (m_backend) {
+            m_backend->update_launcher_blur_region(p->x, p->y, p->w, p->h,
+                                                   p->corner_radius, p->visible != 0);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::SHORTCUTS_RELOAD)) {
+        ShortcutEngine::instance().load_from_toml();
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::SHORTCUTS_INHIBIT) &&
+        payload_len >= sizeof(ShortcutInhibitPayload)) {
+        const auto* p = static_cast<const ShortcutInhibitPayload*>(payload);
+        ShortcutEngine::instance().set_inhibited(p->inhibited != 0);
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::SETTINGS_RELOAD)) {
+        if (m_backend) {
+            m_backend->reload_runtime_settings();
         }
         return;
     }
@@ -723,12 +839,15 @@ void TinexusServer::notify_app_focus_changed(const std::string& app_id, uint8_t 
 }
 
 void TinexusServer::notify_workspace_state() {
+    auto& ws_mgr = WorkspaceManager::instance();
+    if (m_backend) {
+        m_backend->sync_focus_for_workspace(ws_mgr.active_workspace_id());
+    }
     if (m_ipc_socket < 0) {
         setup_ipc_connection();
     }
     if (m_ipc_socket < 0) return;
 
-    auto& ws_mgr = WorkspaceManager::instance();
     const Workspace* active_ws = ws_mgr.active_workspace();
 
     struct {
@@ -755,6 +874,41 @@ void TinexusServer::notify_workspace_state() {
     }
 
     send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+void TinexusServer::notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::AltTabStatePayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld = state;
+
+    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+void TinexusServer::notify_power_dialog_requested() {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    tinexus::ipcd::protocol::Header hdr{};
+    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST);
+    hdr.payload_len = 0;
+
+    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 void TinexusServer::query_dock_icon_position(const std::string& app_id) {

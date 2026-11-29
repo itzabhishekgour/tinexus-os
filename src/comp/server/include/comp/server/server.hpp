@@ -4,12 +4,14 @@
 #include "comp/server/global_registry.hpp"
 #include "comp/server/surface_tree.hpp"
 #include "comp/backend/backend.hpp"
+#include "ipcd/protocol/display_protocol.hpp"
 #include <string>
 #include <memory>
 #include <chrono>
 
 struct wl_display;
 struct wl_event_loop;
+struct wl_event_source;
 
 namespace tinexus::comp {
 
@@ -31,6 +33,8 @@ public:
     void notify_app_closed(const std::string& app_id);
     void notify_app_focus_changed(const std::string& app_id, uint8_t is_focused);
     void notify_workspace_state();
+    void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
+    void notify_power_dialog_requested();
     void query_dock_icon_position(const std::string& app_id);
 
     [[nodiscard]] const std::string& wayland_display() const noexcept;
@@ -51,8 +55,11 @@ private:
     SurfaceTree m_surface_tree;
 
     int m_ipc_socket{-1};
+    int m_ipc_retry_count{0};
+    struct wl_event_source* m_ipc_retry_timer{nullptr};
     int m_sig_pipe[2]{-1, -1};
     static int handle_ipc_fd(int fd, uint32_t mask, void* data);
+    static int handle_ipc_retry_timer(void* data);
     static int handle_signal_fd(int fd, uint32_t mask, void* data);
     void setup_ipc_connection();
     void process_ipc_message(uint16_t msg_type, const void* payload, uint32_t payload_len);

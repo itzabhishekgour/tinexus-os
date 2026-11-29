@@ -3,6 +3,7 @@
 #include <common/AudioUtils.hpp>
 #include <common/DisplayUtils.hpp>
 #include <common/RuntimePaths.hpp>
+#include <common/MemoryInfo.hpp>
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -186,6 +187,41 @@ void test_display_utils_mock() {
     std::filesystem::remove(test_disp_file);
 
     std::cout << "  -> DisplayUtils mock test PASSED" << std::endl;
+
+    // Test GPU name sanitization
+    assert(DisplayUtils::sanitize_gpu_name("Mesa Intel(R) Iris(R) Xe Graphics (ADL GT2)") ==
+           "Intel\xC2\xAE Iris\xC2\xAE Xe Graphics");
+    assert(DisplayUtils::sanitize_gpu_name("AMD Radeon Graphics (radeonsi, renoir, LLVM 18.1.8, DRM 3.57)") ==
+           "AMD Radeon\xE2\x84\xA2 Graphics");
+    assert(DisplayUtils::sanitize_gpu_name("NVIDIA GeForce RTX 3060/PCIe/SSE2") ==
+           "NVIDIA GeForce RTX 3060");
+    assert(DisplayUtils::sanitize_gpu_name("llvmpipe (LLVM 15.0.6, 256 bits)") ==
+           "Software Rasterizer (LLVMpipe)");
+
+    // Test /etc/os-release parsing
+    std::string mock_os = "/tmp/test_tinexus_os_release";
+    {
+        std::ofstream osf(mock_os);
+        osf << "NAME=\"Tinexus OS\"\nVERSION=\"1.0 (Aura)\"\nPRETTY_NAME=\"Tinexus OS 1.0 (Aura)\"\n";
+    }
+    assert(DisplayUtils::get_os_pretty_name(mock_os) == "Tinexus OS 1.0 (Aura)");
+    std::filesystem::remove(mock_os);
+
+    // Test shared /proc/meminfo parser (MemTotal - MemAvailable)
+    std::string mock_mem = "/tmp/test_tinexus_meminfo";
+    {
+        std::ofstream mf(mock_mem);
+        mf << "MemTotal:       16384000 kB\n";
+        mf << "MemFree:         2000000 kB\n";
+        mf << "MemAvailable:   12000000 kB\n";
+    }
+    auto mi = tinexus::common::read_memory_info(mock_mem);
+    assert(mi.valid);
+    assert(mi.total_bytes == 16384000ULL * 1024ULL);
+    assert(mi.available_bytes == 12000000ULL * 1024ULL);
+    assert(mi.used_bytes == (16384000ULL - 12000000ULL) * 1024ULL);
+    std::filesystem::remove(mock_mem);
+    std::cout << "  -> GPU sanitizer, OS release, & MemoryInfo tests PASSED" << std::endl;
 }
 
 int main() {

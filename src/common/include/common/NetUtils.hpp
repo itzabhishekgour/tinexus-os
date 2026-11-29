@@ -58,4 +58,26 @@ std::vector<PhysicalInterfaceInfo> get_physical_interfaces(
     const std::string& base_sysfs_net = "/sys/class/net"
 );
 
+struct EthernetDeviceInfo {
+    std::string device;
+    std::string state;       // connected, disconnected, connecting, unavailable, unmanaged
+    std::string connection;  // active NM connection profile name or ""
+    std::string ip4_addr;
+    std::string mac_addr;
+    bool carrier{false};
+    bool is_usb{false};
+    bool managed{true};
+};
+
+std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms = 5000, int* exit_code_out = nullptr);
+std::vector<std::string> split_nmcli_escaped(const std::string& line);
+bool nmcli_connect_wifi(const std::string& ssid,
+                        const std::string& password,
+                        const std::string& preferred_iface,
+                        std::string& out_error,
+                        int timeout_ms = 25000);
+std::vector<EthernetDeviceInfo> get_ethernet_devices();
+bool nmcli_set_device_connected(const std::string& device, bool connect, std::string& out_error);
+bool has_internet_connectivity(std::string* active_iface_out = nullptr, bool* is_wired_out = nullptr);
+
 } // namespace tinexus::net

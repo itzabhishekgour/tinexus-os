@@ -8,7 +8,49 @@ enum class DisplayMessageType : uint16_t {
     DISPLAY_SET_CONFIG       = 0x0070, // settings-ui -> comp: apply mode/scale/VRR/night-light
     WORKSPACE_STATE_CHANGED  = 0x0071, // comp -> shell: active Space / Fullscreen Space telemetry
     WORKSPACE_SWITCH_REQUEST = 0x0072, // shell -> comp: switch to workspace_id
+    ALTTAB_STATE_CHANGED     = 0x0073, // comp -> shell: Alt+Tab HUD entries & active selection
+    LAUNCHER_BLUR_REGION     = 0x0074, // launcher -> comp: dynamic rounded pill blur geometry
+    SHORTCUTS_RELOAD         = 0x0075, // settings-ui -> comp: reload ~/.config/tinexus/shortcuts.toml
+    SHORTCUTS_INHIBIT        = 0x0076, // settings-ui -> comp: temporarily bypass global grabs while recording
+    SETTINGS_RELOAD          = 0x0077, // settings/ui -> comp: reload idle/power/display settings
+    POWER_DIALOG_REQUEST     = 0x0078, // comp -> shell: open PowerConfirmationDialog on empty-desktop Alt+F4
 };
+
+struct __attribute__((packed)) ShortcutInhibitPayload {
+    uint8_t inhibited;
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(ShortcutInhibitPayload) == 4, "ShortcutInhibitPayload size mismatch");
+
+struct __attribute__((packed)) LauncherBlurRegionPayload {
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    float   corner_radius;
+    uint8_t visible;
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(LauncherBlurRegionPayload) == 24, "LauncherBlurRegionPayload size mismatch");
+
+struct __attribute__((packed)) AltTabEntryPayload {
+    char app_id[48];
+    char title[64];
+};
+
+static_assert(sizeof(AltTabEntryPayload) == 112, "AltTabEntryPayload size mismatch");
+
+struct __attribute__((packed)) AltTabStatePayload {
+    uint8_t visible;
+    uint8_t count;
+    uint8_t active_index;
+    uint8_t reserved;
+    AltTabEntryPayload entries[8];
+};
+
+static_assert(sizeof(AltTabStatePayload) == 900, "AltTabStatePayload size mismatch");
 
 struct __attribute__((packed)) WorkspaceStatePayload {
     uint32_t active_id;
