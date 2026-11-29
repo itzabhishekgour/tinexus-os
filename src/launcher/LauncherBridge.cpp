@@ -7,16 +7,22 @@
 #include <QtCore/QFile>
 #include <QtCore/QTextStream>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QTimer>
+#include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RuntimePaths.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <common/ui/WaylandBlurHelper.hpp>
+#include "ipcd/protocol/header.hpp"
+#include "ipcd/protocol/display_protocol.hpp"
 #include <sstream>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace tinexus::launcher {
 
@@ -54,6 +60,7 @@ LauncherBridge::LauncherBridge(QObject* parent)
 
     scanDesktopApps();
     refreshResults();
+    setupIpcdClient();
 }
 
 LauncherBridge::~LauncherBridge() = default;
@@ -62,16 +69,85 @@ void LauncherBridge::setLauncherWindow(QQuickWindow* window) {
     m_launcherWindow = window;
 }
 
-void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool visible) {
+void LauncherBridge::setupIpcdClient() {
+    m_ipcSocket = new QLocalSocket(this);
+    m_ipcReconnectTimer = new QTimer(this);
+    m_ipcReconnectTimer->setSingleShot(true);
+
+    connect(m_ipcSocket, &QLocalSocket::connected, this, [this]() {
+        m_ipcReconnectTimer->stop();
+        m_ipcBackoffMs = 500;
+        const QRect r = m_lastBlurRegion.isEmpty() ? QRect(0, 0, 0, 0) : m_lastBlurRegion.boundingRect();
+        sendLauncherBlurIpc(r.x(), r.y(), r.width(), r.height(), m_lastBlurRadius, m_lastBlurVisible);
+    });
+    connect(m_ipcSocket, &QLocalSocket::disconnected, this, [this]() {
+        if (!m_ipcReconnectTimer->isActive()) {
+            m_ipcReconnectTimer->start(m_ipcBackoffMs);
+            m_ipcBackoffMs = std::min(5000, m_ipcBackoffMs * 2);
+        }
+    });
+    connect(m_ipcSocket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+        if (!m_ipcReconnectTimer->isActive()) {
+            m_ipcReconnectTimer->start(m_ipcBackoffMs);
+            m_ipcBackoffMs = std::min(5000, m_ipcBackoffMs * 2);
+        }
+    });
+    connect(m_ipcReconnectTimer, &QTimer::timeout, this, &LauncherBridge::tryConnectIpcd);
+    tryConnectIpcd();
+}
+
+void LauncherBridge::tryConnectIpcd() {
+    if (!m_ipcSocket) return;
+    if (m_ipcSocket->state() == QLocalSocket::ConnectedState ||
+        m_ipcSocket->state() == QLocalSocket::ConnectingState) {
+        return;
+    }
+    const QString sockPath = QString::fromStdString(tinexus::common::RuntimePaths::get_ipc_socket_path());
+    m_ipcSocket->connectToServer(sockPath);
+}
+
+void LauncherBridge::sendLauncherBlurIpc(int x, int y, int w, int h, double cornerRadius, bool visible) {
+    if (!m_ipcSocket || m_ipcSocket->state() != QLocalSocket::ConnectedState) {
+        tryConnectIpcd();
+        return;
+    }
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::LauncherBlurRegionPayload pld;
+    } __attribute__((packed)) msg{};
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::LAUNCHER_BLUR_REGION);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld.x = x;
+    msg.pld.y = y;
+    msg.pld.w = w;
+    msg.pld.h = h;
+    msg.pld.corner_radius = static_cast<float>(cornerRadius);
+    msg.pld.visible = visible ? 1 : 0;
+
+    const char* raw = reinterpret_cast<const char*>(&msg);
+    m_ipcSocket->write(raw, sizeof(msg));
+    m_ipcSocket->flush();
+    m_hasSentBlurOnce = true;
+}
+
+void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool visible, double cornerRadius) {
     QRegion region;
     if (visible && width > 0 && height > 0) {
         region = QRegion(std::max(0, x), std::max(0, y), width, height);
     }
-    if (m_lastBlurVisible == visible && m_lastBlurRegion == region) {
+    const QRect rect = region.isEmpty() ? QRect(0, 0, 0, 0) : region.boundingRect();
+    if (m_hasSentBlurOnce &&
+        m_lastBlurVisible == visible &&
+        m_lastBlurRegion == region &&
+        std::abs(m_lastBlurRadius - cornerRadius) < 0.1) {
         return;
     }
     m_lastBlurVisible = visible;
     m_lastBlurRegion = region;
+    m_lastBlurRadius = cornerRadius;
+    sendLauncherBlurIpc(rect.x(), rect.y(), rect.width(), rect.height(), cornerRadius, visible);
     if (m_blurState) {
         m_blurState->applyToWindow(m_launcherWindow, visible, region);
     }
@@ -374,10 +450,8 @@ void LauncherBridge::refreshResults() {
         m_results.push_back(calcItem);
     }
 
-    // 2. Filter installed apps
-    if (trimmed.isEmpty()) {
-        m_results = m_allApps;
-    } else {
+    // 2. Filter installed apps (keep empty query empty for sleek single-line Spotlight capsule)
+    if (!trimmed.isEmpty()) {
         const QString lowerQ = trimmed.toLower();
         for (const auto& app : m_allApps) {
             if (app.name.toLower().contains(lowerQ) ||

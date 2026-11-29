@@ -14,6 +14,8 @@ Window {
     color: "#0B0E14"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
+    property bool showPassword: false
+
     Component.onCompleted: {
         passwordField.forceActiveFocus();
     }
@@ -40,6 +42,7 @@ Window {
 
         Keys.onEscapePressed: (event) => {
             passwordField.text = "";
+            rootWindow.showPassword = false;
             event.accepted = true;
         }
 
@@ -49,7 +52,7 @@ Window {
             anchors.fill: parent
             materialType: "fullscreen"
             blurAmount: 60.0
-            tintColor: Qt.rgba(0.04, 0.06, 0.09, 0.70)
+            tintColor: Qt.rgba(0.04, 0.06, 0.09, 0.72)
             cornerRadius: 0
         }
 
@@ -75,8 +78,9 @@ Window {
             }
             function onAuthFailedChanged() {
                 if (bridge.authFailed) {
-                    shakeAnim.start();
+                    shakeAnim.restart();
                     passwordField.text = "";
+                    passwordField.forceActiveFocus();
                 }
             }
         }
@@ -91,42 +95,50 @@ Window {
         Column {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
-            anchors.topMargin: 120
+            anchors.topMargin: Math.max(72, Math.round(rootWindow.height * 0.11))
             spacing: 8
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00 PM"
                 color: "#FFFFFF"
+                font.family: "Inter"
                 font.pixelSize: 64
                 font.weight: Font.Light
-                font.letterSpacing: -1
+                font.letterSpacing: -1.2
             }
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: typeof bridge !== "undefined" ? bridge.currentDate : "Wednesday, September 10"
                 color: Qt.rgba(1, 1, 1, 0.85)
+                font.family: "Inter"
                 font.pixelSize: 18
                 font.weight: Font.Normal
             }
         }
 
-        // ── Center: User Profile & Password Input ───────────────────
+        // ── Center: Frosted User Profile Card & Password Input ──────
         Item {
             id: loginBox
-            width: 320
-            height: 240
+            width: 340
+            height: 256
             anchors.centerIn: parent
 
-            // Shake animation on authentication failure
+            transform: Translate {
+                id: shakeTranslate
+                x: 0
+            }
+
+            // Crisp anchor-safe horizontal shake on wrong password
             SequentialAnimation {
                 id: shakeAnim
-                NumberAnimation { target: loginBox; property: "x"; from: (rootWindow.width - loginBox.width)/2; to: (rootWindow.width - loginBox.width)/2 - 16; duration: 50; easing.type: Easing.InOutQuad }
-                NumberAnimation { target: loginBox; property: "x"; to: (rootWindow.width - loginBox.width)/2 + 16; duration: 50; easing.type: Easing.InOutQuad }
-                NumberAnimation { target: loginBox; property: "x"; to: (rootWindow.width - loginBox.width)/2 - 10; duration: 50; easing.type: Easing.InOutQuad }
-                NumberAnimation { target: loginBox; property: "x"; to: (rootWindow.width - loginBox.width)/2 + 10; duration: 50; easing.type: Easing.InOutQuad }
-                NumberAnimation { target: loginBox; property: "x"; to: (rootWindow.width - loginBox.width)/2; duration: 50; easing.type: Easing.InOutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; from: 0;   to: -14; duration: 48; easing.type: Easing.OutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; to:  14; duration: 64; easing.type: Easing.InOutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; to: -10; duration: 56; easing.type: Easing.InOutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; to:   8; duration: 52; easing.type: Easing.InOutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; to:  -4; duration: 46; easing.type: Easing.InOutQuad }
+                NumberAnimation { target: shakeTranslate; property: "x"; to:   0; duration: 44; easing.type: Easing.OutCubic }
                 onFinished: {
                     if (typeof bridge !== "undefined") {
                         bridge.resetAuthFailed();
@@ -135,26 +147,43 @@ Window {
             }
 
             Column {
-                anchors.fill: parent
-                spacing: 16
+                anchors.centerIn: parent
+                width: parent.width
+                spacing: 14
 
-                // User Avatar
+                // Frosted User Avatar Halo
                 Rectangle {
-                    width: 76
-                    height: 76
-                    radius: 38
+                    width: 82
+                    height: 82
+                    radius: 41
                     anchors.horizontalCenter: parent.horizontalCenter
-                    color: Qt.rgba(1, 1, 1, 0.15)
-                    border.color: Qt.rgba(1, 1, 1, 0.30)
+                    color: Qt.rgba(1, 1, 1, 0.14)
+                    border.color: (typeof bridge !== "undefined" && bridge.authFailed)
+                                  ? Qt.rgba(239 / 255.0, 68 / 255.0, 68 / 255.0, 0.70)
+                                  : Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.45)
                     border.width: 1.5
 
-                    Text {
+                    Rectangle {
                         anchors.centerIn: parent
-                        text: (typeof bridge !== "undefined" && bridge.username.length > 0)
-                              ? bridge.username.charAt(0).toUpperCase() : "U"
-                        color: "#FFFFFF"
-                        font.pixelSize: 32
-                        font.bold: true
+                        width: 72
+                        height: 72
+                        radius: 36
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.28) }
+                            GradientStop { position: 1.0; color: Qt.rgba(37 / 255.0, 99 / 255.0, 235 / 255.0, 0.32) }
+                        }
+                        border.color: Qt.rgba(1, 1, 1, 0.20)
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: (typeof bridge !== "undefined" && bridge.username.length > 0)
+                                  ? bridge.username.charAt(0).toUpperCase() : "U"
+                            color: "#FFFFFF"
+                            font.family: "Inter"
+                            font.pixelSize: 30
+                            font.weight: Font.DemiBold
+                        }
                     }
                 }
 
@@ -162,80 +191,173 @@ Window {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: typeof bridge !== "undefined" ? bridge.username : "User"
-                    color: "#FFFFFF"
-                    font.pixelSize: 17
+                    color: "#F8FAFC"
+                    font.family: "Inter"
+                    font.pixelSize: 18
                     font.weight: Font.DemiBold
+                    font.letterSpacing: 0.2
                 }
 
-                // Password Capsule Input
+                // Password Capsule Input (Strictly clipped to pill interior)
                 Rectangle {
                     id: passInputCapsule
-                    width: 260
-                    height: 38
-                    radius: 19
+                    width: 280
+                    height: 40
+                    radius: 20
+                    clip: true
                     anchors.horizontalCenter: parent.horizontalCenter
-                    color: Qt.rgba(0, 0, 0, 0.40)
+                    color: Qt.rgba(11 / 255.0, 14 / 255.0, 20 / 255.0, 0.56)
                     border.color: (typeof bridge !== "undefined" && bridge.authFailed)
-                                  ? "#EF4444" : (passwordField.activeFocus ? "#3B82F6" : Qt.rgba(1, 1, 1, 0.20))
-                    border.width: 1.5
+                                  ? "#EF4444"
+                                  : (passwordField.activeFocus ? "#38BDF8" : Qt.rgba(1, 1, 1, 0.22))
+                    border.width: passwordField.activeFocus ? 1.5 : 1.0
 
-                    TextInput {
-                        id: passwordField
+                    Behavior on border.color {
+                        ColorAnimation { duration: 150 }
+                    }
+
+                    // Clipped text viewport prevents masked dots overflowing outside left edge
+                    Item {
+                        id: inputViewport
                         anchors.left: parent.left
                         anchors.leftMargin: 16
-                        anchors.right: submitBtn.left
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        echoMode: TextInput.Password
-                        color: "#FFFFFF"
-                        font.pixelSize: 14
-                        focus: true
-                        Component.onCompleted: forceActiveFocus()
+                        anchors.right: toggleEyeBtn.left
+                        anchors.rightMargin: 6
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        clip: true
 
-                        Keys.onReturnPressed: (event) => {
-                            if (typeof bridge !== "undefined") {
-                                bridge.authenticate(passwordField.text);
-                            }
-                            event.accepted = true;
-                        }
-
-                        Keys.onEnterPressed: (event) => {
-                            if (typeof bridge !== "undefined") {
-                                bridge.authenticate(passwordField.text);
-                            }
-                            event.accepted = true;
-                        }
-
-                        Text {
+                        TextInput {
+                            id: passwordField
                             anchors.fill: parent
-                            text: "Press Enter to unlock"
-                            color: Qt.rgba(1, 1, 1, 0.40)
+                            verticalAlignment: TextInput.AlignVCenter
+                            echoMode: rootWindow.showPassword ? TextInput.Normal : TextInput.Password
+                            autoScroll: true
+                            clip: true
+                            color: "#F8FAFC"
+                            selectionColor: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.35)
+                            font.family: "Inter"
                             font.pixelSize: 14
-                            visible: !passwordField.text && !passwordField.activeFocus
-                        }
+                            focus: true
+                            Component.onCompleted: forceActiveFocus()
 
-                        onAccepted: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.authenticate(passwordField.text);
+                            Keys.onReturnPressed: (event) => {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.authenticate(passwordField.text);
+                                }
+                                event.accepted = true;
+                            }
+
+                            Keys.onEnterPressed: (event) => {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.authenticate(passwordField.text);
+                                }
+                                event.accepted = true;
+                            }
+
+                            Text {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                text: "Enter password to unlock"
+                                color: Qt.rgba(1, 1, 1, 0.42)
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
+                                visible: passwordField.text.length === 0
+                            }
+
+                            onAccepted: {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.authenticate(passwordField.text);
+                                }
                             }
                         }
                     }
 
-                    // Submit arrow button
+                    // Show/Hide Password Eye Toggle Button
+                    Rectangle {
+                        id: toggleEyeBtn
+                        width: 26
+                        height: 26
+                        radius: 13
+                        anchors.right: submitBtn.left
+                        anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: eyeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+
+                        // Vector-clean Canvas Eye Icon (no missing system icon dependency)
+                        Canvas {
+                            id: eyeCanvas
+                            width: 16
+                            height: 16
+                            anchors.centerIn: parent
+                            property bool revealed: rootWindow.showPassword
+                            onRevealedChanged: requestPaint()
+                            onPaint: {
+                                var ctx = getContext("2d");
+                                ctx.clearRect(0, 0, width, height);
+                                ctx.strokeStyle = eyeMouse.containsMouse ? "#F8FAFC" : "#94A3B8";
+                                ctx.fillStyle = eyeMouse.containsMouse ? "#F8FAFC" : "#94A3B8";
+                                ctx.lineWidth = 1.4;
+                                ctx.lineCap = "round";
+
+                                // Eye outline
+                                ctx.beginPath();
+                                ctx.moveTo(1.5, 8);
+                                ctx.quadraticCurveTo(8, 2.5, 14.5, 8);
+                                ctx.quadraticCurveTo(8, 13.5, 1.5, 8);
+                                ctx.stroke();
+
+                                // Pupil
+                                ctx.beginPath();
+                                ctx.arc(8, 8, 2.1, 0, Math.PI * 2);
+                                ctx.fill();
+
+                                // Slash when hidden? Wait: standard eye means show, slash when revealed
+                                if (revealed) {
+                                    ctx.beginPath();
+                                    ctx.moveTo(2.5, 13.5);
+                                    ctx.lineTo(13.5, 2.5);
+                                    ctx.stroke();
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: eyeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onContainsMouseChanged: eyeCanvas.requestPaint()
+                            onClicked: {
+                                rootWindow.showPassword = !rootWindow.showPassword;
+                                passwordField.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    // Submit / Unlock Arrow Button
                     Rectangle {
                         id: submitBtn
                         width: 28
                         height: 28
                         radius: 14
                         anchors.right: parent.right
-                        anchors.rightMargin: 5
+                        anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: submitMouse.containsMouse ? "#2563EB" : "#3B82F6"
+                        color: submitMouse.containsMouse ? "#0284C7" : "#2563EB"
+                        border.color: Qt.rgba(1, 1, 1, 0.18)
+                        border.width: 1
+
+                        Behavior on color {
+                            ColorAnimation { duration: 120 }
+                        }
 
                         Text {
                             anchors.centerIn: parent
-                            text: "→"
+                            text: (typeof bridge !== "undefined" && bridge.isAuthenticating) ? "⋯" : "→"
                             color: "#FFFFFF"
+                            font.family: "Inter"
                             font.pixelSize: 14
                             font.bold: true
                         }
@@ -254,13 +376,20 @@ Window {
                     }
                 }
 
-                // Error label
+                // Error feedback label
                 Text {
+                    id: errorText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Incorrect password. Try again."
-                    color: "#EF4444"
+                    color: "#F87171"
+                    font.family: "Inter"
                     font.pixelSize: 12
-                    visible: typeof bridge !== "undefined" && bridge.authFailed
+                    font.weight: Font.Medium
+                    opacity: (typeof bridge !== "undefined" && bridge.authFailed) ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity {
+                        NumberAnimation { duration: 150 }
+                    }
                 }
             }
         }

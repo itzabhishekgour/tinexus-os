@@ -21,6 +21,7 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int cursorRow READ cursorRow NOTIFY cursorMoved)
     Q_PROPERTY(int cursorCol READ cursorCol NOTIFY cursorMoved)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollChanged)
+    Q_PROPERTY(bool activeFocus READ activeFocus WRITE setActiveFocus NOTIFY activeFocusChanged)
 
 public:
     explicit TerminalBridge(QObject* parent = nullptr);
@@ -32,6 +33,9 @@ public:
     int cursorRow() const noexcept { return m_cursor_row; }
     int cursorCol() const noexcept { return m_cursor_col; }
     int scrollOffset() const noexcept { return m_emulator ? m_emulator->scroll_offset() : 0; }
+    bool activeFocus() const noexcept { return m_active_focus; }
+
+    Q_INVOKABLE void setActiveFocus(bool focused);
 
     TerminalEmulator* emulator() const noexcept { return m_emulator.get(); }
     PtyProcess& pty() noexcept { return m_pty; }
@@ -53,6 +57,7 @@ signals:
     void terminalResized(int rows, int cols);
     void blinkStateChanged(bool state);
     void scrollChanged(int offset);
+    void activeFocusChanged(bool focused);
     void childExited();
 
 private slots:
@@ -70,6 +75,7 @@ private:
     int  m_cursor_row{0};
     int  m_cursor_col{0};
     bool m_blink_state{true};
+    bool m_active_focus{false};
 };
 
 } // namespace tinexus::terminal

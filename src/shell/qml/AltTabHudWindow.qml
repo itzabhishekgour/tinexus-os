@@ -1,0 +1,229 @@
+// ============================================================================
+// AltTabHudWindow.qml — Frosted-Glass Alt+Tab App/Window Switcher HUD
+// ============================================================================
+import QtQuick
+import QtQuick.Window
+import "../../common/qml"
+
+Window {
+    id: hudWindow
+
+    readonly property int shadowPad: 22
+    readonly property int tileW: 84
+    readonly property int tileH: 88
+    readonly property int tileSpacing: 10
+    readonly property int itemCount: (typeof bridge !== "undefined" && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
+    readonly property int cardWidth: Math.max(260, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 32)
+    readonly property int cardHeight: 146
+
+    width: Screen.width > 0 ? Screen.width : 1920
+    height: Screen.height > 0 ? Screen.height : 1080
+    color: "transparent"
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput
+
+    readonly property bool hudOpen: typeof bridge !== "undefined" && bridge.alttabVisible && itemCount > 0
+    property real fadeOpacity: 0.0
+    property real animScale: 0.94
+
+    visible: fadeOpacity > 0.01 || hudOpen
+
+    function syncBackdropBlur() {
+        if (typeof bridge !== "undefined" && typeof bridge.syncAltTabBlur === "function") {
+            const en = hudWindow.visible && (hudWindow.hudOpen || hudWindow.fadeOpacity > 0.01);
+            bridge.syncAltTabBlur(en, Math.round(hudWindow.width), Math.round(hudWindow.height));
+        }
+    }
+
+    onVisibleChanged: syncBackdropBlur()
+    onWidthChanged: syncBackdropBlur()
+    onHeightChanged: syncBackdropBlur()
+
+    onHudOpenChanged: {
+        if (hudOpen) {
+            closeAnim.stop();
+            openAnim.restart();
+        } else if (fadeOpacity > 0.01) {
+            openAnim.stop();
+            closeAnim.restart();
+        }
+        syncBackdropBlur();
+    }
+
+    ParallelAnimation {
+        id: openAnim
+        NumberAnimation {
+            target: hudWindow
+            property: "fadeOpacity"
+            to: 1.0
+            duration: 150
+            easing.type: Easing.OutCubic
+        }
+        SpringAnimation {
+            target: hudWindow
+            property: "animScale"
+            to: 1.0
+            spring: 6.2
+            damping: 0.88
+            epsilon: 0.001
+        }
+    }
+
+    ParallelAnimation {
+        id: closeAnim
+        NumberAnimation {
+            target: hudWindow
+            property: "fadeOpacity"
+            to: 0.0
+            duration: 110
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            target: hudWindow
+            property: "animScale"
+            to: 0.94
+            duration: 110
+            easing.type: Easing.InCubic
+        }
+    }
+
+    // Full-screen subtle dark scrim behind the centered glass switcher
+    Rectangle {
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.28 * hudWindow.fadeOpacity)
+    }
+
+    Item {
+        id: hudCard
+        anchors.centerIn: parent
+        width: hudWindow.cardWidth
+        height: hudWindow.cardHeight
+        opacity: hudWindow.fadeOpacity
+        scale: hudWindow.animScale
+        transformOrigin: Item.Center
+
+        LiquidGlass {
+            anchors.fill: parent
+            materialType: "popover"
+            cornerRadius: 20
+            blurAmount: 32
+            fluidOpacity: 0.72
+            shadowEnabled: true
+            topSpecularOpacity: 0.16
+        }
+
+        Column {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+
+            Item {
+                id: tilesArea
+                width: Math.max(1, hudWindow.itemCount * hudWindow.tileW + Math.max(0, hudWindow.itemCount - 1) * hudWindow.tileSpacing)
+                height: hudWindow.tileH
+                anchors.horizontalCenter: parent.horizontalCenter
+
+                // Smoothly gliding spring selection highlight pill
+                Rectangle {
+                    id: selHighlight
+                    readonly property int safeIdx: (typeof bridge !== "undefined")
+                        ? Math.max(0, Math.min(hudWindow.itemCount - 1, bridge.alttabIndex))
+                        : 0
+                    x: safeIdx * (hudWindow.tileW + hudWindow.tileSpacing)
+                    y: 0
+                    width: hudWindow.tileW
+                    height: hudWindow.tileH
+                    radius: 14
+                    visible: hudWindow.itemCount > 0
+                    color: Qt.rgba(1, 1, 1, 0.16)
+                    border.color: (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
+                    border.width: 1.5
+
+                    Behavior on x {
+                        SpringAnimation {
+                            spring: 6.4
+                            damping: 0.88
+                            epsilon: 0.25
+                        }
+                    }
+                }
+
+                Row {
+                    anchors.fill: parent
+                    spacing: hudWindow.tileSpacing
+
+                    Repeater {
+                        model: typeof bridge !== "undefined" ? bridge.alttabEntries : []
+
+                        delegate: Item {
+                            id: tileDelegate
+                            width: hudWindow.tileW
+                            height: hudWindow.tileH
+                            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.alttabIndex === index
+                            readonly property real tileScale: isSelected ? 1.06 : 0.96
+
+                            Image {
+                                id: tileIcon
+                                anchors.centerIn: parent
+                                width: 52
+                                height: 52
+                                sourceSize.width: 104
+                                sourceSize.height: 104
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                scale: tileDelegate.tileScale
+                                Behavior on scale {
+                                    SpringAnimation { spring: 6.2; damping: 0.86; epsilon: 0.002 }
+                                }
+                                source: (modelData.iconUrl && modelData.iconUrl.length > 0) ? modelData.iconUrl : ""
+                                visible: source.toString().length > 0 && status === Image.Ready
+                            }
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 52
+                                height: 52
+                                radius: 13
+                                visible: !tileIcon.visible
+                                scale: tileDelegate.tileScale
+                                Behavior on scale {
+                                    SpringAnimation { spring: 6.2; damping: 0.86; epsilon: 0.002 }
+                                }
+                                color: tileDelegate.isSelected ? Qt.rgba(0.04, 0.52, 1.0, 0.35) : Qt.rgba(1, 1, 1, 0.12)
+                                border.color: Qt.rgba(1, 1, 1, 0.22)
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: {
+                                        var label = (modelData.title && modelData.title.length > 0) ? modelData.title : (modelData.appId || "A");
+                                        return label.substring(0, 1).toUpperCase();
+                                    }
+                                    color: "#FFFFFF"
+                                    font.family: "Inter"
+                                    font.pixelSize: 22
+                                    font.weight: Font.Bold
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                color: "#FFFFFF"
+                font.family: "Inter"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                text: {
+                    if (typeof bridge === "undefined" || !bridge.alttabEntries || bridge.alttabEntries.length === 0) return "";
+                    var idx = Math.max(0, Math.min(bridge.alttabEntries.length - 1, bridge.alttabIndex));
+                    return bridge.alttabEntries[idx].title || bridge.alttabEntries[idx].appId || "";
+                }
+            }
+        }
+    }
+}

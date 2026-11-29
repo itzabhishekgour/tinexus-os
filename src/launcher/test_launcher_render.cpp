@@ -42,6 +42,7 @@ int main(int argc, char* argv[]) {
 
     tinexus::launcher::LauncherBridge bridge;
     bridge.setAllApps(get_mock_apps());
+    bridge.setReducedMotion(true);
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());

@@ -33,7 +33,9 @@ protected:
     bool eventFilter(QObject* obj, QEvent* ev) override {
         if (ev->type() == QEvent::Close) {
             ev->ignore();
-            if (m_win) m_win->hide();
+            if (m_win) {
+                QMetaObject::invokeMethod(m_win, "dismissLauncher", Qt::QueuedConnection);
+            }
             return true;
         }
         return QObject::eventFilter(obj, ev);
@@ -120,9 +122,10 @@ int main(int argc, char* argv[]) {
                         if (!window) {
                             pendingToggle = !pendingToggle;
                             tinexus::log::info("[Launcher] Queued early toggle while QML initializes (pending={})", pendingToggle);
-                        } else if (window->isVisible()) {
-                            window->hide();
+                        } else if (window->isVisible() && window->property("isOpen").toBool()) {
+                            QMetaObject::invokeMethod(window, "dismissLauncher", Qt::QueuedConnection);
                         } else {
+                            QMetaObject::invokeMethod(window, "openLauncher", Qt::QueuedConnection);
                             window->show();
                             window->raise();
                             window->requestActivate();
@@ -186,14 +189,14 @@ int main(int argc, char* argv[]) {
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
     auto* lsWin = LayerShellQt::Window::get(window);
     if (lsWin) {
-        lsWin->setLayer(LayerShellQt::Window::LayerTop);
+        lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
         lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
         lsWin->setScope("launcher");
         lsWin->setAnchors(LayerShellQt::Window::Anchors::fromInt(LayerShellQt::Window::AnchorTop));
-        // Reserve 24px top shadow headroom so the visible glass card still anchors cleanly at y=48
-        lsWin->setMargins(QMargins(0, 24, 0, 0));
-        lsWin->setExclusiveZone(0);
-        tinexus::log::info("[Launcher] LayerShellQt initialized: Layer=Top, Anchor=Top, MarginTop=24 (+24px shadowPad), KeyboardInteractivity=Exclusive, Scope=launcher");
+        // MarginTop=0 + ExclusiveZone=-1 lets the Liquid Drop emerge directly from AuraNotch (y=6px)
+        lsWin->setMargins(QMargins(0, 0, 0, 0));
+        lsWin->setExclusiveZone(-1);
+        tinexus::log::info("[Launcher] LayerShellQt initialized: Layer=Overlay, Anchor=Top, MarginTop=0, ExclusiveZone=-1, Scope=launcher");
     } else {
         tinexus::log::warn("[Launcher] LayerShellQt::Window::get returned nullptr; running in standard window mode.");
     }

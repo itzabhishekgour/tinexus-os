@@ -13,7 +13,7 @@ Window {
     height: typeof menuPopup !== "undefined" ? menuPopup.screenHeight : (Screen.height > 0 ? Screen.height : 1080)
     color:  "transparent"
     flags:  Qt.Popup | Qt.FramelessWindowHint
-    visible: typeof menuPopup !== "undefined" ? menuPopup.isOpen : false
+    visible: menuCard.opacity > 0.01 || (typeof menuPopup !== "undefined" && menuPopup.isOpen)
 
     // Update screen geometry if resized
     onWidthChanged:  if (typeof menuPopup !== "undefined") menuPopup.updateScreenGeometry(width, height)
@@ -64,16 +64,23 @@ Window {
             onPressed: {}
         }
 
-        // Bloom entry animation
+        // Bloom entry / crisp exit animation
+        readonly property bool openActive: typeof menuPopup !== "undefined" && menuPopup.isOpen
         transformOrigin: Item.Bottom
-        scale: rootWindow.visible ? 1.0 : 0.94
-        opacity: rootWindow.visible ? 1.0 : 0.0
+        scale: openActive ? 1.0 : 0.94
+        opacity: openActive ? 1.0 : 0.0
 
         Behavior on scale {
-            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                duration: menuCard.openActive ? 140 : 115
+                easing.type: menuCard.openActive ? Easing.OutCubic : Easing.InCubic
+            }
         }
         Behavior on opacity {
-            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                duration: menuCard.openActive ? 120 : 110
+                easing.type: menuCard.openActive ? Easing.OutCubic : Easing.InCubic
+            }
         }
 
         // ── Drop Shadows ────────────────────────────────────────────────────

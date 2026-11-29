@@ -9,11 +9,79 @@ Item {
     id: root
     width: 350
     height: 68
-    visible: typeof bridge !== "undefined" && bridge.toastVisible
-    opacity: visible ? 1.0 : 0.0
 
-    Behavior on opacity {
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    property bool wantVisible: typeof bridge !== "undefined" && bridge.toastVisible
+    property real slideX: 28.0
+    property real swipeX: 0.0
+    signal dismissAnimationFinished()
+
+    visible: opacity > 0.01 || wantVisible
+    opacity: 0.0
+    transform: Translate { x: root.slideX + root.swipeX }
+
+    ParallelAnimation {
+        id: enterAnim
+        NumberAnimation { target: root; property: "opacity"; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "slideX"; to: 0.0; duration: 200; easing.type: Easing.OutCubic }
+    }
+
+    ParallelAnimation {
+        id: exitAnim
+        NumberAnimation { target: root; property: "opacity"; to: 0.0; duration: 140; easing.type: Easing.InCubic }
+        NumberAnimation { target: root; property: "slideX"; to: 36.0; duration: 140; easing.type: Easing.InCubic }
+        onFinished: {
+            if (!root.wantVisible) {
+                root.dismissAnimationFinished();
+            }
+        }
+    }
+
+    NumberAnimation {
+        id: swipeBackAnim
+        target: root
+        property: "swipeX"
+        to: 0.0
+        duration: 160
+        easing.type: Easing.OutCubic
+    }
+
+    onWantVisibleChanged: {
+        if (wantVisible) {
+            exitAnim.stop();
+            swipeBackAnim.stop();
+            swipeX = 0.0;
+            enterAnim.restart();
+        } else if (opacity > 0.01) {
+            enterAnim.stop();
+            exitAnim.restart();
+        } else {
+            dismissAnimationFinished();
+        }
+    }
+
+    Component.onCompleted: {
+        if (wantVisible) {
+            enterAnim.restart();
+        }
+    }
+
+    DragHandler {
+        target: null
+        yAxis.enabled: false
+        onTranslationChanged: {
+            if (active) {
+                root.swipeX = Math.max(0.0, translation.x);
+            }
+        }
+        onActiveChanged: {
+            if (!active) {
+                if (root.swipeX > 70.0 && typeof bridge !== "undefined") {
+                    bridge.dismissToast();
+                } else {
+                    swipeBackAnim.restart();
+                }
+            }
+        }
     }
 
     LiquidGlass {

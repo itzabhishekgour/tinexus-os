@@ -17,6 +17,7 @@
 
 class QQuickWindow;
 class QLocalSocket;
+class QProcess;
 
 namespace tinexus::shell {
 
@@ -27,9 +28,13 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString currentTime READ currentTime NOTIFY timeChanged)
     Q_PROPERTY(QString currentDate READ currentDate NOTIFY timeChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
+    Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    Q_PROPERTY(int batteryPctMode READ batteryPctMode NOTIFY appearanceChanged)
     Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY networkChanged)
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY networkChanged)
     Q_PROPERTY(bool ethernetConnected READ ethernetConnected NOTIFY networkChanged)
+    Q_PROPERTY(QString activeNetworkType READ activeNetworkType NOTIFY networkChanged)
+    Q_PROPERTY(QString ethernetSummary READ ethernetSummary NOTIFY networkChanged)
     Q_PROPERTY(int networkBars READ networkBars NOTIFY networkChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY wifiChanged)
     Q_PROPERTY(bool wifiScanning READ wifiScanning NOTIFY wifiChanged)
@@ -38,7 +43,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString connectingSsid READ connectingSsid NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiIpAddress READ wifiIpAddress NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiStatusMessage READ wifiStatusMessage NOTIFY wifiChanged)
-    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiChanged)
+    Q_PROPERTY(QString wifiErrorMessage READ wifiErrorMessage NOTIFY wifiChanged)
+    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool soundMuted READ soundMuted WRITE setSoundMuted NOTIFY volumeChanged)
     Q_PROPERTY(QString outputDeviceName READ outputDeviceName NOTIFY volumeChanged)
@@ -61,6 +67,13 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool wifiFlyoutOpen READ wifiFlyoutOpen WRITE setWifiFlyoutOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool rebootConfirmationOpen READ rebootConfirmationOpen WRITE setRebootConfirmationOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool shutdownConfirmationOpen READ shutdownConfirmationOpen WRITE setShutdownConfirmationOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool powerMenuOpen READ powerMenuOpen WRITE setPowerMenuOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool aptUpdateOpen READ aptUpdateOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool aptUpdateRunning READ aptUpdateRunning NOTIFY aptUpdateChanged)
+    Q_PROPERTY(bool aptUpdateOnline READ aptUpdateOnline NOTIFY aptUpdateChanged)
+    Q_PROPERTY(bool aptUpdateSuccess READ aptUpdateSuccess NOTIFY aptUpdateChanged)
+    Q_PROPERTY(QString aptUpdateStatus READ aptUpdateStatus NOTIFY aptUpdateChanged)
+    Q_PROPERTY(QString aptUpdateLog READ aptUpdateLog NOTIFY aptUpdateChanged)
 
     Q_PROPERTY(bool notchExpanded READ notchExpanded WRITE setNotchExpanded NOTIFY notchExpandedChanged)
     Q_PROPERTY(bool mediaPlaying READ mediaPlaying NOTIFY mediaStateChanged)
@@ -79,21 +92,29 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString toastIcon READ toastIcon NOTIFY toastContentChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(bool alttabVisible READ alttabVisible NOTIFY alttabChanged)
+    Q_PROPERTY(int alttabIndex READ alttabIndex NOTIFY alttabChanged)
+    Q_PROPERTY(QVariantList alttabEntries READ alttabEntries NOTIFY alttabChanged)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
     ~ShellBridge() override;
 
     void setShellWindow(QQuickWindow* window);
+    void setAltTabWindow(QQuickWindow* window);
     void syncBlurRegion(const QRegion& region);
 
     // Getters
     QString currentTime() const { return m_currentTime; }
     QString currentDate() const { return m_currentDate; }
     int batteryPercent() const { return m_batteryPercent; }
+    bool batteryCharging() const { return m_batteryCharging; }
+    int batteryPctMode() const { return m_batteryPctMode; }
     bool networkConnected() const { return m_networkConnected; }
     bool wifiConnected() const { return m_wifiConnected; }
     bool ethernetConnected() const { return m_ethernetConnected; }
+    QString activeNetworkType() const { return m_activeNetworkType; }
+    QString ethernetSummary() const { return m_ethernetSummary; }
     int networkBars() const { return m_networkBars; }
     bool wifiEnabled() const { return m_wifiEnabled; }
     bool wifiScanning() const { return m_wifiScanning; }
@@ -102,6 +123,7 @@ public:
     QString connectingSsid() const { return m_connectingSsid; }
     QString wifiIpAddress() const { return m_wifiIpAddress; }
     QString wifiStatusMessage() const { return m_wifiStatusMessage; }
+    QString wifiErrorMessage() const { return m_wifiErrorMessage; }
     QVariantList wifiNetworks() const { return m_wifiNetworks; }
     int volume() const { return m_volume; }
     bool soundMuted() const { return m_soundMuted; }
@@ -124,6 +146,13 @@ public:
     bool wifiFlyoutOpen() const { return m_wifiFlyoutOpen; }
     bool rebootConfirmationOpen() const { return m_rebootConfirmationOpen; }
     bool shutdownConfirmationOpen() const { return m_shutdownConfirmationOpen; }
+    bool powerMenuOpen() const { return m_powerMenuOpen; }
+    bool aptUpdateOpen() const { return m_aptUpdateOpen; }
+    bool aptUpdateRunning() const { return m_aptUpdateRunning; }
+    bool aptUpdateOnline() const { return m_aptUpdateOnline; }
+    bool aptUpdateSuccess() const { return m_aptUpdateSuccess; }
+    QString aptUpdateStatus() const { return m_aptUpdateStatus; }
+    QString aptUpdateLog() const { return m_aptUpdateLog; }
 
     bool notchExpanded() const { return m_notchExpanded; }
     bool mediaPlaying() const { return m_mediaPlaying; }
@@ -158,6 +187,17 @@ public:
     void setWifiFlyoutOpen(bool open);
     void setRebootConfirmationOpen(bool open);
     void setShutdownConfirmationOpen(bool open);
+    void setPowerMenuOpen(bool open);
+
+    // Power & System Actions
+    Q_INVOKABLE void requestReboot();
+    Q_INVOKABLE void requestShutdown();
+    Q_INVOKABLE void powerReboot();
+    Q_INVOKABLE void powerShutdown();
+    Q_INVOKABLE void powerSleep();
+    Q_INVOKABLE void powerLock();
+    Q_INVOKABLE void requestAptUpdate();
+    Q_INVOKABLE void closeAptUpdate();
 
     // QML Invokables
     Q_INVOKABLE void closeAllFlyouts();
@@ -188,14 +228,8 @@ public:
     Q_INVOKABLE void onNotchCenterClicked();
     Q_INVOKABLE void requestBlur(bool enable = true, int radius = 28);
     Q_INVOKABLE void syncOverlayGeometry();
+    Q_INVOKABLE void syncAltTabBlur(bool visible, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
-
-    // Power Actions
-    Q_INVOKABLE void requestReboot();
-    Q_INVOKABLE void requestShutdown();
-    Q_INVOKABLE void powerReboot();
-    Q_INVOKABLE void powerShutdown();
-    Q_INVOKABLE void powerSleep();
 
 public slots:
     void onNotificationAdded(uint id, const QString& appName, const QString& appIcon,
@@ -205,18 +239,24 @@ public slots:
 
     QString accentColor() const { return m_accentColor; }
     bool darkMode() const { return m_darkMode; }
+    bool alttabVisible() const { return m_alttabVisible; }
+    int alttabIndex() const { return m_alttabIndex; }
+    QVariantList alttabEntries() const { return m_alttabEntries; }
 
 signals:
     void appearanceChanged();
+    void alttabChanged();
     void timeChanged();
     void batteryChanged();
     void networkChanged();
     void wifiChanged();
+    void wifiNetworksChanged();
     void volumeChanged();
     void brightnessChanged();
     void activeAppChanged();
     void workspaceStateChanged();
     void flyoutStateChanged();
+    void aptUpdateChanged();
     void notificationsChanged();
     void applicationsListChanged();
     void notchExpandedChanged();
@@ -227,10 +267,11 @@ signals:
 
 private slots:
     void updateClock();
+    void pollBattery();
+    void onNetworkManagerSignal();
 
 private:
     void scanApplications();
-    void pollBattery();
     void syncWifiState(bool activeRescan = false);
     void syncActiveNotifications();
     void resolveLogoUrl();
@@ -243,9 +284,13 @@ private:
     QString m_currentTime{"12:00 PM"};
     QString m_currentDate{"Wed, Sep 10"};
     int     m_batteryPercent{-1};
+    bool    m_batteryCharging{false};
+    int     m_batteryPctMode{2};
     bool    m_networkConnected{false};
     bool    m_wifiConnected{false};
     bool    m_ethernetConnected{false};
+    QString m_activeNetworkType{QStringLiteral("none")};
+    QString m_ethernetSummary;
     int     m_networkBars{0};
     bool    m_wifiEnabled{true};
     bool    m_wifiScanning{false};
@@ -255,7 +300,10 @@ private:
     QString m_connectingSsid;
     QString m_wifiIpAddress;
     QString m_wifiStatusMessage{"Checking Wi-Fi..."};
+    QString m_wifiErrorMessage;
     QVariantList m_wifiNetworks;
+    bool    m_wifiResyncPending{false};
+    QTimer  m_nmDebounceTimer;
     int     m_volume{75};
     bool    m_soundMuted{false};
     QString m_outputDeviceName{"Audio Output"};
@@ -290,6 +338,14 @@ private:
     bool    m_wifiFlyoutOpen{false};
     bool    m_rebootConfirmationOpen{false};
     bool    m_shutdownConfirmationOpen{false};
+    bool    m_powerMenuOpen{false};
+    bool    m_aptUpdateOpen{false};
+    bool    m_aptUpdateRunning{false};
+    bool    m_aptUpdateOnline{false};
+    bool    m_aptUpdateSuccess{false};
+    QString m_aptUpdateStatus;
+    QString m_aptUpdateLog;
+    QProcess* m_aptProcess{nullptr};
 
     bool    m_toastVisible{false};
     QString m_toastTitle;
@@ -319,12 +375,18 @@ private:
 
     struct BlurProtocolState;
     std::unique_ptr<BlurProtocolState> m_blurState;
+    std::unique_ptr<BlurProtocolState> m_altTabBlurState;
     QPointer<QQuickWindow> m_shellWindow;
+    QPointer<QQuickWindow> m_altTabWindow;
     QRegion m_lastBlurRegion;
     bool    m_blurEnabled{true};
     int     m_blurRadius{28};
     QString m_accentColor{QStringLiteral("#0A84FF")};
     bool    m_darkMode{true};
+    bool    m_alttabVisible{false};
+    int     m_alttabIndex{0};
+    QVariantList m_alttabEntries;
+    int     m_idleWifiTicks{0};
 };
 
 } // namespace tinexus::shell

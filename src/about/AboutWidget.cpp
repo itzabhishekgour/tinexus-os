@@ -5,8 +5,8 @@
 #include <common/TinexusLogo.hpp>
 #include <common/DisplayUtils.hpp>
 #include <common/PlatformServices.hpp>
+#include <common/MemoryInfo.hpp>
 #include <sys/utsname.h>
-#include <sys/sysinfo.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -85,21 +85,15 @@ void AboutWidget::read_system_info() {
         m_kernel_version = "Linux 6.18.33 (x86_64)";
     }
 
-    // 2. Memory
-    struct sysinfo si;
-    if (sysinfo(&si) == 0) {
-        uint64_t total_mb = (si.totalram * si.mem_unit) / (1024 * 1024);
-        uint64_t free_mb  = (si.freeram  * si.mem_unit) / (1024 * 1024);
-        uint64_t used_mb  = (total_mb > free_mb) ? (total_mb - free_mb) : 0;
-        double used_gb = static_cast<double>(used_mb) / 1024.0;
-        double total_gb = static_cast<double>(total_mb) / 1024.0;
-        int pct = (total_mb > 0) ? static_cast<int>((used_mb * 100) / total_mb) : 0;
-
+    // 2. Memory (MemTotal - MemAvailable via shared MemoryInfo)
+    const auto mem = tinexus::common::read_memory_info();
+    if (mem.valid) {
+        int pct = static_cast<int>(std::llround(mem.used_percent()));
         std::ostringstream ss;
-        ss << std::fixed << std::setprecision(1) << used_gb << " GB / " << total_gb << " GB (" << pct << "% used)";
+        ss << std::fixed << std::setprecision(1) << mem.used_gib() << " GB / " << mem.total_gib() << " GB (" << pct << "% used)";
         m_mem_info = ss.str();
     } else {
-        m_mem_info = "8.0 GB DDR4 Memory";
+        m_mem_info = "Unknown RAM";
     }
 
     // 3. CPU

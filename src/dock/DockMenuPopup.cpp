@@ -5,6 +5,7 @@
 #include <common/logger.hpp>
 #include <QtCore/QFileInfo>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QTimer>
 #include <QtGui/QScreen>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlContext>
@@ -241,7 +242,11 @@ void DockMenuPopup::hideMenu() {
     emit dismissed();
 
     if (m_window) {
-        m_window->hide();
+        QTimer::singleShot(135, m_window, [this]() {
+            if (!m_isOpen && m_window) {
+                m_window->hide();
+            }
+        });
     }
 
     tinexus::log::info("[DockMenuPopup] Menu dismissed");

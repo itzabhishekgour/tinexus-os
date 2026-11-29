@@ -61,13 +61,16 @@ Window {
         opacity: isOpen ? 1.0 : 0.0
         Behavior on scale {
             NumberAnimation {
-                duration: 200
-                easing.type: Easing.OutBack
+                duration: popoverPill.isOpen ? 200 : 120
+                easing.type: popoverPill.isOpen ? Easing.OutBack : Easing.InCubic
                 easing.overshoot: 1.3
             }
         }
         Behavior on opacity {
-            NumberAnimation { duration: 160 }
+            NumberAnimation {
+                duration: popoverPill.isOpen ? 160 : 120
+                easing.type: popoverPill.isOpen ? Easing.OutCubic : Easing.InCubic
+            }
         }
 
         // Tri-stop LiquidGlass dark background

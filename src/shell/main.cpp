@@ -6,9 +6,11 @@
 #include <common/logger.hpp>
 #include <common/SingleInstance.hpp>
 #include <common/DBusNames.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlComponent>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
 #include <QtQuick/QQuickItem>
@@ -37,8 +39,9 @@ protected:
                                m_bridge->calendarOpen() || m_bridge->notificationsOpen() ||
                                m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
                                m_bridge->wifiFlyoutOpen() ||
-                               m_bridge->rebootConfirmationOpen() || m_bridge->shutdownConfirmationOpen();
-                if (anyOpen) {
+                               m_bridge->rebootConfirmationOpen() || m_bridge->shutdownConfirmationOpen() ||
+                               m_bridge->powerMenuOpen();
+                if (anyOpen && !m_bridge->aptUpdateOpen()) {
                     tinexus::log::debug("[shell] Focus lost — auto-dismissing active flyout");
                     m_bridge->closeAllFlyouts();
                 }
@@ -88,6 +91,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("icon"), new tinexus::shell::TinexusIconProvider());
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
@@ -126,7 +130,7 @@ int main(int argc, char* argv[]) {
                                                                     LayerShellQt::Window::AnchorLeft |
                                                                     LayerShellQt::Window::AnchorRight));
             lsWin->setExclusiveZone(32);
-            lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
+            lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             lsWin->setScope(QStringLiteral("tinexus-shell"));
             std::cout << "[tinexus-shell] LayerShellQt configured: Layer=Top, ExclusiveZone=32, Scope=tinexus-shell" << std::endl;
         }
@@ -148,9 +152,10 @@ int main(int argc, char* argv[]) {
         // synchronized so blur & pointer routing follow animated flyouts cleanly.
 
         constexpr int kBarH = 32; // flat bar height (exclusive zone)
+        bool lastShellKbInteractive = false;
 
         // Lambda: compute and apply the exact compound mask for current state
-        auto applyInputMask = [window, &bridge, kBarH]() {
+        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbInteractive]() {
             int w  = window->width();
             int cx = w / 2;
             QRegion mask;
@@ -211,8 +216,27 @@ int main(int argc, char* argv[]) {
             addFlyoutItemMask("volFlyout",    QRect(w - 310, 36, 272, 178),  bridge.volumeFlyoutOpen());
             addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
             addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
-            addFlyoutItemMask("powerDialog",  QRect(cx - 190, 60, 380, 180), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen());
+            addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
+            addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
             addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
+
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            const bool wantKbInteractive =
+                bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
+                bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
+                bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
+                bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
+                bridge.powerMenuOpen() || bridge.aptUpdateOpen();
+            if (wantKbInteractive != lastShellKbInteractive) {
+                lastShellKbInteractive = wantKbInteractive;
+                if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                    lsShell->setKeyboardInteractivity(
+                        wantKbInteractive
+                            ? LayerShellQt::Window::KeyboardInteractivityOnDemand
+                            : LayerShellQt::Window::KeyboardInteractivityNone);
+                }
+            }
+#endif
 
             window->setMask(mask);
             window->requestUpdate();
@@ -261,6 +285,35 @@ int main(int argc, char* argv[]) {
 
         window->show();
         applyInputMask();
+    }
+
+    // Load secondary Alt+Tab HUD overlay window (LayerOverlay, zero keyboard-grab steal)
+    const QString altTabQmlPath = QFileInfo(qmlPath).absolutePath() + QStringLiteral("/AltTabHudWindow.qml");
+    if (QFileInfo::exists(altTabQmlPath)) {
+        QQmlComponent altComp(&engine, QUrl::fromLocalFile(altTabQmlPath));
+        QObject* altObj = altComp.create(engine.rootContext());
+        if (auto* altWin = qobject_cast<QQuickWindow*>(altObj)) {
+            altObj->setParent(&engine);
+            bridge.setAltTabWindow(altWin);
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            if (auto* lsAlt = LayerShellQt::Window::get(altWin)) {
+                lsAlt->setLayer(LayerShellQt::Window::LayerOverlay);
+                lsAlt->setAnchors(LayerShellQt::Window::Anchors::fromInt(
+                    LayerShellQt::Window::AnchorTop |
+                    LayerShellQt::Window::AnchorBottom |
+                    LayerShellQt::Window::AnchorLeft |
+                    LayerShellQt::Window::AnchorRight));
+                lsAlt->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+                lsAlt->setExclusiveZone(-1);
+                lsAlt->setScope(QStringLiteral("tinexus-alttab"));
+            }
+#endif
+        } else if (altComp.isError()) {
+            for (const auto& err : altComp.errors()) {
+                std::cerr << "[tinexus-shell] AltTabHudWindow QML error: " << err.toString().toStdString() << std::endl;
+            }
+            delete altObj;
+        }
     }
 
     return app.exec();

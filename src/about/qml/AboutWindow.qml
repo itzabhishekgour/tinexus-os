@@ -19,6 +19,14 @@ Window {
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
     title: "About Tinexus"
+    onVisibleChanged: if (visible && typeof bridge !== "undefined") bridge.refresh()
+
+    Timer {
+        interval: 3000
+        running: rootWindow.visible && rootWindow.activeTab === 0
+        repeat: true
+        onTriggered: if (typeof bridge !== "undefined") bridge.refresh()
+    }
 
     property int activeTab: 0 // 0: Overview, 1: Displays, 2: Storage, 3: Support, 4: Service
 
@@ -186,7 +194,7 @@ Window {
                     }
 
                     Text {
-                        text: "Version 1.0 (LTS)"
+                        text: "Version 1.0 (Aura)"
                         color: "#707686"
                         font.pixelSize: 11
                         Layout.alignment: Qt.AlignHCenter
@@ -214,14 +222,14 @@ Window {
                         spacing: 12
 
                         Text {
-                            text: typeof bridge !== "undefined" ? bridge.osTitle : "Tinexus Desktop"
+                            text: typeof bridge !== "undefined" ? bridge.osTitle : "Tinexus OS 1.0 (Aura)"
                             color: "#F2F2F8"
                             font.pixelSize: 18
                             font.bold: true
                         }
 
                         Text {
-                            text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Architecture Freeze - LTS)"
+                            text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Aura) • Wayland Desktop"
                             color: "#38BDF8"
                             font.pixelSize: 12
                         }

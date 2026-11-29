@@ -3,7 +3,8 @@
 #include <common/PlatformServices.hpp>
 #include <common/logger.hpp>
 #include <sys/utsname.h>
-#include <sys/sysinfo.h>
+#include "common/MemoryInfo.hpp"
+#include <cmath>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #include <fstream>
@@ -26,8 +27,8 @@ void AboutBridge::refresh() {
 }
 
 void AboutBridge::readSystemInfo() {
-    m_osTitle = QStringLiteral("Tinexus Desktop");
-    m_osVersion = QStringLiteral("Version 1.0 (Architecture Freeze - LTS)");
+    m_osTitle = QString::fromStdString(tinexus::hardware::DisplayUtils::get_os_pretty_name());
+    m_osVersion = QStringLiteral("Version 1.0 (Aura) • Wayland Desktop");
     m_platformInfo = QStringLiteral("Wayland Native / Pure C++20");
 
     // 1. Kernel Version & Architecture
@@ -46,22 +47,16 @@ void AboutBridge::readSystemInfo() {
         m_kernelVersion = QStringLiteral("Linux 6.18.33 (x86_64)");
     }
 
-    // 2. Memory
-    struct sysinfo si;
-    if (sysinfo(&si) == 0) {
-        uint64_t total_mb = (si.totalram * si.mem_unit) / (1024 * 1024);
-        uint64_t free_mb  = (si.freeram  * si.mem_unit) / (1024 * 1024);
-        uint64_t used_mb  = (total_mb > free_mb) ? (total_mb - free_mb) : 0;
-        double used_gb = static_cast<double>(used_mb) / 1024.0;
-        double total_gb = static_cast<double>(total_mb) / 1024.0;
-        int pct = (total_mb > 0) ? static_cast<int>((used_mb * 100) / total_mb) : 0;
-
+    // 2. Memory (MemTotal - MemAvailable via shared MemoryInfo)
+    const auto mem = tinexus::common::read_memory_info();
+    if (mem.valid) {
+        int pct = static_cast<int>(std::llround(mem.used_percent()));
         m_memInfo = QStringLiteral("%1 GB / %2 GB (%3% used)")
-            .arg(used_gb, 0, 'f', 1)
-            .arg(total_gb, 0, 'f', 1)
+            .arg(mem.used_gib(), 0, 'f', 1)
+            .arg(mem.total_gib(), 0, 'f', 1)
             .arg(pct);
     } else {
-        m_memInfo = QStringLiteral("8.0 GB DDR4 Memory");
+        m_memInfo = QStringLiteral("Unknown RAM");
     }
 
     // 3. CPU
@@ -98,9 +93,9 @@ void AboutBridge::readSystemInfo() {
     }
     m_cpuModel = QString::fromUtf8(cpu_model.c_str());
 
-    // 4. Compositor / Graphics
-    m_graphicsInfo = QString::fromUtf8(
-        tinexus::hardware::DisplayUtils::get_compositor_version_string().c_str()
+    // 4. Graphics Hardware
+    m_graphicsInfo = QString::fromStdString(
+        tinexus::hardware::DisplayUtils::get_gpu_hardware_string()
     );
 
     emit systemInfoChanged();

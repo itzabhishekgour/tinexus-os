@@ -7,6 +7,7 @@
 #include <common/logger.hpp>
 #include <QtCore/QFileInfo>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QTimer>
 #include <QtGui/QScreen>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlContext>
@@ -175,7 +176,11 @@ void StacksPopup::hidePopup() {
     emit openStateChanged(false);
 
     if (m_window) {
-        m_window->setVisible(false);
+        QTimer::singleShot(170, m_window, [this]() {
+            if (!m_isOpen && m_window) {
+                m_window->setVisible(false);
+            }
+        });
     }
 }
 

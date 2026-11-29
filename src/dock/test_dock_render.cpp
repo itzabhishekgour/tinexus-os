@@ -297,12 +297,14 @@ int main(int argc, char* argv[]) {
                   << " zone=" << dockWindow.exclusiveZone() << std::endl;
         return 1;
     }
-    // Verify offscreen 1x1 pass-through mask when hidden
-    if (window->mask().boundingRect().y() >= window->height()) {
-        std::cout << "  [SUCCESS] Phase 1 (BUG 1): Hidden state input region confirmed off-screen pass-through (y="
-                  << window->mask().boundingRect().y() << ")." << std::endl;
+    // Verify hidden state input region collapsed to bottom 2px reveal strip or off-screen pass-through
+    const QRect hiddenMask = window->mask().boundingRect();
+    if (hiddenMask.y() >= window->height() || (hiddenMask.y() >= window->height() - 2 && hiddenMask.height() <= 2)) {
+        std::cout << "  [SUCCESS] Phase 1 (BUG 1): Hidden state input region confirmed collapsed (y="
+                  << hiddenMask.y() << ", h=" << hiddenMask.height() << ")." << std::endl;
     } else {
-        std::cerr << "  [FAIL] Phase 1 (BUG 1): Hidden state mask not off-screen: " << window->mask().boundingRect().y() << std::endl;
+        std::cerr << "  [FAIL] Phase 1 (BUG 1): Hidden state mask not collapsed/off-screen: y="
+                  << hiddenMask.y() << " h=" << hiddenMask.height() << std::endl;
         return 1;
     }
     if (!save_frame("dock_autohide_hidden.png")) return 1;

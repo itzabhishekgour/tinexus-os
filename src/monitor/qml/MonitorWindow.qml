@@ -260,17 +260,27 @@ Window {
                             spacing: 6
 
                             Rectangle {
+                                id: liveStatusDot
                                 width: 6
                                 height: 6
                                 radius: 3
                                 color: "#30D158"
+                                opacity: 0.92
                                 anchors.verticalCenter: parent.verticalCenter
 
-                                SequentialAnimation on opacity {
-                                    running: rootWindow.visible && rootWindow.visibility !== Window.Minimized
-                                    loops: Animation.Infinite
-                                    PropertyAnimation { from: 0.45; to: 1.0; duration: 750; easing.type: Easing.InOutQuad }
-                                    PropertyAnimation { from: 1.0; to: 0.45; duration: 750; easing.type: Easing.InOutQuad }
+                                // Event-driven data pulse (0% idle CPU, zero infinite timers)
+                                SequentialAnimation {
+                                    id: livePulseAnim
+                                    NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.45; duration: 140; easing.type: Easing.InCubic }
+                                    NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.95; duration: 220; easing.type: Easing.OutCubic }
+                                }
+                                Connections {
+                                    target: monitorBridge
+                                    function onCoreUsagesChanged() {
+                                        if (rootWindow.visible && rootWindow.visibility !== Window.Minimized && !livePulseAnim.running) {
+                                            livePulseAnim.restart();
+                                        }
+                                    }
                                 }
                             }
 
@@ -319,7 +329,9 @@ Window {
                 id: processesView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: rootWindow.activeTab === 0
+                visible: opacity > 0.01
+                opacity: rootWindow.activeTab === 0 ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -970,7 +982,9 @@ Window {
                 id: performanceView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: rootWindow.activeTab === 1
+                visible: opacity > 0.01
+                opacity: rootWindow.activeTab === 1 ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -1108,6 +1122,8 @@ Window {
                                                 height: parent.height
                                                 radius: 3
                                                 color: modelData.usage > 80 ? "#F87171" : "#38BDF8"
+                                                Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+                                                Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
                                             }
                                         }
                                     }
@@ -1167,6 +1183,7 @@ Window {
                                         height: parent.height
                                         radius: 3
                                         color: "#A855F7"
+                                        Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                                     }
                                 }
 
@@ -1340,7 +1357,9 @@ Window {
                 id: servicesView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: rootWindow.activeTab === 2
+                visible: opacity > 0.01
+                opacity: rootWindow.activeTab === 2 ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -1514,11 +1533,14 @@ Window {
             id: inspectModal
             anchors.fill: parent
             color: Qt.rgba(0, 0, 0, 0.60)
-            visible: monitorBridge.inspectModalOpen
+            opacity: monitorBridge.inspectModalOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
             z: 90
+            Behavior on opacity { NumberAnimation { duration: monitorBridge.inspectModalOpen ? 160 : 110; easing.type: monitorBridge.inspectModalOpen ? Easing.OutCubic : Easing.InCubic } }
 
             MouseArea {
                 anchors.fill: parent
+                enabled: monitorBridge.inspectModalOpen
                 onClicked: monitorBridge.closeInspectModal()
             }
 
@@ -1530,6 +1552,8 @@ Window {
                 color: "#1B1E2A"
                 border.color: Qt.rgba(1, 1, 1, 0.14)
                 border.width: 1
+                scale: monitorBridge.inspectModalOpen ? 1.0 : 0.96
+                Behavior on scale { NumberAnimation { duration: monitorBridge.inspectModalOpen ? 160 : 110; easing.type: monitorBridge.inspectModalOpen ? Easing.OutCubic : Easing.InCubic } }
 
                 MouseArea { anchors.fill: parent }
 
@@ -1656,10 +1680,12 @@ Window {
             id: killModal
             anchors.fill: parent
             color: Qt.rgba(0, 0, 0, 0.65)
-            visible: monitorBridge.killModalOpen
+            opacity: monitorBridge.killModalOpen ? 1.0 : 0.0
+            visible: opacity > 0.01
             z: 100
+            Behavior on opacity { NumberAnimation { duration: monitorBridge.killModalOpen ? 160 : 110; easing.type: monitorBridge.killModalOpen ? Easing.OutCubic : Easing.InCubic } }
 
-            MouseArea { anchors.fill: parent }
+            MouseArea { anchors.fill: parent; enabled: monitorBridge.killModalOpen }
 
             Rectangle {
                 anchors.centerIn: parent
@@ -1669,6 +1695,8 @@ Window {
                 color: "#1C1F2B"
                 border.color: monitorBridge.selectedIsProtected ? "#EF4444" : Qt.rgba(1, 1, 1, 0.15)
                 border.width: 1
+                scale: monitorBridge.killModalOpen ? 1.0 : 0.96
+                Behavior on scale { NumberAnimation { duration: monitorBridge.killModalOpen ? 160 : 110; easing.type: monitorBridge.killModalOpen ? Easing.OutCubic : Easing.InCubic } }
 
                 ColumnLayout {
                     anchors.fill: parent

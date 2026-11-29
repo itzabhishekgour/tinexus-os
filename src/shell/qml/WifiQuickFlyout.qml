@@ -16,7 +16,9 @@ Item {
         var rowsH = Math.min(220, count * 44)
         return passwordTargetSsid.length > 0 ? Math.min(276, rowsH + 62) : rowsH
     }
-    readonly property int cardHeight: 112 + listAreaHeight
+    readonly property bool ethConnected: typeof bridge !== "undefined" && bridge.ethernetConnected
+    readonly property int wiredBannerHeight: ethConnected ? 36 : 0
+    readonly property int cardHeight: 112 + wiredBannerHeight + listAreaHeight + ((typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0) ? 34 : 0)
 
     property string passwordTargetSsid: ""
     property string passwordText: ""
@@ -161,6 +163,66 @@ Item {
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+
+            // ── Wired / USB Tethering Active Banner ───────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                height: 30
+                radius: 8
+                visible: root.ethConnected
+                color: Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.16)
+                border.width: 1
+                border.color: Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.38)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+
+                    Image {
+                        Layout.preferredWidth: 14
+                        Layout.preferredHeight: 14
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://icon/network-wired-symbolic?color=#30D158"
+                    }
+
+                    Text {
+                        text: typeof bridge !== "undefined" && bridge.ethernetSummary.length > 0
+                              ? bridge.ethernetSummary
+                              : "Wired / USB Tethering Connected"
+                        color: "#E8F5E9"
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            // ── Inline Connection Error Banner ────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                height: 28
+                radius: 7
+                visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
+                color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.18)
+                border.width: 1
+                border.color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.45)
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: Text.AlignVCenter
+                    text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
+                    color: "#FF8A80"
+                    font.family: "Inter"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+            }
 
             // ── Wi-Fi Off / Empty State ───────────────────────────────
             Item {
@@ -315,9 +377,11 @@ Item {
                                     if (root.passwordTargetSsid === modelData.ssid) {
                                         root.passwordTargetSsid = ""
                                         root.passwordText = ""
+                                        passwordInput.text = ""
                                         root.showPassword = false
                                     } else {
                                         root.passwordText = ""
+                                        passwordInput.text = ""
                                         root.showPassword = false
                                         root.passwordTargetSsid = modelData.ssid
                                         Qt.callLater(function() { passwordInput.forceActiveFocus() })
@@ -325,6 +389,7 @@ Item {
                                 } else {
                                     root.passwordTargetSsid = ""
                                     root.passwordText = ""
+                                    passwordInput.text = ""
                                     bridge.connectWifi(modelData.ssid, "")
                                 }
                             }
@@ -360,19 +425,21 @@ Item {
                                 font.pixelSize: 12
                                 clip: true
                                 selectByMouse: true
-                                text: root.passwordText
                                 focus: isPrompting
-                                onTextEdited: root.passwordText = text
+                                onTextChanged: root.passwordText = text
                                 Keys.onReturnPressed: {
-                                    if (root.passwordText.length > 0 && typeof bridge !== "undefined") {
-                                        var pw = root.passwordText
-                                        root.passwordTargetSsid = ""
+                                    if (text.length > 0 && typeof bridge !== "undefined") {
+                                        var pw = text
+                                        var targetSsid = modelData.ssid
+                                        text = ""
                                         root.passwordText = ""
+                                        root.passwordTargetSsid = ""
                                         root.showPassword = false
-                                        bridge.connectWifi(modelData.ssid, pw)
+                                        bridge.connectWifi(targetSsid, pw)
                                     }
                                 }
                                 Keys.onEscapePressed: {
+                                    text = ""
                                     root.passwordTargetSsid = ""
                                     root.passwordText = ""
                                     root.showPassword = false
@@ -441,11 +508,13 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         if (typeof bridge !== "undefined") {
-                                            var pw = root.passwordText
+                                            var pw = passwordInput.text
+                                            var targetSsid = modelData.ssid
+                                            passwordInput.text = ""
                                             root.passwordTargetSsid = ""
                                             root.passwordText = ""
                                             root.showPassword = false
-                                            bridge.connectWifi(modelData.ssid, pw)
+                                            bridge.connectWifi(targetSsid, pw)
                                         }
                                     }
                                 }
@@ -456,6 +525,29 @@ Item {
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+
+            // ── Inline Connection Error Banner ────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                height: 28
+                radius: 7
+                visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
+                color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.18)
+                border.width: 1
+                border.color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.45)
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: Text.AlignVCenter
+                    text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
+                    color: "#FF8A80"
+                    font.family: "Inter"
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
+                }
+            }
 
             // ── Footer: Network Settings... ───────────────────────────
             Rectangle {

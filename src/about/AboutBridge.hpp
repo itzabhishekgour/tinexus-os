@@ -86,8 +86,8 @@ private:
     void readStorageInfo();
     void readServicesInfo();
 
-    QString m_osTitle{"Tinexus Desktop"};
-    QString m_osVersion{"Version 1.0 (Architecture Freeze - LTS)"};
+    QString m_osTitle{"Tinexus OS 1.0 (Aura)"};
+    QString m_osVersion{"Version 1.0 (Aura) • Wayland Desktop"};
     QString m_kernelVersion;
     QString m_platformInfo{"Wayland Native / Pure C++20"};
     QString m_cpuModel;

@@ -14,13 +14,15 @@ Window {
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
-        bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen
+        bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.aptUpdateOpen
     )
     readonly property bool anyFlyoutVisible: anyFlyoutOpen ||
         logoFlyoutHost.animatingVisible || appsFlyoutHost.animatingVisible ||
         calFlyoutHost.animatingVisible || notifFlyoutHost.animatingVisible ||
         volFlyoutHost.animatingVisible || briFlyoutHost.animatingVisible ||
-        wifiFlyoutHost.animatingVisible || powerDialogHost.animatingVisible
+        wifiFlyoutHost.animatingVisible || powerDialogHost.animatingVisible ||
+        aptUpdateDialogHost.animatingVisible
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
 
@@ -40,8 +42,9 @@ Window {
     }
 
     // Auto-dismiss open flyouts when shell window loses focus to an application window
+    // (Exempt active APT update dialog so Polkit password prompts do not close it)
     onActiveChanged: {
-        if (!active && anyFlyoutOpen && typeof bridge !== "undefined") {
+        if (!active && anyFlyoutOpen && typeof bridge !== "undefined" && !bridge.aptUpdateOpen) {
             bridge.closeAllFlyouts();
         }
     }
@@ -111,22 +114,22 @@ Window {
                 target: host
                 property: "fadeOpacity"
                 to: 0.0
-                duration: 120
-                easing.type: Easing.OutCubic
+                duration: 115
+                easing.type: Easing.InCubic
             }
             NumberAnimation {
                 target: host
                 property: "animScale"
                 to: 0.97
-                duration: 120
-                easing.type: Easing.InOutCubic
+                duration: 115
+                easing.type: Easing.InCubic
             }
             NumberAnimation {
                 target: host
                 property: "animOffsetY"
                 to: -6.0
-                duration: 120
-                easing.type: Easing.InOutCubic
+                duration: 115
+                easing.type: Easing.InCubic
             }
             onFinished: {
                 if (!host.open) {
@@ -334,7 +337,7 @@ Window {
             id: powerDialogHost
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60
-            open: typeof bridge !== "undefined" && (bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen)
+            open: typeof bridge !== "undefined" && (bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen)
             sourceComponent: Component {
                 PowerConfirmationDialog {
                     id: powerDialog
@@ -344,13 +347,36 @@ Window {
             }
         }
 
+        // ── APT Package Update Modal (Spring-animated) ──────────────
+        FlyoutHost {
+            id: aptUpdateDialogHost
+            readonly property real pad: 18
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 52 - pad
+            open: typeof bridge !== "undefined" && bridge.aptUpdateOpen
+            sourceComponent: Component {
+                AptUpdateDialog {
+                    id: aptUpdateDialog
+                    objectName: "aptUpdateDialog"
+                    visible: true
+                }
+            }
+        }
+
         // ── Notification Toast Overlay (Lazy-loaded when visible) ───
         Loader {
             id: notifToastLoader
+            property bool wantToast: typeof bridge !== "undefined" && bridge.toastVisible && !bridge.notificationsOpen
+            property bool keepAlive: false
+            onWantToastChanged: {
+                if (wantToast) {
+                    keepAlive = true;
+                }
+            }
             anchors.right: parent.right
             anchors.rightMargin: 18
             y: 40
-            active: typeof bridge !== "undefined" && bridge.toastVisible && !bridge.notificationsOpen
+            active: wantToast || keepAlive
             visible: active
             onLoaded: {
                 if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
@@ -361,7 +387,13 @@ Window {
                 NotificationToast {
                     id: notifToast
                     objectName: "notifToast"
-                    visible: true
+                    wantVisible: notifToastLoader.wantToast
+                    onDismissAnimationFinished: {
+                        notifToastLoader.keepAlive = false;
+                        if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                            bridge.syncOverlayGeometry();
+                        }
+                    }
                 }
             }
         }

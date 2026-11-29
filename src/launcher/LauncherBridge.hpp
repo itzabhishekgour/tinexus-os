@@ -15,6 +15,8 @@
 #include <vector>
 
 class QQuickWindow;
+class QLocalSocket;
+class QTimer;
 
 namespace tinexus::launcher {
 
@@ -62,7 +64,7 @@ public:
     Q_INVOKABLE void notifyVisibilityChanged(bool visible);
     Q_INVOKABLE void pinToDock(int idx);
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
-    Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true);
+    Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
 
     // Test Harness Support
     void setAllApps(const std::vector<LauncherItem>& apps);
@@ -81,6 +83,9 @@ private:
     void refreshResults();
     void scanDesktopApps();
     void spawnApp(const QString& execCmd, bool inTerminal);
+    void setupIpcdClient();
+    void tryConnectIpcd();
+    void sendLauncherBlurIpc(int x, int y, int w, int h, double cornerRadius, bool visible);
 
     QString m_query;
     int     m_selectedIndex{0};
@@ -94,7 +99,12 @@ private:
     std::unique_ptr<BlurProtocolState> m_blurState;
     QPointer<QQuickWindow> m_launcherWindow;
     QRegion m_lastBlurRegion;
+    double  m_lastBlurRadius{28.0};
     bool    m_lastBlurVisible{false};
+    bool    m_hasSentBlurOnce{false};
+    QLocalSocket* m_ipcSocket{nullptr};
+    QTimer* m_ipcReconnectTimer{nullptr};
+    int     m_ipcBackoffMs{500};
 };
 
 } // namespace tinexus::launcher

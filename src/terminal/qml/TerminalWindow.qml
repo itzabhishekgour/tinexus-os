@@ -19,12 +19,29 @@ Window {
         id: termBridge
     }
 
+    function syncFocusState() {
+        termBridge.setActiveFocus(root.active && root.visibility !== Window.Minimized);
+    }
+
+    onActiveChanged: syncFocusState()
+    onVisibilityChanged: syncFocusState()
+    Component.onCompleted: syncFocusState()
+
+    property bool shellExited: false
+    Connections {
+        target: termBridge
+        function onChildExited() {
+            root.shellExited = true;
+        }
+    }
+
     Rectangle {
         id: windowFrame
         anchors.fill: parent
         radius: 12
         color: "#18181c"
-        border.color: Qt.rgba(1, 1, 1, 0.10)
+        border.color: root.active ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.08)
+        Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
         border.width: 1
         clip: true
 
@@ -107,6 +124,34 @@ Window {
 
             Component.onCompleted: {
                 canvas.forceActiveFocus();
+            }
+        }
+
+        // Inline Process Exited Banner
+        Rectangle {
+            id: exitBanner
+            anchors.top: headerBar.bottom
+            anchors.topMargin: 10
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: exitLabel.implicitWidth + 28
+            height: 30
+            radius: 15
+            color: Qt.rgba(30 / 255, 32 / 255, 42 / 255, 0.92)
+            border.color: Qt.rgba(248 / 255, 113 / 255, 113 / 255, 0.45)
+            border.width: 1
+            opacity: root.shellExited ? 1.0 : 0.0
+            visible: opacity > 0.01
+            z: 20
+            Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+
+            Text {
+                id: exitLabel
+                anchors.centerIn: parent
+                text: "Session exited"
+                color: "#FCA5A5"
+                font.family: "Inter"
+                font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
     }

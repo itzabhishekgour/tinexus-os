@@ -29,6 +29,12 @@ public:
     {
         // Standard XDG and project asset search paths
         m_searchDirs = {
+            QStringLiteral("/usr/share/icons/Papirus/24x24/panel"),
+            QStringLiteral("/usr/share/icons/Papirus/22x22/panel"),
+            QStringLiteral("/usr/share/icons/Papirus/16x16/panel"),
+            QStringLiteral("/usr/share/icons/Papirus/symbolic/status"),
+            QStringLiteral("/usr/share/icons/Papirus-Dark/24x24/panel"),
+            QStringLiteral("/usr/share/icons/Papirus-Dark/16x16/panel"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/apps"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/categories"),
@@ -204,7 +210,28 @@ private:
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
 
-        if (name.contains(QStringLiteral("pan-down")) || name.contains(QStringLiteral("arrow-down"))) {
+        if (name.contains(QStringLiteral("network-wired"))) {
+            const int w = size.width();
+            const int h = size.height();
+            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            // Ethernet jack / RJ45-style outline + trunk line
+            p.drawRoundedRect(QRectF(w * 0.22, h * 0.16, w * 0.56, h * 0.44), 2.0, 2.0);
+            p.drawLine(QPointF(w * 0.38, h * 0.24), QPointF(w * 0.38, h * 0.38));
+            p.drawLine(QPointF(w * 0.50, h * 0.24), QPointF(w * 0.50, h * 0.38));
+            p.drawLine(QPointF(w * 0.62, h * 0.24), QPointF(w * 0.62, h * 0.38));
+            p.drawLine(QPointF(w * 0.50, h * 0.60), QPointF(w * 0.50, h * 0.80));
+            p.drawLine(QPointF(w * 0.24, h * 0.80), QPointF(w * 0.76, h * 0.80));
+        } else if (name.contains(QStringLiteral("software-update")) || name.contains(QStringLiteral("system-update"))) {
+            const int w = size.width();
+            const int h = size.height();
+            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(w * 0.16, h * 0.16, w * 0.68, h * 0.68), 3.0, 3.0);
+            p.drawLine(QPointF(w * 0.50, h * 0.32), QPointF(w * 0.50, h * 0.66));
+            p.drawLine(QPointF(w * 0.35, h * 0.51), QPointF(w * 0.50, h * 0.66));
+            p.drawLine(QPointF(w * 0.65, h * 0.51), QPointF(w * 0.50, h * 0.66));
+        } else if (name.contains(QStringLiteral("pan-down")) || name.contains(QStringLiteral("arrow-down"))) {
             // Down chevron arrow
             p.setPen(QPen(QColor(255, 255, 255, 180), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             int midX = size.width() / 2;

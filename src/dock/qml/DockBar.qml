@@ -89,7 +89,7 @@ Window {
     // Synchronize tight pill Dual-Kawase blur geometry separately from taller hover input region
     function syncBlurRegion() {
         if (typeof dockWindow === "undefined" || !dockWindow || typeof dockWindow.updateBlurRegion !== "function") return;
-        const visible = (rootWindow.autoHideState !== "HIDDEN") && (rootWindow.pillWidth > 0);
+        const visible = (pillContainer.y < dockConstants.pillHeight + dockConstants.botMargin + 20) && (rootWindow.pillWidth > 0);
         const curY = Math.round(rootWindow.pillY + pillContainer.y);
         dockWindow.updateBlurRegion(Math.round(rootWindow.pillX), curY,
                                     Math.round(rootWindow.pillWidth), Math.round(dockConstants.pillHeight),
@@ -363,7 +363,7 @@ Window {
                     externalScale: (!isSep && md.scale !== undefined) ? md.scale : 1.0
                     readonly property real iconSize: baseSize * scaleFactor
                     readonly property real iconBaseY: rootWindow.pillY + 7.0
-                    readonly property real liftY: iconBaseY - (iconSize - baseSize) - (bounceOff * 38.0)
+                    readonly property real liftY: iconBaseY - (iconSize - baseSize) - (Math.abs(bounceOff) * 38.0)
 
                     visible: true
                     property real slotShiftX: {
@@ -550,7 +550,7 @@ Window {
                     }
                     const iconData = bridge.icons[bridge.hoveredIndex]
                     const curScale = (iconData.scale !== undefined && iconData.scale > 1.0) ? iconData.scale : 1.35
-                    const bounce   = (iconData.bounceOffset !== undefined) ? iconData.bounceOffset : 0.0
+                    const bounce   = (iconData.bounceOffset !== undefined) ? Math.abs(iconData.bounceOffset) : 0.0
                     const sz       = dockConstants.baseSize * curScale
                     const computed = (rootWindow.pillY + 7.0) - (sz - dockConstants.baseSize) - (bounce * 40.0)
                     if (activeItem && typeof activeItem.y === "number" && activeItem.y > 0) {
@@ -563,7 +563,7 @@ Window {
                 height:  28.0
                 x:       tipCenterX - width / 2.0
                 y:       iconTopY - height - 14.0
-                visible: shouldShow
+                visible: opacity > 0.01
 
                 Behavior on x { enabled: tooltip.animatePosition; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 Behavior on y { enabled: tooltip.animatePosition; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }

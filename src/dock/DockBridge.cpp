@@ -153,7 +153,7 @@ QVariantList DockBridge::iconsList() const {
         map[QStringLiteral("iconType")]      = icon.iconType;
         map[QStringLiteral("iconUrl")]       = icon.iconUrl.toString();
         map[QStringLiteral("appState")]      = static_cast<int>(icon.appState);
-        map[QStringLiteral("scale")]         = icon.scaleSpring.value + icon.bounceSpring.value;
+        map[QStringLiteral("scale")]         = icon.scaleSpring.value;
         map[QStringLiteral("bounceOffset")]  = icon.bounceSpring.value;
         map[QStringLiteral("centerX")]       = icon.centerX;
         map[QStringLiteral("toplevelCount")] = icon.toplevelCount;
@@ -216,7 +216,7 @@ void DockBridge::recomputeLayout(bool syncIpc) {
         if (icon.iconType == QStringLiteral("separator")) {
             width += 1.0;
         } else {
-            double scale = icon.scaleSpring.value + icon.bounceSpring.value;
+            double scale = icon.scaleSpring.value;
             width += BASE_SIZE * scale;
         }
     }
@@ -229,7 +229,7 @@ void DockBridge::recomputeLayout(bool syncIpc) {
     for (auto& icon : m_icons) {
         double itemW = 1.0;
         if (icon.iconType != QStringLiteral("separator")) {
-            double scale = icon.scaleSpring.value + icon.bounceSpring.value;
+            double scale = icon.scaleSpring.value;
             itemW = BASE_SIZE * scale;
         }
         icon.centerX = curX + itemW / 2.0;
@@ -269,8 +269,8 @@ void DockBridge::handleHover(double mouseX) {
             icon.scaleSpring.velocity = 0.0;
         }
 
-        double scale = icon.scaleSpring.value + icon.bounceSpring.value;
-        double half = (BASE_SIZE * scale) / 2.0 + (GAP * 0.45);
+        double scale = icon.scaleSpring.value;
+        double half = (BASE_SIZE * scale) / 2.0 + (GAP * 0.50);
         if (icon.iconType != QStringLiteral("separator") && std::abs(m_mouseX - icon.centerX) <= half) {
             m_hoveredIndex = static_cast<int>(i);
         }
@@ -320,7 +320,7 @@ void DockBridge::tickAnimations(double dt) {
     bool animating = false;
     for (auto& icon : m_icons) {
         bool s = icon.scaleSpring.step(dt);
-        bool b = icon.bounceSpring.step(dt);
+        bool b = icon.bounceSpring.step(dt, 420.0, 12.5);
         if (!s || !b) animating = true;
     }
 
@@ -627,7 +627,7 @@ void DockBridge::activateApp(const QString& appId) {
     if (icon.iconType == QStringLiteral("stack") || icon.appId.startsWith(QStringLiteral("__stack_"))) {
         const double screenH = m_screenHeight > 0.0 ? m_screenHeight : 1080.0;
         const double dockPillTop = screenH - DOCK_BOT_MARGIN - pillHeight();
-        const double iconScale = icon.scaleSpring.value + icon.bounceSpring.value;
+        const double iconScale = icon.scaleSpring.value;
         const double lift = (BASE_SIZE * iconScale - BASE_SIZE) + (icon.bounceSpring.value * 40.0);
         const double targetTopY = dockPillTop - lift - 8.0;
 
@@ -668,7 +668,7 @@ void DockBridge::activateApp(const QString& appId) {
     }
 
     spawnApp(icon.exec);
-    if (!m_reducedMotion) { icon.bounceSpring.reset(0.40, 0.0); requestAnimation(); }
+    if (!m_reducedMotion) { icon.bounceSpring.reset(0.46, 0.0); requestAnimation(); }
 }
 
 void DockBridge::requestContextMenu(int index) {

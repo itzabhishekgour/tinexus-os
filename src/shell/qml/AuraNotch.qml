@@ -31,14 +31,18 @@ Item {
     LiquidGlass {
         id: notchPill
         objectName: "centerNotchPill"
-        width: 236
+        width: 274
         height: 30
+        clip: true
         anchors.top: parent.top
         anchors.horizontalCenter: parent.horizontalCenter
         materialType: "notch"
         cornerRadius: root.expanded ? 20 : 15
         fluidOpacity: root.expanded ? 0.72 : 0.64
         shadowEnabled: root.expanded
+        Behavior on fluidOpacity {
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
         onHeightChanged: {
             if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
                 bridge.syncOverlayGeometry();
@@ -62,9 +66,15 @@ Item {
                 anchors.centerIn: parent
                 spacing: 8
 
-                // Time Capsule text
+                // Time Capsule text (fixed tabular width prevents per-second layout jitter)
+                TextMetrics {
+                    id: timeMetrics
+                    font: timeText.font
+                    text: "12:00:00 PM"
+                }
+
                 Rectangle {
-                    width: timeText.implicitWidth + 14
+                    width: Math.max(96, Math.ceil(timeMetrics.advanceWidth) + 16)
                     height: 20
                     radius: 10
                     color: Qt.rgba(0, 0, 0, 0.25)
@@ -74,11 +84,12 @@ Item {
                     Text {
                         id: timeText
                         anchors.centerIn: parent
-                        text: typeof bridge !== "undefined" ? bridge.currentTime : "12:41 AM"
+                        text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
                         color: "#F5F5FA"
                         font.family: "Inter"
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
+                        font.features: ({ "tnum": 1 })
                     }
                 }
 
@@ -438,7 +449,7 @@ Item {
     states: [
         State {
             name: "idle"
-            PropertyChanges { target: notchPill; width: 236; height: 30 }
+            PropertyChanges { target: notchPill; width: 274; height: 30 }
             PropertyChanges { target: idleContent; opacity: 1.0 }
             PropertyChanges { target: mediaContent; opacity: 0.0 }
         },
@@ -450,7 +461,7 @@ Item {
         }
     ]
 
-    // ── Physical Spring Transitions (Stiffness ~380, Damping ~28) ───
+    // ── Critically-Damped Physical Spring Transitions ───────────────
     transitions: [
         Transition {
             from: "idle"; to: "media"
@@ -458,21 +469,24 @@ Item {
                 SpringAnimation {
                     target: notchPill
                     properties: "width,height"
-                    spring: 3.8
-                    damping: 0.28
+                    spring: 5.8
+                    damping: 0.86
                     epsilon: 0.25
                 }
                 NumberAnimation {
                     target: idleContent
                     property: "opacity"
-                    duration: 120
-                    easing.type: Easing.OutQuad
+                    duration: 100
+                    easing.type: Easing.InCubic
                 }
-                NumberAnimation {
-                    target: mediaContent
-                    property: "opacity"
-                    duration: 200
-                    easing.type: Easing.OutQuad
+                SequentialAnimation {
+                    PauseAnimation { duration: 50 }
+                    NumberAnimation {
+                        target: mediaContent
+                        property: "opacity"
+                        duration: 150
+                        easing.type: Easing.OutCubic
+                    }
                 }
             }
         },
@@ -482,21 +496,24 @@ Item {
                 SpringAnimation {
                     target: notchPill
                     properties: "width,height"
-                    spring: 3.8
-                    damping: 0.28
+                    spring: 5.8
+                    damping: 0.86
                     epsilon: 0.25
                 }
                 NumberAnimation {
                     target: mediaContent
                     property: "opacity"
-                    duration: 100
-                    easing.type: Easing.InQuad
+                    duration: 90
+                    easing.type: Easing.InCubic
                 }
-                NumberAnimation {
-                    target: idleContent
-                    property: "opacity"
-                    duration: 180
-                    easing.type: Easing.OutQuad
+                SequentialAnimation {
+                    PauseAnimation { duration: 40 }
+                    NumberAnimation {
+                        target: idleContent
+                        property: "opacity"
+                        duration: 150
+                        easing.type: Easing.OutCubic
+                    }
                 }
             }
         }

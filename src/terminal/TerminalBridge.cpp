@@ -27,7 +27,7 @@ TerminalBridge::TerminalBridge(QObject* parent)
 
     m_blink_timer = new QTimer(this);
     connect(m_blink_timer, &QTimer::timeout, this, &TerminalBridge::onBlinkTimerTimeout);
-    m_blink_timer->start(500);
+    m_blink_state = false;
 
     const char* env_shell = std::getenv("SHELL");
     QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
@@ -85,8 +85,29 @@ void TerminalBridge::onPtyReadActivated() {
 }
 
 void TerminalBridge::onBlinkTimerTimeout() {
+    if (!m_active_focus) {
+        if (m_blink_timer) m_blink_timer->stop();
+        return;
+    }
     m_blink_state = !m_blink_state;
     emit blinkStateChanged(m_blink_state);
+}
+
+void TerminalBridge::setActiveFocus(bool focused) {
+    if (m_active_focus == focused) return;
+    m_active_focus = focused;
+    emit activeFocusChanged(focused);
+    if (m_blink_timer) {
+        if (focused) {
+            m_blink_state = true;
+            emit blinkStateChanged(true);
+            m_blink_timer->start(500);
+        } else {
+            m_blink_timer->stop();
+            m_blink_state = false;
+            emit blinkStateChanged(false);
+        }
+    }
 }
 
 void TerminalBridge::resizeTerminal(int rows, int cols) {

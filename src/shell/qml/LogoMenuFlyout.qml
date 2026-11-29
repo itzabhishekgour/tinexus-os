@@ -42,7 +42,8 @@ Item {
 
             Repeater {
                 model: [
-                    { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: true },
+                    { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
+                    { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
                     { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false },
                     { label: "App Store",          icon: "system-software-install-symbolic", shortcut: "",   action: "launch", arg: "tinexus-store",       dividerAfter: false },
                     { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
@@ -113,6 +114,8 @@ Item {
                                 if (modelData.action === "launch") {
                                     bridge.launchApp(modelData.arg);
                                     bridge.closeAllFlyouts();
+                                } else if (modelData.action === "apt_update") {
+                                    bridge.requestAptUpdate();
                                 } else if (modelData.action === "sleep") {
                                     bridge.powerSleep();
                                     bridge.closeAllFlyouts();

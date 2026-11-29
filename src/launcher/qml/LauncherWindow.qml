@@ -5,26 +5,171 @@
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
+import QtQuick.Shapes
 import "../../common/qml"
 
 Window {
     id: rootWindow
 
     readonly property int shadowPad: 24
-    readonly property int cardWidth: 640
-    readonly property int cardHeight: Math.min(540, (searchBox.height + (resultsList.count > 0 ? resultsList.height + 20 : 0) + 36))
+    readonly property int screenH: Screen.height > 0 ? Screen.height : 1080
+    readonly property int impactY: Math.round(screenH * 0.28)
+    readonly property int capsuleWidth: 620
+    readonly property int capsuleHeight: 56
+    readonly property int expandedWidth: 640
+    readonly property bool hasResults: resultsList.count > 0
+    readonly property int cardWidth: hasResults ? expandedWidth : capsuleWidth
+    readonly property int cardHeight: hasResults ? Math.min(540, capsuleHeight + 13 + resultsList.height + 14) : capsuleHeight
+    readonly property int cardRadius: hasResults ? 18 : 28
+    readonly property bool useReducedMotion: typeof bridge !== "undefined" && bridge.reducedMotion
 
-    width: cardWidth + shadowPad * 2
-    height: cardHeight + shadowPad * 2
+    // Fixed surface geometry prevents Wayland swapchain reallocation while morphing
+    width: expandedWidth + shadowPad * 2
+    height: impactY + 540 + shadowPad
     color: "transparent"
     flags: Qt.FramelessWindowHint
 
     visible: false
 
-    // "Drop from Notch" Animation State & Focus Tracking
-    property bool isOpen: visible
+    // Two-Stage "Liquid Drop" State & Focus Tracking
+    property bool isOpen: false
+    property real fallY: 28.0
+    property real dropletOpacity: 0.0
+    property real dropletScaleX: 1.0
+    property real dropletScaleY: 1.0
+    property real expandProgress: 0.0
+    property real rippleProgress: 0.0
+    property real rippleOpacity: 0.0
+    property real smoothCardWidth: capsuleWidth
+    property real smoothCardHeight: capsuleHeight
     property bool hasBeenActive: false
     property bool canDismiss: false
+
+    onCardWidthChanged: smoothCardWidth = cardWidth
+    onCardHeightChanged: smoothCardHeight = cardHeight
+
+    Behavior on smoothCardWidth {
+        enabled: rootWindow.isOpen && !rootWindow.useReducedMotion && rootWindow.expandProgress > 0.95
+        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+    }
+
+    Behavior on smoothCardHeight {
+        enabled: rootWindow.isOpen && !rootWindow.useReducedMotion && rootWindow.expandProgress > 0.95
+        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+    }
+
+    SequentialAnimation {
+        id: liquidDropOpenSeq
+
+        // Stage 1 (0ms -> 150ms): Gravity droplet fall from AuraNotch (y=28 -> y=28% screen)
+        ParallelAnimation {
+            NumberAnimation {
+                target: rootWindow
+                property: "fallY"
+                from: 28.0
+                to: rootWindow.impactY + 12.0
+                duration: 150
+                easing.type: Easing.InQuad
+            }
+            NumberAnimation {
+                target: rootWindow
+                property: "dropletScaleY"
+                from: 0.95
+                to: 1.22
+                duration: 150
+                easing.type: Easing.InQuad
+            }
+            NumberAnimation {
+                target: rootWindow
+                property: "dropletScaleX"
+                from: 1.05
+                to: 0.86
+                duration: 150
+                easing.type: Easing.InQuad
+            }
+        }
+
+        // Stage 2 (150ms -> 380ms): Impact ripple + teardrop squash -> horizontal Spotlight capsule
+        ParallelAnimation {
+            NumberAnimation {
+                target: rootWindow
+                property: "rippleProgress"
+                from: 0.0
+                to: 1.0
+                duration: 220
+                easing.type: Easing.OutCubic
+            }
+            SequentialAnimation {
+                NumberAnimation { target: rootWindow; property: "rippleOpacity"; from: 0.0; to: 0.42; duration: 25 }
+                NumberAnimation { target: rootWindow; property: "rippleOpacity"; to: 0.0; duration: 195; easing.type: Easing.OutCubic }
+            }
+            NumberAnimation { target: rootWindow; property: "dropletScaleX"; to: 1.55; duration: 80; easing.type: Easing.OutQuad }
+            NumberAnimation { target: rootWindow; property: "dropletScaleY"; to: 0.42; duration: 80; easing.type: Easing.OutQuad }
+            NumberAnimation { target: rootWindow; property: "dropletOpacity"; to: 0.0; duration: 85; easing.type: Easing.OutQuad }
+            SpringAnimation {
+                target: rootWindow
+                property: "expandProgress"
+                to: 1.0
+                spring: 6.0
+                damping: 0.88
+                epsilon: 0.001
+            }
+        }
+    }
+
+    SequentialAnimation {
+        id: liquidDropCloseSeq
+
+        NumberAnimation {
+            target: rootWindow
+            property: "expandProgress"
+            to: 0.0
+            duration: 135
+            easing.type: Easing.InCubic
+        }
+        ParallelAnimation {
+            NumberAnimation {
+                target: rootWindow
+                property: "fallY"
+                from: rootWindow.impactY + 12.0
+                to: 28.0
+                duration: 105
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: rootWindow
+                property: "dropletOpacity"
+                from: 0.85
+                to: 0.0
+                duration: 105
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: rootWindow
+                property: "dropletScaleX"
+                from: 1.1
+                to: 0.75
+                duration: 105
+            }
+            NumberAnimation {
+                target: rootWindow
+                property: "dropletScaleY"
+                from: 0.8
+                to: 1.15
+                duration: 105
+            }
+        }
+        ScriptAction {
+            script: {
+                if (!rootWindow.isOpen) {
+                    rootWindow.visible = false;
+                    if (typeof bridge !== "undefined") {
+                        bridge.query = "";
+                    }
+                }
+            }
+        }
+    }
 
     Timer {
         id: activationGraceTimer
@@ -36,16 +181,35 @@ Window {
     }
 
     function openLauncher() {
+        liquidDropCloseSeq.stop();
+        liquidDropOpenSeq.stop();
+        dismissTimer.stop();
         isOpen = true;
         visible = true;
         hasBeenActive = false;
         canDismiss = false;
-        dismissTimer.stop();
         activationGraceTimer.restart();
         searchInput.text = "";
         if (typeof bridge !== "undefined") {
             bridge.query = "";
             bridge.notifyVisibilityChanged(true);
+            bridge.syncBlurRegion(0, 0, 0, 0, false);
+        }
+        smoothCardWidth = capsuleWidth;
+        smoothCardHeight = capsuleHeight;
+        if (useReducedMotion) {
+            dropletOpacity = 0.0;
+            rippleOpacity = 0.0;
+            expandProgress = 1.0;
+        } else {
+            fallY = 28.0;
+            dropletOpacity = 1.0;
+            dropletScaleX = 1.0;
+            dropletScaleY = 1.0;
+            expandProgress = 0.0;
+            rippleProgress = 0.0;
+            rippleOpacity = 0.0;
+            liquidDropOpenSeq.restart();
         }
         Qt.callLater(function() {
             rootWindow.requestActivate();
@@ -59,33 +223,52 @@ Window {
         hasBeenActive = false;
         canDismiss = false;
         activationGraceTimer.stop();
+        liquidDropOpenSeq.stop();
         if (typeof bridge !== "undefined") {
             bridge.notifyVisibilityChanged(false);
         }
-        dismissTimer.restart();
+        if (useReducedMotion) {
+            expandProgress = 0.0;
+            dropletOpacity = 0.0;
+            rootWindow.visible = false;
+            if (typeof bridge !== "undefined") {
+                bridge.query = "";
+                bridge.syncBlurRegion(0, 0, 0, 0, false);
+            }
+        } else {
+            rippleOpacity = 0.0;
+            liquidDropCloseSeq.restart();
+            dismissTimer.restart();
+        }
     }
 
     Timer {
         id: dismissTimer
-        interval: 220
+        interval: 280
         repeat: false
         onTriggered: {
-            rootWindow.visible = false;
-            // Clear query silently without emitting closeRequested
-            if (typeof bridge !== "undefined") {
-                bridge.query = "";
+            if (!rootWindow.isOpen && rootWindow.visible) {
+                rootWindow.visible = false;
+                if (typeof bridge !== "undefined") {
+                    bridge.query = "";
+                    bridge.syncBlurRegion(0, 0, 0, 0, false);
+                }
             }
         }
     }
 
     onVisibleChanged: {
         if (visible) {
-            openLauncher();
+            if (!isOpen) {
+                openLauncher();
+            }
         } else {
             isOpen = false;
             hasBeenActive = false;
             canDismiss = false;
             activationGraceTimer.stop();
+            liquidDropOpenSeq.stop();
+            liquidDropCloseSeq.stop();
             dismissTimer.stop();
             if (typeof bridge !== "undefined") {
                 bridge.notifyVisibilityChanged(false);
@@ -117,74 +300,112 @@ Window {
         }
     }
 
-    // ── Drop-from-Notch Container with LiquidGlass & Spring Physics ──────
+    // ── Stage 1: Falling Liquid Teardrop (💧) from AuraNotch (blur OFF) ─
+    Item {
+        id: teardropItem
+        width: 28
+        height: 34
+        x: (rootWindow.width - width) / 2.0
+        y: rootWindow.fallY - 12.0
+        opacity: rootWindow.dropletOpacity
+        visible: opacity > 0.01 && rootWindow.visible && !rootWindow.useReducedMotion
+
+        transform: Scale {
+            origin.x: 14
+            origin.y: 22
+            xScale: rootWindow.dropletScaleX
+            yScale: rootWindow.dropletScaleY
+        }
+
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+
+            ShapePath {
+                strokeColor: Qt.rgba(1, 1, 1, 0.36)
+                strokeWidth: 1.0
+                fillGradient: RadialGradient {
+                    centerX: 14; centerY: 22
+                    focalX: 11; focalY: 18
+                    centerRadius: 15
+                    GradientStop { position: 0.0; color: Qt.rgba(0.24, 0.28, 0.40, 0.94) }
+                    GradientStop { position: 0.65; color: Qt.rgba(0.11, 0.13, 0.20, 0.95) }
+                    GradientStop { position: 1.0; color: Qt.rgba(0.06, 0.07, 0.12, 0.96) }
+                }
+
+                PathSvg {
+                    path: "M 14 1 C 14 1 25 14 25 22 C 25 28.075 20.075 33 14 33 C 7.925 33 3 28.075 3 22 C 3 14 14 1 14 1 Z"
+                }
+            }
+        }
+
+        // Specular catchlight inside droplet bulb
+        Rectangle {
+            x: 8
+            y: 17
+            width: 5
+            height: 7
+            radius: 2.5
+            rotation: -18
+            color: Qt.rgba(1, 1, 1, 0.45)
+        }
+    }
+
+    // ── Stage 2: Impact Splash Ripple Ring ───────────────────────────────
+    Rectangle {
+        id: impactRipple
+        width: 44
+        height: 44
+        radius: 22
+        x: (rootWindow.width - width) / 2.0
+        y: rootWindow.impactY + (rootWindow.capsuleHeight - height) / 2.0
+        color: "transparent"
+        border.width: 1.5
+        border.color: Qt.rgba(0.65, 0.85, 1.0, 0.78)
+        scale: 0.4 + 2.0 * rootWindow.rippleProgress
+        opacity: rootWindow.rippleOpacity
+        visible: opacity > 0.01 && rootWindow.visible && !rootWindow.useReducedMotion
+    }
+
+    // ── Stage 2: Expanding Spotlight Capsule (28x22 -> 620x56 -> results) ─
     Item {
         id: container
-        x: rootWindow.shadowPad
-        y: rootWindow.shadowPad
-        width: rootWindow.cardWidth
-        height: rootWindow.cardHeight
-        transformOrigin: Item.Top
-
-        property real animOffsetY: isOpen ? 0.0 : -10.0
-
-        // Critically-damped macOS Spotlight drop & scale settle (0.95 -> 1.0)
-        scale: isOpen ? 1.0 : 0.95
-        opacity: isOpen ? 1.0 : 0.0
-        transform: Translate {
-            y: container.animOffsetY
-        }
+        readonly property real p: Math.max(0.0, Math.min(1.0, rootWindow.expandProgress))
+        width: 28.0 + (rootWindow.smoothCardWidth - 28.0) * p
+        height: 22.0 + (rootWindow.smoothCardHeight - 22.0) * p
+        x: (rootWindow.width - width) / 2.0
+        y: rootWindow.impactY + Math.max(0.0, (rootWindow.capsuleHeight - height) / 2.0)
+        opacity: p > 0.01 ? Math.min(1.0, p * 4.5) : 0.0
+        visible: opacity > 0.01
 
         function scheduleBlurSync() {
-            Qt.callLater(function() {
-                if (typeof bridge === "undefined" || typeof bridge.syncBlurRegion !== "function") return;
-                const vis = rootWindow.visible && (container.opacity > 0.05);
-                if (!vis) {
-                    bridge.syncBlurRegion(0, 0, 0, 0, false);
-                    return;
-                }
-                const sw = Math.max(1, Math.round(container.width * container.scale));
-                const sh = Math.max(1, Math.round(container.height * container.scale));
-                const sx = Math.round(container.x + (container.width - sw) / 2.0);
-                const sy = Math.round(container.y + container.animOffsetY);
-                bridge.syncBlurRegion(sx, sy, sw, sh, true);
-            });
+            if (typeof bridge === "undefined" || typeof bridge.syncBlurRegion !== "function") return;
+            const vis = rootWindow.visible && container.visible && container.width >= 48 &&
+                        container.opacity > 0.1 && rootWindow.expandProgress > 0.02;
+            if (!vis) {
+                bridge.syncBlurRegion(0, 0, 0, 0, false, 0);
+                return;
+            }
+            bridge.syncBlurRegion(Math.round(container.x), Math.round(container.y),
+                                  Math.max(1, Math.round(container.width)),
+                                  Math.max(1, Math.round(container.height)), true, glassBg.cornerRadius);
         }
 
+        onXChanged: scheduleBlurSync()
+        onYChanged: scheduleBlurSync()
         onWidthChanged: scheduleBlurSync()
         onHeightChanged: scheduleBlurSync()
-        onScaleChanged: scheduleBlurSync()
-        onAnimOffsetYChanged: scheduleBlurSync()
         onOpacityChanged: scheduleBlurSync()
-
-        Behavior on scale {
-            SpringAnimation {
-                spring: 6.2
-                damping: 0.86
-                epsilon: 0.001
-            }
-        }
-
-        Behavior on animOffsetY {
-            SpringAnimation {
-                spring: 6.2
-                damping: 0.86
-                epsilon: 0.05
-            }
-        }
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: 145
-                easing.type: Easing.OutCubic
-            }
-        }
+        onVisibleChanged: scheduleBlurSync()
 
         LiquidGlass {
             id: glassBg
             anchors.fill: parent
             materialType: "launcher"
-            cornerRadius: 18
+            cornerRadius: rootWindow.hasResults
+                          ? Math.round(28 - 10 * Math.min(1.0, Math.max(0.0, (container.height - rootWindow.capsuleHeight) / 40.0)))
+                          : Math.round(Math.min(28.0, container.height / 2.0))
+            onCornerRadiusChanged: container.scheduleBlurSync()
             blurAmount: 36
             fluidOpacity: 0.68
             topSpecularOpacity: 0.18
@@ -193,20 +414,25 @@ Window {
             fallbackColor: "#14151B"
         }
 
-        Column {
+        Item {
+            id: clippedContentWrap
             anchors.fill: parent
-            anchors.margins: 14
-            spacing: 12
+            clip: true
+            opacity: rootWindow.isOpen
+                     ? Math.max(0.0, Math.min(1.0, (container.p - 0.56) / 0.44))
+                     : Math.max(0.0, Math.min(1.0, (container.p - 0.68) / 0.32))
 
-            // ── Search Input Row (Spotlight Style) ──────────────────
-            Rectangle {
+            Column {
+                width: rootWindow.smoothCardWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.top: parent.top
+                spacing: 0
+
+            // ── Search Input Row (Sleek Single-Line 620x56 Spotlight Pill) ──
+            Item {
                 id: searchBox
                 width: parent.width
-                height: 48
-                radius: 12
-                color: Qt.rgba(1, 1, 1, 0.06)
-                border.color: searchInput.activeFocus ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.08)
-                border.width: 1
+                height: rootWindow.capsuleHeight
 
                 MouseArea {
                     anchors.fill: parent
@@ -216,8 +442,8 @@ Window {
 
                 Row {
                     anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
+                    anchors.leftMargin: 20
+                    anchors.rightMargin: 20
                     spacing: 12
 
                     Text {
@@ -228,7 +454,7 @@ Window {
                     }
 
                     Item {
-                        width: parent.width - 80
+                        width: parent.width - 84
                         height: parent.height
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -295,16 +521,24 @@ Window {
 
             // Divider
             Rectangle {
-                width: parent.width
+                width: parent.width - 28
+                anchors.horizontalCenter: parent.horizontalCenter
                 height: 1
                 color: Qt.rgba(1, 1, 1, 0.08)
+                visible: typeof bridge !== "undefined" && bridge.hasResults
+            }
+
+            Item {
+                width: parent.width
+                height: 10
                 visible: typeof bridge !== "undefined" && bridge.hasResults
             }
 
             // ── Search Results List (Scrollable ListView) ───────────
             ListView {
                 id: resultsList
-                width: parent.width
+                width: parent.width - 28
+                anchors.horizontalCenter: parent.horizontalCenter
                 height: Math.min(380, count * 56)
                 clip: true
                 spacing: 4
@@ -338,6 +572,7 @@ Window {
                     height: 52
                     radius: 10
                     color: isSelected ? "#0A84FF" : (rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
+                    Behavior on color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
                     Row {
                         anchors.fill: parent
@@ -517,6 +752,7 @@ Window {
                     }
                 }
             }
+        }
         }
     }
 }

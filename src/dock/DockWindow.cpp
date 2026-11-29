@@ -5,6 +5,7 @@
 #include <common/logger.hpp>
 #include <QtCore/QEvent>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QTimer>
 #include <QtGui/QScreen>
 #include <QtGui/QGuiApplication>
 
@@ -221,14 +222,29 @@ void DockWindow::setAutoHideState(AutoHideState state) {
     m_autoHideState = state;
     tinexus::log::info("[DockWindow] autoHideState changed to {}", static_cast<int>(state));
 
+    auto* teardownTimer = findChild<QTimer*>(QStringLiteral("dockHideTeardownTimer"));
+    if (!teardownTimer) {
+        teardownTimer = new QTimer(this);
+        teardownTimer->setObjectName(QStringLiteral("dockHideTeardownTimer"));
+        teardownTimer->setSingleShot(true);
+        QObject::connect(teardownTimer, &QTimer::timeout, this, [this]() {
+            if (m_autoHideState == AutoHideState::Hidden) {
+                emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
+            }
+        });
+    }
+
     if (m_autoHideState == AutoHideState::Hidden) {
         applyExclusiveZone(0);
-        // Make main surface pass-through to pointer events
+        // Make main surface pass-through to pointer events immediately
         updateInputRegion(0, 0, 0, 0);
         if (m_autoHideEnabled && m_tripwireWindow) {
             m_tripwireWindow->show();
         }
+        // Keep compositor blur region active during the 280ms slide-down YAnimator
+        teardownTimer->start(290);
     } else if (m_autoHideState == AutoHideState::Visible) {
+        teardownTimer->stop();
         // Fix: always maintain baseExclusiveZone while Visible
         applyExclusiveZone(m_baseExclusiveZone);
         if (!m_inputRegionRect.isEmpty()) {
@@ -239,6 +255,7 @@ void DockWindow::setAutoHideState(AutoHideState state) {
             m_tripwireWindow->hide();
         }
     } else if (m_autoHideState == AutoHideState::Peaking) {
+        teardownTimer->stop();
         applyExclusiveZone(0);
     }
 
@@ -288,8 +305,10 @@ void DockWindow::updateInputRegion(int x, int y, int width, int height) {
 }
 
 void DockWindow::updateBlurRegion(int x, int y, int width, int height, double cornerRadius, bool visible) {
+    const auto* teardownTimer = findChild<QTimer*>(QStringLiteral("dockHideTeardownTimer"));
+    const bool allowDuringHideAnim = (m_autoHideState != AutoHideState::Hidden) || (teardownTimer && teardownTimer->isActive());
     emit blurRegionUpdated(x, y, width, height, cornerRadius,
-                           visible && (m_autoHideState != AutoHideState::Hidden) && width > 0 && height > 0);
+                           visible && allowDuringHideAnim && width > 0 && height > 0);
 }
 
 void DockWindow::requestHide() {

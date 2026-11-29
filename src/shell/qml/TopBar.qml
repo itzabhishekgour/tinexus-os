@@ -45,6 +45,7 @@ Item {
             radius: 5
             color: logoMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Image {
                 id: logoImg
@@ -79,6 +80,7 @@ Item {
             color: (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen))
                    ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Row {
                 id: appRow
@@ -193,6 +195,7 @@ Item {
             color: briMouse.containsMouse || (typeof bridge !== "undefined" && bridge.brightnessFlyoutOpen)
                    ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Image {
                 anchors.centerIn: parent
@@ -221,6 +224,7 @@ Item {
             color: volMouse.containsMouse || (typeof bridge !== "undefined" && bridge.volumeFlyoutOpen)
                    ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             readonly property bool isMuted: typeof bridge !== "undefined" && (bridge.soundMuted || bridge.volume === 0)
             readonly property int volLevel: typeof bridge !== "undefined" ? bridge.volume : 50
@@ -259,37 +263,104 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
 
             readonly property int pct: typeof bridge !== "undefined" ? bridge.batteryPercent : -1
-            readonly property string batIcon: {
-                if (pct < 0) return "battery-level-100-charged-symbolic";
-                if (pct <= 10) return "battery-level-10-symbolic";
-                if (pct <= 25) return "battery-level-20-symbolic";
-                if (pct <= 45) return "battery-level-40-symbolic";
-                if (pct <= 65) return "battery-level-60-symbolic";
-                if (pct <= 85) return "battery-level-80-symbolic";
-                return "battery-level-100-symbolic";
-            }
+            readonly property bool charging: typeof bridge !== "undefined" ? bridge.batteryCharging : false
+            readonly property int pctMode: typeof bridge !== "undefined" ? bridge.batteryPctMode : 2
+            readonly property bool isCritical: pct >= 0 && pct <= 20 && !charging
 
             Row {
                 id: batRow
                 anchors.centerIn: parent
                 spacing: 5
 
+                // Mode 2: Outside Battery percentage label
                 Text {
+                    visible: batTrigger.pctMode === 2
                     text: batTrigger.pct >= 0 ? (batTrigger.pct + "%") : "AC"
-                    color: Qt.rgba(1, 1, 1, 0.88)
+                    color: batTrigger.isCritical ? "#FF6961" : Qt.rgba(1, 1, 1, 0.90)
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
+                    font.features: ({ "tnum": 1 })
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                Image {
-                    width: 18
-                    height: 14
-                    source: "image://icon/" + batTrigger.batIcon + "?color=" +
-                            (batTrigger.pct >= 0 && batTrigger.pct <= 20 ? "#FF453A" : "#F5F5FA")
-                    fillMode: Image.PreserveAspectFit
+                // Sleek macOS-style battery capsule with optional embedded percentage & charging fill
+                Row {
+                    spacing: 1
                     anchors.verticalCenter: parent.verticalCenter
+
+                    Rectangle {
+                        id: batBody
+                        width: (batTrigger.pctMode === 1 && batTrigger.pct >= 0) ? 28 : 22
+                        height: 13
+                        radius: 3.5
+                        color: Qt.rgba(1, 1, 1, 0.08)
+                        border.width: 1
+                        border.color: batTrigger.charging
+                                      ? Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.85)
+                                      : (batTrigger.isCritical ? Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.85)
+                                                               : Qt.rgba(1, 1, 1, 0.45))
+
+                        // Dynamic charge fill
+                        Rectangle {
+                            id: batFill
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 2
+                            radius: 1.8
+                            readonly property real frac: batTrigger.pct >= 0 ? Math.max(0.08, Math.min(1.0, batTrigger.pct / 100.0)) : 1.0
+                            width: Math.max(2, (parent.width - 4) * frac)
+                            color: batTrigger.charging
+                                   ? "#30D158"
+                                   : (batTrigger.isCritical ? "#FF453A" : "#F5F5FA")
+                        }
+
+                        // Mode 1: Percentage centered inside battery capsule
+                        Text {
+                            anchors.centerIn: parent
+                            visible: batTrigger.pctMode === 1 && batTrigger.pct >= 0
+                            text: String(batTrigger.pct)
+                            color: (batFill.width > batBody.width * 0.45) ? "#0B0E14" : "#FFFFFF"
+                            font.family: "Inter"
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.features: ({ "tnum": 1 })
+                        }
+                    }
+
+                    // Positive terminal nub
+                    Rectangle {
+                        width: 2
+                        height: 5
+                        radius: 1
+                        color: batBody.border.color
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                // Crisp Realtime Lightning Charging Bolt
+                Canvas {
+                    visible: batTrigger.charging || batTrigger.pct < 0
+                    width: 9
+                    height: 13
+                    anchors.verticalCenter: parent.verticalCenter
+                    onVisibleChanged: if (visible) requestPaint()
+                    Component.onCompleted: if (visible) requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = "#30D158"
+                        ctx.beginPath()
+                        ctx.moveTo(5.6, 0.5)
+                        ctx.lineTo(1.0, 7.2)
+                        ctx.lineTo(4.4, 7.2)
+                        ctx.lineTo(3.3, 12.5)
+                        ctx.lineTo(8.0, 5.5)
+                        ctx.lineTo(4.6, 5.5)
+                        ctx.closePath()
+                        ctx.fill()
+                    }
                 }
             }
         }
@@ -303,14 +374,16 @@ Item {
             color: wifiMouse.containsMouse || (typeof bridge !== "undefined" && bridge.wifiFlyoutOpen)
                    ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             readonly property bool connected: typeof bridge !== "undefined" ? bridge.networkConnected : false
             readonly property bool wifiConnected: typeof bridge !== "undefined" ? bridge.wifiConnected : false
             readonly property bool ethConnected: typeof bridge !== "undefined" ? bridge.ethernetConnected : false
+            readonly property string netType: typeof bridge !== "undefined" ? bridge.activeNetworkType : "none"
             readonly property int bars: typeof bridge !== "undefined" ? bridge.networkBars : 0
             readonly property string wifiIcon: {
                 if (!connected) return "network-wireless-offline-symbolic";
-                if (!wifiConnected && ethConnected) return "network-wired-symbolic";
+                if (netType === "wired" || ethConnected) return "network-wired-symbolic";
                 if (bars >= 4) return "network-wireless-signal-excellent-symbolic";
                 if (bars === 3) return "network-wireless-signal-good-symbolic";
                 if (bars === 2) return "network-wireless-signal-ok-symbolic";
@@ -349,6 +422,7 @@ Item {
             color: notifMouse.containsMouse || (typeof bridge !== "undefined" && bridge.notificationsOpen)
                    ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
             anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Image {
                 anchors.centerIn: parent

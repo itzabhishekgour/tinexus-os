@@ -6,10 +6,13 @@
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
 #include <common/DBusNames.hpp>
+#include <common/NetUtils.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
+#include <common/DesktopEntryResolver.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
 #include <common/ui/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
 #include "ipcd/protocol/display_protocol.hpp"
@@ -28,6 +31,8 @@
 #include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusArgument>
+#include <QtDBus/QDBusReply>
+#include <QtDBus/QDBusVariant>
 #include <QtDBus/QDBusPendingCall>
 #include <QtDBus/QDBusPendingCallWatcher>
 #include <QtDBus/QDBusPendingReply>
@@ -158,6 +163,7 @@ std::string trim_shell_str(std::string s) {
 ShellBridge::ShellBridge(QObject* parent)
     : QObject(parent)
     , m_blurState(std::make_unique<BlurProtocolState>())
+    , m_altTabBlurState(std::make_unique<BlurProtocolState>())
 {
     // Initialize fast lightweight defaults for immediate zero-lag mapping
     m_volume = 75;
@@ -208,6 +214,59 @@ ShellBridge::ShellBridge(QObject* parent)
         syncWifiState(false);
         scanApplications();
 
+        // Realtime UPower & NetworkManager D-Bus signal listeners (instant TopBar icon sync)
+        auto sysBus = QDBusConnection::systemBus();
+        if (sysBus.isConnected()) {
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.UPower"),
+                QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice"),
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"),
+                this,
+                SLOT(pollBattery())
+            );
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("/org/freedesktop/NetworkManager"),
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("StateChanged"),
+                this,
+                SLOT(onNetworkManagerSignal())
+            );
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("/org/freedesktop/NetworkManager"),
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("PropertiesChanged"),
+                this,
+                SLOT(onNetworkManagerSignal())
+            );
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("/org/freedesktop/NetworkManager"),
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"),
+                this,
+                SLOT(onNetworkManagerSignal())
+            );
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("/org/freedesktop/NetworkManager"),
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("DeviceAdded"),
+                this,
+                SLOT(onNetworkManagerSignal())
+            );
+            sysBus.connect(
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("/org/freedesktop/NetworkManager"),
+                QStringLiteral("org.freedesktop.NetworkManager"),
+                QStringLiteral("DeviceRemoved"),
+                this,
+                SLOT(onNetworkManagerSignal())
+            );
+        }
+
         QPointer<ShellBridge> self(this);
         std::thread([self]() {
             int bri = hardware::BacklightUtils::get_brightness_percent();
@@ -222,21 +281,32 @@ ShellBridge::ShellBridge(QObject* parent)
         }).detach();
     });
 
-    updateClock();
+    m_clockTimer.setSingleShot(true);
     connect(&m_clockTimer, &QTimer::timeout, this, &ShellBridge::updateClock);
-    m_clockTimer.start(5000);
+    updateClock();
 
     connect(&m_batteryTimer, &QTimer::timeout, this, &ShellBridge::pollBattery);
-    m_batteryTimer.start(30000);
+    m_batteryTimer.start(5000);
 
     connect(&m_audioTimer, &QTimer::timeout, this, &ShellBridge::syncAudioState);
     m_audioTimer.start(8000);
 
-    connect(&m_wifiTimer, &QTimer::timeout, this, [this]() {
-        // Active rescan only when flyout is open and user is not actively typing a password
-        syncWifiState(m_wifiFlyoutOpen && !m_wifiInputActive);
+    m_nmDebounceTimer.setSingleShot(true);
+    m_nmDebounceTimer.setInterval(150);
+    connect(&m_nmDebounceTimer, &QTimer::timeout, this, [this]() {
+        if (!m_wifiInputActive && !m_wifiConnecting) {
+            syncWifiState(false);
+        }
     });
-    m_wifiTimer.start(4000);
+
+    connect(&m_wifiTimer, &QTimer::timeout, this, [this]() {
+        // Lightweight passive 10s check ONLY — zero periodic rescan thrashing
+        if (m_wifiInputActive || m_wifiConnecting) {
+            return;
+        }
+        syncWifiState(false);
+    });
+    m_wifiTimer.start(10000);
 
     m_volumeApplyTimer.setSingleShot(true);
     m_volumeApplyTimer.setInterval(35);
@@ -321,13 +391,45 @@ void ShellBridge::setShellWindow(QQuickWindow* window) {
     m_shellWindow = window;
 }
 
+void ShellBridge::setAltTabWindow(QQuickWindow* window) {
+    m_altTabWindow = window;
+}
+
+void ShellBridge::syncAltTabBlur(bool visible, int width, int height) {
+    if (!m_altTabBlurState || !m_altTabWindow) return;
+    QRegion reg;
+    if (visible && m_blurEnabled && width > 0 && height > 0) {
+        reg = QRegion(0, 0, width, height);
+    }
+    m_altTabBlurState->applyToWindow(m_altTabWindow, visible && m_blurEnabled, reg);
+}
+
 void ShellBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const bool nextDark = st.dark_mode;
-    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+    int nextPctMode = m_batteryPctMode;
+    {
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const char* home = std::getenv("HOME");
+        const std::string cfg = (xdg && *xdg)
+            ? (std::string(xdg) + "/tinexus/settings.toml")
+            : (std::string(home && *home ? home : "/root") + "/.config/tinexus/settings.toml");
+        std::ifstream in(cfg);
+        std::string line;
+        while (in.is_open() && std::getline(in, line)) {
+            if (line.rfind("battery_pct_mode", 0) == 0) {
+                auto eq = line.find('=');
+                if (eq != std::string::npos) {
+                    try { nextPctMode = std::clamp(std::stoi(line.substr(eq + 1)), 0, 2); } catch (...) {}
+                }
+            }
+        }
+    }
+    if (m_accentColor != nextAccent || m_darkMode != nextDark || m_batteryPctMode != nextPctMode) {
         m_accentColor = nextAccent;
         m_darkMode = nextDark;
+        m_batteryPctMode = nextPctMode;
         emit appearanceChanged();
     }
 }
@@ -632,53 +734,114 @@ void ShellBridge::scanApplications() {
 }
 
 void ShellBridge::pollBattery() {
-    if (!fs::exists("/sys/class/power_supply")) {
-        if (m_batteryPercent != -1) {
-            m_batteryPercent = -1;
-            emit batteryChanged();
-        }
-        return;
-    }
+    int new_pct = -1;
+    bool new_charging = false;
 
-    double total_cap = 0.0;
-    int battery_count = 0;
-
-    try {
-        for (const auto& entry : fs::directory_iterator("/sys/class/power_supply")) {
-            if (!entry.is_directory()) continue;
-            std::string type;
-            fs::path type_file = entry.path() / "type";
-            if (fs::exists(type_file)) {
-                std::ifstream tf(type_file);
-                tf >> type;
-            }
-
-            std::string name = entry.path().filename().string();
-            bool is_battery = (type == "Battery" || name.rfind("BAT", 0) == 0 || name.find("battery") != std::string::npos);
-            if (!is_battery) continue;
-
-            fs::path present_file = entry.path() / "present";
-            if (fs::exists(present_file)) {
-                std::ifstream pf(present_file);
-                int present = 1;
-                if (pf >> present && present == 0) continue;
-            }
-
-            fs::path cap_file = entry.path() / "capacity";
-            if (fs::exists(cap_file)) {
-                std::ifstream cf(cap_file);
-                int cap = -1;
-                if (cf >> cap && cap >= 0 && cap <= 100) {
-                    total_cap += cap;
-                    battery_count++;
+    // 1. Query UPower DisplayDevice if present
+    QDBusInterface upower(QStringLiteral("org.freedesktop.UPower"),
+                          QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice"),
+                          QStringLiteral("org.freedesktop.DBus.Properties"),
+                          QDBusConnection::systemBus());
+    if (upower.isValid()) {
+        QDBusReply<QDBusVariant> present = upower.call(QStringLiteral("Get"),
+                                                       QStringLiteral("org.freedesktop.UPower.Device"),
+                                                       QStringLiteral("IsPresent"));
+        if (present.isValid() && present.value().variant().toBool()) {
+            QDBusReply<QDBusVariant> typeR = upower.call(QStringLiteral("Get"),
+                                                         QStringLiteral("org.freedesktop.UPower.Device"),
+                                                         QStringLiteral("Type"));
+            if (!typeR.isValid() || typeR.value().variant().toUInt() == 2) {
+                QDBusReply<QDBusVariant> pctR = upower.call(QStringLiteral("Get"),
+                                                            QStringLiteral("org.freedesktop.UPower.Device"),
+                                                            QStringLiteral("Percentage"));
+                if (pctR.isValid()) {
+                    new_pct = std::clamp(static_cast<int>(pctR.value().variant().toDouble() + 0.5), 0, 100);
+                }
+                QDBusReply<QDBusVariant> stR = upower.call(QStringLiteral("Get"),
+                                                           QStringLiteral("org.freedesktop.UPower.Device"),
+                                                           QStringLiteral("State"));
+                if (stR.isValid()) {
+                    const uint st = stR.value().variant().toUInt();
+                    // UPower states: 1 = Charging, 4 = Fully Charged, 5 = Pending Charge
+                    if (st == 1 || st == 4 || st == 5) {
+                        new_charging = true;
+                    }
                 }
             }
         }
-    } catch (...) {}
+    }
 
-    int new_pct = (battery_count > 0) ? static_cast<int>(total_cap / battery_count) : -1;
-    if (m_batteryPercent != new_pct) {
+    // 2. Supplement / fallback from /sys/class/power_supply/* (Charging wins cleanly over Discharging)
+    if (fs::exists("/sys/class/power_supply")) {
+        double total_cap = 0.0;
+        int battery_count = 0;
+        bool ac_online = false;
+        bool bat_charging = false;
+
+        try {
+            for (const auto& entry : fs::directory_iterator("/sys/class/power_supply")) {
+                if (!entry.is_directory()) continue;
+                std::string type;
+                fs::path type_file = entry.path() / "type";
+                if (fs::exists(type_file)) {
+                    std::ifstream tf(type_file);
+                    tf >> type;
+                }
+
+                if (type == "Mains" || type == "USB" || type == "USB_PD") {
+                    std::ifstream onf(entry.path() / "online");
+                    int online = 0;
+                    if ((onf >> online) && online == 1) {
+                        ac_online = true;
+                    }
+                    continue;
+                }
+
+                std::string name = entry.path().filename().string();
+                bool is_battery = (type == "Battery" || name.rfind("BAT", 0) == 0 || name.find("battery") != std::string::npos);
+                if (!is_battery) continue;
+
+                fs::path present_file = entry.path() / "present";
+                if (fs::exists(present_file)) {
+                    std::ifstream pf(present_file);
+                    int present = 1;
+                    if (pf >> present && present == 0) continue;
+                }
+
+                fs::path cap_file = entry.path() / "capacity";
+                if (fs::exists(cap_file)) {
+                    std::ifstream cf(cap_file);
+                    int cap = -1;
+                    if (cf >> cap && cap >= 0 && cap <= 100) {
+                        total_cap += cap;
+                        battery_count++;
+                    }
+                }
+
+                fs::path status_file = entry.path() / "status";
+                if (fs::exists(status_file)) {
+                    std::ifstream sf(status_file);
+                    std::string st;
+                    if (std::getline(sf, st)) {
+                        if (st.find("Charging") != std::string::npos || st.find("Full") != std::string::npos) {
+                            bat_charging = true;
+                        }
+                    }
+                }
+            }
+        } catch (...) {}
+
+        if (new_pct < 0 && battery_count > 0) {
+            new_pct = static_cast<int>(total_cap / battery_count);
+        }
+        if (ac_online || bat_charging) {
+            new_charging = true;
+        }
+    }
+
+    if (m_batteryPercent != new_pct || m_batteryCharging != new_charging) {
         m_batteryPercent = new_pct;
+        m_batteryCharging = new_charging;
         emit batteryChanged();
     }
 }
@@ -722,7 +885,7 @@ void ShellBridge::syncAudioState() {
 
 void ShellBridge::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
-    const QString newTime = now.toString(QStringLiteral("h:mm AP"));
+    const QString newTime = now.toString(QStringLiteral("h:mm:ss AP"));
     const QString newDate = now.toString(QStringLiteral("ddd, MMM d"));
 
     if (newTime != m_currentTime || newDate != m_currentDate) {
@@ -730,6 +893,10 @@ void ShellBridge::updateClock() {
         m_currentDate = newDate;
         emit timeChanged();
     }
+
+    // Align next tick to whole-second boundary (+5ms safety margin) for crisp 1s updates
+    const int ms_remaining = 1005 - now.time().msec();
+    m_clockTimer.start(std::clamp(ms_remaining, 50, 1050));
 }
 
 void ShellBridge::setVolume(int vol) {
@@ -817,7 +984,8 @@ void ShellBridge::setActiveAppName(const QString& name) {
 void ShellBridge::closeAllFlyouts() {
     bool changed = m_logoMenuOpen || m_appMenuOpen || m_calendarOpen || m_notificationsOpen ||
                    m_volumeFlyoutOpen || m_brightnessFlyoutOpen || m_wifiFlyoutOpen ||
-                   m_rebootConfirmationOpen || m_shutdownConfirmationOpen;
+                   m_rebootConfirmationOpen || m_shutdownConfirmationOpen || m_powerMenuOpen ||
+                   (m_aptUpdateOpen && !m_aptUpdateRunning);
 
     if (m_brightnessFlyoutOpen) {
         const int targetBri = m_brightness;
@@ -835,6 +1003,10 @@ void ShellBridge::closeAllFlyouts() {
     m_wifiFlyoutOpen           = false;
     m_rebootConfirmationOpen   = false;
     m_shutdownConfirmationOpen = false;
+    m_powerMenuOpen            = false;
+    if (!m_aptUpdateRunning) {
+        m_aptUpdateOpen        = false;
+    }
     m_wifiInputActive          = false;
 
     if (changed) {
@@ -887,7 +1059,10 @@ void ShellBridge::setBrightnessFlyoutOpen(bool open) {
 void ShellBridge::setWifiFlyoutOpen(bool open) {
     if (open) {
         closeAllFlyouts();
-        syncWifiState(true);
+        m_wifiErrorMessage.clear();
+        if (!m_wifiInputActive && !m_wifiConnecting) {
+            syncWifiState(true);
+        }
     }
     m_wifiFlyoutOpen = open;
     emit flyoutStateChanged();
@@ -902,6 +1077,12 @@ void ShellBridge::setRebootConfirmationOpen(bool open) {
 void ShellBridge::setShutdownConfirmationOpen(bool open) {
     if (open) closeAllFlyouts();
     m_shutdownConfirmationOpen = open;
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::setPowerMenuOpen(bool open) {
+    if (open) closeAllFlyouts();
+    m_powerMenuOpen = open;
     emit flyoutStateChanged();
 }
 
@@ -957,14 +1138,26 @@ void ShellBridge::toggleWifiFlyout() {
     bool next = !m_wifiFlyoutOpen;
     closeAllFlyouts();
     if (next) {
-        syncWifiState(true);
+        m_wifiErrorMessage.clear();
+        if (!m_wifiInputActive && !m_wifiConnecting) {
+            syncWifiState(true);
+        }
     }
     m_wifiFlyoutOpen = next;
     emit flyoutStateChanged();
 }
 
+void ShellBridge::onNetworkManagerSignal() {
+    if (!m_nmDebounceTimer.isActive()) {
+        m_nmDebounceTimer.start();
+    }
+}
+
 void ShellBridge::syncWifiState(bool activeRescan) {
-    if (m_wifiPolling->exchange(true)) return;
+    if (m_wifiPolling->exchange(true)) {
+        m_wifiResyncPending = true;
+        return;
+    }
     if (activeRescan && !m_wifiScanning) {
         m_wifiScanning = true;
         emit wifiChanged();
@@ -984,6 +1177,10 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     self->m_wifiScanning = false;
                     self->m_wifiStatusMessage = QStringLiteral("NetworkManager unavailable");
                     emit self->wifiChanged();
+                    if (self->m_wifiResyncPending) {
+                        self->m_wifiResyncPending = false;
+                        self->syncWifiState(false);
+                    }
                 }, Qt::QueuedConnection);
             } else {
                 pollingFlag->store(false);
@@ -994,22 +1191,63 @@ void ShellBridge::syncWifiState(bool activeRescan) {
         std::string radio = trim_shell_str(run_shell_nmcli({"radio", "wifi"}, 1200, &rc));
         bool enabled = (radio != "disabled");
 
-        // Check if ethernet/wifi devices are connected separately
         bool anyConnected = false;
         bool wifiConnected = false;
         bool ethConnected = false;
         int wifiBars = 0;
-        std::string dev_raw = run_shell_nmcli({"-t", "-f", "TYPE,STATE", "dev"}, 1200, &rc);
+        QString ethSummary;
+        static std::unordered_set<std::string> autoTriedUsb;
+
+        std::string dev_raw = run_shell_nmcli({"-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev"}, 1200, &rc);
         if (rc == 0) {
             std::istringstream diss(dev_raw);
             std::string dline;
             while (std::getline(diss, dline)) {
                 auto cols = split_nmcli_line(dline);
-                if (cols.size() >= 2 && cols[1] == "connected") {
+                if (cols.size() < 4) continue;
+                const std::string& devName = cols[0];
+                const std::string& devType = cols[1];
+                const std::string& devState = cols[2];
+                const bool isConn = (devState == "connected" || devState.rfind("connected (", 0) == 0);
+                if (isConn) {
                     anyConnected = true;
-                    if (cols[0] == "ethernet") ethConnected = true;
-                    if (cols[0] == "wifi") wifiConnected = true;
+                    if (devType == "ethernet") {
+                        ethConnected = true;
+                        std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS[1]", "dev", "show", devName}, 900, nullptr);
+                        ip_raw = trim_shell_str(ip_raw);
+                        auto slash = ip_raw.find('/');
+                        if (slash != std::string::npos) ip_raw = ip_raw.substr(0, slash);
+                        const bool isUsb = (devName.rfind("usb", 0) == 0 || devName.rfind("enx", 0) == 0 ||
+                                            fs::weakly_canonical(fs::path("/sys/class/net") / devName / "device").string().find("/usb") != std::string::npos);
+                        ethSummary = (isUsb ? QStringLiteral("USB Tethering (%1)") : QStringLiteral("Wired (%1)")).arg(QString::fromStdString(devName));
+                        if (!ip_raw.empty()) {
+                            ethSummary += QStringLiteral(" • ") + QString::fromStdString(ip_raw);
+                        }
+                    }
+                    if (devType == "wifi") wifiConnected = true;
+                } else if (devType == "ethernet") {
+                    std::error_code uec;
+                    const bool isUsb = (devName.rfind("usb", 0) == 0 || devName.rfind("enx", 0) == 0 ||
+                                        fs::weakly_canonical(fs::path("/sys/class/net") / devName / "device", uec).string().find("/usb") != std::string::npos);
+                    if (isUsb && (devState == "unmanaged" || devState == "disconnected") && autoTriedUsb.insert(devName).second) {
+                        std::string err;
+                        if (tinexus::net::nmcli_set_device_connected(devName, true, err)) {
+                            ethConnected = true;
+                            anyConnected = true;
+                            ethSummary = QStringLiteral("USB Tethering (%1)").arg(QString::fromStdString(devName));
+                        }
+                    }
                 }
+            }
+        }
+        // Physical NIC fallback if kernel brings up wired/USB tethering outside NetworkManager
+        if (!ethConnected) {
+            std::string routeIface;
+            bool routeWired = false;
+            if (tinexus::net::has_internet_connectivity(&routeIface, &routeWired) && routeWired && !routeIface.empty()) {
+                ethConnected = true;
+                anyConnected = true;
+                ethSummary = QStringLiteral("Wired (%1)").arg(QString::fromStdString(routeIface));
             }
         }
 
@@ -1115,12 +1353,15 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             }
         }
 
+        const QString netType = ethConnected
+            ? QStringLiteral("wired")
+            : (wifiConnected ? QStringLiteral("wifi") : QStringLiteral("none"));
         const int finalBars = wifiConnected ? wifiBars : (ethConnected ? 4 : 0);
         if (!self) {
             pollingFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, wifiConnected, ethConnected, finalBars, activeSsid, ipAddr, statusMsg, nets]() {
+        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, wifiConnected, ethConnected, netType, ethSummary, finalBars, activeSsid, ipAddr, statusMsg, nets]() {
             pollingFlag->store(false);
             if (!self) return;
             self->m_wifiScanning = false;
@@ -1128,37 +1369,60 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             if (self->m_networkConnected != anyConnected ||
                 self->m_wifiConnected != wifiConnected ||
                 self->m_ethernetConnected != ethConnected ||
+                self->m_activeNetworkType != netType ||
+                self->m_ethernetSummary != ethSummary ||
                 self->m_networkBars != finalBars) {
                 self->m_networkConnected = anyConnected;
                 self->m_wifiConnected = wifiConnected;
                 self->m_ethernetConnected = ethConnected;
+                self->m_activeNetworkType = netType;
+                self->m_ethernetSummary = ethSummary;
                 self->m_networkBars = finalBars;
                 emit self->networkChanged();
             }
             const bool metaChanged = (self->m_connectedSsid != activeSsid ||
                                       self->m_wifiIpAddress != ipAddr ||
-                                      self->m_wifiStatusMessage != statusMsg);
+                                      (!self->m_wifiConnecting && self->m_wifiErrorMessage.isEmpty() && self->m_wifiStatusMessage != statusMsg));
             self->m_connectedSsid = activeSsid;
             self->m_wifiIpAddress = ipAddr;
-            self->m_wifiStatusMessage = statusMsg;
-            // Preserve existing ListView delegates while user is typing an inline Wi-Fi password
-            if (!self->m_wifiInputActive && self->m_wifiNetworks != nets) {
+            if (!self->m_wifiConnecting && self->m_wifiErrorMessage.isEmpty()) {
+                self->m_wifiStatusMessage = statusMsg;
+            }
+            if (!activeSsid.isEmpty()) {
+                self->m_wifiErrorMessage.clear();
+            }
+            if (!self->m_wifiInputActive && !self->m_wifiConnecting && self->m_wifiNetworks != nets) {
                 self->m_wifiNetworks = nets;
+                emit self->wifiNetworksChanged();
+            }
+            if (metaChanged) {
                 emit self->wifiChanged();
-            } else if (metaChanged) {
+            } else if (!self->m_wifiScanning) {
                 emit self->wifiChanged();
+            }
+            if (self->m_wifiResyncPending) {
+                self->m_wifiResyncPending = false;
+                self->syncWifiState(false);
             }
         }, Qt::QueuedConnection);
     }).detach();
 }
 
 void ShellBridge::setWifiEnabled(bool enabled) {
+    m_wifiErrorMessage.clear();
     if (m_wifiEnabled != enabled) {
         m_wifiEnabled = enabled;
         m_wifiStatusMessage = enabled ? QStringLiteral("Turning Wi-Fi on...") : QStringLiteral("Wi-Fi is turned off");
         if (!enabled) {
             m_connectedSsid.clear();
             m_wifiNetworks.clear();
+            if (m_wifiConnected) {
+                m_wifiConnected = false;
+                m_networkConnected = m_ethernetConnected;
+                m_networkBars = m_ethernetConnected ? 4 : 0;
+                emit networkChanged();
+            }
+            emit wifiNetworksChanged();
         }
         emit wifiChanged();
     }
@@ -1175,6 +1439,7 @@ void ShellBridge::setWifiEnabled(bool enabled) {
 }
 
 void ShellBridge::scanWifiNetworks() {
+    m_wifiErrorMessage.clear();
     syncWifiState(true);
 }
 
@@ -1182,6 +1447,7 @@ void ShellBridge::connectWifi(const QString& ssid, const QString& password) {
     if (ssid.isEmpty() || m_wifiConnectingFlag->exchange(true)) return;
     m_wifiConnecting = true;
     m_connectingSsid = ssid;
+    m_wifiErrorMessage.clear();
     m_wifiStatusMessage = QStringLiteral("Connecting to ") + ssid + QStringLiteral("...");
     emit wifiChanged();
 
@@ -1190,38 +1456,40 @@ void ShellBridge::connectWifi(const QString& ssid, const QString& password) {
     std::string s_ssid = ssid.toStdString();
     std::string s_pw = password.toStdString();
 
-    std::thread([self, connFlag, s_ssid, s_pw]() {
-        int rc = 1;
-        std::vector<std::string> args = {"dev", "wifi", "connect", s_ssid};
-        if (!s_pw.empty()) {
-            args.push_back("password");
-            args.push_back(s_pw);
-        }
-        std::string res = run_shell_nmcli(args, 15000, &rc);
-        if (rc != 0 && !s_pw.empty()) {
-            (void)run_shell_nmcli({"con", "delete", "id", s_ssid}, 2500, nullptr);
-            res = run_shell_nmcli(args, 15000, &rc);
-        }
-        QString errMsg = QString::fromStdString(trim_shell_str(res));
+    std::thread([self, connFlag, ssid, s_ssid, s_pw]() {
+        std::string errStr;
+        const bool ok = tinexus::net::nmcli_connect_wifi(s_ssid, s_pw, {}, errStr, 25000);
+        QString errMsg = QString::fromStdString(errStr);
         if (!self) {
             connFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, connFlag, rc, errMsg]() {
+        QMetaObject::invokeMethod(self, [self, connFlag, ssid, ok, errMsg]() {
             connFlag->store(false);
             if (!self) return;
             self->m_wifiConnecting = false;
             self->m_connectingSsid.clear();
-            if (rc != 0) {
-                self->m_wifiStatusMessage = errMsg.isEmpty() ? QStringLiteral("Connection failed") : errMsg;
+            if (ok) {
+                self->m_wifiErrorMessage.clear();
+                self->m_connectedSsid = ssid;
+                self->m_wifiConnected = true;
+                self->m_networkConnected = true;
+                if (self->m_networkBars <= 0) self->m_networkBars = 4;
+                self->m_wifiStatusMessage = QStringLiteral("Connected to ") + ssid;
+                emit self->networkChanged();
+                emit self->wifiChanged();
+                self->syncWifiState(false);
+            } else {
+                self->m_wifiErrorMessage = errMsg.isEmpty() ? QStringLiteral("Connection failed. Check password.") : errMsg;
+                self->m_wifiStatusMessage = self->m_wifiErrorMessage;
+                emit self->wifiChanged();
             }
-            emit self->wifiChanged();
-            self->syncWifiState(false);
         }, Qt::QueuedConnection);
     }).detach();
 }
 
 void ShellBridge::disconnectWifi() {
+    m_wifiErrorMessage.clear();
     QPointer<ShellBridge> self(this);
     std::thread([self]() {
         int rc = 1;
@@ -1240,7 +1508,11 @@ void ShellBridge::disconnectWifi() {
             if (!self) return;
             self->m_connectedSsid.clear();
             self->m_wifiIpAddress.clear();
-            self->m_wifiStatusMessage = QStringLiteral("Disconnected");
+            self->m_wifiConnected = false;
+            self->m_networkConnected = self->m_ethernetConnected;
+            self->m_networkBars = self->m_ethernetConnected ? 4 : 0;
+            self->m_wifiStatusMessage = QStringLiteral("Not connected");
+            emit self->networkChanged();
             emit self->wifiChanged();
             self->syncWifiState(false);
         }, Qt::QueuedConnection);
@@ -1408,6 +1680,154 @@ void ShellBridge::powerSleep() {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
         }
     }
+}
+
+void ShellBridge::powerLock() {
+    tinexus::log::info("[Shell] Locking session immediately");
+    closeAllFlyouts();
+    if (std::filesystem::exists("/usr/bin/tinexus-lock")) {
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+    } else {
+        launchApp(QStringLiteral("tinexus-lock"));
+    }
+}
+
+void ShellBridge::closeAptUpdate() {
+    if (m_aptProcess && m_aptProcess->state() != QProcess::NotRunning) {
+        m_aptProcess->terminate();
+    }
+    m_aptUpdateRunning = false;
+    m_aptUpdateOpen = false;
+    emit aptUpdateChanged();
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::requestAptUpdate() {
+    if (m_aptUpdateRunning) {
+        m_aptUpdateOpen = true;
+        emit flyoutStateChanged();
+        return;
+    }
+
+    closeAllFlyouts();
+    // Keep AptUpdateDialog closed while pkexec/Polkit authentication runs so
+    // LayerTop AptUpdateDialog never overlaps behind or steals focus from PolkitAuthDialog.
+    m_aptUpdateOpen = false;
+    m_aptUpdateRunning = true;
+    m_aptUpdateSuccess = false;
+    m_aptUpdateOnline = (m_wifiConnected || m_ethernetConnected || m_networkConnected);
+    m_aptUpdateStatus = QStringLiteral("Checking internet connection...");
+    m_aptUpdateLog.clear();
+    emit aptUpdateChanged();
+    emit flyoutStateChanged();
+
+    QPointer<ShellBridge> self(this);
+    std::thread([self]() {
+        const bool online = tinexus::net::has_internet_connectivity(nullptr, nullptr);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, online]() {
+            if (!self) return;
+            const bool anyOnline = online || self->m_wifiConnected || self->m_ethernetConnected;
+            self->m_aptUpdateOnline = anyOnline;
+
+            if (!anyOnline) {
+                self->m_aptUpdateOpen = true;
+                self->m_aptUpdateRunning = false;
+                self->m_aptUpdateSuccess = false;
+                self->m_aptUpdateStatus = QStringLiteral("Internet is offline — connect to Wi-Fi or Ethernet first");
+                self->m_aptUpdateLog = QStringLiteral("Offline: No active Wi-Fi, Ethernet, or USB tethering connection detected.");
+                emit self->aptUpdateChanged();
+                emit self->flyoutStateChanged();
+
+                // Also emit desktop notification toast so offline state is impossible to miss
+                self->m_toastTitle = QStringLiteral("APT Update Unavailable");
+                self->m_toastMessage = self->m_aptUpdateStatus;
+                self->m_toastIcon = QStringLiteral("network-wireless-offline-symbolic");
+                emit self->toastContentChanged();
+                self->setToastVisible(true);
+                self->m_toastTimer.start(5000);
+                return;
+            }
+
+            self->m_aptUpdateStatus = QStringLiteral("Authenticating and running apt-get update...");
+            self->m_aptUpdateLog = QStringLiteral("$ pkexec apt-get update\n");
+            emit self->aptUpdateChanged();
+
+            if (self->m_aptProcess) {
+                self->m_aptProcess->deleteLater();
+                self->m_aptProcess = nullptr;
+            }
+
+            self->m_aptProcess = new QProcess(self);
+            self->m_aptProcess->setProcessChannelMode(QProcess::MergedChannels);
+
+            QObject::connect(self->m_aptProcess, &QProcess::readyReadStandardOutput, self, [self]() {
+                if (!self || !self->m_aptProcess) return;
+                const QString chunk = QString::fromUtf8(self->m_aptProcess->readAllStandardOutput());
+                if (chunk.isEmpty()) return;
+                if (!self->m_aptUpdateOpen) {
+                    // Authentication succeeded and apt-get is producing output — reveal AptUpdateDialog now.
+                    self->m_aptUpdateOpen = true;
+                    emit self->flyoutStateChanged();
+                }
+                self->m_aptUpdateLog.append(chunk);
+                if (self->m_aptUpdateLog.size() > 24000) {
+                    self->m_aptUpdateLog = self->m_aptUpdateLog.right(20000);
+                }
+                const QStringList lines = chunk.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                if (!lines.isEmpty()) {
+                    self->m_aptUpdateStatus = lines.last().trimmed();
+                }
+                emit self->aptUpdateChanged();
+            });
+
+            QObject::connect(self->m_aptProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                             self, [self](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (!self) return;
+                self->m_aptUpdateRunning = false;
+                self->m_aptUpdateSuccess = (exitStatus == QProcess::NormalExit && exitCode == 0);
+                if (self->m_aptUpdateSuccess) {
+                    self->m_aptUpdateStatus = QStringLiteral("APT package index updated successfully");
+                } else if (exitCode == 126 || exitCode == 127) {
+                    self->m_aptUpdateStatus = QStringLiteral("Authentication cancelled or pkexec unavailable (exit %1)").arg(exitCode);
+                } else {
+                    self->m_aptUpdateStatus = QStringLiteral("apt-get update failed (exit %1)").arg(exitCode);
+                }
+                if (!self->m_aptUpdateOpen && exitCode != 126) {
+                    self->m_aptUpdateOpen = true;
+                    emit self->flyoutStateChanged();
+                }
+                emit self->aptUpdateChanged();
+
+                self->m_toastTitle = self->m_aptUpdateSuccess
+                    ? QStringLiteral("APT Update Complete")
+                    : QStringLiteral("APT Update Failed");
+                self->m_toastMessage = self->m_aptUpdateStatus;
+                self->m_toastIcon = self->m_aptUpdateSuccess
+                    ? QStringLiteral("system-software-update-symbolic")
+                    : QStringLiteral("dialog-warning-symbolic");
+                emit self->toastContentChanged();
+                self->setToastVisible(true);
+                self->m_toastTimer.start(5000);
+            });
+
+            QObject::connect(self->m_aptProcess, &QProcess::errorOccurred, self, [self](QProcess::ProcessError) {
+                if (!self || !self->m_aptProcess) return;
+                self->m_aptUpdateRunning = false;
+                self->m_aptUpdateSuccess = false;
+                self->m_aptUpdateStatus = QStringLiteral("Failed to launch pkexec / apt-get");
+                emit self->aptUpdateChanged();
+            });
+
+            if (fs::exists("/usr/bin/pkexec")) {
+                self->m_aptProcess->start(QStringLiteral("/usr/bin/pkexec"),
+                                          {QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
+            } else {
+                self->m_aptProcess->start(QStringLiteral("/usr/bin/sudo"),
+                                          {QStringLiteral("-n"), QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void ShellBridge::requestBlur(bool enable, int radius) {
@@ -1622,10 +2042,16 @@ void ShellBridge::onIpcdConnected() {
     m_ipcBackoffMs = 500;
     m_ipcReadBuf.clear();
 
-    const uint16_t topic = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED);
-    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
-                 &topic, sizeof(topic));
-    tinexus::log::info("[Shell] Connected to ipcd socket for Spaces telemetry");
+    const uint16_t topics[] = {
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)
+    };
+    for (uint16_t topic : topics) {
+        sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
+                     &topic, sizeof(topic));
+    }
+    tinexus::log::info("[Shell] Connected to ipcd socket for Spaces and Alt+Tab HUD telemetry");
 }
 
 void ShellBridge::onIpcdReadyRead() {
@@ -1668,6 +2094,65 @@ void ShellBridge::onIpcdReadyRead() {
                 m_activeSpaceLabel = label;
                 emit workspaceStateChanged();
             }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AltTabStatePayload)) {
+            tinexus::ipcd::protocol::AltTabStatePayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            m_alttabVisible = (pld.visible != 0 && pld.count > 0);
+            m_alttabIndex = static_cast<int>(pld.active_index);
+            m_alttabEntries.clear();
+            auto resolveAltTabIconUrl = [](const QString& appId) -> QString {
+                QStringList candidates;
+                if (!appId.isEmpty()) {
+                    if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve(appId.toStdString())) {
+                        if (!entry->icon.empty()) {
+                            candidates << QString::fromStdString(entry->icon);
+                        }
+                    }
+                    const QString low = appId.toLower();
+                    if (low.contains(QStringLiteral("terminal")) || low.contains(QStringLiteral("foot"))) {
+                        candidates << QStringLiteral("utilities-terminal");
+                    } else if (low.contains(QStringLiteral("files"))) {
+                        candidates << QStringLiteral("system-file-manager");
+                    } else if (low.contains(QStringLiteral("settings"))) {
+                        candidates << QStringLiteral("preferences-system");
+                    } else if (low.contains(QStringLiteral("monitor"))) {
+                        candidates << QStringLiteral("utilities-system-monitor");
+                    } else if (low.contains(QStringLiteral("firefox"))) {
+                        candidates << QStringLiteral("firefox");
+                    } else if (low.contains(QStringLiteral("store")) || low.contains(QStringLiteral("pkg")) ||
+                               low.contains(QStringLiteral("installer"))) {
+                        candidates << QStringLiteral("system-software-install");
+                    } else if (low.contains(QStringLiteral("about"))) {
+                        candidates << QStringLiteral("tinexus-logo");
+                    }
+                    candidates << appId << low;
+                }
+                for (const QString& cand : candidates) {
+                    if (!cand.isEmpty() && tinexus::common::ui::AppIconProvider::canResolveIcon(cand)) {
+                        return QStringLiteral("image://tinexus/") + cand;
+                    }
+                }
+                return {};
+            };
+
+            const int cnt = std::min<int>(pld.count, 8);
+            for (int i = 0; i < cnt; ++i) {
+                char safeApp[49]{};
+                char safeTitle[65]{};
+                std::memcpy(safeApp, pld.entries[i].app_id, sizeof(pld.entries[i].app_id));
+                std::memcpy(safeTitle, pld.entries[i].title, sizeof(pld.entries[i].title));
+                const QString appId = QString::fromUtf8(safeApp);
+                QVariantMap row;
+                row[QStringLiteral("appId")] = appId;
+                row[QStringLiteral("title")] = QString::fromUtf8(safeTitle);
+                row[QStringLiteral("iconUrl")] = resolveAltTabIconUrl(appId);
+                m_alttabEntries.append(row);
+            }
+            emit alttabChanged();
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
+            tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
+            setPowerMenuOpen(true);
         }
         m_ipcReadBuf.remove(0, frameSize);
     }
