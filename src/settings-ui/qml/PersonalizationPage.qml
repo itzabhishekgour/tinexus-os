@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 ScrollView {
@@ -210,12 +211,39 @@ ScrollView {
         }
 
         // Section Title: Wallpaper
-        Text {
-            text: "WALLPAPER"
-            color: "#86868b"
-            font.pixelSize: 11
-            font.weight: Font.Medium
+        RowLayout {
+            Layout.fillWidth: true
             Layout.leftMargin: 6
+            Layout.rightMargin: 6
+
+            Text {
+                text: "WALLPAPER"
+                color: "#86868b"
+                font.pixelSize: 11
+                font.weight: Font.Medium
+            }
+
+            Item { Layout.fillWidth: true }
+
+            MacButton {
+                text: "Choose Image..."
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.pickWallpaperFile()
+                    }
+                }
+            }
+        }
+
+        FileDialog {
+            id: wallpaperDialog
+            title: "Choose Desktop Wallpaper"
+            nameFilters: ["Image files (*.png *.jpg *.jpeg *.webp)", "All files (*)"]
+            onAccepted: {
+                if (typeof bridge !== "undefined") {
+                    bridge.importWallpaper(selectedFile)
+                }
+            }
         }
 
         // ── Grouped Card 3: Wallpaper Picker ──────────────────────────────
@@ -229,16 +257,18 @@ ScrollView {
                 anchors.margins: 14
                 spacing: 10
 
-                RowLayout {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: 12
+                    columns: 4
+                    columnSpacing: 12
+                    rowSpacing: 12
 
                     Repeater {
                         model: typeof bridge !== "undefined" ? bridge.wallpapers : []
 
                         delegate: Rectangle {
                             Layout.fillWidth: true
-                            height: 70
+                            height: 74
                             radius: 6
                             readonly property bool isSelected: typeof bridge !== "undefined" && bridge.wallpaperIndex === index
                             border.color: isSelected ? (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF") : "#1affffff"

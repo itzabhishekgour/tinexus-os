@@ -86,6 +86,23 @@ ScrollView {
             }
         }
 
+        // ── Error Status Banner (BlueZ D-Bus diagnostics) ─────────────────
+        MacCard {
+            Layout.fillWidth: true
+            visible: bridge.bluetoothErrorMessage && bridge.bluetoothErrorMessage.length > 0
+            implicitHeight: errTxt.implicitHeight + 20
+
+            Text {
+                id: errTxt
+                anchors.fill: parent
+                anchors.margins: 10
+                text: bridge.bluetoothErrorMessage
+                color: "#ff6961"
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+        }
+
         // ── Devices Card ──────────────────────────────────────────────────
         MacCard {
             Layout.fillWidth: true
@@ -116,8 +133,10 @@ ScrollView {
                             spacing: 6
 
                             MacButton {
-                                text: modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair")
+                                readonly property bool isConnectingDev: bridge.bluetoothConnectingAddress === modelData.address
+                                text: isConnectingDev ? "Connecting..." : (modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair"))
                                 primary: !modelData.connected
+                                enabled: !isConnectingDev
                                 onClicked: {
                                     if (modelData.connected) bridge.disconnectBluetoothDevice(modelData.address)
                                     else bridge.pairBluetoothDevice(modelData.address)

@@ -24,8 +24,12 @@ struct PlatformSettings {
     float display_scale{1.0f};
     int display_scale_idx{0};
     std::string resolution{"auto"};
+    int refresh_mhz{0};
     bool night_light{false};
     bool vrr_enabled{false};
+
+    // Network
+    int ask_to_join_mode{0};
 
     // Input
     std::string keymap{"us"};
@@ -36,6 +40,7 @@ struct PlatformSettings {
     uint32_t screen_timeout_min{15};
     uint32_t idle_sleep_timeout_mins{30};
     int power_profile_idx{1};
+    int battery_pct_mode{2};
     bool lock_on_sleep{true};
     bool pam_auth{true};
     int clipboard_history_size{50};

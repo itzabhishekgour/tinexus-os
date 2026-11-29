@@ -963,24 +963,10 @@ std::vector<std::string> WifiManager::build_dhcp_client_args(const std::string& 
 void WifiManager::connect_worker(std::string ssid, std::string password) {
     try {
         if (is_nm_running()) {
-            int rc = 1;
             std::string iface = get_active_interface();
-            std::vector<std::string> args = {"dev", "wifi", "connect", ssid};
-            if (!password.empty()) {
-                args.push_back("password");
-                args.push_back(password);
-            }
-            if (!iface.empty()) {
-                args.push_back("ifname");
-                args.push_back(iface);
-            }
-            std::string res = run_nmcli_cmd(args, 15000, &rc);
-            if (rc != 0 && !password.empty()) {
-                // Remove stale conflicting connection profile (e.g. old key-mgmt / changed password) and retry cleanly once
-                (void)run_nmcli_cmd({"con", "delete", "id", ssid}, 2500, nullptr);
-                res = run_nmcli_cmd(args, 15000, &rc);
-            }
-            if (rc == 0) {
+            std::string err_str;
+            const bool ok = tinexus::net::nmcli_connect_wifi(ssid, password, iface, err_str, 25000);
+            if (ok) {
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
                     m_connected_ssid = ssid;
@@ -993,7 +979,7 @@ void WifiManager::connect_worker(std::string ssid, std::string password) {
             } else {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 m_connecting_ssid.clear();
-                m_status_message = res.empty() ? "Connection failed. Verify password." : trim_str(res);
+                m_status_message = err_str.empty() ? "Connection failed. Verify password." : err_str;
                 m_is_connecting.store(false);
                 return;
             }

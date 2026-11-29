@@ -14,6 +14,10 @@ Rectangle {
     radius: 6
 
     opacity: root.enabled ? 1.0 : 0.5
+    scale: (root.enabled && btnArea.pressed) ? 0.96 : 1.0
+    Behavior on scale {
+        NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+    }
 
     readonly property color accentBase: (typeof bridge !== "undefined" && bridge && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
     color: {

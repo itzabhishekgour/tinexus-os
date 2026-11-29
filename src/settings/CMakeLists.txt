@@ -7,6 +7,7 @@ add_executable(tinexus-settings
 
 target_include_directories(tinexus-settings PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 target_link_libraries(tinexus-settings PRIVATE

@@ -3,10 +3,9 @@
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
-#include <common/ui/WaylandBlurHelper.hpp>
 #include <txui/core/SingleInstance.hpp>
 
-#include <QGuiApplication>
+#include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -33,7 +32,7 @@ int main(int argc, char* argv[]) {
         qputenv("QT_QPA_PLATFORM", "wayland");
     }
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("tinexus-settings"));
     app.setApplicationDisplayName(QStringLiteral("Tinexus Settings"));
     app.setDesktopFileName(tinexus::common::dbus::qapp_id::Settings());
@@ -125,16 +124,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    tinexus::common::ui::WaylandBlurHelper blurHelper;
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     mainWindowPtr = window;
     if (window) {
-        auto updateSidebarBlur = [window, &blurHelper]() {
-            if (!window) return;
-            const int sidebarW = std::min(240, window->width());
-            const int h = std::max(1, window->height());
-            blurHelper.applyToWindow(window, true, QRegion(0, 0, sidebarW, h));
-        };
         QObject::connect(&bridge, &tinexus::settings_ui::SettingsBridge::currentPageChanged,
                          window, [&bridge]() {
                              if (bridge.currentPage() == 3) {
@@ -147,10 +139,7 @@ int main(int argc, char* argv[]) {
                                  bridge.refreshUsers();
                              }
                          });
-        QObject::connect(window, &QWindow::widthChanged, window, [updateSidebarBlur](int) { updateSidebarBlur(); });
-        QObject::connect(window, &QWindow::heightChanged, window, [updateSidebarBlur](int) { updateSidebarBlur(); });
         window->show();
-        updateSidebarBlur();
         window->raise();
         window->requestActivate();
         tinexus::log::info("[settings-ui-qt6] Window presented successfully: title='{}' size={}x{}",

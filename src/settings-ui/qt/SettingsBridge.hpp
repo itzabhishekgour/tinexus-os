@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QDBusVariant>
@@ -17,6 +18,7 @@
 #include "controllers/SearchController.hpp"
 #include "controllers/BluetoothController.hpp"
 #include "controllers/UsersController.hpp"
+#include "controllers/ShortcutsController.hpp"
 
 namespace tinexus::settings_ui {
 
@@ -71,19 +73,24 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(int connectedSignalBars READ connectedSignalBars NOTIFY connectedSignalBarsChanged)
     Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY networkInterfacesChanged)
+    Q_PROPERTY(QVariantList ethernetDevices READ ethernetDevices NOTIFY ethernetDevicesChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
+    Q_PROPERTY(int askToJoinMode READ askToJoinMode WRITE setAskToJoinMode NOTIFY askToJoinModeChanged)
 
     // ── Bluetooth ─────────────────────────────────────────────────────────
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothStateChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled WRITE setBluetoothEnabled NOTIFY bluetoothStateChanged)
     Q_PROPERTY(bool bluetoothScanning READ bluetoothScanning NOTIFY bluetoothStateChanged)
     Q_PROPERTY(QString bluetoothAdapterName READ bluetoothAdapterName NOTIFY bluetoothStateChanged)
+    Q_PROPERTY(QString bluetoothConnectingAddress READ bluetoothConnectingAddress NOTIFY bluetoothStateChanged)
+    Q_PROPERTY(QString bluetoothErrorMessage READ bluetoothErrorMessage NOTIFY bluetoothStateChanged)
     Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothDevicesChanged)
 
     // ── System & Power ────────────────────────────────────────────────────
     Q_PROPERTY(int screenTimeoutMin READ screenTimeoutMin WRITE setScreenTimeoutMin NOTIFY screenTimeoutMinChanged)
     Q_PROPERTY(int sleepAfterMin READ sleepAfterMin WRITE setSleepAfterMin NOTIFY sleepAfterMinChanged)
     Q_PROPERTY(int powerProfileIndex READ powerProfileIndex WRITE setPowerProfileIndex NOTIFY powerProfileIndexChanged)
+    Q_PROPERTY(int batteryPctMode READ batteryPctMode WRITE setBatteryPctMode NOTIFY batteryPctModeChanged)
     Q_PROPERTY(bool lockOnSleep READ lockOnSleep WRITE setLockOnSleep NOTIFY lockOnSleepChanged)
     Q_PROPERTY(bool pamAuth READ pamAuth WRITE setPamAuth NOTIFY pamAuthChanged)
     Q_PROPERTY(int clipboardHistorySize READ clipboardHistorySize WRITE setClipboardHistorySize NOTIFY clipboardHistorySizeChanged)
@@ -91,6 +98,10 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryStatusChanged)
     Q_PROPERTY(QString batteryState READ batteryState NOTIFY batteryStatusChanged)
     Q_PROPERTY(bool onBattery READ onBattery NOTIFY batteryStatusChanged)
+
+    // ── Keyboard Shortcuts ────────────────────────────────────────────────
+    Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
+    Q_PROPERTY(QString recordingShortcutAction READ recordingShortcutAction NOTIFY shortcutRecordingChanged)
 
     // ── Privacy & Security ────────────────────────────────────────────────
     Q_PROPERTY(QVariantList unverifiedApps READ unverifiedApps NOTIFY unverifiedAppsChanged)
@@ -173,19 +184,24 @@ public:
     QString statusMessage() const { return m_network->statusMessage(); }
     int connectedSignalBars() const { return m_network->connectedSignalBars(); }
     QVariantList networkInterfaces() const { return m_network->networkInterfaces(); }
+    QVariantList ethernetDevices() const { return m_network->ethernetDevices(); }
     QVariantList wifiNetworks() const { return m_network->wifiNetworks(); }
+    int askToJoinMode() const { return m_network->askToJoinMode(); }
 
     // Bluetooth
     bool bluetoothAvailable() const { return m_bluetooth->bluetoothAvailable(); }
     bool bluetoothEnabled() const { return m_bluetooth->bluetoothEnabled(); }
     bool bluetoothScanning() const { return m_bluetooth->isScanning(); }
     QString bluetoothAdapterName() const { return m_bluetooth->adapterName(); }
+    QString bluetoothConnectingAddress() const { return m_bluetooth->connectingAddress(); }
+    QString bluetoothErrorMessage() const { return m_bluetooth->errorMessage(); }
     QVariantList bluetoothDevices() const { return m_bluetooth->devices(); }
 
     // System
     int screenTimeoutMin() const { return m_system->screenTimeoutMin(); }
     int sleepAfterMin() const { return m_system->sleepAfterMin(); }
     int powerProfileIndex() const { return m_system->powerProfileIndex(); }
+    int batteryPctMode() const { return m_system->batteryPctMode(); }
     bool lockOnSleep() const { return m_system->lockOnSleep(); }
     bool pamAuth() const { return m_system->pamAuth(); }
     int clipboardHistorySize() const { return m_system->clipboardHistorySize(); }
@@ -193,6 +209,10 @@ public:
     int batteryPercent() const { return m_system->batteryPercent(); }
     QString batteryState() const { return m_system->batteryState(); }
     bool onBattery() const { return m_system->onBattery(); }
+
+    // Shortcuts
+    QVariantList shortcuts() const { return m_shortcuts->shortcuts(); }
+    QString recordingShortcutAction() const { return m_shortcuts->recordingAction(); }
 
     // Privacy
     QVariantList unverifiedApps() const { return m_privacy->unverifiedApps(); }
@@ -253,6 +273,8 @@ public slots:
     void setAccentIndex(int index) { m_personalization->setAccentIndex(index); }
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
+    void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
+    void pickWallpaperFile() { m_personalization->pickWallpaperFile(); }
     void scanWallpapers() { m_personalization->scanWallpapers(); }
 
     // Network
@@ -260,6 +282,9 @@ public slots:
     void triggerWifiScan() { m_network->triggerWifiScan(); }
     void connectWifi(const QString& ssid, const QString& password) { m_network->connectWifi(ssid, password); }
     void disconnectWifi() { m_network->disconnectWifi(); }
+    void setAskToJoinMode(int mode) { m_network->setAskToJoinMode(mode); }
+    void connectEthernet(const QString& device) { m_network->connectEthernet(device); }
+    void disconnectEthernet(const QString& device) { m_network->disconnectEthernet(device); }
     void refreshNetworkInterfaces() { m_network->refreshNetworkInterfaces(); }
     void pollWifiStatus() { m_network->pollWifiStatus(); }
 
@@ -276,6 +301,7 @@ public slots:
     void setScreenTimeoutMin(int min) { m_system->setScreenTimeoutMin(min); }
     void setSleepAfterMin(int min) { m_system->setSleepAfterMin(min); }
     void setPowerProfileIndex(int index) { m_system->setPowerProfileIndex(index); }
+    void setBatteryPctMode(int mode) { m_system->setBatteryPctMode(mode); }
     void setLockOnSleep(bool enabled) { m_system->setLockOnSleep(enabled); }
     void setPamAuth(bool enabled) { m_system->setPamAuth(enabled); }
     void setClipboardHistorySize(int size) { m_system->setClipboardHistorySize(size); }
@@ -285,6 +311,14 @@ public slots:
     void sessionSuspend() { m_system->sessionSuspend(); }
     void sessionReboot() { m_system->sessionReboot(); }
     void sessionShutdown() { m_system->sessionShutdown(); }
+
+    // Keyboard Shortcuts
+    void beginShortcutRecording(const QString& action) { m_shortcuts->beginRecording(action); }
+    void cancelShortcutRecording() { m_shortcuts->cancelRecording(); }
+    bool applyCapturedShortcut(const QString& action, int qtKey, int qtModifiers) {
+        return m_shortcuts->applyShortcut(action, qtKey, qtModifiers);
+    }
+    void resetShortcuts() { m_shortcuts->resetDefaults(); }
 
     // Privacy
     void rescanApps() { m_privacy->rescanApps(); }
@@ -305,6 +339,7 @@ public slots:
 
     // About
     void refreshSystemReport() { m_about->refreshSystemReport(); }
+    void refreshAbout() { m_about->refreshSystemInfo(); m_about->refreshSystemReport(); }
     void copySystemReport() { m_about->copySystemReport(); }
     void checkForUpdates() { m_about->checkForUpdates(); }
 
@@ -357,7 +392,9 @@ signals:
     void statusMessageChanged();
     void connectedSignalBarsChanged();
     void networkInterfacesChanged();
+    void ethernetDevicesChanged();
     void wifiNetworksChanged();
+    void askToJoinModeChanged();
 
     void bluetoothStateChanged();
     void bluetoothDevicesChanged();
@@ -365,6 +402,7 @@ signals:
     void screenTimeoutMinChanged();
     void sleepAfterMinChanged();
     void powerProfileIndexChanged();
+    void batteryPctModeChanged();
     void lockOnSleepChanged();
     void pamAuthChanged();
     void clipboardHistorySizeChanged();
@@ -380,6 +418,8 @@ signals:
     void userInfoChanged();
     void searchQueryChanged();
     void searchResultsChanged();
+    void shortcutsChanged();
+    void shortcutRecordingChanged();
 
     void toastNotification(const QString& message, bool isError);
 
@@ -400,6 +440,7 @@ private:
     std::unique_ptr<SearchController> m_search;
     std::unique_ptr<BluetoothController> m_bluetooth;
     std::unique_ptr<UsersController> m_users;
+    std::unique_ptr<ShortcutsController> m_shortcuts;
 };
 
 } // namespace tinexus::settings_ui

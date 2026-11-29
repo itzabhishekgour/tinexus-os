@@ -31,6 +31,7 @@ void SettingsBridge::initControllers() {
     m_search = std::make_unique<SearchController>(this);
     m_bluetooth = std::make_unique<BluetoothController>(this);
     m_users = std::make_unique<UsersController>(this);
+    m_shortcuts = std::make_unique<ShortcutsController>(this);
 
     // Display
     connect(m_display.get(), &DisplayController::displayScaleIndexChanged, this, &SettingsBridge::displayScaleIndexChanged);
@@ -74,7 +75,9 @@ void SettingsBridge::initControllers() {
     connect(m_network.get(), &NetworkController::statusMessageChanged, this, &SettingsBridge::statusMessageChanged);
     connect(m_network.get(), &NetworkController::connectedSignalBarsChanged, this, &SettingsBridge::connectedSignalBarsChanged);
     connect(m_network.get(), &NetworkController::networkInterfacesChanged, this, &SettingsBridge::networkInterfacesChanged);
+    connect(m_network.get(), &NetworkController::ethernetDevicesChanged, this, &SettingsBridge::ethernetDevicesChanged);
     connect(m_network.get(), &NetworkController::wifiNetworksChanged, this, &SettingsBridge::wifiNetworksChanged);
+    connect(m_network.get(), &NetworkController::askToJoinModeChanged, this, &SettingsBridge::askToJoinModeChanged);
     connect(m_network.get(), &NetworkController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_network.get(), &NetworkController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 
@@ -87,12 +90,18 @@ void SettingsBridge::initControllers() {
     connect(m_system.get(), &SystemController::screenTimeoutMinChanged, this, &SettingsBridge::screenTimeoutMinChanged);
     connect(m_system.get(), &SystemController::sleepAfterMinChanged, this, &SettingsBridge::sleepAfterMinChanged);
     connect(m_system.get(), &SystemController::powerProfileIndexChanged, this, &SettingsBridge::powerProfileIndexChanged);
+    connect(m_system.get(), &SystemController::batteryPctModeChanged, this, &SettingsBridge::batteryPctModeChanged);
     connect(m_system.get(), &SystemController::lockOnSleepChanged, this, &SettingsBridge::lockOnSleepChanged);
     connect(m_system.get(), &SystemController::pamAuthChanged, this, &SettingsBridge::pamAuthChanged);
     connect(m_system.get(), &SystemController::clipboardHistorySizeChanged, this, &SettingsBridge::clipboardHistorySizeChanged);
     connect(m_system.get(), &SystemController::batteryStatusChanged, this, &SettingsBridge::batteryStatusChanged);
     connect(m_system.get(), &SystemController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_system.get(), &SystemController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
+
+    // Shortcuts
+    connect(m_shortcuts.get(), &ShortcutsController::shortcutsChanged, this, &SettingsBridge::shortcutsChanged);
+    connect(m_shortcuts.get(), &ShortcutsController::recordingChanged, this, &SettingsBridge::shortcutRecordingChanged);
+    connect(m_shortcuts.get(), &ShortcutsController::toastRequested, this, &SettingsBridge::toastNotification);
 
     // Privacy
     connect(m_privacy.get(), &PrivacyController::unverifiedAppsChanged, this, &SettingsBridge::unverifiedAppsChanged);
@@ -148,6 +157,9 @@ void SettingsBridge::initDbusClient() {
 
 void SettingsBridge::selectPage(int page) {
     page = std::clamp(page, 0, 9);
+    if (page == 7) {
+        m_about->refreshSystemInfo();
+    }
     if (m_currentPage != page) {
         m_currentPage = page;
         emit currentPageChanged();
@@ -174,11 +186,23 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
     QVariant val = value.variant();
     QString lower = key.toLower();
     if (lower == QStringLiteral("theme") || lower == QStringLiteral("currenttheme")) {
-        m_personalization->setThemeMode(val.toString());
+        if (!val.toString().isEmpty() && val.toString() != key) {
+            m_personalization->setThemeMode(val.toString());
+        }
     } else if (lower == QStringLiteral("accent_index")) {
-        m_personalization->setAccentIndex(val.toInt());
+        bool ok = false;
+        int idx = val.toInt(&ok);
+        if (ok && idx != m_personalization->accentIndex()) m_personalization->setAccentIndex(idx);
     } else if (lower == QStringLiteral("display_scale_idx")) {
-        m_display->setDisplayScaleIndex(val.toInt());
+        bool ok = false;
+        int idx = val.toInt(&ok);
+        if (ok && idx != m_display->displayScaleIndex()) m_display->setDisplayScaleIndex(idx);
+    } else if (lower == QStringLiteral("battery_pct_mode")) {
+        bool ok = false;
+        int mode = val.toInt(&ok);
+        if (ok) m_system->setBatteryPctModeSilent(mode);
+    } else if (lower == QStringLiteral("vrr_enabled") && val.typeId() == QMetaType::Bool) {
+        if (m_display->vrrSupported()) m_display->setVrrEnabled(val.toBool());
     }
 }
 
@@ -194,6 +218,8 @@ void SettingsBridge::loadConfig() {
     int loadedWallIdx = 0;
     QString loadedTheme = QStringLiteral("Dark");
     QString loadedWallPath;
+    QString loadedResolution;
+    int loadedRefreshMhz = 0;
 
     std::string line;
     while (std::getline(in, line)) {
@@ -220,16 +246,27 @@ void SettingsBridge::loadConfig() {
             if (!tm.isEmpty()) loadedTheme = tm;
         } else if (line.starts_with("display_scale_idx")) {
             try { m_display->setDisplayScaleIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
+        } else if (line.starts_with("resolution")) {
+            QString r = stripQuotes(line.substr(pos + 1));
+            if (!r.isEmpty()) loadedResolution = r;
+        } else if (line.starts_with("refresh_mhz")) {
+            try { loadedRefreshMhz = std::stoi(line.substr(pos + 1)); } catch (...) {}
         } else if (line.starts_with("night_light")) {
             m_display->setNightLight(line.find("true") != std::string::npos);
         } else if (line.starts_with("vrr_enabled")) {
-            m_display->setVrrEnabled(line.find("true") != std::string::npos);
+            if (m_display->vrrSupported()) {
+                m_display->setVrrEnabled(line.find("true") != std::string::npos);
+            }
+        } else if (line.starts_with("ask_to_join")) {
+            try { m_network->setAskToJoinModeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("screen_timeout_min")) {
             try { m_system->setScreenTimeoutMin(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("sleep_after_min")) {
             try { m_system->setSleepAfterMin(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("power_profile_idx")) {
-            try { m_system->setPowerProfileIndex(std::stoi(line.substr(pos + 1))); } catch (...) {}
+            try { m_system->applyLoadedPowerProfile(std::stoi(line.substr(pos + 1))); } catch (...) {}
+        } else if (line.starts_with("battery_pct_mode")) {
+            try { m_system->setBatteryPctModeSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("lock_on_sleep")) {
             m_system->setLockOnSleep(line.find("true") != std::string::npos);
         } else if (line.starts_with("pam_auth")) {
@@ -244,6 +281,9 @@ void SettingsBridge::loadConfig() {
     }
 
     m_personalization->applyLoadedConfig(loadedAccentIdx, loadedTheme, loadedWallPath, loadedWallIdx);
+    if (!loadedResolution.isEmpty() || loadedRefreshMhz > 0) {
+        m_display->applyLoadedMode(loadedResolution, loadedRefreshMhz);
+    }
 }
 
 void SettingsBridge::saveConfig() {
@@ -257,6 +297,15 @@ void SettingsBridge::saveConfig() {
         std::string tmp_path = config_path + ".tmp";
         std::ofstream out(tmp_path);
         if (!out.is_open()) return;
+
+        QString resStr = m_display->resolution();
+        const int parenIdx = resStr.indexOf(QLatin1Char('('));
+        if (parenIdx > 0) resStr = resStr.left(parenIdx);
+        resStr.replace(QStringLiteral(" × "), QStringLiteral("x"));
+        resStr.remove(QLatin1Char(' '));
+        QString rateStr = m_display->refreshRate();
+        rateStr.remove(QStringLiteral("Hz"));
+        int rateMhz = static_cast<int>(std::lround(rateStr.trimmed().toDouble() * 1000.0));
 
         out << "# Tinexus Desktop Settings Configuration (Qt6/QML)\n";
         out << "accent_index = " << m_personalization->accentIndex() << "\n";
@@ -272,11 +321,15 @@ void SettingsBridge::saveConfig() {
         }
         out << "theme_mode = \"" << m_personalization->themeMode().toStdString() << "\"\n";
         out << "display_scale_idx = " << m_display->displayScaleIndex() << "\n";
+        out << "resolution = \"" << resStr.toStdString() << "\"\n";
+        if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";
         out << "night_light = " << (m_display->nightLight() ? "true" : "false") << "\n";
         out << "vrr_enabled = " << (m_display->vrrEnabled() ? "true" : "false") << "\n";
+        out << "ask_to_join = " << m_network->askToJoinMode() << "\n";
         out << "screen_timeout_min = " << m_system->screenTimeoutMin() << "\n";
         out << "sleep_after_min = " << m_system->sleepAfterMin() << "\n";
         out << "power_profile_idx = " << m_system->powerProfileIndex() << "\n";
+        out << "battery_pct_mode = " << m_system->batteryPctMode() << "\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";

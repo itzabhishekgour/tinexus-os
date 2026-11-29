@@ -12,6 +12,7 @@ class SystemController : public QObject {
     Q_PROPERTY(int screenTimeoutMin READ screenTimeoutMin WRITE setScreenTimeoutMin NOTIFY screenTimeoutMinChanged)
     Q_PROPERTY(int sleepAfterMin READ sleepAfterMin WRITE setSleepAfterMin NOTIFY sleepAfterMinChanged)
     Q_PROPERTY(int powerProfileIndex READ powerProfileIndex WRITE setPowerProfileIndex NOTIFY powerProfileIndexChanged)
+    Q_PROPERTY(int batteryPctMode READ batteryPctMode WRITE setBatteryPctMode NOTIFY batteryPctModeChanged)
     Q_PROPERTY(bool lockOnSleep READ lockOnSleep WRITE setLockOnSleep NOTIFY lockOnSleepChanged)
     Q_PROPERTY(bool pamAuth READ pamAuth WRITE setPamAuth NOTIFY pamAuthChanged)
     Q_PROPERTY(int clipboardHistorySize READ clipboardHistorySize WRITE setClipboardHistorySize NOTIFY clipboardHistorySizeChanged)
@@ -28,6 +29,7 @@ public:
     int screenTimeoutMin() const { return m_screenTimeoutMin; }
     int sleepAfterMin() const { return m_sleepAfterMin; }
     int powerProfileIndex() const { return m_powerProfileIndex; }
+    int batteryPctMode() const { return m_batteryPctMode; }
     bool lockOnSleep() const { return m_lockOnSleep; }
     bool pamAuth() const { return m_pamAuth; }
     int clipboardHistorySize() const { return m_clipboardHistorySize; }
@@ -41,6 +43,9 @@ public slots:
     void setScreenTimeoutMin(int min);
     void setSleepAfterMin(int min);
     void setPowerProfileIndex(int index);
+    void applyLoadedPowerProfile(int index);
+    void setBatteryPctMode(int mode);
+    void setBatteryPctModeSilent(int mode);
     void setLockOnSleep(bool enabled);
     void setPamAuth(bool enabled);
     void setClipboardHistorySize(int size);
@@ -56,6 +61,7 @@ signals:
     void screenTimeoutMinChanged();
     void sleepAfterMinChanged();
     void powerProfileIndexChanged();
+    void batteryPctModeChanged();
     void lockOnSleepChanged();
     void pamAuthChanged();
     void clipboardHistorySizeChanged();
@@ -67,6 +73,8 @@ private:
     int m_screenTimeoutMin{15};
     int m_sleepAfterMin{30};
     int m_powerProfileIndex{1};
+    int m_batteryPctMode{2};
+    bool m_profileLoadedFromConfig{false};
     bool m_lockOnSleep{true};
     bool m_pamAuth{true};
     int m_clipboardHistorySize{50};

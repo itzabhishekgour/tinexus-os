@@ -26,6 +26,99 @@ namespace fs = std::filesystem;
 
 namespace tinexus::settings_ui {
 
+namespace {
+
+bool set_dbus_power_profile(const char* mode) {
+    struct Target {
+        const char* svc;
+        const char* path;
+        const char* iface;
+    };
+    const Target targets[] = {
+        {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"},
+        {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"},
+    };
+    for (const auto& t : targets) {
+        QDBusInterface props(QString::fromLatin1(t.svc),
+                             QString::fromLatin1(t.path),
+                             QStringLiteral("org.freedesktop.DBus.Properties"),
+                             QDBusConnection::systemBus());
+        if (!props.isValid()) continue;
+        QDBusMessage reply = props.call(QStringLiteral("Set"),
+                                        QString::fromLatin1(t.iface),
+                                        QStringLiteral("ActiveProfile"),
+                                        QVariant::fromValue(QDBusVariant(QString::fromLatin1(mode))));
+        if (reply.type() != QDBusMessage::ErrorMessage) {
+            return true;
+        }
+    }
+
+    // Fallback to tinexus-serviced Supervisor D-Bus power helper (system then session bus)
+    for (const QDBusConnection& bus : {QDBusConnection::systemBus(), QDBusConnection::sessionBus()}) {
+        if (!bus.isConnected()) continue;
+        QDBusInterface sup(tinexus::common::dbus::qservice::Supervisor(),
+                           tinexus::common::dbus::qpath::Supervisor(),
+                           tinexus::common::dbus::qinterface::Supervisor(),
+                           bus);
+        if (!sup.isValid()) continue;
+        QDBusMessage reply = sup.call(QStringLiteral("SetPowerProfile"), QString::fromLatin1(mode));
+        if (reply.type() != QDBusMessage::ErrorMessage && !reply.arguments().isEmpty() &&
+            reply.arguments().at(0).toBool()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool apply_cpu_governor_fallback(int index) {
+    // 0 = Power Saver, 1 = Balanced, 2 = Performance
+    const char* gov_candidates[3][3] = {
+        {"powersave", "conservative", nullptr},
+        {"schedutil", "ondemand", "powersave"},
+        {"performance", "schedutil", nullptr}
+    };
+    const char* epp_modes[] = {"power", "balance_performance", "performance"};
+
+    bool any_written = false;
+    std::error_code ec;
+    if (!fs::exists("/sys/devices/system/cpu", ec)) return false;
+
+    for (const auto& entry : fs::directory_iterator("/sys/devices/system/cpu", ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("cpu", 0) != 0 || name.size() < 4 || !std::isdigit(static_cast<unsigned char>(name[3]))) {
+            continue;
+        }
+        const fs::path cpufreq = entry.path() / "cpufreq";
+        if (!fs::exists(cpufreq, ec)) continue;
+
+        std::string avail;
+        {
+            std::ifstream af(cpufreq / "scaling_available_governors");
+            if (af.is_open()) std::getline(af, avail);
+        }
+        for (int c = 0; gov_candidates[index][c] != nullptr; ++c) {
+            const std::string cand = gov_candidates[index][c];
+            if (!avail.empty() && avail.find(cand) == std::string::npos) continue;
+            std::ofstream gf(cpufreq / "scaling_governor");
+            if (gf.is_open()) {
+                gf << cand << "\n";
+                gf.flush();
+                if (!gf.fail()) any_written = true;
+                break;
+            }
+        }
+        std::ofstream epf(cpufreq / "energy_performance_preference");
+        if (epf.is_open()) {
+            epf << epp_modes[index] << "\n";
+            epf.flush();
+            if (!epf.fail()) any_written = true;
+        }
+    }
+    return any_written;
+}
+
+} // namespace
+
 SystemController::SystemController(QObject* parent)
     : QObject(parent)
 {
@@ -122,12 +215,14 @@ void SystemController::refreshPowerStatus() {
         if (!self) return;
         QMetaObject::invokeMethod(self, [self, profileIdx, hasBat, pct, stateStr, onBat]() {
             if (!self) return;
-            self->m_powerProfileIndex = profileIdx;
+            if (!self->m_profileLoadedFromConfig) {
+                self->m_powerProfileIndex = profileIdx;
+                emit self->powerProfileIndexChanged();
+            }
             self->m_hasBattery = hasBat;
             self->m_batteryPercent = pct;
             self->m_batteryState = stateStr;
             self->m_onBattery = onBat;
-            emit self->powerProfileIndexChanged();
             emit self->batteryStatusChanged();
         }, Qt::QueuedConnection);
     }).detach();
@@ -151,26 +246,119 @@ void SystemController::setSleepAfterMin(int min) {
     }
 }
 
+void SystemController::applyLoadedPowerProfile(int index) {
+    index = std::clamp(index, 0, 2);
+    m_profileLoadedFromConfig = true;
+    const bool changed = (m_powerProfileIndex != index);
+    m_powerProfileIndex = index;
+    if (changed) emit powerProfileIndexChanged();
+
+    const char* sys_modes[] = {"low-power", "balanced", "performance"};
+    const char* ctl_modes[] = {"power-saver", "balanced", "performance"};
+    QPointer<SystemController> self(this);
+    std::thread([index, sys_modes, ctl_modes]() {
+        bool ok = set_dbus_power_profile(ctl_modes[index]);
+        if (!ok && fs::exists("/usr/bin/powerprofilesctl")) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/powerprofilesctl"),
+                    {QStringLiteral("set"), QString::fromLatin1(ctl_modes[index])});
+            if (p.waitForFinished(2500) && p.exitCode() == 0) {
+                ok = true;
+            }
+        }
+        if (!ok) {
+            std::ofstream pp("/sys/firmware/acpi/platform_profile");
+            if (pp.is_open()) {
+                pp << sys_modes[index] << "\n";
+                pp.flush();
+                if (!pp.fail()) ok = true;
+            }
+        }
+        if (!ok) {
+            (void)apply_cpu_governor_fallback(index);
+        }
+    }).detach();
+}
+
 void SystemController::setPowerProfileIndex(int index) {
     index = std::clamp(index, 0, 2);
-    if (m_powerProfileIndex != index) {
-        m_powerProfileIndex = index;
-        const char* profiles[] = {"Power Saver", "Balanced", "Performance"};
-        const char* sys_modes[] = {"low-power", "balanced", "performance"};
-        const char* ctl_modes[] = {"power-saver", "balanced", "performance"};
+    m_profileLoadedFromConfig = true;
+    if (m_powerProfileIndex == index) return;
 
-        if (fs::exists("/usr/bin/powerprofilesctl")) {
-            QProcess::startDetached(QStringLiteral("/usr/bin/powerprofilesctl"),
-                                    {QStringLiteral("set"), QString::fromLatin1(ctl_modes[index])});
+    m_powerProfileIndex = index;
+    emit powerProfileIndexChanged();
+    emit settingModified(QStringLiteral("power_profile_idx"), index);
+
+    const char* profiles[] = {"Power Saver", "Balanced", "Performance"};
+    const char* sys_modes[] = {"low-power", "balanced", "performance"};
+    const char* ctl_modes[] = {"power-saver", "balanced", "performance"};
+
+    QPointer<SystemController> self(this);
+    const QString label = QString::fromLatin1(profiles[index]);
+    const QString ctl = QString::fromLatin1(ctl_modes[index]);
+    const QString sysMode = QString::fromLatin1(sys_modes[index]);
+    std::thread([self, index, label, ctl, sysMode]() {
+        QString backendUsed;
+        if (set_dbus_power_profile(ctl.toLatin1().constData())) {
+            backendUsed = QStringLiteral("PowerProfiles");
+        } else if (fs::exists("/usr/bin/powerprofilesctl")) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/powerprofilesctl"), {QStringLiteral("set"), ctl});
+            if (p.waitForFinished(2500) && p.exitCode() == 0) {
+                backendUsed = QStringLiteral("powerprofilesctl");
+            }
         }
-        std::ofstream pp("/sys/firmware/acpi/platform_profile");
-        if (pp.is_open()) {
-            pp << sys_modes[index];
+        if (backendUsed.isEmpty()) {
+            std::ofstream pp("/sys/firmware/acpi/platform_profile");
+            if (pp.is_open()) {
+                pp << sysMode.toStdString() << "\n";
+                pp.flush();
+                if (!pp.fail()) backendUsed = QStringLiteral("platform_profile");
+            }
+        }
+        if (backendUsed.isEmpty() && apply_cpu_governor_fallback(index)) {
+            backendUsed = QStringLiteral("cpufreq");
         }
 
-        emit powerProfileIndexChanged();
-        emit toastRequested(QStringLiteral("Energy mode set to %1").arg(QString::fromLatin1(profiles[index])), false);
-        emit settingModified(QStringLiteral("power_profile_idx"), index);
+        // Only treat missing kernel power knobs on virtual/unsupported CPUs as informational saved preference
+        const bool hasAnyKernelControl =
+            fs::exists("/sys/firmware/acpi/platform_profile") ||
+            fs::exists("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, label, backendUsed, hasAnyKernelControl]() {
+            if (!self) return;
+            if (!backendUsed.isEmpty()) {
+                emit self->toastRequested(
+                    QStringLiteral("Energy mode set to %1 (%2)").arg(label, backendUsed), false);
+            } else if (!hasAnyKernelControl) {
+                emit self->toastRequested(
+                    QStringLiteral("Energy mode set to %1").arg(label), false);
+            } else {
+                emit self->toastRequested(
+                    QStringLiteral("Saved Energy mode (%1); kernel profile requires elevated permissions").arg(label),
+                    true);
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void SystemController::setBatteryPctMode(int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (m_batteryPctMode != mode) {
+        m_batteryPctMode = mode;
+        emit batteryPctModeChanged();
+        emit settingModified(QStringLiteral("battery_pct_mode"), mode);
+        const char* names[] = {"Off", "Inside Battery", "Outside Battery"};
+        emit toastRequested(QStringLiteral("Top bar battery display: %1").arg(QString::fromLatin1(names[mode])), false);
+    }
+}
+
+void SystemController::setBatteryPctModeSilent(int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (m_batteryPctMode != mode) {
+        m_batteryPctMode = mode;
+        emit batteryPctModeChanged();
     }
 }
 

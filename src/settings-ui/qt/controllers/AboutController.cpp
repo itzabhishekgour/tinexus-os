@@ -11,7 +11,8 @@
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <sys/utsname.h>
-#include <sys/sysinfo.h>
+#include "common/MemoryInfo.hpp"
+#include <cmath>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -62,20 +63,18 @@ void AboutController::refreshUserInfo() {
 }
 
 void AboutController::refreshSystemInfo() {
+    const QString pretty_os = QString::fromStdString(hardware::DisplayUtils::get_os_pretty_name());
     struct utsname uts;
     if (uname(&uts) == 0) {
-        m_osVersion = QStringLiteral("Tinexus Linux %1 (%2)").arg(QString::fromLatin1(uts.release), QString::fromLatin1(uts.machine));
+        m_osVersion = QStringLiteral("%1 • Linux %2 (%3)").arg(pretty_os, QString::fromLatin1(uts.release), QString::fromLatin1(uts.machine));
     } else {
-        m_osVersion = QStringLiteral("Tinexus Linux (x86_64)");
+        m_osVersion = pretty_os + QStringLiteral(" (x86_64)");
     }
 
-    struct sysinfo si;
-    if (sysinfo(&si) == 0) {
-        double total_gb = static_cast<double>(si.totalram) * si.mem_unit / (1024.0 * 1024.0 * 1024.0);
-        double free_gb = static_cast<double>(si.freeram) * si.mem_unit / (1024.0 * 1024.0 * 1024.0);
-        double used_gb = total_gb - free_gb;
-        int pct = total_gb > 0.0 ? static_cast<int>((used_gb / total_gb) * 100.0) : 0;
-        m_memInfo = QStringLiteral("%1 GB / %2 GB (%3% used)").arg(QString::number(used_gb, 'f', 1), QString::number(total_gb, 'f', 1), QString::number(pct));
+    const auto mem = tinexus::common::read_memory_info();
+    if (mem.valid) {
+        int pct = static_cast<int>(std::llround(mem.used_percent()));
+        m_memInfo = QStringLiteral("%1 GB / %2 GB (%3% used)").arg(QString::number(mem.used_gib(), 'f', 1), QString::number(mem.total_gib(), 'f', 1), QString::number(pct));
     } else {
         m_memInfo = QStringLiteral("Unknown RAM");
     }
@@ -117,7 +116,7 @@ void AboutController::refreshSystemInfo() {
         m_displayInfo = QStringLiteral("Primary Display (Native Output)");
     }
 
-    m_graphicsEngine = QString::fromStdString(hardware::DisplayUtils::get_renderer_backend_string());
+    m_graphicsEngine = QString::fromStdString(hardware::DisplayUtils::get_gpu_hardware_string());
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
 
     emit aboutInfoChanged();
@@ -126,7 +125,7 @@ void AboutController::refreshSystemInfo() {
 void AboutController::refreshSystemReport() {
     refreshSystemInfo();
     std::ostringstream rep;
-    rep << "Tinexus OS System Report (v" << m_platformVersion.toStdString() << ")\n"
+    rep << "Tinexus OS 1.0 (Aura) System Report (Build " << m_platformVersion.toStdString() << ")\n"
         << "==================================================\n"
         << "OS & Kernel : " << m_osVersion.toStdString() << "\n"
         << "Processor   : " << m_cpuModel.toStdString() << "\n"
@@ -134,6 +133,7 @@ void AboutController::refreshSystemReport() {
         << "Root Storage: " << m_storageInfo.toStdString() << "\n"
         << "Display     : " << m_displayInfo.toStdString() << "\n"
         << "Graphics    : " << m_graphicsEngine.toStdString() << "\n"
+        << "Renderer    : " << hardware::DisplayUtils::get_renderer_backend_string() << "\n"
         << "Compositor  : " << m_compositorInfo.toStdString() << "\n\n"
         << "Audio Outputs:\n";
     for (const auto& sink : hardware::AudioUtils::get_output_devices()) {

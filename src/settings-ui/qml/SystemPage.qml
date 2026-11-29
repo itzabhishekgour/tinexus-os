@@ -93,6 +93,19 @@ ScrollView {
                     }
                 }
 
+                // Row 1b: Battery Percentage Display in TopBar
+                MacSettingRow {
+                    title: "Battery Percentage Display"
+                    subtitle: "Choose how battery level appears in the top bar"
+                    showSeparator: true
+
+                    MacComboBox {
+                        model: ["Off", "Inside Battery", "Outside Battery"]
+                        currentIndex: bridge.batteryPctMode
+                        onActivated: (index) => bridge.setBatteryPctMode(index)
+                    }
+                }
+
                 // Row 2: Display timeout inline slider
                 Item {
                     Layout.fillWidth: true

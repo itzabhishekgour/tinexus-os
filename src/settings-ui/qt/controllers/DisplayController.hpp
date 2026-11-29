@@ -28,7 +28,7 @@ class DisplayController : public QObject {
 
 public:
     explicit DisplayController(QObject* parent = nullptr);
-    ~DisplayController() override = default;
+    ~DisplayController() override;
 
     int displayScaleIndex() const { return m_displayScaleIndex; }
     int brightness() const { return m_brightness; }
@@ -52,6 +52,7 @@ public slots:
     void setBrightness(int percent);
     void setNightLight(bool enabled);
     void setVrrEnabled(bool enabled);
+    void applyLoadedMode(const QString& resolution, int refreshMhz);
     void refreshHardware();
 
 signals:
@@ -87,6 +88,8 @@ private:
     QString m_displaySubtitle{"Primary Display  •  60 Hz"};
 
     std::vector<ModeInfo> m_modes;
+    std::vector<std::pair<int, int>> m_uniqueResolutions;
+    std::vector<int> m_availableRatesMhz;
     QStringList m_availableResolutions;
     int m_currentResolutionIndex{0};
     QStringList m_availableRefreshRates;
@@ -94,6 +97,14 @@ private:
     int m_curWidth{1920};
     int m_curHeight{1080};
     int m_curRefreshMhz{60000};
+    int m_prefWidth{0};
+    int m_prefHeight{0};
+    int m_prefRefreshMhz{0};
+    bool m_pendingVerifyRefresh{false};
+    int m_requestedWidth{0};
+    int m_requestedHeight{0};
+    int m_requestedRefreshMhz{0};
+    mutable int m_ipcFd{-1};
 };
 
 } // namespace tinexus::settings_ui

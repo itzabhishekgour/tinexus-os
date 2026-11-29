@@ -97,6 +97,7 @@ ScrollView {
                     showSeparator: true
 
                     MacComboBox {
+                        id: resolutionBox
                         model: (typeof bridge !== "undefined" && bridge.availableResolutions.length > 0) ? bridge.availableResolutions : ["1920 × 1080"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentResolutionIndex : 0
                         onActivated: (index) => bridge.setDisplayResolutionIndex(index)
@@ -109,9 +110,22 @@ ScrollView {
                     showSeparator: true
 
                     MacComboBox {
+                        id: refreshBox
                         model: (typeof bridge !== "undefined" && bridge.availableRefreshRates.length > 0) ? bridge.availableRefreshRates : ["60 Hz"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentRefreshIndex : 0
                         onActivated: (index) => bridge.setDisplayRefreshIndex(index)
+                    }
+                }
+
+                Connections {
+                    target: typeof bridge !== "undefined" ? bridge : null
+                    function onDisplayHardwareChanged() {
+                        Qt.callLater(function() {
+                            if (typeof bridge !== "undefined") {
+                                resolutionBox.currentIndex = bridge.currentResolutionIndex
+                                refreshBox.currentIndex = bridge.currentRefreshIndex
+                            }
+                        })
                     }
                 }
 

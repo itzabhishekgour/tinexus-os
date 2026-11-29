@@ -1,7 +1,7 @@
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 
-find_package(Qt6 COMPONENTS Core Gui Quick Qml QuickControls2 DBus Svg WaylandClient QUIET)
+find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 DBus Svg WaylandClient QUIET)
 
 if(Qt6_FOUND)
     set(SETTINGS_CONTROLLER_SRCS
@@ -15,6 +15,7 @@ if(Qt6_FOUND)
         qt/controllers/SearchController.cpp
         qt/controllers/BluetoothController.cpp
         qt/controllers/UsersController.cpp
+        qt/controllers/ShortcutsController.cpp
     )
 
     # Qt6 QML Settings Application
@@ -38,6 +39,7 @@ if(Qt6_FOUND)
     target_link_libraries(tinexus-settings-ui PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::Widgets
         Qt6::Quick
         Qt6::Qml
         Qt6::QuickControls2
@@ -70,6 +72,7 @@ if(Qt6_FOUND)
     target_link_libraries(test-settings-render PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::Widgets
         Qt6::Quick
         Qt6::Qml
         Qt6::QuickControls2
@@ -96,6 +99,7 @@ if(Qt6_FOUND)
     target_link_libraries(test-settings-wifi-render PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::Widgets
         Qt6::Quick
         Qt6::Qml
         Qt6::QuickControls2
@@ -122,6 +126,7 @@ if(Qt6_FOUND)
     target_link_libraries(test-about-live PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::Widgets
         Qt6::Quick
         Qt6::Qml
         Qt6::QuickControls2

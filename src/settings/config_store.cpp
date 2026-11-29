@@ -70,11 +70,14 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "scale" || key == "display_scale") m_settings.display_scale = std::stof(val);
             else if (key == "display_scale_idx") m_settings.display_scale_idx = std::stoi(val);
             else if (key == "resolution") m_settings.resolution = val;
+            else if (key == "refresh_mhz") m_settings.refresh_mhz = std::stoi(val);
             else if (key == "night_light") m_settings.night_light = (val == "true" || val == "1");
             else if (key == "vrr_enabled") m_settings.vrr_enabled = (val == "true" || val == "1");
+            else if (key == "ask_to_join") m_settings.ask_to_join_mode = std::stoi(val);
             else if (key == "screen_timeout_min") m_settings.screen_timeout_min = static_cast<uint32_t>(std::stoul(val));
             else if (key == "sleep_after_min" || key == "idle_sleep_timeout_mins") m_settings.idle_sleep_timeout_mins = static_cast<uint32_t>(std::stoul(val));
             else if (key == "power_profile_idx") m_settings.power_profile_idx = std::stoi(val);
+            else if (key == "battery_pct_mode") m_settings.battery_pct_mode = std::stoi(val);
             else if (key == "lock_on_sleep") m_settings.lock_on_sleep = (val == "true" || val == "1");
             else if (key == "pam_auth") m_settings.pam_auth = (val == "true" || val == "1");
             else if (key == "clipboard_history_size") m_settings.clipboard_history_size = std::stoi(val);
@@ -104,11 +107,15 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
         << "theme_mode = \"" << m_settings.theme << "\"\n"
         << "display_scale_idx = " << m_settings.display_scale_idx << "\n"
+        << "resolution = \"" << m_settings.resolution << "\"\n"
+        << "refresh_mhz = " << m_settings.refresh_mhz << "\n"
         << "night_light = " << (m_settings.night_light ? "true" : "false") << "\n"
         << "vrr_enabled = " << (m_settings.vrr_enabled ? "true" : "false") << "\n"
+        << "ask_to_join = " << m_settings.ask_to_join_mode << "\n"
         << "screen_timeout_min = " << m_settings.screen_timeout_min << "\n"
         << "sleep_after_min = " << m_settings.idle_sleep_timeout_mins << "\n"
         << "power_profile_idx = " << m_settings.power_profile_idx << "\n"
+        << "battery_pct_mode = " << m_settings.battery_pct_mode << "\n"
         << "lock_on_sleep = " << (m_settings.lock_on_sleep ? "true" : "false") << "\n"
         << "pam_auth = " << (m_settings.pam_auth ? "true" : "false") << "\n"
         << "clipboard_history_size = " << m_settings.clipboard_history_size << "\n"

@@ -27,8 +27,10 @@ int main(int argc, char* argv[]) {
     struct utsname uts;
     uname(&uts);
     std::string expected_release = uts.release;
-    if (bridge.osVersion().toStdString().find(expected_release) == std::string::npos) {
-        std::cerr << "FAIL: osVersion does not contain uname release: " << expected_release << std::endl;
+    if (bridge.osVersion().toStdString().find("Tinexus OS 1.0 (Aura)") == std::string::npos ||
+        bridge.osVersion().toStdString().find(expected_release) == std::string::npos) {
+        std::cerr << "FAIL: osVersion does not contain Tinexus OS 1.0 (Aura) + uname release (" << expected_release << "): "
+                  << bridge.osVersion().toStdString() << std::endl;
         return 1;
     }
 

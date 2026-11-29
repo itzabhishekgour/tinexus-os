@@ -58,14 +58,14 @@ ScrollView {
                             Layout.fillWidth: true
 
                             Text {
-                                text: "Tinexus Desktop Platform"
+                                text: "Tinexus OS 1.0 (Aura)"
                                 color: "#f5f5f7"
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }
 
                             Text {
-                                text: "Version " + bridge.platformVersion + " (Release Build)"
+                                text: "Version 1.0 (Aura) • Build " + bridge.platformVersion
                                 color: "#86868b"
                                 font.pixelSize: 11
                             }
@@ -173,6 +173,8 @@ ScrollView {
 
                 MacSettingRow {
                     id: rowComp
+                    visible: false
+                    Layout.preferredHeight: 0
                     title: "Wayland Compositor"
                     showSeparator: true
 
@@ -188,7 +190,7 @@ ScrollView {
 
                 MacSettingRow {
                     id: rowGfx
-                    title: "Graphics Engine"
+                    title: "Graphics"
                     showSeparator: true
 
                     Text {

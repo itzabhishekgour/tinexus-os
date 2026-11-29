@@ -9,10 +9,15 @@
 #include "settings/schema_validator.hpp"
 #include "common/logger.hpp"
 #include "common/DBusNames.hpp"
+#include "common/RuntimePaths.hpp"
+#include "ipcd/protocol/header.hpp"
+#include "ipcd/protocol/display_protocol.hpp"
 
 #include <systemd/sd-bus.h>
 
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <cstring>
 #include <cstdint>
 #include <filesystem>
@@ -139,9 +144,12 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
             settings.display_scale_idx = val;
             static constexpr float scales[] = {1.0f, 1.25f, 1.5f, 2.0f};
             if (val >= 0 && val < 4) settings.display_scale = scales[val];
-        } else if (k == "screen_timeout_min") settings.screen_timeout_min = static_cast<uint32_t>(std::max(1, val));
-        else if (k == "sleep_after_min") settings.idle_sleep_timeout_mins = static_cast<uint32_t>(std::max(1, val));
+        } else if (k == "refresh_mhz") settings.refresh_mhz = std::max(0, val);
+        else if (k == "ask_to_join") settings.ask_to_join_mode = std::clamp(val, 0, 2);
+        else if (k == "screen_timeout_min") settings.screen_timeout_min = static_cast<uint32_t>(std::max(1, val));
+        else if (k == "sleep_after_min") settings.idle_sleep_timeout_mins = static_cast<uint32_t>(std::max(5, val));
         else if (k == "power_profile_idx") settings.power_profile_idx = val;
+        else if (k == "battery_pct_mode") settings.battery_pct_mode = std::clamp(val, 0, 2);
         else if (k == "clipboard_history_size") settings.clipboard_history_size = val;
     } else if (type == SD_BUS_TYPE_BOOLEAN) {
         int val = 0;
@@ -159,6 +167,25 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
     ConfigStore::instance().update_settings(settings);
     ConfigStore::instance().save_settings_atomic(resolve_config_path());
     SettingsDaemon::instance().broadcast_settings_changed(k);
+
+    if (k == "screen_timeout_min" || k == "sleep_after_min" || k == "lock_on_sleep") {
+        const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
+        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0) {
+            struct sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
+            if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                tinexus::ipcd::protocol::Header hdr{};
+                hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+                hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+                hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD);
+                hdr.payload_len = 0;
+                ::send(fd, &hdr, sizeof(hdr), MSG_NOSIGNAL);
+            }
+            ::close(fd);
+        }
+    }
 
     return sd_bus_reply_method_return(m, "b", 1);
 }
@@ -325,35 +352,35 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
         opened_temp = true;
     }
 
+    auto settings = ConfigStore::instance().get_settings();
+    auto emit_typed_signal = [&](const char* path, const char* iface) {
+        if (category == "accent_index") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.accent_index);
+        } else if (category == "display_scale_idx") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.display_scale_idx);
+        } else if (category == "battery_pct_mode") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.battery_pct_mode);
+        } else if (category == "power_profile_idx") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.power_profile_idx);
+        } else if (category == "vrr_enabled") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.vrr_enabled ? 1 : 0);
+        } else if (category == "night_light") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.night_light ? 1 : 0);
+        } else if (category == "theme" || category == "theme_mode" || category == "currenttheme") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.theme.c_str());
+        } else {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", category.c_str());
+        }
+    };
+
     // 1. Emit ConfigChanged signal on canonical path and legacy paths
-    sd_bus_emit_signal(bus,
-                       tinexus::common::dbus::path::Settings,
-                       tinexus::common::dbus::interface::Settings,
-                       "ConfigChanged",
-                       "sv",
-                       category.c_str(),
-                       "s", category.c_str());
-
-    sd_bus_emit_signal(bus,
-                       tinexus::common::dbus::legacy::SettingsPath,
-                       tinexus::common::dbus::legacy::Settings,
-                       "ConfigChanged",
-                       "sv",
-                       category.c_str(),
-                       "s", category.c_str());
-
-    sd_bus_emit_signal(bus,
-                       "/Settings",
-                       tinexus::common::dbus::legacy::Settings,
-                       "ConfigChanged",
-                       "sv",
-                       category.c_str(),
-                       "s", category.c_str());
+    emit_typed_signal(tinexus::common::dbus::path::Settings, tinexus::common::dbus::interface::Settings);
+    emit_typed_signal(tinexus::common::dbus::legacy::SettingsPath, tinexus::common::dbus::legacy::Settings);
+    emit_typed_signal("/Settings", tinexus::common::dbus::legacy::Settings);
 
     // 2. If theme or accent changed, emit ThemeChanged signal
     if (category == "appearance" || category == "theme" || category == "theme_mode" ||
         category == "accent" || category == "accent_color" || category == "accent_index") {
-        auto settings = ConfigStore::instance().get_settings();
         sd_bus_emit_signal(bus,
                            tinexus::common::dbus::path::Settings,
                            tinexus::common::dbus::interface::Settings,

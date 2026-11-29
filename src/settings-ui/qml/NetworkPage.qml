@@ -484,7 +484,8 @@ ScrollView {
 
                     MacComboBox {
                         model: ["Notify", "Ask", "Off"]
-                        currentIndex: 0
+                        currentIndex: typeof bridge !== "undefined" ? bridge.askToJoinMode : 0
+                        onActivated: (index) => bridge.setAskToJoinMode(index)
                     }
                 }
 
@@ -494,6 +495,103 @@ ScrollView {
                     font.pixelSize: 11
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
+                }
+            }
+        }
+
+        // Section Title: Wired Ethernet
+        Text {
+            text: "ETHERNET (WIRED)"
+            color: "#86868b"
+            font.pixelSize: 11
+            font.weight: Font.Medium
+            Layout.leftMargin: 6
+        }
+
+        MacCard {
+            Layout.fillWidth: true
+            implicitHeight: ethCol.implicitHeight + 16
+
+            ColumnLayout {
+                id: ethCol
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
+
+                Text {
+                    visible: !bridge.ethernetDevices || bridge.ethernetDevices.length === 0
+                    text: "No wired Ethernet adapters detected."
+                    color: "#86868b"
+                    font.pixelSize: 12
+                    Layout.margins: 4
+                }
+
+                Repeater {
+                    model: bridge.ethernetDevices
+                    delegate: Rectangle {
+                        Layout.fillWidth: true
+                        height: 46
+                        radius: 6
+                        color: "#1e1e20"
+                        border.color: modelData.connected ? "#4030d158" : "#10ffffff"
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            Rectangle {
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: modelData.connected ? "#30d158" : (modelData.carrier ? "#ff9f0a" : "#636366")
+                            }
+
+                            ColumnLayout {
+                                spacing: 1
+                                Layout.fillWidth: true
+
+                                Text {
+                                    text: modelData.device +
+                                          (modelData.isUsb ? " (USB Tethering)" : "") +
+                                          (modelData.connection && modelData.connection.length > 0 ? ("  •  " + modelData.connection) : "")
+                                    color: "#f5f5f7"
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: {
+                                        if (modelData.connected) {
+                                            return "Connected" + (modelData.ip4 && modelData.ip4.length > 0 ? ("  •  " + modelData.ip4) : "")
+                                        }
+                                        if (modelData.carrier || modelData.isUsb) {
+                                            return (modelData.isUsb ? "USB tether ready" : "Cable plugged in") + " • Disconnected"
+                                        }
+                                        return modelData.managed === false ? "Unmanaged interface • Click Connect" : "Cable unplugged"
+                                    }
+                                    color: "#86868b"
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            MacButton {
+                                text: modelData.connected ? "Disconnect" : "Connect"
+                                primary: !modelData.connected
+                                enabled: modelData.connected || modelData.carrier || modelData.isUsb || modelData.managed === false
+                                onClicked: {
+                                    if (modelData.connected) bridge.disconnectEthernet(modelData.device)
+                                    else bridge.connectEthernet(modelData.device)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -552,7 +650,7 @@ ScrollView {
                             spacing: 10
 
                             Text {
-                                text: modelData.name
+                                text: modelData.name + (modelData.isWireless ? " (Wi-Fi)" : " (Ethernet)")
                                 color: "#f5f5f7"
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
@@ -575,7 +673,8 @@ ScrollView {
                             Item { Layout.fillWidth: true }
 
                             Text {
-                                text: modelData.ip4.length > 0 ? ("IPv4: " + modelData.ip4) : "No IPv4 address"
+                                text: (modelData.ip4.length > 0 ? ("IPv4: " + modelData.ip4) : "No IPv4") +
+                                      (modelData.mac && modelData.mac.length > 0 ? ("  •  " + modelData.mac) : "")
                                 color: "#86868b"
                                 font.pixelSize: 11
                                 font.family: "monospace"

@@ -5,6 +5,7 @@
 #include <QtCore/QProcess>
 #include <QtCore/QTimer>
 #include <QtDBus/QDBusConnection>
+#include <QtDBus/QDBusError>
 #include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusObjectPath>
@@ -17,6 +18,8 @@
 namespace tinexus::settings_ui {
 
 namespace {
+constexpr const char* kAgentObjectPath = "/com/tinexus/bluetooth/agent";
+
 QString iconForBluezClass(const QString& icon, const QString& name) {
     const QString lower = icon.toLower() + QLatin1Char(' ') + name.toLower();
     if (lower.contains(QStringLiteral("headset")) || lower.contains(QStringLiteral("headphone")) || lower.contains(QStringLiteral("audio"))) {
@@ -28,15 +31,21 @@ QString iconForBluezClass(const QString& icon, const QString& name) {
     return QStringLiteral("bluetooth");
 }
 
-QString runBtctl(const QStringList& args, int timeoutMs = 4000) {
-    if (!std::filesystem::exists("/usr/bin/bluetoothctl")) return {};
+QString runBtctl(const QStringList& args, int timeoutMs = 4000, int* exitCode = nullptr) {
+    if (!std::filesystem::exists("/usr/bin/bluetoothctl")) {
+        if (exitCode) *exitCode = 127;
+        return {};
+    }
     QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
     p.start(QStringLiteral("/usr/bin/bluetoothctl"), args);
     if (!p.waitForFinished(timeoutMs)) {
         p.kill();
         p.waitForFinished(200);
-        return {};
+        if (exitCode) *exitCode = 124;
+        return QString::fromUtf8(p.readAllStandardOutput());
     }
+    if (exitCode) *exitCode = p.exitCode();
     return QString::fromUtf8(p.readAllStandardOutput());
 }
 
@@ -86,12 +95,70 @@ QString discoverAdapterPath() {
     }
     return QStringLiteral("/org/bluez/hci0");
 }
+
+QString deviceObjectPath(const QString& adapterPath, const QString& address) {
+    QString base = adapterPath.isEmpty() ? discoverAdapterPath() : adapterPath;
+    if (!base.endsWith(QLatin1Char('/'))) base.append(QLatin1Char('/'));
+    QString devId = address.trimmed().toUpper();
+    devId.replace(QLatin1Char(':'), QLatin1Char('_'));
+    return base + QStringLiteral("dev_") + devId;
+}
 } // namespace
 
 BluetoothController::BluetoothController(QObject* parent)
     : QObject(parent)
 {
-    QTimer::singleShot(0, this, &BluetoothController::refreshDevices);
+    QTimer::singleShot(0, this, [this]() {
+        ensureAgentRegistered();
+        refreshDevices();
+    });
+}
+
+BluetoothController::~BluetoothController() {
+    if (m_agentRegistered) {
+        QDBusInterface mgr(QStringLiteral("org.bluez"),
+                           QStringLiteral("/org/bluez"),
+                           QStringLiteral("org.bluez.AgentManager1"),
+                           QDBusConnection::systemBus());
+        if (mgr.isValid()) {
+            mgr.call(QDBus::NoBlock, QStringLiteral("UnregisterAgent"),
+                     QVariant::fromValue(QDBusObjectPath(QString::fromLatin1(kAgentObjectPath))));
+        }
+        QDBusConnection::systemBus().unregisterObject(QString::fromLatin1(kAgentObjectPath));
+        m_agentRegistered = false;
+    }
+}
+
+void BluetoothController::ensureAgentRegistered() {
+    if (m_agentRegistered) return;
+    QDBusConnection bus = QDBusConnection::systemBus();
+    if (!bus.isConnected()) return;
+
+    if (!m_agentHost) {
+        m_agentHost = std::make_unique<QObject>();
+        new BluezAgentAdaptor(m_agentHost.get());
+    }
+    bus.registerObject(QString::fromLatin1(kAgentObjectPath), m_agentHost.get());
+
+    QDBusInterface mgr(QStringLiteral("org.bluez"),
+                       QStringLiteral("/org/bluez"),
+                       QStringLiteral("org.bluez.AgentManager1"),
+                       bus);
+    if (mgr.isValid()) {
+        QDBusMessage regReply = mgr.call(QStringLiteral("RegisterAgent"),
+                                         QVariant::fromValue(QDBusObjectPath(QString::fromLatin1(kAgentObjectPath))),
+                                         QStringLiteral("NoInputNoOutput"));
+        const bool okOrExists = (regReply.type() != QDBusMessage::ErrorMessage) ||
+                                (regReply.errorName() == QLatin1String("org.bluez.Error.AlreadyExists"));
+        if (okOrExists) {
+            mgr.call(QStringLiteral("RequestDefaultAgent"),
+                     QVariant::fromValue(QDBusObjectPath(QString::fromLatin1(kAgentObjectPath))));
+            m_agentRegistered = true;
+            tinexus::log::info("[Bluetooth] Registered NoInputNoOutput org.bluez.Agent1 at {}", kAgentObjectPath);
+        } else {
+            tinexus::log::warn("[Bluetooth] RegisterAgent failed: {}", regReply.errorMessage().toStdString());
+        }
+    }
 }
 
 void BluetoothController::refreshDevices() {
@@ -106,23 +173,6 @@ void BluetoothController::refreshDevices() {
         QString adapterPath;
         QVariantList devs;
 
-        // Query BlueZ D-Bus ObjectManager via clean bluetoothctl fallback if D-Bus interface unavailable
-        QString ctlShow = runBtctl({QStringLiteral("show")}, 2000);
-        if (!ctlShow.isEmpty() && !ctlShow.contains(QStringLiteral("No default controller available"))) {
-            avail = true;
-            for (const QString& line : ctlShow.split(QLatin1Char('\n'))) {
-                const QString t = line.trimmed();
-                if (t.startsWith(QStringLiteral("Name:"))) {
-                    adapterName = t.mid(5).trimmed();
-                } else if (t.startsWith(QStringLiteral("Powered:"))) {
-                    powered = t.mid(8).trimmed().compare(QStringLiteral("yes"), Qt::CaseInsensitive) == 0;
-                } else if (t.startsWith(QStringLiteral("Discovering:"))) {
-                    discovering = t.mid(12).trimmed().compare(QStringLiteral("yes"), Qt::CaseInsensitive) == 0;
-                }
-            }
-        }
-
-        // Also confirm via org.bluez.Adapter1 D-Bus property check (dynamic ObjectManager discovery)
         const QString discoveredPath = discoverAdapterPath();
         QDBusInterface adapterProp(QStringLiteral("org.bluez"),
                                    discoveredPath,
@@ -138,6 +188,19 @@ void BluetoothController::refreshDevices() {
             QDBusReply<QDBusVariant> alias = adapterProp.call(QStringLiteral("Get"), QStringLiteral("org.bluez.Adapter1"), QStringLiteral("Alias"));
             if (alias.isValid() && !alias.value().variant().toString().isEmpty()) {
                 adapterName = alias.value().variant().toString();
+            }
+        }
+
+        if (!avail) {
+            QString ctlShow = runBtctl({QStringLiteral("show")}, 2000);
+            if (!ctlShow.isEmpty() && !ctlShow.contains(QStringLiteral("No default controller available"))) {
+                avail = true;
+                for (const QString& line : ctlShow.split(QLatin1Char('\n'))) {
+                    const QString t = line.trimmed();
+                    if (t.startsWith(QStringLiteral("Name:"))) adapterName = t.mid(5).trimmed();
+                    else if (t.startsWith(QStringLiteral("Powered:"))) powered = t.mid(8).trimmed().compare(QStringLiteral("yes"), Qt::CaseInsensitive) == 0;
+                    else if (t.startsWith(QStringLiteral("Discovering:"))) discovering = t.mid(12).trimmed().compare(QStringLiteral("yes"), Qt::CaseInsensitive) == 0;
+                }
             }
         }
 
@@ -190,15 +253,18 @@ void BluetoothController::refreshDevices() {
             self->m_scanning = discovering;
             self->m_adapterName = adapterName;
             self->m_adapterPath = adapterPath;
-            self->m_devices = devs;
+            if (self->m_devices != devs) {
+                self->m_devices = devs;
+                emit self->devicesChanged();
+            }
             emit self->bluetoothStateChanged();
-            emit self->devicesChanged();
         }, Qt::QueuedConnection);
     }).detach();
 }
 
 void BluetoothController::setBluetoothEnabled(bool enabled) {
     m_enabled = enabled;
+    m_errorMessage.clear();
     emit bluetoothStateChanged();
     QPointer<BluetoothController> self(this);
     const QString targetPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
@@ -221,6 +287,7 @@ void BluetoothController::setBluetoothEnabled(bool enabled) {
         if (!self) return;
         QMetaObject::invokeMethod(self, [self, enabled]() {
             if (!self) return;
+            if (enabled) self->ensureAgentRegistered();
             emit self->toastRequested(enabled ? QStringLiteral("Bluetooth enabled") : QStringLiteral("Bluetooth disabled"), false);
             self->refreshDevices();
         }, Qt::QueuedConnection);
@@ -229,11 +296,24 @@ void BluetoothController::setBluetoothEnabled(bool enabled) {
 
 void BluetoothController::startDiscovery() {
     if (m_scanning) return;
+    ensureAgentRegistered();
     m_scanning = true;
+    m_errorMessage.clear();
     emit bluetoothStateChanged();
     QPointer<BluetoothController> self(this);
-    std::thread([self]() {
-        runBtctl({QStringLiteral("--timeout"), QStringLiteral("5"), QStringLiteral("scan"), QStringLiteral("on")}, 6500);
+    const QString targetPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
+    std::thread([self, targetPath]() {
+        QDBusInterface adapter(QStringLiteral("org.bluez"),
+                               targetPath,
+                               QStringLiteral("org.bluez.Adapter1"),
+                               QDBusConnection::systemBus());
+        if (adapter.isValid()) {
+            adapter.call(QStringLiteral("StartDiscovery"));
+            std::this_thread::sleep_for(std::chrono::seconds(6));
+            adapter.call(QDBus::NoBlock, QStringLiteral("StopDiscovery"));
+        } else {
+            runBtctl({QStringLiteral("--timeout"), QStringLiteral("6"), QStringLiteral("scan"), QStringLiteral("on")}, 7500);
+        }
         if (!self) return;
         QMetaObject::invokeMethod(self, [self]() {
             if (!self) return;
@@ -258,19 +338,84 @@ void BluetoothController::stopDiscovery() {
 }
 
 void BluetoothController::pairAndConnect(const QString& address) {
-    if (address.isEmpty()) return;
-    emit toastRequested(QStringLiteral("Pairing and connecting %1...").arg(address), false);
+    if (address.isEmpty() || !m_connectingAddress.isEmpty()) return;
+    ensureAgentRegistered();
+    m_connectingAddress = address;
+    m_errorMessage.clear();
+    emit bluetoothStateChanged();
+    emit toastRequested(QStringLiteral("Pairing & connecting %1...").arg(address), false);
+
     QPointer<BluetoothController> self(this);
-    std::thread([self, address]() {
-        runBtctl({QStringLiteral("pair"), address}, 8000);
-        runBtctl({QStringLiteral("trust"), address}, 2000);
-        QString out = runBtctl({QStringLiteral("connect"), address}, 8000);
-        const bool ok = out.contains(QStringLiteral("Connection successful"), Qt::CaseInsensitive);
+    const QString adapterPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
+    const QString devPath = deviceObjectPath(adapterPath, address);
+
+    std::thread([self, address, adapterPath, devPath]() {
+        bool ok = false;
+        QString errMsg;
+        QDBusConnection bus = QDBusConnection::systemBus();
+
+        // Pause active discovery so paging succeeds cleanly
+        QDBusInterface adapter(QStringLiteral("org.bluez"), adapterPath, QStringLiteral("org.bluez.Adapter1"), bus);
+        if (adapter.isValid()) {
+            adapter.call(QDBus::NoBlock, QStringLiteral("StopDiscovery"));
+        }
+
+        QDBusInterface devProps(QStringLiteral("org.bluez"), devPath, QStringLiteral("org.freedesktop.DBus.Properties"), bus);
+        QDBusInterface devIface(QStringLiteral("org.bluez"), devPath, QStringLiteral("org.bluez.Device1"), bus);
+
+        if (devIface.isValid() && devProps.isValid()) {
+            devIface.setTimeout(15000);
+            bool alreadyPaired = false;
+            QDBusReply<QDBusVariant> pairedR = devProps.call(QStringLiteral("Get"), QStringLiteral("org.bluez.Device1"), QStringLiteral("Paired"));
+            if (pairedR.isValid()) {
+                alreadyPaired = pairedR.value().variant().toBool();
+            }
+
+            bool pairOk = alreadyPaired;
+            if (!alreadyPaired) {
+                QDBusMessage pairReply = devIface.call(QStringLiteral("Pair"));
+                if (pairReply.type() != QDBusMessage::ErrorMessage ||
+                    pairReply.errorName() == QLatin1String("org.bluez.Error.AlreadyExists")) {
+                    pairOk = true;
+                } else {
+                    errMsg = QStringLiteral("Pairing failed: ") + pairReply.errorMessage();
+                }
+            }
+
+            if (pairOk) {
+                devProps.call(QStringLiteral("Set"),
+                              QStringLiteral("org.bluez.Device1"),
+                              QStringLiteral("Trusted"),
+                              QVariant::fromValue(QDBusVariant(true)));
+                QDBusMessage connReply = devIface.call(QStringLiteral("Connect"));
+                if (connReply.type() != QDBusMessage::ErrorMessage) {
+                    ok = true;
+                } else {
+                    errMsg = QStringLiteral("Connect failed: ") + connReply.errorMessage();
+                }
+            }
+        } else {
+            // Fallback via bluetoothctl with agent on
+            int prc = 1;
+            QString pout = runBtctl({QStringLiteral("pair"), address}, 12000, &prc);
+            (void)runBtctl({QStringLiteral("trust"), address}, 2500);
+            int crc = 1;
+            QString cout = runBtctl({QStringLiteral("connect"), address}, 12000, &crc);
+            ok = (crc == 0 && cout.contains(QStringLiteral("Connection successful"), Qt::CaseInsensitive));
+            if (!ok) {
+                errMsg = cout.trimmed().isEmpty() ? pout.trimmed() : cout.trimmed();
+            }
+        }
+
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, address, ok]() {
+        QMetaObject::invokeMethod(self, [self, address, ok, errMsg]() {
             if (!self) return;
-            emit self->toastRequested(ok ? QStringLiteral("Connected to %1").arg(address)
-                                         : QStringLiteral("Could not connect to %1").arg(address), !ok);
+            self->m_connectingAddress.clear();
+            self->m_errorMessage = ok ? QString() : (errMsg.isEmpty() ? QStringLiteral("Could not connect to %1").arg(address) : errMsg);
+            emit self->bluetoothStateChanged();
+            emit self->toastRequested(
+                ok ? QStringLiteral("Connected to %1").arg(address) : self->m_errorMessage,
+                !ok);
             self->refreshDevices();
         }, Qt::QueuedConnection);
     }).detach();
@@ -279,8 +424,14 @@ void BluetoothController::pairAndConnect(const QString& address) {
 void BluetoothController::disconnectDevice(const QString& address) {
     if (address.isEmpty()) return;
     QPointer<BluetoothController> self(this);
-    std::thread([self, address]() {
-        runBtctl({QStringLiteral("disconnect"), address}, 4000);
+    const QString devPath = deviceObjectPath(m_adapterPath, address);
+    std::thread([self, address, devPath]() {
+        QDBusInterface dev(QStringLiteral("org.bluez"), devPath, QStringLiteral("org.bluez.Device1"), QDBusConnection::systemBus());
+        if (dev.isValid()) {
+            dev.call(QStringLiteral("Disconnect"));
+        } else {
+            runBtctl({QStringLiteral("disconnect"), address}, 4000);
+        }
         if (!self) return;
         QMetaObject::invokeMethod(self, [self, address]() {
             if (!self) return;
@@ -293,8 +444,15 @@ void BluetoothController::disconnectDevice(const QString& address) {
 void BluetoothController::removeDevice(const QString& address) {
     if (address.isEmpty()) return;
     QPointer<BluetoothController> self(this);
-    std::thread([self, address]() {
-        runBtctl({QStringLiteral("remove"), address}, 4000);
+    const QString adapterPath = m_adapterPath.isEmpty() ? discoverAdapterPath() : m_adapterPath;
+    const QString devPath = deviceObjectPath(adapterPath, address);
+    std::thread([self, address, adapterPath, devPath]() {
+        QDBusInterface adapter(QStringLiteral("org.bluez"), adapterPath, QStringLiteral("org.bluez.Adapter1"), QDBusConnection::systemBus());
+        if (adapter.isValid()) {
+            adapter.call(QStringLiteral("RemoveDevice"), QVariant::fromValue(QDBusObjectPath(devPath)));
+        } else {
+            runBtctl({QStringLiteral("remove"), address}, 4000);
+        }
         if (!self) return;
         QMetaObject::invokeMethod(self, [self, address]() {
             if (!self) return;

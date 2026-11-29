@@ -18,6 +18,8 @@ ApplicationWindow {
     property var navHistory: [3]
     property int historyIndex: 0
     property bool internalNav: false
+    property real navDirection: 1.0
+    property bool reportOpen: false
     property real pageTransitionOpacity: 1.0
     property real pageTransitionOffsetX: 0.0
     readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
@@ -27,7 +29,7 @@ ApplicationWindow {
             case 0: return "Displays"
             case 1: return "Sound"
             case 2: return "Appearance"
-            case 3: return "Wi-Fi"
+            case 3: return "Network"
             case 4: return "Battery & Power"
             case 5: return "Keyboard Shortcuts"
             case 6: return "Privacy & Security"
@@ -40,7 +42,7 @@ ApplicationWindow {
 
     function openSystemReport() {
         bridge.refreshSystemReport()
-        reportModal.visible = true
+        reportOpen = true
     }
 
     ParallelAnimation {
@@ -50,15 +52,15 @@ ApplicationWindow {
             property: "pageTransitionOpacity"
             from: 0.0
             to: 1.0
-            duration: 140
+            duration: 150
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: window
             property: "pageTransitionOffsetX"
-            from: 10.0
+            from: window.navDirection * 14.0
             to: 0.0
-            duration: 140
+            duration: 150
             easing.type: Easing.OutCubic
         }
     }
@@ -67,6 +69,7 @@ ApplicationWindow {
         target: bridge
         function onCurrentPageChanged() {
             toastBanner.opacity = 0.0
+            if (!internalNav) navDirection = 1.0
             pageEnterAnim.restart()
             if (internalNav) return
             var p = bridge.currentPage
@@ -81,6 +84,7 @@ ApplicationWindow {
     function goBack() {
         if (historyIndex > 0) {
             historyIndex--
+            navDirection = -1.0
             internalNav = true
             bridge.selectPage(navHistory[historyIndex])
             internalNav = false
@@ -90,18 +94,19 @@ ApplicationWindow {
     function goForward() {
         if (historyIndex < navHistory.length - 1) {
             historyIndex++
+            navDirection = 1.0
             internalNav = true
             bridge.selectPage(navHistory[historyIndex])
             internalNav = false
         }
     }
 
-    // ── Main Rounded Glass Window Frame ────────────────────────────────────
+    // ── Main Rounded Window Frame ──────────────────────────────────────────
     Rectangle {
         anchors.fill: parent
         radius: 12
-        color: "transparent"
-        border.color: Qt.rgba(1, 1, 1, 0.14)
+        color: window.isDark ? "#11151C" : "#F3F5F8"
+        border.color: window.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
         border.width: 1
         clip: true
 
@@ -109,11 +114,11 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Left Frosted LiquidGlass Sidebar
+            // Left Dual-Layer Sidebar
             Sidebar {
                 id: sidebar
                 Layout.fillHeight: true
-                Layout.preferredWidth: 240
+                Layout.preferredWidth: 248
             }
 
             // Right Content Area
@@ -265,18 +270,25 @@ ApplicationWindow {
     WifiModal {
         id: wifiModal
         anchors.fill: parent
-        z: 99
+        z: 200
     }
 
     // ── System Report Sheet Modal ──────────────────────────────────────────
     Rectangle {
         id: reportModal
         anchors.fill: parent
-        visible: false
+        opacity: window.reportOpen ? 1.0 : 0.0
+        visible: opacity > 0.01 || window.reportOpen
         color: Qt.rgba(0, 0, 0, 0.62)
         z: 98
+        Behavior on opacity {
+            NumberAnimation {
+                duration: window.reportOpen ? 160 : 110
+                easing.type: window.reportOpen ? Easing.OutCubic : Easing.InCubic
+            }
+        }
 
-        MouseArea { anchors.fill: parent; onClicked: reportModal.visible = false }
+        MouseArea { anchors.fill: parent; enabled: window.reportOpen; onClicked: window.reportOpen = false }
 
         Rectangle {
             anchors.centerIn: parent
@@ -286,6 +298,13 @@ ApplicationWindow {
             color: "#22242c"
             border.color: "#26ffffff"
             border.width: 1
+            scale: window.reportOpen ? 1.0 : 0.96
+            Behavior on scale {
+                NumberAnimation {
+                    duration: window.reportOpen ? 160 : 110
+                    easing.type: window.reportOpen ? Easing.OutCubic : Easing.InCubic
+                }
+            }
 
             MouseArea { anchors.fill: parent }
 
@@ -310,7 +329,7 @@ ApplicationWindow {
                     }
                     MacButton {
                         text: "Close"
-                        onClicked: reportModal.visible = false
+                        onClicked: window.reportOpen = false
                     }
                 }
 

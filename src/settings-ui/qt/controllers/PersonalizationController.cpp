@@ -7,6 +7,10 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
+#include <QtCore/QStandardPaths>
+#include <QtGui/QImage>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QFileDialog>
 #include <algorithm>
 #include <unordered_set>
 
@@ -142,15 +146,104 @@ void PersonalizationController::applyLoadedConfig(int accentIndex, const QString
     }
 }
 
+void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
+    QString srcPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
+    if (srcPath.startsWith(QLatin1String("file://"))) {
+        srcPath = QUrl(srcPath).toLocalFile();
+    }
+    if (srcPath.isEmpty() || !QFileInfo::exists(srcPath)) {
+        emit toastRequested(QStringLiteral("Selected wallpaper file does not exist"), true);
+        return;
+    }
+
+    const QString dataHome = QString::fromLocal8Bit(
+        std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
+    const QString homeDir = QString::fromLocal8Bit(
+        std::getenv("HOME") ? std::getenv("HOME") : "/home/tinexus");
+    const QString destDir = (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
+                          + QStringLiteral("/tinexus/wallpapers");
+    QDir().mkpath(destDir);
+
+    QFileInfo srcInfo(srcPath);
+    const QString ext = srcInfo.suffix().toLower();
+    QString destPath;
+
+    if (ext == QLatin1String("webp")) {
+        // stb_image inside tinexus-wallpaper supports PNG/JPG/BMP/TGA — convert WebP to PNG cleanly
+        QImage img(srcPath);
+        if (img.isNull()) {
+            emit toastRequested(QStringLiteral("Could not decode WebP image"), true);
+            return;
+        }
+        destPath = destDir + QLatin1Char('/') + srcInfo.completeBaseName() + QStringLiteral(".png");
+        if (!img.save(destPath, "PNG")) {
+            emit toastRequested(QStringLiteral("Failed to save wallpaper to local library"), true);
+            return;
+        }
+    } else {
+        destPath = destDir + QLatin1Char('/') + srcInfo.fileName();
+        if (QFileInfo(srcPath).canonicalFilePath() != QFileInfo(destPath).canonicalFilePath()) {
+            QFile::remove(destPath);
+            if (!QFile::copy(srcPath, destPath)) {
+                emit toastRequested(QStringLiteral("Failed to copy wallpaper image"), true);
+                return;
+            }
+        }
+    }
+
+    scanWallpapers();
+    const QString targetCanon = QFileInfo(destPath).canonicalFilePath();
+    for (int i = 0; i < m_wallpapers.size(); ++i) {
+        const QString wp = m_wallpapers[i].toMap().value(QStringLiteral("path")).toString();
+        if (wp == destPath || (!targetCanon.isEmpty() && QFileInfo(wp).canonicalFilePath() == targetCanon)) {
+            m_selectedWallpaperIndex = -1; // force apply even if index matches
+            setSelectedWallpaperIndex(i);
+            return;
+        }
+    }
+    emit toastRequested(QStringLiteral("Added wallpaper to library"), false);
+}
+
+void PersonalizationController::pickWallpaperFile() {
+    QString startDir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (startDir.isEmpty() || !QFileInfo::exists(startDir)) {
+        startDir = QDir::homePath();
+    }
+
+    // Use Qt's instant non-native Wayland QFileDialog to bypass slow/missing xdg-desktop-portal hangs
+    QFileDialog dlg(nullptr, QStringLiteral("Choose Desktop Wallpaper"), startDir,
+                    QStringLiteral("Image Files (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
+    dlg.setOption(QFileDialog::DontUseNativeDialog, true);
+    dlg.setFileMode(QFileDialog::ExistingFile);
+    dlg.setStyleSheet(QStringLiteral(
+        "QDialog, QWidget { background-color: #1c1c1e; color: #f5f5f7; }"
+        "QLineEdit, QTreeView, QListView, QComboBox { background-color: #2c2c2e; color: #f5f5f7; border: 1px solid #3a3a3c; border-radius: 6px; padding: 4px; }"
+        "QPushButton { background-color: #3a3a3c; color: #ffffff; border-radius: 6px; padding: 6px 14px; }"
+        "QPushButton:hover { background-color: #0A84FF; }"
+    ));
+
+    if (dlg.exec() == QDialog::Accepted) {
+        const QList<QUrl> urls = dlg.selectedUrls();
+        if (!urls.isEmpty()) {
+            importAndSelectWallpaper(urls.first());
+        }
+    }
+}
+
 void PersonalizationController::scanWallpapers() {
     m_wallpapers.clear();
     std::unordered_set<std::string> seenNames;
+    const QString dataHome = QString::fromLocal8Bit(
+        std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
     const QString homeDir = QString::fromLocal8Bit(std::getenv("HOME") ? std::getenv("HOME") : "/home/tinexus");
+    const QString localWallDir = (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
+                               + QStringLiteral("/tinexus/wallpapers");
 
     const QStringList searchDirs = {
-        QStringLiteral("/usr/share/backgrounds"),
-        homeDir + QStringLiteral("/Pictures"),
+        localWallDir,
         homeDir + QStringLiteral("/Pictures/Wallpapers"),
+        homeDir + QStringLiteral("/Pictures"),
+        QStringLiteral("/usr/share/backgrounds"),
         QStringLiteral("/workspace/assets/wallpaper"),
     };
     const QStringList filters = {
