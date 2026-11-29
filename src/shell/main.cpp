@@ -90,8 +90,11 @@ int main(int argc, char* argv[]) {
     tinexus::shell::ShellBridge bridge;
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("icon"), new tinexus::shell::TinexusIconProvider());
-    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    auto* shellIcons = new tinexus::shell::TinexusIconProvider();
+    auto* appIcons = new tinexus::common::ui::AppIconProvider();
+    bridge.setIconProviders(shellIcons, appIcons);
+    engine.addImageProvider(QStringLiteral("icon"), shellIcons);
+    engine.addImageProvider(QStringLiteral("tinexus"), appIcons);
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;

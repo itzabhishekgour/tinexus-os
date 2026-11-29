@@ -10,16 +10,24 @@
 #include <QtCore/QVariantMap>
 #include <QtCore/QTimer>
 #include <QtCore/QDateTime>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QPointer>
 #include <QtGui/QRegion>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 class QQuickWindow;
 class QLocalSocket;
 class QProcess;
 
+namespace tinexus::common::ui {
+class AppIconProvider;
+}
+
 namespace tinexus::shell {
+
+class TinexusIconProvider;
 
 class ShellBridge : public QObject {
     Q_OBJECT
@@ -102,6 +110,7 @@ public:
 
     void setShellWindow(QQuickWindow* window);
     void setAltTabWindow(QQuickWindow* window);
+    void setIconProviders(TinexusIconProvider* shellIcons, tinexus::common::ui::AppIconProvider* appIcons);
     void syncBlurRegion(const QRegion& region);
 
     // Getters
@@ -230,6 +239,7 @@ public:
     Q_INVOKABLE void syncOverlayGeometry();
     Q_INVOKABLE void syncAltTabBlur(bool visible, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
+    Q_INVOKABLE void evaluateBatteryWarnings(int pct, bool charging);
 
 public slots:
     void onNotificationAdded(uint id, const QString& appName, const QString& appIcon,
@@ -269,8 +279,15 @@ private slots:
     void updateClock();
     void pollBattery();
     void onNetworkManagerSignal();
+    void onAppOrIconDirChanged();
 
 private:
+    void setupAppAndIconWatcher();
+    void dispatchBatteryWarning(const QString& title,
+                                const QString& body,
+                                const QString& icon,
+                                uint8_t urgency,
+                                int toastDurationMs);
     void scanApplications();
     void syncWifiState(bool activeRescan = false);
     void syncActiveNotifications();
@@ -387,6 +404,13 @@ private:
     int     m_alttabIndex{0};
     QVariantList m_alttabEntries;
     int     m_idleWifiTicks{0};
+    bool    m_warnedLow20{false};
+    bool    m_warnedCritical10{false};
+    int     m_iconRevision{0};
+    QFileSystemWatcher m_appWatcher;
+    QTimer  m_appWatchDebounceTimer;
+    TinexusIconProvider* m_shellIconProvider{nullptr};
+    tinexus::common::ui::AppIconProvider* m_appIconProvider{nullptr};
 };
 
 } // namespace tinexus::shell

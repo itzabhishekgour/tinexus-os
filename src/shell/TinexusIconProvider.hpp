@@ -48,6 +48,8 @@ public:
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/legacy"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/categories"),
+            QStringLiteral("/usr/share/icons/hicolor/512x512/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
             QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
             QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
             QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
@@ -55,6 +57,9 @@ public:
             QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
             QStringLiteral("/usr/share/icons/hicolor/scalable/devices"),
             QStringLiteral("/usr/share/icons/hicolor/scalable/actions"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/64x64/apps"),
             QStringLiteral("/usr/share/tinexus"),
             QStringLiteral("/usr/share/tinexus/logo"),
             QStringLiteral("/usr/share/pixmaps"),
@@ -65,20 +70,45 @@ public:
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../share/tinexus")
         };
+
+        const QString home = QDir::homePath();
+        if (!home.isEmpty()) {
+            const QStringList userIconDirs = {
+                home + QStringLiteral("/.local/share/icons/hicolor/scalable/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/256x256/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/128x128/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/64x64/apps"),
+                home + QStringLiteral("/.local/share/icons/hicolor/48x48/apps"),
+                home + QStringLiteral("/.local/share/icons"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/scalable/apps"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/128x128/apps"),
+                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/64x64/apps"),
+            };
+            for (qsizetype i = userIconDirs.size() - 1; i >= 0; --i) {
+                m_searchDirs.prepend(userIconDirs.at(i));
+            }
+        }
     }
 
     ~TinexusIconProvider() override = default;
 
+    void clearCache() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_cache.clear();
+    }
+
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
-        // Parse ID and query parameters (e.g. "audio-volume-high-symbolic?color=#38BDF8")
+        // Parse ID and query parameters (e.g. "audio-volume-high-symbolic?color=#38BDF8&rev=1")
         QString cleanName = id;
         QString colorParam;
+        QString revParam;
         int queryIdx = cleanName.indexOf(QLatin1Char('?'));
         if (queryIdx >= 0) {
             QString queryStr = cleanName.mid(queryIdx + 1);
             cleanName = cleanName.left(queryIdx);
             QUrlQuery query(queryStr);
             colorParam = query.queryItemValue(QStringLiteral("color"));
+            revParam = query.queryItemValue(QStringLiteral("rev"));
         }
 
         QSize targetSize = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
@@ -92,7 +122,8 @@ public:
         // Cache lookup
         QString cacheKey = cleanName + QStringLiteral("@") +
                            QString::number(targetSize.width()) + QStringLiteral("x") +
-                           QString::number(targetSize.height()) + QStringLiteral(":") + colorParam;
+                           QString::number(targetSize.height()) + QStringLiteral(":") + colorParam +
+                           (revParam.isEmpty() ? QString() : (QStringLiteral("#r") + revParam));
 
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -142,9 +173,12 @@ public:
             }
         }
 
-        // 3. If still null, generate geometric vector fallback
+        // 3. If still null, generate geometric vector fallback (never cache fallback permanently
+        //    so newly installed icons replace fallback immediately on watcher refresh)
+        bool usedFallback = false;
         if (pixmap.isNull()) {
             pixmap = createFallbackPixmap(cleanName, targetSize);
+            usedFallback = true;
         }
 
         // 4. Apply color modulation / tinting if requested
@@ -163,8 +197,8 @@ public:
             }
         }
 
-        // Store in cache
-        {
+        // Store non-fallback icons in cache
+        if (!usedFallback && !pixmap.isNull()) {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_cache.insert(cacheKey, pixmap);
         }

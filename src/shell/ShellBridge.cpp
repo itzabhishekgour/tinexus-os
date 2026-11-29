@@ -2,6 +2,7 @@
 // ShellBridge.cpp — C++20 QObject Bridge for tinexus-shell
 // ============================================================================
 #include "ShellBridge.hpp"
+#include "TinexusIconProvider.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
@@ -29,6 +30,7 @@
 #include <QtQuick/QQuickWindow>
 #include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusInterface>
+#include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusArgument>
 #include <QtDBus/QDBusReply>
@@ -383,9 +385,67 @@ ShellBridge::ShellBridge(QObject* parent)
 
     m_toastTimer.setSingleShot(true);
     connect(&m_toastTimer, &QTimer::timeout, this, &ShellBridge::dismissToast);
+
+    m_appWatchDebounceTimer.setSingleShot(true);
+    m_appWatchDebounceTimer.setInterval(250);
+    connect(&m_appWatchDebounceTimer, &QTimer::timeout, this, &ShellBridge::onAppOrIconDirChanged);
+    connect(&m_appWatcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString&) {
+        if (!m_appWatchDebounceTimer.isActive()) {
+            m_appWatchDebounceTimer.start();
+        } else {
+            m_appWatchDebounceTimer.start();
+        }
+    });
+    setupAppAndIconWatcher();
 }
 
 ShellBridge::~ShellBridge() = default;
+
+void ShellBridge::setIconProviders(TinexusIconProvider* shellIcons,
+                                   tinexus::common::ui::AppIconProvider* appIcons) {
+    m_shellIconProvider = shellIcons;
+    m_appIconProvider = appIcons;
+}
+
+void ShellBridge::setupAppAndIconWatcher() {
+    QStringList dirs = {
+        QStringLiteral("/usr/share/applications"),
+        QStringLiteral("/usr/local/share/applications"),
+        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+        QStringLiteral("/usr/share/icons/hicolor"),
+        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
+        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+        QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
+        QStringLiteral("/usr/share/pixmaps"),
+    };
+    const QString home = QDir::homePath();
+    if (!home.isEmpty()) {
+        QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
+        dirs << (home + QStringLiteral("/.local/share/applications"))
+             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
+             << (home + QStringLiteral("/.local/share/icons"))
+             << (home + QStringLiteral("/.local/share"));
+    }
+    const QStringList currentlyWatched = m_appWatcher.directories();
+    for (const auto& dir : dirs) {
+        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
+            m_appWatcher.addPath(dir);
+        }
+    }
+}
+
+void ShellBridge::onAppOrIconDirChanged() {
+    setupAppAndIconWatcher();
+    tinexus::common::DesktopEntryResolver::instance().reload();
+    tinexus::common::ui::AppIconProvider::reloadSystemIconThemes();
+    if (m_shellIconProvider) m_shellIconProvider->clearCache();
+    if (m_appIconProvider) m_appIconProvider->clearCache();
+    ++m_iconRevision;
+    scanApplications();
+}
 
 void ShellBridge::setShellWindow(QQuickWindow* window) {
     m_shellWindow = window;
@@ -482,15 +542,23 @@ void ShellBridge::scanApplications() {
 
     QPointer<ShellBridge> self(this);
     auto scanningFlag = m_appsScanning;
+    const int iconRev = m_iconRevision;
 
-    std::thread([self, scanningFlag]() {
+    std::thread([self, scanningFlag, iconRev]() {
         std::vector<DesktopEntryRaw> scanned;
         std::unordered_set<std::string> seen_canonical_paths;
 
-        const std::vector<std::string> dirs = {
-            "/usr/share/applications",
-            "/usr/local/share/applications"
-        };
+        std::vector<std::string> dirs;
+        if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
+            dirs.push_back(std::string(xdg_home) + "/applications");
+            dirs.push_back(std::string(xdg_home) + "/flatpak/exports/share/applications");
+        } else if (const char* home = std::getenv("HOME"); home && *home) {
+            dirs.push_back(std::string(home) + "/.local/share/applications");
+            dirs.push_back(std::string(home) + "/.local/share/flatpak/exports/share/applications");
+        }
+        dirs.push_back("/var/lib/flatpak/exports/share/applications");
+        dirs.push_back("/usr/local/share/applications");
+        dirs.push_back("/usr/share/applications");
 
         auto to_lower = [](std::string s) {
             std::transform(s.begin(), s.end(), s.begin(),
@@ -707,7 +775,7 @@ void ShellBridge::scanApplications() {
             return;
         }
 
-        QMetaObject::invokeMethod(self, [self, scanningFlag, scanned = std::move(scanned)]() {
+        QMetaObject::invokeMethod(self, [self, scanningFlag, iconRev, scanned = std::move(scanned)]() {
             scanningFlag->store(false);
             if (!self) return;
 
@@ -717,7 +785,14 @@ void ShellBridge::scanApplications() {
                 QVariantMap item;
                 item[QStringLiteral("name")] = QString::fromStdString(e.name);
                 item[QStringLiteral("exec")] = QString::fromStdString(e.exec);
-                item[QStringLiteral("icon")] = QString::fromStdString(e.icon);
+                QString iconStr = QString::fromStdString(e.icon);
+                if (iconStr.isEmpty()) {
+                    iconStr = QStringLiteral("application-x-executable");
+                }
+                if (iconRev > 0) {
+                    iconStr += QStringLiteral("?rev=") + QString::number(iconRev);
+                }
+                item[QStringLiteral("icon")] = iconStr;
                 item[QStringLiteral("comment")] = QString::fromStdString(e.comment);
                 newList.append(item);
             }
@@ -844,6 +919,84 @@ void ShellBridge::pollBattery() {
         m_batteryCharging = new_charging;
         emit batteryChanged();
     }
+
+    evaluateBatteryWarnings(new_pct, new_charging);
+}
+
+void ShellBridge::evaluateBatteryWarnings(int pct, bool charging) {
+    if (pct < 0) return;
+
+    if (charging) {
+        m_warnedLow20 = false;
+        m_warnedCritical10 = false;
+        return;
+    }
+
+    // Hysteresis prevents flip-flop spam if reported percentage fluctuates by 1-2%
+    if (pct >= 23) m_warnedLow20 = false;
+    if (pct >= 13) m_warnedCritical10 = false;
+
+    if (pct <= 10 && !m_warnedCritical10) {
+        m_warnedCritical10 = true;
+        m_warnedLow20 = true;
+        dispatchBatteryWarning(
+            QStringLiteral("Critically Low Battery (%1%)").arg(pct),
+            QStringLiteral("Critically Low Battery — Plug in charger soon"),
+            QStringLiteral("battery-caution-symbolic"),
+            2,
+            8000);
+    } else if (pct <= 20 && !m_warnedLow20) {
+        m_warnedLow20 = true;
+        dispatchBatteryWarning(
+            QStringLiteral("Low Battery (%1%)").arg(pct),
+            QStringLiteral("Battery is below 20%. Plug in charger soon."),
+            QStringLiteral("battery-low-symbolic"),
+            1,
+            6000);
+    }
+}
+
+void ShellBridge::dispatchBatteryWarning(const QString& title,
+                                         const QString& body,
+                                         const QString& icon,
+                                         uint8_t urgency,
+                                         int toastDurationMs) {
+    m_toastTitle = title;
+    m_toastMessage = body;
+    m_toastIcon = icon;
+    emit toastContentChanged();
+    if (!m_toastVisible) {
+        m_toastVisible = true;
+        emit toastVisibleChanged();
+    }
+    m_toastTimer.start(toastDurationMs);
+
+    // Publish asynchronously to org.freedesktop.Notifications for Notification Center history
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.Notifications"),
+            QStringLiteral("/org/freedesktop/Notifications"),
+            QStringLiteral("org.freedesktop.Notifications"),
+            QStringLiteral("Notify"));
+        QVariantMap hints;
+        hints.insert(QStringLiteral("urgency"), QVariant::fromValue<uchar>(urgency));
+        hints.insert(QStringLiteral("category"), QStringLiteral("device"));
+        msg << QStringLiteral("Tinexus Power")
+            << static_cast<uint>(0)
+            << icon
+            << title
+            << body
+            << QStringList()
+            << hints
+            << (urgency >= 2 ? 0 : 8000);
+        bus.asyncCall(msg);
+    }
+
+    // Play subtle alert chime on a detached worker thread without stalling UI
+    std::thread([]() {
+        tinexus::hardware::AudioUtils::play_chime();
+    }).detach();
 }
 
 void ShellBridge::syncAudioState() {
