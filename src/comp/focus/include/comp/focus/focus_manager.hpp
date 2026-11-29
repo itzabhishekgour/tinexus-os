@@ -3,6 +3,7 @@
 
 #include <string>
 #include <cstdint>
+#include <functional>
 
 extern "C" {
 #include <wayland-server-core.h>
@@ -11,6 +12,7 @@ extern "C" {
 // Forward-declare wlroots types to avoid pulling heavy C headers into every TU.
 struct wlr_seat;
 struct wlr_scene;
+struct wlr_scene_tree;
 struct wlr_surface;
 
 namespace tinexus::comp {
@@ -70,6 +72,12 @@ public:
     void bind(struct wlr_seat* seat, struct wlr_scene* scene,
               struct wlr_scene* overlay_scene = nullptr) noexcept;
 
+    /// Optionally ignore a specific top-layer subtree during overlay hit-testing
+    /// (used when a dedicated fullscreen Space hides TopBar/Dock chrome).
+    void set_skip_overlay_tree(struct wlr_scene_tree* skip_tree) noexcept {
+        m_skip_overlay_tree = skip_tree;
+    }
+
     // ------------------------------------------------------------------
     // Pointer focus
     // ------------------------------------------------------------------
@@ -81,6 +89,11 @@ public:
     /// Update pointer focus.  Call after every cursor motion.
     /// Internally calls wlr_seat_pointer_notify_enter/motion/clear_focus.
     void update_pointer_focus(const PickResult& pick, uint32_t time_msec) noexcept;
+
+    /// Invoked whenever the focused pointer Wayland client changes (including to nullptr).
+    void set_pointer_client_changed_callback(std::function<void(struct wlr_surface*)> cb) noexcept {
+        m_pointer_client_changed_cb = std::move(cb);
+    }
 
     /// Implicit Wayland pointer button grab: keeps drag motion and button release
     /// routed to the surface where the press began, even outside its input mask.
@@ -115,6 +128,7 @@ private:
     struct wlr_seat*    m_seat{nullptr};
     struct wlr_scene*   m_scene{nullptr};
     struct wlr_scene*   m_overlay_scene{nullptr};
+    struct wlr_scene_tree* m_skip_overlay_tree{nullptr};
 
     // Pointer state
     struct wlr_surface* m_pointer_surface{nullptr}; ///< currently hovered surface
@@ -125,6 +139,7 @@ private:
     double              m_grab_origin_y{0.0};
     uint32_t            m_pressed_buttons{0};
     struct wl_listener  m_grab_destroy_listener{};
+    std::function<void(struct wlr_surface*)> m_pointer_client_changed_cb;
 
     // Legacy keyboard-focus state
     FocusTargetType m_focus_type{FocusTargetType::None};

@@ -447,32 +447,41 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
 }
 
 HitTarget TinexusWindowFrame::hit_test(double local_x, double local_y) const {
-    if (is_fullscreen) {
+    if (is_fullscreen || is_maximized) {
         return HitTarget::None;
     }
 
     int32_t total_w = client_width + 2;
     int32_t total_h = client_height + 28 + 2;
 
-    if (local_x < 0.0 || local_x >= total_w || local_y < 0.0 || local_y >= total_h) {
+    if (local_x < -8.0 || local_x >= total_w + 8.0 || local_y < -8.0 || local_y >= total_h + 8.0) {
         return HitTarget::None;
     }
 
-    // Titlebar traffic lights first so top-edge pixels of close/min/max aren't stolen by BorderTop
-    if (local_y >= 1.0 && local_y <= 26.0) {
+    // Titlebar traffic lights first so top-edge pixels of close/min/max aren't stolen by resize
+    if (local_y >= 2.0 && local_y <= 26.0) {
         if (local_x >= 10.0 && local_x <= 28.0) return HitTarget::CloseButton;
         if (local_x >= 28.0 && local_x <= 48.0) return HitTarget::MinimizeButton;
         if (local_x >= 48.0 && local_x <= 68.0) return HitTarget::MaximizeButton;
     }
 
-    // Outer border resize zones (2px top, 3px sides/bottom)
-    if (local_y <= 2.0) return HitTarget::BorderTop;
-    if (local_y >= total_h - 3.0) return HitTarget::BorderBottom;
-    if (local_x <= 2.0) return HitTarget::BorderLeft;
-    if (local_x >= total_w - 3.0) return HitTarget::BorderRight;
+    // 8px edge/corner resize zones (corners checked before orthogonal edges)
+    const bool near_top    = (local_y >= -8.0 && local_y <= 6.0);
+    const bool near_bottom = (local_y >= total_h - 8.0 && local_y <= total_h + 8.0);
+    const bool near_left   = (local_x >= -8.0 && local_x <= 8.0);
+    const bool near_right  = (local_x >= total_w - 8.0 && local_x <= total_w + 8.0);
+
+    if (near_top && near_left)     return HitTarget::BorderTopLeft;
+    if (near_top && near_right)    return HitTarget::BorderTopRight;
+    if (near_bottom && near_left)  return HitTarget::BorderBottomLeft;
+    if (near_bottom && near_right) return HitTarget::BorderBottomRight;
+    if (near_top)                  return HitTarget::BorderTop;
+    if (near_bottom)               return HitTarget::BorderBottom;
+    if (near_left)                 return HitTarget::BorderLeft;
+    if (near_right)                return HitTarget::BorderRight;
 
     // Titlebar drag zone (y in [1..28])
-    if (local_y >= 1.0 && local_y <= 28.0) {
+    if (local_y >= 1.0 && local_y <= 28.0 && local_x >= 0.0 && local_x < total_w) {
         return HitTarget::TitlebarDrag;
     }
 
@@ -852,6 +861,18 @@ bool TinexusDecorationManager::handle_cursor_button(struct wlr_scene_node* node,
             return true;
         case HitTarget::BorderRight:
             m_action_handler->request_resize(wrapper, WLR_EDGE_RIGHT);
+            return true;
+        case HitTarget::BorderTopLeft:
+            m_action_handler->request_resize(wrapper, WLR_EDGE_TOP | WLR_EDGE_LEFT);
+            return true;
+        case HitTarget::BorderTopRight:
+            m_action_handler->request_resize(wrapper, WLR_EDGE_TOP | WLR_EDGE_RIGHT);
+            return true;
+        case HitTarget::BorderBottomLeft:
+            m_action_handler->request_resize(wrapper, WLR_EDGE_BOTTOM | WLR_EDGE_LEFT);
+            return true;
+        case HitTarget::BorderBottomRight:
+            m_action_handler->request_resize(wrapper, WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT);
             return true;
 
         case HitTarget::None:

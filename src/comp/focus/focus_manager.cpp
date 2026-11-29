@@ -21,6 +21,18 @@ extern "C" {
 
 namespace tinexus::comp {
 
+static bool is_node_descendant_of(struct wlr_scene_node* node,
+                                  struct wlr_scene_tree* ancestor) noexcept {
+    if (!node || !ancestor) return false;
+    for (struct wlr_scene_node* cur = node; cur != nullptr;
+         cur = (cur->parent ? &cur->parent->node : nullptr)) {
+        if (cur == &ancestor->node) {
+            return true;
+        }
+    }
+    return false;
+}
+
 FocusManager& FocusManager::instance() noexcept {
     static FocusManager s_instance;
     return s_instance;
@@ -49,6 +61,9 @@ PickResult FocusManager::pick_surface(double x, double y) const noexcept {
 
     if (m_overlay_scene) {
         node = wlr_scene_node_at(&m_overlay_scene->tree.node, x, y, &sx, &sy);
+        if (node && m_skip_overlay_tree && is_node_descendant_of(node, m_skip_overlay_tree)) {
+            node = nullptr;
+        }
     }
     if (!node && m_scene) {
         node = wlr_scene_node_at(&m_scene->tree.node, x, y, &sx, &sy);
@@ -85,6 +100,8 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
         return;
     }
 
+    struct wlr_seat_client* prev_client = m_seat->pointer_state.focused_client;
+
     if (pick.surface) {
         m_last_sx = pick.sx;
         m_last_sy = pick.sy;
@@ -106,6 +123,11 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
             m_pointer_surface = nullptr;
         }
         wlr_seat_pointer_clear_focus(m_seat);
+    }
+
+    struct wlr_seat_client* new_client = m_seat->pointer_state.focused_client;
+    if (prev_client != new_client && m_pointer_client_changed_cb) {
+        m_pointer_client_changed_cb(pick.surface);
     }
 }
 

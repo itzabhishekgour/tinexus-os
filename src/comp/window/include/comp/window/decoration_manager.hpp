@@ -30,7 +30,11 @@ enum class HitTarget : uint8_t {
     BorderTop,
     BorderBottom,
     BorderLeft,
-    BorderRight
+    BorderRight,
+    BorderTopLeft,
+    BorderTopRight,
+    BorderBottomLeft,
+    BorderBottomRight
 };
 
 struct DecorationTheme {

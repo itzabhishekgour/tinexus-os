@@ -596,7 +596,8 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::LAUNCHER_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_RELOAD),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_INHIBIT),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED)
             };
             
             for (uint16_t t : sub_types) {
@@ -723,6 +724,16 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
     if (msg_type == static_cast<uint16_t>(DisplayMessageType::SETTINGS_RELOAD)) {
         if (m_backend) {
             m_backend->reload_runtime_settings();
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::APP_LAUNCH_STARTED) &&
+        payload_len >= sizeof(AppLaunchStartedPayload)) {
+        const auto* p = static_cast<const AppLaunchStartedPayload*>(payload);
+        char safe_app[129]{};
+        std::memcpy(safe_app, p->app_id, sizeof(p->app_id));
+        if (m_backend && safe_app[0] != '\0') {
+            m_backend->notify_app_launching(safe_app);
         }
         return;
     }

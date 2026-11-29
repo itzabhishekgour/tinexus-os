@@ -14,7 +14,14 @@ enum class DisplayMessageType : uint16_t {
     SHORTCUTS_INHIBIT        = 0x0076, // settings-ui -> comp: temporarily bypass global grabs while recording
     SETTINGS_RELOAD          = 0x0077, // settings/ui -> comp: reload idle/power/display settings
     POWER_DIALOG_REQUEST     = 0x0078, // comp -> shell: open PowerConfirmationDialog on empty-desktop Alt+F4
+    APP_LAUNCH_STARTED       = 0x0079, // dock/launcher -> comp: show busy launch cursor until map or timeout
 };
+
+struct __attribute__((packed)) AppLaunchStartedPayload {
+    char app_id[128];
+};
+
+static_assert(sizeof(AppLaunchStartedPayload) == 128, "AppLaunchStartedPayload size mismatch");
 
 struct __attribute__((packed)) ShortcutInhibitPayload {
     uint8_t inhibited;

@@ -5,10 +5,13 @@
 #include "common/DisplayUtils.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
+#include <array>
+#include <deque>
 #include <vector>
 #include <memory>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 extern "C" {
 #include <wayland-server-core.h>
@@ -710,12 +713,33 @@ public:
 
         m_cursor = wlr_cursor_create();
         wlr_cursor_attach_output_layout(m_cursor, m_output_layout);
-        m_cursor_mgr = wlr_xcursor_manager_create(nullptr, 24);
-        wlr_xcursor_manager_load(m_cursor_mgr, 1.0f);
-        wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "default");
+        m_cursor_scale = 1.0f;
+        for (size_t i = 0; i < kCursorSizeSteps.size(); ++i) {
+            m_cursor_size_mgrs[i] = wlr_xcursor_manager_create(nullptr, kCursorSizeSteps[i]);
+            if (m_cursor_size_mgrs[i]) {
+                wlr_xcursor_manager_load(m_cursor_size_mgrs[i], m_cursor_scale);
+            }
+        }
+        m_cursor_mgr = m_cursor_size_mgrs[0];
+        m_cursor_size_idx = 0;
+        m_current_cursor_name = "default";
+        if (m_cursor_mgr) {
+            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "default");
+        }
+
+        m_request_cursor_listener.notify = handle_seat_request_cursor;
+        wl_signal_add(&m_seat->events.request_set_cursor, &m_request_cursor_listener);
 
         // Bind FocusManager — m_seat, m_scene, and m_overlay_scene are now ready.
         FocusManager::instance().bind(m_seat, m_scene, m_overlay_scene);
+        FocusManager::instance().set_pointer_client_changed_callback(
+            [this](struct wlr_surface* new_surface) {
+                invalidate_client_cursor();
+                if (!new_surface || is_surface_layer_shell(new_surface)) {
+                    m_current_cursor_name = "default";
+                    apply_active_cursor_visual();
+                }
+            });
 
         m_layer_shell = wlr_layer_shell_v1_create(m_display, 4);
 
@@ -800,6 +824,8 @@ public:
             if (m_idle_timer) {
                 wl_event_source_timer_update(m_idle_timer, 1000);
             }
+            m_cursor_shake_timer = wl_event_loop_add_timer(loop, handle_cursor_shake_timer, this);
+            m_launch_cursor_timer = wl_event_loop_add_timer(loop, handle_launch_cursor_timer, this);
         }
 
         // Create wl_data_device_manager so Wayland clients (foot, etc.) can bind
@@ -1042,7 +1068,32 @@ public:
             }
             BlurManager::instance().shutdown();
 
-            if (m_cursor_mgr) wlr_xcursor_manager_destroy(m_cursor_mgr);
+            if (m_cursor_shake_timer) {
+                wl_event_source_remove(m_cursor_shake_timer);
+                m_cursor_shake_timer = nullptr;
+            }
+            if (m_launch_cursor_timer) {
+                wl_event_source_remove(m_launch_cursor_timer);
+                m_launch_cursor_timer = nullptr;
+            }
+            m_pending_launches.clear();
+            if (m_request_cursor_listener.link.next) {
+                wl_list_remove(&m_request_cursor_listener.link);
+                m_request_cursor_listener.link.next = nullptr;
+            }
+            if (m_client_cursor_destroy_listener.link.next) {
+                wl_list_remove(&m_client_cursor_destroy_listener.link);
+                m_client_cursor_destroy_listener.link.next = nullptr;
+            }
+            m_client_cursor_surface = nullptr;
+
+            for (auto*& mgr : m_cursor_size_mgrs) {
+                if (mgr) {
+                    wlr_xcursor_manager_destroy(mgr);
+                    mgr = nullptr;
+                }
+            }
+            m_cursor_mgr = nullptr;
             if (m_cursor) wlr_cursor_destroy(m_cursor);
             if (m_output_layout) wlr_output_layout_destroy(m_output_layout);
 
@@ -1153,11 +1204,17 @@ public:
             out_info.has_modal_overlay   = true;
             out_info.has_visible_overlay = true;
         }
+        if (!m_alttab_snapshot.empty()) {
+            out_info.has_modal_overlay   = true;
+            out_info.has_visible_overlay = true;
+        }
         for (auto* lw : m_layer_surfaces) {
             if (!lw || !lw->layer_surface || !lw->layer_surface->surface) continue;
             if (!lw->layer_surface->surface->mapped) continue;
-            if (lw->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY ||
-                lw->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+            if (lw->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+                out_info.has_modal_overlay   = true;
+                out_info.has_visible_overlay = true;
+            } else if (lw->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
                 out_info.has_visible_overlay = true;
             }
         }
@@ -1476,7 +1533,36 @@ private:
     struct wlr_output_layout* m_output_layout{nullptr};
     struct wlr_seat* m_seat{nullptr};
     struct wlr_cursor* m_cursor{nullptr};
+    static constexpr std::array<uint32_t, 6> kCursorSizeSteps{24, 32, 40, 48, 56, 64};
+    std::array<struct wlr_xcursor_manager*, 6> m_cursor_size_mgrs{};
     struct wlr_xcursor_manager* m_cursor_mgr{nullptr};
+    size_t m_cursor_size_idx{0};
+    float m_cursor_scale{1.0f};
+    std::string m_current_cursor_name{"default"};
+    struct wlr_surface* m_client_cursor_surface{nullptr};
+    int32_t m_client_cursor_hx{0};
+    int32_t m_client_cursor_hy{0};
+    struct wl_listener m_request_cursor_listener{};
+    struct wl_listener m_client_cursor_destroy_listener{};
+    struct wl_event_source* m_cursor_shake_timer{nullptr};
+    double m_shake_last_x{0.0};
+    double m_shake_last_y{0.0};
+    bool m_shake_has_prev{false};
+    int m_shake_dir{0};
+    double m_shake_seg_dist{0.0};
+    double m_shake_seg_dy{0.0};
+    int64_t m_shake_seg_start_ms{0};
+    int64_t m_shake_last_motion_ms{0};
+    std::deque<int64_t> m_shake_reversals;
+    int64_t m_last_shake_ms{0};
+    bool m_shake_magnify_target{false};
+
+    struct PendingLaunch {
+        std::string canonical_app_id;
+        int64_t deadline_ms{0};
+    };
+    std::vector<PendingLaunch> m_pending_launches;
+    struct wl_event_source* m_launch_cursor_timer{nullptr};
     struct wlr_layer_shell_v1* m_layer_shell{nullptr};
     struct wlr_xdg_shell* m_xdg_shell{nullptr};
     struct wlr_xwayland* m_xwayland{nullptr};
@@ -1582,8 +1668,8 @@ private:
                 }
             }
         }
-        if (m_cursor && m_cursor_mgr) {
-            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "default");
+        if (m_cursor) {
+            set_cursor_shape_xcursor(m_current_cursor_name.c_str());
         }
         mark_all_outputs_overlay_dirty(true);
         schedule_all_outputs_frame();
@@ -2553,33 +2639,54 @@ private:
         std::erase(m_alttab_snapshot, w);
     }
 
-    bool is_window_eligible_for_alttab(WindowWrapperBase* base, uint32_t active_ws) const noexcept {
+    bool is_window_eligible_for_alttab(WindowWrapperBase* base) const noexcept {
         if (!base) return false;
+        auto& ws_mgr = WorkspaceManager::instance();
         if (base->wrapper_type == WrapperType::NativeToplevel) {
             auto* w = static_cast<ToplevelWrapper*>(base);
             if (!w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
             if (!w->toplevel->base->surface->mapped || w->is_closing) return false;
             if (w->toplevel->base->surface == m_lock_surface) return false;
-            if (w->workspace_id != active_ws) return false;
             const char* aid = w->toplevel->app_id;
             if (aid && (std::string_view(aid) == "tinexus-launcher" ||
                         std::string_view(aid) == "launcher" ||
                         std::string_view(aid) == tinexus::common::dbus::service::Launcher)) {
                 return false;
             }
-            return true;
+            const Workspace* ws = ws_mgr.get_workspace(w->workspace_id);
+            return ws != nullptr && (ws->kind == WorkspaceKind::Desktop || ws->kind == WorkspaceKind::Fullscreen);
         }
         if (base->wrapper_type == WrapperType::Xwayland) {
             auto* xw = static_cast<XwaylandWrapper*>(base);
             if (!xw->xsurface || !xw->xsurface->surface || !xw->xsurface->surface->mapped || xw->is_closing) return false;
-            return xw->workspace_id == active_ws;
+            const Workspace* ws = ws_mgr.get_workspace(xw->workspace_id);
+            return ws != nullptr && (ws->kind == WorkspaceKind::Desktop || ws->kind == WorkspaceKind::Fullscreen);
         }
         return false;
+    }
+
+    uint32_t resolve_wrapper_workspace_id(WindowWrapperBase* base) const noexcept {
+        if (!base) return 0;
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            return static_cast<ToplevelWrapper*>(base)->workspace_id;
+        }
+        if (base->wrapper_type == WrapperType::Xwayland) {
+            return static_cast<XwaylandWrapper*>(base)->workspace_id;
+        }
+        return 0;
     }
 
     void focus_wrapper_any(WindowWrapperBase* base) noexcept {
         if (!base) return;
         m_in_alttab = true;
+        const uint32_t target_ws = resolve_wrapper_workspace_id(base);
+        auto& ws_mgr = WorkspaceManager::instance();
+        if (target_ws != 0 && target_ws != ws_mgr.active_workspace_id() && ws_mgr.get_workspace(target_ws)) {
+            const bool prev_suppress = m_suppress_workspace_focus_sync;
+            m_suppress_workspace_focus_sync = true;
+            ws_mgr.switch_workspace(target_ws);
+            m_suppress_workspace_focus_sync = prev_suppress;
+        }
         if (base->wrapper_type == WrapperType::NativeToplevel) {
             auto* w = static_cast<ToplevelWrapper*>(base);
             if (w->state_machine.state() == WindowState::Minimized) {
@@ -2635,22 +2742,21 @@ private:
             broadcast_alttab_state(false);
             return;
         }
-        const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
 
         if (m_alttab_snapshot.empty()) {
             for (WindowWrapperBase* w : m_focus_mru) {
-                if (is_window_eligible_for_alttab(w, active_ws)) {
+                if (is_window_eligible_for_alttab(w)) {
                     m_alttab_snapshot.push_back(w);
                 }
             }
             for (const auto& w : m_toplevels) {
-                if (w && is_window_eligible_for_alttab(w.get(), active_ws) &&
+                if (w && is_window_eligible_for_alttab(w.get()) &&
                     std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), w.get()) == m_alttab_snapshot.end()) {
                     m_alttab_snapshot.push_back(w.get());
                 }
             }
             for (const auto& xw : m_xwayland_surfaces) {
-                if (xw && is_window_eligible_for_alttab(xw.get(), active_ws) &&
+                if (xw && is_window_eligible_for_alttab(xw.get()) &&
                     std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), xw.get()) == m_alttab_snapshot.end()) {
                     m_alttab_snapshot.push_back(xw.get());
                 }
@@ -4027,9 +4133,13 @@ private:
                 FrameScheduler::instance().set_target_refresh_rate(
                     static_cast<uint32_t>(std::max(1L, std::lround(static_cast<double>(eff_mhz) / 1000.0))));
 
-                if (m_cursor_mgr) {
-                    wlr_xcursor_manager_load(m_cursor_mgr, std::max(1.0f, target->scale));
+                m_cursor_scale = std::max(1.0f, target->scale);
+                for (auto* mgr : m_cursor_size_mgrs) {
+                    if (mgr) {
+                        wlr_xcursor_manager_load(mgr, m_cursor_scale);
+                    }
                 }
+                apply_active_cursor_visual();
                 for (auto& out_ptr : m_outputs) {
                     if (out_ptr && out_ptr->get_wlr_output() == target) {
                         out_ptr->invalidate_backdrop_cache();
@@ -5593,16 +5703,69 @@ private:
 
     bool try_close_active_window() noexcept override {
         const uint32_t active_ws = WorkspaceManager::instance().active_workspace_id();
-        if (m_active_xwayland && !m_active_xwayland->is_closing &&
-            m_active_xwayland->workspace_id == active_ws) {
-            close_xwayland_with_fade(m_active_xwayland);
+        auto matches_active_ws = [active_ws](const auto* w) {
+            if (!w) return false;
+            return w->workspace_id == active_ws ||
+                   WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(w)) == active_ws;
+        };
+
+        if (m_active_xwayland && matches_active_ws(m_active_xwayland)) {
+            if (!m_active_xwayland->is_closing) {
+                close_xwayland_with_fade(m_active_xwayland);
+            }
             return true;
         }
-        if (m_active_toplevel && !m_active_toplevel->is_closing &&
+        if (m_active_toplevel &&
             m_active_toplevel->state_machine.state() != WindowState::Minimized &&
-            m_active_toplevel->workspace_id == active_ws) {
-            close_toplevel_with_fade(m_active_toplevel);
+            matches_active_ws(m_active_toplevel)) {
+            if (!m_active_toplevel->is_closing) {
+                close_toplevel_with_fade(m_active_toplevel);
+            }
             return true;
+        }
+
+        // Dedicated Fullscreen Space (workspace_id >= 100) or focus-less workspace fallback:
+        // Resolve the Space owner window directly so Alt+F4 closes it without opening the Power Dialog.
+        if (const Workspace* ws = WorkspaceManager::instance().active_workspace()) {
+            if (ws->kind == WorkspaceKind::Fullscreen && ws->owner_window_id != 0) {
+                for (const auto& w : m_toplevels) {
+                    if (w && reinterpret_cast<uint64_t>(w.get()) == ws->owner_window_id) {
+                        if (!w->is_closing) {
+                            close_toplevel_with_fade(w.get());
+                        }
+                        return true;
+                    }
+                }
+                for (const auto& xw : m_xwayland_surfaces) {
+                    if (xw && reinterpret_cast<uint64_t>(xw.get()) == ws->owner_window_id) {
+                        if (!xw->is_closing) {
+                            close_xwayland_with_fade(xw.get());
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (active_ws >= 100) {
+            for (auto it = m_toplevels.rbegin(); it != m_toplevels.rend(); ++it) {
+                const auto& w = *it;
+                if (w && w->state_machine.state() != WindowState::Minimized && matches_active_ws(w.get())) {
+                    if (!w->is_closing) {
+                        close_toplevel_with_fade(w.get());
+                    }
+                    return true;
+                }
+            }
+            for (auto it = m_xwayland_surfaces.rbegin(); it != m_xwayland_surfaces.rend(); ++it) {
+                const auto& xw = *it;
+                if (xw && xw->state_machine.state() != WindowState::Minimized && matches_active_ws(xw.get())) {
+                    if (!xw->is_closing) {
+                        close_xwayland_with_fade(xw.get());
+                    }
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -5841,10 +6004,8 @@ private:
         }
 
         wlr_xdg_toplevel_set_resizing(wrapper->toplevel, true);
-        const char* resize_cursor = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        if (resize_cursor) {
-            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, resize_cursor);
-        }
+        wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
+        set_cursor_for_resize_edges(edges);
         log::info("[Window] Started interactive resize grab (edges={})", edges);
     }
 
@@ -5891,10 +6052,7 @@ private:
         m_grab_xwayland = wrapper;
         m_grabbed_toplevel = nullptr;
 
-        const char* resize_cursor = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        if (resize_cursor) {
-            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, resize_cursor);
-        }
+        set_cursor_for_resize_edges(edges);
         log::info("[XWayland] Started interactive resize grab (edges={})", edges);
     }
 
@@ -6456,6 +6614,9 @@ private:
         }
 
         std::string app_id_str = wrapper->toplevel->app_id ? get_canonical_app_id(wrapper->toplevel->app_id) : "";
+        if (!is_launcher && wrapper->backend) {
+            wrapper->backend->clear_pending_launch_for_app(app_id_str);
+        }
         if (!app_id_str.empty() && TinexusServer::instance()) {
             TinexusServer::instance()->notify_app_started(app_id_str);
         }
@@ -6846,6 +7007,9 @@ private:
         }
 
         std::string app_id_str = get_canonical_app_id(app_class);
+        if (wrapper->backend) {
+            wrapper->backend->clear_pending_launch_for_app(app_id_str);
+        }
         if (!app_id_str.empty() && TinexusServer::instance()) {
             TinexusServer::instance()->notify_app_started(app_id_str);
         }
@@ -7422,6 +7586,7 @@ private:
             wrapper->backend->m_alttab_snapshot.clear();
             wrapper->backend->m_alttab_index = 0;
             wrapper->backend->broadcast_alttab_state(false);
+            wrapper->backend->focus_wrapper_any(chosen);
             wrapper->backend->touch_focus_mru(chosen);
         }
 
@@ -7497,11 +7662,491 @@ private:
         }
     }
 
+    struct wlr_xcursor_manager* active_cursor_mgr() const noexcept {
+        if (m_cursor_size_idx < m_cursor_size_mgrs.size() && m_cursor_size_mgrs[m_cursor_size_idx]) {
+            return m_cursor_size_mgrs[m_cursor_size_idx];
+        }
+        return m_cursor_mgr;
+    }
+
+    static int64_t monotonic_ms() noexcept {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<int64_t>(ts.tv_sec) * 1000 + (ts.tv_nsec / 1000000);
+    }
+
+    void set_cursor_shape_xcursor(const char* name) noexcept {
+        if (!m_cursor) return;
+        const char* resolved = (name && *name) ? name : "default";
+        m_current_cursor_name = resolved;
+        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+            if (!wlr_xcursor_manager_get_xcursor(mgr, resolved, m_cursor_scale)) {
+                resolved = wlr_xcursor_manager_get_xcursor(mgr, "left_ptr", m_cursor_scale)
+                    ? "left_ptr" : "default";
+            }
+            wlr_cursor_set_xcursor(m_cursor, mgr, resolved);
+        }
+    }
+
+    const char* resolve_busy_cursor_name() const noexcept {
+        static constexpr const char* kCandidates[] = {
+            "progress", "left_ptr_watch", "watch", "wait"
+        };
+        if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+            for (const char* cand : kCandidates) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, cand, m_cursor_scale)) {
+                    return cand;
+                }
+            }
+        }
+        return "default";
+    }
+
+    void invalidate_client_cursor() noexcept {
+        if (m_client_cursor_destroy_listener.link.next) {
+            wl_list_remove(&m_client_cursor_destroy_listener.link);
+            m_client_cursor_destroy_listener.link.next = nullptr;
+        }
+        m_client_cursor_surface = nullptr;
+    }
+
+    bool is_surface_layer_shell(struct wlr_surface* surface) const noexcept {
+        if (!surface) return false;
+        for (const auto* ls : m_layer_surfaces) {
+            if (ls && ls->layer_surface && ls->layer_surface->surface == surface) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static std::string extract_canonical_launch_id(const std::string& raw) {
+        std::istringstream iss(raw);
+        std::string tok;
+        std::string exe;
+        while (iss >> tok) {
+            if (tok == "env") continue;
+            if (tok.find('=') != std::string::npos) continue;
+            exe = tok;
+            break;
+        }
+        if (exe.empty()) exe = raw;
+        const size_t slash = exe.find_last_of('/');
+        if (slash != std::string::npos) {
+            exe = exe.substr(slash + 1);
+        }
+        return get_canonical_app_id(exe);
+    }
+
+    void prune_expired_launches_locked(int64_t now_ms) noexcept {
+        std::erase_if(m_pending_launches, [now_ms](const PendingLaunch& p) {
+            return now_ms >= p.deadline_ms;
+        });
+    }
+
+    static int handle_launch_cursor_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const int64_t now_ms = monotonic_ms();
+        self->prune_expired_launches_locked(now_ms);
+        if (self->m_pending_launches.empty()) {
+            self->m_current_cursor_name = "default";
+            self->apply_active_cursor_visual();
+        } else if (self->m_launch_cursor_timer) {
+            int64_t min_rem = 8000;
+            for (const auto& p : self->m_pending_launches) {
+                min_rem = std::min(min_rem, std::max<int64_t>(50, p.deadline_ms - now_ms));
+            }
+            wl_event_source_timer_update(self->m_launch_cursor_timer, static_cast<int>(min_rem));
+        }
+        return 0;
+    }
+
+    void notify_app_launching(const std::string& app_id) noexcept override {
+        if (m_shutting_down) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        const std::string canon = extract_canonical_launch_id(app_id);
+        if (canon.empty()) return;
+        bool found = false;
+        for (auto& p : m_pending_launches) {
+            if (p.canonical_app_id == canon) {
+                p.deadline_ms = now_ms + 8000;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            m_pending_launches.push_back({canon, now_ms + 8000});
+        }
+        if (m_launch_cursor_timer) {
+            wl_event_source_timer_update(m_launch_cursor_timer, 8000);
+        }
+        apply_active_cursor_visual();
+    }
+
+    void clear_pending_launch_for_app(const std::string& mapped_app_id) noexcept {
+        if (m_pending_launches.empty()) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        const std::string canon = get_canonical_app_id(mapped_app_id);
+        const size_t before = m_pending_launches.size();
+        if (!canon.empty()) {
+            std::erase_if(m_pending_launches, [&canon](const PendingLaunch& p) {
+                return p.canonical_app_id == canon ||
+                       canon.find(p.canonical_app_id) != std::string::npos ||
+                       p.canonical_app_id.find(canon) != std::string::npos;
+            });
+        }
+        if (m_pending_launches.size() == before && m_pending_launches.size() == 1) {
+            m_pending_launches.clear();
+        }
+        if (m_pending_launches.size() != before) {
+            if (m_pending_launches.empty() && m_launch_cursor_timer) {
+                wl_event_source_timer_update(m_launch_cursor_timer, 0);
+            }
+            m_current_cursor_name = "default";
+            apply_active_cursor_visual();
+        }
+    }
+
+    const char* resize_cursor_name_for_edges(uint32_t edges) const noexcept {
+        const bool top = (edges & WLR_EDGE_TOP) != 0;
+        const bool bot = (edges & WLR_EDGE_BOTTOM) != 0;
+        const bool left = (edges & WLR_EDGE_LEFT) != 0;
+        const bool right = (edges & WLR_EDGE_RIGHT) != 0;
+        if ((top && left) || (bot && right)) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "nwse-resize", m_cursor_scale)) {
+                    return "nwse-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if ((top && right) || (bot && left)) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "nesw-resize", m_cursor_scale)) {
+                    return "nesw-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if (left || right) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "ew-resize", m_cursor_scale)) {
+                    return "ew-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        if (top || bot) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, "ns-resize", m_cursor_scale)) {
+                    return "ns-resize";
+                }
+            }
+            return wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+        }
+        return "default";
+    }
+
+    void set_cursor_for_resize_edges(uint32_t edges) noexcept {
+        set_cursor_shape_xcursor(resize_cursor_name_for_edges(edges));
+    }
+
+    void apply_active_cursor_visual() noexcept {
+        if (!m_cursor) return;
+        const int64_t now_ms = monotonic_ms();
+        prune_expired_launches_locked(now_ms);
+        if (!m_pending_launches.empty() && m_cursor_mode == CursorMode::Passthrough &&
+            m_current_cursor_name == "default" && !m_is_locked) {
+            if (struct wlr_xcursor_manager* mgr = active_cursor_mgr()) {
+                wlr_cursor_set_xcursor(m_cursor, mgr, resolve_busy_cursor_name());
+                return;
+            }
+        }
+        if (m_cursor_size_idx == 0 && m_cursor_mode == CursorMode::Passthrough &&
+            m_current_cursor_name == "default" && m_client_cursor_surface) {
+            wlr_cursor_set_surface(m_cursor, m_client_cursor_surface, m_client_cursor_hx, m_client_cursor_hy);
+            return;
+        }
+        set_cursor_shape_xcursor(m_current_cursor_name.c_str());
+    }
+
+    static void handle_seat_request_cursor(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_cursor_listener);
+        auto* event = static_cast<struct wlr_seat_pointer_request_set_cursor_event*>(data);
+        if (!self || !self->m_seat || !event) return;
+        struct wlr_seat_client* focused = self->m_seat->pointer_state.focused_client;
+        if (focused != event->seat_client) {
+            return;
+        }
+        if (self->m_client_cursor_destroy_listener.link.next) {
+            wl_list_remove(&self->m_client_cursor_destroy_listener.link);
+            self->m_client_cursor_destroy_listener.link.next = nullptr;
+        }
+        self->m_client_cursor_surface = event->surface;
+        self->m_client_cursor_hx = event->hotspot_x;
+        self->m_client_cursor_hy = event->hotspot_y;
+        if (self->m_client_cursor_surface) {
+            self->m_client_cursor_destroy_listener.notify = [](struct wl_listener* l, void*) {
+                WlrootsBackend* b = wl_container_of(l, b, m_client_cursor_destroy_listener);
+                if (b->m_client_cursor_destroy_listener.link.next) {
+                    wl_list_remove(&b->m_client_cursor_destroy_listener.link);
+                    b->m_client_cursor_destroy_listener.link.next = nullptr;
+                }
+                b->m_client_cursor_surface = nullptr;
+            };
+            wl_signal_add(&self->m_client_cursor_surface->events.destroy, &self->m_client_cursor_destroy_listener);
+        }
+        if (self->m_cursor_mode == CursorMode::Passthrough &&
+            self->m_cursor_size_idx == 0 &&
+            self->m_current_cursor_name == "default" &&
+            self->m_pending_launches.empty()) {
+            wlr_cursor_set_surface(self->m_cursor, self->m_client_cursor_surface,
+                                   self->m_client_cursor_hx, self->m_client_cursor_hy);
+        }
+    }
+
+    static int handle_cursor_shake_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const int64_t now_ms = monotonic_ms();
+        if (self->m_shake_magnify_target && (now_ms - self->m_last_shake_ms) >= 800) {
+            self->m_shake_magnify_target = false;
+        }
+        bool changed = false;
+        if (self->m_shake_magnify_target) {
+            if (self->m_cursor_size_idx + 1 < kCursorSizeSteps.size()) {
+                ++self->m_cursor_size_idx;
+                changed = true;
+            }
+        } else {
+            if (self->m_cursor_size_idx > 0) {
+                --self->m_cursor_size_idx;
+                changed = true;
+            }
+        }
+        if (changed) {
+            self->apply_active_cursor_visual();
+        }
+        if (self->m_shake_magnify_target || self->m_cursor_size_idx > 0) {
+            if (self->m_cursor_shake_timer) {
+                wl_event_source_timer_update(self->m_cursor_shake_timer, 32);
+            }
+        }
+        return 0;
+    }
+
+    void update_cursor_shake_detector(double new_x, double new_y) noexcept {
+        if (m_cursor_mode != CursorMode::Passthrough) {
+            m_shake_dir = 0;
+            m_shake_seg_dist = 0.0;
+            m_shake_seg_dy = 0.0;
+            m_shake_reversals.clear();
+            m_shake_last_x = new_x;
+            m_shake_last_y = new_y;
+            return;
+        }
+        const int64_t now_ms = monotonic_ms();
+        if (!m_shake_has_prev) {
+            m_shake_has_prev = true;
+            m_shake_last_x = new_x;
+            m_shake_last_y = new_y;
+            m_shake_seg_start_ms = now_ms;
+            m_shake_last_motion_ms = now_ms;
+            return;
+        }
+        const double dx = new_x - m_shake_last_x;
+        const double dy = new_y - m_shake_last_y;
+        m_shake_last_x = new_x;
+        m_shake_last_y = new_y;
+
+        if ((now_ms - m_shake_last_motion_ms) > 260) {
+            m_shake_reversals.clear();
+            m_shake_dir = 0;
+            m_shake_seg_dist = 0.0;
+            m_shake_seg_dy = 0.0;
+            m_shake_seg_start_ms = now_ms;
+        }
+        m_shake_last_motion_ms = now_ms;
+
+        if (std::abs(dx) < 2.0 && std::abs(dy) < 2.0) {
+            return;
+        }
+        m_shake_seg_dy += std::abs(dy);
+        if (std::abs(dx) < 2.0) {
+            return;
+        }
+
+        const int dir = (dx > 0.0) ? 1 : -1;
+        if (m_shake_dir == 0) {
+            m_shake_dir = dir;
+            m_shake_seg_dist = std::abs(dx);
+            m_shake_seg_dy = std::abs(dy);
+            m_shake_seg_start_ms = now_ms;
+            return;
+        }
+        if (dir == m_shake_dir) {
+            m_shake_seg_dist += std::abs(dx);
+            // Sustained unidirectional travel is deliberate panning, not a shake: clear stale reversals.
+            if (m_shake_seg_dist > 340.0 || (now_ms - m_shake_seg_start_ms) > 320) {
+                m_shake_reversals.clear();
+            }
+            return;
+        }
+
+        // Direction reversed: qualify stroke only when rapid, long enough, and predominantly horizontal.
+        const double seg_ms = static_cast<double>(std::max<int64_t>(1, now_ms - m_shake_seg_start_ms));
+        const double speed = m_shake_seg_dist / seg_ms;
+        if (m_shake_seg_dist >= 32.0 && speed >= 0.55 && m_shake_seg_dist > (m_shake_seg_dy * 1.6)) {
+            m_shake_reversals.push_back(now_ms);
+            while (!m_shake_reversals.empty() && (now_ms - m_shake_reversals.front()) > 380) {
+                m_shake_reversals.pop_front();
+            }
+            if (m_shake_reversals.size() >= 4) {
+                m_last_shake_ms = now_ms;
+                m_shake_magnify_target = true;
+                if (m_cursor_shake_timer) {
+                    wl_event_source_timer_update(m_cursor_shake_timer, 16);
+                }
+            }
+        } else if ((now_ms - m_shake_seg_start_ms) > 260) {
+            m_shake_reversals.clear();
+        }
+        m_shake_dir = dir;
+        m_shake_seg_dist = std::abs(dx);
+        m_shake_seg_dy = std::abs(dy);
+        m_shake_seg_start_ms = now_ms;
+    }
+
+    bool is_fullscreen_space_active_on_cursor(double cx, double cy) noexcept {
+        struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, cx, cy);
+        if (!out) out = get_primary_output();
+        if (!out) return false;
+        OutputCompositeInfo info{};
+        query_output_composite_info(out, info);
+        return info.fullscreen_active;
+    }
+
+    bool is_point_blocked_by_overlay(double cx, double cy, bool skip_top_tree) const noexcept {
+        if (!m_overlay_scene) return false;
+        double hx = 0.0, hy = 0.0;
+        struct wlr_scene_node* ov_node = wlr_scene_node_at(&m_overlay_scene->tree.node, cx, cy, &hx, &hy);
+        if (!ov_node) return false;
+        if (skip_top_tree && m_scene_tree_top) {
+            for (struct wlr_scene_node* cur = ov_node; cur != nullptr;
+                 cur = (cur->parent ? &cur->parent->node : nullptr)) {
+                if (cur == &m_scene_tree_top->node) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    uint32_t detect_resize_edges(double cx, double cy, uint32_t active_ws, WindowWrapperBase*& out_wrapper) const noexcept {
+        out_wrapper = nullptr;
+
+        auto hit_box_edges = [cx, cy](int32_t wx, int32_t wy, int32_t w, int32_t h, bool has_ssd) -> uint32_t {
+            if (w <= 0 || h <= 0) return WLR_EDGE_NONE;
+            const double outer_margin = has_ssd ? 4.0 : 2.0;
+            const double lx = cx - static_cast<double>(wx);
+            const double ly = cy - static_cast<double>(wy);
+            if (lx < -outer_margin || lx >= static_cast<double>(w) + outer_margin ||
+                ly < -outer_margin || ly >= static_cast<double>(h) + outer_margin) {
+                return WLR_EDGE_NONE;
+            }
+            // Do not hijack SSD traffic lights or header action strip
+            if (ly >= 2.0 && ly <= 28.0 && lx >= 8.0 && lx <= 76.0) {
+                return WLR_EDGE_NONE;
+            }
+            const double inner_top = has_ssd ? 6.0 : 5.0;
+            const double inner_side = 6.0;
+            const bool near_top    = (ly >= -outer_margin && ly <= inner_top);
+            const bool near_bottom = (ly >= static_cast<double>(h) - inner_side && ly <= static_cast<double>(h) + outer_margin);
+            const bool near_left   = (lx >= -outer_margin && lx <= inner_side);
+            const bool near_right  = (lx >= static_cast<double>(w) - inner_side && lx <= static_cast<double>(w) + outer_margin);
+
+            uint32_t edges = WLR_EDGE_NONE;
+            if (near_top)    edges |= WLR_EDGE_TOP;
+            if (near_bottom) edges |= WLR_EDGE_BOTTOM;
+            if (near_left)   edges |= WLR_EDGE_LEFT;
+            if (near_right)  edges |= WLR_EDGE_RIGHT;
+            return edges;
+        };
+
+        auto is_point_inside_box = [cx, cy](int32_t wx, int32_t wy, int32_t w, int32_t h) -> bool {
+            return cx >= wx && cx < wx + w && cy >= wy && cy < wy + h;
+        };
+
+        // Determine if an active window or scene node directly under cursor matches;
+        // check front-to-back across visible windows so occluded edges are never grabbed.
+        struct Candidate {
+            WindowWrapperBase* base{nullptr};
+            int32_t x{0}, y{0}, w{0}, h{0};
+            bool has_ssd{false};
+            bool active{false};
+        };
+        std::vector<Candidate> cands;
+        for (const auto& t : m_toplevels) {
+            if (!t || !t->toplevel || !t->toplevel->base || !t->scene_tree) continue;
+            if (t->is_closing || t->is_fullscreen || t->is_maximized) continue;
+            if (t->workspace_id != active_ws || t->state_machine.state() == WindowState::Minimized) continue;
+            int32_t gw = t->toplevel->base->current.geometry.width;
+            int32_t gh = t->toplevel->base->current.geometry.height;
+            if (gw <= 0 || gh <= 0) continue;
+            int32_t total_w = t->frame ? (gw + 2) : gw;
+            int32_t total_h = t->frame ? (gh + 30) : gh;
+            cands.push_back({t.get(), t->scene_tree->node.x, t->scene_tree->node.y, total_w, total_h, t->frame != nullptr, m_active_toplevel == t.get()});
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || !xw->xsurface || !xw->scene_tree) continue;
+            if (xw->is_closing || xw->is_fullscreen || xw->is_maximized) continue;
+            if (xw->workspace_id != active_ws || xw->state_machine.state() == WindowState::Minimized) continue;
+            int32_t gw = xw->xsurface->width;
+            int32_t gh = xw->xsurface->height;
+            if (gw <= 0 || gh <= 0) continue;
+            int32_t total_w = xw->frame ? (gw + 2) : gw;
+            int32_t total_h = xw->frame ? (gh + 30) : gh;
+            cands.push_back({xw.get(), xw->scene_tree->node.x, xw->scene_tree->node.y, total_w, total_h, xw->frame != nullptr, m_active_xwayland == xw.get()});
+        }
+
+        // Check active window first so its outer 8px gutter beats inactive windows directly behind it,
+        // unless another higher window's body actually covers the cursor point.
+        std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
+            return a.active && !b.active;
+        });
+
+        for (size_t i = 0; i < cands.size(); ++i) {
+            const auto& c = cands[i];
+            const uint32_t edges = hit_box_edges(c.x, c.y, c.w, c.h, c.has_ssd);
+            if (edges != WLR_EDGE_NONE) {
+                bool occluded = false;
+                for (size_t j = 0; j < i; ++j) {
+                    if (is_point_inside_box(cands[j].x, cands[j].y, cands[j].w, cands[j].h)) {
+                        occluded = true;
+                        break;
+                    }
+                }
+                if (!occluded) {
+                    out_wrapper = c.base;
+                    return edges;
+                }
+            }
+            if (is_point_inside_box(c.x, c.y, c.w, c.h)) {
+                return WLR_EDGE_NONE;
+            }
+        }
+        return WLR_EDGE_NONE;
+    }
+
     static void handle_cursor_motion(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_cursor_motion_listener);
         auto* event = static_cast<struct wlr_pointer_motion_event*>(data);
         self->note_user_activity();
         wlr_cursor_move(self->m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
+        self->update_cursor_shake_detector(self->m_cursor->x, self->m_cursor->y);
         self->process_cursor_motion(event->time_msec);
     }
 
@@ -7510,13 +8155,13 @@ private:
         auto* event = static_cast<struct wlr_pointer_motion_absolute_event*>(data);
         self->note_user_activity();
         wlr_cursor_warp_absolute(self->m_cursor, &event->pointer->base, event->x, event->y);
+        self->update_cursor_shake_detector(self->m_cursor->x, self->m_cursor->y);
         self->process_cursor_motion(event->time_msec);
     }
 
     void process_cursor_motion(uint32_t time) {
-        if (m_cursor_mode == CursorMode::Passthrough) {
-            wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "default");
-        }
+        const bool skip_top_overlay = is_fullscreen_space_active_on_cursor(m_cursor->x, m_cursor->y);
+        FocusManager::instance().set_skip_overlay_tree(skip_top_overlay ? m_scene_tree_top : nullptr);
 
         if (m_cursor_mode == CursorMode::Move && m_grabbed_toplevel != nullptr) {
             // Drag > 8px triggers un-snap / un-maximize
@@ -7699,11 +8344,12 @@ private:
             FocusManager::instance().update_pointer_focus(pick, time);
         }
 
-        // Update SSD traffic-light hover state and resize edge cursor when in passthrough
+        // Update SSD traffic-light hover state and CSD/SSD resize edge cursor when in passthrough
         if (m_cursor_mode == CursorMode::Passthrough && m_scene) {
             double hx = 0.0, hy = 0.0;
             struct wlr_scene_node* hover_node = nullptr;
-            if (m_overlay_scene) {
+            const bool blocked_by_ov = is_point_blocked_by_overlay(m_cursor->x, m_cursor->y, skip_top_overlay);
+            if (m_overlay_scene && blocked_by_ov) {
                 hover_node = wlr_scene_node_at(
                     &m_overlay_scene->tree.node, m_cursor->x, m_cursor->y, &hx, &hy);
             }
@@ -7713,23 +8359,31 @@ private:
             }
             HitTarget ht = TinexusDecorationManager::instance().handle_cursor_motion(
                 hover_node, m_cursor->x, m_cursor->y);
-            if (m_cursor_mgr) {
+            const bool over_layer_shell = is_surface_layer_shell(pick.surface);
+            uint32_t hover_edges = WLR_EDGE_NONE;
+            if (!over_layer_shell) {
                 switch (ht) {
-                    case HitTarget::BorderTop:
-                        wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "top_side");
-                        break;
-                    case HitTarget::BorderBottom:
-                        wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "bottom_side");
-                        break;
-                    case HitTarget::BorderLeft:
-                        wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "left_side");
-                        break;
-                    case HitTarget::BorderRight:
-                        wlr_cursor_set_xcursor(m_cursor, m_cursor_mgr, "right_side");
-                        break;
-                    default:
-                        break;
+                    case HitTarget::BorderTop:         hover_edges = WLR_EDGE_TOP; break;
+                    case HitTarget::BorderBottom:      hover_edges = WLR_EDGE_BOTTOM; break;
+                    case HitTarget::BorderLeft:        hover_edges = WLR_EDGE_LEFT; break;
+                    case HitTarget::BorderRight:       hover_edges = WLR_EDGE_RIGHT; break;
+                    case HitTarget::BorderTopLeft:     hover_edges = WLR_EDGE_TOP | WLR_EDGE_LEFT; break;
+                    case HitTarget::BorderTopRight:    hover_edges = WLR_EDGE_TOP | WLR_EDGE_RIGHT; break;
+                    case HitTarget::BorderBottomLeft:  hover_edges = WLR_EDGE_BOTTOM | WLR_EDGE_LEFT; break;
+                    case HitTarget::BorderBottomRight: hover_edges = WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT; break;
+                    default: break;
                 }
+                if (hover_edges == WLR_EDGE_NONE && !blocked_by_ov && !m_is_locked) {
+                    WindowWrapperBase* unused_target = nullptr;
+                    hover_edges = detect_resize_edges(
+                        m_cursor->x, m_cursor->y, WorkspaceManager::instance().active_workspace_id(), unused_target);
+                }
+            }
+            if (hover_edges != WLR_EDGE_NONE) {
+                set_cursor_for_resize_edges(hover_edges);
+            } else {
+                m_current_cursor_name = "default";
+                apply_active_cursor_visual();
             }
         }
 
@@ -7744,12 +8398,30 @@ private:
 
         // Click-to-focus: on button press, find window from clicked scene node, focus & raise it
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            const bool skip_top_overlay = self->is_fullscreen_space_active_on_cursor(self->m_cursor->x, self->m_cursor->y);
+            FocusManager::instance().set_skip_overlay_tree(skip_top_overlay ? self->m_scene_tree_top : nullptr);
             if (self->m_is_locked && self->m_lock_surface != nullptr) {
                 FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
             } else {
+                const bool blocked_by_ov = self->is_point_blocked_by_overlay(self->m_cursor->x, self->m_cursor->y, skip_top_overlay);
+                const bool exclusive_overlay = self->has_exclusive_overlay_surface();
+                if (!blocked_by_ov && !exclusive_overlay && event->button == 0x110 /* BTN_LEFT */) {
+                    WindowWrapperBase* resize_target = nullptr;
+                    const uint32_t edges = self->detect_resize_edges(
+                        self->m_cursor->x, self->m_cursor->y, WorkspaceManager::instance().active_workspace_id(), resize_target);
+                    if (edges != WLR_EDGE_NONE && resize_target != nullptr) {
+                        if (resize_target->wrapper_type == WrapperType::NativeToplevel) {
+                            self->focus_toplevel(static_cast<ToplevelWrapper*>(resize_target));
+                        } else if (resize_target->wrapper_type == WrapperType::Xwayland) {
+                            self->focus_xwayland(static_cast<XwaylandWrapper*>(resize_target));
+                        }
+                        self->request_resize(resize_target, edges);
+                        return;
+                    }
+                }
                 double sx{0.0}, sy{0.0};
                 struct wlr_scene_node* node = nullptr;
-                if (self->m_overlay_scene) {
+                if (self->m_overlay_scene && blocked_by_ov) {
                     node = wlr_scene_node_at(
                         &self->m_overlay_scene->tree.node,
                         self->m_cursor->x, self->m_cursor->y, &sx, &sy);
@@ -7761,7 +8433,6 @@ private:
                 }
                 if (node) {
                     ToplevelWrapper* clicked_wrapper = self->find_toplevel_from_node(node);
-                    const bool exclusive_overlay = self->has_exclusive_overlay_surface();
                     if (clicked_wrapper != nullptr) {
                         const char* app_name = (clicked_wrapper->toplevel && clicked_wrapper->toplevel->app_id)
                             ? clicked_wrapper->toplevel->app_id : "unknown";
@@ -7883,7 +8554,8 @@ private:
                 self->m_grabbed_toplevel = nullptr;
                 self->m_grab_xwayland = nullptr;
                 self->m_grab_edges = 0;
-                wlr_cursor_set_xcursor(self->m_cursor, self->m_cursor_mgr, "default");
+                self->m_current_cursor_name = "default";
+                self->apply_active_cursor_visual();
             }
         }
 
