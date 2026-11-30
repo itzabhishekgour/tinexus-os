@@ -1,7 +1,10 @@
 #include "PolkitAgentBridge.hpp"
+#include <common/AppearanceUtils.hpp>
+#include <common/DBusNames.hpp>
 #include <common/logger.hpp>
 #include <polkitqt1-subject.h>
 #include <QtCore/QCoreApplication>
+#include <QtDBus/QDBusConnection>
 #include <QtQuick/QQuickWindow>
 #include <systemd/sd-login.h>
 #include <pwd.h>
@@ -48,6 +51,15 @@ PolkitAgentBridge::PolkitAgentBridge(QObject* parent)
     m_listener = new TinexusPolkitListener(this, this);
     m_regTimer.setInterval(500);
     connect(&m_regTimer, &QTimer::timeout, this, &PolkitAgentBridge::tryRegister);
+    reloadAppearance();
+    if (auto bus = QDBusConnection::sessionBus(); bus.isConnected()) {
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
+                    QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
+                    QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+    }
 }
 
 PolkitAgentBridge::~PolkitAgentBridge() {
@@ -347,6 +359,20 @@ void PolkitAgentBridge::setWindowInteractive(bool interactive) {
             ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
         }
 #endif
+    }
+}
+
+void PolkitAgentBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
+    if (m_darkMode != st.dark_mode || m_accentColor != nextAccent ||
+        m_accentIndex != st.accent_index || m_accentBtnText != nextBtnText) {
+        m_darkMode = st.dark_mode;
+        m_accentColor = nextAccent;
+        m_accentIndex = st.accent_index;
+        m_accentBtnText = nextBtnText;
+        emit appearanceChanged();
     }
 }
 

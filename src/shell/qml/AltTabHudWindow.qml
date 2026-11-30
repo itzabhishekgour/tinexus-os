@@ -15,6 +15,9 @@ Window {
     readonly property int itemCount: (typeof bridge !== "undefined" && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
     readonly property int cardWidth: Math.max(260, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 32)
     readonly property int cardHeight: 146
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width: Screen.width > 0 ? Screen.width : 1920
     height: Screen.height > 0 ? Screen.height : 1080
@@ -86,10 +89,10 @@ Window {
         }
     }
 
-    // Full-screen subtle dark scrim behind the centered glass switcher
+    // Full-screen subtle scrim behind the centered glass switcher
     Rectangle {
         anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.28 * hudWindow.fadeOpacity)
+        color: Qt.rgba(0, 0, 0, (hudWindow.isDark ? 0.28 : 0.16) * hudWindow.fadeOpacity)
     }
 
     Item {
@@ -106,9 +109,9 @@ Window {
             materialType: "popover"
             cornerRadius: 20
             blurAmount: 32
-            fluidOpacity: 0.72
+            fluidOpacity: hudWindow.isDark ? 0.82 : 0.86
             shadowEnabled: true
-            topSpecularOpacity: 0.16
+            topSpecularOpacity: hudWindow.isDark ? 0.16 : 0.45
         }
 
         Column {
@@ -134,8 +137,8 @@ Window {
                     height: hudWindow.tileH
                     radius: 14
                     visible: hudWindow.itemCount > 0
-                    color: Qt.rgba(1, 1, 1, 0.16)
-                    border.color: (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
+                    color: hudWindow.acc.selected_tint
+                    border.color: hudWindow.acc.primary
                     border.width: 1.5
 
                     Behavior on x {
@@ -188,8 +191,8 @@ Window {
                                 Behavior on scale {
                                     SpringAnimation { spring: 6.2; damping: 0.86; epsilon: 0.002 }
                                 }
-                                color: tileDelegate.isSelected ? Qt.rgba(0.04, 0.52, 1.0, 0.35) : Qt.rgba(1, 1, 1, 0.12)
-                                border.color: Qt.rgba(1, 1, 1, 0.22)
+                                color: tileDelegate.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
+                                border.color: hudWindow.pal.borderHairline
                                 border.width: 1
 
                                 Text {
@@ -198,7 +201,7 @@ Window {
                                         var label = (modelData.title && modelData.title.length > 0) ? modelData.title : (modelData.appId || "A");
                                         return label.substring(0, 1).toUpperCase();
                                     }
-                                    color: "#FFFFFF"
+                                    color: hudWindow.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 22
                                     font.weight: Font.Bold
@@ -214,7 +217,7 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 maximumLineCount: 1
-                color: "#FFFFFF"
+                color: hudWindow.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold

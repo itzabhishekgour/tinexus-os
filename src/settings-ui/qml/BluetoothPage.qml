@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -37,7 +41,7 @@ ScrollView {
 
                     Text {
                         text: "Bluetooth"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
@@ -45,7 +49,7 @@ ScrollView {
                         text: !bridge.bluetoothAvailable
                               ? "No Bluetooth controller detected on this hardware."
                               : (bridge.bluetoothEnabled ? ("Discoverable as " + bridge.bluetoothAdapterName) : "Bluetooth is turned off.")
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideRight
                         Layout.fillWidth: true
@@ -67,7 +71,7 @@ ScrollView {
 
             Text {
                 text: "MY DEVICES & NEARBY"
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 Layout.leftMargin: 6
@@ -97,7 +101,7 @@ ScrollView {
                 anchors.fill: parent
                 anchors.margins: 10
                 text: bridge.bluetoothErrorMessage
-                color: "#ff6961"
+                color: root.pal.error
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
@@ -117,7 +121,7 @@ ScrollView {
                 Text {
                     visible: bridge.bluetoothDevices.length === 0
                     text: "No paired or nearby Bluetooth devices found. Click Scan Devices to search."
-                    color: "#86868b"
+                    color: root.pal.textSecondary
                     font.pixelSize: 12
                     Layout.margins: 16
                 }

@@ -99,6 +99,9 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString toastMessage READ toastMessage NOTIFY toastContentChanged)
     Q_PROPERTY(QString toastIcon READ toastIcon NOTIFY toastContentChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
+    Q_PROPERTY(QString themeMode READ themeMode NOTIFY appearanceChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
     Q_PROPERTY(bool alttabVisible READ alttabVisible NOTIFY alttabChanged)
     Q_PROPERTY(int alttabIndex READ alttabIndex NOTIFY alttabChanged)
@@ -240,6 +243,7 @@ public:
     Q_INVOKABLE void syncAltTabBlur(bool visible, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
     Q_INVOKABLE void evaluateBatteryWarnings(int pct, bool charging);
+    Q_INVOKABLE void toggleDarkMode();
 
 public slots:
     void onNotificationAdded(uint id, const QString& appName, const QString& appIcon,
@@ -248,6 +252,9 @@ public slots:
     void reloadAppearance();
 
     QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
+    QString themeMode() const { return m_themeMode; }
     bool darkMode() const { return m_darkMode; }
     bool alttabVisible() const { return m_alttabVisible; }
     int alttabIndex() const { return m_alttabIndex; }
@@ -398,7 +405,10 @@ private:
     QRegion m_lastBlurRegion;
     bool    m_blurEnabled{true};
     int     m_blurRadius{28};
-    QString m_accentColor{QStringLiteral("#0A84FF")};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int     m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
+    QString m_themeMode{QStringLiteral("Dark")};
     bool    m_darkMode{true};
     bool    m_alttabVisible{false};
     int     m_alttabIndex{0};

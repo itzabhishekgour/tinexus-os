@@ -1,11 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     signal requestWifiPassword(string ssid)
 
@@ -31,7 +36,7 @@ ScrollView {
                 MacSquircleIcon {
                     iconSize: 36
                     glyphSize: 18
-                    iconColor: "#0A84FF"
+                    iconColor: root.acc.primary
                     iconId: "wifi"
                 }
 
@@ -41,14 +46,14 @@ ScrollView {
 
                     Text {
                         text: "Wi-Fi"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
 
                     Text {
                         text: "Set up Wi-Fi to wirelessly connect your computer to the internet. Turn on Wi-Fi, then choose a network to join."
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -70,7 +75,7 @@ ScrollView {
 
             Text {
                 text: "CURRENT CONNECTION"
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 Layout.leftMargin: 6
@@ -91,7 +96,7 @@ ScrollView {
                         width: 8
                         height: 8
                         radius: 4
-                        color: "#30d158"
+                        color: root.pal.success
                     }
 
                     ColumnLayout {
@@ -100,14 +105,14 @@ ScrollView {
 
                         Text {
                             text: bridge.connectedSsid
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Medium
                         }
 
                         Text {
                             text: "Connected  •  " + (bridge.ipAddress.length > 0 ? bridge.ipAddress : "Active")
-                            color: "#86868b"
+                            color: root.pal.textSecondary
                             font.pixelSize: 11
                         }
                     }
@@ -117,12 +122,12 @@ ScrollView {
                         width: 12; height: 14
                         Rectangle {
                             x: 2; y: 6; width: 8; height: 8; radius: 1.5
-                            color: "#86868b"
+                            color: root.pal.textSecondary
                         }
                         Rectangle {
                             x: 4; y: 1; width: 4; height: 6; radius: 2
                             color: "transparent"
-                            border.color: "#86868b"; border.width: 1.5
+                            border.color: root.pal.textSecondary; border.width: 1.5
                         }
                     }
 
@@ -130,6 +135,10 @@ ScrollView {
                     Canvas {
                         width: 18; height: 14
                         property int bars: bridge.connectedSignalBars > 0 ? bridge.connectedSignalBars : 4
+                        property string activeCol: root.pal.textPrimary
+                        property string inactiveCol: root.pal.borderHairline
+                        onActiveColChanged: requestPaint()
+                        onInactiveColChanged: requestPaint()
                         onBarsChanged: requestPaint()
                         Component.onCompleted: requestPaint()
                         onPaint: {
@@ -139,13 +148,13 @@ ScrollView {
                             var radii = [4, 6.5, 9, 11.5]
                             for (var i = 0; i < 4; i++) {
                                 ctx.beginPath()
-                                ctx.strokeStyle = i < bars ? "#f5f5f7" : "#48484c"
+                                ctx.strokeStyle = i < bars ? activeCol : inactiveCol
                                 ctx.lineWidth = 1.5
                                 ctx.arc(cx, cy, radii[i], Math.PI * 1.25, Math.PI * 1.75, false)
                                 ctx.stroke()
                             }
                             ctx.beginPath()
-                            ctx.fillStyle = "#f5f5f7"
+                            ctx.fillStyle = activeCol
                             ctx.arc(cx, cy, 1.5, 0, 2 * Math.PI)
                             ctx.fill()
                         }
@@ -172,7 +181,7 @@ ScrollView {
 
             Text {
                 text: "KNOWN NETWORKS"
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 Layout.leftMargin: 6
@@ -190,14 +199,14 @@ ScrollView {
 
                     Text {
                         text: "✓"
-                        color: "#f5f5f7"
+                        color: root.acc.primary
                         font.pixelSize: 13
                         font.bold: true
                     }
 
                     Text {
                         text: bridge.connectedSsid
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.Normal
                         Layout.fillWidth: true
@@ -208,12 +217,12 @@ ScrollView {
                         width: 12; height: 14
                         Rectangle {
                             x: 2; y: 6; width: 8; height: 8; radius: 1.5
-                            color: "#86868b"
+                            color: root.pal.textSecondary
                         }
                         Rectangle {
                             x: 4; y: 1; width: 4; height: 6; radius: 2
                             color: "transparent"
-                            border.color: "#86868b"; border.width: 1.5
+                            border.color: root.pal.textSecondary; border.width: 1.5
                         }
                     }
 
@@ -221,6 +230,10 @@ ScrollView {
                     Canvas {
                         width: 18; height: 14
                         property int bars: bridge.connectedSignalBars > 0 ? bridge.connectedSignalBars : 4
+                        property string activeCol: root.pal.textPrimary
+                        property string inactiveCol: root.pal.borderHairline
+                        onActiveColChanged: requestPaint()
+                        onInactiveColChanged: requestPaint()
                         onBarsChanged: requestPaint()
                         Component.onCompleted: requestPaint()
                         onPaint: {
@@ -230,13 +243,13 @@ ScrollView {
                             var radii = [4, 6.5, 9, 11.5]
                             for (var i = 0; i < 4; i++) {
                                 ctx.beginPath()
-                                ctx.strokeStyle = i < bars ? "#f5f5f7" : "#48484c"
+                                ctx.strokeStyle = i < bars ? activeCol : inactiveCol
                                 ctx.lineWidth = 1.5
                                 ctx.arc(cx, cy, radii[i], Math.PI * 1.25, Math.PI * 1.75, false)
                                 ctx.stroke()
                             }
                             ctx.beginPath()
-                            ctx.fillStyle = "#f5f5f7"
+                            ctx.fillStyle = activeCol
                             ctx.arc(cx, cy, 1.5, 0, 2 * Math.PI)
                             ctx.fill()
                         }
@@ -246,14 +259,14 @@ ScrollView {
                         width: 22
                         height: 22
                         radius: 11
-                        color: optArea.containsMouse ? "#18ffffff" : "transparent"
-                        border.color: "#24ffffff"
+                        color: optArea.containsMouse ? root.pal.hoverFill : "transparent"
+                        border.color: root.pal.borderHairline
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: "···"
-                            color: "#86868b"
+                            color: root.pal.textSecondary
                             font.pixelSize: 12
                             font.bold: true
                         }
@@ -283,7 +296,7 @@ ScrollView {
 
                 Text {
                     text: "OTHER NETWORKS"
-                    color: "#86868b"
+                    color: root.pal.textSecondary
                     font.pixelSize: 11
                     font.weight: Font.Medium
                 }
@@ -292,7 +305,7 @@ ScrollView {
 
                 Text {
                     text: bridge.isScanning ? "Scanning..." : "Scan"
-                    color: "#0A84FF"
+                    color: root.acc.primary
                     font.pixelSize: 11
                     font.weight: Font.Medium
 
@@ -325,7 +338,7 @@ ScrollView {
                                 Layout.fillWidth: true
                                 height: 40
                                 radius: 6
-                                color: rowHoverArea.containsMouse ? "#0cffffff" : "transparent"
+                                color: rowHoverArea.containsMouse ? root.pal.hoverFill : "transparent"
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -335,7 +348,7 @@ ScrollView {
 
                                     Text {
                                         text: modelData.ssid.length > 0 ? modelData.ssid : "<Hidden Network>"
-                                        color: "#f5f5f7"
+                                        color: root.pal.textPrimary
                                         font.pixelSize: 13
                                         font.weight: Font.Normal
                                         Layout.fillWidth: true
@@ -362,12 +375,12 @@ ScrollView {
                                         visible: modelData.secured
                                         Rectangle {
                                             x: 2; y: 5; width: 7; height: 7; radius: 1.5
-                                            color: "#86868b"
+                                            color: root.pal.textSecondary
                                         }
                                         Rectangle {
                                             x: 3.5; y: 0.5; width: 4; height: 5.5; radius: 2
                                             color: "transparent"
-                                            border.color: "#86868b"; border.width: 1.5
+                                            border.color: root.pal.textSecondary; border.width: 1.5
                                         }
                                     }
 
@@ -379,7 +392,7 @@ ScrollView {
                                                 width: 3
                                                 height: 4 + index * 3
                                                 radius: 1
-                                                color: index < modelData.bars ? "#f5f5f7" : "#48484c"
+                                                color: index < modelData.bars ? root.pal.textPrimary : root.pal.borderHairline
                                                 anchors.bottom: parent.bottom
                                             }
                                         }
@@ -390,13 +403,13 @@ ScrollView {
                                         height: 20
                                         radius: 10
                                         color: "transparent"
-                                        border.color: "#1cffffff"
+                                        border.color: root.pal.borderHairline
                                         border.width: 1
 
                                         Text {
                                             anchors.centerIn: parent
                                             text: "···"
-                                            color: "#86868b"
+                                            color: root.pal.textSecondary
                                             font.pixelSize: 11
                                             font.bold: true
                                         }
@@ -422,7 +435,7 @@ ScrollView {
                                 Layout.leftMargin: 12
                                 Layout.rightMargin: 12
                                 height: 1
-                                color: "#12ffffff"
+                                color: root.pal.borderSubtle
                                 visible: index < bridge.wifiNetworks.length - 1
                             }
                         }
@@ -431,7 +444,7 @@ ScrollView {
                     // Empty scan state
                     Text {
                         text: "No wireless networks detected nearby."
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                         visible: bridge.wifiNetworks.length === 0
                         Layout.alignment: Qt.AlignHCenter
@@ -475,7 +488,7 @@ ScrollView {
 
                     Text {
                         text: "Ask to join networks"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.Normal
                     }
@@ -491,7 +504,7 @@ ScrollView {
 
                 Text {
                     text: "Known networks will be joined automatically. If no known networks are available, you will be notified of available networks."
-                    color: "#86868b"
+                    color: root.pal.textSecondary
                     font.pixelSize: 11
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
@@ -502,7 +515,7 @@ ScrollView {
         // Section Title: Wired Ethernet
         Text {
             text: "ETHERNET (WIRED)"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -521,7 +534,7 @@ ScrollView {
                 Text {
                     visible: !bridge.ethernetDevices || bridge.ethernetDevices.length === 0
                     text: "No wired Ethernet adapters detected."
-                    color: "#86868b"
+                    color: root.pal.textSecondary
                     font.pixelSize: 12
                     Layout.margins: 4
                 }
@@ -532,8 +545,8 @@ ScrollView {
                         Layout.fillWidth: true
                         height: 46
                         radius: 6
-                        color: "#1e1e20"
-                        border.color: modelData.connected ? "#4030d158" : "#10ffffff"
+                        color: root.pal.bgSidebar
+                        border.color: modelData.connected ? root.pal.success : root.pal.borderSubtle
                         border.width: 1
 
                         RowLayout {
@@ -546,7 +559,7 @@ ScrollView {
                                 width: 8
                                 height: 8
                                 radius: 4
-                                color: modelData.connected ? "#30d158" : (modelData.carrier ? "#ff9f0a" : "#636366")
+                                color: modelData.connected ? root.pal.success : (modelData.carrier ? root.pal.warning : root.pal.textDisabled)
                             }
 
                             ColumnLayout {
@@ -557,7 +570,7 @@ ScrollView {
                                     text: modelData.device +
                                           (modelData.isUsb ? " (USB Tethering)" : "") +
                                           (modelData.connection && modelData.connection.length > 0 ? ("  •  " + modelData.connection) : "")
-                                    color: "#f5f5f7"
+                                    color: root.pal.textPrimary
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
                                     elide: Text.ElideRight
@@ -574,7 +587,7 @@ ScrollView {
                                         }
                                         return modelData.managed === false ? "Unmanaged interface • Click Connect" : "Cable unplugged"
                                     }
-                                    color: "#86868b"
+                                    color: root.pal.textSecondary
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -599,7 +612,7 @@ ScrollView {
         // Section Title: Physical Adapters
         Text {
             text: "PHYSICAL NETWORK ADAPTERS"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -621,7 +634,7 @@ ScrollView {
 
                     Text {
                         text: "Hardware Interfaces"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.Normal
                     }
@@ -640,8 +653,8 @@ ScrollView {
                         Layout.fillWidth: true
                         height: 36
                         radius: 6
-                        color: "#1e1e20"
-                        border.color: "#10ffffff"
+                        color: root.pal.bgSidebar
+                        border.color: root.pal.borderSubtle
                         border.width: 1
 
                         RowLayout {
@@ -651,7 +664,7 @@ ScrollView {
 
                             Text {
                                 text: modelData.name + (modelData.isWireless ? " (Wi-Fi)" : " (Ethernet)")
-                                color: "#f5f5f7"
+                                color: root.pal.textPrimary
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
                             }
@@ -660,12 +673,12 @@ ScrollView {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: modelData.state === "up" ? "#30d158" : "#ff453a"
+                                color: modelData.state === "up" ? root.pal.success : root.pal.error
                             }
 
                             Text {
                                 text: modelData.state.toUpperCase()
-                                color: modelData.state === "up" ? "#30d158" : "#ff453a"
+                                color: modelData.state === "up" ? root.pal.success : root.pal.error
                                 font.pixelSize: 10
                                 font.bold: true
                             }
@@ -675,7 +688,7 @@ ScrollView {
                             Text {
                                 text: (modelData.ip4.length > 0 ? ("IPv4: " + modelData.ip4) : "No IPv4") +
                                       (modelData.mac && modelData.mac.length > 0 ? ("  •  " + modelData.mac) : "")
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                                 font.family: "monospace"
                             }
@@ -698,9 +711,9 @@ ScrollView {
         focus: true
 
         background: Rectangle {
-            color: "#28282a"
+            color: root.pal.bgCard
             radius: 12
-            border.color: "#20ffffff"
+            border.color: root.pal.borderHairline
             border.width: 1
         }
 
@@ -710,27 +723,27 @@ ScrollView {
 
             Text {
                 text: "Network Details"
-                color: "#f5f5f7"
+                color: root.pal.textPrimary
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#14ffffff" }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "Network Name (SSID):"; color: "#86868b"; font.pixelSize: 12 }
+                Text { text: "Network Name (SSID):"; color: root.pal.textSecondary; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
-                Text { text: bridge.connectedSsid; color: "#f5f5f7"; font.pixelSize: 12; font.weight: Font.Medium }
+                Text { text: bridge.connectedSsid; color: root.pal.textPrimary; font.pixelSize: 12; font.weight: Font.Medium }
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "IPv4 Address:"; color: "#86868b"; font.pixelSize: 12 }
+                Text { text: "IPv4 Address:"; color: root.pal.textSecondary; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
                 Text {
                     text: bridge.ipAddress.length > 0 ? bridge.ipAddress : (bridge.connectedSsid.length > 0 ? "Acquiring IPv4..." : "Not Connected")
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     font.pixelSize: 12
                     font.family: "monospace"
                 }
@@ -738,11 +751,11 @@ ScrollView {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "Hardware Interface:"; color: "#86868b"; font.pixelSize: 12 }
+                Text { text: "Hardware Interface:"; color: root.pal.textSecondary; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
                 Text {
                     text: (bridge.activeInterface && bridge.activeInterface.length > 0) ? bridge.activeInterface : "Disconnected"
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     font.pixelSize: 12
                     font.family: "monospace"
                 }

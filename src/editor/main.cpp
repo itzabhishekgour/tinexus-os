@@ -21,6 +21,7 @@ static QString findEditorQmlPath() {
     const QVector<QString> candidates = {
         appDir + QStringLiteral("/qml/editor/EditorWindow.qml"),
         appDir + QStringLiteral("/qml/EditorWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/editor/qml/EditorWindow.qml"),
         QStringLiteral("/usr/share/tinexus-edit/qml/EditorWindow.qml"),
         QStringLiteral("/workspace/src/editor/qml/EditorWindow.qml"),
         QStringLiteral("src/editor/qml/EditorWindow.qml")

@@ -1,13 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: root
     width: 248
-    readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     // Layer 1 (Base Panel): solid opaque gutter flush with left window frame
-    color: root.isDark ? "#11151C" : "#F3F5F8"
+    color: root.pal.bgSidebar
 
     // Subtle right hairline separator between sidebar gutter and content pane
     Rectangle {
@@ -15,7 +18,7 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: 1
-        color: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+        color: root.pal.borderHairline
     }
 
     property string searchText: ""
@@ -40,8 +43,8 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 10
         radius: 14
-        color: root.isDark ? "#181E29" : "#FFFFFF"
-        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.08)
+        color: root.pal.bgCard
+        border.color: root.pal.borderHairline
         border.width: 1
         clip: true
 
@@ -83,15 +86,15 @@ Rectangle {
                 }
             }
 
-            // ── Search Bar (macOS Spotlight-style Search) ────────────────
+            // ── Search Bar ───────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
                 height: 32
                 radius: 8
-                color: root.isDark ? Qt.rgba(0, 0, 0, 0.28) : "#F2F4F8"
+                color: root.pal.bgCanvas
                 border.color: searchInput.activeFocus
-                              ? (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF")
-                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.10))
+                              ? root.acc.focus_ring
+                              : root.pal.borderHairline
                 border.width: 1
 
                 RowLayout {
@@ -117,7 +120,7 @@ Rectangle {
                         Layout.fillHeight: true
                         verticalAlignment: TextInput.AlignVCenter
                         font.pixelSize: 12
-                        color: root.isDark ? "#F5F5F7" : "#111827"
+                        color: root.pal.textPrimary
                         selectByMouse: true
                         clip: true
                         onTextChanged: {
@@ -140,7 +143,7 @@ Rectangle {
                         Text {
                             anchors.fill: parent
                             text: "Search Settings..."
-                            color: root.isDark ? "#86868B" : "#6B7280"
+                            color: root.pal.textSecondary
                             font.pixelSize: 12
                             verticalAlignment: Text.AlignVCenter
                             elide: Text.ElideRight
@@ -150,7 +153,7 @@ Rectangle {
 
                     Text {
                         text: "×"
-                        color: root.isDark ? "#86868B" : "#6B7280"
+                        color: root.pal.textSecondary
                         font.pixelSize: 13
                         font.bold: true
                         visible: searchInput.text.length > 0
@@ -173,9 +176,7 @@ Rectangle {
                 Layout.fillWidth: true
                 height: 48
                 radius: 8
-                color: profileArea.containsMouse
-                       ? (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
-                       : "transparent"
+                color: profileArea.containsMouse ? root.pal.hoverFill : "transparent"
 
                 RowLayout {
                     anchors.fill: parent
@@ -187,17 +188,14 @@ Rectangle {
                         width: 32
                         height: 32
                         radius: 16
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF" }
-                            GradientStop { position: 1.0; color: "#0062CC" }
-                        }
-                        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.25) : Qt.rgba(0, 0, 0, 0.12)
+                        color: root.acc.primary
+                        border.color: root.pal.borderSubtle
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: typeof bridge !== "undefined" ? bridge.userInitials : "TX"
-                            color: "#FFFFFF"
+                            color: root.acc.btn_text
                             font.pixelSize: 11
                             font.bold: true
                         }
@@ -209,7 +207,7 @@ Rectangle {
 
                         Text {
                             text: typeof bridge !== "undefined" ? bridge.currentUserRealName : "Tinexus User"
-                            color: root.isDark ? "#F5F5F7" : "#111827"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Medium
                             elide: Text.ElideRight
@@ -218,7 +216,7 @@ Rectangle {
 
                         Text {
                             text: "Local Account (" + (typeof bridge !== "undefined" ? bridge.currentUserName : "tinexus") + ")"
-                            color: root.isDark ? "#9898A0" : "#6B7280"
+                            color: root.pal.textSecondary
                             font.pixelSize: 11
                             elide: Text.ElideRight
                             Layout.fillWidth: true
@@ -229,7 +227,7 @@ Rectangle {
                         width: 16
                         height: 16
                         radius: 8
-                        color: "#ff3b30"
+                        color: root.pal.error
                         visible: typeof bridge !== "undefined" && bridge.unverifiedAppsCount > 0
 
                         Text {
@@ -255,7 +253,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.08)
+                color: root.pal.borderSubtle
             }
 
             // ── Navigation Categories List with Papirus Icons ────────────
@@ -271,7 +269,7 @@ Rectangle {
 
                     Text {
                         text: root.searchText.trim() ? "MATCHING CATEGORIES" : ""
-                        color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF"
+                        color: root.acc.primary
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         visible: root.searchText.trim().length > 0
@@ -307,18 +305,14 @@ Rectangle {
                             property bool isSelected: typeof bridge !== "undefined" && bridge.currentPage === modelData.page
 
                             color: isSelected
-                                   ? (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF")
-                                   : (itemArea.pressed
-                                      ? (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09))
-                                      : (itemArea.containsMouse
-                                         ? (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
-                                         : "transparent"))
+                                   ? root.acc.primary
+                                   : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
 
                             Behavior on color {
                                 ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
                             }
 
-                            border.color: isSelected ? Qt.rgba(1, 1, 1, 0.20) : "transparent"
+                            border.color: isSelected ? root.pal.borderSubtle : "transparent"
                             border.width: 1
 
                             RowLayout {
@@ -337,7 +331,7 @@ Rectangle {
 
                                 Text {
                                     text: modelData.name
-                                    color: itemDelegate.isSelected ? "#ffffff" : (root.isDark ? "#ebebf0" : "#1d1d1f")
+                                    color: itemDelegate.isSelected ? root.acc.btn_text : root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 13
                                     font.weight: itemDelegate.isSelected ? Font.DemiBold : Font.Normal
@@ -359,7 +353,7 @@ Rectangle {
                     // Sub-Setting Matches Section when searching
                     Text {
                         text: (root.searchText.trim() && typeof bridge !== "undefined" && bridge.searchResults.length > 0) ? "MATCHED SETTINGS" : ""
-                        color: root.isDark ? "#86868B" : "#6B7280"
+                        color: root.pal.textSecondary
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         visible: text.length > 0
@@ -375,11 +369,7 @@ Rectangle {
                             Layout.fillWidth: true
                             height: 40
                             radius: 8
-                            color: subArea.pressed
-                                   ? (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09))
-                                   : (subArea.containsMouse
-                                      ? (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05))
-                                      : "transparent")
+                            color: subArea.pressed ? root.pal.pressedFill : (subArea.containsMouse ? root.pal.hoverFill : "transparent")
                             Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                             RowLayout {
@@ -394,7 +384,7 @@ Rectangle {
 
                                     Text {
                                         text: modelData.title
-                                        color: root.isDark ? "#F5F5F7" : "#111827"
+                                        color: root.pal.textPrimary
                                         font.pixelSize: 12
                                         font.weight: Font.Medium
                                         elide: Text.ElideRight
@@ -403,7 +393,7 @@ Rectangle {
 
                                     Text {
                                         text: modelData.subtitle
-                                        color: root.isDark ? "#9898A0" : "#6B7280"
+                                        color: root.pal.textSecondary
                                         font.pixelSize: 10
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
@@ -412,7 +402,7 @@ Rectangle {
 
                                 Text {
                                     text: "›"
-                                    color: root.isDark ? "#86868B" : "#6B7280"
+                                    color: root.pal.textSecondary
                                     font.pixelSize: 14
                                 }
                             }
@@ -429,7 +419,7 @@ Rectangle {
 
                     Text {
                         text: "No settings matching \"" + root.searchText + "\""
-                        color: root.isDark ? "#86868B" : "#6B7280"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                         visible: root.searchText.trim().length > 0 && typeof bridge !== "undefined" && bridge.searchResults.length === 0
                         Layout.leftMargin: 10
@@ -441,7 +431,7 @@ Rectangle {
             Text {
                 Layout.alignment: Qt.AlignHCenter
                 text: "Tinexus OS v" + (typeof bridge !== "undefined" ? bridge.platformVersion : "1.0")
-                color: root.isDark ? "#7A7A82" : "#6B7280"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
             }
         }

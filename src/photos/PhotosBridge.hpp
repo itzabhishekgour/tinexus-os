@@ -24,6 +24,8 @@ class PhotosBridge : public QObject {
     Q_PROPERTY(int rotationAngle READ rotationAngle NOTIFY transformChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY themeChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY themeChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY themeChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
 
 public:
@@ -44,7 +46,12 @@ public:
     [[nodiscard]] int rotationAngle() const noexcept { return m_rotationAngle; }
     [[nodiscard]] QString statusMessage() const noexcept { return m_statusMessage; }
     [[nodiscard]] QString accentColor() const noexcept { return m_accentColor; }
+    [[nodiscard]] int accentIndex() const noexcept { return m_accentIndex; }
+    [[nodiscard]] QString accentBtnText() const noexcept { return m_accentBtnText; }
     [[nodiscard]] bool darkMode() const noexcept { return m_darkMode; }
+
+public slots:
+    void loadThemeConfig();
 
     Q_INVOKABLE bool openImage(const QString& path);
     Q_INVOKABLE void openFileDialog();
@@ -63,7 +70,6 @@ signals:
 private:
     void scanFolder(const QString& targetFile);
     void readImageMetadata(const QString& path);
-    void loadThemeConfig();
     void setStatus(const QString& msg);
     static QString formatBytes(qint64 bytes);
 
@@ -76,7 +82,9 @@ private:
     QString m_formatStr;
     int m_rotationAngle{0};
     QString m_statusMessage;
-    QString m_accentColor{QStringLiteral("#0A84FF")};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
     QFileSystemWatcher m_settingsWatcher;
 };

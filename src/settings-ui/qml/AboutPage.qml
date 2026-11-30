@@ -1,11 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     signal requestSystemReport()
 
@@ -19,7 +24,7 @@ ScrollView {
         // Section Title: System Information
         Text {
             text: "SYSTEM INFORMATION"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -49,7 +54,7 @@ ScrollView {
                         MacSquircleIcon {
                             iconSize: 42
                             glyphSize: 22
-                            iconColor: "#0A84FF"
+                            iconColor: root.acc.primary
                             iconText: "T"
                         }
 
@@ -59,14 +64,14 @@ ScrollView {
 
                             Text {
                                 text: "Tinexus OS 1.0 (Aura)"
-                                color: "#f5f5f7"
+                                color: root.pal.textPrimary
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }
 
                             Text {
                                 text: "Version 1.0 (Aura) • Build " + bridge.platformVersion
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -91,7 +96,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -106,7 +111,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.osVersion : "Tinexus Linux (x86_64)"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -121,7 +126,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.cpuModel : "Processor"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -136,7 +141,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.memInfo : "RAM"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -151,7 +156,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.storageInfo : "Storage"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -166,7 +171,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.displayInfo : "Display"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -183,7 +188,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.compositorInfo : "tinexus-comp"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -198,7 +203,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: typeof bridge !== "undefined" ? bridge.graphicsEngine : "Graphics Engine"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -213,7 +218,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: "D-Bus Architecture (sd-bus / io.tinexus.shell.*)"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -228,7 +233,7 @@ ScrollView {
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
                         text: "GPL-2.0 / Apache-2.0"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
                 }
@@ -238,7 +243,7 @@ ScrollView {
         // Section Title: Software Update
         Text {
             text: "SOFTWARE UPDATE"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6

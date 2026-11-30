@@ -13,6 +13,9 @@ Item {
 
     property bool expanded: state === "media"
     state: (typeof bridge !== "undefined" && bridge.notchExpanded) ? "media" : "idle"
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
@@ -38,7 +41,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         materialType: "notch"
         cornerRadius: root.expanded ? 20 : 15
-        fluidOpacity: root.expanded ? 0.72 : 0.64
+        fluidOpacity: root.isDark ? (root.expanded ? 0.82 : 0.72) : (root.expanded ? 0.88 : 0.84)
         shadowEnabled: root.expanded
         Behavior on fluidOpacity {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
@@ -74,8 +77,8 @@ Item {
                 width: Math.max(96, Math.ceil(timeMetrics.advanceWidth) + 16)
                 height: 20
                 radius: 10
-                color: Qt.rgba(0, 0, 0, 0.25)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                color: root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.hoverFill
+                border.color: root.pal.borderSubtle
                 anchors.right: logoAvatar.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
@@ -84,7 +87,7 @@ Item {
                     id: timeText
                     anchors.centerIn: parent
                     text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
-                    color: "#F5F5FA"
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
@@ -98,8 +101,8 @@ Item {
                 width: 22
                 height: 22
                 radius: 11
-                color: avatarMouse.containsMouse ? "#38BDF8" : "#2563EB"
-                border.color: Qt.rgba(147 / 255.0, 197 / 255.0, 253 / 255.0, 0.75)
+                color: avatarMouse.containsMouse ? root.acc.hover : root.acc.primary
+                border.color: Qt.rgba(1, 1, 1, 0.28)
                 border.width: 1.2
                 anchors.centerIn: parent
 
@@ -135,8 +138,8 @@ Item {
                 height: 20
                 radius: 10
                 readonly property bool isOpen: typeof bridge !== "undefined" && bridge.calendarOpen
-                color: (dateMouse.containsMouse || isOpen) ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.25)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                color: (dateMouse.containsMouse || isOpen) ? root.pal.pressedFill : (root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.hoverFill)
+                border.color: root.pal.borderSubtle
                 anchors.left: logoAvatar.right
                 anchors.leftMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
@@ -145,7 +148,7 @@ Item {
                     id: dateText
                     anchors.centerIn: parent
                     text: typeof bridge !== "undefined" ? bridge.currentDate : "Mon, Sep 14"
-                    color: (dateMouse.containsMouse || dateCapsule.isOpen) ? "#38BDF8" : "#F5F5FA"
+                    color: (dateMouse.containsMouse || dateCapsule.isOpen) ? root.acc.primary : root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
@@ -192,12 +195,12 @@ Item {
                         radius: 8
                         anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
-                        color: Qt.rgba(1, 1, 1, 0.08)
-                        border.color: Qt.rgba(1, 1, 1, 0.12)
+                        color: root.pal.hoverFill
+                        border.color: root.pal.borderSubtle
 
                         Image {
                             anchors.centerIn: parent
-                            source: "image://icon/media-optical-audio-symbolic?color=#38BDF8"
+                            source: "image://icon/media-optical-audio-symbolic?color=" + root.acc.primary
                             width: 20
                             height: 20
                             fillMode: Image.PreserveAspectFit
@@ -222,7 +225,7 @@ Item {
                                 width: 2.5
                                 height: modelData.minH
                                 radius: 1.25
-                                color: "#38BDF8"
+                                color: root.acc.primary
                                 anchors.bottom: parent.bottom
 
                                 SequentialAnimation on height {
@@ -250,7 +253,7 @@ Item {
                         Text {
                             id: titleText
                             text: root.mediaTitle
-                            color: "#FFFFFF"
+                            color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 12
                             font.weight: Font.Bold
@@ -260,7 +263,7 @@ Item {
 
                         Text {
                             text: "• " + root.mediaArtist
-                            color: Qt.rgba(1, 1, 1, 0.60)
+                            color: root.pal.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -279,7 +282,7 @@ Item {
                             width: parent.width
                             height: 3
                             radius: 1.5
-                            color: Qt.rgba(1, 1, 1, 0.15)
+                            color: root.pal.borderSubtle
                         }
 
                         // Elapsed fill
@@ -290,8 +293,8 @@ Item {
                             radius: 1.5
                             gradient: Gradient {
                                 orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: "#38BDF8" }
-                                GradientStop { position: 1.0; color: "#818CF8" }
+                                GradientStop { position: 0.0; color: root.acc.primary }
+                                GradientStop { position: 1.0; color: root.acc.hover }
                             }
                         }
                     }
@@ -299,7 +302,7 @@ Item {
                     // Time elapsed indicator
                     Text {
                         text: root.mediaTimeStr
-                        color: Qt.rgba(1, 1, 1, 0.45)
+                        color: root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 10
                     }
@@ -315,7 +318,7 @@ Item {
                         width: 24
                         height: 24
                         radius: 12
-                        color: prevMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                        color: prevMouse.containsMouse ? root.pal.hoverFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
 
                         Image {
@@ -323,7 +326,7 @@ Item {
                             width: 14
                             height: 14
                             source: "image://icon/media-skip-backward-symbolic?color=" +
-                                    (prevMouse.containsMouse ? "#38BDF8" : "#FFFFFF")
+                                    (prevMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -343,17 +346,17 @@ Item {
                         width: 28
                         height: 28
                         radius: 14
-                        color: playMouse.containsMouse ? "#38BDF8" : "#2563EB"
-                        border.color: Qt.rgba(1, 1, 1, 0.20)
+                        color: playMouse.containsMouse ? root.acc.hover : root.acc.primary
+                        border.color: root.pal.borderSubtle
                         anchors.verticalCenter: parent.verticalCenter
 
                         Image {
                             anchors.centerIn: parent
                             width: 14
                             height: 14
-                            source: root.mediaPlaying
-                                    ? "image://icon/media-playback-pause-symbolic?color=#FFFFFF"
-                                    : "image://icon/media-playback-start-symbolic?color=#FFFFFF"
+                            source: (root.mediaPlaying
+                                     ? "image://icon/media-playback-pause-symbolic?color="
+                                     : "image://icon/media-playback-start-symbolic?color=") + root.acc.btn_text
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -373,7 +376,7 @@ Item {
                         width: 24
                         height: 24
                         radius: 12
-                        color: nextMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                        color: nextMouse.containsMouse ? root.pal.hoverFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
 
                         Image {
@@ -381,7 +384,7 @@ Item {
                             width: 14
                             height: 14
                             source: "image://icon/media-skip-forward-symbolic?color=" +
-                                    (nextMouse.containsMouse ? "#38BDF8" : "#FFFFFF")
+                                    (nextMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -401,7 +404,7 @@ Item {
                         width: 20
                         height: 20
                         radius: 10
-                        color: closeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : "transparent"
+                        color: closeMouse.containsMouse ? root.pal.pressedFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
 
                         Image {
@@ -409,7 +412,7 @@ Item {
                             width: 10
                             height: 10
                             source: "image://icon/window-close-symbolic?color=" +
-                                    (closeMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.50).toString())
+                                    (closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
                             fillMode: Image.PreserveAspectFit
                         }
 

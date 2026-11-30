@@ -11,6 +11,8 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 248
     readonly property int cardHeight: Math.min(372, Math.max(88, 56 + (appList.count * 34)))
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -28,9 +30,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.66
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         Column {
@@ -48,7 +50,7 @@ Item {
                     anchors.leftMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Applications"
-                    color: Qt.rgba(1, 1, 1, 0.92)
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -59,7 +61,7 @@ Item {
                     anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
                     text: appList.count.toString() + " installed"
-                    color: Qt.rgba(1, 1, 1, 0.42)
+                    color: root.pal.textSecondary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Normal
@@ -70,7 +72,7 @@ Item {
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.08)
+                color: root.pal.borderSubtle
             }
 
             ListView {
@@ -90,8 +92,8 @@ Item {
                     height: 32
                     radius: 7
                     color: itemMouse.pressed
-                           ? Qt.rgba(1, 1, 1, 0.18)
-                           : (itemMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.11) : "transparent")
+                           ? root.pal.pressedFill
+                           : (itemMouse.containsMouse ? root.pal.hoverFill : "transparent")
 
                     Behavior on color {
                         ColorAnimation { duration: 80 }
@@ -117,7 +119,7 @@ Item {
 
                         Text {
                             text: modelData.name
-                            color: "#FFFFFF"
+                            color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: itemMouse.containsMouse ? Font.Medium : Font.Normal

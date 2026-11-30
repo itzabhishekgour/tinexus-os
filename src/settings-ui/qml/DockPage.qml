@@ -1,13 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
 
-    readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -21,8 +24,8 @@ ScrollView {
             Layout.fillWidth: true
             height: 126
             radius: 12
-            color: Qt.rgba(0.16, 0.17, 0.21, 0.78)
-            border.color: Qt.rgba(1, 1, 1, 0.11)
+            color: root.pal.bgCard
+            border.color: root.pal.borderHairline
             border.width: 1
             clip: true
 
@@ -30,12 +33,12 @@ ScrollView {
             Rectangle {
                 anchors.fill: parent
                 radius: 12
-                opacity: 0.34
+                opacity: root.isDark ? 0.34 : 0.24
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: "#0f172a" }
-                    GradientStop { position: 0.5; color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF" }
-                    GradientStop { position: 1.0; color: "#1e1b4b" }
+                    GradientStop { position: 0.0; color: Qt.darker(root.acc.primary, 1.4) }
+                    GradientStop { position: 0.5; color: root.acc.primary }
+                    GradientStop { position: 1.0; color: Qt.darker(root.acc.hover, 1.3) }
                 }
             }
 
@@ -51,15 +54,15 @@ ScrollView {
                 height: 20
                 width: hintText.implicitWidth + 14
                 radius: 10
-                color: Qt.rgba(0, 0, 0, 0.38)
-                border.color: Qt.rgba(1, 1, 1, 0.14)
+                color: root.pal.glassTint
+                border.color: root.pal.borderHairline
                 border.width: 1
 
                 Text {
                     id: hintText
                     anchors.centerIn: parent
                     text: (typeof bridge !== "undefined" && bridge.dockAutoHide) ? "Auto-Hide Active" : "Always Visible"
-                    color: "#d1d5db"
+                    color: root.pal.textPrimary
                     font.pixelSize: 10
                     font.weight: Font.Medium
                 }
@@ -73,8 +76,8 @@ ScrollView {
                 width: previewRow.implicitWidth + 24
                 height: Math.round(30 * parent.previewScale + 14)
                 radius: Math.round(height * 0.34)
-                color: Qt.rgba(0.11, 0.13, 0.18, 0.78)
-                border.color: Qt.rgba(1, 1, 1, 0.22)
+                color: root.pal.glassTint
+                border.color: root.pal.borderHairline
                 border.width: 1
                 opacity: (typeof bridge !== "undefined" && bridge.dockAutoHide) ? 0.65 : 1.0
 
@@ -130,7 +133,7 @@ ScrollView {
 
         Text {
             text: "SIZE & MAGNIFICATION"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -163,12 +166,12 @@ ScrollView {
 
                             Text {
                                 text: "Dock Icon Size"
-                                color: "#f5f5f7"
+                                color: root.pal.textPrimary
                                 font.pixelSize: 13
                             }
                             Text {
                                 text: "Adjust base icon size between 36 px and 72 px"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -179,7 +182,7 @@ ScrollView {
 
                             Text {
                                 text: "Small"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 10
                             }
 
@@ -197,7 +200,7 @@ ScrollView {
 
                             Text {
                                 text: "Large"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 10
                             }
 
@@ -205,7 +208,7 @@ ScrollView {
                                 width: 42
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(iconSizeSlider._liveValue) + " px"
-                                color: "#f5f5f7"
+                                color: root.pal.textPrimary
                                 font.pixelSize: 11
                             }
                         }
@@ -217,7 +220,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -250,12 +253,12 @@ ScrollView {
 
                             Text {
                                 text: "Magnification Scale"
-                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? "#f5f5f7" : "#86868b"
+                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 13
                             }
                             Text {
                                 text: "Peak icon zoom factor (1.0x – 1.8x)"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -266,7 +269,7 @@ ScrollView {
 
                             Text {
                                 text: "1.0x"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 10
                                 opacity: (typeof bridge === "undefined" || bridge.dockMagnification) ? 0.9 : 0.45
                             }
@@ -286,7 +289,7 @@ ScrollView {
 
                             Text {
                                 text: "1.8x"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 10
                                 opacity: (typeof bridge === "undefined" || bridge.dockMagnification) ? 0.9 : 0.45
                             }
@@ -295,7 +298,7 @@ ScrollView {
                                 width: 42
                                 horizontalAlignment: Text.AlignRight
                                 text: Number(magnifyScaleSlider._liveValue).toFixed(2) + "x"
-                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? "#f5f5f7" : "#86868b"
+                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -306,7 +309,7 @@ ScrollView {
 
         Text {
             text: "BEHAVIOR"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -353,30 +356,9 @@ ScrollView {
 
             Item { Layout.fillWidth: true }
 
-            Rectangle {
-                width: resetTxt.implicitWidth + 24
-                height: 30
-                radius: 8
-                color: resetMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.08)
-                border.color: Qt.rgba(1, 1, 1, 0.14)
-                border.width: 1
-
-                Text {
-                    id: resetTxt
-                    anchors.centerIn: parent
-                    text: "Restore Dock Defaults"
-                    color: "#e5e7eb"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                }
-
-                MouseArea {
-                    id: resetMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (typeof bridge !== "undefined") bridge.resetDockDefaults()
-                }
+            MacButton {
+                text: "Restore Dock Defaults"
+                onClicked: if (typeof bridge !== "undefined") bridge.resetDockDefaults()
             }
         }
 

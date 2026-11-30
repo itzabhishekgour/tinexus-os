@@ -467,6 +467,9 @@ void ShellBridge::syncAltTabBlur(bool visible, int width, int height) {
 void ShellBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
+    const int nextAccentIdx = st.accent_index;
+    const QString nextAccentBtnText = QString::fromStdString(st.accent_btn_text);
+    const QString nextThemeMode = QString::fromStdString(st.theme_mode);
     const bool nextDark = st.dark_mode;
     int nextPctMode = m_batteryPctMode;
     {
@@ -486,8 +489,13 @@ void ShellBridge::reloadAppearance() {
             }
         }
     }
-    if (m_accentColor != nextAccent || m_darkMode != nextDark || m_batteryPctMode != nextPctMode) {
+    if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
+        m_accentBtnText != nextAccentBtnText || m_themeMode != nextThemeMode ||
+        m_darkMode != nextDark || m_batteryPctMode != nextPctMode) {
         m_accentColor = nextAccent;
+        m_accentIndex = nextAccentIdx;
+        m_accentBtnText = nextAccentBtnText;
+        m_themeMode = nextThemeMode;
         m_darkMode = nextDark;
         m_batteryPctMode = nextPctMode;
         emit appearanceChanged();
@@ -1737,6 +1745,28 @@ void ShellBridge::openWifiSettings() {
     tinexus::log::info("[Shell] Opening Network Settings in tinexus-settings-ui");
     launchApp(QStringLiteral("tinexus-settings-ui --page wifi"));
     closeAllFlyouts();
+}
+
+void ShellBridge::toggleDarkMode() {
+    const QString nextTheme = m_darkMode ? QStringLiteral("Light") : QStringLiteral("Dark");
+    auto bus = QDBusConnection::sessionBus();
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Settings(),
+        tinexus::common::dbus::qpath::Settings(),
+        tinexus::common::dbus::qinterface::Settings(),
+        QStringLiteral("SetValue"));
+    msg << QStringLiteral("personalization") << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
+    QDBusMessage reply = bus.call(msg);
+    if (reply.type() == QDBusMessage::ErrorMessage) {
+        QDBusMessage legacyMsg = QDBusMessage::createMethodCall(
+            tinexus::common::dbus::qservice::legacy::Settings(),
+            tinexus::common::dbus::qpath::legacy::Settings(),
+            tinexus::common::dbus::qinterface::legacy::Settings(),
+            QStringLiteral("SetValue"));
+        legacyMsg << QStringLiteral("personalization") << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
+        bus.call(legacyMsg);
+    }
+    reloadAppearance();
 }
 
 void ShellBridge::onNotchCenterClicked() {

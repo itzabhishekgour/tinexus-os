@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ApplicationWindow {
     id: rootWindow
@@ -14,7 +15,10 @@ ApplicationWindow {
     title: (typeof bridge !== "undefined" ? bridge.activeTitle + (bridge.activeDirty ? " *" : "") + " — Text Editor" : "Tinexus Text Editor")
 
     readonly property bool isDark: (typeof bridge === "undefined" || bridge.darkMode)
-    readonly property color accent: (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF")
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color accent: acc.primary
+    readonly property color accentBtnText: acc.btn_text
     property bool findBarVisible: false
     property string findQuery: ""
     property bool findCaseSensitive: false
@@ -85,8 +89,8 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent
         radius: 12
-        color: rootWindow.isDark ? "#11151C" : "#F5F7FA"
-        border.color: rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+        color: rootWindow.pal.bgCanvas
+        border.color: rootWindow.pal.borderHairline
         border.width: 1
         clip: true
 
@@ -98,7 +102,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 42
-                color: rootWindow.isDark ? "#161B24" : "#E9EDF2"
+                color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
 
                 MouseArea {
                     anchors.fill: parent
@@ -117,7 +121,7 @@ ApplicationWindow {
 
                     Text {
                         text: (typeof bridge !== "undefined" ? bridge.activeTitle : "Untitled")
-                        color: rootWindow.isDark ? "#F5F5F7" : "#111827"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         elide: Text.ElideMiddle
@@ -147,11 +151,9 @@ ApplicationWindow {
                                 width: btnRow.implicitWidth + 16
                                 radius: 6
                                 color: tbBtnMouse.pressed
-                                       ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.16) : Qt.rgba(0,0,0,0.12))
-                                       : (tbBtnMouse.containsMouse
-                                          ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.10) : Qt.rgba(0,0,0,0.06))
-                                          : "transparent")
-                                border.color: rootWindow.isDark ? Qt.rgba(1,1,1,0.08) : Qt.rgba(0,0,0,0.08)
+                                       ? rootWindow.pal.pressedFill
+                                       : (tbBtnMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                border.color: rootWindow.pal.borderHairline
                                 border.width: 1
 
                                 Row {
@@ -167,7 +169,7 @@ ApplicationWindow {
                                     Text {
                                         text: modelData.label
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: rootWindow.isDark ? "#E5E7EB" : "#1F2937"
+                                        color: rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                     }
                                 }
@@ -199,14 +201,14 @@ ApplicationWindow {
             // Hairline separator
             Rectangle {
                 Layout.fillWidth: true; Layout.preferredHeight: 1
-                color: rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                color: rootWindow.pal.borderHairline
             }
 
             // ── Document Tab Bar ──────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
-                color: rootWindow.isDark ? "#131822" : "#EDF1F6"
+                color: rootWindow.pal.bgSidebar
 
                 RowLayout {
                     anchors.fill: parent
@@ -232,13 +234,9 @@ ApplicationWindow {
                                     width: Math.min(200, Math.max(110, tabLabel.implicitWidth + 46))
                                     radius: 6
                                     color: modelData.active
-                                           ? (rootWindow.isDark ? "#1E2534" : "#FFFFFF")
-                                           : (tabMouse.containsMouse
-                                              ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.06) : Qt.rgba(0,0,0,0.05))
-                                              : "transparent")
-                                    border.color: modelData.active
-                                                  ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.12) : Qt.rgba(0,0,0,0.10))
-                                                  : "transparent"
+                                           ? rootWindow.pal.bgCard
+                                           : (tabMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                    border.color: modelData.active ? rootWindow.pal.borderHairline : "transparent"
                                     border.width: 1
 
                                     MouseArea {
@@ -265,9 +263,7 @@ ApplicationWindow {
                                             id: tabLabel
                                             Layout.fillWidth: true
                                             text: modelData.title
-                                            color: modelData.active
-                                                   ? (rootWindow.isDark ? "#FFFFFF" : "#111827")
-                                                   : (rootWindow.isDark ? "#9CA3AF" : "#4B5563")
+                                            color: modelData.active ? rootWindow.pal.textPrimary : rootWindow.pal.textSecondary
                                             font.pixelSize: 12
                                             font.weight: modelData.active ? Font.Medium : Font.Normal
                                             elide: Text.ElideMiddle
@@ -276,9 +272,7 @@ ApplicationWindow {
                                         Text {
                                             text: "×"
                                             font.pixelSize: 13
-                                            color: closeTabMouse.containsMouse
-                                                   ? (rootWindow.isDark ? "#FFFFFF" : "#111827")
-                                                   : (rootWindow.isDark ? "#6B7280" : "#9CA3AF")
+                                            color: closeTabMouse.containsMouse ? rootWindow.pal.textPrimary : rootWindow.pal.textDisabled
                                             MouseArea {
                                                 id: closeTabMouse
                                                 anchors.fill: parent
@@ -296,14 +290,12 @@ ApplicationWindow {
 
                     Rectangle {
                         width: 24; height: 24; radius: 6
-                        color: addTabMouse.containsMouse
-                               ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.10) : Qt.rgba(0,0,0,0.06))
-                               : "transparent"
+                        color: addTabMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
                         Text {
                             anchors.centerIn: parent
                             text: "+"
                             font.pixelSize: 15
-                            color: rootWindow.isDark ? "#D1D5DB" : "#374151"
+                            color: rootWindow.pal.textSecondary
                         }
                         MouseArea {
                             id: addTabMouse
@@ -321,7 +313,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: rootWindow.findBarVisible ? 38 : 0
                 visible: rootWindow.findBarVisible
-                color: rootWindow.isDark ? "#181E29" : "#FFFFFF"
+                color: rootWindow.pal.bgCard
                 clip: true
 
                 RowLayout {
@@ -334,8 +326,8 @@ ApplicationWindow {
                         Layout.preferredWidth: 240
                         Layout.preferredHeight: 26
                         radius: 6
-                        color: rootWindow.isDark ? "#0E1218" : "#F3F4F6"
-                        border.color: findInput.activeFocus ? rootWindow.accent : (rootWindow.isDark ? Qt.rgba(1,1,1,0.12) : Qt.rgba(0,0,0,0.12))
+                        color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.30) : Qt.rgba(26/255, 25/255, 23/255, 0.055)
+                        border.color: findInput.activeFocus ? rootWindow.accent : rootWindow.pal.borderHairline
                         border.width: 1
 
                         TextInput {
@@ -344,7 +336,7 @@ ApplicationWindow {
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
                             verticalAlignment: TextInput.AlignVCenter
-                            color: rootWindow.isDark ? "#F3F4F6" : "#111827"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 12
                             selectByMouse: true
                             clip: true
@@ -364,7 +356,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
                                 text: "Find in file..."
-                                color: rootWindow.isDark ? "#6B7280" : "#9CA3AF"
+                                color: rootWindow.pal.textDisabled
                                 font.pixelSize: 12
                                 visible: !findInput.text
                             }
@@ -373,28 +365,57 @@ ApplicationWindow {
 
                     Text {
                         text: rootWindow.findQuery ? (rootWindow.matchCount + " matches") : ""
-                        color: rootWindow.isDark ? "#9CA3AF" : "#6B7280"
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                     }
 
-                    Button {
-                        text: "Prev"
-                        flat: true
-                        onClicked: rootWindow.runFind(true)
+                    Rectangle {
+                        height: 24
+                        width: prevTxt.implicitWidth + 16
+                        radius: 6
+                        color: prevBtnMa.pressed ? rootWindow.pal.pressedFill : (prevBtnMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text { id: prevTxt; anchors.centerIn: parent; text: "Prev"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
+                        MouseArea { id: prevBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(true) }
                     }
-                    Button {
-                        text: "Next"
-                        flat: true
-                        onClicked: rootWindow.runFind(false)
+
+                    Rectangle {
+                        height: 24
+                        width: nextTxt.implicitWidth + 16
+                        radius: 6
+                        color: nextBtnMa.pressed ? rootWindow.pal.pressedFill : (nextBtnMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text { id: nextTxt; anchors.centerIn: parent; text: "Next"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
+                        MouseArea { id: nextBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(false) }
                     }
-                    Button {
-                        text: "Aa"
-                        checkable: true
-                        checked: rootWindow.findCaseSensitive
-                        onToggled: {
-                            rootWindow.findCaseSensitive = checked
-                            if (typeof bridge !== "undefined") {
-                                rootWindow.matchCount = bridge.countOccurrences(rootWindow.findQuery, checked)
+
+                    Rectangle {
+                        height: 24
+                        width: caseTxt.implicitWidth + 16
+                        radius: 6
+                        color: rootWindow.findCaseSensitive ? rootWindow.accent : (caseBtnMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                        border.color: rootWindow.findCaseSensitive ? rootWindow.accent : rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text {
+                            id: caseTxt
+                            anchors.centerIn: parent
+                            text: "Aa"
+                            color: rootWindow.findCaseSensitive ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
+                            font.pixelSize: 11
+                            font.weight: rootWindow.findCaseSensitive ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            id: caseBtnMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                rootWindow.findCaseSensitive = !rootWindow.findCaseSensitive
+                                if (typeof bridge !== "undefined") {
+                                    rootWindow.matchCount = bridge.countOccurrences(rootWindow.findQuery, rootWindow.findCaseSensitive)
+                                }
                             }
                         }
                     }
@@ -404,7 +425,7 @@ ApplicationWindow {
                     Text {
                         text: "×"
                         font.pixelSize: 16
-                        color: rootWindow.isDark ? "#9CA3AF" : "#6B7280"
+                        color: rootWindow.pal.textSecondary
                         MouseArea {
                             anchors.fill: parent
                             anchors.margins: -4
@@ -422,7 +443,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: rootWindow.isDark ? "#0D1117" : "#FFFFFF"
+                color: rootWindow.pal.bgCanvas
 
                 RowLayout {
                     anchors.fill: parent
@@ -432,7 +453,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.preferredWidth: 52
                         Layout.fillHeight: true
-                        color: rootWindow.isDark ? "#11161F" : "#F8FAFC"
+                        color: rootWindow.pal.bgSidebar
                         clip: true
 
                         Rectangle {
@@ -440,7 +461,7 @@ ApplicationWindow {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: 1
-                            color: rootWindow.isDark ? Qt.rgba(1,1,1,0.07) : Qt.rgba(0,0,0,0.07)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         Column {
@@ -460,8 +481,8 @@ ApplicationWindow {
                                     font.family: "JetBrains Mono"
                                     font.pixelSize: Math.max(10, (typeof bridge !== "undefined" ? bridge.fontSize : 13) - 1)
                                     color: (index + 1 === rootWindow.currentLine)
-                                           ? (rootWindow.isDark ? "#E5E7EB" : "#111827")
-                                           : (rootWindow.isDark ? "#4B5563" : "#9CA3AF")
+                                           ? rootWindow.pal.textPrimary
+                                           : rootWindow.pal.textDisabled
                                 }
                             }
                         }
@@ -489,9 +510,9 @@ ApplicationWindow {
                             wrapMode: TextEdit.NoWrap
                             tabStopDistance: 32
                             background: null
-                            color: rootWindow.isDark ? "#E6EDF3" : "#1F2937"
-                            selectionColor: Qt.rgba(0.04, 0.52, 1.0, 0.35)
-                            selectedTextColor: rootWindow.isDark ? "#FFFFFF" : "#111827"
+                            color: rootWindow.pal.textPrimary
+                            selectionColor: Qt.rgba(rootWindow.accent.r, rootWindow.accent.g, rootWindow.accent.b, rootWindow.isDark ? 0.35 : 0.22)
+                            selectedTextColor: rootWindow.pal.textPrimary
                             font.family: "JetBrains Mono"
                             font.pixelSize: typeof bridge !== "undefined" ? bridge.fontSize : 13
 
@@ -530,12 +551,12 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 26
-                color: rootWindow.isDark ? "#141923" : "#EDF1F6"
+                color: rootWindow.pal.bgSidebar
 
                 Rectangle {
                     anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
                     height: 1
-                    color: rootWindow.isDark ? Qt.rgba(1,1,1,0.07) : Qt.rgba(0,0,0,0.08)
+                    color: rootWindow.pal.borderHairline
                 }
 
                 RowLayout {
@@ -546,7 +567,7 @@ ApplicationWindow {
 
                     Text {
                         text: typeof bridge !== "undefined" && bridge.activeFilePath ? bridge.activeFilePath : "Unsaved buffer"
-                        color: rootWindow.isDark ? "#9CA3AF" : "#6B7280"
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideMiddle
                         Layout.fillWidth: true
@@ -561,13 +582,13 @@ ApplicationWindow {
 
                     Text {
                         text: "Ln " + rootWindow.currentLine + ", Col " + rootWindow.currentColumn
-                        color: rootWindow.isDark ? "#D1D5DB" : "#374151"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 11
                     }
 
                     Text {
                         text: "UTF-8  •  " + (typeof bridge !== "undefined" ? bridge.fontSize : 13) + "px"
-                        color: rootWindow.isDark ? "#9CA3AF" : "#6B7280"
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                     }
                 }

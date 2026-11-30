@@ -1,4 +1,5 @@
 #include "PersonalizationController.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/logger.hpp>
 #include <common/RuntimePaths.hpp>
@@ -8,6 +9,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
 #include <QtGui/QImage>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QFileDialog>
@@ -17,20 +19,7 @@
 namespace tinexus::settings_ui {
 
 namespace {
-struct AccentDef {
-    const char* hex;
-    const char* name;
-};
-
-const AccentDef ACCENT_TABLE[] = {
-    {"#00c3ff", "Electric Cyan"},
-    {"#0A84FF", "macOS Blue"},
-    {"#5856d6", "Deep Violet"},
-    {"#ff2d55", "Hot Pink"},
-    {"#ff9500", "Vibrant Orange"},
-    {"#30d158", "Mint Green"}
-};
-constexpr int ACCENT_COUNT = sizeof(ACCENT_TABLE) / sizeof(ACCENT_TABLE[0]);
+constexpr int ACCENT_COUNT = static_cast<int>(tinexus::common::kTinexusAccentSwatches.size());
 
 QString prettifyWallpaperName(const QString& baseName) {
     QString clean = baseName;
@@ -65,11 +54,39 @@ PersonalizationController::PersonalizationController(QObject* parent)
     : QObject(parent)
 {
     scanWallpapers();
+    auto* autoTimer = new QTimer(this);
+    autoTimer->setInterval(30000);
+    connect(autoTimer, &QTimer::timeout, this, [this]() {
+        if (m_themeMode.compare(QStringLiteral("Auto"), Qt::CaseInsensitive) == 0) {
+            emit themeModeChanged();
+            emit accentColorChanged();
+        }
+    });
+    autoTimer->start();
+}
+
+bool PersonalizationController::darkMode() const {
+    return tinexus::common::resolve_dark_mode_for_theme(m_themeMode.toStdString());
 }
 
 QString PersonalizationController::accentColor() const {
-    int idx = std::clamp(m_accentIndex, 0, ACCENT_COUNT - 1);
-    return QString::fromLatin1(ACCENT_TABLE[idx].hex);
+    const size_t idx = static_cast<size_t>(std::clamp(m_accentIndex, 0, ACCENT_COUNT - 1));
+    const auto& sw = tinexus::common::kTinexusAccentSwatches[idx];
+    return QString::fromLatin1(darkMode() ? sw.dark.primary : sw.light.primary);
+}
+
+QString PersonalizationController::accentBtnText() const {
+    const size_t idx = static_cast<size_t>(std::clamp(m_accentIndex, 0, ACCENT_COUNT - 1));
+    const auto& sw = tinexus::common::kTinexusAccentSwatches[idx];
+    return QString::fromLatin1(darkMode() ? sw.dark.btn_text : sw.light.btn_text);
+}
+
+void PersonalizationController::setAccentIndexSilent(int index) {
+    if (index >= 0 && index < ACCENT_COUNT && m_accentIndex != index) {
+        m_accentIndex = index;
+        emit accentIndexChanged();
+        emit accentColorChanged();
+    }
 }
 
 void PersonalizationController::setAccentIndex(int index) {
@@ -77,9 +94,18 @@ void PersonalizationController::setAccentIndex(int index) {
         m_accentIndex = index;
         emit accentIndexChanged();
         emit accentColorChanged();
-        emit toastRequested(QStringLiteral("Accent theme set to %1").arg(QString::fromLatin1(ACCENT_TABLE[m_accentIndex].name)), false);
+        const auto& sw = tinexus::common::kTinexusAccentSwatches[static_cast<size_t>(m_accentIndex)];
+        emit toastRequested(QStringLiteral("Accent theme set to %1").arg(QString::fromLatin1(sw.name)), false);
         emit settingModified(QStringLiteral("accent_index"), index);
-        emit settingModified(QStringLiteral("accent_color"), QString::fromLatin1(ACCENT_TABLE[m_accentIndex].hex));
+        emit settingModified(QStringLiteral("accent_color"), accentColor());
+    }
+}
+
+void PersonalizationController::setThemeModeSilent(const QString& mode) {
+    if (m_themeMode != mode && !mode.isEmpty()) {
+        m_themeMode = mode;
+        emit themeModeChanged();
+        emit accentColorChanged();
     }
 }
 
@@ -87,6 +113,7 @@ void PersonalizationController::setThemeMode(const QString& mode) {
     if (m_themeMode != mode && !mode.isEmpty()) {
         m_themeMode = mode;
         emit themeModeChanged();
+        emit accentColorChanged();
         emit toastRequested(QStringLiteral("Theme mode set to %1").arg(mode), false);
         emit settingModified(QStringLiteral("theme_mode"), mode);
         emit settingModified(QStringLiteral("theme"), mode.toLower());
@@ -125,6 +152,7 @@ void PersonalizationController::applyLoadedConfig(int accentIndex, const QString
     if (!themeMode.isEmpty() && m_themeMode != themeMode) {
         m_themeMode = themeMode;
         emit themeModeChanged();
+        emit accentColorChanged();
     }
     int resolvedIdx = -1;
     if (!wallpaperPath.isEmpty()) {
@@ -215,12 +243,18 @@ void PersonalizationController::pickWallpaperFile() {
                     QStringLiteral("Image Files (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
     dlg.setOption(QFileDialog::DontUseNativeDialog, true);
     dlg.setFileMode(QFileDialog::ExistingFile);
+    const bool isDark = darkMode();
+    const QString bgCol = isDark ? QStringLiteral("#191816") : QStringLiteral("#F4F3EF");
+    const QString cardCol = isDark ? QStringLiteral("#242320") : QStringLiteral("#FFFFFF");
+    const QString textCol = isDark ? QStringLiteral("#F4F2ED") : QStringLiteral("#1A1917");
+    const QString borderCol = isDark ? QStringLiteral("#33312D") : QStringLiteral("#DEDCD5");
+    const QString btnBg = isDark ? QStringLiteral("#2E2C28") : QStringLiteral("#EAE8E2");
     dlg.setStyleSheet(QStringLiteral(
-        "QDialog, QWidget { background-color: #1c1c1e; color: #f5f5f7; }"
-        "QLineEdit, QTreeView, QListView, QComboBox { background-color: #2c2c2e; color: #f5f5f7; border: 1px solid #3a3a3c; border-radius: 6px; padding: 4px; }"
-        "QPushButton { background-color: #3a3a3c; color: #ffffff; border-radius: 6px; padding: 6px 14px; }"
-        "QPushButton:hover { background-color: #0A84FF; }"
-    ));
+        "QDialog, QWidget { background-color: %1; color: %3; }"
+        "QLineEdit, QTreeView, QListView, QComboBox { background-color: %2; color: %3; border: 1px solid %4; border-radius: 6px; padding: 4px; }"
+        "QPushButton { background-color: %5; color: %3; border: 1px solid %4; border-radius: 6px; padding: 6px 14px; }"
+        "QPushButton:hover { background-color: %6; color: %7; }"
+    ).arg(bgCol, cardCol, textCol, borderCol, btnBg, accentColor(), accentBtnText()));
 
     if (dlg.exec() == QDialog::Accepted) {
         const QList<QUrl> urls = dlg.selectedUrls();

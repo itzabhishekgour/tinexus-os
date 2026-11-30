@@ -154,11 +154,9 @@ user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 user_pref("gfx.webrender.enabled", true);
 user_pref("media.ffmpeg.vaapi.enabled", true);
 user_pref("browser.uidensity", 1);
-user_pref("ui.systemUsesDarkTheme", 1);
-user_pref("browser.theme.toolbar-theme", 0);
-user_pref("browser.theme.content-theme", 0);
-user_pref("extensions.activeThemeID", "firefox-compact-dark@mozilla.org");
-user_pref("browser.in-content.dark-mode", true);
+user_pref("browser.theme.toolbar-theme", 2);
+user_pref("browser.theme.content-theme", 2);
+user_pref("extensions.activeThemeID", "default-theme@mozilla.org");
 user_pref("browser.tabs.inTitlebar", 1);
 user_pref("browser.tabs.drawInTitlebar", true);
 user_pref("datareporting.healthreport.uploadEnabled", false);
@@ -202,14 +200,12 @@ Default=tinexus.default
 Locked=1
 EOF_INSTALLS
 
-# System-wide Firefox preferences (enforcing dark mode on ALL profiles)
+# System-wide Firefox preferences (follow XDG portal color-scheme dynamically)
 mkdir -p /mnt/rootfs/etc/firefox /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences
 cat > /mnt/rootfs/etc/firefox/firefox.js << 'EOF_SYSFF'
-pref("ui.systemUsesDarkTheme", 1);
-pref("browser.theme.toolbar-theme", 0);
-pref("browser.theme.content-theme", 0);
-pref("extensions.activeThemeID", "firefox-compact-dark@mozilla.org");
-pref("browser.in-content.dark-mode", true);
+pref("browser.theme.toolbar-theme", 2);
+pref("browser.theme.content-theme", 2);
+pref("extensions.activeThemeID", "default-theme@mozilla.org");
 pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 EOF_SYSFF
 cp -f /mnt/rootfs/etc/firefox/firefox.js /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences/syspref.js 2>/dev/null || true
@@ -518,7 +514,7 @@ BUILD_START_MON=$(date +%s)
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/monitor /workspace/src/monitor/MonitorBridge.hpp -o /tmp/build_apps/moc_MonitorBridge.cpp
 MON_SRC="/workspace/src/monitor"
 chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
-  $QT6_INC $COMMON_INC -I/workspace/build/protocols -I/workspace/src/monitor -I/workspace/src/monitor/include \
+  $QT6_INC $COMMON_INC -I/workspace/build/protocols -I/workspace/src/monitor -I/workspace/src/monitor/include -I/usr/include/x86_64-linux-gnu/qt6/QtDBus \
   $MON_SRC/main.cpp \
   $MON_SRC/MonitorBridge.cpp \
   $MON_SRC/metrics_snapshot.cpp \
@@ -533,7 +529,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   $MON_SRC/resource_monitor.cpp \
   /tmp/build_apps/org-kde-kwin-blur-protocol.o \
   /tmp/build_apps/moc_MonitorBridge.cpp \
-  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lQt6Core -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6WaylandClient -lwayland-client \
+  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lQt6Core -lQt6DBus -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6WaylandClient -lwayland-client \
   -o /workspace/build/bin/tinexus-monitor
 [ -f /workspace/build/bin/tinexus-monitor ] || fatal "tinexus-monitor compilation FAILED!"
 [ "$(stat -c %Y /workspace/build/bin/tinexus-monitor)" -ge "$BUILD_START_MON" ] || fatal "tinexus-monitor mtime is older than build start! Stale binary."
@@ -546,7 +542,7 @@ BUILD_START_FILES=$(date +%s)
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/files /workspace/src/files/FilesBridge.hpp -o /tmp/build_apps/moc_FilesBridge.cpp
 FILES_SRC="/workspace/src/files"
 chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
-  $QT6_INC $COMMON_INC -I/workspace/src/files -I/workspace/src/files/include \
+  $QT6_INC $COMMON_INC -I/workspace/src/files -I/workspace/src/files/include -I/usr/include/x86_64-linux-gnu/qt6/QtDBus \
   $FILES_SRC/main.cpp \
   $FILES_SRC/FilesBridge.cpp \
   $FILES_SRC/TagManager.cpp \
@@ -554,7 +550,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   $FILES_SRC/file_model.cpp \
   $FILES_SRC/column_view_model.cpp \
   $FILES_SRC/file_operations.cpp \
-  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lQt6Core -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network \
+  -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lQt6Core -lQt6DBus -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network \
   -o /workspace/build/bin/tinexus-files
 [ -f /workspace/build/bin/tinexus-files ] || fatal "tinexus-files compilation FAILED!"
 [ "$(stat -c %Y /workspace/build/bin/tinexus-files)" -ge "$BUILD_START_FILES" ] || fatal "tinexus-files mtime is older than build start! Stale binary."

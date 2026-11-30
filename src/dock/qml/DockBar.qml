@@ -10,6 +10,9 @@ import "../../common/qml"
 
 Window {
     id: rootWindow
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     // ── Window geometry ─────────────────────────────────────────────────────
     visible: true
@@ -334,8 +337,8 @@ Window {
                     anchors.fill: parent
                     materialType: "popover"
                     cornerRadius: dockConstants.pillRadius
-                    fluidOpacity: 0.62
-                    topSpecularOpacity: 0.24
+                    fluidOpacity: rootWindow.isDark ? 0.78 : 0.84
+                    topSpecularOpacity: rootWindow.isDark ? 0.22 : 0.50
                     shadowEnabled: true
                 }
 
@@ -424,7 +427,7 @@ Window {
                     Rectangle {
                         anchors.fill: parent
                         visible:      iconDelegate.isSep
-                        color:        Qt.rgba(1, 1, 1, 0.20)
+                        color:        rootWindow.pal.borderHairline
                         radius:       1
                     }
 
@@ -608,12 +611,8 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius:       8.0
-                    gradient: Gradient {
-                        orientation: Gradient.Vertical
-                        GradientStop { position: 0.0; color: Qt.rgba(0.10, 0.10, 0.18, 0.92) }
-                        GradientStop { position: 1.0; color: Qt.rgba(0.06, 0.06, 0.12, 0.95) }
-                    }
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                    color:        rootWindow.pal.glassTint
+                    border.color: rootWindow.pal.borderHairline
                     border.width: 1
 
                     // Specular top rim
@@ -624,8 +623,8 @@ Window {
                         radius: 7
                         gradient: Gradient {
                             orientation: Gradient.Vertical
-                            GradientStop { position: 0.0; color: Qt.rgba(1,1,1,0.10) }
-                            GradientStop { position: 1.0; color: Qt.rgba(1,1,1,0.00) }
+                            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, rootWindow.isDark ? 0.10 : 0.35) }
+                            GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0.00) }
                         }
                     }
 
@@ -633,9 +632,9 @@ Window {
                         id: tooltipLabel
                         anchors.centerIn: parent
                         text:            tooltip.tipText
-                        color:           Qt.rgba(1, 1, 1, 0.92)
+                        color:           rootWindow.pal.textPrimary
                         font.pixelSize:  12
-                        font.family:     "Inter, SF Pro Display, sans-serif"
+                        font.family:     "Inter"
                         font.weight:     Font.Medium
                         renderType:      Text.QtRendering
                     }

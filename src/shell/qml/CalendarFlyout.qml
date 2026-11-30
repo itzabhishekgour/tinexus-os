@@ -10,6 +10,9 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 284
     readonly property int cardHeight: 334
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -88,9 +91,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         ColumnLayout {
@@ -106,7 +109,7 @@ Item {
 
                 Text {
                     text: root.headerTitle
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
@@ -119,14 +122,14 @@ Item {
                     Layout.preferredWidth: todayTxt.implicitWidth + 12
                     Layout.preferredHeight: 22
                     radius: 11
-                    color: todayMouse.containsMouse ? Qt.rgba(10/255.0, 132/255.0, 255/255.0, 0.35) : Qt.rgba(10/255.0, 132/255.0, 255/255.0, 0.22)
-                    border.color: Qt.rgba(10/255.0, 132/255.0, 255/255.0, 0.45)
+                    color: todayMouse.containsMouse ? root.acc.selected_tint : root.pal.hoverFill
+                    border.color: root.acc.primary
 
                     Text {
                         id: todayTxt
                         anchors.centerIn: parent
                         text: "Today"
-                        color: "#64D2FF"
+                        color: root.acc.primary
                         font.family: "Inter"
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -148,14 +151,14 @@ Item {
                     width: 26
                     height: 26
                     radius: 7
-                    color: prevMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.05)
+                    color: prevMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
 
                     Image {
                         anchors.centerIn: parent
                         width: 12
                         height: 12
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/go-previous-symbolic?color=#FFFFFF"
+                        source: "image://icon/go-previous-symbolic?color=" + root.pal.textPrimary
                     }
 
                     MouseArea {
@@ -174,14 +177,14 @@ Item {
                     width: 26
                     height: 26
                     radius: 7
-                    color: nextMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.05)
+                    color: nextMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
 
                     Image {
                         anchors.centerIn: parent
                         width: 12
                         height: 12
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/go-next-symbolic?color=#FFFFFF"
+                        source: "image://icon/go-next-symbolic?color=" + root.pal.textPrimary
                     }
 
                     MouseArea {
@@ -212,7 +215,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         text: modelData
-                        color: Qt.rgba(1, 1, 1, 0.45)
+                        color: root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
@@ -220,7 +223,7 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // ── Integer 7x6 Date Cells ────────────────────────────────
             Grid {
@@ -244,13 +247,13 @@ Item {
                             height: 28
                             radius: 14
                             color: isToday
-                                   ? "#0A84FF"
+                                   ? root.acc.primary
                                    : (isSelected
-                                      ? Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.25)
-                                      : (cellMouse.containsMouse && modelData.inMonth ? Qt.rgba(1, 1, 1, 0.14) : "transparent"))
+                                      ? root.acc.selected_tint
+                                      : (cellMouse.containsMouse && modelData.inMonth ? root.pal.hoverFill : "transparent"))
                             border.color: isToday
-                                          ? Qt.rgba(1, 1, 1, 0.35)
-                                          : (isSelected ? "#38BDF8" : "transparent")
+                                          ? root.pal.borderSubtle
+                                          : (isSelected ? root.acc.primary : "transparent")
                             border.width: (isToday || isSelected) ? 1 : 0
                         }
 
@@ -258,8 +261,8 @@ Item {
                             anchors.centerIn: parent
                             text: modelData.day.toString()
                             color: isToday
-                                   ? "#FFFFFF"
-                                   : (modelData.inMonth ? Qt.rgba(1, 1, 1, 0.90) : Qt.rgba(1, 1, 1, 0.26))
+                                   ? root.acc.btn_text
+                                   : (modelData.inMonth ? root.pal.textPrimary : root.pal.textDisabled)
                             font.family: "Inter"
                             font.pixelSize: 12
                             font.weight: isToday ? Font.Bold : (modelData.inMonth ? Font.Medium : Font.Normal)
@@ -277,7 +280,7 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // ── Bottom Live Clock Strip ───────────────────────────────
             RowLayout {
@@ -286,7 +289,7 @@ Item {
 
                 Text {
                     text: root.liveSubDateText
-                    color: Qt.rgba(1, 1, 1, 0.55)
+                    color: root.pal.textSecondary
                     font.family: "Inter"
                     font.pixelSize: 11
                     Layout.fillWidth: true
@@ -294,7 +297,7 @@ Item {
 
                 Text {
                     text: root.liveClockText
-                    color: "#64D2FF"
+                    color: root.acc.primary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold

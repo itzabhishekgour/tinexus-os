@@ -22,6 +22,10 @@ class LockBridge : public QObject {
     Q_PROPERTY(bool   authFailed     READ authFailed    NOTIFY authFailedChanged)
     // Live wallpaper path — updated instantly via io.tinexus.shell.Wallpaper.WallpaperChanged
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY wallpaperPathChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
@@ -33,6 +37,10 @@ public:
     bool    isAuthenticating() const { return m_isAuthenticating; }
     bool    authFailed()    const { return m_authFailed; }
     QString wallpaperPath() const { return m_wallpaperPath; }
+    bool    darkMode()      const { return m_darkMode; }
+    QString accentColor()   const { return m_accentColor; }
+    int     accentIndex()   const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
 
     Q_INVOKABLE void authenticate(const QString& password);
     Q_INVOKABLE void resetAuthFailed();
@@ -44,11 +52,13 @@ signals:
     void unlockSuccess();
     // Emitted when io.tinexus.shell.Wallpaper broadcasts a new wallpaper via D-Bus
     void wallpaperPathChanged();
+    void appearanceChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
     void onWallpaperChanged(const QString& path, uchar mode = 0, bool isDynamic = false);
     void onWallpaperPathReceived(const QString& path);
+    void reloadAppearance();
 
 private slots:
     void updateClock();
@@ -64,6 +74,10 @@ private:
     bool    m_isAuthenticating{false};
     bool    m_authFailed{false};
     QTimer  m_clockTimer;
+    bool    m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int     m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
 };
 
 } // namespace tinexus::lock

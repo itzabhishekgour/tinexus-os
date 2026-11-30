@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Window {
     id: root
@@ -9,6 +10,10 @@ Window {
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     visible: typeof bridge !== "undefined" && bridge.active
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     property bool showPassword: false
     property real shakeOffset: 0.0
@@ -81,8 +86,8 @@ Window {
         x: root.shakeOffset
         y: 0
         radius: 16
-        color: "#F0171A21"
-        border.color: "#38FFFFFF"
+        color: root.pal.bgCard
+        border.color: root.pal.borderHairline
         border.width: 1
         focus: true
 
@@ -94,7 +99,7 @@ Window {
             anchors.margins: 1
             height: 1
             radius: 15
-            color: "#18FFFFFF"
+            color: root.pal.borderSubtle
         }
 
         MouseArea {
@@ -124,15 +129,15 @@ Window {
                     width: 44
                     height: 44
                     radius: 12
-                    color: "#220A84FF"
-                    border.color: "#550A84FF"
+                    color: root.acc.selected_tint
+                    border.color: root.acc.primary
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: "🛡"
                         font.pixelSize: 20
-                        color: "#64D2FF"
+                        color: root.acc.primary
                     }
                 }
 
@@ -142,7 +147,7 @@ Window {
 
                     Text {
                         text: "Authentication Required"
-                        color: "#F5F5F7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                     }
@@ -150,7 +155,7 @@ Window {
                     Text {
                         Layout.fillWidth: true
                         text: typeof bridge !== "undefined" ? bridge.message : "Enter your password to continue."
-                        color: "#C7C7CC"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                     }
@@ -162,8 +167,8 @@ Window {
                 Layout.fillWidth: true
                 implicitHeight: detailCol.implicitHeight + 16
                 radius: 8
-                color: "#14FFFFFF"
-                border.color: "#1AFFFFFF"
+                color: root.pal.bgSidebar
+                border.color: root.pal.borderSubtle
                 border.width: 1
 
                 ColumnLayout {
@@ -179,13 +184,13 @@ Window {
                         spacing: 8
                         Text {
                             text: "User:"
-                            color: "#8E8E93"
+                            color: root.pal.textSecondary
                             font.pixelSize: 11
                             font.weight: Font.Medium
                         }
                         Text {
                             text: typeof bridge !== "undefined" ? bridge.userName : "tinexus"
-                            color: "#F5F5F7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
@@ -195,7 +200,7 @@ Window {
                     Text {
                         Layout.fillWidth: true
                         text: typeof bridge !== "undefined" ? bridge.detailText : ""
-                        color: "#98989D"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideMiddle
                         visible: text.length > 0
@@ -210,7 +215,7 @@ Window {
 
                 Text {
                     text: typeof bridge !== "undefined" ? bridge.promptLabel : "Password"
-                    color: "#AEAEB2"
+                    color: root.pal.textSecondary
                     font.pixelSize: 11
                     font.weight: Font.Medium
                 }
@@ -219,11 +224,11 @@ Window {
                     Layout.fillWidth: true
                     height: 38
                     radius: 8
-                    color: "#1B1E27"
+                    color: root.pal.bgCanvas
                     border.color: (typeof bridge !== "undefined" && bridge.errorMessage.length > 0)
-                                  ? "#FF453A"
-                                  : (passwordField.activeFocus ? "#0A84FF" : "#28FFFFFF")
-                    border.width: 1
+                                  ? root.pal.error
+                                  : (passwordField.activeFocus ? root.acc.focus_ring : root.pal.borderHairline)
+                    border.width: passwordField.activeFocus ? 1.5 : 1.0
 
                     RowLayout {
                         anchors.fill: parent
@@ -237,7 +242,7 @@ Window {
                             activeFocusOnTab: true
                             KeyNavigation.tab: passwordField
                             Layout.fillWidth: true
-                            color: "#F5F5F7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             echoMode: (typeof bridge !== "undefined" && bridge.echoInput) || root.showPassword
                                       ? TextInput.Normal
@@ -256,7 +261,7 @@ Window {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
                                 text: "Enter password..."
-                                color: "#636366"
+                                color: root.pal.textDisabled
                                 font.pixelSize: 13
                                 visible: passwordField.text.length === 0
                             }
@@ -266,13 +271,13 @@ Window {
                             width: 28
                             height: 26
                             radius: 6
-                            color: eyeMouse.containsMouse ? "#1EFFFFFF" : "transparent"
+                            color: eyeMouse.containsMouse ? root.pal.hoverFill : "transparent"
                             visible: typeof bridge === "undefined" || !bridge.echoInput
 
                             Text {
                                 anchors.centerIn: parent
                                 text: root.showPassword ? "🙈" : "👁"
-                                color: "#AEAEB2"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 13
                             }
 
@@ -294,7 +299,7 @@ Window {
                     Layout.fillWidth: true
                     visible: text.length > 0
                     text: typeof bridge !== "undefined" ? bridge.errorMessage : ""
-                    color: "#FF6961"
+                    color: root.pal.error
                     font.pixelSize: 11
                     wrapMode: Text.WordWrap
                 }
@@ -313,14 +318,14 @@ Window {
                     radius: 8
                     focus: false
                     activeFocusOnTab: false
-                    color: cancelMouse.pressed ? "#2AFFFFFF" : (cancelMouse.containsMouse ? "#1FFFFFFF" : "#14FFFFFF")
-                    border.color: "#24FFFFFF"
+                    color: cancelMouse.pressed ? root.pal.pressedFill : (cancelMouse.containsMouse ? root.pal.hoverFill : root.pal.bgSidebar)
+                    border.color: root.pal.borderHairline
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: "Cancel"
-                        color: "#E5E5EA"
+                        color: root.pal.textPrimary
                         font.pixelSize: 12
                         font.weight: Font.Medium
                     }
@@ -343,12 +348,12 @@ Window {
                     focus: false
                     activeFocusOnTab: false
                     opacity: (typeof bridge !== "undefined" && bridge.busy) ? 0.6 : 1.0
-                    color: authMouse.pressed ? "#0066CC" : (authMouse.containsMouse ? "#1F8FFF" : "#0A84FF")
+                    color: authMouse.pressed ? root.acc.pressed : (authMouse.containsMouse ? root.acc.hover : root.acc.primary)
 
                     Text {
                         anchors.centerIn: parent
                         text: (typeof bridge !== "undefined" && bridge.busy) ? "Verifying..." : "Authenticate"
-                        color: "#FFFFFF"
+                        color: root.acc.btn_text
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                     }

@@ -1,5 +1,6 @@
 #include "settings/config_store.hpp"
 #include "settings/schema_validator.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
 #include <algorithm>
 #include <fstream>
@@ -92,6 +93,11 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "dock_show_indicators") m_settings.dock_show_indicators = (val == "true" || val == "1");
         } catch (...) {}
     }
+
+    const bool dm = tinexus::common::resolve_dark_mode_for_theme(m_settings.theme);
+    m_settings.accent_index = std::clamp(m_settings.accent_index, 0,
+                                         static_cast<int>(tinexus::common::kTinexusAccentSwatches.size()) - 1);
+    m_settings.accent_color = tinexus::common::accent_variant(m_settings.accent_index, dm).primary;
 
     return true;
 }

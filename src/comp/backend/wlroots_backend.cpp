@@ -80,6 +80,7 @@ extern "C" {
 #include "comp/surface/blur_manager.hpp"
 #include "comp/surface/surface_manager.hpp"
 #include "common/AppId.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/SplashRenderer.hpp"
 #include "common/TinexusLogo.hpp"
 #include <unistd.h>
@@ -1251,9 +1252,10 @@ public:
             const float r = static_cast<float>((tint_hex >> 24) & 0xFF) / 255.0f;
             const float g = static_cast<float>((tint_hex >> 16) & 0xFF) / 255.0f;
             const float b = static_cast<float>((tint_hex >> 8) & 0xFF) / 255.0f;
-            tb.tint_rgba[0] = r * a;
-            tb.tint_rgba[1] = g * a;
-            tb.tint_rgba[2] = b * a;
+            // kCompositeFragSrc performs mix(rgb, u_tint.rgb, u_tint.a) expecting straight RGB
+            tb.tint_rgba[0] = r;
+            tb.tint_rgba[1] = g;
+            tb.tint_rgba[2] = b;
             tb.tint_rgba[3] = a;
             tb.vibrancy = BlurManager::instance().config().vibrancy;
             tb.opacity  = 1.0f;
@@ -1311,10 +1313,17 @@ public:
                 backdrop_tb.width = static_cast<int32_t>(std::lround(sw * scale));
                 backdrop_tb.height = static_cast<int32_t>(std::lround(sh * scale));
                 backdrop_tb.corner_radius = 0.0f;
-                backdrop_tb.tint_rgba[0] = 0.05f;
-                backdrop_tb.tint_rgba[1] = 0.07f;
-                backdrop_tb.tint_rgba[2] = 0.11f;
-                backdrop_tb.tint_rgba[3] = 0.18f;
+                if (m_dark_mode) {
+                    backdrop_tb.tint_rgba[0] = 26.0f / 255.0f;
+                    backdrop_tb.tint_rgba[1] = 25.0f / 255.0f;
+                    backdrop_tb.tint_rgba[2] = 23.0f / 255.0f;
+                    backdrop_tb.tint_rgba[3] = 0.24f;
+                } else {
+                    backdrop_tb.tint_rgba[0] = 248.0f / 255.0f;
+                    backdrop_tb.tint_rgba[1] = 247.0f / 255.0f;
+                    backdrop_tb.tint_rgba[2] = 243.0f / 255.0f;
+                    backdrop_tb.tint_rgba[3] = 0.22f;
+                }
                 backdrop_tb.vibrancy = 1.08f;
                 backdrop_tb.opacity = 1.0f;
                 backdrop_tb.radius = 7;
@@ -1791,6 +1800,7 @@ private:
     // Session lock state — when true, ALL global shortcuts are suppressed
     // and keyboard input goes exclusively to the lock client
     bool m_is_locked{false};
+    bool m_dark_mode{true};
 
     // Tracks the Wayland socket name so child processes inherit WAYLAND_DISPLAY
     std::string m_wayland_socket{};
@@ -3499,7 +3509,10 @@ private:
         if (layout_box.width <= 0 || layout_box.height <= 0) {
             return;
         }
-        float color[4] = {0.059f, 0.09f, 0.165f, 1.0f}; // #0F172A fallback canvas across all outputs
+        float color[4] = {0.098f, 0.094f, 0.086f, 1.0f}; // #191816 Tinexus Dusk
+        if (!m_dark_mode) {
+            color[0] = 0.957f; color[1] = 0.953f; color[2] = 0.937f; // #F4F3EF Tinexus Daylight
+        }
         m_bg_rect = wlr_scene_rect_create(m_scene_tree_background, layout_box.width, layout_box.height, color);
         if (m_bg_rect) {
             wlr_scene_node_set_position(&m_bg_rect->node, layout_box.x, layout_box.y);
@@ -3820,6 +3833,19 @@ private:
             }
             log::info("[Power] Loaded idle policy: screen_off={}m (on battery), sleep={}m, lock_on_sleep={}",
                       m_screen_timeout_min, m_sleep_after_min, m_lock_on_sleep);
+
+            const auto app_st = tinexus::common::load_appearance_settings();
+            if (m_dark_mode != app_st.dark_mode) {
+                m_dark_mode = app_st.dark_mode;
+                log::info("[Theme] Compositor switched to {} ({})",
+                          m_dark_mode ? "Tinexus Dusk (Dark)" : "Tinexus Daylight (Light)",
+                          app_st.accent_name);
+            }
+            BlurManager::instance().apply_appearance_mode(m_dark_mode);
+            TinexusDecorationManager::instance().set_theme(DecorationTheme::preset_for_mode(m_dark_mode));
+            update_background_fill();
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
         } catch (...) {}
     }
 

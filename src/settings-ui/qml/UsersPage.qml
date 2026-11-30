@@ -1,12 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
 
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
     property string passwordTargetUser: ""
 
     ColumnLayout {
@@ -20,7 +23,7 @@ ScrollView {
             Layout.fillWidth: true
             Text {
                 text: "LOCAL ACCOUNTS"
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Medium
                 Layout.leftMargin: 6
@@ -93,7 +96,7 @@ ScrollView {
 
                 Text {
                     text: "Create New Linux Account"
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
                 }
@@ -102,30 +105,33 @@ ScrollView {
                     id: newFullNameInput
                     Layout.fillWidth: true
                     placeholderText: "Full Name (e.g. Alex Morgan)"
-                    color: "#f5f5f7"
-                    background: Rectangle { color: "#15161c"; radius: 6; border.color: "#22ffffff" }
+                    color: root.pal.textPrimary
+                    placeholderTextColor: root.pal.textSecondary
+                    background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
                 }
                 TextField {
                     id: newUsernameInput
                     Layout.fillWidth: true
                     placeholderText: "Account Name (lowercase, e.g. alex)"
-                    color: "#f5f5f7"
-                    background: Rectangle { color: "#15161c"; radius: 6; border.color: "#22ffffff" }
+                    color: root.pal.textPrimary
+                    placeholderTextColor: root.pal.textSecondary
+                    background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
                 }
                 TextField {
                     id: newPasswordInput
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
                     placeholderText: "Password (minimum 4 characters)"
-                    color: "#f5f5f7"
-                    background: Rectangle { color: "#15161c"; radius: 6; border.color: "#22ffffff" }
+                    color: root.pal.textPrimary
+                    placeholderTextColor: root.pal.textSecondary
+                    background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
                         text: "Allow user to administer this computer (sudo)"
-                        color: "#e5e5ea"
+                        color: root.pal.textPrimary
                         font.pixelSize: 12
                         Layout.fillWidth: true
                     }
@@ -166,7 +172,7 @@ ScrollView {
 
                 Text {
                     text: "Change Password for @" + root.passwordTargetUser
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
                 }
@@ -176,8 +182,9 @@ ScrollView {
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
                     placeholderText: "New Password (minimum 4 characters)"
-                    color: "#f5f5f7"
-                    background: Rectangle { color: "#15161c"; radius: 6; border.color: "#22ffffff" }
+                    color: root.pal.textPrimary
+                    placeholderTextColor: root.pal.textSecondary
+                    background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
                 }
 
                 RowLayout {

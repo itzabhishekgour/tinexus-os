@@ -4,6 +4,7 @@
 //   • D-Bus subscriber for live wallpaper sync (io.tinexus.shell.Wallpaper)
 // ============================================================================
 #include "LockBridge.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>
 
@@ -54,6 +55,8 @@ LockBridge::LockBridge(QObject* parent)
     updateClock();
     connect(&m_clockTimer, &QTimer::timeout, this, &LockBridge::updateClock);
     m_clockTimer.start(1000);
+
+    reloadAppearance();
 
     // Subscribe to D-Bus io.tinexus.shell.Wallpaper for instantaneous wallpaper updates
     setupDBus();
@@ -191,6 +194,31 @@ void LockBridge::setupDBus() {
         SLOT(onWallpaperChanged(QString, uchar, bool))
     );
 
+    QDBusConnection::sessionBus().connect(
+        QString(),
+        tinexus::common::dbus::qpath::Settings(),
+        tinexus::common::dbus::qinterface::Settings(),
+        QStringLiteral("ThemeChanged"),
+        this,
+        SLOT(reloadAppearance())
+    );
+    QDBusConnection::sessionBus().connect(
+        QString(),
+        tinexus::common::dbus::qpath::Settings(),
+        tinexus::common::dbus::qinterface::Settings(),
+        QStringLiteral("ConfigChanged"),
+        this,
+        SLOT(reloadAppearance())
+    );
+    QDBusConnection::sessionBus().connect(
+        QString(),
+        tinexus::common::dbus::qpath::legacy::Settings(),
+        tinexus::common::dbus::qinterface::legacy::Settings(),
+        QStringLiteral("ThemeChanged"),
+        this,
+        SLOT(reloadAppearance())
+    );
+
     log::info("[lock] D-Bus WallpaperChanged subscription registered (connected={})", ok);
 
     // 3. Query GetStatus asynchronously if wallpaper path not yet known
@@ -227,6 +255,20 @@ void LockBridge::onWallpaperPathReceived(const QString& path) {
     m_wallpaperPath = path;
     emit wallpaperPathChanged();
     log::info("[lock] Wallpaper path updated via D-Bus to '{}'", path.toStdString());
+}
+
+void LockBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
+    if (m_darkMode != st.dark_mode || m_accentColor != nextAccent ||
+        m_accentIndex != st.accent_index || m_accentBtnText != nextBtnText) {
+        m_darkMode = st.dark_mode;
+        m_accentColor = nextAccent;
+        m_accentIndex = st.accent_index;
+        m_accentBtnText = nextBtnText;
+        emit appearanceChanged();
+    }
 }
 
 } // namespace tinexus::lock

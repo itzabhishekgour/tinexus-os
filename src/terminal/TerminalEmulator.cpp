@@ -101,6 +101,7 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
     // vterm colors
     if (VTERM_COLOR_IS_DEFAULT_FG(&vcell.fg)) {
         // default fg
+        tcell.attrs.default_fg = true;
         tcell.attrs.fg_red = tcell.attrs.fg_green = tcell.attrs.fg_blue = 200; 
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.fg)) {
         VTermColor col = vcell.fg;
@@ -116,6 +117,7 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
 
     if (VTERM_COLOR_IS_DEFAULT_BG(&vcell.bg)) {
         // default bg
+        tcell.attrs.default_bg = true;
         tcell.attrs.bg_red = tcell.attrs.bg_green = tcell.attrs.bg_blue = 0;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.bg)) {
         VTermColor col = vcell.bg;
@@ -156,6 +158,7 @@ TerminalCell TerminalEmulator::get_scrollback_cell(int scrollback_row, int col) 
     tcell.attrs.reverse = vcell.attrs.reverse;
 
     if (VTERM_COLOR_IS_DEFAULT_FG(&vcell.fg)) {
+        tcell.attrs.default_fg = true;
         tcell.attrs.fg_red = tcell.attrs.fg_green = tcell.attrs.fg_blue = 200;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.fg)) {
         VTermColor col_c = vcell.fg;
@@ -170,6 +173,7 @@ TerminalCell TerminalEmulator::get_scrollback_cell(int scrollback_row, int col) 
     }
 
     if (VTERM_COLOR_IS_DEFAULT_BG(&vcell.bg)) {
+        tcell.attrs.default_bg = true;
         tcell.attrs.bg_red = tcell.attrs.bg_green = tcell.attrs.bg_blue = 0;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.bg)) {
         VTermColor col_c = vcell.bg;

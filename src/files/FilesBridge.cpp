@@ -3,6 +3,7 @@
 // ============================================================================
 #include "FilesBridge.hpp"
 #include <common/AppearanceUtils.hpp>
+#include <common/DBusNames.hpp>
 #include <common/DesktopEntryResolver.hpp>
 #include <common/logger.hpp>
 #include <files/TagManager.hpp>
@@ -154,15 +155,34 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
         }
     });
 
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const QString primarySvc = tinexus::common::dbus::qservice::Settings();
+        const QString primaryPath = tinexus::common::dbus::qpath::Settings();
+        const QString primaryIface = tinexus::common::dbus::qinterface::Settings();
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        const QString legacySvc = tinexus::common::dbus::qservice::legacy::Settings();
+        const QString legacyPath = tinexus::common::dbus::qpath::legacy::Settings();
+        const QString legacyIface = tinexus::common::dbus::qinterface::legacy::Settings();
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+    }
+
     setupStorageMonitor();
 }
 
 void FilesBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
+    const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
+    const int nextIndex = st.accent_index;
     const bool nextDark = st.dark_mode;
-    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+    if (m_accentColor != nextAccent || m_accentBtnText != nextBtnText ||
+        m_accentIndex != nextIndex || m_darkMode != nextDark) {
         m_accentColor = nextAccent;
+        m_accentBtnText = nextBtnText;
+        m_accentIndex = nextIndex;
         m_darkMode = nextDark;
         emit appearanceChanged();
     }

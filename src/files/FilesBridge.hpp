@@ -78,6 +78,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
 
 public:
@@ -216,11 +218,15 @@ public:
     // Phase 1: Tag apply
     Q_INVOKABLE void setTagOnItem(const QString& path, const QString& tagName);
     Q_INVOKABLE QString getTagForItem(const QString& path) const;
-    Q_INVOKABLE void reloadAppearance();
     Q_INVOKABLE bool ejectDevice(const QString& mountPath, const QString& deviceNode = QString());
 
     QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
     bool darkMode() const { return m_darkMode; }
+
+public slots:
+    void reloadAppearance();
 
 signals:
     void appearanceChanged();
@@ -341,7 +347,9 @@ private:
     std::vector<TabInfo> m_tabs;
     int m_activeTabIndex{0};
     int m_nextTabId{0};
-    QString m_accentColor{QStringLiteral("#0A84FF")};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
     QFileSystemWatcher m_settingsWatcher;
     QFileSystemWatcher m_mediaWatcher;

@@ -140,13 +140,48 @@ void SettingsBridge::initDbusClient() {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected()) {
         bus.connect(
-            tinexus::common::dbus::qservice::Settings(),
+            QString(),
             tinexus::common::dbus::qpath::Settings(),
             tinexus::common::dbus::qinterface::Settings(),
             QStringLiteral("ConfigChanged"),
             this,
             SLOT(onDaemonConfigChanged(QString,QDBusVariant))
         );
+        bus.connect(
+            QString(),
+            tinexus::common::dbus::qpath::Settings(),
+            tinexus::common::dbus::qinterface::Settings(),
+            QStringLiteral("ThemeChanged"),
+            this,
+            SLOT(onDaemonThemeChanged(QString))
+        );
+        bus.connect(
+            QString(),
+            tinexus::common::dbus::qpath::legacy::Settings(),
+            tinexus::common::dbus::qinterface::legacy::Settings(),
+            QStringLiteral("ConfigChanged"),
+            this,
+            SLOT(onDaemonConfigChanged(QString,QDBusVariant))
+        );
+        bus.connect(
+            QString(),
+            tinexus::common::dbus::qpath::legacy::Settings(),
+            tinexus::common::dbus::qinterface::legacy::Settings(),
+            QStringLiteral("ThemeChanged"),
+            this,
+            SLOT(onDaemonThemeChanged(QString))
+        );
+    }
+}
+
+void SettingsBridge::onDaemonThemeChanged(const QString& themeName) {
+    QString normalized = themeName.trimmed();
+    if (normalized.compare(QStringLiteral("dark"), Qt::CaseInsensitive) == 0) normalized = QStringLiteral("Dark");
+    else if (normalized.compare(QStringLiteral("light"), Qt::CaseInsensitive) == 0) normalized = QStringLiteral("Light");
+    else if (normalized.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) normalized = QStringLiteral("Auto");
+    if (!normalized.isEmpty()) {
+        m_personalization->setThemeModeSilent(normalized);
+        saveConfig();
     }
 }
 
@@ -180,14 +215,17 @@ void SettingsBridge::syncSettingToDaemon(const QString& key, const QVariant& val
 void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVariant& value) {
     QVariant val = value.variant();
     QString lower = key.toLower();
-    if (lower == QStringLiteral("theme") || lower == QStringLiteral("currenttheme")) {
+    if (lower == QStringLiteral("theme") || lower == QStringLiteral("theme_mode") || lower == QStringLiteral("currenttheme")) {
         if (!val.toString().isEmpty() && val.toString() != key) {
-            m_personalization->setThemeMode(val.toString());
+            onDaemonThemeChanged(val.toString());
         }
     } else if (lower == QStringLiteral("accent_index")) {
         bool ok = false;
         int idx = val.toInt(&ok);
-        if (ok && idx != m_personalization->accentIndex()) m_personalization->setAccentIndex(idx);
+        if (ok && idx != m_personalization->accentIndex()) {
+            m_personalization->setAccentIndexSilent(idx);
+            saveConfig();
+        }
     } else if (lower == QStringLiteral("display_scale_idx")) {
         bool ok = false;
         int idx = val.toInt(&ok);
@@ -336,6 +374,7 @@ void SettingsBridge::saveConfig() {
 
         out << "# Tinexus Desktop Settings Configuration (Qt6/QML)\n";
         out << "accent_index = " << m_personalization->accentIndex() << "\n";
+        out << "accent_color = \"" << m_personalization->accentColor().toStdString() << "\"\n";
         out << "selected_wallpaper_idx = " << m_personalization->selectedWallpaperIndex() << "\n";
         auto walls = m_personalization->wallpapers();
         int wallIdx = m_personalization->selectedWallpaperIndex();
@@ -347,6 +386,7 @@ void SettingsBridge::saveConfig() {
             out << "mode = \"fill\"\n";
         }
         out << "theme_mode = \"" << m_personalization->themeMode().toStdString() << "\"\n";
+        out << "theme = \"" << m_personalization->themeMode().toLower().toStdString() << "\"\n";
         out << "display_scale_idx = " << m_display->displayScaleIndex() << "\n";
         out << "resolution = \"" << resStr.toStdString() << "\"\n";
         if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";

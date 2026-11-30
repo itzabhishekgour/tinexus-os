@@ -1,4 +1,5 @@
 import QtQuick
+import "../../common/qml"
 
 Item {
     id: root
@@ -9,14 +10,18 @@ Item {
     property bool enabled: true
     signal toggled(bool checked)
 
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+
     opacity: enabled ? 1.0 : 0.45
 
     Rectangle {
         id: track
         anchors.fill: parent
         radius: 11
-        color: root.checked ? (typeof bridge !== "undefined" ? bridge.accentColor : "#30d158") : "#39393d"
-        border.color: root.checked ? Qt.rgba(1, 1, 1, 0.22) : "#505056"
+        color: root.checked ? root.acc.primary : root.pal.borderHairline
+        border.color: root.checked ? root.pal.borderSubtle : root.pal.borderHairline
         border.width: 1
 
         Behavior on color {
@@ -30,7 +35,7 @@ Item {
             width: thumb.width
             height: thumb.height
             radius: thumb.radius
-            color: Qt.rgba(0, 0, 0, 0.28)
+            color: Qt.rgba(0, 0, 0, root.isDark ? 0.28 : 0.16)
         }
 
         Rectangle {
@@ -40,7 +45,7 @@ Item {
             radius: 9
             y: 2
             x: root.checked ? (root.width - width - 2) : 2
-            color: "#ffffff"
+            color: root.checked ? root.acc.btn_text : "#ffffff"
             border.color: Qt.rgba(0, 0, 0, 0.12)
             border.width: 1
 

@@ -59,7 +59,9 @@ class SettingsBridge : public QObject {
     // ── Personalization ───────────────────────────────────────────────────
     Q_PROPERTY(int accentIndex READ accentIndex WRITE setAccentIndex NOTIFY accentIndexChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY accentColorChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
@@ -179,7 +181,9 @@ public:
     // Personalization
     int accentIndex() const { return m_personalization->accentIndex(); }
     QString accentColor() const { return m_personalization->accentColor(); }
+    QString accentBtnText() const { return m_personalization->accentBtnText(); }
     QString themeMode() const { return m_personalization->themeMode(); }
+    bool darkMode() const { return m_personalization->darkMode(); }
     int selectedWallpaperIndex() const { return m_personalization->selectedWallpaperIndex(); }
     QVariantList wallpapers() const { return m_personalization->wallpapers(); }
 
@@ -386,6 +390,7 @@ public slots:
     void loadConfig();
     void saveConfig();
     void onDaemonConfigChanged(const QString& key, const QDBusVariant& value);
+    void onDaemonThemeChanged(const QString& themeName);
 
 signals:
     void requestWifiModal(const QString& ssid);

@@ -130,9 +130,14 @@ DockBridge::~DockBridge() = default;
 void DockBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
+    const int nextAccentIdx = st.accent_index;
+    const QString nextAccentBtnText = QString::fromStdString(st.accent_btn_text);
     const bool nextDark = st.dark_mode;
-    if (m_accentColor != nextAccent || m_darkMode != nextDark) {
+    if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
+        m_accentBtnText != nextAccentBtnText || m_darkMode != nextDark) {
         m_accentColor = nextAccent;
+        m_accentIndex = nextAccentIdx;
+        m_accentBtnText = nextAccentBtnText;
         m_darkMode = nextDark;
         emit appearanceChanged();
     }

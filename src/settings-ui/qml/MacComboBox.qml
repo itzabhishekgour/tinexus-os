@@ -1,8 +1,13 @@
 import QtQuick
 import QtQuick.Controls
+import "../../common/qml"
 
 ComboBox {
     id: root
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+
     implicitWidth: Math.max(140, contentItem.implicitWidth + 36)
     implicitHeight: 28
 
@@ -21,7 +26,7 @@ ComboBox {
 
             Text {
                 text: root.currentIndex === index ? "✓" : " "
-                color: "#ffffff"
+                color: highlighted ? root.acc.btn_text : root.acc.primary
                 font.pixelSize: 12
                 font.bold: true
                 width: 14
@@ -29,14 +34,14 @@ ComboBox {
 
             Text {
                 text: modelData
-                color: highlighted ? "#ffffff" : "#f5f5f7"
+                color: highlighted ? root.acc.btn_text : root.pal.textPrimary
                 font.pixelSize: 12
                 elide: Text.ElideRight
             }
         }
 
         background: Rectangle {
-            color: highlighted ? "#0A84FF" : (hovered ? "#14ffffff" : "transparent")
+            color: highlighted ? root.acc.primary : (hovered ? root.pal.hoverFill : "transparent")
             radius: 4
             anchors.fill: parent
             anchors.margins: 2
@@ -48,7 +53,7 @@ ComboBox {
         y: root.topPadding + (root.availableHeight - height) / 2
         text: "▾"
         font.pixelSize: 12
-        color: "#98989d"
+        color: root.pal.textSecondary
     }
 
     contentItem: Text {
@@ -57,7 +62,7 @@ ComboBox {
         text: root.displayText
         font.pixelSize: 12
         font.weight: Font.Medium
-        color: "#f5f5f7"
+        color: root.pal.textPrimary
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
@@ -65,8 +70,8 @@ ComboBox {
     background: Rectangle {
         implicitWidth: 120
         implicitHeight: 28
-        color: root.down ? "#28282a" : (root.hovered ? "#3e3e42" : "#323236")
-        border.color: "#1fffffff"
+        color: root.down ? root.pal.pressedFill : (root.hovered ? root.pal.hoverFill : root.pal.bgSidebar)
+        border.color: root.pal.borderHairline
         border.width: 1
         radius: 6
 
@@ -90,8 +95,8 @@ ComboBox {
         }
 
         background: Rectangle {
-            color: "#28282a"
-            border.color: "#26ffffff"
+            color: root.pal.bgCard
+            border.color: root.pal.borderHairline
             border.width: 1
             radius: 8
         }

@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -39,13 +43,13 @@ ScrollView {
                         text: bridge.hasBattery
                               ? ("Battery Level: " + bridge.batteryPercent + "%")
                               : "External AC Power"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
                     Text {
                         text: bridge.batteryState + (bridge.onBattery ? "  •  Running on battery" : "  •  Connected")
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                     }
                 }
@@ -64,7 +68,7 @@ ScrollView {
         // Section Title: Power & Sleep
         Text {
             text: "POWER & SLEEP"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -119,7 +123,7 @@ ScrollView {
 
                         Text {
                             text: "Turn display off on battery when inactive"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Normal
                             Layout.fillWidth: true
@@ -143,7 +147,7 @@ ScrollView {
                                 width: 48
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(screenTimeoutSlider.value) + " min"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -155,7 +159,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -172,7 +176,7 @@ ScrollView {
 
                         Text {
                             text: "Put computer to sleep when inactive"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Normal
                             Layout.fillWidth: true
@@ -196,7 +200,7 @@ ScrollView {
                                 width: 48
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(sleepSlider.value) + " min"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -208,7 +212,7 @@ ScrollView {
         // Section Title: Lock Screen
         Text {
             text: "LOCK SCREEN & SECURITY"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -250,7 +254,7 @@ ScrollView {
         // Section Title: Clipboard
         Text {
             text: "CLIPBOARD HISTORY"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -278,7 +282,7 @@ ScrollView {
 
                         Text {
                             text: "Clipboard History Capacity"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Normal
                             Layout.fillWidth: true
@@ -302,7 +306,7 @@ ScrollView {
                                 width: 56
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(clipSlider.value) + " items"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -314,7 +318,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 

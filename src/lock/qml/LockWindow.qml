@@ -11,7 +11,10 @@ Window {
     id: rootWindow
     width: Screen.width > 0 ? Screen.width : 1920
     height: Screen.height > 0 ? Screen.height : 1080
-    color: "#0B0E14"
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    color: pal.bgCanvas
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     property bool showPassword: false
@@ -52,7 +55,7 @@ Window {
             anchors.fill: parent
             materialType: "fullscreen"
             blurAmount: 60.0
-            tintColor: Qt.rgba(0.04, 0.06, 0.09, 0.72)
+            fluidOpacity: rootWindow.isDark ? 0.72 : 0.78
             cornerRadius: 0
         }
 
@@ -101,7 +104,7 @@ Window {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00 PM"
-                color: "#FFFFFF"
+                color: rootWindow.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 64
                 font.weight: Font.Light
@@ -111,7 +114,7 @@ Window {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: typeof bridge !== "undefined" ? bridge.currentDate : "Wednesday, September 10"
-                color: Qt.rgba(1, 1, 1, 0.85)
+                color: rootWindow.pal.textSecondary
                 font.family: "Inter"
                 font.pixelSize: 18
                 font.weight: Font.Normal
@@ -157,10 +160,10 @@ Window {
                     height: 82
                     radius: 41
                     anchors.horizontalCenter: parent.horizontalCenter
-                    color: Qt.rgba(1, 1, 1, 0.14)
+                    color: rootWindow.pal.hoverFill
                     border.color: (typeof bridge !== "undefined" && bridge.authFailed)
-                                  ? Qt.rgba(239 / 255.0, 68 / 255.0, 68 / 255.0, 0.70)
-                                  : Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.45)
+                                  ? rootWindow.pal.error
+                                  : rootWindow.acc.primary
                     border.width: 1.5
 
                     Rectangle {
@@ -168,18 +171,15 @@ Window {
                         width: 72
                         height: 72
                         radius: 36
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.28) }
-                            GradientStop { position: 1.0; color: Qt.rgba(37 / 255.0, 99 / 255.0, 235 / 255.0, 0.32) }
-                        }
-                        border.color: Qt.rgba(1, 1, 1, 0.20)
+                        color: rootWindow.acc.primary
+                        border.color: rootWindow.pal.borderSubtle
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: (typeof bridge !== "undefined" && bridge.username.length > 0)
                                   ? bridge.username.charAt(0).toUpperCase() : "U"
-                            color: "#FFFFFF"
+                            color: rootWindow.acc.btn_text
                             font.family: "Inter"
                             font.pixelSize: 30
                             font.weight: Font.DemiBold
@@ -191,7 +191,7 @@ Window {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: typeof bridge !== "undefined" ? bridge.username : "User"
-                    color: "#F8FAFC"
+                    color: rootWindow.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 18
                     font.weight: Font.DemiBold
@@ -206,10 +206,10 @@ Window {
                     radius: 20
                     clip: true
                     anchors.horizontalCenter: parent.horizontalCenter
-                    color: Qt.rgba(11 / 255.0, 14 / 255.0, 20 / 255.0, 0.56)
+                    color: rootWindow.isDark ? Qt.rgba(19 / 255.0, 18 / 255.0, 16 / 255.0, 0.72) : rootWindow.pal.bgCard
                     border.color: (typeof bridge !== "undefined" && bridge.authFailed)
-                                  ? "#EF4444"
-                                  : (passwordField.activeFocus ? "#38BDF8" : Qt.rgba(1, 1, 1, 0.22))
+                                  ? rootWindow.pal.error
+                                  : (passwordField.activeFocus ? rootWindow.acc.focus_ring : rootWindow.pal.borderHairline)
                     border.width: passwordField.activeFocus ? 1.5 : 1.0
 
                     Behavior on border.color {
@@ -234,8 +234,8 @@ Window {
                             echoMode: rootWindow.showPassword ? TextInput.Normal : TextInput.Password
                             autoScroll: true
                             clip: true
-                            color: "#F8FAFC"
-                            selectionColor: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.35)
+                            color: rootWindow.pal.textPrimary
+                            selectionColor: rootWindow.acc.selected_tint
                             font.family: "Inter"
                             font.pixelSize: 14
                             focus: true
@@ -259,7 +259,7 @@ Window {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
                                 text: "Enter password to unlock"
-                                color: Qt.rgba(1, 1, 1, 0.42)
+                                color: rootWindow.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 elide: Text.ElideRight
@@ -283,7 +283,7 @@ Window {
                         anchors.right: submitBtn.left
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        color: eyeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                        color: eyeMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
 
                         // Vector-clean Canvas Eye Icon (no missing system icon dependency)
                         Canvas {
@@ -292,12 +292,14 @@ Window {
                             height: 16
                             anchors.centerIn: parent
                             property bool revealed: rootWindow.showPassword
+                            property string strokeCol: eyeMouse.containsMouse ? rootWindow.pal.textPrimary : rootWindow.pal.textSecondary
+                            onStrokeColChanged: requestPaint()
                             onRevealedChanged: requestPaint()
                             onPaint: {
                                 var ctx = getContext("2d");
                                 ctx.clearRect(0, 0, width, height);
-                                ctx.strokeStyle = eyeMouse.containsMouse ? "#F8FAFC" : "#94A3B8";
-                                ctx.fillStyle = eyeMouse.containsMouse ? "#F8FAFC" : "#94A3B8";
+                                ctx.strokeStyle = strokeCol;
+                                ctx.fillStyle = strokeCol;
                                 ctx.lineWidth = 1.4;
                                 ctx.lineCap = "round";
 
@@ -313,7 +315,6 @@ Window {
                                 ctx.arc(8, 8, 2.1, 0, Math.PI * 2);
                                 ctx.fill();
 
-                                // Slash when hidden? Wait: standard eye means show, slash when revealed
                                 if (revealed) {
                                     ctx.beginPath();
                                     ctx.moveTo(2.5, 13.5);
@@ -345,8 +346,8 @@ Window {
                         anchors.right: parent.right
                         anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: submitMouse.containsMouse ? "#0284C7" : "#2563EB"
-                        border.color: Qt.rgba(1, 1, 1, 0.18)
+                        color: submitMouse.containsMouse ? rootWindow.acc.hover : rootWindow.acc.primary
+                        border.color: rootWindow.pal.borderSubtle
                         border.width: 1
 
                         Behavior on color {
@@ -356,7 +357,7 @@ Window {
                         Text {
                             anchors.centerIn: parent
                             text: (typeof bridge !== "undefined" && bridge.isAuthenticating) ? "⋯" : "→"
-                            color: "#FFFFFF"
+                            color: rootWindow.acc.btn_text
                             font.family: "Inter"
                             font.pixelSize: 14
                             font.bold: true
@@ -381,7 +382,7 @@ Window {
                     id: errorText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Incorrect password. Try again."
-                    color: "#F87171"
+                    color: rootWindow.pal.error
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium

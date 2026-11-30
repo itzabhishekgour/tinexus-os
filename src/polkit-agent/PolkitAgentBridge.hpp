@@ -48,6 +48,10 @@ class PolkitAgentBridge : public QObject {
     Q_PROPERTY(QString userName READ userName NOTIFY stateChanged)
     Q_PROPERTY(QString promptLabel READ promptLabel NOTIFY stateChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
 
 public:
     explicit PolkitAgentBridge(QObject* parent = nullptr);
@@ -65,6 +69,10 @@ public:
     QString userName() const { return m_userName; }
     QString promptLabel() const { return m_promptLabel; }
     QString errorMessage() const { return m_errorMessage; }
+    bool darkMode() const { return m_darkMode; }
+    QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
 
     void handleInitiate(const QString& actionId,
                         const QString& message,
@@ -79,12 +87,14 @@ public:
 public Q_SLOTS:
     void submitPassword(const QString& password);
     void cancelPrompt();
+    void reloadAppearance();
 
 Q_SIGNALS:
     void activeChanged();
     void stateChanged();
     void authFailedShake();
     void clearPasswordInput();
+    void appearanceChanged();
 
 private:
     void tryRegister();
@@ -115,6 +125,10 @@ private:
     QString m_userName;
     QString m_promptLabel{QStringLiteral("Password")};
     QString m_errorMessage;
+    bool    m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int     m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
 };
 
 } // namespace tinexus::polkit

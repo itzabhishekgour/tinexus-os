@@ -4,9 +4,13 @@
 // Ref: Architecture Blueprint §5.1, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================
 import QtQuick
+import "../../common/qml"
 
 Item {
     id: root
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     // ── Public API ───────────────────────────────────────────────────────────
     property string appId:           ""
@@ -205,8 +209,8 @@ Item {
             }
         }
 
-        // Glass border with Cyan highlight on Drop Target
-        border.color: root.isDropTarget ? "#38B6FF" : Qt.rgba(1.0, 1.0, 1.0, 0.18)
+        // Glass border with accent highlight on Drop Target
+        border.color: root.isDropTarget ? root.acc.primary : Qt.rgba(1.0, 1.0, 1.0, 0.18)
         border.width: root.isDropTarget ? 2 : 1
         Behavior on border.color { ColorAnimation { duration: 140 } }
 
@@ -539,7 +543,7 @@ Item {
                     width:   10
                     height:  10
                     radius:  5
-                    color:   Qt.rgba(1, 1, 1, root.isActive ? 0.22 : 0.0)
+                    color:   root.isActive ? root.acc.selected_tint : "transparent"
                     visible: root.isActive
 
                     Behavior on color { ColorAnimation { duration: 180 } }
@@ -551,8 +555,8 @@ Item {
                     width:   root.isActive ? 5 : 4
                     height:  width
                     radius:  width / 2.0
-                    color:   root.isActive ? "#FFFFFF"
-                             : (root.appState === 3 ? Qt.rgba(1,1,1,0.35) : Qt.rgba(1,1,1,0.60))
+                    color:   root.isActive ? root.acc.primary
+                             : (root.appState === 3 ? root.pal.textDisabled : root.pal.textSecondary)
 
                     Behavior on width { NumberAnimation { duration: 150 } }
                     Behavior on color { ColorAnimation  { duration: 180 } }

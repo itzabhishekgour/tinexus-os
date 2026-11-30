@@ -24,6 +24,28 @@ Window {
     property string contextName: ""
     property bool contextProtected: false
 
+    readonly property bool isDark: (typeof monitorBridge !== "undefined") ? monitorBridge.darkMode : true
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof monitorBridge !== "undefined") ? monitorBridge.accentIndex : 0)
+    readonly property color accentColor: acc.primary
+    readonly property color accentBtnText: acc.btn_text
+    readonly property color surfaceColor: pal.bgCanvas
+    readonly property color toolbarColor: isDark ? "#22211E" : pal.bgSidebar
+    readonly property color cardColor: pal.bgCard
+    readonly property color cardAltColor: pal.bgSidebar
+    readonly property color inputBg: pal.inputBg
+    readonly property color trackBg: isDark ? "#131210" : pal.bgSidebar
+    readonly property color chartBg: isDark ? "#131210" : "#F8F7F3"
+    readonly property string chartGrid: isDark ? "rgba(244, 242, 237, 0.07)" : "rgba(26, 25, 23, 0.08)"
+
+    onIsDarkChanged: {
+        if (activeTab === 1) {
+            Qt.callLater(repaintAllCharts)
+        }
+        if (typeof refreshCanvas !== "undefined") refreshCanvas.requestPaint()
+        if (typeof searchIconCanvas !== "undefined") searchIconCanvas.requestPaint()
+    }
+
     // Responsive proportional column widths
     readonly property int colWidthPid: 66
     readonly property int colWidthUser: 84
@@ -58,7 +80,7 @@ Window {
 
     function drawSparkline(ctx, w, h, series, maxVal, strokeColor, fillTop, fillBot, drawGrid) {
         if (drawGrid) {
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.06)"
+            ctx.strokeStyle = rootWindow.chartGrid
             ctx.lineWidth = 1
             for (var g = 1; g <= 3; ++g) {
                 var gy = Math.round((h / 4.0) * g) + 0.5
@@ -112,8 +134,8 @@ Window {
         id: windowSurface
         anchors.fill: parent
         radius: 12
-        color: Qt.rgba(16 / 255, 18 / 255, 25 / 255, 0.88)
-        border.color: Qt.rgba(1, 1, 1, 0.12)
+        color: rootWindow.surfaceColor
+        border.color: rootWindow.pal.borderHairline
         border.width: 1
         clip: true
 
@@ -127,12 +149,9 @@ Window {
                 Layout.preferredHeight: 52
                 z: 10
 
-                LiquidGlass {
+                Rectangle {
                     anchors.fill: parent
-                    materialType: "toolbar"
-                    cornerRadius: 0
-                    fluidOpacity: 0.72
-                    shadowEnabled: false
+                    color: rootWindow.toolbarColor
                 }
 
                 Rectangle {
@@ -140,7 +159,7 @@ Window {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     height: 1
-                    color: Qt.rgba(1, 1, 1, 0.08)
+                    color: rootWindow.pal.borderHairline
                 }
 
                 MouseArea {
@@ -177,7 +196,7 @@ Window {
 
                         Text {
                             text: "Activity Monitor"
-                            color: "#F3F4F6"
+                            color: rootWindow.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
@@ -192,8 +211,8 @@ Window {
                     height: 30
                     width: 312
                     radius: 8
-                    color: Qt.rgba(0, 0, 0, 0.35)
-                    border.color: Qt.rgba(1, 1, 1, 0.09)
+                    color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : rootWindow.pal.bgCanvas
+                    border.color: rootWindow.pal.borderHairline
                     border.width: 1
 
                     Row {
@@ -213,14 +232,14 @@ Window {
                                 height: parent.height
                                 radius: 6
                                 color: rootWindow.activeTab === modelData.tab
-                                       ? Qt.rgba(1, 1, 1, 0.16)
-                                       : (tabMa.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
+                                       ? rootWindow.accentColor
+                                       : (tabMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
                                 Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData.label
-                                    color: rootWindow.activeTab === modelData.tab ? "#FFFFFF" : "#9CA3AF"
+                                    color: rootWindow.activeTab === modelData.tab ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: rootWindow.activeTab === modelData.tab ? Font.Medium : Font.Normal
@@ -249,8 +268,8 @@ Window {
                         height: 24
                         width: liveMetaRow.implicitWidth + 16
                         radius: 12
-                        color: Qt.rgba(0, 0, 0, 0.28)
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : rootWindow.pal.bgCanvas
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -264,7 +283,7 @@ Window {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: "#30D158"
+                                color: rootWindow.pal.success
                                 opacity: 0.92
                                 anchors.verticalCenter: parent.verticalCenter
 
@@ -286,7 +305,7 @@ Window {
 
                             Text {
                                 text: "CPU " + monitorBridge.cpuUsage.toFixed(0) + "%  ·  " + monitorBridge.cpuTemperatureStr
-                                color: "#D1D5DB"
+                                color: rootWindow.pal.textSecondary
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 10
                                 anchors.verticalCenter: parent.verticalCenter
@@ -298,19 +317,33 @@ Window {
                         width: 26
                         height: 26
                         radius: 6
-                        color: refreshMa.pressed ? Qt.rgba(1, 1, 1, 0.16) : (refreshMa.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent")
+                        color: refreshMa.pressed ? rootWindow.pal.pressedFill : (refreshMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
                         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                         anchors.verticalCenter: parent.verticalCenter
 
-                        Image {
-                            id: refreshIcon
+                        Canvas {
+                            id: refreshCanvas
                             anchors.centerIn: parent
                             width: 14
                             height: 14
-                            source: "image://tinexus/view-refresh-symbolic"
-                            sourceSize: Qt.size(28, 28)
-                            fillMode: Image.PreserveAspectFit
                             opacity: 0.88
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.clearRect(0, 0, width, height)
+                                ctx.strokeStyle = rootWindow.pal.textPrimary.toString()
+                                ctx.fillStyle = rootWindow.pal.textPrimary.toString()
+                                ctx.lineWidth = 1.6
+                                ctx.lineCap = "round"
+                                ctx.beginPath()
+                                ctx.arc(7, 7, 4.6, -Math.PI * 0.25, Math.PI * 1.45, false)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(11.3, 2.7)
+                                ctx.lineTo(12.2, 6.2)
+                                ctx.lineTo(8.7, 5.4)
+                                ctx.closePath()
+                                ctx.fill()
+                            }
                         }
 
                         MouseArea {
@@ -348,8 +381,8 @@ Window {
                             Layout.preferredWidth: 250
                             Layout.preferredHeight: 30
                             radius: 8
-                            color: Qt.rgba(0, 0, 0, 0.34)
-                            border.color: searchInput.activeFocus ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.10)
+                            color: rootWindow.inputBg
+                            border.color: searchInput.activeFocus ? rootWindow.accentColor : rootWindow.pal.borderHairline
                             border.width: 1
 
                             RowLayout {
@@ -358,20 +391,32 @@ Window {
                                 anchors.rightMargin: 8
                                 spacing: 6
 
-                                Image {
+                                Canvas {
+                                    id: searchIconCanvas
                                     width: 13
                                     height: 13
-                                    source: "image://tinexus/edit-find-symbolic"
-                                    sourceSize: Qt.size(26, 26)
-                                    opacity: 0.65
                                     Layout.alignment: Qt.AlignVCenter
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.strokeStyle = rootWindow.pal.textSecondary.toString()
+                                        ctx.lineWidth = 1.5
+                                        ctx.lineCap = "round"
+                                        ctx.beginPath()
+                                        ctx.arc(5.5, 5.5, 3.8, 0, Math.PI * 2, false)
+                                        ctx.stroke()
+                                        ctx.beginPath()
+                                        ctx.moveTo(8.4, 8.4)
+                                        ctx.lineTo(11.6, 11.6)
+                                        ctx.stroke()
+                                    }
                                 }
 
                                 TextInput {
                                     id: searchInput
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    color: "#F3F4F6"
+                                    color: rootWindow.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     verticalAlignment: TextInput.AlignVCenter
@@ -380,7 +425,7 @@ Window {
                                     Text {
                                         anchors.fill: parent
                                         text: "Filter by name, command, or PID..."
-                                        color: "#6B7280"
+                                        color: rootWindow.pal.textDisabled
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         verticalAlignment: Text.AlignVCenter
@@ -395,16 +440,16 @@ Window {
                                     width: 18
                                     height: 18
                                     radius: 9
-                                    color: clearSearchMa.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                                    color: clearSearchMa.containsMouse ? rootWindow.pal.hoverFill : "transparent"
                                     visible: searchInput.text.length > 0
 
-                                    Image {
+                                    Text {
                                         anchors.centerIn: parent
-                                        width: 11
-                                        height: 11
-                                        source: "image://tinexus/window-close-symbolic"
-                                        sourceSize: Qt.size(22, 22)
-                                        opacity: 0.75
+                                        text: "×"
+                                        color: rootWindow.pal.textSecondary
+                                        font.family: "Inter"
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
                                     }
 
                                     MouseArea {
@@ -423,8 +468,8 @@ Window {
                             Layout.preferredWidth: 234
                             Layout.preferredHeight: 30
                             radius: 8
-                            color: Qt.rgba(0, 0, 0, 0.34)
-                            border.color: Qt.rgba(1, 1, 1, 0.10)
+                            color: rootWindow.trackBg
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             Row {
@@ -443,12 +488,12 @@ Window {
                                         width: (parent.width - 4) / 3
                                         height: parent.height
                                         radius: 6
-                                        color: monitorBridge.category === modelData.cat ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                                        color: monitorBridge.category === modelData.cat ? rootWindow.accentColor : "transparent"
 
                                         Text {
                                             anchors.centerIn: parent
                                             text: modelData.label
-                                            color: monitorBridge.category === modelData.cat ? "#FFFFFF" : "#9CA3AF"
+                                            color: monitorBridge.category === modelData.cat ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             font.weight: monitorBridge.category === modelData.cat ? Font.Medium : Font.Normal
@@ -468,7 +513,7 @@ Window {
 
                         Text {
                             text: monitorBridge.processCount + " Processes"
-                            color: "#9CA3AF"
+                            color: rootWindow.pal.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
                             Layout.alignment: Qt.AlignVCenter
@@ -479,15 +524,15 @@ Window {
                             Layout.preferredWidth: 74
                             Layout.preferredHeight: 28
                             radius: 7
-                            color: monitorBridge.selectedPid > 0 ? (inspectBtnMa.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)) : Qt.rgba(1, 1, 1, 0.03)
-                            border.color: monitorBridge.selectedPid > 0 ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.05)
+                            color: monitorBridge.selectedPid > 0 ? (inspectBtnMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill) : "transparent"
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
                             opacity: monitorBridge.selectedPid > 0 ? 1.0 : 0.4
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "Inspect"
-                                color: "#E5E7EB"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -508,15 +553,15 @@ Window {
                             Layout.preferredWidth: 88
                             Layout.preferredHeight: 28
                             radius: 7
-                            color: monitorBridge.selectedPid > 0 ? (endMa.containsMouse ? "#2A2E3D" : "#1F2330") : "#161822"
-                            border.color: monitorBridge.selectedPid > 0 ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.05)
+                            color: monitorBridge.selectedPid > 0 ? (endMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill) : "transparent"
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
                             opacity: monitorBridge.selectedPid > 0 ? 1.0 : 0.4
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "Quit Process"
-                                color: "#E5E7EB"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -537,15 +582,15 @@ Window {
                             Layout.preferredWidth: 84
                             Layout.preferredHeight: 28
                             radius: 7
-                            color: monitorBridge.selectedPid > 0 ? (forceMa.containsMouse ? "#991B1B" : "#7F1D1D") : "#161822"
-                            border.color: monitorBridge.selectedPid > 0 ? "#EF4444" : Qt.rgba(1, 1, 1, 0.05)
+                            color: monitorBridge.selectedPid > 0 ? (forceMa.containsMouse ? rootWindow.pal.error : Qt.rgba(rootWindow.pal.error.r, rootWindow.pal.error.g, rootWindow.pal.error.b, 0.16)) : "transparent"
+                            border.color: monitorBridge.selectedPid > 0 ? rootWindow.pal.error : rootWindow.pal.borderHairline
                             border.width: 1
                             opacity: monitorBridge.selectedPid > 0 ? 1.0 : 0.4
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "Force Quit"
-                                color: "#FCA5A5"
+                                color: (monitorBridge.selectedPid > 0 && forceMa.containsMouse) ? "#FFFFFF" : rootWindow.pal.error
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -567,8 +612,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         radius: 10
-                        color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.cardColor
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         clip: true
 
@@ -580,14 +625,14 @@ Window {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 32
-                                color: Qt.rgba(1, 1, 1, 0.04)
+                                color: rootWindow.cardAltColor
 
                                 Rectangle {
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
                                     height: 1
-                                    color: Qt.rgba(1, 1, 1, 0.07)
+                                    color: rootWindow.pal.borderHairline
                                 }
 
                                 Row {
@@ -609,7 +654,7 @@ Window {
 
                                                 Text {
                                                     text: title
-                                                    color: monitorBridge.sortColumn === colKey ? "#38BDF8" : "#9CA3AF"
+                                                    color: monitorBridge.sortColumn === colKey ? rootWindow.accentColor : rootWindow.pal.textSecondary
                                                     font.family: "Inter"
                                                     font.pixelSize: 11
                                                     font.weight: Font.DemiBold
@@ -618,7 +663,7 @@ Window {
 
                                                 Text {
                                                     text: monitorBridge.sortColumn === colKey ? (monitorBridge.sortAscending ? "▲" : "▼") : ""
-                                                    color: "#38BDF8"
+                                                    color: rootWindow.accentColor
                                                     font.pixelSize: 9
                                                     anchors.verticalCenter: parent.verticalCenter
                                                     visible: monitorBridge.sortColumn === colKey
@@ -706,9 +751,9 @@ Window {
                                     width: procList.width
                                     height: 30
                                     color: {
-                                        if (modelData.pid === monitorBridge.selectedPid) return "#0A84FF"
-                                        if (rowMa.containsMouse) return Qt.rgba(1, 1, 1, 0.06)
-                                        return index % 2 === 0 ? "transparent" : Qt.rgba(1, 1, 1, 0.018)
+                                        if (modelData.pid === monitorBridge.selectedPid) return rootWindow.accentColor
+                                        if (rowMa.containsMouse) return rootWindow.pal.hoverFill
+                                        return index % 2 === 0 ? "transparent" : (rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.018) : Qt.rgba(0, 0, 0, 0.02))
                                     }
                                     Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
@@ -791,7 +836,7 @@ Window {
                                                 Text {
                                                     width: parent.width - 26
                                                     text: modelData.name
-                                                    color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#F3F4F6"
+                                                    color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                                     font.family: "Inter"
                                                     font.pixelSize: 12
                                                     font.weight: modelData.pid === monitorBridge.selectedPid ? Font.Medium : Font.Normal
@@ -804,7 +849,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthPid
                                             text: modelData.pid
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#9CA3AF"
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -813,7 +858,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthUser
                                             text: modelData.user
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#9CA3AF"
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
@@ -823,7 +868,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthCpu
                                             text: modelData.cpuStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : (modelData.cpu > 10.0 ? "#F87171" : "#E5E7EB")
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : (modelData.cpu > 10.0 ? rootWindow.pal.error : rootWindow.pal.textPrimary)
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             font.weight: modelData.cpu > 5.0 ? Font.Medium : Font.Normal
@@ -833,7 +878,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthMem
                                             text: modelData.rssStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#E5E7EB"
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -842,7 +887,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthDisk
                                             text: modelData.diskStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#9CA3AF"
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -851,7 +896,7 @@ Window {
                                         Text {
                                             width: rootWindow.colWidthState
                                             text: modelData.state
-                                            color: modelData.pid === monitorBridge.selectedPid ? "#FFFFFF" : "#9CA3AF"
+                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
@@ -879,8 +924,8 @@ Window {
                     width: 196
                     height: menuCol.implicitHeight + 12
                     radius: 9
-                    color: Qt.rgba(24 / 255, 27 / 255, 38 / 255, 0.96)
-                    border.color: Qt.rgba(1, 1, 1, 0.14)
+                    color: rootWindow.cardColor
+                    border.color: rootWindow.pal.borderHairline
                     border.width: 1
                     z: 30
 
@@ -894,13 +939,13 @@ Window {
                             width: parent.width
                             height: 28
                             radius: 6
-                            color: ctxInspectMa.containsMouse ? "#0A84FF" : "transparent"
+                            color: ctxInspectMa.containsMouse ? rootWindow.accentColor : "transparent"
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
                                 anchors.leftMargin: 10
                                 text: "Inspect Process..."
-                                color: "#F3F4F6"
+                                color: ctxInspectMa.containsMouse ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                             }
@@ -920,14 +965,14 @@ Window {
                             width: parent.width
                             height: 28
                             radius: 6
-                            color: (!rootWindow.contextProtected && ctxQuitMa.containsMouse) ? "#0A84FF" : "transparent"
+                            color: (!rootWindow.contextProtected && ctxQuitMa.containsMouse) ? rootWindow.accentColor : "transparent"
                             opacity: rootWindow.contextProtected ? 0.45 : 1.0
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
                                 anchors.leftMargin: 10
                                 text: "Quit Process (SIGTERM)"
-                                color: "#F3F4F6"
+                                color: (!rootWindow.contextProtected && ctxQuitMa.containsMouse) ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                             }
@@ -949,14 +994,14 @@ Window {
                             width: parent.width
                             height: 28
                             radius: 6
-                            color: (!rootWindow.contextProtected && ctxKillMa.containsMouse) ? "#B91C1C" : "transparent"
+                            color: (!rootWindow.contextProtected && ctxKillMa.containsMouse) ? rootWindow.pal.error : "transparent"
                             opacity: rootWindow.contextProtected ? 0.45 : 1.0
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.left: parent.left
                                 anchors.leftMargin: 10
                                 text: "Force Quit (SIGKILL)"
-                                color: rootWindow.contextProtected ? "#9CA3AF" : "#FCA5A5"
+                                color: rootWindow.contextProtected ? rootWindow.pal.textDisabled : (ctxKillMa.containsMouse ? "#FFFFFF" : rootWindow.pal.error)
                                 font.family: "Inter"
                                 font.pixelSize: 12
                             }
@@ -996,8 +1041,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 42
                         radius: 9
-                        color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.cardColor
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
 
                         RowLayout {
@@ -1008,13 +1053,13 @@ Window {
 
                             Text {
                                 text: "TEMP  " + monitorBridge.cpuTemperatureStr
-                                color: "#38BDF8"
+                                color: rootWindow.accentColor
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 11
                             }
                             Text {
                                 text: "GPU  " + (monitorBridge.gpuAvailable ? (monitorBridge.gpuBusyPct.toFixed(0) + "%") : monitorBridge.gpuDriver)
-                                color: "#34D399"
+                                color: rootWindow.pal.success
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 11
                             }
@@ -1022,14 +1067,14 @@ Window {
                                 text: monitorBridge.hasBattery
                                       ? ("PWR  " + monitorBridge.batteryPercent + "% (" + monitorBridge.powerStatus + (monitorBridge.powerWatts > 0 ? (", " + monitorBridge.powerWatts.toFixed(1) + "W") : "") + ")")
                                       : "PWR  AC Supply"
-                                color: "#FBBF24"
+                                color: rootWindow.pal.warning
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 11
                             }
                             Item { Layout.fillWidth: true }
                             Text {
                                 text: "NIC  " + monitorBridge.netActiveInterface + "   ·   " + monitorBridge.diskIops + " IOPS"
-                                color: "#9CA3AF"
+                                color: rootWindow.pal.textSecondary
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 11
                             }
@@ -1048,8 +1093,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 10
-                            color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.cardColor
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             ColumnLayout {
@@ -1061,7 +1106,7 @@ Window {
                                     Layout.fillWidth: true
                                     Text {
                                         text: "Processor (CPU)"
-                                        color: "#F3F4F6"
+                                        color: rootWindow.pal.textPrimary
                                         font.family: "Inter"
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
@@ -1069,7 +1114,7 @@ Window {
                                     Item { Layout.fillWidth: true }
                                     Text {
                                         text: monitorBridge.cpuUsage.toFixed(1) + "%"
-                                        color: "#38BDF8"
+                                        color: rootWindow.accentColor
                                         font.family: "JetBrains Mono"
                                         font.pixelSize: 14
                                         font.weight: Font.Bold
@@ -1078,7 +1123,7 @@ Window {
 
                                 Text {
                                     text: monitorBridge.cpuModel + " (" + monitorBridge.cpuCoresCount + " Cores)"
-                                    color: "#9CA3AF"
+                                    color: rootWindow.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -1092,10 +1137,11 @@ Window {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.reset()
-                                        ctx.fillStyle = "#101219"
+                                        ctx.fillStyle = rootWindow.chartBg
                                         ctx.fillRect(0, 0, width, height)
+                                        var c = rootWindow.accentColor
                                         rootWindow.drawSparkline(ctx, width, height, monitorBridge.cpuHistory, 100.0,
-                                                                 "#38BDF8", "rgba(56, 189, 248, 0.35)", "rgba(56, 189, 248, 0.02)", true)
+                                                                 c.toString(), Qt.rgba(c.r, c.g, c.b, 0.32).toString(), Qt.rgba(c.r, c.g, c.b, 0.02).toString(), true)
                                     }
                                     Connections {
                                         target: monitorBridge
@@ -1116,12 +1162,12 @@ Window {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: 6
                                             radius: 3
-                                            color: "#1F2433"
+                                            color: rootWindow.inputBg
                                             Rectangle {
                                                 width: parent.width * Math.min(1.0, Math.max(0.0, modelData.usage / 100.0))
                                                 height: parent.height
                                                 radius: 3
-                                                color: modelData.usage > 80 ? "#F87171" : "#38BDF8"
+                                                color: modelData.usage > 80 ? rootWindow.pal.error : rootWindow.accentColor
                                                 Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                                                 Behavior on color { ColorAnimation { duration: 180; easing.type: Easing.OutCubic } }
                                             }
@@ -1136,8 +1182,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 10
-                            color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.cardColor
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             ColumnLayout {
@@ -1149,7 +1195,7 @@ Window {
                                     Layout.fillWidth: true
                                     Text {
                                         text: "Physical Memory (RAM)"
-                                        color: "#F3F4F6"
+                                        color: rootWindow.pal.textPrimary
                                         font.family: "Inter"
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
@@ -1157,7 +1203,7 @@ Window {
                                     Item { Layout.fillWidth: true }
                                     Text {
                                         text: monitorBridge.memUsedGb + " / " + monitorBridge.memTotalGb + " (" + monitorBridge.memUsagePct.toFixed(0) + "%)"
-                                        color: "#C084FC"
+                                        color: rootWindow.isDark ? "#C084FC" : "#7C3AED"
                                         font.family: "JetBrains Mono"
                                         font.pixelSize: 12
                                         font.weight: Font.Bold
@@ -1166,7 +1212,7 @@ Window {
 
                                 Text {
                                     text: "Cached: " + monitorBridge.memCachedGb + "   ·   Swap: " + monitorBridge.memSwapUsedGb + " / " + monitorBridge.memSwapTotalGb
-                                    color: "#9CA3AF"
+                                    color: rootWindow.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -1177,12 +1223,12 @@ Window {
                                     Layout.fillWidth: true
                                     height: 6
                                     radius: 3
-                                    color: "#1F2433"
+                                    color: rootWindow.inputBg
                                     Rectangle {
                                         width: parent.width * Math.min(1.0, Math.max(0.0, monitorBridge.memUsagePct / 100.0))
                                         height: parent.height
                                         radius: 3
-                                        color: "#A855F7"
+                                        color: rootWindow.isDark ? "#A855F7" : "#7C3AED"
                                         Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
                                     }
                                 }
@@ -1194,10 +1240,11 @@ Window {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.reset()
-                                        ctx.fillStyle = "#101219"
+                                        ctx.fillStyle = rootWindow.chartBg
                                         ctx.fillRect(0, 0, width, height)
+                                        var strokeCol = rootWindow.isDark ? "#A855F7" : "#7C3AED"
                                         rootWindow.drawSparkline(ctx, width, height, monitorBridge.memHistory, 100.0,
-                                                                 "#A855F7", "rgba(168, 85, 247, 0.35)", "rgba(168, 85, 247, 0.02)", true)
+                                                                 strokeCol, "rgba(168, 85, 247, 0.30)", "rgba(168, 85, 247, 0.02)", true)
                                     }
                                     Connections {
                                         target: monitorBridge
@@ -1214,8 +1261,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 10
-                            color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.cardColor
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             ColumnLayout {
@@ -1227,7 +1274,7 @@ Window {
                                     Layout.fillWidth: true
                                     Text {
                                         text: "Graphics (" + monitorBridge.gpuVendor + ")"
-                                        color: "#F3F4F6"
+                                        color: rootWindow.pal.textPrimary
                                         font.family: "Inter"
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
@@ -1235,7 +1282,7 @@ Window {
                                     Item { Layout.fillWidth: true }
                                     Text {
                                         text: monitorBridge.gpuAvailable ? (monitorBridge.gpuBusyPct.toFixed(0) + "%") : monitorBridge.gpuDriver
-                                        color: "#34D399"
+                                        color: rootWindow.pal.success
                                         font.family: "JetBrains Mono"
                                         font.pixelSize: 13
                                         font.weight: Font.Bold
@@ -1244,7 +1291,7 @@ Window {
 
                                 Text {
                                     text: monitorBridge.gpuDeviceName + " — " + monitorBridge.gpuTelemetryStatus
-                                    color: "#9CA3AF"
+                                    color: rootWindow.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -1258,10 +1305,11 @@ Window {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.reset()
-                                        ctx.fillStyle = "#101219"
+                                        ctx.fillStyle = rootWindow.chartBg
                                         ctx.fillRect(0, 0, width, height)
+                                        var s = rootWindow.pal.success
                                         rootWindow.drawSparkline(ctx, width, height, monitorBridge.gpuHistory, 100.0,
-                                                                 "#34D399", "rgba(52, 211, 153, 0.32)", "rgba(52, 211, 153, 0.02)", true)
+                                                                 s.toString(), Qt.rgba(s.r, s.g, s.b, 0.30).toString(), Qt.rgba(s.r, s.g, s.b, 0.02).toString(), true)
                                     }
                                     Connections {
                                         target: monitorBridge
@@ -1278,8 +1326,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 10
-                            color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.cardColor
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             ColumnLayout {
@@ -1291,7 +1339,7 @@ Window {
                                     Layout.fillWidth: true
                                     Text {
                                         text: "Disk & Network I/O"
-                                        color: "#F3F4F6"
+                                        color: rootWindow.pal.textPrimary
                                         font.family: "Inter"
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
@@ -1299,7 +1347,7 @@ Window {
                                     Item { Layout.fillWidth: true }
                                     Text {
                                         text: "↓ " + monitorBridge.netRxRate + "  ↑ " + monitorBridge.netTxRate
-                                        color: "#FBBF24"
+                                        color: rootWindow.pal.warning
                                         font.family: "JetBrains Mono"
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
@@ -1308,7 +1356,7 @@ Window {
 
                                 Text {
                                     text: "Disk R: " + monitorBridge.diskReadRate + "  W: " + monitorBridge.diskWriteRate + " (" + monitorBridge.diskIops + " IOPS)"
-                                    color: "#9CA3AF"
+                                    color: rootWindow.pal.textSecondary
                                     font.family: "JetBrains Mono"
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -1322,7 +1370,7 @@ Window {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.reset()
-                                        ctx.fillStyle = "#101219"
+                                        ctx.fillStyle = rootWindow.chartBg
                                         ctx.fillRect(0, 0, width, height)
 
                                         var netH = monitorBridge.netHistory
@@ -1334,10 +1382,12 @@ Window {
                                         for (var j = 0; j < diskH.length; ++j) {
                                             if (diskH[j] * 1.2 > maxVal) maxVal = diskH[j] * 1.2
                                         }
+                                        var s = rootWindow.pal.success
+                                        var w = rootWindow.pal.warning
                                         rootWindow.drawSparkline(ctx, width, height, diskH, maxVal,
-                                                                 "#10B981", "rgba(16, 185, 129, 0.28)", "rgba(16, 185, 129, 0.01)", true)
+                                                                 s.toString(), Qt.rgba(s.r, s.g, s.b, 0.26).toString(), Qt.rgba(s.r, s.g, s.b, 0.01).toString(), true)
                                         rootWindow.drawSparkline(ctx, width, height, netH, maxVal,
-                                                                 "#F59E0B", "rgba(245, 158, 11, 0.25)", "rgba(245, 158, 11, 0.01)", false)
+                                                                 w.toString(), Qt.rgba(w.r, w.g, w.b, 0.24).toString(), Qt.rgba(w.r, w.g, w.b, 0.01).toString(), false)
                                     }
                                     Connections {
                                         target: monitorBridge
@@ -1370,7 +1420,7 @@ Window {
                         Layout.fillWidth: true
                         Text {
                             text: "Supervised Platform Services (tinexus-serviced)"
-                            color: "#F3F4F6"
+                            color: rootWindow.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
@@ -1378,7 +1428,7 @@ Window {
                         Item { Layout.fillWidth: true }
                         Text {
                             text: monitorBridge.services.length + " Daemons"
-                            color: "#9CA3AF"
+                            color: rootWindow.pal.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 12
                         }
@@ -1388,8 +1438,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         radius: 10
-                        color: Qt.rgba(22 / 255, 25 / 255, 34 / 255, 0.72)
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.cardColor
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         clip: true
 
@@ -1400,7 +1450,7 @@ Window {
                             Rectangle {
                                 Layout.fillWidth: true
                                 height: 32
-                                color: Qt.rgba(1, 1, 1, 0.04)
+                                color: rootWindow.cardAltColor
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -1408,11 +1458,11 @@ Window {
                                     anchors.rightMargin: 12
                                     spacing: 8
 
-                                    Text { Layout.preferredWidth: 185; text: "Service Name"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    Text { Layout.fillWidth: true; text: "Role & Architecture Layer"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    Text { Layout.preferredWidth: 100; text: "Process ID"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    Text { Layout.preferredWidth: 90; text: "Status"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    Text { Layout.preferredWidth: 88; text: "Action"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Text { Layout.preferredWidth: 185; text: "Service Name"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Text { Layout.fillWidth: true; text: "Role & Architecture Layer"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Text { Layout.preferredWidth: 100; text: "Process ID"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Text { Layout.preferredWidth: 90; text: "Status"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                    Text { Layout.preferredWidth: 88; text: "Action"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11; font.weight: Font.DemiBold }
                                 }
                             }
 
@@ -1426,7 +1476,7 @@ Window {
                                 delegate: Rectangle {
                                     width: svcsList.width
                                     height: 36
-                                    color: index % 2 === 0 ? "transparent" : Qt.rgba(1, 1, 1, 0.018)
+                                    color: index % 2 === 0 ? "transparent" : (rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.018) : Qt.rgba(0, 0, 0, 0.02))
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -1448,7 +1498,7 @@ Window {
 
                                             Text {
                                                 text: modelData.name
-                                                color: "#F3F4F6"
+                                                color: rootWindow.pal.textPrimary
                                                 font.family: "Inter"
                                                 font.pixelSize: 12
                                                 font.weight: Font.Medium
@@ -1460,7 +1510,7 @@ Window {
                                         Text {
                                             Layout.fillWidth: true
                                             text: modelData.role
-                                            color: "#9CA3AF"
+                                            color: rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
@@ -1469,7 +1519,7 @@ Window {
                                         Text {
                                             Layout.preferredWidth: 100
                                             text: modelData.pidStr
-                                            color: modelData.active ? "#38BDF8" : "#6B7280"
+                                            color: modelData.active ? rootWindow.accentColor : rootWindow.pal.textDisabled
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                         }
@@ -1478,14 +1528,16 @@ Window {
                                             Layout.preferredWidth: 82
                                             Layout.preferredHeight: 20
                                             radius: 10
-                                            color: modelData.active ? Qt.rgba(0.06, 0.73, 0.51, 0.15) : Qt.rgba(0.96, 0.62, 0.04, 0.15)
-                                            border.color: modelData.active ? "#10B981" : "#F59E0B"
+                                            color: modelData.active
+                                                   ? Qt.rgba(rootWindow.pal.success.r, rootWindow.pal.success.g, rootWindow.pal.success.b, 0.14)
+                                                   : Qt.rgba(rootWindow.pal.warning.r, rootWindow.pal.warning.g, rootWindow.pal.warning.b, 0.14)
+                                            border.color: modelData.active ? rootWindow.pal.success : rootWindow.pal.warning
                                             border.width: 1
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: modelData.status
-                                                color: modelData.active ? "#10B981" : "#F59E0B"
+                                                color: modelData.active ? rootWindow.pal.success : rootWindow.pal.warning
                                                 font.family: "Inter"
                                                 font.pixelSize: 10
                                                 font.weight: Font.Bold
@@ -1496,15 +1548,15 @@ Window {
                                             Layout.preferredWidth: 82
                                             Layout.preferredHeight: 24
                                             radius: 6
-                                            color: modelData.isProtected ? "#161822" : (rstMa.containsMouse ? "#2A2E3D" : "#1F2330")
-                                            border.color: modelData.isProtected ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(1, 1, 1, 0.15)
+                                            color: modelData.isProtected ? "transparent" : (rstMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill)
+                                            border.color: rootWindow.pal.borderHairline
                                             border.width: 1
                                             opacity: modelData.isProtected ? 0.45 : 1.0
 
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: modelData.isProtected ? "Protected" : "Restart"
-                                                color: modelData.isProtected ? "#6B7280" : "#E5E7EB"
+                                                color: modelData.isProtected ? rootWindow.pal.textDisabled : rootWindow.pal.textPrimary
                                                 font.family: "Inter"
                                                 font.pixelSize: 10
                                                 font.weight: Font.Medium
@@ -1532,7 +1584,7 @@ Window {
         Rectangle {
             id: inspectModal
             anchors.fill: parent
-            color: Qt.rgba(0, 0, 0, 0.60)
+            color: Qt.rgba(0, 0, 0, rootWindow.isDark ? 0.60 : 0.35)
             opacity: monitorBridge.inspectModalOpen ? 1.0 : 0.0
             visible: opacity > 0.01
             z: 90
@@ -1549,8 +1601,8 @@ Window {
                 width: 490
                 height: 360
                 radius: 12
-                color: "#1B1E2A"
-                border.color: Qt.rgba(1, 1, 1, 0.14)
+                color: rootWindow.cardColor
+                border.color: rootWindow.pal.borderHairline
                 border.width: 1
                 scale: monitorBridge.inspectModalOpen ? 1.0 : 0.96
                 Behavior on scale { NumberAnimation { duration: monitorBridge.inspectModalOpen ? 160 : 110; easing.type: monitorBridge.inspectModalOpen ? Easing.OutCubic : Easing.InCubic } }
@@ -1580,14 +1632,14 @@ Window {
                             spacing: 2
                             Text {
                                 text: monitorBridge.inspectedProcess.name || "Process"
-                                color: "#FFFFFF"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 15
                                 font.weight: Font.Bold
                             }
                             Text {
                                 text: "PID " + (monitorBridge.inspectedProcess.pid || 0) + "  ·  Parent " + (monitorBridge.inspectedProcess.ppid || 0) + "  ·  " + (monitorBridge.inspectedProcess.user || "")
-                                color: "#9CA3AF"
+                                color: rootWindow.pal.textSecondary
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 11
                             }
@@ -1597,7 +1649,7 @@ Window {
                     Rectangle {
                         Layout.fillWidth: true
                         height: 1
-                        color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.pal.borderHairline
                     }
 
                     GridLayout {
@@ -1606,28 +1658,28 @@ Window {
                         rowSpacing: 8
                         columnSpacing: 16
 
-                        Text { text: "CPU Usage"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11 }
-                        Text { text: monitorBridge.inspectedProcess.cpuStr || "0.0%"; color: "#38BDF8"; font.family: "JetBrains Mono"; font.pixelSize: 11 }
+                        Text { text: "CPU Usage"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: monitorBridge.inspectedProcess.cpuStr || "0.0%"; color: rootWindow.accentColor; font.family: "JetBrains Mono"; font.pixelSize: 11 }
 
-                        Text { text: "Resident Memory"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11 }
-                        Text { text: monitorBridge.inspectedProcess.rssStr || "0 KB"; color: "#F3F4F6"; font.family: "JetBrains Mono"; font.pixelSize: 11 }
+                        Text { text: "Resident Memory"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: monitorBridge.inspectedProcess.rssStr || "0 KB"; color: rootWindow.pal.textPrimary; font.family: "JetBrains Mono"; font.pixelSize: 11 }
 
-                        Text { text: "Disk Throughput"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11 }
-                        Text { text: monitorBridge.inspectedProcess.diskStr || "—"; color: "#F3F4F6"; font.family: "JetBrains Mono"; font.pixelSize: 11 }
+                        Text { text: "Disk Throughput"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: monitorBridge.inspectedProcess.diskStr || "—"; color: rootWindow.pal.textPrimary; font.family: "JetBrains Mono"; font.pixelSize: 11 }
 
-                        Text { text: "Threads / Open FDs"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11 }
-                        Text { text: (monitorBridge.inspectedProcess.threads || 1) + " threads  ·  " + (monitorBridge.inspectedProcess.openFds || "0") + " FDs"; color: "#F3F4F6"; font.family: "JetBrains Mono"; font.pixelSize: 11 }
+                        Text { text: "Threads / Open FDs"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: (monitorBridge.inspectedProcess.threads || 1) + " threads  ·  " + (monitorBridge.inspectedProcess.openFds || "0") + " FDs"; color: rootWindow.pal.textPrimary; font.family: "JetBrains Mono"; font.pixelSize: 11 }
 
-                        Text { text: "State / Energy Impact"; color: "#9CA3AF"; font.family: "Inter"; font.pixelSize: 11 }
-                        Text { text: (monitorBridge.inspectedProcess.state || "Sleeping") + "  ·  " + (monitorBridge.inspectedProcess.energyImpact || "Low"); color: "#F3F4F6"; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: "State / Energy Impact"; color: rootWindow.pal.textSecondary; font.family: "Inter"; font.pixelSize: 11 }
+                        Text { text: (monitorBridge.inspectedProcess.state || "Sleeping") + "  ·  " + (monitorBridge.inspectedProcess.energyImpact || "Low"); color: rootWindow.pal.textPrimary; font.family: "Inter"; font.pixelSize: 11 }
                     }
 
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         radius: 7
-                        color: "#11131B"
-                        border.color: Qt.rgba(1, 1, 1, 0.07)
+                        color: rootWindow.inputBg
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         clip: true
 
@@ -1637,7 +1689,7 @@ Window {
                             Text {
                                 width: parent.width
                                 text: monitorBridge.inspectedProcess.cmdline || ""
-                                color: "#D1D5DB"
+                                color: rootWindow.pal.textSecondary
                                 font.family: "JetBrains Mono"
                                 font.pixelSize: 10
                                 wrapMode: Text.WrapAnywhere
@@ -1652,13 +1704,13 @@ Window {
                             Layout.preferredWidth: 92
                             Layout.preferredHeight: 30
                             radius: 7
-                            color: closeInspMa.containsMouse ? "#2A2E3D" : "#222634"
-                            border.color: Qt.rgba(1, 1, 1, 0.14)
+                            color: closeInspMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
                             Text {
                                 anchors.centerIn: parent
                                 text: "Close"
-                                color: "#F3F4F6"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                             }
@@ -1679,7 +1731,7 @@ Window {
         Rectangle {
             id: killModal
             anchors.fill: parent
-            color: Qt.rgba(0, 0, 0, 0.65)
+            color: Qt.rgba(0, 0, 0, rootWindow.isDark ? 0.65 : 0.35)
             opacity: monitorBridge.killModalOpen ? 1.0 : 0.0
             visible: opacity > 0.01
             z: 100
@@ -1692,8 +1744,8 @@ Window {
                 width: 440
                 height: monitorBridge.selectedIsProtected ? 220 : 186
                 radius: 12
-                color: "#1C1F2B"
-                border.color: monitorBridge.selectedIsProtected ? "#EF4444" : Qt.rgba(1, 1, 1, 0.15)
+                color: rootWindow.cardColor
+                border.color: monitorBridge.selectedIsProtected ? rootWindow.pal.error : rootWindow.pal.borderHairline
                 border.width: 1
                 scale: monitorBridge.killModalOpen ? 1.0 : 0.96
                 Behavior on scale { NumberAnimation { duration: monitorBridge.killModalOpen ? 160 : 110; easing.type: monitorBridge.killModalOpen ? Easing.OutCubic : Easing.InCubic } }
@@ -1722,7 +1774,7 @@ Window {
 
                             Text {
                                 text: monitorBridge.killModalForce ? "Force Quit Process?" : "Quit Process?"
-                                color: "#F3F4F6"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 15
                                 font.weight: Font.Bold
@@ -1730,7 +1782,7 @@ Window {
 
                             Text {
                                 text: "Do you want to " + (monitorBridge.killModalForce ? "force quit" : "quit") + " \"" + monitorBridge.selectedProcessName + "\" (PID " + monitorBridge.selectedPid + ")?"
-                                color: "#D1D5DB"
+                                color: rootWindow.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
@@ -1743,8 +1795,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 38
                         radius: 6
-                        color: Qt.rgba(0.94, 0.27, 0.27, 0.15)
-                        border.color: "#EF4444"
+                        color: Qt.rgba(rootWindow.pal.error.r, rootWindow.pal.error.g, rootWindow.pal.error.b, 0.14)
+                        border.color: rootWindow.pal.error
                         border.width: 1
                         visible: monitorBridge.selectedIsProtected
 
@@ -1761,7 +1813,7 @@ Window {
                             }
                             Text {
                                 text: "Protected system process. Action blocked for stability."
-                                color: "#FCA5A5"
+                                color: rootWindow.pal.error
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -1781,14 +1833,14 @@ Window {
                             Layout.preferredWidth: 82
                             Layout.preferredHeight: 30
                             radius: 7
-                            color: cancelMa.containsMouse ? "#2A2E3D" : "#222634"
-                            border.color: Qt.rgba(1, 1, 1, 0.15)
+                            color: cancelMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             Text {
                                 anchors.centerIn: parent
                                 text: "Cancel"
-                                color: "#E5E7EB"
+                                color: rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                             }
@@ -1806,13 +1858,13 @@ Window {
                             Layout.preferredWidth: monitorBridge.killModalForce ? 102 : 92
                             Layout.preferredHeight: 30
                             radius: 7
-                            color: monitorBridge.selectedIsProtected ? "#374151" : (actionMa.containsMouse ? "#B91C1C" : "#DC2626")
-                            opacity: monitorBridge.selectedIsProtected ? 0.45 : 1.0
+                            color: monitorBridge.selectedIsProtected ? rootWindow.pal.hoverFill : rootWindow.pal.error
+                            opacity: monitorBridge.selectedIsProtected ? 0.45 : (actionMa.containsMouse ? 0.88 : 1.0)
 
                             Text {
                                 anchors.centerIn: parent
                                 text: monitorBridge.selectedIsProtected ? "Blocked" : (monitorBridge.killModalForce ? "Force Quit" : "Quit")
-                                color: "#FFFFFF"
+                                color: monitorBridge.selectedIsProtected ? rootWindow.pal.textDisabled : "#FFFFFF"
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold

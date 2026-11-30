@@ -1,4 +1,5 @@
 #include "common/logger.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "session/env_bootstrap.hpp"
 #include "session/sleep_inhibitor.hpp"
 #include <iostream>
@@ -403,7 +404,10 @@ int main(int argc, char* argv[]) {
                   std::getenv("DISPLAY") ? std::getenv("DISPLAY") : "");
     }
 
-    // Ensure xdg-desktop-portal-wlr, xdg-desktop-portal & Polkit authentication agent are running
+    // Sync initial XDG Portal (color-scheme) & GTK dark/light preference before launching portals/apps
+    tinexus::common::sync_system_portal_theme(tinexus::common::load_appearance_settings().dark_mode);
+
+    // Ensure xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, xdg-desktop-portal & Polkit authentication agent are running
     auto launch_bg_if_absent = [](const char* comm, const char* bin_path) {
         if (!fs::exists(bin_path) || is_process_running_comm(comm)) return;
         pid_t pid = fork();
@@ -416,6 +420,7 @@ int main(int argc, char* argv[]) {
             log::info("[Session] Started {} (PID={})", comm, pid);
         }
     };
+    launch_bg_if_absent("xdg-desktop-portal-gtk", "/usr/libexec/xdg-desktop-portal-gtk");
     launch_bg_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
     launch_bg_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
     launch_bg_if_absent("tinexus-polkit-agent", "/usr/bin/tinexus-polkit-agent");

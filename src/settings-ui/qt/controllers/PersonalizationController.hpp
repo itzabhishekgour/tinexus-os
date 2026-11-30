@@ -13,7 +13,9 @@ class PersonalizationController : public QObject {
 
     Q_PROPERTY(int accentIndex READ accentIndex WRITE setAccentIndex NOTIFY accentIndexChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY accentColorChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY accentColorChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
 
@@ -23,13 +25,17 @@ public:
 
     int accentIndex() const { return m_accentIndex; }
     QString accentColor() const;
+    QString accentBtnText() const;
     QString themeMode() const { return m_themeMode; }
+    bool darkMode() const;
     int selectedWallpaperIndex() const { return m_selectedWallpaperIndex; }
     QVariantList wallpapers() const { return m_wallpapers; }
 
 public slots:
     void setAccentIndex(int index);
+    void setAccentIndexSilent(int index);
     void setThemeMode(const QString& mode);
+    void setThemeModeSilent(const QString& mode);
     void setSelectedWallpaperIndex(int index);
     void importAndSelectWallpaper(const QUrl& fileUrl);
     void pickWallpaperFile();

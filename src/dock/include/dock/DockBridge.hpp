@@ -91,6 +91,8 @@ class DockBridge : public QObject {
     Q_PROPERTY(bool showIndicators READ showIndicators NOTIFY dockPreferencesChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
 
     // Slice 4: Auto-Hide properties
@@ -216,6 +218,8 @@ public slots:
     void applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators);
 
     QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
     bool darkMode() const { return m_darkMode; }
 
     void onDBusNotifyMinimized(const QString& appId, qulonglong surfaceId);
@@ -295,7 +299,9 @@ private:
     double m_lastSentBlurRadius{-1.0};
     bool m_lastSentBlurVisible{false};
     std::unordered_map<std::string, uint32_t> m_badgeMap;
-    QString m_accentColor{QStringLiteral("#0A84FF")};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int     m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
     bool    m_darkMode{true};
 
 signals:

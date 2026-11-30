@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    DBus
     Gui
     Quick
     Qml
@@ -27,6 +28,7 @@ target_link_libraries(tinexus-about PRIVATE
     tinexus_common
     tinexus_warnings
     Qt6::Core
+    Qt6::DBus
     Qt6::Gui
     Qt6::Quick
     Qt6::Qml
@@ -53,6 +55,7 @@ target_link_libraries(test-tinexus-about-live PRIVATE
     tinexus_common
     tinexus_warnings
     Qt6::Core
+    Qt6::DBus
     Qt6::Gui
     Qt6::Quick
     Qt6::Qml

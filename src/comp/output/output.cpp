@@ -66,6 +66,11 @@ bool blur_targets_differ(const std::vector<BlurTargetBox>& a, const std::vector<
             a[i].width != b[i].width || a[i].height != b[i].height ||
             std::abs(a[i].corner_radius - b[i].corner_radius) > 0.25f ||
             std::abs(a[i].opacity - b[i].opacity) > 0.005f ||
+            std::abs(a[i].vibrancy - b[i].vibrancy) > 0.01f ||
+            std::abs(a[i].tint_rgba[0] - b[i].tint_rgba[0]) > 0.005f ||
+            std::abs(a[i].tint_rgba[1] - b[i].tint_rgba[1]) > 0.005f ||
+            std::abs(a[i].tint_rgba[2] - b[i].tint_rgba[2]) > 0.005f ||
+            std::abs(a[i].tint_rgba[3] - b[i].tint_rgba[3]) > 0.005f ||
             a[i].radius != b[i].radius ||
             a[i].is_snap_preview != b[i].is_snap_preview) {
             return true;

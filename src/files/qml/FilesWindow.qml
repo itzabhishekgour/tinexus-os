@@ -15,22 +15,28 @@ Window {
     height: 540
     minimumWidth: 720
     minimumHeight: 450
-    readonly property color accentColor: (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
-    readonly property color windowBg: isDark ? "#181B24" : "#F3F4F8"
-    readonly property color toolbarBg: isDark ? "#1E222E" : "#E9ECF2"
-    readonly property color sidebarBg: isDark ? "#161922" : "#ECEFF5"
-    readonly property color inspectorBg: isDark ? "#151821" : "#F0F2F7"
-    readonly property color inputBg: isDark ? Qt.rgba(0, 0, 0, 0.35) : Qt.rgba(0, 0, 0, 0.06)
-    readonly property color textPrimary: isDark ? "#FFFFFF" : "#111827"
-    readonly property color textSecondary: isDark ? Qt.rgba(1, 1, 1, 0.72) : Qt.rgba(0.07, 0.09, 0.15, 0.78)
-    readonly property color textMuted: isDark ? Qt.rgba(1, 1, 1, 0.45) : Qt.rgba(0.07, 0.09, 0.15, 0.52)
-    readonly property color borderSubtle: isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.12)
-    readonly property color hoverBg: isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
-    readonly property color pressBg: isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.11)
-    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.30 : 0.18)
-    readonly property color menuBg: isDark ? Qt.rgba(24 / 255.0, 27 / 255.0, 36 / 255.0, 0.97) : Qt.rgba(252 / 255.0, 253 / 255.0, 255 / 255.0, 0.97)
-    readonly property color modalBg: isDark ? "#1E222E" : "#FFFFFF"
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color accentColor: acc.primary
+    readonly property color accentBtnText: acc.btn_text
+    readonly property color windowBg: pal.bgCanvas
+    readonly property color toolbarBg: isDark ? "#22211E" : "#EAE8E2"
+    readonly property color sidebarBg: pal.bgSidebar
+    readonly property color inspectorBg: pal.bgSidebar
+    readonly property color inputBg: isDark ? Qt.rgba(0, 0, 0, 0.32) : Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.055)
+    readonly property color textPrimary: pal.textPrimary
+    readonly property color textSecondary: pal.textSecondary
+    readonly property color textMuted: pal.textDisabled
+    readonly property color borderSubtle: pal.borderHairline
+    readonly property color hoverBg: pal.hoverFill
+    readonly property color pressBg: pal.pressedFill
+    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.28 : 0.16)
+    readonly property color menuBg: pal.bgCard
+    readonly property color modalBg: pal.bgCard
+    readonly property color errorColor: pal.error
+    readonly property color successColor: pal.success
+    readonly property color warningColor: pal.warning
     color: windowBg
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
@@ -499,12 +505,12 @@ Window {
 
                     Rectangle {
                         width: 28; height: 28; radius: 6
-                        color: (typeof bridge !== "undefined" && bridge.canGoBack) ? (bMouse.containsMouse ? Qt.rgba(1,1,1,0.2) : Qt.rgba(1,1,1,0.1)) : Qt.rgba(1,1,1,0.04)
+                        color: (typeof bridge !== "undefined" && bridge.canGoBack) ? (bMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-left"
                             size: 12
-                            color: (typeof bridge !== "undefined" && bridge.canGoBack) ? "#FFFFFF" : Qt.rgba(1,1,1,0.3)
+                            color: (typeof bridge !== "undefined" && bridge.canGoBack) ? rootWindow.textPrimary : rootWindow.textMuted
                         }
                         MouseArea {
                             id: bMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -515,12 +521,12 @@ Window {
 
                     Rectangle {
                         width: 28; height: 28; radius: 6
-                        color: (typeof bridge !== "undefined" && bridge.canGoForward) ? (fMouse.containsMouse ? Qt.rgba(1,1,1,0.2) : Qt.rgba(1,1,1,0.1)) : Qt.rgba(1,1,1,0.04)
+                        color: (typeof bridge !== "undefined" && bridge.canGoForward) ? (fMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-right"
                             size: 12
-                            color: (typeof bridge !== "undefined" && bridge.canGoForward) ? "#FFFFFF" : Qt.rgba(1,1,1,0.3)
+                            color: (typeof bridge !== "undefined" && bridge.canGoForward) ? rootWindow.textPrimary : rootWindow.textMuted
                         }
                         MouseArea {
                             id: fMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -531,12 +537,12 @@ Window {
 
                     Rectangle {
                         width: 28; height: 28; radius: 6
-                        color: uMouse.containsMouse ? Qt.rgba(1,1,1,0.2) : Qt.rgba(1,1,1,0.1)
+                        color: uMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "arrow-up"
                             size: 12
-                            color: "#FFFFFF"
+                            color: rootWindow.textPrimary
                         }
                         MouseArea {
                             id: uMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -550,8 +556,8 @@ Window {
                     height: 28
                     width: 144
                     radius: 7
-                    color: Qt.rgba(0, 0, 0, 0.40)
-                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                    color: rootWindow.inputBg
+                    border.color: rootWindow.borderSubtle
                     border.width: 1
                     Layout.alignment: Qt.AlignVCenter
 
@@ -571,14 +577,14 @@ Window {
                                 height: 28
                                 radius: 6
                                 readonly property bool isActive: typeof bridge !== "undefined" && bridge.currentViewMode === modelData.mode
-                                color: isActive ? rootWindow.accentColor : (segMouse.pressed ? Qt.rgba(1, 1, 1, 0.16) : (segMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent"))
+                                color: isActive ? rootWindow.accentColor : (segMouse.pressed ? rootWindow.pressBg : (segMouse.containsMouse ? rootWindow.hoverBg : "transparent"))
                                 Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                 TinexusVectorIcon {
                                     anchors.centerIn: parent
                                     name: modelData.iconName
                                     size: 14
-                                    color: isActive ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.75)
+                                    color: isActive ? rootWindow.accentBtnText : rootWindow.textSecondary
                                 }
 
                                 MouseArea {
@@ -602,8 +608,8 @@ Window {
                     width: 28
                     height: 28
                     radius: 6
-                    color: newFMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.08)
-                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                    color: newFMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                    border.color: rootWindow.borderSubtle
                     border.width: 1
                     Layout.alignment: Qt.AlignVCenter
 
@@ -611,7 +617,7 @@ Window {
                         anchors.centerIn: parent
                         name: "plus"
                         size: 12
-                        color: "#FFFFFF"
+                        color: rootWindow.textPrimary
                     }
 
                     MouseArea {
@@ -778,7 +784,7 @@ Window {
                                             Text {
                                                 visible: index > 0
                                                 text: "›"
-                                                color: Qt.rgba(1, 1, 1, 0.35)
+                                                color: rootWindow.textMuted
                                                 font.pixelSize: 12
                                                 anchors.verticalCenter: parent.verticalCenter
                                             }
@@ -790,13 +796,13 @@ Window {
                                                 height: 22
                                                 radius: 5
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                color: crumbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                                                color: crumbMouse.containsMouse ? rootWindow.hoverBg : "transparent"
 
                                                 Text {
                                                     id: crumbLbl
                                                     anchors.centerIn: parent
                                                     text: modelData.label || ""
-                                                    color: crumbItemRect.isLast ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.72)
+                                                    color: crumbItemRect.isLast ? rootWindow.textPrimary : rootWindow.textSecondary
                                                     font.pixelSize: 12
                                                     font.weight: crumbItemRect.isLast ? Font.DemiBold : Font.Normal
                                                 }
@@ -827,7 +833,7 @@ Window {
                                 anchors.centerIn: parent
                                 name: "refresh"
                                 size: 13
-                                color: refMouse.containsMouse ? "#3B82F6" : Qt.rgba(1, 1, 1, 0.6)
+                                color: refMouse.containsMouse ? rootWindow.accentColor : rootWindow.textSecondary
                             }
                             MouseArea {
                                 id: refMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -1035,8 +1041,8 @@ Window {
 
                         readonly property bool isTabActive: modelData.isActive === true
 
-                        color: isTabActive ? "#232836" : (tabMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
-                        border.color: isTabActive ? Qt.rgba(0.04, 0.52, 1.0, 0.5) : (tabMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent")
+                        color: isTabActive ? rootWindow.modalBg : (tabMouse.containsMouse ? rootWindow.hoverBg : "transparent")
+                        border.color: isTabActive ? Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.5) : (tabMouse.containsMouse ? rootWindow.borderSubtle : "transparent")
                         border.width: 1
 
                         // Active indicator accent bar at the bottom
@@ -1048,7 +1054,7 @@ Window {
                             anchors.rightMargin: 6
                             height: 2
                             radius: 1
-                            color: "#0A84FF"
+                            color: rootWindow.accentColor
                             visible: tabDelegate.isTabActive
                         }
 
@@ -1061,13 +1067,13 @@ Window {
                             TinexusVectorIcon {
                                 name: "folder"
                                 size: 13
-                                color: tabDelegate.isTabActive ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.5)
+                                color: tabDelegate.isTabActive ? rootWindow.accentColor : rootWindow.textMuted
                                 Layout.alignment: Qt.AlignVCenter
                             }
 
                             Text {
                                 text: modelData.title
-                                color: tabDelegate.isTabActive ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.70)
+                                color: tabDelegate.isTabActive ? rootWindow.textPrimary : rootWindow.textSecondary
                                 font.pixelSize: 11
                                 font.bold: tabDelegate.isTabActive
                                 elide: Text.ElideMiddle
@@ -1080,7 +1086,7 @@ Window {
                                 width: 16
                                 height: 16
                                 radius: 8
-                                color: closeTabMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+                                color: closeTabMouse.containsMouse ? rootWindow.pressBg : "transparent"
                                 visible: tabDelegate.isTabActive || tabMouse.containsMouse
                                 Layout.alignment: Qt.AlignVCenter
                                 z: 2
@@ -1089,7 +1095,7 @@ Window {
                                     anchors.centerIn: parent
                                     name: "close"
                                     size: 8
-                                    color: closeTabMouse.containsMouse ? "#FF453A" : Qt.rgba(1, 1, 1, 0.6)
+                                    color: closeTabMouse.containsMouse ? rootWindow.errorColor : rootWindow.textMuted
                                 }
 
                                 MouseArea {
@@ -1129,8 +1135,8 @@ Window {
                     width: 26
                     height: 26
                     radius: 6
-                    color: newTabMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.05)
-                    border.color: Qt.rgba(1, 1, 1, 0.10)
+                    color: newTabMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                    border.color: rootWindow.borderSubtle
                     border.width: 1
                     Layout.alignment: Qt.AlignVCenter
 
@@ -1138,7 +1144,7 @@ Window {
                         anchors.centerIn: parent
                         name: "plus"
                         size: 11
-                        color: newTabMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.7)
+                        color: newTabMouse.containsMouse ? rootWindow.textPrimary : rootWindow.textSecondary
                     }
 
                     MouseArea {
@@ -1162,8 +1168,8 @@ Window {
             height: (typeof bridge !== "undefined" && bridge.isSearching) ? 32 : 0
             visible: height > 0
             clip: true
-            color: Qt.rgba(0.04, 0.52, 1.0, 0.12)
-            border.color: Qt.rgba(0.04, 0.52, 1.0, 0.30)
+            color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.12)
+            border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.30)
             border.width: 1
             z: 19
 
@@ -1180,7 +1186,7 @@ Window {
                 TinexusVectorIcon {
                     name: "search"
                     size: 13
-                    color: "#0A84FF"
+                    color: rootWindow.accentColor
                     Layout.alignment: Qt.AlignVCenter
                 }
 
@@ -1188,7 +1194,7 @@ Window {
                     text: typeof bridge !== "undefined"
                           ? ("Searching in \"" + bridge.currentDirName + "\" — " + (bridge.searchResultCount === 0 ? "No items found" : (bridge.searchResultCount + " item" + (bridge.searchResultCount === 1 ? "" : "s") + " found")))
                           : ""
-                    color: "#FFFFFF"
+                    color: rootWindow.textPrimary
                     font.pixelSize: 12
                     font.bold: true
                     Layout.fillWidth: true
@@ -1199,15 +1205,15 @@ Window {
                     width: 82
                     height: 22
                     radius: 4
-                    color: clearBannerMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.08)
-                    border.color: Qt.rgba(1, 1, 1, 0.15)
+                    color: clearBannerMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                    border.color: rootWindow.borderSubtle
                     border.width: 1
                     Layout.alignment: Qt.AlignVCenter
 
                     Text {
                         anchors.centerIn: parent
                         text: "Clear Search"
-                        color: "#FFFFFF"
+                        color: rootWindow.textPrimary
                         font.pixelSize: 11
                     }
 
@@ -1233,8 +1239,8 @@ Window {
             height: (typeof bridge !== "undefined" && bridge.addressError !== "") ? 30 : 0
             visible: height > 0
             clip: true
-            color: Qt.rgba(1.0, 0.27, 0.23, 0.14)
-            border.color: Qt.rgba(1.0, 0.27, 0.23, 0.35)
+            color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.14)
+            border.color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.35)
             border.width: 1
             z: 20
 
@@ -1246,7 +1252,7 @@ Window {
 
                 Text {
                     text: typeof bridge !== "undefined" ? bridge.addressError : ""
-                    color: "#FF453A"
+                    color: rootWindow.errorColor
                     font.pixelSize: 12
                     font.weight: Font.Medium
                     elide: Text.ElideMiddle
@@ -1272,8 +1278,8 @@ Window {
             height: (typeof bridge !== "undefined" && bridge.isInTrash) ? 34 : 0
             visible: height > 0
             clip: true
-            color: Qt.rgba(1.0, 0.27, 0.23, 0.12)
-            border.color: Qt.rgba(1.0, 0.27, 0.23, 0.30)
+            color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.12)
+            border.color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.30)
             border.width: 1
             z: 19
 
@@ -1293,7 +1299,7 @@ Window {
 
                 Text {
                     text: "Trash — Right-click an item to restore or delete permanently"
-                    color: "#FFFFFF"
+                    color: rootWindow.textPrimary
                     font.pixelSize: 12
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
@@ -1304,15 +1310,15 @@ Window {
                     height: 24
                     radius: 5
                     visible: typeof bridge !== "undefined" && bridge.itemCount > 0
-                    color: emptyTrashMouse.containsMouse ? "#FF453A" : Qt.rgba(1.0, 0.27, 0.23, 0.25)
-                    border.color: Qt.rgba(1.0, 0.27, 0.23, 0.45)
+                    color: emptyTrashMouse.containsMouse ? rootWindow.errorColor : Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.18)
+                    border.color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.45)
                     border.width: 1
                     Layout.alignment: Qt.AlignVCenter
 
                     Text {
                         anchors.centerIn: parent
                         text: "Empty Trash"
-                        color: "#FFFFFF"
+                        color: emptyTrashMouse.containsMouse ? "#FFFFFF" : rootWindow.errorColor
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                     }
@@ -1380,7 +1386,7 @@ Window {
                                     anchors.fill: parent
                                     radius: 8
                                     readonly property bool isCurrent: typeof bridge !== "undefined" && bridge.currentPath === modelData.path
-                                    color: sidebarItemRect.isCurrent ? rootWindow.accentColor : (sbMouse.pressed ? Qt.rgba(1, 1, 1, 0.16) : (sbMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.10) : "transparent"))
+                                    color: sidebarItemRect.isCurrent ? rootWindow.accentColor : (sbMouse.pressed ? rootWindow.pressBg : (sbMouse.containsMouse ? rootWindow.hoverBg : "transparent"))
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                     MouseArea {
@@ -1411,7 +1417,7 @@ Window {
                                         }
                                         Text {
                                             text: modelData.label
-                                            color: sidebarItemRect.isCurrent ? "#FFFFFF" : rootWindow.textPrimary
+                                            color: sidebarItemRect.isCurrent ? rootWindow.accentBtnText : rootWindow.textPrimary
                                             font.family: "Inter"
                                             font.pixelSize: 13
                                             font.weight: sidebarItemRect.isCurrent ? Font.Medium : Font.Normal
@@ -1428,8 +1434,8 @@ Window {
                                             radius: 6
                                             anchors.verticalCenter: parent.verticalCenter
                                             color: ejectMouse.pressed
-                                                   ? Qt.rgba(1, 1, 1, 0.25)
-                                                   : (ejectMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent")
+                                                   ? rootWindow.pressBg
+                                                   : (ejectMouse.containsMouse ? rootWindow.hoverBg : "transparent")
                                             ToolTip.visible: ejectMouse.containsMouse
                                             ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
                                                           ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
@@ -1439,7 +1445,7 @@ Window {
                                             Text {
                                                 anchors.centerIn: parent
                                                 text: "\u23CF"
-                                                color: ejectMouse.containsMouse ? "#FFFFFF" : "#A0A8B8"
+                                                color: ejectMouse.containsMouse ? rootWindow.textPrimary : rootWindow.textSecondary
                                                 font.pixelSize: 11
                                             }
 
@@ -1759,7 +1765,7 @@ Window {
                                             }
                                             return tagColors[modelData.tag] || "transparent"
                                         }
-                                        border.color: "#181B24"
+                                        border.color: rootWindow.windowBg
                                         border.width: 1.5
                                     }
                                 }
@@ -2286,7 +2292,7 @@ Window {
                                                 Text {
                                                     textFormat: Text.RichText
                                                     text: rootWindow.highlightMatch(modelData.name, typeof bridge !== "undefined" ? bridge.searchQuery : "")
-                                                    color: isSelected ? "#FFFFFF" : rootWindow.textPrimary
+                                                    color: isSelected ? rootWindow.accentBtnText : rootWindow.textPrimary
                                                     font.pixelSize: 12
                                                     font.bold: isSelected
                                                     elide: Text.ElideRight
@@ -2298,7 +2304,7 @@ Window {
                                                     visible: modelData.isDir
                                                     name: "chevron-right-small"
                                                     size: 9
-                                                    color: isSelected ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.35)
+                                                    color: isSelected ? rootWindow.accentBtnText : rootWindow.textMuted
                                                     anchors.verticalCenter: parent.verticalCenter
                                                 }
                                             }
@@ -2637,7 +2643,7 @@ Window {
                         Rectangle {
                             width: parent.width; height: 30; radius: 6
                             color: rootWindow.accentColor
-                            Text { anchors.centerIn: parent; text: "Compress to .zip"; color: "#FFFFFF"; font.bold: true; font.pixelSize: 12 }
+                            Text { anchors.centerIn: parent; text: "Compress to .zip"; color: rootWindow.accentBtnText; font.bold: true; font.pixelSize: 12 }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: { if (typeof bridge !== "undefined") bridge.compressToZip(bridge.selectedPaths); }
@@ -2650,7 +2656,7 @@ Window {
                             Text {
                                 anchors.centerIn: parent
                                 text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete All Permanently" : "Move All to Trash"
-                                color: "#FF453A"; font.pixelSize: 11
+                                color: rootWindow.errorColor; font.pixelSize: 11
                             }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -2763,7 +2769,7 @@ Window {
                             width: parent.width; height: 30; radius: 6
                             color: rootWindow.accentColor
                             visible: universalInspector.details && universalInspector.details.path && universalInspector.details.path !== ""
-                            Text { anchors.centerIn: parent; text: "Open"; color: "#FFFFFF"; font.bold: true; font.pixelSize: 12 }
+                            Text { anchors.centerIn: parent; text: "Open"; color: rootWindow.accentBtnText; font.bold: true; font.pixelSize: 12 }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: {
@@ -2794,7 +2800,7 @@ Window {
                             Text {
                                 anchors.centerIn: parent
                                 text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
-                                color: "#FF453A"; font.pixelSize: 11
+                                color: rootWindow.errorColor; font.pixelSize: 11
                             }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
@@ -2861,8 +2867,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: bgNewFMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "New Folder"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: bgNewFMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "New Folder"; color: bgNewFMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgNewFMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; rootWindow.newFolderDialogVisible = true; }
@@ -2871,8 +2877,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: bgNewDocMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "New Document"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: bgNewDocMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "New Document"; color: bgNewDocMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgNewDocMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -2884,9 +2890,9 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: bgPasteMouse.containsMouse ? "#0A84FF" : "transparent"
+                color: bgPasteMouse.containsMouse ? rootWindow.accentColor : "transparent"
                 opacity: (typeof bridge !== "undefined" && bridge.hasClipboard) ? 1.0 : 0.4
-                Text { text: "Paste"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                Text { text: "Paste"; color: bgPasteMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgPasteMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     enabled: typeof bridge !== "undefined" && bridge.hasClipboard
@@ -2896,8 +2902,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: rootWindow.contextMenuIsBg && contextMenu.inTrash && (typeof bridge !== "undefined" && bridge.itemCount > 0)
-                color: bgEmptyTrashMouse.containsMouse ? "#FF453A" : "transparent"
-                Text { text: "Empty Trash"; color: bgEmptyTrashMouse.containsMouse ? "#FFFFFF" : "#FF453A"; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: bgEmptyTrashMouse.containsMouse ? rootWindow.errorColor : "transparent"
+                Text { text: "Empty Trash"; color: bgEmptyTrashMouse.containsMouse ? "#FFFFFF" : rootWindow.errorColor; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgEmptyTrashMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.emptyTrash(); }
@@ -2906,8 +2912,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: rootWindow.contextMenuIsBg
-                color: bgRefMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Refresh"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: bgRefMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Refresh"; color: bgRefMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgRefMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.refresh(); }
@@ -2916,8 +2922,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: (rootWindow.contextMenuIsBg || rootWindow.contextMenuIsDir) && !contextMenu.inTrash
-                color: termMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Open in Terminal"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: termMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Open in Terminal"; color: termMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: termMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openInTerminal(rootWindow.contextMenuTarget); }
@@ -2928,8 +2934,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && contextMenu.inTrash
-                color: itmRestoreMouse.containsMouse ? "#30D158" : "transparent"
-                Text { text: "Restore from Trash"; color: itmRestoreMouse.containsMouse ? "#FFFFFF" : "#30D158"; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmRestoreMouse.containsMouse ? rootWindow.successColor : "transparent"
+                Text { text: "Restore from Trash"; color: itmRestoreMouse.containsMouse ? "#FFFFFF" : rootWindow.successColor; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmRestoreMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.restoreItem(rootWindow.contextMenuTarget); }
@@ -2939,7 +2945,7 @@ Window {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash
                 color: itmOpenMouse.containsMouse ? rootWindow.accentColor : "transparent"
-                Text { text: "Open"; color: itmOpenMouse.containsMouse ? "#FFFFFF" : rootWindow.textPrimary; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                Text { text: "Open"; color: itmOpenMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmOpenMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openItem(rootWindow.contextMenuTarget, rootWindow.contextMenuIsDir); }
@@ -2949,7 +2955,7 @@ Window {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash && !rootWindow.contextMenuIsDir && (typeof bridge === "undefined" || bridge.selectedCount <= 1)
                 color: itmOpenWithMouse.containsMouse ? rootWindow.accentColor : "transparent"
-                Text { text: "Open With..."; color: itmOpenWithMouse.containsMouse ? "#FFFFFF" : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                Text { text: "Open With..."; color: itmOpenWithMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmOpenWithMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -2962,8 +2968,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash && !rootWindow.contextMenuIsDir && typeof bridge !== "undefined" && bridge.selectedCount <= 1 && bridge.isArchiveFile(rootWindow.contextMenuTarget)
-                color: itmExtractMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Extract Here"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmExtractMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Extract Here"; color: itmExtractMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmExtractMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.extractArchive(rootWindow.contextMenuTarget); }
@@ -2972,10 +2978,10 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: itmCompressMouse.containsMouse ? "#0A84FF" : "transparent"
+                color: itmCompressMouse.containsMouse ? rootWindow.accentColor : "transparent"
                 Text {
                     text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Compress (" + bridge.selectedCount + " items) to .zip") : "Compress to .zip"
-                    color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                    color: itmCompressMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
                 }
                 MouseArea {
                     id: itmCompressMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -2994,8 +3000,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg
-                color: itmQuickLookMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Quick Look (Space)"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmQuickLookMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Quick Look (Space)"; color: itmQuickLookMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmQuickLookMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -3008,8 +3014,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg
-                color: itmGetInfoMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Get Info"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmGetInfoMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Get Info"; color: itmGetInfoMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmGetInfoMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -3022,8 +3028,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: itmCopyMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Copy (" + bridge.selectedCount + " items)") : "Copy"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmCopyMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Copy (" + bridge.selectedCount + " items)") : "Copy"; color: itmCopyMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmCopyMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -3041,8 +3047,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash
-                color: itmCutMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Cut (" + bridge.selectedCount + " items)") : "Cut"; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmCutMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Cut (" + bridge.selectedCount + " items)") : "Cut"; color: itmCutMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmCutMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -3060,8 +3066,8 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg && !contextMenu.inTrash && (typeof bridge === "undefined" || bridge.selectedCount <= 1)
-                color: itmRenMouse.containsMouse ? "#0A84FF" : "transparent"
-                Text { text: "Rename..."; color: "#FFFFFF"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
+                color: itmRenMouse.containsMouse ? rootWindow.accentColor : "transparent"
+                Text { text: "Rename..."; color: itmRenMouse.containsMouse ? rootWindow.accentBtnText : rootWindow.textPrimary; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: itmRenMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
@@ -3074,12 +3080,12 @@ Window {
             Rectangle {
                 width: parent.width; height: 26; radius: 5
                 visible: !rootWindow.contextMenuIsBg
-                color: itmDelMouse.containsMouse ? "#FF453A" : "transparent"
+                color: itmDelMouse.containsMouse ? rootWindow.errorColor : "transparent"
                 Text {
                     text: contextMenu.inTrash
                           ? (typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Delete " + bridge.selectedCount + " items Permanently") : "Delete Permanently")
                           : (typeof bridge !== "undefined" && bridge.selectedCount > 1 ? ("Move " + bridge.selectedCount + " items to Trash") : "Move to Trash")
-                    color: itmDelMouse.containsMouse ? "#FFFFFF" : "#FF453A"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                    color: itmDelMouse.containsMouse ? "#FFFFFF" : rootWindow.errorColor; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
                 }
                 MouseArea {
                     id: itmDelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
@@ -3100,7 +3106,7 @@ Window {
             Rectangle {
                 width: parent.width - 12; height: 1
                 anchors.horizontalCenter: parent.horizontalCenter
-                color: Qt.rgba(1, 1, 1, 0.1)
+                color: rootWindow.borderSubtle
                 visible: !rootWindow.contextMenuIsBg
             }
 
@@ -3130,7 +3136,7 @@ Window {
                             return bridge.getTagForItem(rootWindow.contextMenuTarget) === tagNames[index]
                         }
 
-                        border.color: isApplied ? "#FFFFFF" : (tagMouse.containsMouse ? Qt.rgba(1,1,1,0.8) : "transparent")
+                        border.color: isApplied ? rootWindow.textPrimary : (tagMouse.containsMouse ? rootWindow.textSecondary : "transparent")
                         border.width: isApplied ? 2 : 1.5
 
                         TinexusVectorIcon {
@@ -3202,8 +3208,8 @@ Window {
             height: Math.min(parent.height - 64, 460)
             anchors.centerIn: parent
             radius: 12
-            color: "#1B1F2B"
-            border.color: Qt.rgba(1, 1, 1, 0.16)
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
             border.width: 1
             scale: rootWindow.quickLookVisible ? 1.0 : 0.95
             Behavior on scale { NumberAnimation { duration: rootWindow.quickLookVisible ? 160 : 110; easing.type: rootWindow.quickLookVisible ? Easing.OutCubic : Easing.InCubic } }
@@ -3221,7 +3227,7 @@ Window {
 
                     Text {
                         text: quickLookModal.details ? quickLookModal.details.name : "Quick Look"
-                        color: "#FFFFFF"
+                        color: rootWindow.textPrimary
                         font.pixelSize: 14
                         font.bold: true
                         elide: Text.ElideMiddle
@@ -3230,14 +3236,14 @@ Window {
 
                     Text {
                         text: quickLookModal.details ? (quickLookModal.details.kind + " • " + quickLookModal.details.sizeStr) : ""
-                        color: Qt.rgba(1, 1, 1, 0.55)
+                        color: rootWindow.textSecondary
                         font.pixelSize: 11
                     }
 
                     Rectangle {
-                        width: 64; height: 26; radius: 6; color: "#0A84FF"
+                        width: 64; height: 26; radius: 6; color: rootWindow.accentColor
                         visible: quickLookModal.details !== null
-                        Text { anchors.centerIn: parent; text: "Open"; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true }
+                        Text { anchors.centerIn: parent; text: "Open"; color: rootWindow.accentBtnText; font.pixelSize: 11; font.bold: true }
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                             onClicked: {
@@ -3250,8 +3256,8 @@ Window {
                     }
 
                     Rectangle {
-                        width: 26; height: 26; radius: 6; color: qlCloseMouse.containsMouse ? Qt.rgba(1,1,1,0.16) : Qt.rgba(1,1,1,0.08)
-                        TinexusVectorIcon { anchors.centerIn: parent; name: "close"; size: 10; color: "#FFFFFF" }
+                        width: 26; height: 26; radius: 6; color: qlCloseMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                        TinexusVectorIcon { anchors.centerIn: parent; name: "close"; size: 10; color: rootWindow.textPrimary }
                         MouseArea {
                             id: qlCloseMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: rootWindow.quickLookVisible = false
@@ -3263,8 +3269,8 @@ Window {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: 8
-                    color: Qt.rgba(0, 0, 0, 0.36)
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    color: rootWindow.inputBg
+                    border.color: rootWindow.borderSubtle
                     clip: true
 
                     Image {
@@ -3286,7 +3292,7 @@ Window {
                         TextArea {
                             readOnly: true
                             text: quickLookModal.textBody
-                            color: Qt.rgba(1, 1, 1, 0.88)
+                            color: rootWindow.textPrimary
                             font.family: "Monospace"
                             font.pixelSize: 11
                             wrapMode: TextEdit.Wrap
@@ -3309,7 +3315,7 @@ Window {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: quickLookModal.details ? (quickLookModal.details.fullPath || "") : ""
-                            color: Qt.rgba(1, 1, 1, 0.55)
+                            color: rootWindow.textSecondary
                             font.pixelSize: 11
                             elide: Text.ElideMiddle
                             width: 440
@@ -3347,8 +3353,8 @@ Window {
             height: infoModalCol.implicitHeight + 32
             anchors.centerIn: parent
             radius: 12
-            color: "#1E222E"
-            border.color: Qt.rgba(1, 1, 1, 0.16)
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
             border.width: 1
             scale: rootWindow.getInfoVisible ? 1.0 : 0.95
             Behavior on scale { NumberAnimation { duration: rootWindow.getInfoVisible ? 160 : 110; easing.type: rootWindow.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
@@ -3375,16 +3381,16 @@ Window {
                         Layout.fillWidth: true
                         Text {
                             text: getInfoModal.details ? getInfoModal.details.name : ""
-                            color: "#FFFFFF"; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; width: parent.width
+                            color: rootWindow.textPrimary; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; width: parent.width
                         }
                         Text {
                             text: getInfoModal.details ? (getInfoModal.details.kind + " • " + getInfoModal.details.sizeStr) : ""
-                            color: Qt.rgba(1, 1, 1, 0.6); font.pixelSize: 11
+                            color: rootWindow.textSecondary; font.pixelSize: 11
                         }
                     }
                 }
 
-                Rectangle { width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+                Rectangle { width: parent.width; height: 1; color: rootWindow.borderSubtle }
 
                 Grid {
                     columns: 2
@@ -3392,21 +3398,21 @@ Window {
                     rowSpacing: 8
                     columnSpacing: 12
 
-                    Text { text: "Where:"; color: "#86868B"; font.pixelSize: 11 }
-                    Text { text: getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--"; color: "#FFFFFF"; font.pixelSize: 11; elide: Text.ElideMiddle; width: 220 }
-                    Text { text: "Created:"; color: "#86868B"; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.created) ? getInfoModal.details.created : "--"; color: "#FFFFFF"; font.pixelSize: 11 }
-                    Text { text: "Modified:"; color: "#86868B"; font.pixelSize: 11 }
-                    Text { text: getInfoModal.details ? (getInfoModal.details.modified || "--") : "--"; color: "#FFFFFF"; font.pixelSize: 11 }
-                    Text { text: "Permissions:"; color: "#86868B"; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.permissions) ? getInfoModal.details.permissions : "--"; color: "#FFFFFF"; font.pixelSize: 11; font.family: "Monospace" }
-                    Text { text: "Owner:"; color: "#86868B"; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.owner) ? (getInfoModal.details.owner + (getInfoModal.details.group ? " (" + getInfoModal.details.group + ")" : "")) : "--"; color: "#FFFFFF"; font.pixelSize: 11 }
+                    Text { text: "Where:"; color: rootWindow.textMuted; font.pixelSize: 11 }
+                    Text { text: getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--"; color: rootWindow.textPrimary; font.pixelSize: 11; elide: Text.ElideMiddle; width: 220 }
+                    Text { text: "Created:"; color: rootWindow.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.created) ? getInfoModal.details.created : "--"; color: rootWindow.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Modified:"; color: rootWindow.textMuted; font.pixelSize: 11 }
+                    Text { text: getInfoModal.details ? (getInfoModal.details.modified || "--") : "--"; color: rootWindow.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Permissions:"; color: rootWindow.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.permissions) ? getInfoModal.details.permissions : "--"; color: rootWindow.textPrimary; font.pixelSize: 11; font.family: "Monospace" }
+                    Text { text: "Owner:"; color: rootWindow.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.owner) ? (getInfoModal.details.owner + (getInfoModal.details.group ? " (" + getInfoModal.details.group + ")" : "")) : "--"; color: rootWindow.textPrimary; font.pixelSize: 11 }
                 }
 
                 Rectangle {
-                    width: 80; height: 28; radius: 6; color: "#0A84FF"; anchors.right: parent.right
-                    Text { anchors.centerIn: parent; text: "Done"; color: "#FFFFFF"; font.pixelSize: 12; font.bold: true }
+                    width: 80; height: 28; radius: 6; color: rootWindow.accentColor; anchors.right: parent.right
+                    Text { anchors.centerIn: parent; text: "Done"; color: rootWindow.accentBtnText; font.pixelSize: 12; font.bold: true }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.getInfoVisible = false }
                 }
             }
@@ -3425,8 +3431,8 @@ Window {
             width: 320
             height: 140
             radius: 12
-            color: "#1E222E"
-            border.color: Qt.rgba(1, 1, 1, 0.16)
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
             border.width: 1
 
             Column {
@@ -3434,21 +3440,21 @@ Window {
                 anchors.margins: 16
                 spacing: 12
 
-                Text { text: "New Folder Name:"; color: "#FFFFFF"; font.pixelSize: 13; font.bold: true }
+                Text { text: "New Folder Name:"; color: rootWindow.textPrimary; font.pixelSize: 13; font.bold: true }
 
                 Rectangle {
                     width: parent.width
                     height: 32
                     radius: 6
-                    color: Qt.rgba(0, 0, 0, 0.4)
-                    border.color: "#0A84FF"
+                    color: rootWindow.inputBg
+                    border.color: rootWindow.accentColor
                     border.width: 1
 
                     TextInput {
                         id: newFolderInput
                         anchors.fill: parent
                         anchors.margins: 6
-                        color: "#FFFFFF"
+                        color: rootWindow.textPrimary
                         font.pixelSize: 13
                         focus: rootWindow.newFolderDialogVisible
                         text: "Untitled Folder"
@@ -3461,14 +3467,14 @@ Window {
                     anchors.right: parent.right
 
                     Rectangle {
-                        width: 70; height: 28; radius: 6; color: Qt.rgba(1, 1, 1, 0.1)
-                        Text { anchors.centerIn: parent; text: "Cancel"; color: "#FFFFFF"; font.pixelSize: 12 }
+                        width: 70; height: 28; radius: 6; color: rootWindow.hoverBg; border.color: rootWindow.borderSubtle; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Cancel"; color: rootWindow.textPrimary; font.pixelSize: 12 }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.newFolderDialogVisible = false }
                     }
 
                     Rectangle {
-                        width: 70; height: 28; radius: 6; color: "#0A84FF"
-                        Text { anchors.centerIn: parent; text: "Create"; color: "#FFFFFF"; font.bold: true; font.pixelSize: 12 }
+                        width: 70; height: 28; radius: 6; color: rootWindow.accentColor
+                        Text { anchors.centerIn: parent; text: "Create"; color: rootWindow.accentBtnText; font.bold: true; font.pixelSize: 12 }
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                             onClicked: {
@@ -3494,8 +3500,8 @@ Window {
             width: 320
             height: 140
             radius: 12
-            color: "#1E222E"
-            border.color: Qt.rgba(1, 1, 1, 0.16)
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
             border.width: 1
 
             Column {
@@ -3503,21 +3509,21 @@ Window {
                 anchors.margins: 16
                 spacing: 12
 
-                Text { text: "Rename Item:"; color: "#FFFFFF"; font.pixelSize: 13; font.bold: true }
+                Text { text: "Rename Item:"; color: rootWindow.textPrimary; font.pixelSize: 13; font.bold: true }
 
                 Rectangle {
                     width: parent.width
                     height: 32
                     radius: 6
-                    color: Qt.rgba(0, 0, 0, 0.4)
-                    border.color: "#0A84FF"
+                    color: rootWindow.inputBg
+                    border.color: rootWindow.accentColor
                     border.width: 1
 
                     TextInput {
                         id: renameInput
                         anchors.fill: parent
                         anchors.margins: 6
-                        color: "#FFFFFF"
+                        color: rootWindow.textPrimary
                         font.pixelSize: 13
                         focus: rootWindow.renameDialogVisible
                         text: rootWindow.renameTarget.split("/").pop()
@@ -3530,14 +3536,14 @@ Window {
                     anchors.right: parent.right
 
                     Rectangle {
-                        width: 70; height: 28; radius: 6; color: Qt.rgba(1, 1, 1, 0.1)
-                        Text { anchors.centerIn: parent; text: "Cancel"; color: "#FFFFFF"; font.pixelSize: 12 }
+                        width: 70; height: 28; radius: 6; color: rootWindow.hoverBg; border.color: rootWindow.borderSubtle; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Cancel"; color: rootWindow.textPrimary; font.pixelSize: 12 }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.renameDialogVisible = false }
                     }
 
                     Rectangle {
                         width: 70; height: 28; radius: 6; color: rootWindow.accentColor
-                        Text { anchors.centerIn: parent; text: "Rename"; color: "#FFFFFF"; font.bold: true; font.pixelSize: 12 }
+                        Text { anchors.centerIn: parent; text: "Rename"; color: rootWindow.accentBtnText; font.bold: true; font.pixelSize: 12 }
                         MouseArea {
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                             onClicked: {
@@ -3628,7 +3634,7 @@ Window {
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.name || "Application"
-                                color: isChosen ? "#FFFFFF" : rootWindow.textPrimary
+                                color: isChosen ? rootWindow.accentBtnText : rootWindow.textPrimary
                                 font.pixelSize: 12
                                 font.weight: modelData.isDefault ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
@@ -3639,12 +3645,12 @@ Window {
                                 width: defTxt.implicitWidth + 10
                                 height: 18
                                 radius: 4
-                                color: isChosen ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.18)
+                                color: isChosen ? Qt.rgba(rootWindow.accentBtnText.r, rootWindow.accentBtnText.g, rootWindow.accentBtnText.b, 0.20) : Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.16)
                                 Text {
                                     id: defTxt
                                     anchors.centerIn: parent
                                     text: "Default"
-                                    color: isChosen ? "#FFFFFF" : rootWindow.accentColor
+                                    color: isChosen ? rootWindow.accentBtnText : rootWindow.accentColor
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                 }
@@ -3712,7 +3718,7 @@ Window {
                                 TinexusVectorIcon {
                                     visible: rootWindow.openWithSetDefault
                                     anchors.centerIn: parent
-                                    name: "check"; size: 9; color: "#FFFFFF"
+                                    name: "check"; size: 9; color: rootWindow.accentBtnText
                                 }
                             }
                             Text {
@@ -3748,7 +3754,7 @@ Window {
                         Text {
                             anchors.centerIn: parent
                             text: "Open"
-                            color: rootWindow.openWithSelectedExec !== "" ? "#FFFFFF" : rootWindow.textMuted
+                            color: rootWindow.openWithSelectedExec !== "" ? rootWindow.accentBtnText : rootWindow.textMuted
                             font.bold: true
                             font.pixelSize: 12
                         }
@@ -3782,8 +3788,8 @@ Window {
         width: 320
         height: 74
         radius: 10
-        color: "#181B24"
-        border.color: "#2C3240"
+        color: rootWindow.modalBg
+        border.color: rootWindow.borderSubtle
         border.width: 1
         z: 9999
 
@@ -3799,7 +3805,7 @@ Window {
                 Text {
                     id: opTitle
                     text: typeof bridge !== "undefined" ? bridge.currentOperationName : "Working..."
-                    color: "#FFFFFF"
+                    color: rootWindow.textPrimary
                     font.pixelSize: 12
                     font.bold: true
                     elide: Text.ElideRight
@@ -3812,13 +3818,15 @@ Window {
                     width: 54
                     height: 20
                     radius: 4
-                    color: cancelMouse.containsMouse ? "#FF453A" : Qt.rgba(1, 1, 1, 0.1)
+                    color: cancelMouse.containsMouse ? rootWindow.errorColor : rootWindow.hoverBg
+                    border.color: rootWindow.borderSubtle
+                    border.width: 1
                     anchors.verticalCenter: parent.verticalCenter
 
                     Text {
                         anchors.centerIn: parent
                         text: "Cancel"
-                        color: "#FFFFFF"
+                        color: cancelMouse.containsMouse ? "#FFFFFF" : rootWindow.textPrimary
                         font.pixelSize: 11
                     }
 
@@ -3841,12 +3849,12 @@ Window {
                 width: parent.width
                 height: 6
                 radius: 3
-                color: Qt.rgba(1, 1, 1, 0.1)
+                color: rootWindow.hoverBg
 
                 Rectangle {
                     height: parent.height
                     radius: 3
-                    color: "#0A84FF"
+                    color: rootWindow.accentColor
                     width: parent.width * (typeof bridge !== "undefined" ? Math.min(Math.max(bridge.operationProgress, 0.0), 1.0) : 0.0)
 
                     Behavior on width {
@@ -3865,7 +3873,7 @@ Window {
                         var pct = Math.round(bridge.operationProgress * 100)
                         return pct + "%"
                     }
-                    color: Qt.rgba(1, 1, 1, 0.6)
+                    color: rootWindow.textSecondary
                     font.pixelSize: 10
                 }
 
@@ -3874,7 +3882,7 @@ Window {
                 Text {
                     anchors.right: parent.right
                     text: typeof bridge !== "undefined" && bridge.operationSpeedStr !== "" ? bridge.operationSpeedStr : ""
-                    color: "#30D158"
+                    color: rootWindow.successColor
                     font.pixelSize: 10
                     font.bold: true
                 }
@@ -3906,8 +3914,8 @@ Window {
             width: 480
             height: cardContent.height + 40
             radius: 12
-            color: "#1E222D"
-            border.color: "#2E3445"
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
             border.width: 1
             anchors.centerIn: parent
 
@@ -3928,13 +3936,15 @@ Window {
                         width: 36
                         height: 36
                         radius: 8
-                        color: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? Qt.rgba(1, 0.27, 0.23, 0.15) : Qt.rgba(1, 0.62, 0.04, 0.15)
+                        color: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch)
+                               ? Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.15)
+                               : Qt.rgba(rootWindow.warningColor.r, rootWindow.warningColor.g, rootWindow.warningColor.b, 0.15)
 
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? "warning" : "document"
                             size: 18
-                            color: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? "#FF453A" : "#FF9F0A"
+                            color: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? rootWindow.errorColor : rootWindow.warningColor
                         }
                     }
 
@@ -3947,7 +3957,7 @@ Window {
                                 var name = (typeof bridge !== "undefined" && bridge.conflictDetails) ? (bridge.conflictDetails.fileName || "") : "";
                                 return "An item named \"" + name + "\" already exists."
                             }
-                            color: "#FFFFFF"
+                            color: rootWindow.textPrimary
                             font.pixelSize: 14
                             font.bold: true
                             elide: Text.ElideMiddle
@@ -3956,7 +3966,7 @@ Window {
 
                         Text {
                             text: "Do you want to replace it with the new item you are pasting?"
-                            color: Qt.rgba(1, 1, 1, 0.6)
+                            color: rootWindow.textSecondary
                             font.pixelSize: 12
                             width: parent.width
                             wrapMode: Text.WordWrap
@@ -3969,8 +3979,8 @@ Window {
                     width: parent.width
                     height: typeMismatchCol.height + 16
                     radius: 8
-                    color: Qt.rgba(1, 0.27, 0.23, 0.12)
-                    border.color: "#FF453A"
+                    color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.12)
+                    border.color: rootWindow.errorColor
                     visible: typeof bridge !== "undefined" && bridge.conflictDetails ? Boolean(bridge.conflictDetails.isTypeMismatch) : false
 
                     Column {
@@ -3983,7 +3993,7 @@ Window {
 
                         Text {
                             text: "WARNING: Type Mismatch (Folder vs File)"
-                            color: "#FF453A"
+                            color: rootWindow.errorColor
                             font.pixelSize: 11
                             font.bold: true
                         }
@@ -3995,7 +4005,7 @@ Window {
                                 var sizeStr = bridge.conflictDetails.destDirTotalSizeStr || "0 B";
                                 return "Replacing this folder will permanently delete all " + count + " items (" + sizeStr + ") inside it."
                             }
-                            color: Qt.rgba(1, 1, 1, 0.85)
+                            color: rootWindow.textPrimary
                             font.pixelSize: 11
                             width: parent.width
                             wrapMode: Text.WordWrap
@@ -4013,8 +4023,8 @@ Window {
                         width: (parent.width - 12) / 2
                         height: 72
                         radius: 8
-                        color: Qt.rgba(1, 1, 1, 0.04)
-                        border.color: Qt.rgba(1, 1, 1, 0.08)
+                        color: rootWindow.hoverBg
+                        border.color: rootWindow.borderSubtle
                         border.width: 1
 
                         Column {
@@ -4024,21 +4034,21 @@ Window {
 
                             Text {
                                 text: "Existing Item"
-                                color: Qt.rgba(1, 1, 1, 0.5)
+                                color: rootWindow.textSecondary
                                 font.pixelSize: 10
                                 font.bold: true
                             }
 
                             Text {
                                 text: typeof bridge !== "undefined" && bridge.conflictDetails ? (bridge.conflictDetails.destSizeStr || "0 B") : ""
-                                color: "#FFFFFF"
+                                color: rootWindow.textPrimary
                                 font.pixelSize: 12
                                 font.bold: true
                             }
 
                             Text {
                                 text: typeof bridge !== "undefined" && bridge.conflictDetails ? (bridge.conflictDetails.destMtimeStr || "") : ""
-                                color: Qt.rgba(1, 1, 1, 0.45)
+                                color: rootWindow.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                                 width: parent.width
@@ -4051,8 +4061,8 @@ Window {
                         width: (parent.width - 12) / 2
                         height: 72
                         radius: 8
-                        color: Qt.rgba(10, 132, 255, 0.08)
-                        border.color: Qt.rgba(10, 132, 255, 0.25)
+                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.10)
+                        border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.28)
                         border.width: 1
 
                         Column {
@@ -4062,21 +4072,21 @@ Window {
 
                             Text {
                                 text: "Incoming Item"
-                                color: "#0A84FF"
+                                color: rootWindow.accentColor
                                 font.pixelSize: 10
                                 font.bold: true
                             }
 
                             Text {
                                 text: typeof bridge !== "undefined" && bridge.conflictDetails ? (bridge.conflictDetails.sourceSizeStr || "0 B") : ""
-                                color: "#FFFFFF"
+                                color: rootWindow.textPrimary
                                 font.pixelSize: 12
                                 font.bold: true
                             }
 
                             Text {
                                 text: typeof bridge !== "undefined" && bridge.conflictDetails ? (bridge.conflictDetails.sourceMtimeStr || "") : ""
-                                color: Qt.rgba(1, 1, 1, 0.45)
+                                color: rootWindow.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                                 width: parent.width
@@ -4094,8 +4104,8 @@ Window {
                         width: 16
                         height: 16
                         radius: 4
-                        color: (typeof bridge !== "undefined" && bridge.applyToAll) ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.1)
-                        border.color: (typeof bridge !== "undefined" && bridge.applyToAll) ? "#0A84FF" : Qt.rgba(1, 1, 1, 0.3)
+                        color: (typeof bridge !== "undefined" && bridge.applyToAll) ? rootWindow.accentColor : rootWindow.hoverBg
+                        border.color: (typeof bridge !== "undefined" && bridge.applyToAll) ? rootWindow.accentColor : rootWindow.borderSubtle
                         border.width: 1
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -4103,7 +4113,7 @@ Window {
                             anchors.centerIn: parent
                             name: "check"
                             size: 11
-                            color: "#FFFFFF"
+                            color: rootWindow.accentBtnText
                             visible: typeof bridge !== "undefined" && bridge.applyToAll
                         }
 
@@ -4120,7 +4130,7 @@ Window {
 
                     Text {
                         text: "Apply to all conflicts in this operation"
-                        color: Qt.rgba(1, 1, 1, 0.75)
+                        color: rootWindow.textSecondary
                         font.pixelSize: 12
                         anchors.verticalCenter: parent.verticalCenter
 
@@ -4151,14 +4161,14 @@ Window {
                         width: 80
                         height: 32
                         radius: 6
-                        color: skipMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.08)
-                        border.color: Qt.rgba(1, 1, 1, 0.15)
+                        color: skipMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                        border.color: rootWindow.borderSubtle
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: "Skip"
-                            color: "#FFFFFF"
+                            color: rootWindow.textPrimary
                             font.pixelSize: 12
                         }
 
@@ -4181,14 +4191,14 @@ Window {
                         width: 96
                         height: 32
                         radius: 6
-                        color: keepMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(1, 1, 1, 0.08)
-                        border.color: Qt.rgba(1, 1, 1, 0.15)
+                        color: keepMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                        border.color: rootWindow.borderSubtle
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: "Keep Both"
-                            color: "#FFFFFF"
+                            color: rootWindow.textPrimary
                             font.pixelSize: 12
                         }
 
@@ -4211,12 +4221,13 @@ Window {
                         width: 86
                         height: 32
                         radius: 6
-                        color: replaceMouse.containsMouse ? "#0071E3" : "#0A84FF"
+                        color: rootWindow.accentColor
+                        opacity: replaceMouse.containsMouse ? 0.88 : 1.0
 
                         Text {
                             anchors.centerIn: parent
                             text: "Replace"
-                            color: "#FFFFFF"
+                            color: rootWindow.accentBtnText
                             font.pixelSize: 12
                             font.bold: true
                         }

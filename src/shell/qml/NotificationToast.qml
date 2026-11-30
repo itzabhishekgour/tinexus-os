@@ -13,6 +13,9 @@ Item {
     property bool wantVisible: typeof bridge !== "undefined" && bridge.toastVisible
     property real slideX: 28.0
     property real swipeX: 0.0
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     signal dismissAnimationFinished()
 
     visible: opacity > 0.01 || wantVisible
@@ -89,7 +92,7 @@ Item {
         anchors.fill: parent
         materialType: "popover"
         cornerRadius: 14
-        fluidOpacity: 0.68
+        fluidOpacity: root.isDark ? 0.82 : 0.84
     }
 
     MouseArea {
@@ -116,16 +119,16 @@ Item {
             height: 38
             radius: 10
             anchors.verticalCenter: parent.verticalCenter
-            color: Qt.rgba(0, 0, 0, 0.35)
-            border.color: Qt.rgba(1, 1, 1, 0.12)
+            color: root.acc.selected_tint
+            border.color: root.pal.borderSubtle
 
             Image {
                 anchors.centerIn: parent
                 width: 22
                 height: 22
-                source: (typeof bridge !== "undefined" && bridge.toastIcon && bridge.toastIcon.length > 0)
-                        ? ("image://icon/" + bridge.toastIcon + "?color=#38BDF8")
-                        : "image://icon/dialog-information-symbolic?color=#38BDF8"
+                source: "image://icon/" + ((typeof bridge !== "undefined" && bridge.toastIcon && bridge.toastIcon.length > 0)
+                        ? bridge.toastIcon
+                        : "dialog-information-symbolic") + "?color=" + root.acc.primary
                 fillMode: Image.PreserveAspectFit
             }
         }
@@ -138,7 +141,7 @@ Item {
 
             Text {
                 text: typeof bridge !== "undefined" ? bridge.toastTitle : ""
-                color: "#FFFFFF"
+                color: root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -148,7 +151,7 @@ Item {
 
             Text {
                 text: typeof bridge !== "undefined" ? bridge.toastMessage : ""
-                color: Qt.rgba(1, 1, 1, 0.82)
+                color: root.pal.textSecondary
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.Normal
@@ -164,13 +167,13 @@ Item {
             width: 22
             height: 22
             radius: 11
-            color: closeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.08)
+            color: closeMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
             anchors.verticalCenter: parent.verticalCenter
 
             Text {
                 anchors.centerIn: parent
                 text: "✕"
-                color: closeMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.6)
+                color: closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
                 font.pixelSize: 10
                 font.bold: true
             }

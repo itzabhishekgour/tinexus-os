@@ -11,6 +11,9 @@ Item {
     readonly property int notifCount: (typeof bridge !== "undefined" && bridge.notifications)
                                       ? bridge.notifications.length : 0
     readonly property int cardHeight: notifCount > 0 ? Math.min(358, 76 + (Math.min(4, notifCount) * 70)) : 178
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -28,9 +31,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         Column {
@@ -51,7 +54,7 @@ Item {
 
                     Text {
                         text: "Notifications"
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 14
                         font.weight: Font.Bold
@@ -65,15 +68,15 @@ Item {
                         width: badgeText.implicitWidth + 12
                         height: 18
                         radius: 9
-                        color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.20)
-                        border.color: Qt.rgba(56 / 255.0, 189 / 255.0, 248 / 255.0, 0.40)
+                        color: root.acc.selected_tint
+                        border.color: root.acc.primary
                         anchors.verticalCenter: parent.verticalCenter
 
                         Text {
                             id: badgeText
                             anchors.centerIn: parent
                             text: parent.count + " New"
-                            color: "#38BDF8"
+                            color: root.acc.primary
                             font.family: "Inter"
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
@@ -88,14 +91,14 @@ Item {
                     width: clearText.implicitWidth + 14
                     height: 24
                     radius: 6
-                    color: clearMouse.pressed ? Qt.rgba(1, 1, 1, 0.22) : (clearMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.06))
+                    color: clearMouse.pressed ? root.pal.pressedFill : (clearMouse.containsMouse ? root.pal.hoverFill : root.pal.borderSubtle)
                     visible: root.notifCount > 0
 
                     Text {
                         id: clearText
                         anchors.centerIn: parent
                         text: "Clear All"
-                        color: clearMouse.containsMouse ? "#38BDF8" : Qt.rgba(1, 1, 1, 0.78)
+                        color: clearMouse.containsMouse ? root.acc.primary : root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 11
                         font.weight: Font.Medium
@@ -119,7 +122,7 @@ Item {
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.09)
+                color: root.pal.borderSubtle
             }
 
             // ── Scrollable Notification Cards List ───────────────────
@@ -139,10 +142,10 @@ Item {
                     height: 64
                     radius: 10
                     color: (cardMouse.containsMouse || dismissMouse.containsMouse)
-                           ? Qt.rgba(1, 1, 1, 0.12)
-                           : Qt.rgba(1, 1, 1, 0.05)
-                    border.color: Qt.rgba(1, 1, 1, 0.14)
-                    border.width: (cardMouse.containsMouse || dismissMouse.containsMouse) ? 1 : 0
+                           ? root.pal.hoverFill
+                           : root.pal.bgCard
+                    border.color: root.pal.borderHairline
+                    border.width: 1
 
                     Behavior on color {
                         ColorAnimation { duration: 110 }
@@ -168,16 +171,16 @@ Item {
                             height: 36
                             radius: 9
                             anchors.verticalCenter: parent.verticalCenter
-                            color: Qt.rgba(0, 0, 0, 0.30)
-                            border.color: Qt.rgba(1, 1, 1, 0.10)
+                            color: root.acc.selected_tint
+                            border.color: root.pal.borderSubtle
 
                             Image {
                                 anchors.centerIn: parent
                                 width: 20
                                 height: 20
-                                source: (modelData.icon && modelData.icon.length > 0)
-                                        ? ("image://icon/" + modelData.icon + "?color=#38BDF8")
-                                        : "image://icon/dialog-information-symbolic?color=#38BDF8"
+                                source: "image://icon/" + ((modelData.icon && modelData.icon.length > 0)
+                                        ? modelData.icon
+                                        : "dialog-information-symbolic") + "?color=" + root.acc.primary
                                 fillMode: Image.PreserveAspectFit
                             }
                         }
@@ -194,7 +197,7 @@ Item {
 
                                 Text {
                                     text: modelData.title || "Notification"
-                                    color: "#FFFFFF"
+                                    color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -204,7 +207,7 @@ Item {
 
                                 Text {
                                     text: "• " + (modelData.time || "Just now")
-                                    color: Qt.rgba(1, 1, 1, 0.42)
+                                    color: root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     anchors.verticalCenter: parent.verticalCenter
@@ -213,7 +216,7 @@ Item {
 
                             Text {
                                 text: modelData.message || ""
-                                color: Qt.rgba(1, 1, 1, 0.75)
+                                color: root.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Normal
@@ -228,8 +231,8 @@ Item {
                             height: 24
                             radius: 12
                             anchors.verticalCenter: parent.verticalCenter
-                            color: dismissMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.06)
-                            opacity: (cardMouse.containsMouse || dismissMouse.containsMouse) ? 1.0 : 0.48
+                            color: dismissMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                            opacity: (cardMouse.containsMouse || dismissMouse.containsMouse) ? 1.0 : 0.65
                             Behavior on opacity { NumberAnimation { duration: 100 } }
 
                             Image {
@@ -237,7 +240,7 @@ Item {
                                 width: 10
                                 height: 10
                                 source: "image://icon/window-close-symbolic?color=" +
-                                        (dismissMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.78).toString())
+                                        (dismissMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
                                 fillMode: Image.PreserveAspectFit
                             }
 
@@ -271,14 +274,14 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 28
                         height: 28
-                        source: "image://icon/preferences-system-notifications-symbolic?color=" + Qt.rgba(1, 1, 1, 0.30).toString()
+                        source: "image://icon/preferences-system-notifications-symbolic?color=" + root.pal.textDisabled
                         fillMode: Image.PreserveAspectFit
                     }
 
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "No New Notifications"
-                        color: Qt.rgba(1, 1, 1, 0.55)
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -287,7 +290,7 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "You're all caught up."
-                        color: Qt.rgba(1, 1, 1, 0.32)
+                        color: root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                     }

@@ -28,6 +28,8 @@ class EditorBridge : public QObject {
     Q_PROPERTY(bool activeDirty READ activeDirty NOTIFY tabsChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY themeChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY themeChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY themeChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
 
@@ -43,8 +45,13 @@ public:
     [[nodiscard]] bool activeDirty() const;
     [[nodiscard]] int fontSize() const noexcept { return m_fontSize; }
     [[nodiscard]] QString accentColor() const noexcept { return m_accentColor; }
+    [[nodiscard]] int accentIndex() const noexcept { return m_accentIndex; }
+    [[nodiscard]] QString accentBtnText() const noexcept { return m_accentBtnText; }
     [[nodiscard]] bool darkMode() const noexcept { return m_darkMode; }
     [[nodiscard]] QString statusMessage() const noexcept { return m_statusMessage; }
+
+public slots:
+    void loadThemeConfig();
 
     void setFontSize(int size);
 
@@ -72,7 +79,6 @@ signals:
     void statusMessageChanged();
 
 private:
-    void loadThemeConfig();
     void setStatus(const QString& msg);
     static bool writeFileAtomically(const QString& filePath, const QString& content, QString& errOut);
 
@@ -80,7 +86,9 @@ private:
     int m_activeTabIndex{-1};
     int m_nextTabId{1};
     int m_fontSize{13};
-    QString m_accentColor{QStringLiteral("#0A84FF")};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
     QString m_statusMessage;
     QFileSystemWatcher m_settingsWatcher;

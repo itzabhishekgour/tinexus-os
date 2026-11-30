@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QFileSystemWatcher>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QString>
@@ -22,6 +23,10 @@ class TerminalBridge : public QObject {
     Q_PROPERTY(int cursorCol READ cursorCol NOTIFY cursorMoved)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollChanged)
     Q_PROPERTY(bool activeFocus READ activeFocus WRITE setActiveFocus NOTIFY activeFocusChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
 
 public:
     explicit TerminalBridge(QObject* parent = nullptr);
@@ -34,6 +39,10 @@ public:
     int cursorCol() const noexcept { return m_cursor_col; }
     int scrollOffset() const noexcept { return m_emulator ? m_emulator->scroll_offset() : 0; }
     bool activeFocus() const noexcept { return m_active_focus; }
+    bool darkMode() const noexcept { return m_darkMode; }
+    QString accentColor() const { return m_accentColor; }
+    int accentIndex() const noexcept { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
 
     Q_INVOKABLE void setActiveFocus(bool focused);
 
@@ -51,7 +60,11 @@ public:
     Q_INVOKABLE void pasteFromClipboard();
     Q_INVOKABLE QString getSelectedText(int startRow, int startCol, int endRow, int endCol) const;
 
+public slots:
+    void reloadAppearance();
+
 signals:
+    void appearanceChanged();
     void screenDamaged();
     void cursorMoved(int row, int col);
     void terminalResized(int rows, int cols);
@@ -76,6 +89,11 @@ private:
     int  m_cursor_col{0};
     bool m_blink_state{true};
     bool m_active_focus{false};
+    bool m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
+    QFileSystemWatcher m_settingsWatcher;
 };
 
 } // namespace tinexus::terminal

@@ -1,11 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -19,8 +24,8 @@ ScrollView {
             Layout.fillWidth: true
             height: 124
             radius: 12
-            color: Qt.rgba(0.16, 0.17, 0.21, 0.78)
-            border.color: Qt.rgba(1, 1, 1, 0.11)
+            color: root.pal.bgCard
+            border.color: root.pal.borderHairline
             border.width: 1
 
             ColumnLayout {
@@ -33,7 +38,7 @@ ScrollView {
                     height: 68
                     radius: 5
                     color: "#0a0a0e"
-                    border.color: "#48484c"
+                    border.color: root.pal.borderHairline
                     border.width: 2
 
                     Rectangle {
@@ -41,15 +46,15 @@ ScrollView {
                         anchors.margins: 3
                         radius: 3
                         gradient: Gradient {
-                            GradientStop { position: 0.0; color: "#1e3a8a" }
-                            GradientStop { position: 0.5; color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF" }
-                            GradientStop { position: 1.0; color: "#38bdf8" }
+                            GradientStop { position: 0.0; color: Qt.darker(root.acc.primary, 1.35) }
+                            GradientStop { position: 0.5; color: root.acc.primary }
+                            GradientStop { position: 1.0; color: root.acc.hover }
                         }
 
                         Text {
                             anchors.centerIn: parent
                             text: typeof bridge !== "undefined" ? bridge.displayResolution : "1920 × 1080"
-                            color: "#e6ffffff"
+                            color: root.acc.btn_text
                             font.pixelSize: 10
                             font.bold: true
                         }
@@ -61,13 +66,13 @@ ScrollView {
                     width: 28
                     height: 10
                     radius: 2
-                    color: "#48484c"
+                    color: root.pal.borderHairline
                 }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: (typeof bridge !== "undefined" && bridge.displaySubtitle.length > 0) ? bridge.displaySubtitle : "Primary Display"
-                    color: "#9898a0"
+                    color: root.pal.textSecondary
                     font.pixelSize: 11
                 }
             }
@@ -75,7 +80,7 @@ ScrollView {
 
         Text {
             text: "RESOLUTION & COLOR"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -153,7 +158,7 @@ ScrollView {
 
                         Text {
                             text: "Screen Brightness"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             Layout.fillWidth: true
                         }
@@ -188,7 +193,7 @@ ScrollView {
                                 width: 42
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(brightnessSlider.value) + "%"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -200,7 +205,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -233,13 +238,13 @@ ScrollView {
 
                             Text {
                                 text: "Color Temperature"
-                                color: bridge.nightLight ? "#f5f5f7" : "#86868b"
+                                color: bridge.nightLight ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 13
                             }
 
                             Text {
                                 text: "2700K Warm  —  6500K Cool"
-                                color: "#86868b"
+                                color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -281,7 +286,7 @@ ScrollView {
                                 width: 48
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(nightLightTempSlider._liveValue) + "K"
-                                color: bridge.nightLight ? "#f5f5f7" : "#86868b"
+                                color: bridge.nightLight ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -293,7 +298,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -313,7 +318,7 @@ ScrollView {
 
         Text {
             text: "HARDWARE DETAILS"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -335,7 +340,7 @@ ScrollView {
 
                     Text {
                         text: "Active"
-                        color: "#30d158"
+                        color: root.pal.success
                         font.pixelSize: 12
                         font.weight: Font.Medium
                     }

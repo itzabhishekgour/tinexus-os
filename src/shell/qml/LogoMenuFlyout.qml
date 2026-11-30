@@ -1,5 +1,5 @@
 // ============================================================================
-// LogoMenuFlyout.qml — Apple-style Logo Menu Flyout with LiquidGlass
+// LogoMenuFlyout.qml — Tinexus Logo Menu Flyout with LiquidGlass
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -8,8 +8,11 @@ import "../../common/qml"
 Item {
     id: root
     readonly property int shadowPad: 18
-    readonly property int cardWidth: 232
+    readonly property int cardWidth: 236
     readonly property int cardHeight: menuCol.implicitHeight + 14
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -27,9 +30,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         Column {
@@ -44,6 +47,9 @@ Item {
                 model: [
                     { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
                     { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
+                    { label: root.isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
+                      icon: root.isDark ? "weather-clear-symbolic" : "weather-clear-night-symbolic",
+                      shortcut: "", action: "toggle_dark", arg: "", dividerAfter: true },
                     { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false },
                     { label: "App Store",          icon: "system-software-install-symbolic", shortcut: "",   action: "launch", arg: "tinexus-store",       dividerAfter: false },
                     { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
@@ -62,8 +68,8 @@ Item {
                         height: 30
                         radius: 7
                         color: rowMouse.pressed
-                               ? Qt.rgba(1, 1, 1, 0.18)
-                               : (rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent")
+                               ? root.pal.pressedFill
+                               : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
 
                         Behavior on color {
                             ColorAnimation { duration: 80 }
@@ -81,13 +87,13 @@ Item {
                                 sourceSize.width: 28
                                 sourceSize.height: 28
                                 fillMode: Image.PreserveAspectFit
-                                opacity: rowMouse.containsMouse ? 0.95 : 0.72
-                                source: "image://icon/" + modelData.icon + "?color=#FFFFFF"
+                                opacity: rowMouse.containsMouse ? 0.96 : 0.78
+                                source: "image://icon/" + modelData.icon + "?color=" + root.pal.textPrimary
                             }
 
                             Text {
                                 text: modelData.label
-                                color: "#FFFFFF"
+                                color: root.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 font.weight: rowMouse.containsMouse ? Font.Medium : Font.Normal
@@ -98,7 +104,7 @@ Item {
                             Text {
                                 visible: modelData.shortcut.length > 0
                                 text: modelData.shortcut
-                                color: Qt.rgba(1, 1, 1, 0.42)
+                                color: root.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                             }
@@ -116,6 +122,8 @@ Item {
                                     bridge.closeAllFlyouts();
                                 } else if (modelData.action === "apt_update") {
                                     bridge.requestAptUpdate();
+                                } else if (modelData.action === "toggle_dark") {
+                                    bridge.toggleDarkMode();
                                 } else if (modelData.action === "sleep") {
                                     bridge.powerSleep();
                                     bridge.closeAllFlyouts();
@@ -140,7 +148,7 @@ Item {
                             anchors.leftMargin: 6
                             anchors.rightMargin: 6
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.09)
+                            color: root.pal.borderSubtle
                         }
                     }
                 }

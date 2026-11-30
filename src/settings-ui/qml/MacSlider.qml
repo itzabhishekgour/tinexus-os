@@ -1,9 +1,14 @@
 import QtQuick
+import "../../common/qml"
 
 Item {
     id: root
     implicitWidth: 200
     implicitHeight: 24
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     property real from: 0
     property real to: 100
@@ -50,7 +55,7 @@ Item {
         anchors.right: parent.right
         height: 6
         radius: 3
-        color: "#383a42"
+        color: root.pal.borderHairline
 
         // Filled progress track
         Rectangle {
@@ -64,7 +69,7 @@ Item {
                 var pct = Math.max(0, Math.min(1.0, (root._liveValue - root.from) / range))
                 return pct * parent.width
             }
-            color: typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF"
+            color: root.acc.primary
         }
     }
 
@@ -86,7 +91,7 @@ Item {
             return pct * (root.width - width)
         }
         color: "#ffffff"
-        border.color: "#c8c8cc"
+        border.color: root.pal.borderHairline
         border.width: 1
     }
 

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ApplicationWindow {
     id: window
@@ -22,7 +23,9 @@ ApplicationWindow {
     property bool reportOpen: false
     property real pageTransitionOpacity: 1.0
     property real pageTransitionOffsetX: 0.0
-    readonly property bool isDark: (typeof bridge === "undefined" || bridge.themeMode !== "Light")
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     function getPageTitle(pageIndex) {
         switch (pageIndex) {
@@ -106,8 +109,8 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent
         radius: 12
-        color: window.isDark ? "#11151C" : "#F3F5F8"
-        border.color: window.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+        color: window.pal.bgSidebar
+        border.color: window.pal.borderHairline
         border.width: 1
         clip: true
 
@@ -126,7 +129,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: window.isDark ? "#1b1c22" : "#f3f4f8"
+                color: window.pal.bgCanvas
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -136,7 +139,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         height: 48
-                        color: window.isDark ? Qt.rgba(0.11, 0.12, 0.15, 0.90) : Qt.rgba(0.97, 0.97, 0.99, 0.94)
+                        color: window.pal.bgSidebar
 
                         MouseArea {
                             anchors.fill: parent
@@ -163,16 +166,16 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    color: backArea.pressed ? "#28ffffff" : (backArea.containsMouse ? "#20ffffff" : "#0dffffff")
+                                    color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : "transparent")
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                                    border.color: "#14ffffff"
+                                    border.color: window.pal.borderHairline
                                     border.width: 1
                                     opacity: window.historyIndex > 0 ? 1.0 : 0.35
 
                                     Text {
                                         anchors.centerIn: parent
                                         text: "‹"
-                                        color: "#f5f5f7"
+                                        color: window.pal.textPrimary
                                         font.pixelSize: 16
                                         font.bold: true
                                     }
@@ -190,16 +193,16 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    color: fwdArea.pressed ? "#28ffffff" : (fwdArea.containsMouse ? "#20ffffff" : "#0dffffff")
+                                    color: fwdArea.pressed ? window.pal.pressedFill : (fwdArea.containsMouse ? window.pal.hoverFill : "transparent")
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                                    border.color: "#14ffffff"
+                                    border.color: window.pal.borderHairline
                                     border.width: 1
                                     opacity: window.historyIndex < window.navHistory.length - 1 ? 1.0 : 0.35
 
                                     Text {
                                         anchors.centerIn: parent
                                         text: "›"
-                                        color: "#f5f5f7"
+                                        color: window.pal.textPrimary
                                         font.pixelSize: 16
                                         font.bold: true
                                     }
@@ -216,7 +219,7 @@ ApplicationWindow {
 
                             Text {
                                 text: window.getPageTitle(bridge.currentPage)
-                                color: window.isDark ? "#f5f5f7" : "#1d1d1f"
+                                color: window.pal.textPrimary
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }
@@ -229,7 +232,7 @@ ApplicationWindow {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                             height: 1
-                            color: "#14ffffff"
+                            color: window.pal.borderHairline
                         }
                     }
 
@@ -302,8 +305,8 @@ ApplicationWindow {
             width: Math.min(parent.width - 64, 580)
             height: Math.min(parent.height - 64, 420)
             radius: 12
-            color: "#22242c"
-            border.color: "#26ffffff"
+            color: window.pal.bgCard
+            border.color: window.pal.borderHairline
             border.width: 1
             scale: window.reportOpen ? 1.0 : 0.96
             Behavior on scale {
@@ -324,7 +327,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Text {
                         text: "System Diagnostic Report"
-                        color: "#f5f5f7"
+                        color: window.pal.textPrimary
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
@@ -344,8 +347,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: 8
-                    color: "#15161c"
-                    border.color: "#16ffffff"
+                    color: window.pal.bgCanvas
+                    border.color: window.pal.borderHairline
                     border.width: 1
 
                     ScrollView {
@@ -354,7 +357,7 @@ ApplicationWindow {
                         TextArea {
                             text: bridge.systemReportText
                             readOnly: true
-                            color: "#d1d5db"
+                            color: window.pal.textPrimary
                             font.family: "JetBrains Mono"
                             font.pixelSize: 11
                             background: null
@@ -374,8 +377,8 @@ ApplicationWindow {
         width: Math.min(420, toastText.implicitWidth + 36)
         height: 40
         radius: 8
-        color: toastBanner.isError ? "#7f1d1d" : "#242428"
-        border.color: toastBanner.isError ? "#ef4444" : "#24ffffff"
+        color: toastBanner.isError ? window.pal.error : window.pal.bgCard
+        border.color: toastBanner.isError ? window.pal.error : window.pal.borderHairline
         border.width: 1
         opacity: 0.0
         z: 100
@@ -394,7 +397,7 @@ ApplicationWindow {
 
             Text {
                 id: toastText
-                color: "#f8fafc"
+                color: toastBanner.isError ? "#FFFFFF" : window.pal.textPrimary
                 font.pixelSize: 12
                 font.weight: Font.Medium
                 elide: Text.ElideRight

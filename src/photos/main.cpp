@@ -21,6 +21,7 @@ static QString findPhotosQmlPath() {
     const QVector<QString> candidates = {
         appDir + QStringLiteral("/qml/photos/PhotosWindow.qml"),
         appDir + QStringLiteral("/qml/PhotosWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/photos/qml/PhotosWindow.qml"),
         QStringLiteral("/usr/share/tinexus-photos/qml/PhotosWindow.qml"),
         QStringLiteral("/workspace/src/photos/qml/PhotosWindow.qml"),
         QStringLiteral("src/photos/qml/PhotosWindow.qml")

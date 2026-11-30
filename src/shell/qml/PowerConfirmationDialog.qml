@@ -9,6 +9,9 @@ import "../../common/qml"
 Item {
     id: root
     readonly property bool isDesktopPowerMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.rebootConfirmationOpen && !bridge.shutdownConfirmationOpen
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     width: isDesktopPowerMenu ? 440 : 380
     height: isDesktopPowerMenu ? 196 : 180
 
@@ -48,7 +51,7 @@ Item {
         anchors.fill: parent
         materialType: "popover"
         cornerRadius: 14
-        fluidOpacity: 0.68
+        fluidOpacity: root.isDark ? 0.82 : 0.84
     }
 
     ColumnLayout {
@@ -59,7 +62,7 @@ Item {
         // Title
         Text {
             text: root.isDesktopPowerMenu ? "Power Options" : (root.isReboot ? "Restart Computer" : "Shut Down Computer")
-            color: "#FFFFFF"
+            color: root.pal.textPrimary
             font.pixelSize: 16
             font.bold: true
             Layout.alignment: Qt.AlignHCenter
@@ -72,7 +75,7 @@ Item {
                 : (root.isReboot
                     ? "Are you sure you want to restart now?\nSystem will automatically restart in " + root.countdown + " seconds."
                     : "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.")
-            color: Qt.rgba(1, 1, 1, 0.80)
+            color: root.pal.textSecondary
             font.pixelSize: 12
             horizontalAlignment: Text.AlignHCenter
             Layout.fillWidth: true
@@ -83,7 +86,7 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             height: 1
-            color: Qt.rgba(1, 1, 1, 0.09)
+            color: root.pal.borderSubtle
         }
 
         Item { Layout.fillHeight: true }
@@ -96,23 +99,23 @@ Item {
 
             Repeater {
                 model: [
-                    { label: "Shut Down", color: "#EF4444", hover: "#DC2626", act: "shutdown" },
-                    { label: "Restart",   color: "#3B82F6", hover: "#2563EB", act: "reboot"   },
-                    { label: "Sleep",     color: "#8B5CF6", hover: "#7C3AED", act: "sleep"    },
-                    { label: "Lock",      color: "#1F2937", hover: "#374151", act: "lock"     }
+                    { label: "Shut Down", color: "#DC2626", hover: "#B91C1C", textCol: "#FFFFFF", act: "shutdown" },
+                    { label: "Restart",   color: root.acc.primary, hover: root.acc.hover, textCol: root.acc.btn_text, act: "reboot" },
+                    { label: "Sleep",     color: "#7C3AED", hover: "#6D28D9", textCol: "#FFFFFF", act: "sleep"    },
+                    { label: "Lock",      color: root.isDark ? "#33312D" : "#5E5C56", hover: root.isDark ? "#46433E" : "#3F3D38", textCol: "#F4F2ED", act: "lock" }
                 ]
                 delegate: Rectangle {
                     width: 82
                     height: 32
                     radius: 8
                     color: pBtnMouse.containsMouse ? modelData.hover : modelData.color
-                    border.color: Qt.rgba(1, 1, 1, 0.15)
+                    border.color: root.pal.borderSubtle
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: modelData.label
-                        color: "#FFFFFF"
+                        color: modelData.textCol
                         font.pixelSize: 12
                         font.bold: true
                     }
@@ -141,13 +144,13 @@ Item {
                 width: 110
                 height: 28
                 radius: 7
-                color: cancelDesktopMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.10)
-                border.color: Qt.rgba(1, 1, 1, 0.15)
+                color: cancelDesktopMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                border.color: root.pal.borderHairline
                 border.width: 1
                 Text {
                     anchors.centerIn: parent
                     text: "Cancel"
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.pixelSize: 12
                     font.weight: Font.Medium
                 }
@@ -172,14 +175,14 @@ Item {
                 width: 110
                 height: 32
                 radius: 8
-                color: cancelMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.10)
-                border.color: Qt.rgba(1, 1, 1, 0.15)
+                color: cancelMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                border.color: root.pal.borderHairline
                 border.width: 1
 
                 Text {
                     anchors.centerIn: parent
                     text: "Cancel"
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.pixelSize: 13
                     font.weight: Font.Medium
                 }
@@ -202,13 +205,13 @@ Item {
                 width: 110
                 height: 32
                 radius: 8
-                color: confirmMouse.containsMouse ? (root.isReboot ? "#2563EB" : "#DC2626")
-                                                  : (root.isReboot ? "#3B82F6" : "#EF4444")
+                color: confirmMouse.containsMouse ? (root.isReboot ? root.acc.hover : "#B91C1C")
+                                                  : (root.isReboot ? root.acc.primary : "#DC2626")
 
                 Text {
                     anchors.centerIn: parent
                     text: root.isReboot ? "Restart" : "Shut Down"
-                    color: "#FFFFFF"
+                    color: root.isReboot ? root.acc.btn_text : "#FFFFFF"
                     font.pixelSize: 13
                     font.bold: true
                 }

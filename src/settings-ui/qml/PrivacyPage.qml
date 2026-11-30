@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -17,7 +21,7 @@ ScrollView {
         // Section Title
         Text {
             text: "SECURITY & ACCESS CONTROL"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -72,7 +76,7 @@ ScrollView {
         Text {
             visible: bridge.unverifiedAppsCount > 0
             text: "UNVERIFIED APPLICATIONS"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6

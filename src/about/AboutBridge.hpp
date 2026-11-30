@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
@@ -40,6 +41,12 @@ class AboutBridge : public QObject {
     // Services Tab properties
     Q_PROPERTY(QVariantList services READ services NOTIFY servicesChanged)
 
+    // Theme & Appearance properties
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
+
 public:
     explicit AboutBridge(QObject* parent = nullptr);
     ~AboutBridge() override = default;
@@ -70,15 +77,24 @@ public:
 
     QVariantList services() const { return m_services; }
 
+    bool darkMode() const { return m_darkMode; }
+    QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
+
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void launchSystemReport();
     Q_INVOKABLE void launchSoftwareUpdate();
+
+public slots:
+    void reloadAppearance();
 
 signals:
     void systemInfoChanged();
     void displayInfoChanged();
     void storageInfoChanged();
     void servicesChanged();
+    void appearanceChanged();
 
 private:
     void readSystemInfo();
@@ -111,6 +127,12 @@ private:
     qreal m_storageUsedPct{0.25};
 
     QVariantList m_services;
+
+    bool m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
+    QFileSystemWatcher m_settingsWatcher;
 };
 
 } // namespace tinexus::about

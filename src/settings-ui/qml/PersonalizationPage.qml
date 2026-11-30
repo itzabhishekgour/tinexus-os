@@ -2,11 +2,16 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -18,7 +23,7 @@ ScrollView {
         // Section Title: Appearance
         Text {
             text: "APPEARANCE"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -46,8 +51,8 @@ ScrollView {
                             width: 88
                             height: 56
                             radius: 8
-                            color: "#e5e5ea"
-                            border.color: bridge.themeMode === "Light" ? bridge.accentColor : "#20ffffff"
+                            color: "#F4F3EF"
+                            border.color: bridge.themeMode === "Light" ? root.acc.primary : root.pal.borderHairline
                             border.width: bridge.themeMode === "Light" ? 2 : 1
 
                             Rectangle {
@@ -56,7 +61,7 @@ ScrollView {
                                 anchors.right: parent.right
                                 height: 12
                                 radius: 8
-                                color: "#d1d1d6"
+                                color: "#EAE8E2"
                             }
 
                             MouseArea {
@@ -69,7 +74,7 @@ ScrollView {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: "Light"
-                            color: bridge.themeMode === "Light" ? "#f5f5f7" : "#86868b"
+                            color: bridge.themeMode === "Light" ? root.pal.textPrimary : root.pal.textSecondary
                             font.pixelSize: 12
                             font.weight: bridge.themeMode === "Light" ? Font.Medium : Font.Normal
                         }
@@ -82,8 +87,8 @@ ScrollView {
                             width: 88
                             height: 56
                             radius: 8
-                            color: "#1c1c1e"
-                            border.color: bridge.themeMode === "Dark" ? bridge.accentColor : "#20ffffff"
+                            color: "#191816"
+                            border.color: bridge.themeMode === "Dark" ? root.acc.primary : root.pal.borderHairline
                             border.width: bridge.themeMode === "Dark" ? 2 : 1
 
                             Rectangle {
@@ -92,7 +97,7 @@ ScrollView {
                                 anchors.right: parent.right
                                 height: 12
                                 radius: 8
-                                color: "#28282a"
+                                color: "#22211E"
                             }
 
                             MouseArea {
@@ -105,7 +110,7 @@ ScrollView {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: "Dark"
-                            color: bridge.themeMode === "Dark" ? "#f5f5f7" : "#86868b"
+                            color: bridge.themeMode === "Dark" ? root.pal.textPrimary : root.pal.textSecondary
                             font.pixelSize: 12
                             font.weight: bridge.themeMode === "Dark" ? Font.Medium : Font.Normal
                         }
@@ -118,14 +123,14 @@ ScrollView {
                             width: 88
                             height: 56
                             radius: 8
-                            border.color: bridge.themeMode === "Auto" ? bridge.accentColor : "#20ffffff"
+                            border.color: bridge.themeMode === "Auto" ? root.acc.primary : root.pal.borderHairline
                             border.width: bridge.themeMode === "Auto" ? 2 : 1
                             clip: true
 
                             Row {
                                 anchors.fill: parent
-                                Rectangle { width: 44; height: 56; color: "#e5e5ea" }
-                                Rectangle { width: 44; height: 56; color: "#1c1c1e" }
+                                Rectangle { width: 44; height: 56; color: "#F4F3EF" }
+                                Rectangle { width: 44; height: 56; color: "#191816" }
                             }
 
                             MouseArea {
@@ -138,7 +143,7 @@ ScrollView {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: "Auto"
-                            color: bridge.themeMode === "Auto" ? "#f5f5f7" : "#86868b"
+                            color: bridge.themeMode === "Auto" ? root.pal.textPrimary : root.pal.textSecondary
                             font.pixelSize: 12
                             font.weight: bridge.themeMode === "Auto" ? Font.Medium : Font.Normal
                         }
@@ -150,13 +155,13 @@ ScrollView {
         // Section Title: Accent Color
         Text {
             text: "ACCENT COLOR"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
         }
 
-        // ── Grouped Card 2: Accent Color Palette ──────────────────────────
+        // ── Grouped Card 2: Tinexus 6-Swatch Accent Palette ───────────────
         MacCard {
             Layout.fillWidth: true
             implicitHeight: accentCol.implicitHeight + 28
@@ -168,41 +173,47 @@ ScrollView {
                 spacing: 10
 
                 RowLayout {
-                    spacing: 14
+                    spacing: 18
                     Layout.alignment: Qt.AlignHCenter
 
-                    property var palette: [
-                        { color: "#00c3ff", name: "Electric Cyan" },
-                        { color: "#0A84FF", name: "macOS Blue" },
-                        { color: "#5856d6", name: "Deep Violet" },
-                        { color: "#ff2d55", name: "Hot Pink" },
-                        { color: "#ff9500", name: "Vibrant Orange" },
-                        { color: "#30d158", name: "Mint Green" }
-                    ]
-
                     Repeater {
-                        model: parent.palette
-                        delegate: Rectangle {
-                            width: 28
-                            height: 28
-                            radius: 14
-                            color: modelData.color
-                            border.color: bridge.accentIndex === index ? "#ffffff" : "transparent"
-                            border.width: 2
+                        model: Theme.swatches
+                        delegate: ColumnLayout {
+                            spacing: 5
+                            readonly property var sw: root.isDark ? modelData.dark : modelData.light
+                            readonly property bool isSelected: bridge.accentIndex === index
 
                             Rectangle {
-                                anchors.centerIn: parent
-                                width: 8
-                                height: 8
-                                radius: 4
-                                color: "#ffffff"
-                                visible: bridge.accentIndex === index
+                                Layout.alignment: Qt.AlignHCenter
+                                width: 30
+                                height: 30
+                                radius: 15
+                                color: sw.primary
+                                border.color: isSelected ? root.pal.textPrimary : root.pal.borderHairline
+                                border.width: isSelected ? 2 : 1
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 8
+                                    height: 8
+                                    radius: 4
+                                    color: sw.btn_text
+                                    visible: isSelected
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: bridge.setAccentIndex(index)
+                                }
                             }
 
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.setAccentIndex(index)
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: modelData.name
+                                color: isSelected ? root.pal.textPrimary : root.pal.textSecondary
+                                font.pixelSize: 10
+                                font.weight: isSelected ? Font.DemiBold : Font.Normal
                             }
                         }
                     }
@@ -218,7 +229,7 @@ ScrollView {
 
             Text {
                 text: "WALLPAPER"
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Medium
             }
@@ -271,9 +282,9 @@ ScrollView {
                             height: 74
                             radius: 6
                             readonly property bool isSelected: typeof bridge !== "undefined" && bridge.wallpaperIndex === index
-                            border.color: isSelected ? (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF") : "#1affffff"
+                            border.color: isSelected ? root.acc.primary : root.pal.borderHairline
                             border.width: isSelected ? 2 : 1
-                            color: modelData.previewColor || "#18223c"
+                            color: modelData.previewColor || root.pal.bgSidebar
                             clip: true
 
                             Image {

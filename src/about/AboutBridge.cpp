@@ -1,7 +1,13 @@
 #include "AboutBridge.hpp"
+#include <common/AppearanceUtils.hpp>
+#include <common/DBusNames.hpp>
 #include <common/DisplayUtils.hpp>
 #include <common/PlatformServices.hpp>
 #include <common/logger.hpp>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtDBus/QDBusConnection>
 #include <sys/utsname.h>
 #include "common/MemoryInfo.hpp"
 #include <cmath>
@@ -16,7 +22,76 @@ namespace tinexus::about {
 AboutBridge::AboutBridge(QObject* parent)
     : QObject(parent)
 {
+    reloadAppearance();
+
+    const QString settingsPath = QString::fromStdString(tinexus::common::settings_toml_path());
+    const QFileInfo fi(settingsPath);
+    if (!fi.absolutePath().isEmpty() && QDir(fi.absolutePath()).exists()) {
+        m_settingsWatcher.addPath(fi.absolutePath());
+    }
+    if (QFile::exists(settingsPath)) {
+        m_settingsWatcher.addPath(settingsPath);
+    }
+    auto handleWatch = [this, settingsPath, dir = fi.absolutePath()](const QString&) {
+        if (QFile::exists(settingsPath) && !m_settingsWatcher.files().contains(settingsPath)) {
+            m_settingsWatcher.addPath(settingsPath);
+        }
+        if (!dir.isEmpty() && QDir(dir).exists() && !m_settingsWatcher.directories().contains(dir)) {
+            m_settingsWatcher.addPath(dir);
+        }
+        reloadAppearance();
+    };
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, handleWatch);
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, handleWatch);
+
+    auto bus = QDBusConnection::sessionBus();
+    bus.connect(
+        tinexus::common::dbus::qservice::Settings(),
+        tinexus::common::dbus::qpath::Settings(),
+        tinexus::common::dbus::qinterface::Settings(),
+        QStringLiteral("ThemeChanged"),
+        this,
+        SLOT(reloadAppearance()));
+    bus.connect(
+        tinexus::common::dbus::qservice::Settings(),
+        tinexus::common::dbus::qpath::Settings(),
+        tinexus::common::dbus::qinterface::Settings(),
+        QStringLiteral("ConfigChanged"),
+        this,
+        SLOT(reloadAppearance()));
+    bus.connect(
+        tinexus::common::dbus::qservice::legacy::Settings(),
+        tinexus::common::dbus::qpath::legacy::Settings(),
+        tinexus::common::dbus::qinterface::legacy::Settings(),
+        QStringLiteral("ThemeChanged"),
+        this,
+        SLOT(reloadAppearance()));
+    bus.connect(
+        tinexus::common::dbus::qservice::legacy::Settings(),
+        tinexus::common::dbus::qpath::legacy::Settings(),
+        tinexus::common::dbus::qinterface::legacy::Settings(),
+        QStringLiteral("ConfigChanged"),
+        this,
+        SLOT(reloadAppearance()));
+
     refresh();
+}
+
+void AboutBridge::reloadAppearance() {
+    const auto state = tinexus::common::load_appearance_settings();
+    const QString primary = QString::fromStdString(state.accent_color);
+    const QString btnText = QString::fromStdString(state.accent_btn_text);
+    if (m_darkMode == state.dark_mode &&
+        m_accentIndex == state.accent_index &&
+        m_accentColor == primary &&
+        m_accentBtnText == btnText) {
+        return;
+    }
+    m_darkMode = state.dark_mode;
+    m_accentIndex = state.accent_index;
+    m_accentColor = primary;
+    m_accentBtnText = btnText;
+    emit appearanceChanged();
 }
 
 void AboutBridge::refresh() {

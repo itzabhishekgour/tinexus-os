@@ -19,6 +19,10 @@ Window {
         id: termBridge
     }
 
+    readonly property bool isDark: termBridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, termBridge.accentIndex)
+
     function syncFocusState() {
         termBridge.setActiveFocus(root.active && root.visibility !== Window.Minimized);
     }
@@ -39,8 +43,8 @@ Window {
         id: windowFrame
         anchors.fill: parent
         radius: 12
-        color: "#18181c"
-        border.color: root.active ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.08)
+        color: root.pal.bgCanvas
+        border.color: root.active ? root.acc.primary : root.pal.borderHairline
         Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
         border.width: 1
         clip: true
@@ -50,7 +54,7 @@ Window {
             id: headerBar
             width: parent.width
             height: 44
-            color: "#1f1f26"
+            color: root.isDark ? "#22211E" : root.pal.bgSidebar
             anchors.top: parent.top
 
             // Window Dragging
@@ -59,7 +63,7 @@ Window {
                 onActiveChanged: if (active) root.startSystemMove()
             }
 
-            // macOS Style Traffic Lights (shared component with hover glyphs)
+            // Window Traffic Lights (shared component with hover glyphs)
             MacTrafficLights {
                 targetWindow: root
                 anchors.left: parent.left
@@ -71,7 +75,7 @@ Window {
             // Window Title
             Text {
                 text: "Tinexus Terminal"
-                color: "#d1d5db"
+                color: root.pal.textPrimary
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 font.family: "Inter"
@@ -86,15 +90,15 @@ Window {
                 width: shellTagText.implicitWidth + 14
                 height: 20
                 radius: 6
-                color: Qt.rgba(1, 1, 1, 0.06)
-                border.color: Qt.rgba(1, 1, 1, 0.10)
+                color: root.pal.hoverFill
+                border.color: root.pal.borderHairline
                 border.width: 1
 
                 Text {
                     id: shellTagText
                     anchors.centerIn: parent
                     text: "TTY"
-                    color: "#9ca3af"
+                    color: root.pal.textSecondary
                     font.family: "JetBrains Mono"
                     font.pixelSize: 10
                     font.weight: Font.Medium
@@ -107,7 +111,7 @@ Window {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.08)
+                color: root.pal.borderHairline
             }
         }
 
@@ -136,8 +140,8 @@ Window {
             width: exitLabel.implicitWidth + 28
             height: 30
             radius: 15
-            color: Qt.rgba(30 / 255, 32 / 255, 42 / 255, 0.92)
-            border.color: Qt.rgba(248 / 255, 113 / 255, 113 / 255, 0.45)
+            color: root.pal.bgCard
+            border.color: Qt.rgba(root.pal.error.r, root.pal.error.g, root.pal.error.b, 0.50)
             border.width: 1
             opacity: root.shellExited ? 1.0 : 0.0
             visible: opacity > 0.01
@@ -148,7 +152,7 @@ Window {
                 id: exitLabel
                 anchors.centerIn: parent
                 text: "Session exited"
-                color: "#FCA5A5"
+                color: root.pal.error
                 font.family: "Inter"
                 font.pixelSize: 12
                 font.weight: Font.Medium

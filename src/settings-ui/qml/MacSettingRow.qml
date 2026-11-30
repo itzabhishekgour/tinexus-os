@@ -1,8 +1,13 @@
 import QtQuick
 import QtQuick.Layouts
+import "../../common/qml"
 
 Item {
     id: root
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+
     Layout.fillWidth: true
     implicitHeight: subtitle.length > 0 ? 48 : 42
     height: implicitHeight
@@ -11,7 +16,7 @@ Item {
     property string subtitle: ""
     property string iconText: ""
     property string iconId: ""
-    property color iconColor: "#0A84FF"
+    property color iconColor: acc.primary
     property bool showIcon: iconText.length > 0 || iconId.length > 0
     property bool showSeparator: true
     property int indentSeparator: 16
@@ -35,7 +40,7 @@ Item {
             iconText: root.iconText
         }
 
-        // Title and Subtitle (macOS font weight: lighter Normal/Medium, sub-text 11px gray)
+        // Title and Subtitle
         ColumnLayout {
             spacing: 1
             Layout.fillWidth: true
@@ -44,7 +49,7 @@ Item {
 
             Text {
                 text: root.title
-                color: "#f5f5f7"
+                color: root.pal.textPrimary
                 font.pixelSize: 13
                 font.weight: Font.Normal
                 elide: Text.ElideRight
@@ -54,7 +59,7 @@ Item {
             Text {
                 visible: root.subtitle.length > 0
                 text: root.subtitle
-                color: "#86868b"
+                color: root.pal.textSecondary
                 font.pixelSize: 11
                 font.weight: Font.Normal
                 elide: Text.ElideRight
@@ -80,7 +85,7 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: "#12ffffff"
+        color: root.pal.borderSubtle
         visible: root.showSeparator
     }
 }

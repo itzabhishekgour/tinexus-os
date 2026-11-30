@@ -51,6 +51,10 @@ class LauncherBridge : public QObject {
     Q_PROPERTY(QVariantList results READ resultsList NOTIFY resultsChanged)
     Q_PROPERTY(bool hasResults READ hasResults NOTIFY resultsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
 
 public:
     explicit LauncherBridge(QObject* parent = nullptr);
@@ -64,6 +68,10 @@ public:
     [[nodiscard]] QVariantList resultsList() const;
     [[nodiscard]] bool hasResults() const { return !m_results.empty(); }
     [[nodiscard]] bool reducedMotion() const { return m_reducedMotion; }
+    [[nodiscard]] bool darkMode() const { return m_darkMode; }
+    [[nodiscard]] QString accentColor() const { return m_accentColor; }
+    [[nodiscard]] int accentIndex() const { return m_accentIndex; }
+    [[nodiscard]] QString accentBtnText() const { return m_accentBtnText; }
 
     void setQuery(const QString& q);
     void setSelectedIndex(int idx);
@@ -82,6 +90,9 @@ public:
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
     Q_INVOKABLE void reloadAppsAndIcons();
 
+public slots:
+    void reloadAppearance();
+
     // Test Harness Support
     void setAllApps(const std::vector<LauncherItem>& apps);
     const std::vector<LauncherItem>& rawResults() const { return m_results; }
@@ -93,6 +104,7 @@ signals:
     void selectedIndexChanged();
     void resultsChanged();
     void reducedMotionChanged();
+    void appearanceChanged();
     void closeRequested();
 
 private:
@@ -110,6 +122,10 @@ private:
     int     m_selectedIndex{0};
     bool    m_reducedMotion{false};
     bool    m_lastBroadcastVisible{false};
+    bool    m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int     m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
 
     struct IndexedFileEntry {
         QString name;

@@ -247,7 +247,7 @@ private:
         if (name.contains(QStringLiteral("network-wired"))) {
             const int w = size.width();
             const int h = size.height();
-            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(QColor(244, 242, 237, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             // Ethernet jack / RJ45-style outline + trunk line
             p.drawRoundedRect(QRectF(w * 0.22, h * 0.16, w * 0.56, h * 0.44), 2.0, 2.0);
@@ -259,7 +259,7 @@ private:
         } else if (name.contains(QStringLiteral("software-update")) || name.contains(QStringLiteral("system-update"))) {
             const int w = size.width();
             const int h = size.height();
-            p.setPen(QPen(QColor(255, 255, 255, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(QColor(244, 242, 237, 235), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(QRectF(w * 0.16, h * 0.16, w * 0.68, h * 0.68), 3.0, 3.0);
             p.drawLine(QPointF(w * 0.50, h * 0.32), QPointF(w * 0.50, h * 0.66));
@@ -267,14 +267,14 @@ private:
             p.drawLine(QPointF(w * 0.65, h * 0.51), QPointF(w * 0.50, h * 0.66));
         } else if (name.contains(QStringLiteral("pan-down")) || name.contains(QStringLiteral("arrow-down"))) {
             // Down chevron arrow
-            p.setPen(QPen(QColor(255, 255, 255, 180), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(QColor(244, 242, 237, 210), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             int midX = size.width() / 2;
             int midY = size.height() / 2;
             p.drawLine(midX - 3, midY - 2, midX, midY + 2);
             p.drawLine(midX, midY + 2, midX + 3, midY - 2);
         } else if (name.contains(QStringLiteral("grid"))) {
             // 2x2 or 3x3 dot grid
-            p.setBrush(QColor(255, 255, 255, 220));
+            p.setBrush(QColor(244, 242, 237, 225));
             p.setPen(Qt::NoPen);
             int step = size.width() / 3;
             for (int r = 0; r < 3; ++r) {
@@ -283,8 +283,8 @@ private:
                 }
             }
         } else {
-            // Subtle circular glyph
-            p.setBrush(QColor(56, 189, 248, 160));
+            // Subtle neutral glyph (tinted downstream when ?color= is provided)
+            p.setBrush(QColor(244, 242, 237, 200));
             p.setPen(Qt::NoPen);
             int radius = std::min(size.width(), size.height()) / 3;
             p.drawEllipse(size.width() / 2 - radius, size.height() / 2 - radius, radius * 2, radius * 2);

@@ -10,6 +10,8 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 272
     readonly property int cardHeight: 122
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     property int localBrightness: (typeof bridge !== "undefined") ? bridge.brightness : 80
 
@@ -37,9 +39,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         ColumnLayout {
@@ -59,12 +61,12 @@ Item {
                     sourceSize.width: 16
                     sourceSize.height: 16
                     fillMode: Image.PreserveAspectFit
-                    source: "image://icon/display-brightness-symbolic?color=#FF9F0A"
+                    source: "image://icon/display-brightness-symbolic?color=" + root.pal.warning
                 }
 
                 Text {
                     text: "Display"
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 14
                     font.bold: true
@@ -73,14 +75,14 @@ Item {
 
                 Text {
                     text: root.localBrightness + "%"
-                    color: Qt.rgba(1, 1, 1, 0.65)
+                    color: root.pal.textSecondary
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // Zero-Lag Tactile Pill Slider
             Item {
@@ -94,8 +96,8 @@ Item {
                     anchors.right: parent.right
                     height: 28
                     radius: 14
-                    color: Qt.rgba(0, 0, 0, 0.42)
-                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                    color: root.isDark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.12)
+                    border.color: root.pal.borderHairline
                     border.width: 1
                     clip: true
 
@@ -108,8 +110,8 @@ Item {
                         radius: 14
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: "#FF9F0A" }
-                            GradientStop { position: 1.0; color: "#FFD60A" }
+                            GradientStop { position: 0.0; color: "#D97706" }
+                            GradientStop { position: 1.0; color: "#FBBF24" }
                         }
                     }
 
@@ -119,7 +121,7 @@ Item {
                         width: 13
                         height: 13
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/display-brightness-symbolic?color=#FFFFFF"
+                        source: "image://icon/display-brightness-symbolic?color=#191816"
                     }
 
                     Rectangle {

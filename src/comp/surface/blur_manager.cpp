@@ -2,6 +2,7 @@
 // blur_manager.cpp — Wayland Blur Protocol + GLES2 Dual-Kawase Shader Engine
 // ============================================================================
 #include "comp/surface/blur_manager.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
 
 #include <algorithm>
@@ -738,6 +739,7 @@ bool BlurManager::initialize(struct wl_display* display) {
     m_display = display;
 
     load_config();
+    apply_appearance_mode(tinexus::common::load_appearance_settings().dark_mode);
 
     m_global = wl_global_create(display, &org_kde_kwin_blur_manager_interface, 1, this, blur_manager_bind);
     if (!m_global) {
@@ -762,6 +764,13 @@ void BlurManager::set_config(const BlurConfig& config) {
 
 void BlurManager::load_config(const std::string& path) {
     set_config(BlurConfig::load_from_config(path));
+}
+
+void BlurManager::apply_appearance_mode(bool dark_mode) {
+    BlurConfig cfg = m_config;
+    cfg.radius = std::max(24, cfg.radius);
+    cfg.tint = dark_mode ? 0x1A1917D1u : 0xF8F7F3D6u;
+    set_config(cfg);
 }
 
 void BlurManager::shutdown() {

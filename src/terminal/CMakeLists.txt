@@ -1,5 +1,6 @@
 find_package(Qt6 REQUIRED COMPONENTS
     Core
+    DBus
     Gui
     Quick
     Qml
@@ -55,6 +56,7 @@ target_link_libraries(tinexus-terminal PRIVATE
     tinexus_warnings
     tinexus_sanitizers
     Qt6::Core
+    Qt6::DBus
     Qt6::Gui
     Qt6::Quick
     Qt6::Qml

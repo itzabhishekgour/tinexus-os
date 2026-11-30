@@ -1,12 +1,16 @@
 import QtQuick
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: root
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+
     Layout.fillWidth: true
     radius: 12
-    color: Qt.rgba(0.16, 0.17, 0.21, 0.78)
-    border.color: Qt.rgba(1, 1, 1, 0.11)
+    color: root.pal.bgCard
+    border.color: root.pal.borderHairline
     border.width: 1
 
     default property alias content: innerContainer.data
@@ -28,7 +32,7 @@ Rectangle {
         anchors.leftMargin: 10
         anchors.rightMargin: 10
         height: 1
-        color: Qt.rgba(1, 1, 1, 0.08)
+        color: root.pal.borderSubtle
     }
 
     Item {

@@ -5,9 +5,13 @@
 // ============================================================================
 import QtQuick
 import QtQuick.Window
+import "../../common/qml"
 
 Window {
     id: rootWindow
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width:  typeof menuPopup !== "undefined" ? menuPopup.screenWidth  : (Screen.width > 0 ? Screen.width : 1920)
     height: typeof menuPopup !== "undefined" ? menuPopup.screenHeight : (Screen.height > 0 ? Screen.height : 1080)
@@ -105,21 +109,14 @@ Window {
             anchors.fill: parent
             radius: 14
             clip: false
-
-            // Tri-stop LiquidGlass dark frosted gradient
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop { position: 0.00; color: Qt.rgba(0.085, 0.090, 0.140, 0.94) }
-                GradientStop { position: 0.45; color: Qt.rgba(0.065, 0.068, 0.110, 0.96) }
-                GradientStop { position: 1.00; color: Qt.rgba(0.040, 0.042, 0.075, 0.98) }
-            }
+            color: rootWindow.pal.glassTint
 
             // Outer glass border
-            border.color: Qt.rgba(1.0, 1.0, 1.0, 0.18)
+            border.color: rootWindow.pal.borderHairline
             border.width: 1
         }
 
-        // Top specular highlight rim (11% shimmer)
+        // Top specular highlight rim
         Rectangle {
             x: 1; y: 1
             width: parent.width - 2
@@ -127,7 +124,7 @@ Window {
             radius: 13
             gradient: Gradient {
                 orientation: Gradient.Vertical
-                GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.11) }
+                GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, rootWindow.isDark ? 0.10 : 0.40) }
                 GradientStop { position: 1.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.00) }
             }
         }
@@ -139,7 +136,7 @@ Window {
             width: parent.width - 4
             height: 3
             radius: 2
-            color: Qt.rgba(1.0, 1.0, 1.0, 0.06)
+            color: rootWindow.pal.borderSubtle
         }
 
         // ── Content Column ──────────────────────────────────────────────────
@@ -168,10 +165,10 @@ Window {
                             width: 8; height: 8
                             radius: 4
                             color: {
-                                if (typeof menuPopup === "undefined") return "#8E8E93"
-                                if (menuPopup.isActive) return "#30D158"
-                                if (menuPopup.isRunning) return (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF"
-                                return "#8E8E93"
+                                if (typeof menuPopup === "undefined") return rootWindow.pal.textSecondary
+                                if (menuPopup.isActive) return rootWindow.pal.success
+                                if (menuPopup.isRunning) return rootWindow.acc.primary
+                                return rootWindow.pal.textSecondary
                             }
                         }
                     }
@@ -179,10 +176,10 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: typeof menuPopup !== "undefined" ? menuPopup.targetDisplayName : ""
-                        color: "#FFFFFF"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
-                        font.family: "Inter, SF Pro Display, sans-serif"
+                        font.family: "Inter"
                         elide: Text.ElideRight
                         width: parent.width - 28
                     }
@@ -194,7 +191,7 @@ Window {
                 width: parent.width - 8
                 x: 4
                 height: 1
-                color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                color: rootWindow.pal.borderSubtle
             }
 
             // ── Section 2: Windows List (if multiple windows running) ────────
@@ -208,7 +205,7 @@ Window {
                         id: winRowBg
                         anchors.fill: parent
                         radius: 6
-                        color: winHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                        color: winHover.containsMouse ? rootWindow.acc.primary : "transparent"
                     }
 
                     MouseArea {
@@ -232,16 +229,16 @@ Window {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.isActivated ? "●" : "○"
-                            color: winHover.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.60)
+                            color: winHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
                             font.pixelSize: 10
                         }
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.title
-                            color: "#FFFFFF"
+                            color: winHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                             font.pixelSize: 12
-                            font.family: "Inter, SF Pro Text, sans-serif"
+                            font.family: "Inter"
                             elide: Text.ElideRight
                             width: parent.width - 24
                         }
@@ -258,7 +255,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: showAllHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: showAllHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: showAllHover
@@ -274,9 +271,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Show All Windows"
-                    color: "#FFFFFF"
+                    color: showAllHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -288,7 +285,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: hideHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: hideHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: hideHover
@@ -304,9 +301,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Hide"
-                    color: "#FFFFFF"
+                    color: hideHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -315,7 +312,7 @@ Window {
                 width: parent.width - 8
                 x: 4
                 height: 1
-                color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                color: rootWindow.pal.borderSubtle
                 visible: typeof menuPopup !== "undefined" && menuPopup.isRunning
             }
 
@@ -328,7 +325,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: openHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: openHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: openHover
@@ -344,10 +341,10 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Open"
-                    color: "#FFFFFF"
+                    color: openHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -360,7 +357,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: keepHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: keepHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: keepHover
@@ -378,15 +375,15 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "Keep in Dock"
-                        color: "#FFFFFF"
+                        color: keepHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                         font.pixelSize: 12
-                        font.family: "Inter, SF Pro Text, sans-serif"
+                        font.family: "Inter"
                         width: parent.width - 20
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: (typeof menuPopup !== "undefined" && menuPopup.isPinned) ? "✓" : ""
-                        color: "#FFFFFF"
+                        color: keepHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                         font.pixelSize: 13
                         font.bold: true
                     }
@@ -402,7 +399,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: removeHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: removeHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: removeHover
@@ -418,9 +415,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Remove from Dock"
-                    color: "#FFFFFF"
+                    color: removeHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -433,7 +430,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: openTrashHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: openTrashHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: openTrashHover
@@ -449,9 +446,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Open Trash"
-                    color: "#FFFFFF"
+                    color: openTrashHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -463,7 +460,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: emptyTrashHover.containsMouse ? Qt.rgba(0.85, 0.20, 0.20, 0.80) : "transparent"
+                    color: emptyTrashHover.containsMouse ? rootWindow.pal.error : "transparent"
                 }
                 MouseArea {
                     id: emptyTrashHover
@@ -479,9 +476,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Empty Trash"
-                    color: emptyTrashHover.containsMouse ? "#FFFFFF" : "#FF453A"
+                    color: emptyTrashHover.containsMouse ? "#FFFFFF" : rootWindow.pal.error
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -490,7 +487,7 @@ Window {
                 width: parent.width - 8
                 x: 4
                 height: 1
-                color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                color: rootWindow.pal.borderSubtle
                 visible: typeof menuPopup !== "undefined" && menuPopup.isRunning
             }
 
@@ -503,7 +500,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: quitHover.containsMouse ? Qt.rgba(0.85, 0.20, 0.20, 0.80) : "transparent"
+                    color: quitHover.containsMouse ? rootWindow.pal.error : "transparent"
                 }
                 MouseArea {
                     id: quitHover
@@ -519,9 +516,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Quit"
-                    color: quitHover.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.92)
+                    color: quitHover.containsMouse ? "#FFFFFF" : rootWindow.pal.textPrimary
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -533,7 +530,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: forceQuitHover.containsMouse ? Qt.rgba(0.85, 0.20, 0.20, 0.90) : "transparent"
+                    color: forceQuitHover.containsMouse ? rootWindow.pal.error : "transparent"
                 }
                 MouseArea {
                     id: forceQuitHover
@@ -549,9 +546,9 @@ Window {
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Force Quit"
-                    color: forceQuitHover.containsMouse ? "#FFFFFF" : Qt.rgba(1, 0.4, 0.4, 0.85)
+                    color: forceQuitHover.containsMouse ? "#FFFFFF" : rootWindow.pal.error
                     font.pixelSize: 12
-                    font.family: "Inter, SF Pro Text, sans-serif"
+                    font.family: "Inter"
                 }
             }
 
@@ -560,7 +557,7 @@ Window {
                 width: parent.width - 8
                 x: 4
                 height: 1
-                color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                color: rootWindow.pal.borderSubtle
             }
 
             Item {
@@ -570,7 +567,7 @@ Window {
                 Rectangle {
                     anchors.fill: parent
                     radius: 6
-                    color: autoHideHover.containsMouse ? Qt.rgba(0.24, 0.52, 0.95, 0.88) : "transparent"
+                    color: autoHideHover.containsMouse ? rootWindow.acc.primary : "transparent"
                 }
                 MouseArea {
                     id: autoHideHover
@@ -588,15 +585,15 @@ Window {
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: (typeof bridge !== "undefined" && bridge.autoHideEnabled) ? "Turn Off Auto-Hide" : "Turn On Auto-Hide"
-                        color: "#FFFFFF"
+                        color: autoHideHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                         font.pixelSize: 12
-                        font.family: "Inter, SF Pro Text, sans-serif"
+                        font.family: "Inter"
                         width: parent.width - 24
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: (typeof bridge !== "undefined" && bridge.autoHideEnabled) ? "✓" : ""
-                        color: "#FFFFFF"
+                        color: autoHideHover.containsMouse ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                         font.pixelSize: 13
                         font.bold: true
                     }

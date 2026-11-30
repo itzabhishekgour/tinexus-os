@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
+
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -17,7 +21,7 @@ ScrollView {
         // ── Section 1: Output ─────────────────────────────────────────────
         Text {
             text: "OUTPUT"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -44,7 +48,7 @@ ScrollView {
 
                         Text {
                             text: "Output Volume"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             Layout.fillWidth: true
                         }
@@ -80,7 +84,7 @@ ScrollView {
                                 width: 44
                                 horizontalAlignment: Text.AlignRight
                                 text: bridge.muted ? "Muted" : (Math.round(volumeSlider.value) + "%")
-                                color: bridge.muted ? "#ff453a" : "#86868b"
+                                color: bridge.muted ? root.pal.error : root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -92,7 +96,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -125,7 +129,7 @@ ScrollView {
         // ── Section 2: Input / Microphone ─────────────────────────────────
         Text {
             text: "INPUT"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6
@@ -152,7 +156,7 @@ ScrollView {
 
                         Text {
                             text: "Input Volume"
-                            color: "#f5f5f7"
+                            color: root.pal.textPrimary
                             font.pixelSize: 13
                             Layout.fillWidth: true
                         }
@@ -182,7 +186,7 @@ ScrollView {
                                 width: 44
                                 horizontalAlignment: Text.AlignRight
                                 text: bridge.inputMuted ? "Muted" : (Math.round(inputSlider.value) + "%")
-                                color: bridge.inputMuted ? "#ff453a" : "#86868b"
+                                color: bridge.inputMuted ? root.pal.error : root.pal.textSecondary
                                 font.pixelSize: 11
                             }
                         }
@@ -194,7 +198,7 @@ ScrollView {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         height: 1
-                        color: "#12ffffff"
+                        color: root.pal.borderSubtle
                     }
                 }
 
@@ -227,7 +231,7 @@ ScrollView {
         // ── Section 3: Sound Effects ──────────────────────────────────────
         Text {
             text: "SOUND EFFECTS"
-            color: "#86868b"
+            color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
             Layout.leftMargin: 6

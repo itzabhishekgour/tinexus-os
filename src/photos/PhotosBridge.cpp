@@ -1,5 +1,6 @@
 #include "PhotosBridge.hpp"
 
+#include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
 
@@ -33,9 +34,7 @@ PhotosBridge::PhotosBridge(QObject* parent)
     : QObject(parent)
 {
     loadThemeConfig();
-    const QString cfgPath =
-        QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
-        QStringLiteral("/tinexus/settings.toml");
+    const QString cfgPath = QString::fromStdString(tinexus::common::settings_toml_path());
     if (QFileInfo::exists(cfgPath)) {
         m_settingsWatcher.addPath(cfgPath);
     }
@@ -57,44 +56,34 @@ PhotosBridge::PhotosBridge(QObject* parent)
                 }
                 loadThemeConfig();
             });
+
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const QString primarySvc = tinexus::common::dbus::qservice::Settings();
+        const QString primaryPath = tinexus::common::dbus::qpath::Settings();
+        const QString primaryIface = tinexus::common::dbus::qinterface::Settings();
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ThemeChanged"), this, SLOT(loadThemeConfig()));
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ConfigChanged"), this, SLOT(loadThemeConfig()));
+        const QString legacySvc = tinexus::common::dbus::qservice::legacy::Settings();
+        const QString legacyPath = tinexus::common::dbus::qpath::legacy::Settings();
+        const QString legacyIface = tinexus::common::dbus::qinterface::legacy::Settings();
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(loadThemeConfig()));
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(loadThemeConfig()));
+    }
 }
 
 void PhotosBridge::loadThemeConfig() {
-    const QString cfgPath =
-        QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
-        QStringLiteral("/tinexus/settings.toml");
-    QFile f(cfgPath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return;
-    }
-
-    bool changed = false;
-    QString newAccent = m_accentColor;
-    bool newDark = m_darkMode;
-    while (!f.atEnd()) {
-        const QString line = QString::fromUtf8(f.readLine()).trimmed();
-        if (line.startsWith(QLatin1Char('#')) || !line.contains(QLatin1Char('='))) continue;
-        const int eq = line.indexOf(QLatin1Char('='));
-        const QString key = line.left(eq).trimmed();
-        QString val = line.mid(eq + 1).trimmed();
-        if (val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"')) && val.size() >= 2) {
-            val = val.mid(1, val.size() - 2);
-        }
-        if (key == QStringLiteral("accent_color") && val.startsWith(QLatin1Char('#'))) {
-            newAccent = val;
-        } else if (key == QStringLiteral("theme") || key == QStringLiteral("theme_mode")) {
-            newDark = (val.compare(QStringLiteral("light"), Qt::CaseInsensitive) != 0);
-        }
-    }
-    if (newAccent != m_accentColor) {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString newAccent = QString::fromStdString(st.accent_color);
+    const int newIndex = st.accent_index;
+    const QString newBtnText = QString::fromStdString(st.accent_btn_text);
+    const bool newDark = st.dark_mode;
+    if (newAccent != m_accentColor || newIndex != m_accentIndex ||
+        newBtnText != m_accentBtnText || newDark != m_darkMode) {
         m_accentColor = newAccent;
-        changed = true;
-    }
-    if (newDark != m_darkMode) {
+        m_accentIndex = newIndex;
+        m_accentBtnText = newBtnText;
         m_darkMode = newDark;
-        changed = true;
-    }
-    if (changed) {
         emit themeChanged();
     }
 }

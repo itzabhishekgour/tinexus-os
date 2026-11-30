@@ -1,4 +1,5 @@
 #include "comp/window/decoration_manager.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
 #include "common/DBusNames.hpp"
 #include <algorithm>
@@ -53,8 +54,24 @@ static bool parse_hex_color(std::string_view hex_str, float out_rgba[4]) {
 
 } // anonymous namespace
 
-DecorationTheme DecorationTheme::load_from_config(const std::string& path) {
+DecorationTheme DecorationTheme::preset_for_mode(bool dark_mode) {
     DecorationTheme th;
+    if (!dark_mode) {
+        // Tinexus Daylight (Warm Stone #EAE8E2 & Hairline #DEDCD5)
+        th.title_bg_active[0] = 0.918f; th.title_bg_active[1] = 0.910f; th.title_bg_active[2] = 0.886f; th.title_bg_active[3] = 1.0f;
+        th.title_bg_inactive[0] = 0.878f; th.title_bg_inactive[1] = 0.867f; th.title_bg_inactive[2] = 0.835f; th.title_bg_inactive[3] = 1.0f;
+        th.divider_active[0] = 0.871f; th.divider_active[1] = 0.863f; th.divider_active[2] = 0.835f; th.divider_active[3] = 1.0f;
+        th.divider_inactive[0] = 0.831f; th.divider_inactive[1] = 0.820f; th.divider_inactive[2] = 0.784f; th.divider_inactive[3] = 1.0f;
+        th.border_active[0] = 0.788f; th.border_active[1] = 0.776f; th.border_active[2] = 0.741f; th.border_active[3] = 1.0f;
+        th.border_inactive[0] = 0.871f; th.border_inactive[1] = 0.863f; th.border_inactive[2] = 0.835f; th.border_inactive[3] = 1.0f;
+        th.inactive_fill[0] = 0.78f; th.inactive_fill[1] = 0.77f; th.inactive_fill[2] = 0.74f; th.inactive_fill[3] = 1.0f;
+        th.inactive_border[0] = 0.68f; th.inactive_border[1] = 0.67f; th.inactive_border[2] = 0.64f; th.inactive_border[3] = 1.0f;
+    }
+    return th;
+}
+
+DecorationTheme DecorationTheme::load_from_config(const std::string& path) {
+    DecorationTheme th = preset_for_mode(tinexus::common::load_appearance_settings().dark_mode);
     std::string config_file = path;
     if (config_file.empty()) {
         const char* home = getenv("HOME");
@@ -532,6 +549,7 @@ void TinexusDecorationManager::set_theme(const DecorationTheme& theme) {
     for (auto& [key, frame] : m_frames) {
         if (frame) {
             frame->set_active(frame->is_active);
+            frame->refresh_visual_buffers();
         }
     }
 }

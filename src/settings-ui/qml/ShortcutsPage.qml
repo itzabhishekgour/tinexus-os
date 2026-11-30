@@ -1,12 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ScrollView {
     id: root
     clip: true
     contentWidth: availableWidth
 
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property string activeRecordingAction: typeof bridge !== "undefined" ? bridge.recordingShortcutAction : ""
 
     onVisibleChanged: {
@@ -33,7 +37,7 @@ ScrollView {
                 Layout.fillWidth: true
                 Text {
                     text: "SYSTEM KEYBOARD SHORTCUTS"
-                    color: "#86868b"
+                    color: root.pal.textSecondary
                     font.pixelSize: 11
                     font.weight: Font.Medium
                 }
@@ -41,7 +45,7 @@ ScrollView {
                     text: root.activeRecordingAction.length > 0
                           ? "Press the new key combination now (Esc to cancel)..."
                           : "Click any shortcut row to customize its key binding and save live"
-                    color: root.activeRecordingAction.length > 0 ? "#0A84FF" : "#6e6e73"
+                    color: root.activeRecordingAction.length > 0 ? root.acc.primary : root.pal.textSecondary
                     font.pixelSize: 11
                 }
             }
@@ -70,8 +74,8 @@ ScrollView {
                         height: 46
                         readonly property bool isRecording: root.activeRecordingAction === modelData.action
                         color: isRecording
-                               ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.14)
-                               : (rowMouse.containsMouse ? "#0affffff" : "transparent")
+                               ? root.acc.selected_tint
+                               : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
                         focus: isRecording
 
                         Keys.onPressed: (event) => {
@@ -98,15 +102,15 @@ ScrollView {
                                         width: Math.max(28, keyText.implicitWidth + 12)
                                         height: 22
                                         radius: 4
-                                        color: "#323235"
-                                        border.color: modelData.isCustom ? "#0A84FF" : "#20ffffff"
+                                        color: root.pal.bgSidebar
+                                        border.color: modelData.isCustom ? root.acc.primary : root.pal.borderHairline
                                         border.width: 1
 
                                         Text {
                                             id: keyText
                                             anchors.centerIn: parent
                                             text: modelData
-                                            color: "#f5f5f7"
+                                            color: root.pal.textPrimary
                                             font.pixelSize: 11
                                             font.weight: Font.Medium
                                         }
@@ -119,15 +123,15 @@ ScrollView {
                                 width: recText.implicitWidth + 20
                                 height: 24
                                 radius: 5
-                                color: Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.25)
-                                border.color: "#0A84FF"
+                                color: root.acc.selected_tint
+                                border.color: root.acc.primary
                                 border.width: 1
 
                                 Text {
                                     id: recText
                                     anchors.centerIn: parent
                                     text: "Press keys..."
-                                    color: "#64D2FF"
+                                    color: root.acc.primary
                                     font.pixelSize: 11
                                     font.weight: Font.DemiBold
                                 }
@@ -136,7 +140,7 @@ ScrollView {
                             // Description
                             Text {
                                 text: modelData.desc
-                                color: rowItem.isRecording ? "#f5f5f7" : "#86868b"
+                                color: rowItem.isRecording ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 12
                                 font.weight: Font.Normal
                                 Layout.fillWidth: true
@@ -146,7 +150,7 @@ ScrollView {
                             Text {
                                 visible: rowMouse.containsMouse && !rowItem.isRecording
                                 text: "Edit"
-                                color: "#0A84FF"
+                                color: root.acc.primary
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
                             }
@@ -175,7 +179,7 @@ ScrollView {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                             height: 1
-                            color: "#12ffffff"
+                            color: root.pal.borderSubtle
                             visible: index < (typeof bridge !== "undefined" ? bridge.shortcuts.length - 1 : 0)
                         }
                     }

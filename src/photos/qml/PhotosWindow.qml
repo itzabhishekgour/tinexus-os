@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 ApplicationWindow {
     id: rootWindow
@@ -14,7 +15,10 @@ ApplicationWindow {
     title: (typeof bridge !== "undefined" ? bridge.fileName : "Tinexus Photos")
 
     readonly property bool isDark: (typeof bridge === "undefined" || bridge.darkMode)
-    readonly property color accent: (typeof bridge !== "undefined" ? bridge.accentColor : "#0A84FF")
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color accent: acc.primary
+    readonly property color accentBtnText: acc.btn_text
     property real zoomFactor: 1.0
     property real panX: 0.0
     property real panY: 0.0
@@ -55,8 +59,8 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent
         radius: 12
-        color: rootWindow.isDark ? "#0D1117" : "#F3F5F8"
-        border.color: rootWindow.isDark ? Qt.rgba(1,1,1,0.14) : Qt.rgba(0,0,0,0.12)
+        color: rootWindow.pal.bgCanvas
+        border.color: rootWindow.pal.borderHairline
         border.width: 1
         clip: true
 
@@ -68,7 +72,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 46
-                color: rootWindow.isDark ? "#151A23" : "#E8ECF2"
+                color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
 
                 MouseArea {
                     anchors.fill: parent
@@ -87,7 +91,7 @@ ApplicationWindow {
 
                     Text {
                         text: typeof bridge !== "undefined" ? bridge.fileName : "Tinexus Photos"
-                        color: rootWindow.isDark ? "#F3F4F6" : "#111827"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         elide: Text.ElideMiddle
@@ -113,11 +117,9 @@ ApplicationWindow {
                                 width: actRow.implicitWidth + 16
                                 radius: 7
                                 color: actMouse.pressed
-                                       ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.16) : Qt.rgba(0,0,0,0.12))
-                                       : (actMouse.containsMouse
-                                          ? (rootWindow.isDark ? Qt.rgba(1,1,1,0.10) : Qt.rgba(0,0,0,0.06))
-                                          : "transparent")
-                                border.color: rootWindow.isDark ? Qt.rgba(1,1,1,0.09) : Qt.rgba(0,0,0,0.08)
+                                       ? rootWindow.pal.pressedFill
+                                       : (actMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                border.color: rootWindow.pal.borderHairline
                                 border.width: 1
 
                                 Row {
@@ -134,7 +136,7 @@ ApplicationWindow {
                                     Text {
                                         text: modelData.label
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: rootWindow.isDark ? "#E5E7EB" : "#1F2937"
+                                        color: rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                     }
                                 }
@@ -161,15 +163,14 @@ ApplicationWindow {
                             width: wallBtnText.implicitWidth + 22
                             radius: 7
                             visible: typeof bridge !== "undefined" && bridge.currentPath !== ""
-                            color: wallMouse.pressed
-                                   ? Qt.darker(rootWindow.accent, 1.15)
-                                   : (wallMouse.containsMouse ? Qt.lighter(rootWindow.accent, 1.08) : rootWindow.accent)
+                            color: rootWindow.accent
+                            opacity: wallMouse.pressed ? 0.80 : (wallMouse.containsMouse ? 0.90 : 1.0)
 
                             Text {
                                 id: wallBtnText
                                 anchors.centerIn: parent
                                 text: "Set as Wallpaper"
-                                color: "#FFFFFF"
+                                color: rootWindow.accentBtnText
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
                             }
@@ -188,7 +189,7 @@ ApplicationWindow {
 
             Rectangle {
                 Layout.fillWidth: true; Layout.preferredHeight: 1
-                color: rootWindow.isDark ? Qt.rgba(1,1,1,0.08) : Qt.rgba(0,0,0,0.08)
+                color: rootWindow.pal.borderHairline
             }
 
             // ── Interactive Image Canvas ──────────────────────────────────
@@ -215,7 +216,7 @@ ApplicationWindow {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "No image open"
-                        color: rootWindow.isDark ? "#E5E7EB" : "#1F2937"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 15
                         font.weight: Font.Medium
                     }
@@ -231,7 +232,7 @@ ApplicationWindow {
                             id: openEmptyText
                             anchors.centerIn: parent
                             text: "Open Image (Ctrl+O)"
-                            color: "#FFFFFF"
+                            color: rootWindow.accentBtnText
                             font.pixelSize: 12
                             font.weight: Font.Medium
                         }
@@ -314,10 +315,10 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 40; height: 40; radius: 20
                         visible: typeof bridge !== "undefined" && bridge.canGoPrev
-                        color: prevArea.containsMouse ? Qt.rgba(0,0,0,0.72) : Qt.rgba(0,0,0,0.45)
-                        border.color: Qt.rgba(1,1,1,0.16); border.width: 1
+                        color: prevArea.containsMouse ? rootWindow.pal.bgCard : Qt.rgba(rootWindow.pal.bgCard.r, rootWindow.pal.bgCard.g, rootWindow.pal.bgCard.b, 0.84)
+                        border.color: rootWindow.pal.borderHairline; border.width: 1
 
-                        Text { anchors.centerIn: parent; text: "‹"; color: "#FFFFFF"; font.pixelSize: 22 }
+                        Text { anchors.centerIn: parent; text: "‹"; color: rootWindow.pal.textPrimary; font.pixelSize: 22 }
                         MouseArea {
                             id: prevArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: bridge.prevImage()
@@ -329,10 +330,10 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 40; height: 40; radius: 20
                         visible: typeof bridge !== "undefined" && bridge.canGoNext
-                        color: nextArea.containsMouse ? Qt.rgba(0,0,0,0.72) : Qt.rgba(0,0,0,0.45)
-                        border.color: Qt.rgba(1,1,1,0.16); border.width: 1
+                        color: nextArea.containsMouse ? rootWindow.pal.bgCard : Qt.rgba(rootWindow.pal.bgCard.r, rootWindow.pal.bgCard.g, rootWindow.pal.bgCard.b, 0.84)
+                        border.color: rootWindow.pal.borderHairline; border.width: 1
 
-                        Text { anchors.centerIn: parent; text: "›"; color: "#FFFFFF"; font.pixelSize: 22 }
+                        Text { anchors.centerIn: parent; text: "›"; color: rootWindow.pal.textPrimary; font.pixelSize: 22 }
                         MouseArea {
                             id: nextArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: bridge.nextImage()
@@ -347,8 +348,8 @@ ApplicationWindow {
                         width: infoRow.implicitWidth + 24
                         radius: 15
                         visible: rootWindow.infoVisible && typeof bridge !== "undefined" && bridge.currentPath !== ""
-                        color: Qt.rgba(0.08, 0.10, 0.14, 0.84)
-                        border.color: Qt.rgba(1,1,1,0.14)
+                        color: Qt.rgba(rootWindow.pal.bgCard.r, rootWindow.pal.bgCard.g, rootWindow.pal.bgCard.b, 0.88)
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
 
                         Row {
@@ -360,14 +361,14 @@ ApplicationWindow {
                                 text: (bridge.imageWidth > 0 && bridge.imageHeight > 0)
                                       ? (bridge.imageWidth + " × " + bridge.imageHeight)
                                       : "Unknown"
-                                color: "#F3F4F6"
+                                color: rootWindow.pal.textPrimary
                                 font.pixelSize: 11
                             }
-                            Text { text: bridge.formatStr; color: "#9CA3AF"; font.pixelSize: 11; visible: text.length > 0 }
-                            Text { text: bridge.fileSizeStr; color: "#9CA3AF"; font.pixelSize: 11; visible: text.length > 0 }
+                            Text { text: bridge.formatStr; color: rootWindow.pal.textSecondary; font.pixelSize: 11; visible: text.length > 0 }
+                            Text { text: bridge.fileSizeStr; color: rootWindow.pal.textSecondary; font.pixelSize: 11; visible: text.length > 0 }
                             Text {
                                 text: (bridge.currentIndex + 1) + " / " + bridge.folderCount
-                                color: "#D1D5DB"
+                                color: rootWindow.pal.textSecondary
                                 font.pixelSize: 11
                                 visible: bridge.folderCount > 0
                             }

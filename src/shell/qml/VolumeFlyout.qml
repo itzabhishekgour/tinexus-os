@@ -10,7 +10,10 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 272
     readonly property int cardHeight: 174
-    readonly property string accentHex: (typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#38BDF8"
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property string accentHex: acc.primary
 
     property int localVolume: (typeof bridge !== "undefined") ? bridge.volume : 75
 
@@ -38,9 +41,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         ColumnLayout {
@@ -58,7 +61,7 @@ Item {
                     width: 24
                     height: 24
                     radius: 6
-                    color: muteMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                    color: muteMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                     Image {
                         anchors.centerIn: parent
@@ -66,7 +69,7 @@ Item {
                         height: 16
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/" + (typeof bridge !== "undefined" && (bridge.soundMuted || root.localVolume === 0)
-                                ? "audio-volume-muted-symbolic?color=#FF453A"
+                                ? ("audio-volume-muted-symbolic?color=" + root.pal.error)
                                 : ("audio-volume-high-symbolic?color=" + root.accentHex))
                     }
 
@@ -85,7 +88,7 @@ Item {
 
                 Text {
                     text: "Sound"
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 14
                     font.bold: true
@@ -94,16 +97,16 @@ Item {
 
                 Text {
                     text: typeof bridge !== "undefined" ? (bridge.soundMuted ? "Muted" : (root.localVolume + "%")) : (root.localVolume + "%")
-                    color: Qt.rgba(1, 1, 1, 0.65)
+                    color: root.pal.textSecondary
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
-            // Tactile macOS-style Pill Slider
+            // Tactile Tinexus Pill Slider
             Item {
                 Layout.fillWidth: true
                 height: 36
@@ -115,8 +118,8 @@ Item {
                     anchors.right: parent.right
                     height: 28
                     radius: 14
-                    color: Qt.rgba(0, 0, 0, 0.42)
-                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                    color: root.isDark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.12)
+                    border.color: root.pal.borderHairline
                     border.width: 1
                     clip: true
 
@@ -129,8 +132,8 @@ Item {
                         radius: 14
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#5E5E66" : Qt.darker(root.accentHex, 1.15) }
-                            GradientStop { position: 1.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#7A7A85" : root.accentHex }
+                            GradientStop { position: 0.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#5E5C56" : Qt.darker(root.accentHex, 1.15) }
+                            GradientStop { position: 1.0; color: (typeof bridge !== "undefined" && bridge.soundMuted) ? "#7A776F" : root.accentHex }
                         }
                     }
 
@@ -142,8 +145,8 @@ Item {
                         height: 13
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/" + (typeof bridge !== "undefined" && (bridge.soundMuted || root.localVolume === 0)
-                                ? "audio-volume-muted-symbolic?color=#FFFFFF"
-                                : "audio-volume-medium-symbolic?color=#FFFFFF")
+                                ? "audio-volume-muted-symbolic"
+                                : "audio-volume-medium-symbolic") + "?color=" + root.acc.btn_text
                     }
 
                     // Smooth Circular Knob at Fill Edge
@@ -153,8 +156,8 @@ Item {
                         radius: 11
                         anchors.verticalCenter: parent.verticalCenter
                         x: Math.max(3, sliderFill.width - width - 3)
-                        color: "#FFFFFF"
-                        border.color: Qt.rgba(0, 0, 0, 0.16)
+                        color: (sliderFill.width >= width + 6) ? root.acc.btn_text : "#FFFFFF"
+                        border.color: Qt.rgba(0, 0, 0, 0.20)
                         border.width: 1
                         scale: sliderMouseArea.pressed ? 1.08 : 1.0
                         Behavior on scale { SpringAnimation { spring: 6.5; damping: 0.72 } }
@@ -195,15 +198,15 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // Real Active Output Device Pill
             Rectangle {
                 Layout.fillWidth: true
                 height: 32
                 radius: 8
-                color: Qt.rgba(1, 1, 1, 0.03)
-                border.color: Qt.rgba(1, 1, 1, 0.08)
+                color: root.pal.bgCard
+                border.color: root.pal.borderSubtle
 
                 RowLayout {
                     anchors.fill: parent
@@ -224,7 +227,7 @@ Item {
                         text: (typeof bridge !== "undefined" && bridge.outputDeviceName.length > 0)
                               ? bridge.outputDeviceName
                               : "Audio Output"
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12
                         elide: Text.ElideRight

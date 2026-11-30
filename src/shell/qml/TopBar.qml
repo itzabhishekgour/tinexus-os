@@ -10,6 +10,9 @@ Item {
     width: parent ? parent.width : (Screen.width > 0 ? Screen.width : 1920)
     height: 32
     readonly property bool notchExpanded: centerNotch.expanded
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     // Canonical trigger item references for precise dynamic flyout alignment
     readonly property Item logoTriggerItem: logoBtn
@@ -26,7 +29,7 @@ Item {
         anchors.fill: parent
         materialType: "toolbar"
         cornerRadius: 0
-        fluidOpacity: 0.56
+        fluidOpacity: root.isDark ? 0.62 : 0.84
         shadowEnabled: false
     }
 
@@ -43,7 +46,7 @@ Item {
             width: 28
             height: 24
             radius: 5
-            color: logoMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+            color: logoMouse.containsMouse ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -78,7 +81,7 @@ Item {
             width: appRow.implicitWidth + 14
             radius: 5
             color: (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen))
-                   ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                   ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -91,14 +94,14 @@ Item {
                     width: 14
                     height: 14
                     source: "image://icon/view-app-grid-symbolic?color=" +
-                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? "#38BDF8" : "#FFFFFF")
+                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? root.acc.primary : root.pal.textPrimary)
                     fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
                 Text {
                     text: "Applications"
-                    color: "#FFFFFF"
+                    color: root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -109,7 +112,7 @@ Item {
                     width: 9
                     height: 9
                     source: "image://icon/pan-down-symbolic?color=" +
-                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.60).toString())
+                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? root.pal.textPrimary : root.pal.textSecondary)
                     fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -128,15 +131,15 @@ Item {
             }
         }
 
-        // Subtle macOS-grade Space Pill Indicator (shown when >1 Space active or on Space 2+)
+        // Subtle Tinexus Space Pill Indicator (shown when >1 Space active or on Space 2+)
         Rectangle {
             id: spacePill
             visible: typeof bridge !== "undefined" && (bridge.activeSpacesCount > 1 || bridge.activeSpaceFullscreen || bridge.activeWorkspaceId > 1)
             height: 20
             width: spaceLabel.implicitWidth + 16
             radius: 10
-            color: spaceMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.06)
-            border.color: Qt.rgba(1, 1, 1, 0.09)
+            color: spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+            border.color: root.pal.borderSubtle
             border.width: 1
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
@@ -145,7 +148,7 @@ Item {
                 id: spaceLabel
                 anchors.centerIn: parent
                 text: (typeof bridge !== "undefined") ? bridge.activeSpaceLabel : "Desktop 1"
-                color: Qt.rgba(1, 1, 1, 0.85)
+                color: root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -193,7 +196,7 @@ Item {
             height: 24
             radius: 5
             color: briMouse.containsMouse || (typeof bridge !== "undefined" && bridge.brightnessFlyoutOpen)
-                   ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                   ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -202,7 +205,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/display-brightness-symbolic?color=" +
-                        (briMouse.containsMouse ? "#38BDF8" : "#F5F5FA")
+                        (briMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -222,7 +225,7 @@ Item {
             height: 24
             radius: 5
             color: volMouse.containsMouse || (typeof bridge !== "undefined" && bridge.volumeFlyoutOpen)
-                   ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                   ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -240,7 +243,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/" + volTrigger.volIcon + "?color=" +
-                        (volMouse.containsMouse ? "#38BDF8" : (volTrigger.isMuted ? "#FF453A" : "#F5F5FA"))
+                        (volMouse.containsMouse ? root.acc.primary : (volTrigger.isMuted ? root.pal.error : root.pal.textPrimary))
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -276,7 +279,7 @@ Item {
                 Text {
                     visible: batTrigger.pctMode === 2
                     text: batTrigger.pct >= 0 ? (batTrigger.pct + "%") : "AC"
-                    color: batTrigger.isCritical ? "#FF6961" : Qt.rgba(1, 1, 1, 0.90)
+                    color: batTrigger.isCritical ? root.pal.error : root.pal.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -284,7 +287,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                // Sleek macOS-style battery capsule with optional embedded percentage & charging fill
+                // Sleek Tinexus battery capsule with optional embedded percentage & charging fill
                 Row {
                     spacing: 1
                     anchors.verticalCenter: parent.verticalCenter
@@ -294,12 +297,11 @@ Item {
                         width: (batTrigger.pctMode === 1 && batTrigger.pct >= 0) ? 28 : 22
                         height: 13
                         radius: 3.5
-                        color: Qt.rgba(1, 1, 1, 0.08)
+                        color: root.pal.hoverFill
                         border.width: 1
                         border.color: batTrigger.charging
-                                      ? Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.85)
-                                      : (batTrigger.isCritical ? Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.85)
-                                                               : Qt.rgba(1, 1, 1, 0.45))
+                                      ? root.pal.success
+                                      : (batTrigger.isCritical ? root.pal.error : root.pal.textSecondary)
 
                         // Dynamic charge fill
                         Rectangle {
@@ -312,8 +314,8 @@ Item {
                             readonly property real frac: batTrigger.pct >= 0 ? Math.max(0.08, Math.min(1.0, batTrigger.pct / 100.0)) : 1.0
                             width: Math.max(2, (parent.width - 4) * frac)
                             color: batTrigger.charging
-                                   ? "#30D158"
-                                   : (batTrigger.isCritical ? "#FF453A" : "#F5F5FA")
+                                   ? root.pal.success
+                                   : (batTrigger.isCritical ? root.pal.error : root.pal.textPrimary)
                         }
 
                         // Mode 1: Percentage centered inside battery capsule
@@ -321,7 +323,7 @@ Item {
                             anchors.centerIn: parent
                             visible: batTrigger.pctMode === 1 && batTrigger.pct >= 0
                             text: String(batTrigger.pct)
-                            color: (batFill.width > batBody.width * 0.45) ? "#0B0E14" : "#FFFFFF"
+                            color: (batFill.width > batBody.width * 0.45) ? root.pal.bgCanvas : root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 9
                             font.weight: Font.Bold
@@ -345,12 +347,14 @@ Item {
                     width: 9
                     height: 13
                     anchors.verticalCenter: parent.verticalCenter
+                    property string boltColor: root.pal.success
+                    onBoltColorChanged: if (visible) requestPaint()
                     onVisibleChanged: if (visible) requestPaint()
                     Component.onCompleted: if (visible) requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
-                        ctx.fillStyle = "#30D158"
+                        ctx.fillStyle = boltColor
                         ctx.beginPath()
                         ctx.moveTo(5.6, 0.5)
                         ctx.lineTo(1.0, 7.2)
@@ -372,7 +376,7 @@ Item {
             height: 24
             radius: 5
             color: wifiMouse.containsMouse || (typeof bridge !== "undefined" && bridge.wifiFlyoutOpen)
-                   ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                   ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -396,7 +400,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/" + wifiTrigger.wifiIcon + "?color=" +
-                        (wifiMouse.containsMouse ? "#38BDF8" : (wifiTrigger.connected ? "#F5F5FA" : Qt.rgba(1, 1, 1, 0.45).toString()))
+                        (wifiMouse.containsMouse ? root.acc.primary : (wifiTrigger.connected ? root.pal.textPrimary : root.pal.textDisabled))
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -420,7 +424,7 @@ Item {
             height: 24
             radius: 5
             color: notifMouse.containsMouse || (typeof bridge !== "undefined" && bridge.notificationsOpen)
-                   ? Qt.rgba(1, 1, 1, 0.15) : "transparent"
+                   ? root.pal.hoverFill : "transparent"
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -429,11 +433,11 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/preferences-system-notifications-symbolic?color=" +
-                        (notifMouse.containsMouse ? "#38BDF8" : "#F5F5FA")
+                        (notifMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                 fillMode: Image.PreserveAspectFit
             }
 
-            // Unread orange badge dot
+            // Unread notification badge dot
             Rectangle {
                 anchors.top: parent.top
                 anchors.topMargin: 3
@@ -442,7 +446,7 @@ Item {
                 width: 6
                 height: 6
                 radius: 3
-                color: "#FF9500"
+                color: root.pal.warning
                 visible: typeof bridge !== "undefined" && bridge.notifications && bridge.notifications.length > 0
             }
 

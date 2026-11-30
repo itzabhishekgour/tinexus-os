@@ -4,14 +4,12 @@
 #include "MonitorBridge.hpp"
 #include <common/logger.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
-#include <common/ui/WaylandBlurHelper.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
-#include <algorithm>
 #include <iostream>
 
 int main(int argc, char* argv[]) {
@@ -59,19 +57,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    tinexus::common::ui::WaylandBlurHelper blurHelper;
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (window) {
-        auto updateWindowBlur = [window, &blurHelper]() {
-            if (!window) return;
-            const int w = std::max(1, window->width());
-            const int h = std::max(1, window->height());
-            blurHelper.applyToWindow(window, true, QRegion(0, 0, w, h));
-        };
-        QObject::connect(window, &QWindow::widthChanged, window, [updateWindowBlur](int) { updateWindowBlur(); });
-        QObject::connect(window, &QWindow::heightChanged, window, [updateWindowBlur](int) { updateWindowBlur(); });
         window->show();
-        updateWindowBlur();
     }
 
     return app.exec();

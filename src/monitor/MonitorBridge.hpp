@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
@@ -94,6 +95,11 @@ class MonitorBridge : public QObject {
 
     Q_PROPERTY(int activeTab READ activeTab WRITE setActiveTab NOTIFY activeTabChanged)
     Q_PROPERTY(bool isVisible READ isVisible WRITE setIsVisible NOTIFY isVisibleChanged)
+
+    Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
+    Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
 
 public:
     explicit MonitorBridge(QObject* parent = nullptr);
@@ -191,7 +197,16 @@ public:
     Q_INVOKABLE void closeInspectModal();
     Q_INVOKABLE bool restartService(const QString& name);
 
+    bool darkMode() const { return m_darkMode; }
+    QString accentColor() const { return m_accentColor; }
+    int accentIndex() const { return m_accentIndex; }
+    QString accentBtnText() const { return m_accentBtnText; }
+
+public slots:
+    void reloadAppearance();
+
 signals:
+    void appearanceChanged();
     void telemetryChanged();
     void historyChanged();
     void processesChanged();
@@ -286,6 +301,11 @@ private:
     uid_t m_currentUid{0};
     std::vector<tinexus::platform::ServiceInfo> m_cachedServices;
     std::shared_ptr<std::atomic<bool>> m_refreshing{std::make_shared<std::atomic<bool>>(false)};
+    bool m_darkMode{true};
+    QString m_accentColor{QStringLiteral("#4E88EB")};
+    int m_accentIndex{0};
+    QString m_accentBtnText{QStringLiteral("#191816")};
+    QFileSystemWatcher m_settingsWatcher;
 };
 
 } // namespace tinexus::monitor

@@ -17,6 +17,8 @@ struct CellAttrs {
     bool underline{false};
     bool blink{false};
     bool reverse{false};
+    bool default_fg{false};
+    bool default_bg{false};
     uint8_t fg_red{0}, fg_green{0}, fg_blue{0};
     uint8_t bg_red{0}, bg_green{0}, bg_blue{0};
 };

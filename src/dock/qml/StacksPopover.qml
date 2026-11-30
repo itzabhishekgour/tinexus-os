@@ -5,9 +5,13 @@
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
+import "../../common/qml"
 
 Window {
     id: rootWindow
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     width:  typeof stacksPopup !== "undefined" ? stacksPopup.screenWidth  : 1920
     height: typeof stacksPopup !== "undefined" ? stacksPopup.screenHeight : 1080
@@ -73,16 +77,10 @@ Window {
             }
         }
 
-        // Tri-stop LiquidGlass dark background
-        gradient: Gradient {
-            orientation: Gradient.Vertical
-            GradientStop { position: 0.00; color: Qt.rgba(0.09, 0.12, 0.18, 0.94) }
-            GradientStop { position: 0.50; color: Qt.rgba(0.06, 0.08, 0.13, 0.96) }
-            GradientStop { position: 1.00; color: Qt.rgba(0.04, 0.05, 0.09, 0.97) }
-        }
+        color: rootWindow.pal.glassTint
 
-        // 11% white specular border & subtle rim
-        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.15)
+        // Specular border & subtle rim
+        border.color: rootWindow.pal.borderHairline
         border.width: 1
 
         // Top specular gloss line
@@ -90,7 +88,7 @@ Window {
             x: 2; y: 1
             width:  parent.width - 4
             height: 1
-            color:  Qt.rgba(1.0, 1.0, 1.0, 0.28)
+            color:  Qt.rgba(1.0, 1.0, 1.0, rootWindow.isDark ? 0.16 : 0.45)
         }
 
         // Stop clicks inside popover card from bubbling to dismissal area
@@ -140,17 +138,17 @@ Window {
 
                         Text {
                             text: typeof stacksPopup !== "undefined" ? stacksPopup.folderTitle : "Downloads"
-                            color: "#FFFFFF"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 14
                             font.bold: true
-                            font.family: "Inter, SF Pro Display, sans-serif"
+                            font.family: "Inter"
                         }
 
                         Text {
                             text: (typeof stacksModel !== "undefined" ? stacksModel.fileCount : 0) + " items"
-                            color: Qt.rgba(1.0, 1.0, 1.0, 0.50)
+                            color: rootWindow.pal.textSecondary
                             font.pixelSize: 11
-                            font.family: "Inter, SF Pro Text, sans-serif"
+                            font.family: "Inter"
                         }
                     }
                 }
@@ -166,8 +164,8 @@ Window {
                         width: 80; height: 26
                         radius: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: sortMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.07)
-                        border.color: Qt.rgba(1, 1, 1, 0.12)
+                        color: sortMouse.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                        border.color: rootWindow.pal.borderHairline
                         border.width: 1
 
                         Text {
@@ -183,9 +181,9 @@ Window {
                                 default: return "Sort"
                                 }
                             }
-                            color: Qt.rgba(1, 1, 1, 0.85)
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 11
-                            font.family: "Inter, sans-serif"
+                            font.family: "Inter"
                         }
 
                         MouseArea {
@@ -207,17 +205,17 @@ Window {
                         width: 90; height: 26
                         radius: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: openFilesMouse.containsMouse ? "#38B6FF" : Qt.rgba(0.22, 0.71, 1.0, 0.18)
-                        border.color: "#38B6FF"
+                        color: openFilesMouse.containsMouse ? rootWindow.acc.primary : rootWindow.acc.selected_tint
+                        border.color: rootWindow.acc.primary
                         border.width: 1
 
                         Text {
                             anchors.centerIn: parent
                             text: "Open in Files"
-                            color: openFilesMouse.containsMouse ? "#000000" : "#38B6FF"
+                            color: openFilesMouse.containsMouse ? rootWindow.acc.btn_text : rootWindow.acc.primary
                             font.pixelSize: 11
                             font.bold: true
-                            font.family: "Inter, sans-serif"
+                            font.family: "Inter"
                         }
 
                         MouseArea {
@@ -238,7 +236,7 @@ Window {
             Rectangle {
                 width: parent.width
                 height: 1
-                color: Qt.rgba(1.0, 1.0, 1.0, 0.10)
+                color: rootWindow.pal.borderSubtle
             }
 
             // ────────────────────────────────────────────────────────────────
@@ -254,9 +252,9 @@ Window {
                     anchors.centerIn: parent
                     visible: typeof stacksModel !== "undefined" && stacksModel.fileCount === 0
                     text: "No files found in folder"
-                    color: Qt.rgba(1.0, 1.0, 1.0, 0.40)
+                    color: rootWindow.pal.textSecondary
                     font.pixelSize: 13
-                    font.family: "Inter, sans-serif"
+                    font.family: "Inter"
                 }
 
                 GridView {
@@ -279,8 +277,8 @@ Window {
                             anchors.fill: parent
                             anchors.margins: 4
                             radius: 10
-                            color: isHov ? Qt.rgba(1.0, 1.0, 1.0, 0.10) : "transparent"
-                            border.color: isHov ? Qt.rgba(1.0, 1.0, 1.0, 0.18) : "transparent"
+                            color: isHov ? rootWindow.pal.hoverFill : "transparent"
+                            border.color: isHov ? rootWindow.pal.borderHairline : "transparent"
                             border.width: 1
 
                             scale: isHov ? 1.04 : 1.0
@@ -367,9 +365,9 @@ Window {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
                                     text: model.fileName
-                                    color: isHov ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.85)
+                                    color: rootWindow.pal.textPrimary
                                     font.pixelSize: 10
-                                    font.family: "Inter, SF Pro Text, sans-serif"
+                                    font.family: "Inter"
                                     elide: Text.ElideMiddle
                                     maximumLineCount: 1
                                 }
@@ -378,9 +376,9 @@ Window {
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     text: model.fileSize
-                                    color: Qt.rgba(1, 1, 1, 0.45)
+                                    color: rootWindow.pal.textSecondary
                                     font.pixelSize: 9
-                                    font.family: "Inter, sans-serif"
+                                    font.family: "Inter"
                                 }
                             }
 

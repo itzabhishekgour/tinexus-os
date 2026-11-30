@@ -1,5 +1,5 @@
 // ============================================================================
-// LauncherWindow.qml — Spotlight-style Command Palette Launcher Window
+// LauncherWindow.qml — Tinexus Command Palette Launcher Window
 // Ref: 05_UI_UX_GUIDELINES.md §4.2, §5.4, §5.5, §6.1, §6.4, §10.2
 // ============================================================================
 import QtQuick
@@ -22,6 +22,9 @@ Window {
     readonly property int cardHeight: hasResults ? Math.min(540, capsuleHeight + 13 + resultsList.height + 14) : capsuleHeight
     readonly property int cardRadius: hasResults ? 18 : 28
     readonly property bool useReducedMotion: typeof bridge !== "undefined" && bridge.reducedMotion
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     // Full-screen transparent overlay enables frosted backdrop blur & click-outside dismiss
     width: Screen.width > 0 ? Screen.width : 1920
@@ -306,11 +309,11 @@ Window {
         }
     }
 
-    // ── Dark-Neutral Frosted Fullscreen Backdrop & Click-Outside Dismiss ───
+    // ── Frosted Fullscreen Backdrop & Click-Outside Dismiss ───────────────
     Rectangle {
         id: frostedBackdropScrim
         anchors.fill: parent
-        color: Qt.rgba(0.05, 0.07, 0.11, 0.18)
+        color: rootWindow.isDark ? Qt.rgba(0.05, 0.07, 0.11, 0.18) : Qt.rgba(0.92, 0.90, 0.86, 0.18)
         opacity: (rootWindow.isOpen && (rootWindow.useReducedMotion || rootWindow.expandProgress > 0.01)) ? 1.0 : 0.0
         Behavior on opacity {
             enabled: !rootWindow.useReducedMotion
@@ -493,12 +496,10 @@ Window {
             onWidthChanged: borderSweepCanvas.requestPaint()
             onHeightChanged: borderSweepCanvas.requestPaint()
             blurAmount: 36
-            fluidOpacity: 0.78
-            topSpecularOpacity: 0.22
-            rimOpacity: 0.30
+            fluidOpacity: rootWindow.isDark ? 0.82 : 0.84
+            topSpecularOpacity: rootWindow.isDark ? 0.22 : 0.48
+            rimOpacity: rootWindow.isDark ? 0.30 : 0.36
             shadowEnabled: true
-            tintColor: "#10121D"
-            fallbackColor: "#10121D"
         }
 
         // Animated Tinexus Spectral Light Sweep around Launcher perimeter
@@ -585,7 +586,7 @@ Window {
 
                     Text {
                         text: "⌕"
-                        color: Qt.rgba(1, 1, 1, 0.55)
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 22
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -597,7 +598,7 @@ Window {
 
                         Text {
                             text: "Tinexus Search"
-                            color: Qt.rgba(1, 1, 1, 0.35)
+                            color: rootWindow.pal.textSecondary
                             font.pixelSize: 17
                             anchors.verticalCenter: parent.verticalCenter
                             visible: !searchInput.text
@@ -607,7 +608,7 @@ Window {
                             id: searchInput
                             anchors.fill: parent
                             verticalAlignment: TextInput.AlignVCenter
-                            color: "#FFFFFF"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 17
                             focus: true
                             selectByMouse: true
@@ -648,7 +649,7 @@ Window {
 
                     Text {
                         text: "esc"
-                        color: Qt.rgba(1, 1, 1, 0.30)
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         anchors.verticalCenter: parent.verticalCenter
@@ -661,7 +662,7 @@ Window {
                 width: parent.width - 28
                 anchors.horizontalCenter: parent.horizontalCenter
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.08)
+                color: rootWindow.pal.borderSubtle
                 visible: typeof bridge !== "undefined" && bridge.hasResults
             }
 
@@ -708,7 +709,7 @@ Window {
                     width: resultsList.width
                     height: 52
                     radius: 10
-                    color: isSelected ? "#0A84FF" : (rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
+                    color: isSelected ? rootWindow.acc.primary : (rowMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
                     Behavior on color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
                     Row {
@@ -733,7 +734,7 @@ Window {
                                     if (modelData.kind === "File") return "#0EA5E9";
                                     if (modelData.kind === "Web") return "#10B981";
                                     if (modelData.kind === "Store") return "#22D3EE";
-                                    return isSelected ? Qt.rgba(1, 1, 1, 0.25) : "#252834";
+                                    return isSelected ? Qt.rgba(0, 0, 0, 0.20) : rootWindow.pal.hoverFill;
                                 }
                             }
 
@@ -762,7 +763,10 @@ Window {
                                     if (modelData.name.indexOf("Terminal") !== -1) return ">_";
                                     return modelData.name.length > 0 ? modelData.name.substring(0, 1).toUpperCase() : "A";
                                 }
-                                color: "#FFFFFF"
+                                color: (modelData.kind === "Calculator" || modelData.kind === "Settings" ||
+                                        modelData.kind === "File" || modelData.kind === "Web" || modelData.kind === "Store")
+                                       ? "#FFFFFF"
+                                       : (isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary)
                                 font.family: "Inter"
                                 font.bold: true
                                 font.pixelSize: 14
@@ -777,7 +781,7 @@ Window {
 
                             Text {
                                 text: modelData.name
-                                color: "#FFFFFF"
+                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 14
                                 font.bold: true
@@ -787,7 +791,8 @@ Window {
 
                             Text {
                                 text: modelData.description
-                                color: isSelected ? Qt.rgba(1, 1, 1, 0.85) : Qt.rgba(1, 1, 1, 0.50)
+                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
+                                opacity: isSelected ? 0.85 : 1.0
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
@@ -812,8 +817,10 @@ Window {
                                          modelData.kind !== "Settings" &&
                                          modelData.kind !== "File" &&
                                          modelData.kind !== "Web"
-                                color: pinMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.14)
-                                border.color: Qt.rgba(1, 1, 1, 0.16)
+                                color: pinMouse.containsMouse
+                                       ? rootWindow.pal.pressedFill
+                                       : (isSelected ? Qt.rgba(0, 0, 0, 0.18) : rootWindow.pal.hoverFill)
+                                border.color: isSelected ? Qt.rgba(1, 1, 1, 0.22) : rootWindow.pal.borderSubtle
                                 border.width: 1
 
                                 // Crisp geometric pin glyph (avoids missing emoji glyphs)
@@ -824,19 +831,20 @@ Window {
 
                                     Rectangle {
                                         x: 2; y: 1; width: 6; height: 2; radius: 1
-                                        color: "#FFFFFF"
+                                        color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                                     }
                                     Rectangle {
                                         x: 3; y: 3; width: 4; height: 4
-                                        color: Qt.rgba(1, 1, 1, 0.85)
+                                        color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
+                                        opacity: 0.85
                                     }
                                     Rectangle {
                                         x: 1; y: 7; width: 8; height: 1.5; radius: 0.75
-                                        color: "#FFFFFF"
+                                        color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                                     }
                                     Rectangle {
                                         x: 4.5; y: 8.5; width: 1.2; height: 3; radius: 0.6
-                                        color: "#FFFFFF"
+                                        color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
                                     }
                                 }
 
@@ -859,15 +867,15 @@ Window {
                                 width: Math.max(index < 9 ? 44 : 58, badgeText.implicitWidth + 12)
                                 height: 22
                                 radius: 6
-                                color: isSelected ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.10)
-                                border.color: Qt.rgba(1, 1, 1, isSelected ? 0.28 : 0.12)
+                                color: isSelected ? Qt.rgba(0, 0, 0, 0.16) : rootWindow.pal.hoverFill
+                                border.color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.borderHairline
                                 border.width: 1
 
                                 Text {
                                     id: badgeText
                                     anchors.centerIn: parent
                                     text: index < 9 ? ("Alt+" + (index + 1)) : (isSelected ? "↵ Enter" : "Enter")
-                                    color: isSelected ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.72)
+                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
                                     font.family: "JetBrains Mono"
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold

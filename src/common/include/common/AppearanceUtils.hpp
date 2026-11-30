@@ -1,12 +1,17 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace tinexus::common {
 
@@ -19,28 +24,81 @@ inline std::string settings_toml_path() {
     return (std::filesystem::path(home && *home ? home : "/tmp") / ".config" / "tinexus" / "settings.toml").string();
 }
 
+struct AccentVariantTokens {
+    const char* primary;
+    const char* hover;
+    const char* pressed;
+    const char* btn_text;
+    const char* selected_tint;
+    const char* focus_ring;
+};
+
+struct AccentSwatchSpec {
+    const char* name;
+    AccentVariantTokens light;
+    AccentVariantTokens dark;
+};
+
+inline constexpr std::array<AccentSwatchSpec, 6> kTinexusAccentSwatches = {{
+    {
+        "Cobalt",
+        { "#1860DC", "#1656C5", "#134CAE", "#FFFFFF", "rgba(24,96,220,0.10)", "#1860DC" },
+        { "#4E88EB", "#6A9AEE", "#417FEA", "#191816", "rgba(78,136,235,0.16)", "#4E88EB" }
+    },
+    {
+        "Rose",
+        { "#C5265B", "#B02151", "#9A1D47", "#FFFFFF", "rgba(197,38,91,0.10)", "#C5265B" },
+        { "#EA5385", "#ED6E98", "#E74078", "#191816", "rgba(234,83,133,0.16)", "#EA5385" }
+    },
+    {
+        "Ember",
+        { "#A94E11", "#92430E", "#7B380C", "#FFFFFF", "rgba(169,78,17,0.10)", "#A94E11" },
+        { "#F0690F", "#F27B2C", "#D85F0E", "#191816", "rgba(240,105,15,0.16)", "#F0690F" }
+    },
+    {
+        "Olive",
+        { "#57701C", "#475C17", "#374712", "#FFFFFF", "rgba(87,112,28,0.10)", "#57701C" },
+        { "#A4DB24", "#AFE03E", "#91C11F", "#191816", "rgba(164,219,36,0.16)", "#A4DB24" }
+    },
+    {
+        "Indigo",
+        { "#6350E2", "#503ADF", "#3C24DB", "#FFFFFF", "rgba(99,80,226,0.10)", "#6350E2" },
+        { "#8A7AF0", "#A295F3", "#8271EF", "#191816", "rgba(138,122,240,0.16)", "#8A7AF0" }
+    },
+    {
+        "Graphite",
+        { "#1A1917", "#34322E", "#4A4843", "#FFFFFF", "rgba(26,25,23,0.08)", "#1A1917" },
+        { "#F4F2ED", "#FFFFFF", "#DAD7D0", "#191816", "rgba(244,242,237,0.10)", "#F4F2ED" }
+    }
+}};
+
 struct AppearanceState {
-    std::string accent_color{"#0A84FF"};
+    int         accent_index{0};
+    std::string accent_name{"Cobalt"};
+    std::string accent_color{"#4E88EB"};
+    std::string accent_hover{"#6A9AEE"};
+    std::string accent_pressed{"#417FEA"};
+    std::string accent_btn_text{"#191816"};
+    std::string accent_selected_tint{"rgba(78,136,235,0.16)"};
+    std::string accent_focus_ring{"#4E88EB"};
     std::string theme_mode{"Dark"};
     bool        dark_mode{true};
 };
 
 namespace detail {
-inline constexpr const char* kAccentPalette[] = {
-    "#00c3ff", // Electric Cyan
-    "#0A84FF", // macOS Blue
-    "#5856d6", // Deep Violet
-    "#ff2d55", // Hot Pink
-    "#ff9500", // Vibrant Orange
-    "#30d158"  // Mint Green
-};
-
 inline std::string trim_copy(const std::string& s) {
     size_t b = 0;
     while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
     size_t e = s.size();
     while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
     return s.substr(b, e - b);
+}
+
+inline std::string lower_copy(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
 }
 
 inline std::string unquote_toml(const std::string& v) {
@@ -54,30 +112,92 @@ inline std::string unquote_toml(const std::string& v) {
 }
 } // namespace detail
 
+inline int resolve_accent_index(std::string_view token) {
+    const std::string low = detail::lower_copy(detail::trim_copy(std::string(token)));
+    if (low.empty()) return 0;
+
+    for (size_t i = 0; i < kTinexusAccentSwatches.size(); ++i) {
+        const auto& sw = kTinexusAccentSwatches[i];
+        if (low == detail::lower_copy(sw.name) ||
+            low == detail::lower_copy(sw.light.primary) ||
+            low == detail::lower_copy(sw.dark.primary)) {
+            return static_cast<int>(i);
+        }
+    }
+
+    // Legacy Tinexus hex migration to the 6-swatch palette
+    if (low == "#00c3ff" || low == "#0a84ff" || low == "#38bdf8" || low == "#6b8cef") return 0; // Cobalt
+    if (low == "#ff2d55") return 1; // Rose
+    if (low == "#ff9500") return 2; // Ember
+    if (low == "#30d158") return 3; // Olive
+    if (low == "#5856d6" || low == "#6366f1") return 4; // Indigo
+    if (low == "#8e8e93") return 5; // Graphite
+    return 0;
+}
+
+inline const AccentVariantTokens& accent_variant(int index, bool dark_mode) {
+    const int clamped = std::clamp(index, 0, static_cast<int>(kTinexusAccentSwatches.size()) - 1);
+    const auto& sw = kTinexusAccentSwatches[static_cast<size_t>(clamped)];
+    return dark_mode ? sw.dark : sw.light;
+}
+
+inline void populate_accent_tokens(AppearanceState& st, int index) {
+    const int clamped = std::clamp(index, 0, static_cast<int>(kTinexusAccentSwatches.size()) - 1);
+    const auto& sw = kTinexusAccentSwatches[static_cast<size_t>(clamped)];
+    const auto& var = st.dark_mode ? sw.dark : sw.light;
+    st.accent_index = clamped;
+    st.accent_name = sw.name;
+    st.accent_color = var.primary;
+    st.accent_hover = var.hover;
+    st.accent_pressed = var.pressed;
+    st.accent_btn_text = var.btn_text;
+    st.accent_selected_tint = var.selected_tint;
+    st.accent_focus_ring = var.focus_ring;
+}
+
+inline bool resolve_dark_mode_for_theme(std::string_view mode_str, std::string* normalized_out = nullptr) {
+    const std::string low = detail::lower_copy(detail::trim_copy(std::string(mode_str)));
+    if (low == "light") {
+        if (normalized_out) *normalized_out = "Light";
+        return false;
+    }
+    if (low == "auto") {
+        if (normalized_out) *normalized_out = "Auto";
+        std::time_t now = std::time(nullptr);
+        std::tm tm_now{};
+        localtime_r(&now, &tm_now);
+        return (tm_now.tm_hour < 7 || tm_now.tm_hour >= 19);
+    }
+    if (normalized_out) *normalized_out = "Dark";
+    return true;
+}
+
 inline AppearanceState load_appearance_settings() {
     AppearanceState st;
     const std::string cfg_path = settings_toml_path();
     std::ifstream ifs(cfg_path);
+    if (!ifs.is_open()) {
+        std::error_code ec;
+        if (std::filesystem::exists("/etc/tinexus/settings.toml", ec)) {
+            ifs.open("/etc/tinexus/settings.toml");
+        }
+    }
+
+    int parsed_accent_idx = -1;
+    std::string parsed_accent;
+    std::string parsed_theme;
+
     if (ifs.is_open()) {
         std::string line;
-        std::string section;
-        std::string parsed_accent;
-        int parsed_accent_idx = -1;
-        std::string parsed_theme;
-
         while (std::getline(ifs, line)) {
             std::string t = detail::trim_copy(line);
-            if (t.empty() || t[0] == '#') continue;
-            if (t.front() == '[' && t.back() == ']') {
-                section = t.substr(1, t.size() - 2);
-                continue;
-            }
+            if (t.empty() || t[0] == '#' || (t.front() == '[' && t.back() == ']')) continue;
             const size_t eq = t.find('=');
             if (eq == std::string::npos) continue;
             const std::string key = detail::trim_copy(t.substr(0, eq));
             const std::string val = detail::unquote_toml(t.substr(eq + 1));
 
-            if (key == "accent_color" && !val.empty() && val[0] == '#') {
+            if (key == "accent_color" && !val.empty()) {
                 parsed_accent = val;
             } else if (key == "accent_index") {
                 try {
@@ -87,33 +207,82 @@ inline AppearanceState load_appearance_settings() {
                 if (!val.empty()) parsed_theme = val;
             }
         }
+    }
 
-        if (!parsed_accent.empty()) {
-            st.accent_color = parsed_accent;
-        } else if (parsed_accent_idx >= 0 && parsed_accent_idx < 6) {
-            st.accent_color = detail::kAccentPalette[parsed_accent_idx];
-        }
+    if (!parsed_theme.empty()) {
+        st.dark_mode = resolve_dark_mode_for_theme(parsed_theme, &st.theme_mode);
+    } else {
+        st.dark_mode = true;
+        st.theme_mode = "Dark";
+    }
 
-        if (!parsed_theme.empty()) {
-            std::string low = parsed_theme;
-            std::transform(low.begin(), low.end(), low.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (low == "light") {
-                st.theme_mode = "Light";
-                st.dark_mode = false;
-            } else if (low == "auto") {
-                st.theme_mode = "Auto";
-                std::time_t now = std::time(nullptr);
-                std::tm tm_now{};
-                localtime_r(&now, &tm_now);
-                st.dark_mode = (tm_now.tm_hour < 7 || tm_now.tm_hour >= 19);
-            } else {
-                st.theme_mode = "Dark";
-                st.dark_mode = true;
+    int resolved_idx = 0;
+    if (parsed_accent_idx >= 0 && parsed_accent_idx < static_cast<int>(kTinexusAccentSwatches.size())) {
+        resolved_idx = parsed_accent_idx;
+    } else if (!parsed_accent.empty()) {
+        resolved_idx = resolve_accent_index(parsed_accent);
+    }
+    populate_accent_tokens(st, resolved_idx);
+    return st;
+}
+
+// Synchronize XDG Desktop Portal (color-scheme via GSettings) & GTK3/GTK4 settings atomically
+// without invoking a shell, so Firefox and third-party GTK/Qt applications flip Dark <-> Light live.
+inline void sync_system_portal_theme(bool dark_mode) {
+    const char* color_scheme = dark_mode ? "prefer-dark" : "prefer-light";
+    const char* gtk_theme = dark_mode ? "Yaru-dark" : "Yaru";
+
+    auto spawn_detached = [](const char* path, const char* arg1, const char* arg2, const char* arg3, const char* arg4) {
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) return;
+        pid_t p = ::fork();
+        if (p == 0) {
+            pid_t grand = ::fork();
+            if (grand == 0) {
+                int devnull = ::open("/dev/null", O_RDWR);
+                if (devnull >= 0) {
+                    ::dup2(devnull, STDIN_FILENO);
+                    ::dup2(devnull, STDOUT_FILENO);
+                    ::dup2(devnull, STDERR_FILENO);
+                    if (devnull > 2) ::close(devnull);
+                }
+                const char* argv[] = { path, arg1, arg2, arg3, arg4, nullptr };
+                ::execv(path, const_cast<char* const*>(argv));
+                ::_exit(127);
             }
+            ::_exit(0);
+        }
+        if (p > 0) {
+            int st = 0;
+            while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+        }
+    };
+
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "color-scheme", color_scheme);
+    spawn_detached("/usr/bin/gsettings", "set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme);
+
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    const char* home = std::getenv("HOME");
+    std::filesystem::path cfg_base = (xdg && *xdg)
+        ? std::filesystem::path(xdg)
+        : (std::filesystem::path(home && *home ? home : "/tmp") / ".config");
+
+    for (const char* gtk_dir : {"gtk-3.0", "gtk-4.0"}) {
+        std::error_code ec;
+        std::filesystem::path dir = cfg_base / gtk_dir;
+        std::filesystem::create_directories(dir, ec);
+        std::filesystem::path ini = dir / "settings.ini";
+        std::filesystem::path tmp = dir / "settings.ini.tmp";
+        std::ofstream out(tmp, std::ios::trunc);
+        if (out.is_open()) {
+            out << "[Settings]\n"
+                << "gtk-theme-name=" << gtk_theme << "\n"
+                << "gtk-application-prefer-dark-theme=" << (dark_mode ? "1" : "0") << "\n";
+            out.flush();
+            out.close();
+            std::filesystem::rename(tmp, ini, ec);
         }
     }
-    return st;
 }
 
 } // namespace tinexus::common

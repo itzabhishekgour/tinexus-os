@@ -10,6 +10,9 @@ Item {
     readonly property int shadowPad: 18
     readonly property int cardWidth: 440
     readonly property int cardHeight: 288
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
 
@@ -30,9 +33,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.76
+            fluidOpacity: root.isDark ? 0.84 : 0.86
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         ColumnLayout {
@@ -51,7 +54,7 @@ Item {
                     source: "image://icon/" + (root.running
                             ? "system-software-update-symbolic"
                             : (root.succeeded ? "emblem-ok-symbolic" : "dialog-warning-symbolic")) +
-                            "?color=" + (root.running ? "#38BDF8" : (root.succeeded ? "#30D158" : "#FF6B6B"))
+                            "?color=" + (root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error))
                 }
 
                 ColumnLayout {
@@ -60,7 +63,7 @@ Item {
 
                     Text {
                         text: "APT Package Index Update"
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 15
                         font.bold: true
@@ -68,7 +71,7 @@ Item {
 
                     Text {
                         text: root.statusText
-                        color: !root.online && !root.running ? "#FF8A80" : Qt.rgba(1, 1, 1, 0.72)
+                        color: !root.online && !root.running ? root.pal.error : root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -82,7 +85,7 @@ Item {
                 Layout.fillWidth: true
                 height: 4
                 radius: 2
-                color: Qt.rgba(1, 1, 1, 0.12)
+                color: root.pal.borderSubtle
                 clip: true
 
                 Rectangle {
@@ -90,7 +93,7 @@ Item {
                     height: parent.height
                     radius: 2
                     width: root.running ? parent.width * 0.35 : (root.succeeded ? parent.width : 0)
-                    color: root.running ? "#0A84FF" : (root.succeeded ? "#30D158" : "#EF4444")
+                    color: root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error)
                     x: 0
 
                     SequentialAnimation on x {
@@ -106,8 +109,8 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 8
-                color: Qt.rgba(0, 0, 0, 0.36)
-                border.color: Qt.rgba(1, 1, 1, 0.09)
+                color: root.isDark ? Qt.rgba(0, 0, 0, 0.36) : root.pal.bgCard
+                border.color: root.pal.borderHairline
                 border.width: 1
                 clip: true
 
@@ -129,7 +132,7 @@ Item {
                         id: logArea
                         width: logFlick.width
                         text: root.logText.length > 0 ? root.logText : "Waiting for status..."
-                        color: Qt.rgba(1, 1, 1, 0.85)
+                        color: root.pal.textPrimary
                         font.family: "JetBrains Mono"
                         font.pixelSize: 11
                         wrapMode: Text.WrapAnywhere
@@ -148,12 +151,12 @@ Item {
                     height: 30
                     radius: 8
                     visible: !root.running
-                    color: retryMouse.containsMouse ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.9) : "#0A84FF"
+                    color: retryMouse.containsMouse ? root.acc.hover : root.acc.primary
 
                     Text {
                         anchors.centerIn: parent
                         text: "Run Again"
-                        color: "#FFFFFF"
+                        color: root.acc.btn_text
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -174,14 +177,14 @@ Item {
                     width: 100
                     height: 30
                     radius: 8
-                    color: closeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.12)
-                    border.color: Qt.rgba(1, 1, 1, 0.15)
+                    color: closeMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                    border.color: root.pal.borderHairline
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: root.running ? "Cancel" : "Close"
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.Medium

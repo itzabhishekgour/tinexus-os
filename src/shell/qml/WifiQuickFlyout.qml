@@ -9,6 +9,9 @@ Item {
     id: root
     readonly property int shadowPad: 18
     readonly property int cardWidth: 308
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property int listAreaHeight: {
         if (!bridge || !bridge.wifiEnabled) return 76
         var count = bridge.wifiNetworks ? bridge.wifiNetworks.length : 0
@@ -57,9 +60,9 @@ Item {
             materialType: "popover"
             cornerRadius: 14
             blurAmount: 28
-            fluidOpacity: 0.68
+            fluidOpacity: root.isDark ? 0.82 : 0.84
             shadowEnabled: true
-            topSpecularOpacity: 0.14
+            topSpecularOpacity: root.isDark ? 0.14 : 0.45
         }
 
         ColumnLayout {
@@ -79,7 +82,7 @@ Item {
 
                     Text {
                         text: "Wi-Fi"
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 14
                         font.bold: true
@@ -89,7 +92,7 @@ Item {
                         text: typeof bridge !== "undefined"
                               ? (bridge.wifiScanning ? "Scanning networks..." : bridge.wifiStatusMessage)
                               : "Not connected"
-                        color: Qt.rgba(1, 1, 1, 0.58)
+                        color: root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 10
                         elide: Text.ElideRight
@@ -103,7 +106,7 @@ Item {
                     height: 24
                     radius: 6
                     visible: typeof bridge !== "undefined" && bridge.wifiEnabled
-                    color: rescanMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                    color: rescanMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                     Image {
                         anchors.centerIn: parent
@@ -111,7 +114,7 @@ Item {
                         height: 14
                         fillMode: Image.PreserveAspectFit
                         opacity: (typeof bridge !== "undefined" && bridge.wifiScanning) ? 0.5 : 0.9
-                        source: "image://icon/view-refresh-symbolic?color=#FFFFFF"
+                        source: "image://icon/view-refresh-symbolic?color=" + root.pal.textPrimary
                     }
 
                     MouseArea {
@@ -132,7 +135,9 @@ Item {
                     width: 38
                     height: 22
                     radius: 11
-                    color: checked ? ((typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF") : Qt.rgba(1, 1, 1, 0.18)
+                    color: checked ? root.acc.primary : root.pal.borderHairline
+                    border.color: root.pal.borderSubtle
+                    border.width: 1
                     Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     Rectangle {
@@ -141,7 +146,9 @@ Item {
                         radius: 9
                         y: 2
                         x: wifiSwitch.checked ? (parent.width - width - 2) : 2
-                        color: "#FFFFFF"
+                        color: wifiSwitch.checked ? root.acc.btn_text : "#FFFFFF"
+                        border.color: Qt.rgba(0, 0, 0, root.isDark ? 0.22 : 0.16)
+                        border.width: 1
                         Behavior on x {
                             SpringAnimation { spring: 6.0; damping: 0.72; epsilon: 0.25 }
                         }
@@ -162,7 +169,7 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // ── Wired / USB Tethering Active Banner ───────────────────
             Rectangle {
@@ -170,9 +177,9 @@ Item {
                 height: 30
                 radius: 8
                 visible: root.ethConnected
-                color: Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.16)
+                color: root.isDark ? Qt.rgba(74 / 255.0, 222 / 255.0, 128 / 255.0, 0.14) : Qt.rgba(21 / 255.0, 128 / 255.0, 61 / 255.0, 0.10)
                 border.width: 1
-                border.color: Qt.rgba(48 / 255.0, 209 / 255.0, 88 / 255.0, 0.38)
+                border.color: root.pal.success
 
                 RowLayout {
                     anchors.fill: parent
@@ -184,14 +191,14 @@ Item {
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/network-wired-symbolic?color=#30D158"
+                        source: "image://icon/network-wired-symbolic?color=" + root.pal.success
                     }
 
                     Text {
                         text: typeof bridge !== "undefined" && bridge.ethernetSummary.length > 0
                               ? bridge.ethernetSummary
                               : "Wired / USB Tethering Connected"
-                        color: "#E8F5E9"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 11
                         font.weight: Font.Medium
@@ -207,9 +214,9 @@ Item {
                 height: 28
                 radius: 7
                 visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
-                color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.18)
+                color: root.isDark ? Qt.rgba(248 / 255.0, 113 / 255.0, 113 / 255.0, 0.16) : Qt.rgba(220 / 255.0, 38 / 255.0, 38 / 255.0, 0.10)
                 border.width: 1
-                border.color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.45)
+                border.color: root.pal.error
 
                 Text {
                     anchors.fill: parent
@@ -217,7 +224,7 @@ Item {
                     anchors.rightMargin: 10
                     verticalAlignment: Text.AlignVCenter
                     text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
-                    color: "#FF8A80"
+                    color: root.pal.error
                     font.family: "Inter"
                     font.pixelSize: 10
                     elide: Text.ElideRight
@@ -239,7 +246,7 @@ Item {
                         text: (typeof bridge !== "undefined" && !bridge.wifiEnabled)
                               ? "Wi-Fi is turned off"
                               : ((typeof bridge !== "undefined" && bridge.wifiScanning) ? "Searching for Wi-Fi networks..." : "No networks in range")
-                        color: Qt.rgba(1, 1, 1, 0.65)
+                        color: root.pal.textSecondary
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -276,9 +283,9 @@ Item {
                         height: 40
                         radius: 9
                         color: isConnected
-                               ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.22)
-                               : (apMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.04))
-                        border.color: isConnected ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.45) : "transparent"
+                               ? root.acc.selected_tint
+                               : (apMouse.containsMouse ? root.pal.hoverFill : root.pal.bgCard)
+                        border.color: isConnected ? root.acc.primary : root.pal.borderSubtle
                         border.width: 1
 
                         RowLayout {
@@ -293,7 +300,7 @@ Item {
                                 sourceSize.width: 16
                                 sourceSize.height: 16
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/" + sigIcon + "?color=" + (isConnected ? "#38BDF8" : "#FFFFFF")
+                                source: "image://icon/" + sigIcon + "?color=" + (isConnected ? root.acc.primary : root.pal.textPrimary)
                             }
 
                             ColumnLayout {
@@ -302,7 +309,7 @@ Item {
 
                                 Text {
                                     text: modelData.ssid || ""
-                                    color: "#FFFFFF"
+                                    color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: isConnected ? Font.DemiBold : Font.Medium
@@ -314,7 +321,7 @@ Item {
                                     text: isConnected
                                           ? ((bridge.wifiIpAddress && bridge.wifiIpAddress.length > 0) ? bridge.wifiIpAddress : "Connected")
                                           : (modelData.security || "Open")
-                                    color: isConnected ? "#64D2FF" : Qt.rgba(1, 1, 1, 0.48)
+                                    color: isConnected ? root.acc.primary : root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -329,9 +336,9 @@ Item {
                                 sourceSize.width: 12
                                 sourceSize.height: 12
                                 visible: !isConnected && modelData.secured === true
-                                opacity: 0.65
+                                opacity: 0.72
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/changes-prevent-symbolic?color=#FFFFFF"
+                                source: "image://icon/changes-prevent-symbolic?color=" + root.pal.textSecondary
                             }
 
                             // Connected Checkmark + Disconnect pill
@@ -340,13 +347,15 @@ Item {
                                 Layout.preferredWidth: disTxt.implicitWidth + 14
                                 Layout.preferredHeight: 22
                                 radius: 6
-                                color: disMouse.containsMouse ? Qt.rgba(255/255.0, 69/255.0, 58/255.0, 0.25) : Qt.rgba(1, 1, 1, 0.12)
+                                color: disMouse.containsMouse
+                                       ? (root.isDark ? Qt.rgba(248/255.0, 113/255.0, 113/255.0, 0.22) : Qt.rgba(220/255.0, 38/255.0, 38/255.0, 0.14))
+                                       : root.pal.hoverFill
 
                                 Text {
                                     id: disTxt
                                     anchors.centerIn: parent
                                     text: disMouse.containsMouse ? "Disconnect" : "✓"
-                                    color: disMouse.containsMouse ? "#FF6961" : "#38BDF8"
+                                    color: disMouse.containsMouse ? root.pal.error : root.acc.primary
                                     font.family: "Inter"
                                     font.pixelSize: disMouse.containsMouse ? 10 : 12
                                     font.bold: true
@@ -402,10 +411,8 @@ Item {
                         height: 46
                         radius: 9
                         visible: isPrompting
-                        color: Qt.rgba(0, 0, 0, 0.38)
-                        border.color: passwordInput.activeFocus
-                                      ? Qt.rgba(10 / 255.0, 132 / 255.0, 255 / 255.0, 0.78)
-                                      : Qt.rgba(1, 1, 1, 0.14)
+                        color: root.pal.bgCard
+                        border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
                         border.width: 1
 
                         RowLayout {
@@ -420,7 +427,7 @@ Item {
                                 Layout.fillHeight: true
                                 verticalAlignment: TextInput.AlignVCenter
                                 echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-                                color: "#FFFFFF"
+                                color: root.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 clip: true
@@ -449,7 +456,7 @@ Item {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     text: "Enter Wi-Fi password..."
-                                    color: Qt.rgba(1, 1, 1, 0.42)
+                                    color: root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     visible: !passwordInput.text
@@ -461,7 +468,7 @@ Item {
                                 Layout.preferredWidth: 26
                                 Layout.preferredHeight: 26
                                 radius: 6
-                                color: eyeMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                                color: eyeMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                                 Image {
                                     anchors.centerIn: parent
@@ -470,8 +477,8 @@ Item {
                                     sourceSize.width: 28
                                     sourceSize.height: 28
                                     fillMode: Image.PreserveAspectFit
-                                    opacity: root.showPassword ? 0.95 : 0.60
-                                    source: "image://icon/" + (root.showPassword ? "view-conceal-symbolic" : "view-reveal-symbolic") + "?color=#FFFFFF"
+                                    opacity: root.showPassword ? 0.95 : 0.65
+                                    source: "image://icon/" + (root.showPassword ? "view-conceal-symbolic" : "view-reveal-symbolic") + "?color=" + root.pal.textPrimary
                                 }
 
                                 MouseArea {
@@ -490,13 +497,13 @@ Item {
                                 Layout.preferredWidth: 64
                                 Layout.preferredHeight: 28
                                 radius: 6
-                                color: (root.passwordText.length > 0) ? ((typeof bridge !== "undefined" && bridge.accentColor) ? bridge.accentColor : "#0A84FF") : Qt.rgba(1, 1, 1, 0.12)
-                                opacity: (root.passwordText.length > 0) ? 1.0 : 0.5
+                                color: (root.passwordText.length > 0) ? root.acc.primary : root.pal.hoverFill
+                                opacity: (root.passwordText.length > 0) ? 1.0 : 0.65
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Join"
-                                    color: "#FFFFFF"
+                                    color: (root.passwordText.length > 0) ? root.acc.btn_text : root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -524,7 +531,7 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.09) }
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             // ── Inline Connection Error Banner ────────────────────────
             Rectangle {
@@ -532,9 +539,9 @@ Item {
                 height: 28
                 radius: 7
                 visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
-                color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.18)
+                color: root.isDark ? Qt.rgba(248 / 255.0, 113 / 255.0, 113 / 255.0, 0.16) : Qt.rgba(220 / 255.0, 38 / 255.0, 38 / 255.0, 0.10)
                 border.width: 1
-                border.color: Qt.rgba(1, 69 / 255.0, 58 / 255.0, 0.45)
+                border.color: root.pal.error
 
                 Text {
                     anchors.fill: parent
@@ -542,7 +549,7 @@ Item {
                     anchors.rightMargin: 10
                     verticalAlignment: Text.AlignVCenter
                     text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
-                    color: "#FF8A80"
+                    color: root.pal.error
                     font.family: "Inter"
                     font.pixelSize: 10
                     elide: Text.ElideRight
@@ -554,7 +561,7 @@ Item {
                 Layout.fillWidth: true
                 height: 30
                 radius: 8
-                color: netSetMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                color: netSetMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                 RowLayout {
                     anchors.fill: parent
@@ -568,12 +575,12 @@ Item {
                         sourceSize.width: 14
                         sourceSize.height: 14
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/preferences-system-network-symbolic?color=#38BDF8"
+                        source: "image://icon/preferences-system-network-symbolic?color=" + root.acc.primary
                     }
 
                     Text {
                         text: "Network Settings..."
-                        color: "#FFFFFF"
+                        color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.Medium
@@ -582,7 +589,7 @@ Item {
 
                     Text {
                         text: "›"
-                        color: Qt.rgba(1, 1, 1, 0.5)
+                        color: root.pal.textSecondary
                         font.pixelSize: 14
                     }
                 }

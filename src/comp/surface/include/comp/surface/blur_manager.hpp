@@ -28,8 +28,8 @@ struct wl_listener;
 namespace tinexus::comp {
 
 struct BlurConfig {
-    int radius{28};
-    uint32_t tint{0x13131ACC}; // Standard Tinexus translucent fluid tint (RGBA hex)
+    int radius{24};
+    uint32_t tint{0x1A1917D1}; // Tinexus Dusk translucent glass tint (rgba(26,25,23,0.82))
     float vibrancy{1.25f};     // Saturation vibrancy boost in upsample composite
 
     static BlurConfig load_from_config(const std::string& path = "");
@@ -41,10 +41,10 @@ struct BlurTargetBox {
     int32_t width{0};
     int32_t height{0};
     float corner_radius{0.0f};
-    float tint_rgba[4]{0.075f, 0.075f, 0.102f, 0.28f};
+    float tint_rgba[4]{0.102f, 0.098f, 0.090f, 0.82f};
     float vibrancy{1.25f};
     float opacity{1.0f};
-    int32_t radius{28};
+    int32_t radius{24};
     bool is_snap_preview{false};
 };
 
@@ -52,8 +52,8 @@ struct BlurSurfaceState {
     struct wlr_surface* surface{nullptr};
     pixman_region32_t region;
     bool has_custom_region{false};
-    int radius{28};
-    uint32_t tint{0x13131ACC};
+    int radius{24};
+    uint32_t tint{0x1A1917D1};
     float corner_radius{0.0f};
     struct wl_listener destroy_listener{};
 };
@@ -68,6 +68,7 @@ public:
     [[nodiscard]] const BlurConfig& config() const noexcept { return m_config; }
     void set_config(const BlurConfig& config);
     void load_config(const std::string& path = "");
+    void apply_appearance_mode(bool dark_mode);
 
     // Protocol handlers
     void register_surface_blur(struct wlr_surface* surface, struct wl_resource* blur_resource);

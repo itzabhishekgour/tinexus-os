@@ -39,6 +39,7 @@ void TerminalCanvas::setBridge(TerminalBridge* bridge) {
         connect(m_bridge, &TerminalBridge::cursorMoved, this, [this](int, int) { update(); });
         connect(m_bridge, &TerminalBridge::blinkStateChanged, this, [this](bool) { update(); });
         connect(m_bridge, &TerminalBridge::scrollChanged, this, [this](int) { update(); });
+        connect(m_bridge, &TerminalBridge::appearanceChanged, this, [this]() { update(); });
 
         if (width() > 0 && height() > 0) {
             int cols = std::max(20, static_cast<int>(width() / m_cell_width));
@@ -100,8 +101,17 @@ bool TerminalCanvas::isCellSelected(int r, int c) const noexcept {
 void TerminalCanvas::paint(QPainter* painter) {
     if (!painter) return;
 
-    // Base background
-    painter->fillRect(boundingRect(), QColor(24, 24, 28));
+    const bool dark = m_bridge ? m_bridge->darkMode() : true;
+    const QColor defaultBg = dark ? QColor(0x19, 0x18, 0x16) : QColor(0xF4, 0xF3, 0xEF);
+    const QColor defaultFg = dark ? QColor(0xF4, 0xF2, 0xED) : QColor(0x1A, 0x19, 0x17);
+    QColor accent = m_bridge ? QColor(m_bridge->accentColor()) : QColor(0x4E, 0x88, 0xEB);
+    if (!accent.isValid()) {
+        accent = dark ? QColor(0x4E, 0x88, 0xEB) : QColor(0x18, 0x60, 0xDC);
+    }
+    const QColor accentBtnText = m_bridge ? QColor(m_bridge->accentBtnText()) : QColor(0x19, 0x18, 0x16);
+
+    // Base background (Tinexus Dusk / Tinexus Daylight)
+    painter->fillRect(boundingRect(), defaultBg);
 
     if (!m_bridge || !m_bridge->emulator()) return;
 
@@ -116,14 +126,18 @@ void TerminalCanvas::paint(QPainter* painter) {
             auto cell = emu->get_cell(r, c);
             QRectF cellRect(c * m_cell_width, r * m_cell_height, m_cell_width, m_cell_height);
 
-            QColor fg(cell.attrs.fg_red, cell.attrs.fg_green, cell.attrs.fg_blue);
-            QColor bg(cell.attrs.bg_red, cell.attrs.bg_green, cell.attrs.bg_blue);
+            QColor fg = cell.attrs.default_fg
+                            ? defaultFg
+                            : QColor(cell.attrs.fg_red, cell.attrs.fg_green, cell.attrs.fg_blue);
+            QColor bg = cell.attrs.default_bg
+                            ? defaultBg
+                            : QColor(cell.attrs.bg_red, cell.attrs.bg_green, cell.attrs.bg_blue);
 
-            if (cell.attrs.fg_red == 0 && cell.attrs.fg_green == 0 && cell.attrs.fg_blue == 0) {
-                fg = QColor(215, 215, 222);
+            if (!cell.attrs.default_fg && cell.attrs.fg_red == 0 && cell.attrs.fg_green == 0 && cell.attrs.fg_blue == 0) {
+                fg = defaultFg;
             }
-            if (cell.attrs.bg_red == 0 && cell.attrs.bg_green == 0 && cell.attrs.bg_blue == 0) {
-                bg = QColor(24, 24, 28);
+            if (!cell.attrs.default_bg && cell.attrs.bg_red == 0 && cell.attrs.bg_green == 0 && cell.attrs.bg_blue == 0) {
+                bg = defaultBg;
             }
 
             if (cell.attrs.reverse) {
@@ -131,13 +145,15 @@ void TerminalCanvas::paint(QPainter* painter) {
             }
 
             // Cell custom background
-            if (bg != QColor(24, 24, 28)) {
+            if (bg != defaultBg) {
                 painter->fillRect(cellRect, bg);
             }
 
             // Selection highlight
             if (isCellSelected(r, c)) {
-                painter->fillRect(cellRect, QColor(100, 180, 255, 80));
+                QColor sel = accent;
+                sel.setAlpha(dark ? 88 : 64);
+                painter->fillRect(cellRect, sel);
             }
 
             // Text glyph
@@ -163,12 +179,14 @@ void TerminalCanvas::paint(QPainter* painter) {
         const int cc = m_bridge->cursorCol();
         if (cr >= 0 && cr < rows && cc >= 0 && cc < cols) {
             QRectF curRect(cc * m_cell_width, cr * m_cell_height, m_cell_width, m_cell_height);
-            painter->fillRect(curRect, QColor(130, 210, 255, 200));
+            QColor curFill = accent;
+            curFill.setAlpha(215);
+            painter->fillRect(curRect, curFill);
 
             auto curCell = emu->get_cell(cr, cc);
             if (curCell.codepoint != 0 && curCell.codepoint != ' ') {
                 painter->setFont(m_font);
-                painter->setPen(QColor(15, 15, 20));
+                painter->setPen(accentBtnText.isValid() ? accentBtnText : defaultBg);
                 const char32_t ccp = static_cast<char32_t>(curCell.codepoint);
                 QString glyph = QString::fromUcs4(&ccp, 1);
                 painter->drawText(QPointF(curRect.left(), curRect.top() + m_font_ascent), glyph);

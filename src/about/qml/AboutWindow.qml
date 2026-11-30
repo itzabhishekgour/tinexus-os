@@ -1,7 +1,7 @@
 // ============================================================================
 // AboutWindow.qml — Qt6 / QML About Tinexus System Profiler
 // 5 Tab Modes: Overview, Displays, Storage, Support, Service
-// Authentic macOS / Tinexus Liquid Glass proportions
+// Authentic Tinexus Liquid Glass proportions
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -15,11 +15,19 @@ Window {
     height: 480
     minimumWidth: 680
     minimumHeight: 460
-    color: "#161822"
+    color: pal.bgCanvas
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
     title: "About Tinexus"
     onVisibleChanged: if (visible && typeof bridge !== "undefined") bridge.refresh()
+
+    readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color accentPrimary: acc.primary
+    readonly property color accentHover: acc.hover
+    readonly property color accentPressed: acc.pressed
+    readonly property color accentBtnText: acc.btn_text
 
     Timer {
         interval: 3000
@@ -38,8 +46,8 @@ Window {
         Rectangle {
             Layout.fillWidth: true
             height: 48
-            color: "#1C1F2B"
-            border.color: Qt.rgba(1, 1, 1, 0.08)
+            color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
+            border.color: rootWindow.pal.borderHairline
             border.width: 1
             z: 10
 
@@ -67,8 +75,8 @@ Window {
                     height: 30
                     width: 440
                     radius: 7
-                    color: Qt.rgba(0, 0, 0, 0.35)
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.35) : rootWindow.pal.bgCanvas
+                    border.color: rootWindow.pal.borderHairline
                     border.width: 1
 
                     Row {
@@ -85,12 +93,15 @@ Window {
                                 width: (440 - 4 - 8) / 5
                                 height: 26
                                 radius: 5
-                                color: rootWindow.activeTab === index ? Qt.rgba(1, 1, 1, 0.15) : (tabMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.06) : "transparent")
+                                color: rootWindow.activeTab === index
+                                       ? rootWindow.accentPrimary
+                                       : (tabMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData
-                                    color: rootWindow.activeTab === index ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.60)
+                                    color: rootWindow.activeTab === index ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                     font.pixelSize: 12
                                     font.bold: rootWindow.activeTab === index
                                 }
@@ -143,7 +154,7 @@ Window {
                             width: 96
                             height: 96
                             radius: 48
-                            color: Qt.rgba(0.22, 0.74, 0.97, 0.25)
+                            color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, rootWindow.isDark ? 0.22 : 0.16)
                         }
 
                         Rectangle {
@@ -151,8 +162,8 @@ Window {
                             width: 88
                             height: 88
                             radius: 44
-                            color: "#1E2230"
-                            border.color: "#38BDF8"
+                            color: rootWindow.pal.bgCard
+                            border.color: rootWindow.accentPrimary
                             border.width: 2
 
                             Image {
@@ -168,7 +179,7 @@ Window {
                                 Text {
                                     anchors.centerIn: parent
                                     text: "✦"
-                                    color: "#38BDF8"
+                                    color: rootWindow.accentPrimary
                                     font.pixelSize: 32
                                     visible: parent.status !== Image.Ready
                                 }
@@ -180,7 +191,7 @@ Window {
 
                     Text {
                         text: "Tinexus OS"
-                        color: "#F2F2F8"
+                        color: rootWindow.pal.textPrimary
                         font.pixelSize: 18
                         font.bold: true
                         Layout.alignment: Qt.AlignHCenter
@@ -188,14 +199,14 @@ Window {
 
                     Text {
                         text: "Wayland Desktop Platform"
-                        color: "#38BDF8"
+                        color: rootWindow.accentPrimary
                         font.pixelSize: 12
                         Layout.alignment: Qt.AlignHCenter
                     }
 
                     Text {
                         text: "Version 1.0 (Aura)"
-                        color: "#707686"
+                        color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                         Layout.alignment: Qt.AlignHCenter
                     }
@@ -207,7 +218,7 @@ Window {
                 Rectangle {
                     Layout.preferredWidth: 1
                     Layout.fillHeight: true
-                    color: Qt.rgba(1, 1, 1, 0.08)
+                    color: rootWindow.pal.borderHairline
                 }
 
                 // ── Right Column: Tab View Contents ─────────────────
@@ -223,21 +234,21 @@ Window {
 
                         Text {
                             text: typeof bridge !== "undefined" ? bridge.osTitle : "Tinexus OS 1.0 (Aura)"
-                            color: "#F2F2F8"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 18
                             font.bold: true
                         }
 
                         Text {
                             text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Aura) • Wayland Desktop"
-                            color: "#38BDF8"
+                            color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         // Specs Grouped Card
@@ -245,8 +256,8 @@ Window {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 196
                             radius: 10
-                            color: "#1E222E"
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.bgCard
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
 
                             ColumnLayout {
@@ -276,7 +287,7 @@ Window {
 
                                             Text {
                                                 text: modelData.label
-                                                color: "#9EA4B4"
+                                                color: rootWindow.pal.textSecondary
                                                 font.pixelSize: 12
                                                 font.bold: true
                                                 Layout.preferredWidth: 100
@@ -284,7 +295,7 @@ Window {
 
                                             Text {
                                                 text: modelData.val
-                                                color: "#F2F2F8"
+                                                color: rootWindow.pal.textPrimary
                                                 font.pixelSize: 12
                                                 Layout.fillWidth: true
                                                 elide: Text.ElideRight
@@ -294,7 +305,7 @@ Window {
                                         Rectangle {
                                             Layout.fillWidth: true
                                             height: 1
-                                            color: Qt.rgba(1, 1, 1, 0.05)
+                                            color: rootWindow.pal.borderSubtle
                                             visible: index < 5
                                         }
                                     }
@@ -314,15 +325,16 @@ Window {
                                 width: 140
                                 height: 32
                                 radius: 6
-                                color: btnReportMouse.containsMouse ? "#3C4254" : "#282C38"
-                                border.color: Qt.rgba(1, 1, 1, 0.12)
-                                border.width: 1
+                                color: btnReportMouse.pressed ? rootWindow.accentPressed : (btnReportMouse.containsMouse ? rootWindow.accentHover : rootWindow.accentPrimary)
+                                border.color: "transparent"
+                                border.width: 0
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "System Report..."
-                                    color: "#FFFFFF"
+                                    color: rootWindow.accentBtnText
                                     font.pixelSize: 12
+                                    font.bold: true
                                 }
 
                                 MouseArea {
@@ -338,14 +350,14 @@ Window {
                                 width: 150
                                 height: 32
                                 radius: 6
-                                color: btnUpdateMouse.containsMouse ? "#3C4254" : "#282C38"
-                                border.color: Qt.rgba(1, 1, 1, 0.12)
+                                color: btnUpdateMouse.pressed ? rootWindow.pal.pressedFill : (btnUpdateMouse.containsMouse ? rootWindow.pal.hoverFill : rootWindow.pal.bgCard)
+                                border.color: rootWindow.pal.borderHairline
                                 border.width: 1
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Software Update..."
-                                    color: "#FFFFFF"
+                                    color: rootWindow.pal.textPrimary
                                     font.pixelSize: 12
                                 }
 
@@ -370,21 +382,21 @@ Window {
 
                         Text {
                             text: "Displays & Graphics"
-                            color: "#F2F2F8"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 18
                             font.bold: true
                         }
 
                         Text {
                             text: "High DPI Hardware Accelerated Display Engine"
-                            color: "#38BDF8"
+                            color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         // Display Banner
@@ -395,22 +407,22 @@ Window {
                                 width: 54
                                 height: 38
                                 radius: 6
-                                color: "#202430"
-                                border.color: "#0A84FF"
+                                color: rootWindow.pal.bgCard
+                                border.color: rootWindow.accentPrimary
                                 border.width: 1.5
 
                                 Rectangle {
                                     anchors.centerIn: parent
                                     width: 44
                                     height: 28
-                                    color: "#0E1018"
+                                    color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
 
                                     Rectangle {
                                         anchors.centerIn: parent
                                         width: 6
                                         height: 6
                                         radius: 3
-                                        color: "#38BDF8"
+                                        color: rootWindow.accentPrimary
                                     }
                                 }
                             }
@@ -420,14 +432,14 @@ Window {
 
                                 Text {
                                     text: typeof bridge !== "undefined" ? bridge.displayName : "Built-in Display"
-                                    color: "#F2F2F8"
+                                    color: rootWindow.pal.textPrimary
                                     font.pixelSize: 14
                                     font.bold: true
                                 }
 
                                 Text {
                                     text: "Primary Display • Active Hardware VSync"
-                                    color: "#22C55E"
+                                    color: rootWindow.pal.success
                                     font.pixelSize: 12
                                 }
                             }
@@ -436,7 +448,7 @@ Window {
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         // Specs Table
@@ -461,7 +473,7 @@ Window {
 
                                     Text {
                                         text: modelData.label
-                                        color: "#707686"
+                                        color: rootWindow.pal.textSecondary
                                         font.pixelSize: 12
                                         font.bold: true
                                         Layout.preferredWidth: 110
@@ -469,7 +481,7 @@ Window {
 
                                     Text {
                                         text: modelData.val
-                                        color: "#F2F2F8"
+                                        color: rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
@@ -489,7 +501,7 @@ Window {
 
                         Text {
                             text: "Storage Management"
-                            color: "#F2F2F8"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 18
                             font.bold: true
                         }
@@ -497,14 +509,14 @@ Window {
                         Text {
                             text: typeof bridge !== "undefined" ? 
                                   (Math.round(bridge.storageUsedGb) + " GB used of " + Math.round(bridge.storageTotalGb) + " GB (" + Math.round(bridge.storageUsedPct * 100) + "% allocated)") : ""
-                            color: "#38BDF8"
+                            color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         // Visual Storage Progress Bar
@@ -512,8 +524,8 @@ Window {
                             Layout.fillWidth: true
                             height: 22
                             radius: 6
-                            color: "#232630"
-                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
+                            border.color: rootWindow.pal.borderHairline
                             border.width: 1
                             clip: true
 
@@ -523,13 +535,13 @@ Window {
                                 Rectangle {
                                     height: parent.height
                                     width: typeof bridge !== "undefined" ? Math.max(16, parent.width * bridge.storageUsedPct * 0.65) : 80
-                                    color: "#38BDF8" // System & Core
+                                    color: rootWindow.accentPrimary // System & Core
                                 }
 
                                 Rectangle {
                                     height: parent.height
                                     width: typeof bridge !== "undefined" ? Math.max(16, parent.width * bridge.storageUsedPct * 0.35) : 40
-                                    color: "#0A84FF" // Apps & User
+                                    color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, 0.52) // Apps & User
                                 }
                             }
                         }
@@ -540,27 +552,27 @@ Window {
 
                             Row {
                                 spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: "#38BDF8"; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "System & Core (Rootfs)"; color: "#F2F2F8"; font.pixelSize: 11 }
+                                Rectangle { width: 10; height: 10; radius: 5; color: rootWindow.accentPrimary; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: "System & Core (Rootfs)"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
                             }
 
                             Row {
                                 spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: "#0A84FF"; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "Apps & User Space"; color: "#F2F2F8"; font.pixelSize: 11 }
+                                Rectangle { width: 10; height: 10; radius: 5; color: Qt.rgba(rootWindow.accentPrimary.r, rootWindow.accentPrimary.g, rootWindow.accentPrimary.b, 0.52); anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: "Apps & User Space"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
                             }
 
                             Row {
                                 spacing: 6
-                                Rectangle { width: 10; height: 10; radius: 5; color: "#505564"; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: "Available Free Space"; color: "#9EA4B4"; font.pixelSize: 11 }
+                                Rectangle { width: 10; height: 10; radius: 5; color: rootWindow.pal.borderHairline; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: "Available Free Space"; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
                             }
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         // Detail Table
@@ -584,7 +596,7 @@ Window {
 
                                     Text {
                                         text: modelData.label
-                                        color: "#707686"
+                                        color: rootWindow.pal.textSecondary
                                         font.pixelSize: 12
                                         font.bold: true
                                         Layout.preferredWidth: 110
@@ -592,7 +604,7 @@ Window {
 
                                     Text {
                                         text: modelData.val
-                                        color: "#F2F2F8"
+                                        color: rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                         Layout.fillWidth: true
                                     }
@@ -611,21 +623,21 @@ Window {
 
                         Text {
                             text: "Support & Resources"
-                            color: "#F2F2F8"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 18
                             font.bold: true
                         }
 
                         Text {
                             text: "Engineering Documentation & Platform Guides"
-                            color: "#38BDF8"
+                            color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         ColumnLayout {
@@ -651,14 +663,14 @@ Window {
                                         width: 8
                                         height: 8
                                         radius: 4
-                                        color: "#0A84FF"
+                                        color: rootWindow.accentPrimary
                                         Layout.alignment: Qt.AlignVCenter
                                     }
 
                                     ColumnLayout {
                                         spacing: 2
-                                        Text { text: modelData.title; color: "#F2F2F8"; font.pixelSize: 13; font.bold: true }
-                                        Text { text: modelData.sub; color: "#9EA4B4"; font.pixelSize: 11 }
+                                        Text { text: modelData.title; color: rootWindow.pal.textPrimary; font.pixelSize: 13; font.bold: true }
+                                        Text { text: modelData.sub; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
                                     }
                                 }
                             }
@@ -675,21 +687,21 @@ Window {
 
                         Text {
                             text: "Platform Supervision"
-                            color: "#F2F2F8"
+                            color: rootWindow.pal.textPrimary
                             font.pixelSize: 18
                             font.bold: true
                         }
 
                         Text {
                             text: "Supervision Tree & Microservices Status"
-                            color: "#38BDF8"
+                            color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.08)
+                            color: rootWindow.pal.borderHairline
                         }
 
                         ScrollView {
@@ -712,27 +724,27 @@ Window {
                                             width: 8
                                             height: 8
                                             radius: 4
-                                            color: modelData.active ? "#22C55E" : "#38BDF8"
+                                            color: modelData.active ? rootWindow.pal.success : rootWindow.accentPrimary
                                             Layout.alignment: Qt.AlignVCenter
                                         }
 
                                         ColumnLayout {
                                             Layout.preferredWidth: 160
                                             spacing: 1
-                                            Text { text: modelData.name; color: "#F2F2F8"; font.pixelSize: 13; font.bold: true }
-                                            Text { text: modelData.role; color: "#707686"; font.pixelSize: 11 }
+                                            Text { text: modelData.name; color: rootWindow.pal.textPrimary; font.pixelSize: 13; font.bold: true }
+                                            Text { text: modelData.role; color: rootWindow.pal.textSecondary; font.pixelSize: 11 }
                                         }
 
                                         Text {
                                             text: modelData.pid
-                                            color: "#9EA4B4"
+                                            color: rootWindow.pal.textSecondary
                                             font.pixelSize: 12
                                             Layout.preferredWidth: 80
                                         }
 
                                         Text {
                                             text: modelData.status
-                                            color: modelData.active ? "#22C55E" : "#38BDF8"
+                                            color: modelData.active ? rootWindow.pal.success : rootWindow.accentPrimary
                                             font.pixelSize: 11
                                             font.bold: true
                                             Layout.alignment: Qt.AlignRight
@@ -750,12 +762,20 @@ Window {
         Rectangle {
             Layout.fillWidth: true
             height: 28
-            color: "#13151D"
+            color: rootWindow.isDark ? "#131210" : rootWindow.pal.bgSidebar
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: rootWindow.pal.borderHairline
+            }
 
             Text {
                 anchors.centerIn: parent
                 text: "Tinexus Platform • Built with Pure C++20 & Wayland"
-                color: "#707686"
+                color: rootWindow.pal.textSecondary
                 font.pixelSize: 11
             }
         }

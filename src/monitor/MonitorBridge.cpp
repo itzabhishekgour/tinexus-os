@@ -1,9 +1,15 @@
 #include "MonitorBridge.hpp"
+#include "common/AppearanceUtils.hpp"
+#include "common/DBusNames.hpp"
 #include "common/logger.hpp"
 
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include <QtDBus/QDBusConnection>
 
 #include <dirent.h>
 #include <unistd.h>
@@ -44,6 +50,58 @@ MonitorBridge::MonitorBridge(QObject* parent)
 
     // Synchronous initial baseline so first frame and live contract tests have data immediately
     refreshSync(true, true);
+
+    reloadAppearance();
+    const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
+    const QString settingsDir = QFileInfo(settingsFile).absolutePath();
+    if (QDir(settingsDir).exists()) {
+        m_settingsWatcher.addPath(settingsDir);
+    }
+    if (QFile::exists(settingsFile)) {
+        m_settingsWatcher.addPath(settingsFile);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, settingsFile](const QString&) {
+        reloadAppearance();
+        if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
+            m_settingsWatcher.addPath(settingsFile);
+        }
+    });
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, settingsFile](const QString&) {
+        reloadAppearance();
+        if (QFile::exists(settingsFile) && !m_settingsWatcher.files().contains(settingsFile)) {
+            m_settingsWatcher.addPath(settingsFile);
+        }
+    });
+
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const QString primarySvc = tinexus::common::dbus::qservice::Settings();
+        const QString primaryPath = tinexus::common::dbus::qpath::Settings();
+        const QString primaryIface = tinexus::common::dbus::qinterface::Settings();
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+        const QString legacySvc = tinexus::common::dbus::qservice::legacy::Settings();
+        const QString legacyPath = tinexus::common::dbus::qpath::legacy::Settings();
+        const QString legacyIface = tinexus::common::dbus::qinterface::legacy::Settings();
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
+    }
+}
+
+void MonitorBridge::reloadAppearance() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const bool nextDark = st.dark_mode;
+    const QString nextAccent = QString::fromStdString(st.accent_color);
+    const int nextIndex = st.accent_index;
+    const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
+    if (m_darkMode != nextDark || m_accentColor != nextAccent ||
+        m_accentIndex != nextIndex || m_accentBtnText != nextBtnText) {
+        m_darkMode = nextDark;
+        m_accentColor = nextAccent;
+        m_accentIndex = nextIndex;
+        m_accentBtnText = nextBtnText;
+        emit appearanceChanged();
+    }
 }
 
 void MonitorBridge::setActiveTab(int tab) {

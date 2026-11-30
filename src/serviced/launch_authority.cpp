@@ -141,7 +141,7 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
             "QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins",
             "QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml",
             "QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml",
-            "TINEXUS_SETTINGS_QML=/usr/share/tinexus-settings/qml/MainWindow.qml"
+            "TINEXUS_SETTINGS_QML=/usr/share/tinexus/settings-ui/qml/MainWindow.qml"
         };
         
         static const std::unordered_set<std::string> ALLOWED_OVERRIDE_KEYS = {

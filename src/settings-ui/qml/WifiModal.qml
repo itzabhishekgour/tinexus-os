@@ -1,11 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: root
     property bool modalOpen: false
     readonly property bool isOtherNetwork: targetSsid.length === 0
+    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     opacity: modalOpen ? 1.0 : 0.0
     visible: opacity > 0.01 || modalOpen
     z: 200
@@ -50,14 +54,14 @@ Rectangle {
         onWheel: (wheel) => { wheel.accepted = true }
     }
 
-    // Modal Card (macOS Dialog Sheet)
+    // Modal Card
     Rectangle {
         anchors.centerIn: parent
         width: 390
         height: root.isOtherNetwork ? 274 : 230
         radius: 14
-        color: "#28282a"
-        border.color: "#20ffffff"
+        color: root.pal.bgCard
+        border.color: root.pal.borderHairline
         border.width: 1
         scale: root.modalOpen ? 1.0 : 0.95
         Behavior on scale {
@@ -88,7 +92,7 @@ Rectangle {
                 MacSquircleIcon {
                     iconSize: 34
                     glyphSize: 18
-                    iconColor: "#0A84FF"
+                    iconColor: root.acc.primary
                     iconId: "wifi"
                 }
 
@@ -96,7 +100,7 @@ Rectangle {
                     spacing: 2
                     Text {
                         text: root.isOtherNetwork ? "Join Other Wi-Fi Network" : "Join Wi-Fi Network"
-                        color: "#f5f5f7"
+                        color: root.pal.textPrimary
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
                     }
@@ -104,7 +108,7 @@ Rectangle {
                         text: root.isOtherNetwork
                               ? "Enter network name and password"
                               : ("Enter password for \"" + root.targetSsid + "\"")
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideRight
                         Layout.fillWidth: true
@@ -118,8 +122,8 @@ Rectangle {
                 height: 32
                 radius: 6
                 visible: root.isOtherNetwork
-                color: "#1c1c1e"
-                border.color: ssidInput.activeFocus ? "#0A84FF" : "#1fffffff"
+                color: root.pal.bgCanvas
+                border.color: ssidInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
                 border.width: 1
 
                 TextInput {
@@ -129,7 +133,7 @@ Rectangle {
                     anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
                     font.pixelSize: 12
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     clip: true
                     selectByMouse: true
                     KeyNavigation.tab: passwordInput
@@ -138,7 +142,7 @@ Rectangle {
                         anchors.fill: parent
                         verticalAlignment: Text.AlignVCenter
                         text: "Network Name (SSID)"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                         visible: !ssidInput.text && !ssidInput.activeFocus
                     }
@@ -150,8 +154,8 @@ Rectangle {
                 Layout.fillWidth: true
                 height: 32
                 radius: 6
-                color: "#1c1c1e"
-                border.color: passwordInput.activeFocus ? "#0A84FF" : "#1fffffff"
+                color: root.pal.bgCanvas
+                border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
                 border.width: 1
 
                 TextInput {
@@ -161,7 +165,7 @@ Rectangle {
                     anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
                     font.pixelSize: 12
-                    color: "#f5f5f7"
+                    color: root.pal.textPrimary
                     echoMode: showPasswordCheck.checked ? TextInput.Normal : TextInput.Password
                     clip: true
                     selectByMouse: true
@@ -177,7 +181,7 @@ Rectangle {
                         anchors.fill: parent
                         verticalAlignment: Text.AlignVCenter
                         text: root.isOtherNetwork ? "Password (leave blank if open)" : "Password"
-                        color: "#86868b"
+                        color: root.pal.textSecondary
                         font.pixelSize: 12
                         visible: !passwordInput.text && !passwordInput.activeFocus
                     }
@@ -190,14 +194,14 @@ Rectangle {
                     width: 14
                     height: 14
                     radius: 3
-                    color: showPasswordCheck.checked ? "#007aff" : "#343438"
-                    border.color: "#24ffffff"
+                    color: showPasswordCheck.checked ? root.acc.primary : root.pal.bgSidebar
+                    border.color: showPasswordCheck.checked ? root.acc.primary : root.pal.borderHairline
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: "✓"
-                        color: "#ffffff"
+                        color: root.acc.btn_text
                         font.pixelSize: 10
                         font.bold: true
                         visible: showPasswordCheck.checked
@@ -214,7 +218,7 @@ Rectangle {
 
                 Text {
                     text: "Show password"
-                    color: "#d1d1d6"
+                    color: root.pal.textPrimary
                     font.pixelSize: 12
                 }
             }

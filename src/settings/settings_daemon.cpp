@@ -7,6 +7,7 @@
 // ============================================================================
 #include "settings/settings_daemon.hpp"
 #include "settings/schema_validator.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
 #include "common/DBusNames.hpp"
 #include "common/RuntimePaths.hpp"
@@ -34,12 +35,35 @@ namespace {
 
 /// Resolve the settings.toml path cleanly, with no hardcoded usernames.
 [[nodiscard]] std::filesystem::path resolve_config_path() {
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    if (xdg && xdg[0] != '\0') {
+        return std::filesystem::path(xdg) / "tinexus/settings.toml";
+    }
     const char* home = std::getenv("HOME");
     if (home && home[0] != '\0') {
         return std::filesystem::path(home) / ".config/tinexus/settings.toml";
     }
     // System-wide fallback — no username, no hardcoded UID
     return std::filesystem::path("/etc/tinexus/settings.toml");
+}
+
+void notify_compositor_settings_reload() {
+    const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        struct sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+            tinexus::ipcd::protocol::Header hdr{};
+            hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+            hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+            hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD);
+            hdr.payload_len = 0;
+            ::send(fd, &hdr, sizeof(hdr), MSG_NOSIGNAL);
+        }
+        ::close(fd);
+    }
 }
 
 } // anonymous namespace
@@ -78,12 +102,19 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
     r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
 
-    if (k == "theme" || k == "currenttheme") {
+    if (k == "theme" || k == "theme_mode" || k == "currenttheme") {
         r = sd_bus_message_append(reply, "v", "s", settings.theme.c_str());
+    } else if (k == "dark_mode") {
+        const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+        r = sd_bus_message_append(reply, "v", "b", dm ? 1 : 0);
     } else if (k == "wallpaper" || k == "wallpaper_path" || k == "wallpaperpath") {
         r = sd_bus_message_append(reply, "v", "s", settings.wallpaper_path.c_str());
     } else if (k == "accent" || k == "accent_color" || k == "accentcolor") {
-        r = sd_bus_message_append(reply, "v", "s", settings.accent_color.c_str());
+        const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+        const std::string resolved_hex = tinexus::common::accent_variant(settings.accent_index, dm).primary;
+        r = sd_bus_message_append(reply, "v", "s", resolved_hex.c_str());
+    } else if (k == "accent_index") {
+        r = sd_bus_message_append(reply, "v", "i", settings.accent_index);
     } else if (k == "scale" || k == "display_scale" || k == "displayscale") {
         r = sd_bus_message_append(reply, "v", "d", static_cast<double>(settings.display_scale));
     } else if (k == "dock_icon_size") {
@@ -130,12 +161,18 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         sd_bus_message_read(m, "s", &val);
         if (val) {
             if (k == "theme" || k == "theme_mode" || k == "currenttheme") {
-                settings.theme = val;
+                std::string norm;
+                const bool dm = tinexus::common::resolve_dark_mode_for_theme(val, &norm);
+                settings.theme = norm;
+                settings.accent_color = tinexus::common::accent_variant(settings.accent_index, dm).primary;
             } else if (k == "wallpaper" || k == "wallpaper_path" || k == "wallpaperpath") {
                 settings.wallpaper_path = val;
                 SettingsDaemon::instance().update_wallpaper(val);
             } else if (k == "accent" || k == "accent_color" || k == "accentcolor") {
-                settings.accent_color = val;
+                const int idx = tinexus::common::resolve_accent_index(val);
+                const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+                settings.accent_index = idx;
+                settings.accent_color = tinexus::common::accent_variant(idx, dm).primary;
             } else if (k == "resolution") {
                 settings.resolution = val;
             }
@@ -151,7 +188,12 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
     } else if (type == SD_BUS_TYPE_INT32 || type == SD_BUS_TYPE_UINT32) {
         int32_t val = 0;
         sd_bus_message_read(m, (type == SD_BUS_TYPE_UINT32) ? "u" : "i", &val);
-        if (k == "accent_index") settings.accent_index = val;
+        if (k == "accent_index") {
+            const int idx = std::clamp(val, 0, static_cast<int>(tinexus::common::kTinexusAccentSwatches.size()) - 1);
+            const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+            settings.accent_index = idx;
+            settings.accent_color = tinexus::common::accent_variant(idx, dm).primary;
+        }
         else if (k == "selected_wallpaper_idx") settings.selected_wallpaper_idx = val;
         else if (k == "display_scale_idx") {
             settings.display_scale_idx = val;
@@ -191,25 +233,21 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
 
     ConfigStore::instance().update_settings(settings);
     ConfigStore::instance().save_settings_atomic(resolve_config_path());
-    SettingsDaemon::instance().broadcast_settings_changed(k);
 
-    if (k == "screen_timeout_min" || k == "sleep_after_min" || k == "lock_on_sleep") {
-        const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
-        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (fd >= 0) {
-            struct sockaddr_un addr{};
-            addr.sun_family = AF_UNIX;
-            std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
-            if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                tinexus::ipcd::protocol::Header hdr{};
-                hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
-                hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
-                hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD);
-                hdr.payload_len = 0;
-                ::send(fd, &hdr, sizeof(hdr), MSG_NOSIGNAL);
-            }
-            ::close(fd);
-        }
+    const bool is_theme_key = (k == "theme" || k == "theme_mode" || k == "currenttheme");
+    const bool is_accent_key = (k == "accent" || k == "accent_color" || k == "accentcolor" || k == "accent_index");
+    if (is_theme_key) {
+        const bool effective_dark = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+        tinexus::common::sync_system_portal_theme(effective_dark);
+    }
+
+    SettingsDaemon::instance().broadcast_settings_changed(k);
+    if (is_theme_key) {
+        SettingsDaemon::instance().broadcast_settings_changed("accent_color");
+    }
+
+    if (k == "screen_timeout_min" || k == "sleep_after_min" || k == "lock_on_sleep" || is_theme_key || is_accent_key) {
+        notify_compositor_settings_reload();
     }
 
     return sd_bus_reply_method_return(m, "b", 1);
@@ -286,7 +324,10 @@ SettingsDaemon& SettingsDaemon::instance() noexcept {
 
 bool SettingsDaemon::initialize(const std::filesystem::path& config_path) {
     log::info("SettingsDaemon: Initializing with config '{}'...", config_path.string());
-    return ConfigStore::instance().load_settings(config_path);
+    const bool ok = ConfigStore::instance().load_settings(config_path);
+    const auto st = ConfigStore::instance().get_settings();
+    tinexus::common::sync_system_portal_theme(tinexus::common::resolve_dark_mode_for_theme(st.theme));
+    return ok;
 }
 
 bool SettingsDaemon::start_dbus_service() {
@@ -340,6 +381,9 @@ void SettingsDaemon::stop_dbus_service() {
 void SettingsDaemon::run() {
     m_running = true;
     log::info("[settings] Entering sd-bus event loop...");
+    auto initial = ConfigStore::instance().get_settings();
+    bool last_effective_dark = tinexus::common::resolve_dark_mode_for_theme(initial.theme);
+
     while (m_running && m_bus) {
         int r = sd_bus_process(m_bus, nullptr);
         if (r < 0) {
@@ -348,7 +392,25 @@ void SettingsDaemon::run() {
         }
         if (r > 0) continue;
 
-        r = sd_bus_wait(m_bus, static_cast<uint64_t>(-1));
+        auto cur = ConfigStore::instance().get_settings();
+        const std::string low_theme = tinexus::common::detail::lower_copy(cur.theme);
+        if (low_theme == "auto") {
+            const bool now_dark = tinexus::common::resolve_dark_mode_for_theme(cur.theme);
+            if (now_dark != last_effective_dark) {
+                last_effective_dark = now_dark;
+                cur.accent_color = tinexus::common::accent_variant(cur.accent_index, now_dark).primary;
+                ConfigStore::instance().update_settings(cur);
+                ConfigStore::instance().save_settings_atomic(resolve_config_path());
+                tinexus::common::sync_system_portal_theme(now_dark);
+                broadcast_settings_changed("theme");
+                notify_compositor_settings_reload();
+            }
+        } else {
+            last_effective_dark = tinexus::common::resolve_dark_mode_for_theme(cur.theme);
+        }
+
+        const uint64_t wait_usec = (low_theme == "auto") ? (30ULL * 1000000ULL) : static_cast<uint64_t>(-1);
+        r = sd_bus_wait(m_bus, wait_usec);
         if (r < 0 && -r != EINTR) {
             log::error("[settings] Error waiting on bus: {}", std::strerror(-r));
             break;
@@ -405,6 +467,10 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_indicators ? 1 : 0);
         } else if (category == "theme" || category == "theme_mode" || category == "currenttheme") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.theme.c_str());
+        } else if (category == "accent" || category == "accent_color" || category == "accentcolor") {
+            const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
+            const std::string resolved_hex = tinexus::common::accent_variant(settings.accent_index, dm).primary;
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", resolved_hex.c_str());
         } else {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", category.c_str());
         }

@@ -11,7 +11,7 @@ struct PlatformSettings {
 
     // Appearance
     std::string theme{"dark"};
-    std::string accent_color{"#00c3ff"};
+    std::string accent_color{"#4E88EB"};
     int accent_index{0};
     float blur_opacity{0.85f};
 
