@@ -26,6 +26,7 @@ class LockBridge : public QObject {
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
+    Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
@@ -41,9 +42,13 @@ public:
     QString accentColor()   const { return m_accentColor; }
     int     accentIndex()   const { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
+    QString actionError()   const { return m_actionError; }
 
     Q_INVOKABLE void authenticate(const QString& password);
     Q_INVOKABLE void resetAuthFailed();
+    Q_INVOKABLE void switchUser();
+    Q_INVOKABLE void reboot();
+    Q_INVOKABLE void powerOff();
 
 signals:
     void timeChanged();
@@ -53,6 +58,7 @@ signals:
     // Emitted when io.tinexus.shell.Wallpaper broadcasts a new wallpaper via D-Bus
     void wallpaperPathChanged();
     void appearanceChanged();
+    void actionErrorChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
@@ -78,6 +84,7 @@ private:
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int     m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
+    QString m_actionError;
 };
 
 } // namespace tinexus::lock

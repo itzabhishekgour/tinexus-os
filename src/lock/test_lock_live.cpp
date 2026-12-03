@@ -65,16 +65,16 @@ int main(int argc, char* argv[]) {
     assert(!bridge.authFailed());
     std::cout << "  -> PASS: ResetAuthFailed verified." << std::endl;
 
-    // 4. Empty password / Enter-to-unlock verification (live ISO behavior)
-    std::cout << "\n[TEST 4] Verifying Empty Password / Enter-to-unlock..." << std::endl;
+    // 4. Empty password must be rejected when user has a non-empty shadow password
+    std::cout << "\n[TEST 4] Verifying Real PAM Rejection of Empty Password..." << std::endl;
     bool emptyUnlockFired = false;
     QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&]() {
         emptyUnlockFired = true;
     });
     bridge.authenticate(QStringLiteral(""));
-    assert(!bridge.authFailed());
-    assert(emptyUnlockFired);
-    std::cout << "  -> PASS: Pressing Enter with empty password successfully unlocks session!" << std::endl;
+    assert(bridge.authFailed());
+    assert(!emptyUnlockFired);
+    std::cout << "  -> PASS: Real PAM rejected empty password for password-protected account!" << std::endl;
 
     std::cout << "\n>>> ALL LOCK UNIT & PAM CONTRACT VERIFICATIONS PASSED! <<<" << std::endl;
     return 0;
