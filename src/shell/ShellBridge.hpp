@@ -75,6 +75,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool brightnessFlyoutOpen READ brightnessFlyoutOpen WRITE setBrightnessFlyoutOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool wifiFlyoutOpen READ wifiFlyoutOpen WRITE setWifiFlyoutOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool auraHubOpen READ auraHubOpen WRITE setAuraHubOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool clipboardHistoryOpen READ clipboardHistoryOpen WRITE setClipboardHistoryOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(QVariantList clipboardHistory READ clipboardHistory NOTIFY clipboardHistoryChanged)
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY bluetoothChanged)
     Q_PROPERTY(bool energySaverEnabled READ energySaverEnabled NOTIFY energySaverChanged)
@@ -163,6 +165,8 @@ public:
     bool brightnessFlyoutOpen() const { return m_brightnessFlyoutOpen; }
     bool wifiFlyoutOpen() const { return m_wifiFlyoutOpen; }
     bool auraHubOpen() const { return m_auraHubOpen; }
+    bool clipboardHistoryOpen() const { return m_clipboardHistoryOpen; }
+    QVariantList clipboardHistory() const { return m_clipboardHistory; }
     bool bluetoothAvailable() const { return m_bluetoothAvailable; }
     bool bluetoothEnabled() const { return m_bluetoothEnabled; }
     bool energySaverEnabled() const { return m_energySaverEnabled; }
@@ -208,6 +212,7 @@ public:
     void setBrightnessFlyoutOpen(bool open);
     void setWifiFlyoutOpen(bool open);
     void setAuraHubOpen(bool open);
+    void setClipboardHistoryOpen(bool open);
     void setRebootConfirmationOpen(bool open);
     void setShutdownConfirmationOpen(bool open);
     void setPowerMenuOpen(bool open);
@@ -232,7 +237,12 @@ public:
     Q_INVOKABLE void toggleBrightness();
     Q_INVOKABLE void toggleWifiFlyout();
     Q_INVOKABLE void toggleAuraHub();
+    Q_INVOKABLE void toggleClipboardHistory();
+    Q_INVOKABLE void refreshClipboardHistory();
+    Q_INVOKABLE bool selectClipboardEntry(int index);
+    Q_INVOKABLE void clearClipboardHistory();
     Q_INVOKABLE void toggleBluetooth();
+    Q_INVOKABLE void openBluetoothSettings();
     Q_INVOKABLE void toggleEnergySaver();
     Q_INVOKABLE void setWifiEnabled(bool enabled);
     Q_INVOKABLE void scanWifiNetworks();
@@ -266,6 +276,11 @@ public slots:
                             const QString& summary, const QString& body, int expireTimeout);
     void onNotificationClosed(uint id, uint reason);
     void reloadAppearance();
+    void onClipboardHistoryChanged(int count);
+    void syncBluetoothState();
+    void syncEnergySaverState();
+    void syncBrightnessState();
+    void syncMediaState();
 
     QString accentColor() const { return m_accentColor; }
     int accentIndex() const { return m_accentIndex; }
@@ -289,6 +304,7 @@ signals:
     void activeAppChanged();
     void workspaceStateChanged();
     void flyoutStateChanged();
+    void clipboardHistoryChanged();
     void bluetoothChanged();
     void energySaverChanged();
     void aptUpdateChanged();
@@ -315,8 +331,6 @@ private:
                                 int toastDurationMs);
     void scanApplications();
     void syncWifiState(bool activeRescan = false);
-    void syncBluetoothState();
-    void syncEnergySaverState();
     void syncActiveNotifications();
     void resolveLogoUrl();
     void setupIpcdClient();
@@ -368,11 +382,12 @@ private:
     int           m_ipcBackoffMs{500};
 
     bool    m_notchExpanded{false};
-    bool    m_mediaPlaying{true};
-    QString m_mediaTitle{"Stargazing"};
-    QString m_mediaArtist{"Tinexus Sound System"};
-    qreal   m_mediaProgress{0.48};
-    QString m_mediaTimeStr{"1:42 / 3:30"};
+    bool    m_mediaPlaying{false};
+    QString m_mediaTitle{QStringLiteral("No Media Playing")};
+    QString m_mediaArtist{QStringLiteral("No active media player")};
+    qreal   m_mediaProgress{0.0};
+    QString m_mediaTimeStr{QStringLiteral("--:--")};
+    QString m_activeMprisService;
 
     bool    m_logoMenuOpen{false};
     bool    m_appMenuOpen{false};
@@ -382,6 +397,8 @@ private:
     bool    m_brightnessFlyoutOpen{false};
     bool    m_wifiFlyoutOpen{false};
     bool    m_auraHubOpen{false};
+    bool    m_clipboardHistoryOpen{false};
+    QVariantList m_clipboardHistory;
     bool    m_bluetoothAvailable{false};
     bool    m_bluetoothEnabled{false};
     bool    m_energySaverEnabled{false};

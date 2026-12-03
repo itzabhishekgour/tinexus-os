@@ -17,6 +17,7 @@ enum class DisplayMessageType : uint16_t {
     APP_LAUNCH_STARTED       = 0x0079, // dock/launcher -> comp: show busy launch cursor until map or timeout
     FOCUSED_WINDOW_CHANGED   = 0x007A, // comp -> shell: active app_id + window title telemetry
     ALTTAB_SELECT_INDEX      = 0x007B, // shell -> comp: hover/click selection in Alt+Tab HUD
+    CLIPBOARD_HISTORY_TOGGLE = 0x007C, // comp -> shell: toggle Super+V clipboard history popover
 };
 
 struct __attribute__((packed)) AltTabSelectPayload {

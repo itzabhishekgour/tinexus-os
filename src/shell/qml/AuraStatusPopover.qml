@@ -19,11 +19,11 @@ Item {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
-    readonly property bool mediaPlaying: typeof bridge !== "undefined" ? bridge.mediaPlaying : true
-    readonly property string mediaTitle: typeof bridge !== "undefined" ? bridge.mediaTitle : "Stargazing"
-    readonly property string mediaArtist: typeof bridge !== "undefined" ? bridge.mediaArtist : "Tinexus Sound System"
-    readonly property real mediaProgress: typeof bridge !== "undefined" ? bridge.mediaProgress : 0.48
-    readonly property string mediaTimeStr: typeof bridge !== "undefined" ? bridge.mediaTimeStr : "1:42 / 3:30"
+    readonly property bool mediaPlaying: typeof bridge !== "undefined" ? bridge.mediaPlaying : false
+    readonly property string mediaTitle: typeof bridge !== "undefined" ? bridge.mediaTitle : "No Media Playing"
+    readonly property string mediaArtist: typeof bridge !== "undefined" ? bridge.mediaArtist : "No active media player"
+    readonly property real mediaProgress: typeof bridge !== "undefined" ? bridge.mediaProgress : 0.0
+    readonly property string mediaTimeStr: typeof bridge !== "undefined" ? bridge.mediaTimeStr : "--:--"
 
     JellyFluid {
         id: popoverCard

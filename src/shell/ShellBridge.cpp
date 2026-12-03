@@ -30,6 +30,7 @@
 #include <QtQuick/QQuickWindow>
 #include <QtNetwork/QLocalSocket>
 #include <QtDBus/QDBusInterface>
+#include <QtDBus/QDBusConnectionInterface>
 #include <QtDBus/QDBusMessage>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusArgument>
@@ -216,11 +217,40 @@ ShellBridge::ShellBridge(QObject* parent)
         syncWifiState(false);
         syncBluetoothState();
         syncEnergySaverState();
+        syncBrightnessState();
+        syncMediaState();
+        refreshClipboardHistory();
+        QTimer::singleShot(1500, this, &ShellBridge::refreshClipboardHistory);
         scanApplications();
 
-        // Realtime UPower & NetworkManager D-Bus signal listeners (instant TopBar icon sync)
+        bus.connect(
+            tinexus::common::dbus::qservice::Clipboard(),
+            tinexus::common::dbus::qpath::Clipboard(),
+            tinexus::common::dbus::qinterface::Clipboard(),
+            QStringLiteral("HistoryChanged"),
+            this,
+            SLOT(onClipboardHistoryChanged(int))
+        );
+
+        // Realtime UPower, BlueZ & NetworkManager D-Bus signal listeners (instant TopBar icon sync)
         auto sysBus = QDBusConnection::systemBus();
         if (sysBus.isConnected()) {
+            sysBus.connect(
+                QStringLiteral("org.bluez"),
+                QString(),
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"),
+                this,
+                SLOT(syncBluetoothState())
+            );
+            sysBus.connect(
+                QStringLiteral("net.hadess.PowerProfiles"),
+                QStringLiteral("/net/hadess/PowerProfiles"),
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"),
+                this,
+                SLOT(syncEnergySaverState())
+            );
             sysBus.connect(
                 QStringLiteral("org.freedesktop.UPower"),
                 QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice"),
@@ -523,9 +553,8 @@ void ShellBridge::resolveLogoUrl() {
         QStringLiteral("../assets/logo/tinexus-logo-32.png"),
         QStringLiteral("../../assets/logo/tinexus-logo-32.png"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo/tinexus-logo-32.png"),
-        QStringLiteral("/workspace/assets/logo/tinexus-logo-32.png"),
-        QStringLiteral("assets/logo/tinexus-logo.svg"),
-        QStringLiteral("/workspace/assets/logo/tinexus-logo.svg")
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/logo/tinexus-logo-32.png"),
+        QStringLiteral("assets/logo/tinexus-logo.svg")
     };
 
     for (const auto& cand : candidates) {
@@ -1086,16 +1115,37 @@ void ShellBridge::setSoundMuted(bool muted) {
     }
     QPointer<ShellBridge> self(this);
     std::thread([self, muted]() {
-        if (hardware::AudioUtils::is_muted() != muted) {
+        const int curVol = hardware::AudioUtils::get_volume_percent();
+        if (!muted && curVol == 0) {
+            hardware::AudioUtils::set_volume_percent(25, /*persist=*/true, /*throttle=*/false);
+        } else if (hardware::AudioUtils::is_muted() != muted) {
             hardware::AudioUtils::toggle_mute(/*persist=*/true);
         }
-        const bool actualMuted = hardware::AudioUtils::is_muted();
+        const int actualVol = hardware::AudioUtils::get_volume_percent();
+        const bool actualMuted = hardware::AudioUtils::is_muted() || (actualVol == 0);
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, actualMuted]() {
+        QMetaObject::invokeMethod(self, [self, actualVol, actualMuted]() {
             if (!self) return;
-            if (self->m_soundMuted != actualMuted) {
+            if (self->m_volume != actualVol || self->m_soundMuted != actualMuted) {
+                self->m_volume = actualVol;
                 self->m_soundMuted = actualMuted;
                 emit self->volumeChanged();
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void ShellBridge::syncBrightnessState() {
+    if (m_draggingBrightness || m_brightnessWriting->load()) return;
+    QPointer<ShellBridge> self(this);
+    std::thread([self]() {
+        const int bri = hardware::BacklightUtils::get_brightness_percent();
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, bri]() {
+            if (!self || self->m_draggingBrightness) return;
+            if (self->m_brightness != bri) {
+                self->m_brightness = bri;
+                emit self->brightnessChanged();
             }
         }, Qt::QueuedConnection);
     }).detach();
@@ -1147,7 +1197,8 @@ void ShellBridge::setActiveAppName(const QString& name) {
 void ShellBridge::closeAllFlyouts() {
     bool changed = m_logoMenuOpen || m_appMenuOpen || m_calendarOpen || m_notificationsOpen ||
                    m_volumeFlyoutOpen || m_brightnessFlyoutOpen || m_wifiFlyoutOpen ||
-                   m_auraHubOpen || m_rebootConfirmationOpen || m_shutdownConfirmationOpen ||
+                   m_auraHubOpen || m_clipboardHistoryOpen ||
+                   m_rebootConfirmationOpen || m_shutdownConfirmationOpen ||
                    m_powerMenuOpen || (m_aptUpdateOpen && !m_aptUpdateRunning);
     bool notchChanged = m_notchExpanded;
 
@@ -1166,6 +1217,7 @@ void ShellBridge::closeAllFlyouts() {
     m_brightnessFlyoutOpen     = false;
     m_wifiFlyoutOpen           = false;
     m_auraHubOpen              = false;
+    m_clipboardHistoryOpen     = false;
     m_rebootConfirmationOpen   = false;
     m_shutdownConfirmationOpen = false;
     m_powerMenuOpen            = false;
@@ -1205,6 +1257,7 @@ void ShellBridge::setNotificationsOpen(bool open) {
     if (open) {
         closeAllFlyouts();
         dismissToast();
+        syncActiveNotifications();
     }
     m_notificationsOpen = open;
     emit flyoutStateChanged();
@@ -1220,7 +1273,10 @@ void ShellBridge::setVolumeFlyoutOpen(bool open) {
 }
 
 void ShellBridge::setBrightnessFlyoutOpen(bool open) {
-    if (open) closeAllFlyouts();
+    if (open) {
+        closeAllFlyouts();
+        syncBrightnessState();
+    }
     m_brightnessFlyoutOpen = open;
     emit flyoutStateChanged();
 }
@@ -1241,12 +1297,27 @@ void ShellBridge::setAuraHubOpen(bool open) {
     if (open) {
         closeAllFlyouts();
         dismissToast();
+        syncWifiState(false);
         syncAudioState();
+        syncBrightnessState();
         syncBluetoothState();
         syncEnergySaverState();
+        syncActiveNotifications();
     }
     m_auraHubOpen = open;
     emit flyoutStateChanged();
+}
+
+void ShellBridge::setClipboardHistoryOpen(bool open) {
+    if (open) {
+        closeAllFlyouts();
+        dismissToast();
+        refreshClipboardHistory();
+    }
+    if (m_clipboardHistoryOpen != open) {
+        m_clipboardHistoryOpen = open;
+        emit flyoutStateChanged();
+    }
 }
 
 void ShellBridge::setRebootConfirmationOpen(bool open) {
@@ -1293,6 +1364,7 @@ void ShellBridge::toggleNotifications() {
     closeAllFlyouts();
     if (next) {
         dismissToast();
+        syncActiveNotifications();
     }
     m_notificationsOpen = next;
     emit flyoutStateChanged();
@@ -1311,6 +1383,9 @@ void ShellBridge::toggleVolume() {
 void ShellBridge::toggleBrightness() {
     bool next = !m_brightnessFlyoutOpen;
     closeAllFlyouts();
+    if (next) {
+        syncBrightnessState();
+    }
     m_brightnessFlyoutOpen = next;
     emit flyoutStateChanged();
 }
@@ -1333,12 +1408,105 @@ void ShellBridge::toggleAuraHub() {
     closeAllFlyouts();
     if (next) {
         dismissToast();
+        syncWifiState(false);
         syncAudioState();
+        syncBrightnessState();
         syncBluetoothState();
         syncEnergySaverState();
+        syncActiveNotifications();
     }
     m_auraHubOpen = next;
     emit flyoutStateChanged();
+}
+
+void ShellBridge::toggleClipboardHistory() {
+    const bool next = !m_clipboardHistoryOpen;
+    closeAllFlyouts();
+    if (next) {
+        dismissToast();
+        refreshClipboardHistory();
+    }
+    m_clipboardHistoryOpen = next;
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::onClipboardHistoryChanged(int /*count*/) {
+    refreshClipboardHistory();
+}
+
+void ShellBridge::refreshClipboardHistory() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Clipboard(),
+        tinexus::common::dbus::qpath::Clipboard(),
+        tinexus::common::dbus::qinterface::Clipboard(),
+        QStringLiteral("GetHistory")
+    );
+    auto pending = QDBusConnection::sessionBus().asyncCall(msg);
+    auto* watcher = new QDBusPendingCallWatcher(pending, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
+        QDBusMessage reply = w->reply();
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
+            return;
+        }
+        const QDBusArgument arg = reply.arguments().at(0).value<QDBusArgument>();
+        QVariantList loaded;
+        arg.beginArray();
+        while (!arg.atEnd()) {
+            arg.beginStructure();
+            qint32 index = 0;
+            QString primaryMime;
+            QString summary;
+            quint32 totalBytes = 0;
+            arg >> index >> primaryMime >> summary >> totalBytes;
+            arg.endStructure();
+
+            QVariantMap row;
+            row[QStringLiteral("index")] = index;
+            row[QStringLiteral("mime")] = primaryMime;
+            row[QStringLiteral("summary")] = summary.simplified().trimmed();
+            row[QStringLiteral("bytes")] = static_cast<uint>(totalBytes);
+            row[QStringLiteral("isImage")] = primaryMime.startsWith(QStringLiteral("image/"));
+            row[QStringLiteral("isUri")] = (primaryMime == QStringLiteral("text/uri-list"));
+            loaded.append(row);
+        }
+        arg.endArray();
+        if (m_clipboardHistory != loaded) {
+            m_clipboardHistory = std::move(loaded);
+            emit clipboardHistoryChanged();
+        }
+    });
+}
+
+bool ShellBridge::selectClipboardEntry(int index) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Clipboard(),
+        tinexus::common::dbus::qpath::Clipboard(),
+        tinexus::common::dbus::qinterface::Clipboard(),
+        QStringLiteral("SelectEntry")
+    );
+    msg << static_cast<qint32>(index);
+    QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 600);
+    bool ok = (reply.type() == QDBusMessage::ReplyMessage &&
+               !reply.arguments().isEmpty() &&
+               reply.arguments().at(0).toBool());
+    closeAllFlyouts();
+    if (ok) {
+        refreshClipboardHistory();
+    }
+    return ok;
+}
+
+void ShellBridge::clearClipboardHistory() {
+    m_clipboardHistory.clear();
+    emit clipboardHistoryChanged();
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Clipboard(),
+        tinexus::common::dbus::qpath::Clipboard(),
+        tinexus::common::dbus::qinterface::Clipboard(),
+        QStringLiteral("ClearHistory")
+    );
+    QDBusConnection::sessionBus().asyncCall(msg);
 }
 
 void ShellBridge::syncBluetoothState() {
@@ -1346,6 +1514,7 @@ void ShellBridge::syncBluetoothState() {
     std::thread([self]() {
         bool avail = false;
         bool powered = false;
+        bool softBlocked = false;
         QString adapterName;
         std::error_code ec;
         if (fs::exists("/sys/class/bluetooth", ec)) {
@@ -1358,7 +1527,22 @@ void ShellBridge::syncBluetoothState() {
                 }
             }
         }
-        if (avail) {
+        if (fs::exists("/sys/class/rfkill", ec)) {
+            for (const auto& entry : fs::directory_iterator("/sys/class/rfkill", ec)) {
+                std::ifstream tf(entry.path() / "type");
+                std::string rtype;
+                if ((tf >> rtype) && rtype == "bluetooth") {
+                    avail = true;
+                    std::ifstream sf(entry.path() / "soft");
+                    int s = 0;
+                    if ((sf >> s) && s != 0) {
+                        softBlocked = true;
+                    }
+                }
+            }
+        }
+        bool resolved = false;
+        if (avail && !adapterName.isEmpty()) {
             const QString objPath = QStringLiteral("/org/bluez/") + adapterName;
             QDBusInterface props(QStringLiteral("org.bluez"),
                                  objPath,
@@ -1371,9 +1555,11 @@ void ShellBridge::syncBluetoothState() {
                     QStringLiteral("Powered"));
                 if (rep.isValid()) {
                     powered = rep.value().variant().toBool();
+                    resolved = true;
                 }
             }
-        } else if (fs::exists("/usr/bin/bluetoothctl", ec)) {
+        }
+        if (!resolved && fs::exists("/usr/bin/bluetoothctl", ec)) {
             QProcess p;
             p.start(QStringLiteral("/usr/bin/bluetoothctl"), {QStringLiteral("show")});
             if (p.waitForFinished(800) && p.exitCode() == 0) {
@@ -1387,6 +1573,7 @@ void ShellBridge::syncBluetoothState() {
                 p.waitForFinished(200);
             }
         }
+        if (softBlocked) powered = false;
         if (!self) return;
         QMetaObject::invokeMethod(self.data(), [self, avail, powered]() {
             if (!self) return;
@@ -1399,15 +1586,33 @@ void ShellBridge::syncBluetoothState() {
     }).detach();
 }
 
+void ShellBridge::openBluetoothSettings() {
+    tinexus::log::info("[Shell] Opening Bluetooth Settings in tinexus-settings-ui");
+    launchApp(QStringLiteral("tinexus-settings-ui --page bluetooth"));
+    closeAllFlyouts();
+}
+
 void ShellBridge::toggleBluetooth() {
-    const bool next = !m_bluetoothEnabled;
-    if (m_bluetoothAvailable) {
-        m_bluetoothEnabled = next;
-        emit bluetoothChanged();
+    if (!m_bluetoothAvailable) {
+        openBluetoothSettings();
+        return;
     }
+    const bool next = !m_bluetoothEnabled;
+    m_bluetoothEnabled = next;
+    emit bluetoothChanged();
+
     QPointer<ShellBridge> self(this);
     std::thread([self, next]() {
         std::error_code ec;
+        if (next) {
+            const char* rfkillBin = fs::exists("/usr/sbin/rfkill", ec) ? "/usr/sbin/rfkill"
+                                 : (fs::exists("/usr/bin/rfkill", ec) ? "/usr/bin/rfkill" : nullptr);
+            if (rfkillBin) {
+                QProcess rf;
+                rf.start(QString::fromLatin1(rfkillBin), {QStringLiteral("unblock"), QStringLiteral("bluetooth")});
+                rf.waitForFinished(800);
+            }
+        }
         QString adapterName;
         if (fs::exists("/sys/class/bluetooth", ec)) {
             for (const auto& entry : fs::directory_iterator("/sys/class/bluetooth", ec)) {
@@ -1497,6 +1702,33 @@ void ShellBridge::syncEnergySaverState() {
                 std::string mode;
                 pp >> mode;
                 saver = (mode == "low-power" || mode == "quiet");
+                resolved = true;
+            }
+        }
+        if (!resolved) {
+            std::ifstream gov("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+            if (gov.is_open()) {
+                std::string g;
+                gov >> g;
+                saver = (g == "powersave" || g == "conservative");
+                resolved = true;
+            }
+        }
+        if (!resolved) {
+            const std::string cfgPath = tinexus::common::settings_toml_path();
+            std::ifstream cfgIn(cfgPath);
+            std::string line;
+            while (cfgIn.is_open() && std::getline(cfgIn, line)) {
+                if (line.rfind("power_profile_idx", 0) == 0) {
+                    const auto eq = line.find('=');
+                    if (eq != std::string::npos) {
+                        try {
+                            saver = (std::stoi(line.substr(eq + 1)) == 0);
+                            resolved = true;
+                        } catch (...) {}
+                    }
+                    break;
+                }
             }
         }
         if (!self) return;
@@ -1517,8 +1749,21 @@ void ShellBridge::toggleEnergySaver() {
 
     const QString targetProfile = next ? QStringLiteral("power-saver") : QStringLiteral("balanced");
     const std::string acpiMode = next ? "low-power" : "balanced";
+    const int profileIdx = next ? 0 : 1;
+
+    // Persist active power profile to settings daemon so Settings UI stays in sync
+    if (auto sessBus = QDBusConnection::sessionBus(); sessBus.isConnected()) {
+        QDBusMessage smsg = QDBusMessage::createMethodCall(
+            tinexus::common::dbus::qservice::Settings(),
+            tinexus::common::dbus::qpath::Settings(),
+            tinexus::common::dbus::qinterface::Settings(),
+            QStringLiteral("SetValue"));
+        smsg << QStringLiteral("power_profile_idx") << QVariant::fromValue(QDBusVariant(profileIdx));
+        sessBus.asyncCall(smsg);
+    }
+
     QPointer<ShellBridge> self(this);
-    std::thread([self, targetProfile, acpiMode]() {
+    std::thread([self, targetProfile, acpiMode, next]() {
         bool ok = false;
         struct Target { const char* svc; const char* path; const char* iface; };
         const Target targets[] = {
@@ -1541,6 +1786,22 @@ void ShellBridge::toggleEnergySaver() {
                 break;
             }
         }
+        if (!ok) {
+            for (const QDBusConnection& bus : {QDBusConnection::systemBus(), QDBusConnection::sessionBus()}) {
+                if (!bus.isConnected()) continue;
+                QDBusInterface sup(tinexus::common::dbus::qservice::Supervisor(),
+                                   tinexus::common::dbus::qpath::Supervisor(),
+                                   tinexus::common::dbus::qinterface::Supervisor(),
+                                   bus);
+                if (!sup.isValid()) continue;
+                QDBusMessage reply = sup.call(QStringLiteral("SetPowerProfile"), targetProfile);
+                if (reply.type() != QDBusMessage::ErrorMessage && !reply.arguments().isEmpty() &&
+                    reply.arguments().at(0).toBool()) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
         std::error_code ec;
         if (!ok && fs::exists("/usr/bin/powerprofilesctl", ec)) {
             QProcess p;
@@ -1557,6 +1818,28 @@ void ShellBridge::toggleEnergySaver() {
             if (pp.is_open()) {
                 pp << acpiMode << "\n";
                 pp.flush();
+                ok = !pp.fail();
+            }
+        }
+        if (!ok && fs::exists("/sys/devices/system/cpu", ec)) {
+            const char* govCands[2] = { next ? "powersave" : "schedutil", next ? "conservative" : "ondemand" };
+            for (const auto& entry : fs::directory_iterator("/sys/devices/system/cpu", ec)) {
+                const std::string name = entry.path().filename().string();
+                if (name.rfind("cpu", 0) != 0 || name.size() < 4 || !std::isdigit(static_cast<unsigned char>(name[3]))) continue;
+                const fs::path cpufreq = entry.path() / "cpufreq";
+                if (!fs::exists(cpufreq, ec)) continue;
+                std::string avail;
+                std::ifstream af(cpufreq / "scaling_available_governors");
+                if (af.is_open()) std::getline(af, avail);
+                for (const char* g : govCands) {
+                    if (!avail.empty() && avail.find(g) == std::string::npos) continue;
+                    std::ofstream gf(cpufreq / "scaling_governor");
+                    if (gf.is_open()) {
+                        gf << g << "\n";
+                        gf.flush();
+                        break;
+                    }
+                }
             }
         }
         if (self) {
@@ -1850,10 +2133,26 @@ void ShellBridge::setWifiEnabled(bool enabled) {
     std::thread([self, enabled]() {
         int rc = 1;
         run_shell_nmcli({"radio", "wifi", enabled ? "on" : "off"}, 2500, &rc);
+        if (enabled && rc != 0) {
+            std::error_code ec;
+            const char* rfkillBin = fs::exists("/usr/sbin/rfkill", ec) ? "/usr/sbin/rfkill"
+                                 : (fs::exists("/usr/bin/rfkill", ec) ? "/usr/bin/rfkill" : nullptr);
+            if (rfkillBin) {
+                QProcess rf;
+                rf.start(QString::fromLatin1(rfkillBin), {QStringLiteral("unblock"), QStringLiteral("wifi")});
+                rf.waitForFinished(800);
+                run_shell_nmcli({"radio", "wifi", "on"}, 2500, &rc);
+            }
+        }
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, enabled]() {
+        QMetaObject::invokeMethod(self, [self, enabled, rc]() {
             if (!self) return;
-            self->syncWifiState(enabled);
+            if (rc != 0 && enabled) {
+                self->m_wifiErrorMessage = QStringLiteral("Unable to enable Wi-Fi radio");
+                self->m_wifiStatusMessage = self->m_wifiErrorMessage;
+                emit self->wifiChanged();
+            }
+            self->syncWifiState(enabled && rc == 0);
             if (enabled) {
                 QTimer::singleShot(1500, self, [self]() {
                     if (self && self->m_wifiEnabled) {
@@ -2007,14 +2306,19 @@ void ShellBridge::openWifiSettings() {
 }
 
 void ShellBridge::toggleDarkMode() {
-    const QString nextTheme = m_darkMode ? QStringLiteral("Light") : QStringLiteral("Dark");
+    const bool nextDark = !m_darkMode;
+    const QString nextTheme = nextDark ? QStringLiteral("Dark") : QStringLiteral("Light");
+    m_darkMode = nextDark;
+    m_themeMode = nextTheme;
+    emit appearanceChanged();
+
     auto bus = QDBusConnection::sessionBus();
     QDBusMessage msg = QDBusMessage::createMethodCall(
         tinexus::common::dbus::qservice::Settings(),
         tinexus::common::dbus::qpath::Settings(),
         tinexus::common::dbus::qinterface::Settings(),
         QStringLiteral("SetValue"));
-    msg << QStringLiteral("personalization") << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
+    msg << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
     QDBusMessage reply = bus.call(msg);
     if (reply.type() == QDBusMessage::ErrorMessage) {
         QDBusMessage legacyMsg = QDBusMessage::createMethodCall(
@@ -2022,9 +2326,10 @@ void ShellBridge::toggleDarkMode() {
             tinexus::common::dbus::qpath::legacy::Settings(),
             tinexus::common::dbus::qinterface::legacy::Settings(),
             QStringLiteral("SetValue"));
-        legacyMsg << QStringLiteral("personalization") << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
+        legacyMsg << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
         bus.call(legacyMsg);
     }
+    tinexus::common::sync_system_portal_theme(nextDark);
     reloadAppearance();
 }
 
@@ -2299,7 +2604,10 @@ void ShellBridge::requestBlur(bool enable, int radius) {
 }
 
 void ShellBridge::setNotchExpanded(bool exp) {
-    if (exp) closeAllFlyouts();
+    if (exp) {
+        closeAllFlyouts();
+        syncMediaState();
+    }
     if (m_notchExpanded != exp) {
         m_notchExpanded = exp;
         emit notchExpandedChanged();
@@ -2342,7 +2650,7 @@ void ShellBridge::syncActiveNotifications() {
             loaded.prepend(item);
         }
         arg.endArray();
-        if (!loaded.isEmpty()) {
+        if (m_notifications != loaded) {
             m_notifications = loaded;
             emit notificationsChanged();
         }
@@ -2432,30 +2740,117 @@ void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QSt
     }
 }
 
-void ShellBridge::toggleMediaPlayback() {
-    m_mediaPlaying = !m_mediaPlaying;
-    tinexus::log::info("[Shell] Media playback toggled: playing={}", m_mediaPlaying);
+void ShellBridge::syncMediaState() {
+    auto bus = QDBusConnection::sessionBus();
+    QString service;
+    if (bus.isConnected() && bus.interface()) {
+        const QStringList names = bus.interface()->registeredServiceNames().value();
+        for (const QString& n : names) {
+            if (n.startsWith(QStringLiteral("org.mpris.MediaPlayer2."))) {
+                service = n;
+                break;
+            }
+        }
+    }
+    m_activeMprisService = service;
+    if (service.isEmpty()) {
+        const bool ch = m_mediaPlaying || m_mediaTitle != QStringLiteral("No Media Playing");
+        m_mediaPlaying = false;
+        m_mediaTitle = QStringLiteral("No Media Playing");
+        m_mediaArtist = QStringLiteral("No active media player");
+        m_mediaProgress = 0.0;
+        m_mediaTimeStr = QStringLiteral("--:--");
+        if (ch) emit mediaStateChanged();
+        return;
+    }
+
+    QDBusInterface props(service,
+                         QStringLiteral("/org/mpris/MediaPlayer2"),
+                         QStringLiteral("org.freedesktop.DBus.Properties"),
+                         bus);
+    QDBusReply<QDBusVariant> statusRep = props.call(
+        QStringLiteral("Get"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("PlaybackStatus"));
+    const QString status = statusRep.isValid() ? statusRep.value().variant().toString() : QString();
+    const bool playing = (status == QStringLiteral("Playing"));
+
+    QDBusReply<QDBusVariant> metaRep = props.call(
+        QStringLiteral("Get"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("Metadata"));
+    QVariantMap meta;
+    if (metaRep.isValid()) {
+        const QVariant v = metaRep.value().variant();
+        if (v.canConvert<QDBusArgument>()) {
+            v.value<QDBusArgument>() >> meta;
+        } else {
+            meta = v.toMap();
+        }
+    }
+    QString title = meta.value(QStringLiteral("xesam:title")).toString();
+    if (title.isEmpty()) title = service.section(QLatin1Char('.'), 3);
+    const QStringList artists = meta.value(QStringLiteral("xesam:artist")).toStringList();
+    QString artist = artists.isEmpty() ? meta.value(QStringLiteral("xesam:artist")).toString() : artists.join(QStringLiteral(", "));
+    if (artist.isEmpty()) artist = QStringLiteral("Media Player");
+
+    const qint64 lenUs = meta.value(QStringLiteral("mpris:length")).toLongLong();
+    QDBusReply<QDBusVariant> posRep = props.call(
+        QStringLiteral("Get"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("Position"));
+    const qint64 posUs = posRep.isValid() ? posRep.value().variant().toLongLong() : 0;
+    auto fmtTime = [](qint64 sec) -> QString {
+        if (sec < 0) sec = 0;
+        return QStringLiteral("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'));
+    };
+    const qreal prog = (lenUs > 0) ? std::clamp<qreal>(static_cast<qreal>(posUs) / static_cast<qreal>(lenUs), 0.0, 1.0) : 0.0;
+    const QString timeStr = (lenUs > 0)
+        ? (fmtTime(posUs / 1000000) + QStringLiteral(" / ") + fmtTime(lenUs / 1000000))
+        : (playing ? QStringLiteral("Playing") : QStringLiteral("Paused"));
+
+    m_mediaPlaying = playing;
+    m_mediaTitle = title;
+    m_mediaArtist = artist;
+    m_mediaProgress = prog;
+    m_mediaTimeStr = timeStr;
     emit mediaStateChanged();
+}
+
+void ShellBridge::toggleMediaPlayback() {
+    syncMediaState();
+    if (m_activeMprisService.isEmpty()) return;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        m_activeMprisService,
+        QStringLiteral("/org/mpris/MediaPlayer2"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("PlayPause"));
+    QDBusConnection::sessionBus().asyncCall(msg);
+    QTimer::singleShot(150, this, &ShellBridge::syncMediaState);
 }
 
 void ShellBridge::nextMediaTrack() {
-    m_mediaTitle = QStringLiteral("Solaris Echo");
-    m_mediaArtist = QStringLiteral("Tinexus Synthwave");
-    m_mediaProgress = 0.15;
-    m_mediaTimeStr = QStringLiteral("0:32 / 4:10");
-    m_mediaPlaying = true;
-    tinexus::log::info("[Shell] Next media track: {}", m_mediaTitle.toStdString());
-    emit mediaStateChanged();
+    syncMediaState();
+    if (m_activeMprisService.isEmpty()) return;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        m_activeMprisService,
+        QStringLiteral("/org/mpris/MediaPlayer2"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("Next"));
+    QDBusConnection::sessionBus().asyncCall(msg);
+    QTimer::singleShot(200, this, &ShellBridge::syncMediaState);
 }
 
 void ShellBridge::prevMediaTrack() {
-    m_mediaTitle = QStringLiteral("Neon Horizon");
-    m_mediaArtist = QStringLiteral("Aura Collective");
-    m_mediaProgress = 0.85;
-    m_mediaTimeStr = QStringLiteral("3:15 / 3:50");
-    m_mediaPlaying = true;
-    tinexus::log::info("[Shell] Previous media track: {}", m_mediaTitle.toStdString());
-    emit mediaStateChanged();
+    syncMediaState();
+    if (m_activeMprisService.isEmpty()) return;
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        m_activeMprisService,
+        QStringLiteral("/org/mpris/MediaPlayer2"),
+        QStringLiteral("org.mpris.MediaPlayer2.Player"),
+        QStringLiteral("Previous"));
+    QDBusConnection::sessionBus().asyncCall(msg);
+    QTimer::singleShot(200, this, &ShellBridge::syncMediaState);
 }
 
 void ShellBridge::setupIpcdClient() {
@@ -2505,7 +2900,8 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
@@ -2613,6 +3009,9 @@ void ShellBridge::onIpcdReadyRead() {
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE)) {
+            tinexus::log::info("[Shell] Received CLIPBOARD_HISTORY_TOGGLE (Super+V)");
+            toggleClipboardHistory();
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::FocusedWindowPayload)) {
             tinexus::ipcd::protocol::FocusedWindowPayload pld{};

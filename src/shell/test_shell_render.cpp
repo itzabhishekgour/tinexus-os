@@ -29,8 +29,8 @@ int main(int argc, char* argv[]) {
     QStringList fontPaths = {
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Regular.ttf"),
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Bold.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Regular.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Bold.ttf")
+        QStringLiteral("assets/fonts/Inter-Regular.ttf"),
+        QStringLiteral("assets/fonts/Inter-Bold.ttf")
     };
     for (const auto& fp : fontPaths) {
         if (QFileInfo::exists(fp)) {
@@ -51,11 +51,11 @@ int main(int argc, char* argv[]) {
 
     QString qmlPath;
     QStringList candidates = {
-        QStringLiteral("/workspace/src/shell/qml/DesktopShellWindow.qml"),
-        QStringLiteral("/usr/share/tinexus/shell/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/shell/qml/DesktopShellWindow.qml"),
-        QStringLiteral("src/shell/qml/DesktopShellWindow.qml")
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/shell/qml/DesktopShellWindow.qml"),
+        QStringLiteral("src/shell/qml/DesktopShellWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/shell/qml/DesktopShellWindow.qml")
     };
     for (const auto& cand : candidates) {
         if (QFileInfo::exists(cand)) {

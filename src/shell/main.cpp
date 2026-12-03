@@ -20,6 +20,7 @@
 #include <cmath>
 
 #include <QtCore/QEvent>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QTimer>
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
@@ -35,10 +36,14 @@ protected:
     bool eventFilter(QObject* obj, QEvent* ev) override {
         if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::ActivationChange) {
             if (m_win && !m_win->isActive() && m_bridge) {
+                if (m_bridge->clipboardHistoryOpen() && !m_win->property("allowFocusDismiss").toBool()) {
+                    return QObject::eventFilter(obj, ev);
+                }
                 bool anyOpen = m_bridge->logoMenuOpen() || m_bridge->appMenuOpen() ||
                                m_bridge->calendarOpen() || m_bridge->notificationsOpen() ||
                                m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
-                               m_bridge->wifiFlyoutOpen() ||
+                               m_bridge->wifiFlyoutOpen() || m_bridge->auraHubOpen() ||
+                               m_bridge->clipboardHistoryOpen() ||
                                m_bridge->rebootConfirmationOpen() || m_bridge->shutdownConfirmationOpen() ||
                                m_bridge->powerMenuOpen() || m_bridge->notchExpanded();
                 if (anyOpen && !m_bridge->aptUpdateOpen()) {
@@ -75,8 +80,8 @@ int main(int argc, char* argv[]) {
     QStringList fontPaths = {
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Regular.ttf"),
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Bold.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Regular.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Bold.ttf")
+        QStringLiteral("assets/fonts/Inter-Regular.ttf"),
+        QStringLiteral("assets/fonts/Inter-Bold.ttf")
     };
     for (const auto& fp : fontPaths) {
         if (QFileInfo::exists(fp)) {
@@ -99,9 +104,9 @@ int main(int argc, char* argv[]) {
 
     QString qmlPath;
     QStringList candidates = {
-        QStringLiteral("/workspace/src/shell/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/shell/qml/DesktopShellWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/shell/qml/DesktopShellWindow.qml"),
         QStringLiteral("src/shell/qml/DesktopShellWindow.qml"),
         QStringLiteral("/usr/share/tinexus/shell/qml/DesktopShellWindow.qml")
     };
@@ -155,10 +160,10 @@ int main(int argc, char* argv[]) {
         // synchronized so blur & pointer routing follow animated flyouts cleanly.
 
         constexpr int kBarH = 32; // flat bar height (exclusive zone)
-        bool lastShellKbInteractive = false;
+        int lastShellKbMode = 0;
 
         // Lambda: compute and apply the exact compound mask for current state
-        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbInteractive]() {
+        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode]() {
             int w  = window->width();
             int cx = w / 2;
             QRegion mask;
@@ -195,8 +200,8 @@ int main(int argc, char* argv[]) {
                                 mask += clipped;
                             }
                             added = true;
-                        } else if (host) {
-                            // Host intentionally hidden / waiting to fade in: do not add fallback rect
+                        } else if (host && !isOpen) {
+                            // Host intentionally hidden / closing smoothly: do not add fallback rect
                             added = true;
                         }
                     }
@@ -215,32 +220,53 @@ int main(int argc, char* argv[]) {
             addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
             addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
             addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
+            addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
             addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
             addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
             addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            const bool wantExclusiveKb = bridge.clipboardHistoryOpen();
             const bool wantKbInteractive =
+                wantExclusiveKb ||
                 bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
                 bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
                 bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
                 bridge.auraHubOpen() ||
                 bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
                 bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
-            if (wantKbInteractive != lastShellKbInteractive) {
-                lastShellKbInteractive = wantKbInteractive;
+            const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
+            if (kbMode != lastShellKbMode) {
+                lastShellKbMode = kbMode;
+                if (wantExclusiveKb) {
+                    window->setProperty("allowFocusDismiss", false);
+                    QTimer::singleShot(300, window, [window]() {
+                        window->setProperty("allowFocusDismiss", true);
+                    });
+                } else {
+                    window->setProperty("allowFocusDismiss", true);
+                }
                 if (auto* lsShell = LayerShellQt::Window::get(window)) {
                     lsShell->setKeyboardInteractivity(
-                        wantKbInteractive
-                            ? LayerShellQt::Window::KeyboardInteractivityOnDemand
-                            : LayerShellQt::Window::KeyboardInteractivityNone);
+                        wantExclusiveKb
+                            ? LayerShellQt::Window::KeyboardInteractivityExclusive
+                            : (wantKbInteractive
+                                ? LayerShellQt::Window::KeyboardInteractivityOnDemand
+                                : LayerShellQt::Window::KeyboardInteractivityNone));
                 }
             }
+#else
+            Q_UNUSED(lastShellKbMode);
 #endif
 
             window->setMask(mask);
             window->requestUpdate();
             bridge.syncBlurRegion(mask);
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            if (wantExclusiveKb && !window->isActive()) {
+                window->requestActivate();
+            }
+#endif
             tinexus::log::debug("[shell] Applied dynamic compound input/blur mask (rect count={})", mask.rectCount());
         };
 

@@ -14,7 +14,7 @@ Window {
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
-        bridge.auraHubOpen ||
+        bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
         bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )
@@ -24,6 +24,7 @@ Window {
         calFlyoutHost.animatingVisible || notifFlyoutHost.animatingVisible ||
         volFlyoutHost.animatingVisible || briFlyoutHost.animatingVisible ||
         wifiFlyoutHost.animatingVisible || auraHubFlyoutHost.animatingVisible ||
+        clipFlyoutHost.animatingVisible ||
         powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
@@ -44,9 +45,34 @@ Window {
     }
 
     // Auto-dismiss open flyouts when shell window loses focus to an application window
-    // (Exempt active APT update dialog so Polkit password prompts do not close it)
+    // (Exempt active APT update dialog so Polkit password prompts do not close it,
+    //  and avoid dismissing clipboardHistoryOpen during its initial activation handoff.)
+    property bool clipboardFocusArmed: false
+    Connections {
+        target: typeof bridge !== "undefined" ? bridge : null
+        function onFlyoutStateChanged() {
+            if (bridge.clipboardHistoryOpen) {
+                rootWindow.clipboardFocusArmed = false;
+                clipboardArmTimer.restart();
+            } else {
+                rootWindow.clipboardFocusArmed = false;
+                clipboardArmTimer.stop();
+            }
+        }
+    }
+    Timer {
+        id: clipboardArmTimer
+        interval: 300
+        onTriggered: rootWindow.clipboardFocusArmed = true
+    }
     onActiveChanged: {
+        if (active && typeof bridge !== "undefined" && bridge.clipboardHistoryOpen) {
+            clipboardFocusArmed = true;
+        }
         if (!active && anyFlyoutOpen && typeof bridge !== "undefined" && !bridge.aptUpdateOpen) {
+            if (bridge.clipboardHistoryOpen && !clipboardFocusArmed) {
+                return;
+            }
             bridge.closeAllFlyouts();
         }
     }
@@ -479,6 +505,23 @@ Window {
                     id: auraHubFlyout
                     objectName: "auraHubFlyout"
                     visible: true
+                }
+            }
+        }
+
+        // ── Super+V Clipboard History Popover ───────────────────────
+        FlyoutHost {
+            id: clipFlyoutHost
+            readonly property real pad: 18
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 56 - pad
+            open: typeof bridge !== "undefined" && bridge.clipboardHistoryOpen
+            sourceComponent: Component {
+                ClipboardHistoryFlyout {
+                    id: clipboardFlyout
+                    objectName: "clipboardFlyout"
+                    visible: true
+                    Component.onCompleted: forceActiveFocus()
                 }
             }
         }

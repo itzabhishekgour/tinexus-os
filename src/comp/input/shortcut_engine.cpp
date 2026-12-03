@@ -36,6 +36,7 @@ constexpr uint32_t KEY_K             = 37;
 constexpr uint32_t KEY_L             = 38;
 constexpr uint32_t KEY_F             = 33;
 constexpr uint32_t KEY_SPACE         = 57;
+constexpr uint32_t KEY_V             = 47;
 constexpr uint32_t KEY_F1            = 59;
 constexpr uint32_t KEY_F4            = 62;
 constexpr uint32_t KEY_F10           = 68;
@@ -251,6 +252,7 @@ void ShortcutEngine::reset_defaults() {
     // App Launchers
     add("open_terminal", MOD_LOGO, KEY_RETURN, SYM_Return);
     add("open_files", MOD_LOGO, KEY_E, 'e', 'E');
+    add("clipboard_history", MOD_LOGO, KEY_V, 'v', 'V');
 
     // Switchers & Spaces
     add("alttab_prev", MOD_ALT | MOD_SHIFT, KEY_TAB, SYM_Tab, SYM_ISO_Left_Tab);

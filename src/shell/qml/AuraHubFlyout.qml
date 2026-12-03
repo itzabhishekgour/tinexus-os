@@ -20,6 +20,13 @@ Item {
     property int selectedDay: -1
     property var currentDate: new Date()
 
+    Connections {
+        target: typeof bridge !== "undefined" ? bridge : null
+        function onTimeChanged() {
+            root.currentDate = new Date()
+        }
+    }
+
     readonly property var displayedDate: new Date(currentDate.getFullYear(), currentDate.getMonth() + monthOffset, 1)
     readonly property int displayedYear: displayedDate.getFullYear()
     readonly property int displayedMonth: displayedDate.getMonth()
@@ -118,6 +125,7 @@ Item {
                         onClicked: {
                             if (typeof bridge !== "undefined") {
                                 bridge.launchApp("tinexus-settings-ui")
+                                bridge.closeAllFlyouts()
                             }
                         }
                     }
@@ -263,7 +271,11 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (typeof bridge !== "undefined") {
-                                bridge.toggleBluetooth()
+                                if (bridge.bluetoothAvailable) {
+                                    bridge.toggleBluetooth()
+                                } else {
+                                    bridge.openBluetoothSettings()
+                                }
                             }
                         }
                     }
@@ -420,11 +432,17 @@ Item {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        Image {
-                            Layout.preferredWidth: 15
-                            Layout.preferredHeight: 15
-                            fillMode: Image.PreserveAspectFit
-                            source: "image://icon/display-brightness-symbolic?color=" + root.pal.warning
+                        Item {
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 15
+                                height: 15
+                                fillMode: Image.PreserveAspectFit
+                                source: "image://icon/display-brightness-symbolic?color=" + root.pal.warning
+                            }
                         }
 
                         TinexusSlider {
@@ -463,16 +481,26 @@ Item {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        Image {
-                            Layout.preferredWidth: 15
-                            Layout.preferredHeight: 15
-                            fillMode: Image.PreserveAspectFit
-                            source: "image://icon/" + ((typeof bridge !== "undefined" && (bridge.soundMuted || hubVolSlider._liveValue === 0))
-                                ? "audio-volume-muted-symbolic?color=" + root.pal.error
-                                : "audio-volume-high-symbolic?color=" + root.acc.primary)
+                        Rectangle {
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
+                            radius: 6
+                            color: volMuteMouse.containsMouse ? root.pal.hoverFill : "transparent"
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 15
+                                height: 15
+                                fillMode: Image.PreserveAspectFit
+                                source: "image://icon/" + ((typeof bridge !== "undefined" && (bridge.soundMuted || hubVolSlider._liveValue === 0))
+                                    ? "audio-volume-muted-symbolic?color=" + root.pal.error
+                                    : "audio-volume-high-symbolic?color=" + root.acc.primary)
+                            }
 
                             MouseArea {
+                                id: volMuteMouse
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (typeof bridge !== "undefined") bridge.soundMuted = !bridge.soundMuted
@@ -538,6 +566,30 @@ Item {
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                             Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            visible: root.monthOffset !== 0
+                            Layout.preferredWidth: todayBtnTxt.implicitWidth + 10
+                            Layout.preferredHeight: 18
+                            radius: 9
+                            color: todayBtnMouse.containsMouse ? root.pal.hoverFill : root.acc.selected_tint
+                            Text {
+                                id: todayBtnTxt
+                                anchors.centerIn: parent
+                                text: "Today"
+                                color: root.acc.primary
+                                font.family: "Inter"
+                                font.pixelSize: 9
+                                font.weight: Font.DemiBold
+                            }
+                            MouseArea {
+                                id: todayBtnMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { root.monthOffset = 0; root.selectedDay = -1 }
+                            }
                         }
 
                         Rectangle {

@@ -36,6 +36,7 @@ public:
     void notify_workspace_state();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
     void notify_power_dialog_requested();
+    void notify_clipboard_history_requested();
     void query_dock_icon_position(const std::string& app_id);
 
     [[nodiscard]] const std::string& wayland_display() const noexcept;

@@ -412,6 +412,17 @@ bool TinexusServer::initialize() {
                 return;
             }
 
+            // ── Clipboard History Popover: Super+V ──────────────────────────
+            if (shortcut_name == "clipboard_history") {
+                if (m_backend->is_locked()) {
+                    log::warn("[Server] clipboard_history blocked — screen is locked.");
+                    return;
+                }
+                log::info("[Server] Super+V — toggling clipboard history popover");
+                notify_clipboard_history_requested();
+                return;
+            }
+
             // ── Multimedia Shortcuts ──────────────────────────────────────────
             if (shortcut_name == "volume_up") {
                 int vol = tinexus::hardware::AudioUtils::step_volume(+5);
@@ -625,7 +636,20 @@ void TinexusServer::setup_ipc_connection() {
 int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
     auto* srv = static_cast<TinexusServer*>(data);
     if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) {
-        log::warn("[Server] IPC socket error/hangup");
+        log::warn("[Server] IPC socket error/hangup — closing and scheduling reconnect");
+        if (fd >= 0) {
+            close(fd);
+        }
+        if (srv) {
+            srv->m_ipc_socket = -1;
+            if (!srv->m_ipc_retry_timer && srv->m_wl_loop) {
+                srv->m_ipc_retry_count = 0;
+                srv->m_ipc_retry_timer = wl_event_loop_add_timer(srv->m_wl_loop, handle_ipc_retry_timer, srv);
+                if (srv->m_ipc_retry_timer) {
+                    wl_event_source_timer_update(srv->m_ipc_retry_timer, 500);
+                }
+            }
+        }
         return 0;
     }
     
@@ -947,6 +971,21 @@ void TinexusServer::notify_power_dialog_requested() {
     hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
     hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
     hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST);
+    hdr.payload_len = 0;
+
+    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+void TinexusServer::notify_clipboard_history_requested() {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    tinexus::ipcd::protocol::Header hdr{};
+    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE);
     hdr.payload_len = 0;
 
     send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);

@@ -63,11 +63,10 @@ public:
             QStringLiteral("/usr/share/tinexus"),
             QStringLiteral("/usr/share/tinexus/logo"),
             QStringLiteral("/usr/share/pixmaps"),
-            QStringLiteral("/workspace/assets/logo"),
-            QStringLiteral("/workspace/assets"),
             QDir::currentPath() + QStringLiteral("/assets/logo"),
             QDir::currentPath() + QStringLiteral("/assets"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../share/tinexus")
         };
 
