@@ -7,7 +7,7 @@ string(STRIP "${TINEXUS_VERSION_RAW}" TINEXUS_VERSION)
 project(TinexusPlatform
     VERSION ${TINEXUS_VERSION}
     DESCRIPTION "Tinexus Wayland Desktop Platform"
-    HOMEPAGE_URL "https://github.com/tinexus/tinexus"
+    HOMEPAGE_URL "https://github.com/itzabhishekgour/TinexusShell"
     LANGUAGES C CXX
 )
 
@@ -80,8 +80,6 @@ add_subdirectory(protocols)
 add_subdirectory(src)
 add_subdirectory(sdk)
 add_subdirectory(tools)
-add_subdirectory(examples)
-add_subdirectory(benchmarks)
 
 if(BUILD_TESTING)
     enable_testing()

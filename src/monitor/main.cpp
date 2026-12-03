@@ -34,8 +34,8 @@ int main(int argc, char* argv[]) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/MonitorWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/monitor/qml/MonitorWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("src/monitor/qml/MonitorWindow.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("/usr/share/tinexus/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("/usr/share/tinexus-monitor/qml/MonitorWindow.qml")
     };

@@ -18,13 +18,15 @@ void test_proc_memory_parsing() {
 
 void test_proc_cpu_parsing() {
     tinexus::monitor::CpuParser parser;
-    auto cores = parser.parse_cpu_usage();
+    float agg = 0.0f;
+    auto cores = parser.parse_cpu_usage(agg);
     assert(!cores.empty());
     std::cout << "[PASS] test_proc_cpu_parsing\n";
 }
 
 void test_process_tree_discovery() {
-    auto procs = tinexus::monitor::ProcessTree::discover_processes();
+    tinexus::monitor::ProcessTree tree;
+    auto procs = tree.discover_processes();
     assert(!procs.empty());
 
     bool found_init_or_systemd = false;

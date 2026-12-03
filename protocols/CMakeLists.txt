@@ -14,6 +14,7 @@ set(PROTOCOL_XMLS
     wlr-layer-shell-unstable-v1.xml
     org-kde-kwin-blur.xml
     wlr-foreign-toplevel-management-unstable-v1.xml
+    wlr-data-control-unstable-v1.xml
 )
 
 foreach(xml ${PROTOCOL_XMLS})

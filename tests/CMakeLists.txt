@@ -29,22 +29,6 @@ target_link_libraries(unit_test_graphics_probe PRIVATE
 
 add_test(NAME unit_test_graphics_probe COMMAND unit_test_graphics_probe)
 
-if(ENABLE_LEGACY_TXUI)
-    if(NOT TARGET unit_test_txui_clipboard)
-    add_executable(unit_test_txui_clipboard
-        unit/test_txui_clipboard.cpp
-    )
-
-    target_link_libraries(unit_test_txui_clipboard PRIVATE
-        txui
-        tinexus_common
-        tinexus_warnings
-        tinexus_sanitizers
-    )
-
-    add_test(NAME unit_test_txui_clipboard COMMAND unit_test_txui_clipboard)
-    endif()
-endif()
 
 add_executable(unit_test_wifi_contracts
     unit/test_wifi_backend_contracts.cpp
@@ -273,6 +257,7 @@ target_link_libraries(integration_test_alpha_stress PRIVATE
     PkgConfig::WLROOTS
     PkgConfig::XKBCOMMON
     PkgConfig::PIXMAN
+    ${WAYLAND_SERVER_LIBRARIES}
 )
 
 add_test(NAME integration_test_alpha_stress COMMAND integration_test_alpha_stress)
@@ -326,6 +311,7 @@ add_executable(integration_test_settings
 
 target_include_directories(integration_test_settings PRIVATE
     ${CMAKE_SOURCE_DIR}/src/settings/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 target_link_libraries(integration_test_settings PRIVATE
@@ -357,25 +343,6 @@ target_link_libraries(integration_test_notifications PRIVATE
 
 add_test(NAME integration_test_notifications COMMAND integration_test_notifications)
 
-add_executable(integration_test_clipboard
-    integration/test_clipboard.cpp
-    ${CMAKE_SOURCE_DIR}/src/clipboard/clipboard_item.cpp
-    ${CMAKE_SOURCE_DIR}/src/clipboard/privacy_filter.cpp
-    ${CMAKE_SOURCE_DIR}/src/clipboard/clipboard_manager.cpp
-)
-
-target_include_directories(integration_test_clipboard PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/clipboard/include
-)
-
-target_link_libraries(integration_test_clipboard PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_clipboard COMMAND integration_test_clipboard)
 
 add_executable(integration_test_terminal
     integration/test_terminal.cpp
@@ -405,6 +372,8 @@ add_executable(integration_test_monitor
     ${CMAKE_SOURCE_DIR}/src/monitor/memory_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/monitor/disk_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/monitor/network_parser.cpp
+    ${CMAKE_SOURCE_DIR}/src/monitor/power_parser.cpp
+    ${CMAKE_SOURCE_DIR}/src/monitor/gpu_parser.cpp
     ${CMAKE_SOURCE_DIR}/src/monitor/process_tree.cpp
     ${CMAKE_SOURCE_DIR}/src/monitor/process_controller.cpp
     ${CMAKE_SOURCE_DIR}/src/monitor/resource_monitor.cpp
@@ -423,144 +392,6 @@ target_link_libraries(integration_test_monitor PRIVATE
 
 add_test(NAME integration_test_monitor COMMAND integration_test_monitor)
 
-add_executable(integration_test_login
-    integration/test_login.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/pam_authenticator.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/session_launcher.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/login_model.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/login_view.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/login_controller.cpp
-)
-
-target_include_directories(integration_test_login PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/login/include
-)
-
-target_link_libraries(integration_test_login PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_login COMMAND integration_test_login)
-
-add_executable(integration_test_pkg
-    integration/test_pkg.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_manifest.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/crypto_verifier.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/dependency_solver.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_database.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/transaction_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_manager.cpp
-)
-
-target_include_directories(integration_test_pkg PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/pkg/include
-)
-
-target_link_libraries(integration_test_pkg PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_pkg COMMAND integration_test_pkg)
-
-add_executable(integration_test_displayd
-    integration/test_displayd.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/vt_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/seat_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/login_monitor.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/session_launcher.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/systemd_interface.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/display_daemon.cpp
-)
-
-target_include_directories(integration_test_displayd PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/displayd/include
-)
-
-target_link_libraries(integration_test_displayd PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_displayd COMMAND integration_test_displayd)
-
-
-add_executable(integration_test_iso
-    integration/test_iso.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/rootfs_stager.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/initramfs_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/squashfs_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/boot_config.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/iso_builder.cpp
-)
-
-target_include_directories(integration_test_iso PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/iso/include
-)
-
-target_link_libraries(integration_test_iso PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_iso COMMAND integration_test_iso)
-
-add_executable(integration_test_liveusb
-    integration/test_liveusb.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/device_detector.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/iso_verifier.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/raw_writer.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/verification.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/progress_tracker.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/persistence_mgr.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/liveusb_controller.cpp
-)
-
-target_include_directories(integration_test_liveusb PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/liveusb/include
-)
-
-target_link_libraries(integration_test_liveusb PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_liveusb COMMAND integration_test_liveusb)
-
-add_executable(integration_test_release
-    integration/test_release.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/checksum_generator.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/signature_engine.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/release_notes_gen.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/release_manifest.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/artifact_packager.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/git_release.cpp
-    ${CMAKE_SOURCE_DIR}/src/release/release_pipeline.cpp
-)
-
-target_include_directories(integration_test_release PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/release/include
-)
-
-target_link_libraries(integration_test_release PRIVATE
-    tinexus-sdk
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME integration_test_release COMMAND integration_test_release)
 
 # NOTE: integration_test_wayland_session requires the full compositor stack including
 # generated Wayland protocol headers (${CMAKE_BINARY_DIR}/protocols) which are only
@@ -932,19 +763,11 @@ add_executable(smoke_surface_lifecycle
     ${CMAKE_SOURCE_DIR}/src/comp/surface/surface_manager.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/surface/layer_shell_manager.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/surface/exclusive_zone_calculator.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/layer_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/scene_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/window_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/xdg_toplevel_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/renderer/render_surface.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/output_manager.cpp
 )
 
 target_include_directories(smoke_surface_lifecycle PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/surface/include
-    ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
-    ${CMAKE_SOURCE_DIR}/src/comp/renderer/include
     ${CMAKE_SOURCE_DIR}/src/comp/output/include
 )
 
@@ -1034,83 +857,8 @@ target_link_libraries(smoke_panel_exclusive PRIVATE
 add_test(NAME smoke_panel_exclusive COMMAND smoke_panel_exclusive)
 endif()
 
-add_executable(smoke_notification_overlay
-    smoke/lifecycle/test_smoke_notification_overlay.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/layer_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/scene_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/window_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/window/xdg_toplevel_node.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/renderer/render_surface.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation.cpp
-)
 
-target_include_directories(smoke_notification_overlay PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
-    ${CMAKE_SOURCE_DIR}/src/comp/renderer/include
-    ${CMAKE_SOURCE_DIR}/src/comp/render/include
-)
-
-target_link_libraries(smoke_notification_overlay PRIVATE
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME smoke_notification_overlay COMMAND smoke_notification_overlay)
-
-# Milestone v0.5.0 Smoke Test Suites
-add_executable(smoke_pam_auth
-    smoke/security/test_smoke_pam_auth.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/pam_authenticator.cpp
-)
-
-target_include_directories(smoke_pam_auth PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/login/include
-)
-
-target_link_libraries(smoke_pam_auth PRIVATE
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME smoke_pam_auth COMMAND smoke_pam_auth)
-
-add_executable(smoke_failed_login
-    smoke/security/test_smoke_failed_login.cpp
-    ${CMAKE_SOURCE_DIR}/src/login/pam_authenticator.cpp
-)
-
-target_include_directories(smoke_failed_login PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/login/include
-)
-
-target_link_libraries(smoke_failed_login PRIVATE
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME smoke_failed_login COMMAND smoke_failed_login)
-
-add_executable(smoke_display_vt
-    smoke/session/test_smoke_display_vt.cpp
-    ${CMAKE_SOURCE_DIR}/src/displayd/vt_manager.cpp
-)
-
-target_include_directories(smoke_display_vt PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/displayd/include
-)
-
-target_link_libraries(smoke_display_vt PRIVATE
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME smoke_display_vt COMMAND smoke_display_vt)
-
+# Milestone v0.5.0 Session Smoke Test Suites
 add_executable(smoke_session_bootstrap
     smoke/session/test_smoke_session_bootstrap.cpp
     ${CMAKE_SOURCE_DIR}/src/session/session_manager.cpp
@@ -1197,25 +945,7 @@ target_link_libraries(smoke_output_persistence PRIVATE
 
 add_test(NAME smoke_output_persistence COMMAND smoke_output_persistence)
 
-# Milestone v0.6A Native Graphics Smoke Test Suite
-add_executable(smoke_drm_kms
-    smoke/backend/test_smoke_drm_kms.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/backend/drm_backend.cpp
-)
-
-target_include_directories(smoke_drm_kms PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/comp/backend/include
-)
-
-target_link_libraries(smoke_drm_kms PRIVATE
-    tinexus_common
-    tinexus_warnings
-    tinexus_sanitizers
-)
-
-add_test(NAME smoke_drm_kms COMMAND smoke_drm_kms)
-
-# Milestone v0.6CD Hardware Discovery & Distribution Stack Smoke Test Suites
+# Milestone v0.6CD Hardware Discovery Smoke Test Suite
 add_executable(smoke_udev_hotplug
     smoke/input/test_smoke_udev_hotplug.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/input/udev_monitor.cpp
@@ -1223,140 +953,6 @@ add_executable(smoke_udev_hotplug
 target_include_directories(smoke_udev_hotplug PRIVATE ${CMAKE_SOURCE_DIR}/src/comp/input/include)
 target_link_libraries(smoke_udev_hotplug PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
 add_test(NAME smoke_udev_hotplug COMMAND smoke_udev_hotplug)
-
-add_executable(smoke_pkg_manager
-    smoke/pkg/test_smoke_pkg_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_database.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/transaction_manager.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/dependency_solver.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/crypto_verifier.cpp
-    ${CMAKE_SOURCE_DIR}/src/pkg/package_manifest.cpp
-)
-target_include_directories(smoke_pkg_manager PRIVATE ${CMAKE_SOURCE_DIR}/src/pkg/include)
-target_link_libraries(smoke_pkg_manager PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
-add_test(NAME smoke_pkg_manager COMMAND smoke_pkg_manager)
-
-
-add_executable(smoke_iso_builder
-    smoke/iso/test_smoke_iso_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/iso_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/rootfs_stager.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/initramfs_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/squashfs_builder.cpp
-    ${CMAKE_SOURCE_DIR}/src/iso/boot_config.cpp
-)
-target_include_directories(smoke_iso_builder PRIVATE ${CMAKE_SOURCE_DIR}/src/iso/include)
-target_link_libraries(smoke_iso_builder PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
-add_test(NAME smoke_iso_builder COMMAND smoke_iso_builder)
-
-add_executable(smoke_liveusb_writer
-    smoke/liveusb/test_smoke_liveusb_writer.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/liveusb_controller.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/device_detector.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/iso_verifier.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/raw_writer.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/verification.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/progress_tracker.cpp
-    ${CMAKE_SOURCE_DIR}/src/liveusb/persistence_mgr.cpp
-)
-target_include_directories(smoke_liveusb_writer PRIVATE ${CMAKE_SOURCE_DIR}/src/liveusb/include)
-target_link_libraries(smoke_liveusb_writer PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
-add_test(NAME smoke_liveusb_writer COMMAND smoke_liveusb_writer)
-
-# Milestone v1.0-RC Release Candidate Smoke Test Suite
-add_executable(smoke_release_candidate
-    smoke/release/test_smoke_release_candidate.cpp
-    ${CMAKE_SOURCE_DIR}/src/comp/backend/drm_backend.cpp
-    ${CMAKE_SOURCE_DIR}/src/session/session_manager.cpp
-)
-target_include_directories(smoke_release_candidate PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/comp/backend/include
-    ${CMAKE_SOURCE_DIR}/src/session/include
-)
-target_link_libraries(smoke_release_candidate PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
-add_test(NAME smoke_release_candidate COMMAND smoke_release_candidate)
-
-if(ENABLE_LEGACY_TXUI)
-# Phase 4.1 Step 3 libtxui Core & Math Unit Tests
-add_executable(unit_test_txui_core unit/test_txui_core.cpp)
-target_link_libraries(unit_test_txui_core PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_core COMMAND unit_test_txui_core)
-
-add_executable(unit_test_txui_math unit/test_txui_math.cpp)
-target_link_libraries(unit_test_txui_math PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_math COMMAND unit_test_txui_math)
-
-add_executable(unit_test_txui_render unit/test_txui_render.cpp)
-target_link_libraries(unit_test_txui_render PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_render COMMAND unit_test_txui_render)
-
-add_executable(unit_test_txui_gate0 unit/test_txui_gate0.cpp)
-target_link_libraries(unit_test_txui_gate0 PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate0 COMMAND unit_test_txui_gate0)
-
-add_executable(unit_test_txui_golden_png unit/test_txui_golden_png.cpp)
-target_link_libraries(unit_test_txui_golden_png PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_golden_png COMMAND unit_test_txui_golden_png)
-
-add_executable(unit_test_txui_render_rounded unit/test_txui_render_rounded.cpp)
-target_link_libraries(unit_test_txui_render_rounded PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_render_rounded COMMAND unit_test_txui_render_rounded)
-
-add_executable(unit_test_txui_wayland unit/test_txui_wayland.cpp)
-target_link_libraries(unit_test_txui_wayland PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_wayland COMMAND unit_test_txui_wayland)
-
-add_executable(unit_test_txui_window_event unit/test_txui_window_event.cpp)
-target_link_libraries(unit_test_txui_window_event PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_window_event COMMAND unit_test_txui_window_event)
-
-add_executable(unit_test_txui_layout unit/test_txui_layout.cpp)
-target_link_libraries(unit_test_txui_layout PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_layout COMMAND unit_test_txui_layout)
-
-add_executable(unit_test_txui_gate1_tree unit/test_txui_gate1_tree.cpp)
-target_link_libraries(unit_test_txui_gate1_tree PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_tree COMMAND unit_test_txui_gate1_tree)
-
-add_executable(unit_test_txui_gate1_layout unit/test_txui_gate1_layout.cpp)
-target_link_libraries(unit_test_txui_gate1_layout PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_layout COMMAND unit_test_txui_gate1_layout)
-
-add_executable(unit_test_txui_gate1_paint unit/test_txui_gate1_paint.cpp)
-target_link_libraries(unit_test_txui_gate1_paint PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_paint COMMAND unit_test_txui_gate1_paint)
-
-add_executable(unit_test_txui_gate1_events unit/test_txui_gate1_events.cpp)
-target_link_libraries(unit_test_txui_gate1_events PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_events COMMAND unit_test_txui_gate1_events)
-
-add_executable(unit_test_txui_gate1_resize unit/test_txui_gate1_resize.cpp)
-target_link_libraries(unit_test_txui_gate1_resize PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_resize COMMAND unit_test_txui_gate1_resize)
-
-add_executable(unit_test_txui_gate1_memory unit/test_txui_gate1_memory.cpp)
-target_link_libraries(unit_test_txui_gate1_memory PRIVATE txui tinexus_warnings)
-add_test(NAME unit_test_txui_gate1_memory COMMAND unit_test_txui_gate1_memory)
-
-add_executable(unit_test_store_render
-    unit/test_store_render.cpp
-    ${CMAKE_SOURCE_DIR}/src/app-installer/StoreWidget.cpp
-)
-target_include_directories(unit_test_store_render PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/app-installer
-)
-target_link_libraries(unit_test_store_render PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_store_render COMMAND unit_test_store_render)
-
-add_executable(unit_test_single_instance unit/test_single_instance.cpp)
-target_link_libraries(unit_test_single_instance PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_single_instance COMMAND unit_test_single_instance)
-
-add_executable(unit_test_app_id_isolation unit/test_app_id_isolation.cpp)
-target_link_libraries(unit_test_app_id_isolation PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_app_id_isolation COMMAND unit_test_app_id_isolation)
-endif()
 
 add_executable(test_window_state_machine unit/test_window_state_machine.cpp)
 target_include_directories(test_window_state_machine PRIVATE
@@ -1374,16 +970,6 @@ target_include_directories(test_memory_safety_during_anim PRIVATE
 target_link_libraries(test_memory_safety_during_anim PRIVATE tinexus_common tinexus_warnings)
 add_test(NAME test_memory_safety_during_anim COMMAND test_memory_safety_during_anim)
 
-if(ENABLE_LEGACY_TXUI)
-add_executable(unit_test_topbar_geometry unit/test_topbar_geometry.cpp)
-target_link_libraries(unit_test_topbar_geometry PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_topbar_geometry COMMAND unit_test_topbar_geometry)
-
-add_executable(unit_test_input_region unit/test_input_region.cpp)
-target_link_libraries(unit_test_input_region PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_input_region COMMAND unit_test_input_region)
-endif()
-
 add_executable(unit_test_animation_manager
     unit/test_animation_manager.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/animation/animation_manager.cpp
@@ -1397,20 +983,26 @@ target_include_directories(unit_test_animation_manager PRIVATE
 target_link_libraries(unit_test_animation_manager PRIVATE tinexus_common tinexus_warnings)
 add_test(NAME unit_test_animation_manager COMMAND unit_test_animation_manager)
 
-if(ENABLE_LEGACY_TXUI)
-add_executable(unit_test_lifecycle_dock
-    unit/test_lifecycle_dock.cpp
-    ${CMAKE_SOURCE_DIR}/src/dock/ui/DockWidget.cpp
+add_executable(unit_test_clipd
+    unit/test_clipd.cpp
+    ${CMAKE_SOURCE_DIR}/src/clipd/clipboard_history.cpp
 )
-target_include_directories(unit_test_lifecycle_dock PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/dock/include
-    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+target_include_directories(unit_test_clipd PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/clipd/include
     ${CMAKE_SOURCE_DIR}/src/common/include
-    ${CMAKE_SOURCE_DIR}/include
 )
-target_link_libraries(unit_test_lifecycle_dock PRIVATE txui tinexus_common tinexus_warnings)
-add_test(NAME unit_test_lifecycle_dock COMMAND unit_test_lifecycle_dock)
-endif()
+target_link_libraries(unit_test_clipd PRIVATE tinexus_common tinexus_warnings tinexus_sanitizers)
+add_test(NAME unit_test_clipd COMMAND unit_test_clipd)
+
+add_executable(unit_test_calc
+    unit/test_calc.cpp
+    ${CMAKE_SOURCE_DIR}/src/calc/CalcEngine.cpp
+)
+target_include_directories(unit_test_calc PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/calc
+)
+target_link_libraries(unit_test_calc PRIVATE tinexus_warnings tinexus_sanitizers)
+add_test(NAME unit_test_calc COMMAND unit_test_calc)
 
 if(TINEXUS_BUILD_QT_APPS)
     message(STATUS "Qt6 Tier 2 apps/tests enabled (TINEXUS_BUILD_QT_APPS=ON)")

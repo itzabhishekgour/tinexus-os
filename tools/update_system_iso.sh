@@ -30,6 +30,9 @@ CORE_BINARIES=(
     "tinexus-settings-ui"
     "tinexus-session"
     "tinexus-notifications"
+    "tinexus-clipd"
+    "tinexus-searchd"
+    "tinexus-screenshot"
     "tinexus-shell"
     "tinexus-polkit-agent"
     "tinexus-comp"
@@ -43,11 +46,16 @@ CORE_BINARIES=(
     "tinexus-files"
     "tinexus-monitor"
     "tinexus-about"
-    "tinexus-store"
     "tinexus-splash"
     "tinexus-edit"
     "tinexus-photos"
+    "tinexus-calc"
 )
+
+for stale_b in tinexus-store tinexus-app-installer tinexus-clipboard tinexus-drm-info tinexus-iso tinexus-pkg tinexus-displayd tinexus-login tinexus-liveusb tinexus-release tinexus-indexerd; do
+    rm -f "/mnt/rootfs/usr/bin/$stale_b" 2>/dev/null || true
+done
+rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/share/applications/tinexus-app-installer.desktop 2>/dev/null || true
 
 for b in "${CORE_BINARIES[@]}"; do
     if [ -f "/workspace/build/bin/$b" ]; then
@@ -70,11 +78,11 @@ if [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
 fi
 
 echo "[INFO] Syncing updated QML files into rootfs..."
-QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "common")
+QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "calc" "common")
 for m in "${QML_MODULES[@]}"; do
     if [ -d "/workspace/src/$m/qml" ]; then
         mkdir -p "/mnt/rootfs/usr/share/tinexus/$m/qml"
-        rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,AuraNotch}.qml 2>/dev/null || true
+        rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
         if [ "$m" = "settings-ui" ]; then
             rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/TinexusSlider.qml" 2>/dev/null || true
             rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/TinexusSlider.qml" 2>/dev/null || true
@@ -82,14 +90,58 @@ for m in "${QML_MODULES[@]}"; do
         cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus/$m/qml/"
         # Sync legacy compatibility symlink/path if present
         mkdir -p "/mnt/rootfs/usr/share/tinexus-$m/qml" 2>/dev/null || true
-        rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,AuraNotch}.qml 2>/dev/null || true
+        rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
         cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
     fi
 done
 
+if [ -d /workspace/assets/wallpaper ]; then
+    echo "[INFO] Syncing wallpapers -> /mnt/rootfs/usr/share/tinexus/wallpapers/..."
+    mkdir -p /mnt/rootfs/usr/share/tinexus/wallpapers /mnt/rootfs/usr/share/backgrounds
+    cp -Lf /workspace/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
+    chmod 0644 /mnt/rootfs/usr/share/tinexus/wallpapers/* 2>/dev/null || true
+    for wf in /mnt/rootfs/usr/share/tinexus/wallpapers/*; do
+        [ -f "$wf" ] || continue
+        bn="$(basename "$wf")"
+        rm -f "/mnt/rootfs/usr/share/backgrounds/$bn"
+        ln -sf "/usr/share/tinexus/wallpapers/$bn" "/mnt/rootfs/usr/share/backgrounds/$bn"
+    done
+    if [ -f /mnt/rootfs/usr/share/tinexus/wallpapers/tinexus-lake-dark.png ]; then
+        ln -sf /usr/share/tinexus/wallpapers/tinexus-lake-dark.png /mnt/rootfs/usr/share/backgrounds/default.png
+    fi
+fi
+
+# Seed /etc/tinexus/settings.toml & live user config with paired Dynamic "Tinexus Lake" default
+mkdir -p /mnt/rootfs/etc/tinexus /mnt/rootfs/etc/skel/.config/tinexus /mnt/rootfs/home/tinexus/.config/tinexus
+cat > /mnt/rootfs/etc/tinexus/settings.toml << 'EOF_WALLCFG'
+version = 1
+accent_index = 0
+selected_wallpaper_idx = 0
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+theme_mode = "Dark"
+
+[personalization]
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_mode = "fill"
+selected_wallpaper_idx = 0
+
+[wallpaper]
+path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+mode = "fill"
+EOF_WALLCFG
+cp -f /mnt/rootfs/etc/tinexus/settings.toml /mnt/rootfs/etc/skel/.config/tinexus/settings.toml
+if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -q 'emerald-matrix\.png' /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml 2>/dev/null; then
+    cp -f /mnt/rootfs/etc/tinexus/settings.toml /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml
+    chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
+fi
+
 # Ensure tinexus-settings compatibility path
 mkdir -p /mnt/rootfs/usr/share/tinexus-settings/qml 2>/dev/null || true
-rm -f /mnt/rootfs/usr/share/tinexus-settings/qml/{MacTrafficLights,MacSwitch,MacSlider,TinexusSlider}.qml 2>/dev/null || true
+rm -f /mnt/rootfs/usr/share/tinexus-settings/qml/{MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,TinexusSlider}.qml 2>/dev/null || true
 cp -rf /workspace/src/settings-ui/qml/* /mnt/rootfs/usr/share/tinexus-settings/qml/ 2>/dev/null || true
 if [ -f /workspace/src/common/qml/TinexusSlider.qml ]; then
     cp -f /workspace/src/common/qml/TinexusSlider.qml /mnt/rootfs/usr/share/tinexus-settings/qml/TinexusSlider.qml 2>/dev/null || true
@@ -133,6 +185,11 @@ if [ -f /workspace/data/pam/tinexus-session ]; then
     cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
     chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
 fi
+if [ -f /workspace/data/pam/tinexus-lock ]; then
+    mkdir -p /mnt/rootfs/etc/pam.d
+    cp -f /workspace/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
+    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
+fi
 rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
 if [ -f /workspace/tools/tinexus-session-prep ]; then
     cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
@@ -148,13 +205,18 @@ if [ -f /workspace/data/applications/tinexus-photos.desktop ]; then
     cp -f /workspace/data/applications/tinexus-photos.desktop /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
     chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
 fi
+if [ -f /workspace/data/applications/tinexus-calc.desktop ]; then
+    mkdir -p /mnt/rootfs/usr/share/applications
+    cp -f /workspace/data/applications/tinexus-calc.desktop /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
+    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
+fi
 if [ -f /workspace/data/applications/mimeapps.list ]; then
     mkdir -p /mnt/rootfs/etc/xdg /mnt/rootfs/usr/share/applications
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
     chmod 0644 /mnt/rootfs/etc/xdg/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
 fi
-for qapp in tinexus-edit tinexus-photos; do
+for qapp in tinexus-edit tinexus-photos tinexus-calc; do
     if [ -d /workspace/src/common/qml ]; then
         mkdir -p "/mnt/rootfs/usr/share/$qapp/qml" 2>/dev/null || true
         cp -rf /workspace/src/common/qml/* "/mnt/rootfs/usr/share/$qapp/qml/" 2>/dev/null || true
@@ -323,12 +385,16 @@ ls -lh /mnt/rootfs/usr/bin/tinexus-settings \
        /mnt/rootfs/usr/bin/tinexus-settings-ui \
        /mnt/rootfs/usr/bin/tinexus-session \
        /mnt/rootfs/usr/bin/tinexus-notifications \
+       /mnt/rootfs/usr/bin/tinexus-clipd \
+       /mnt/rootfs/usr/bin/tinexus-searchd \
+       /mnt/rootfs/usr/bin/tinexus-screenshot \
        /mnt/rootfs/usr/bin/tinexus-shell \
        /mnt/rootfs/usr/bin/tinexus-dock \
        /mnt/rootfs/usr/bin/tinexus-launcher \
        /mnt/rootfs/usr/bin/tinexus-comp \
        /mnt/rootfs/usr/bin/tinexus-edit \
        /mnt/rootfs/usr/bin/tinexus-photos \
+       /mnt/rootfs/usr/bin/tinexus-calc \
        /mnt/rootfs/usr/bin/tinexus-files
 
 echo "[INFO] Unmounting chroot bind mounts before squashfs..."

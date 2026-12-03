@@ -20,11 +20,16 @@ int main(int argc, char *argv[]) {
     QString qmlPath = qEnvironmentVariable("TINEXUS_POPUP_TEST_QML");
     if (qmlPath.isEmpty()) {
         QString binaryDir = QCoreApplication::applicationDirPath();
-        QString candidate = binaryDir + "/../../tests/qt6_popup_test/main.qml";
-        if (QFile::exists(candidate)) {
-            qmlPath = QFileInfo(candidate).canonicalFilePath();
-        } else {
-            qmlPath = "/mnt/e/workspace/Tinexus Manager/tests/qt6_popup_test/main.qml";
+        QStringList candidates = {
+            binaryDir + "/../../tests/qt6_popup_test/main.qml",
+            binaryDir + "/../../../tests/qt6_popup_test/main.qml",
+            QStringLiteral("tests/qt6_popup_test/main.qml")
+        };
+        for (const QString& candidate : candidates) {
+            if (QFile::exists(candidate)) {
+                qmlPath = QFileInfo(candidate).canonicalFilePath();
+                break;
+            }
         }
     }
 

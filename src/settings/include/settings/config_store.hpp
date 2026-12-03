@@ -16,7 +16,9 @@ struct PlatformSettings {
     float blur_opacity{0.85f};
 
     // Wallpaper
-    std::string wallpaper_path{"/usr/share/backgrounds/emerald-matrix.png"};
+    std::string wallpaper_path{"/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"};
+    std::string wallpaper_light_path{"/usr/share/tinexus/wallpapers/tinexus-lake-light.png"};
+    std::string wallpaper_dark_path{"/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"};
     std::string wallpaper_mode{"fill"};
     int selected_wallpaper_idx{0};
 

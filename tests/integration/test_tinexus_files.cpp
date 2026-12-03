@@ -59,22 +59,24 @@ void test_freedesktop_trash_compliance() {
 }
 
 void test_async_file_operations() {
+    auto tmp_dir = std::filesystem::current_path() / "test_ops_dest_dir";
+    std::filesystem::create_directories(tmp_dir);
     auto src = std::filesystem::current_path() / "test_ops_src.tmp";
-    auto dest = std::filesystem::current_path() / "test_ops_dest.tmp";
+    auto dest = tmp_dir / "test_ops_src.tmp";
 
     std::ofstream out(src);
     out << "Async ops test data";
     out.close();
 
-    auto fut_copy = tinexus::files::FileOperations::copy_async(src, dest);
-    assert(fut_copy.get() == true);
+    auto copy_res = tinexus::files::FileOperations::copy_path_streaming(src, tmp_dir);
+    assert(copy_res.success);
     assert(std::filesystem::exists(dest));
 
-    auto fut_del = tinexus::files::FileOperations::delete_async(src);
-    assert(fut_del.get() == true);
+    auto trash_res = tinexus::files::FileOperations::trash_path(src);
+    assert(trash_res.success);
     assert(!std::filesystem::exists(src));
 
-    std::filesystem::remove(dest);
+    std::filesystem::remove_all(tmp_dir);
     std::cout << "[PASS] test_async_file_operations\n";
 }
 

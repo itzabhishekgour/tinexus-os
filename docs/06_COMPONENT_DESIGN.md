@@ -1178,7 +1178,7 @@ The following must be true in v1.0 for the AI layer to be addable in v2.0 withou
 ## 18. Dock Component
 
 ### 18.2 Responsibility
-`tinexus-dock` is a macOS-style bottom dock with spring physics.
+`tinexus-dock` is a JellyFluid bottom dock with spring physics.
 - Managed by `wlr-layer-shell` (TOP layer with bottom anchor).
 - Magnification and spring animations on hover.
 - Integrates with Compositor to track open application windows and statuses.

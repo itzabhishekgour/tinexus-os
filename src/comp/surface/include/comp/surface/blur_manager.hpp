@@ -87,6 +87,8 @@ public:
     bool init_gl(struct wlr_renderer* renderer);
     [[nodiscard]] bool is_gles2_ready() const noexcept;
     void release_output_resources(struct wlr_output* output);
+    void invalidate_output(struct wlr_output* output);
+    void invalidate_all();
 
     // Expands backdrop damage by blur kernel radius (~24px) where it touches active blur boxes.
     static void expand_damage_near_blur(const pixman_region32_t* damage,

@@ -145,10 +145,10 @@ To ensure Tinexus is fully accessible without legacy bolt-on hacks:
 libtxui 0.1  ──►  Rendering Core (Core, Math, Graphics, Render + PixmanBackend + Blur Stub) [ZERO CONTROLS]
 libtxui 0.2  ──►  Layout Engine (Constraints → Measure() → Layout() Box Model & Flex/Grid Layouts)
 libtxui 0.3  ──►  Event System (Hit Testing, Focus Tree, Pointer/Keyboard Event Bubbling)
-libtxui 0.4  ──►  Animation Engine (Apple-style Natural Spring Physics, Tweening, Timeline Scheduler)
+libtxui 0.4  ──►  Animation Engine (Natural Spring Physics, Tweening, Timeline Scheduler)
 libtxui 0.5  ──►  Theme Engine (HSL Design Tokens, Typography, Spacing, Token-Driven Dark/Light Mode)
 libtxui 0.6  ──►  Core Controls (Button, Label, Icon, Image, Checkbox, Slider, Switch, ListView, GridView)
-libtxui 1.0  ──►  Production Stable C++20 UI Framework (Ready for Tinexus Shell, Finder-style Files, Dock)
+libtxui 1.0  ──►  Production Stable C++20 UI Framework (Ready for Tinexus Shell, Miller-column Files, Dock)
 ```
 
 ### 6.1 Strict Phase 4.1 Deliverables Checklist

@@ -103,8 +103,8 @@ void AboutBridge::refresh() {
 
 void AboutBridge::readSystemInfo() {
     m_osTitle = QString::fromStdString(tinexus::hardware::DisplayUtils::get_os_pretty_name());
-    m_osVersion = QStringLiteral("Version 1.0 (Aura) • Wayland Desktop");
-    m_platformInfo = QStringLiteral("Wayland Native / Pure C++20");
+    m_osVersion = QStringLiteral("Version 1.0 (Aura) • Ubuntu-based Linux (wlroots + Qt 6 JellyFluid)");
+    m_platformInfo = QStringLiteral("C++20 / wlroots Wayland + Qt 6 / QML (JellyFluid)");
 
     // 1. Kernel Version & Architecture
     struct utsname un;
@@ -260,10 +260,10 @@ void AboutBridge::launchSystemReport() {
 }
 
 void AboutBridge::launchSoftwareUpdate() {
-    log::info("[About] Launching Package Manager (Software Update)...");
+    log::info("[About] Opening Settings -> About Software Update check...");
     pid_t pid = fork();
     if (pid == 0) {
-        execlp("tinexus-pkg", "tinexus-pkg", nullptr);
+        execlp("tinexus-settings-ui", "tinexus-settings-ui", "--page", "about", "--check-updates", nullptr);
         _exit(127);
     }
 }

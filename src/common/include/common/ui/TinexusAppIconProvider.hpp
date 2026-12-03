@@ -9,6 +9,7 @@
 // optional qsvg imageformat plugins) and falling back through QIcon themes.
 // ============================================================================
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QFileSystemWatcher>
@@ -78,7 +79,8 @@ public:
             QStringLiteral("/usr/share/pixmaps"),
             QStringLiteral("/usr/share/tinexus"),
             QStringLiteral("/usr/share/tinexus/logo"),
-            QStringLiteral("/workspace/assets/logo"),
+            QDir::currentPath() + QStringLiteral("/assets/logo"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
         };
 
         const QString home = QDir::homePath();

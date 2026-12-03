@@ -6,8 +6,7 @@
 > **Previous Version:** 1.0.0 (FROZEN — archived in git history)  
 > **Classification:** Public — Open Source  
 > **Depends on:** 01_VISION.md, 03_SYSTEM_ARCHITECTURE.md  
-> **HIG Reference:** Apple Human Interface Guidelines for macOS  
-> https://developer.apple.com/design/human-interface-guidelines/designing-for-macos
+> **Design System:** Tinexus JellyFluid Desktop Design Specification
 
 ---
 
@@ -26,21 +25,21 @@
 | §2.2 | Added `material.*` tokens to dark theme | HIG: "Materials" page | New token namespace — additive |
 | §2.3 | Added `material.*` tokens to light theme | HIG: "Materials" page | New token namespace — additive |
 | §2.4 | Added `material.*` rows to semantic usage table | Extends §2.2 | Additive |
-| §2.6 | **NEW** HIG Reconciliation Table | HIG: "Designing for macOS — Best Practices" | Reference only |
+| §2.6 | **NEW** Design Token Reconciliation Table | JellyFluid semantic surface mapping | Reference only |
 | §2.7 | **NEW** Semantic Color Audit result | HIG: "Color — avoid purely decorative color" | Confirms existing QML is clean |
 | §6.4 | **NEW** Materials System (5 named materials) | HIG: "Materials" | New `material.*` token namespace |
 | §6.5 | **NEW** Material Fallback Hierarchy | HIG: "Materials — Accessibility" | Clarifies degradation path |
 | §6.6 | **NEW** Sidebar Vibrancy Decision (opaque) | HIG: "Sidebars" | Documents deliberate rejection |
 | §16.2 | Added `[material]` section to theme TOML spec | Extends §6.4 | Additive |
-| §19 | **NEW** macOS HIG Pattern Reference section | HIG: Multiple sections | Non-binding reference |
+| §19 | **NEW** JellyFluid UI Pattern Reference section | Cross-surface alignment | Non-binding reference |
 
 ### What Was NOT Changed (and Why)
 
 | Topic | Decision | Rationale |
 |---|---|---|
 | Accent color `#6B8CEF` | **Kept unchanged** | HIG does not publish fixed hex values — it uses semantic system colors. Our indigo-blue is our brand identity and has no conflict with any HIG rule. |
-| Menu bar conventions | **Not adopted** | HIG §"Menu bar menus" assumes a traditional macOS menu bar. Tinexus Shell uses a command-palette (`Ctrl+K`) model. See §19.2 for full decision. |
-| Sidebar vibrancy (behind-window) | **Rejected for v1.0** | macOS `NSVisualEffectView` samples desktop content at compositor level. `tinexus-comp` does not expose a content sampling API. Deferred to v2.0. |
+| Menu bar conventions | **Not adopted** | Global external menu bars require compositor-to-app coupling. Tinexus Shell uses a command-palette (`Ctrl+K`) model. See §19.2 for full decision. |
+| Sidebar vibrancy (behind-window) | **Rejected for v1.0** | Sampling desktop content behind opaque sidebars requires a compositor backdrop-sampling API not exposed in v1.0. Deferred to v2.0. |
 | Source list sidebar row style | **Already implemented** | List-row architecture already in `Sidebar.qml` from previous sprint. §19.3 formalizes as a reference. |
 | All typography tokens | **Unchanged** | HIG's SF Pro recommendations don't apply to Linux. Inter is our font. Our type scale is correct. |
 | All motion/easing tokens | **Unchanged** | Our easing curves (ease-decelerate, ease-spring) are already aligned with HIG's "fluid animation" principles. |
@@ -218,12 +217,11 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 
 ---
 
-### 2.6 HIG Reconciliation Table [NEW in v1.1.0]
+### 2.6 Design Token Reconciliation Table [NEW in v1.1.0]
 
-> **Reference:** Apple Human Interface Guidelines for macOS  
-> **Note:** HIG uses *semantic, adaptive* system color roles — not fixed hex values. This  
-> table maps HIG *concepts* to Tinexus token equivalents. We do NOT copy Apple's  
-> hex values because they are dynamic and platform-managed (NSColor system roles).
+> **Reference:** Tinexus JellyFluid Desktop Design System  
+> **Note:** Tokens use *semantic, adaptive* system color roles — not fixed hex values. This  
+> table maps surface *concepts* to Tinexus token equivalents managed cleanly per theme.
 
 | HIG Concept | HIG Description | Our Token / Pattern | Conflict? | Recommended Action |
 |---|---|---|---|---|
@@ -234,7 +232,7 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 | **Window background** | Flat opaque window content area | `background.surface` | ✅ Identical | No change needed. |
 | **Vibrancy (general)** | Automatic color adaptation based on background content | `glass.blur_strength` + opacity | ⚠️ Approximate | We approximate with blur + translucency. True content-aware vibrancy requires compositor support not in v1.0. |
 | **Semantic label colors** | `labelColor`, `secondaryLabelColor`, `tertiaryLabelColor` | `text.primary`, `text.secondary`, `text.disabled` | ✅ Compatible | Our 3-tier text system maps exactly to HIG's label hierarchy. |
-| **System Blue accent** | Default system accent for interactive controls | `accent.primary = #6B8CEF` | ✅ Compatible (distinct) | HIG system blue is `#007AFF` on macOS. We use indigo `#6B8CEF`. Both are semantic accent colors. Our brand identity is preserved. |
+| **System Blue accent** | Default system accent for interactive controls | `accent.primary = #6B8CEF` | ✅ Compatible (distinct) | Tinexus uses indigo `#6B8CEF` as its primary semantic accent color. Our brand identity is preserved. |
 | **Destructive action color** | Red for destructive actions (delete, format) | `status.critical = #EF4444` | ✅ Compatible | Already used correctly in power menu. |
 | **Separator lines** | 1px hairline between list rows | `border.default` at `height: 1px` | ✅ Compatible | Already present in sidebar list rows. |
 | **Source list sidebar** | Nav sidebar with monochrome icons, tight rows | `Sidebar.qml` list-row architecture | ✅ Implemented | §19.3 formalizes the pattern spec. |
@@ -242,7 +240,7 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 | **Window controls** | Top-right geometric outline controls (`□ ▽ ×`) | `WindowControls.qml` & compositor SSD | ✅ Unified | Crisp `1.5px` stroke controls across compositor SSD and native CSD headers. |
 | **Focus ring** | System focus indicator | `border.focus` (2px, `accent.primary` 50%) | ✅ Compatible | Our spec matches HIG guidance. |
 | **Reduce Motion** | Minimize animation for accessibility | `motion.reduced_motion` token | ✅ Compatible | Already specified in §5.8. |
-| **Liquid Glass (macOS 26+)** | Dynamic animated glass — Metal GPU pipeline | **Not adopted** | ➖ Deferred | Requires Metal-equivalent GPU pipeline. Qt6/QML evaluation deferred to v2.0. |
+| **Dynamic Refraction (v2.0)** | Dynamic animated refraction — GPU pipeline | **Not adopted** | ➖ Deferred | Requires compositor refraction pipeline. Qt6/QML evaluation deferred to v2.0. |
 
 ### 2.7 Semantic Color Audit [NEW in v1.1.0]
 
@@ -517,10 +515,9 @@ Gradients are used sparingly:
 
 ### 6.4 Materials System [NEW in v1.1.0]
 
-> **HIG Reference:** Apple defines named *material types* (sidebar, titlebar, popover, menu,  
-> window) that combine translucency, blur, and tinting to create recognizable surface types.  
-> We adapt the *concept* — named semantic surface presets — without copying  
-> Apple's `NSVisualEffectView` implementation (which is platform-native and closed).
+> **Reference:** JellyFluid defines named *material types* (sidebar, titlebar, popover, menu,  
+> window) that combine translucency, blur, and tinting to create recognizable surface types  
+> via compositor-agnostic semantic surface presets in QML and wlroots.
 
 A **Material** in Tinexus Shell bundles: background color (RGBA), blur radius, saturation, and border.
 
@@ -1087,13 +1084,10 @@ Pressed:    ┃ [ICON] App Name                  Description
 
 ---
 
-## 19. macOS HIG Pattern Reference [NEW in v1.1.0]
+## 19. JellyFluid UI Pattern Reference [NEW in v1.1.0]
 
-> **Status:** Reference only. Patterns here are **inspirations adapted for Tinexus Shell**,  
-> not mandates. Where we deviate from HIG, the deviation is documented with rationale.  
->  
-> **Source:** Apple Human Interface Guidelines for macOS  
-> https://developer.apple.com/design/human-interface-guidelines/designing-for-macos
+> **Status:** Reference only. Patterns here document the **Tinexus Shell interaction model**,  
+> alongside rationales where traditional desktop conventions were deliberately excluded.
 
 ---
 
@@ -1107,8 +1101,8 @@ Pressed:    ┃ [ICON] App Name                  Description
 
 ### 19.2 Menu Bar — Deliberate Non-Adoption
 
-> **HIG Section:** "Menu bar menus — macOS provides the menu bar across the top of  
-> the screen, where users find menus specific to the app they're currently using."
+> **Pattern:** Traditional desktop environments sometimes place a global menu bar across  
+> the top of the screen showing menus for the active window.
 
 **Decision: NOT ADOPTED.**
 
@@ -1163,7 +1157,7 @@ via the `Ctrl+K` launcher. App-specific actions belong to each app's own window 
 |---|---|---|
 | Default button | Destructive button is **never** the default | `[Cancel]` is left/default; `[Shut Down]` is right — ✅ |
 | Button label | Use exact action verb, not "OK" or "Yes" | "Shut Down", "Restart", "Log Out" — ✅ |
-| Countdown timer | Apple pattern for power actions | 5-second countdown implemented — ✅ |
+| Countdown timer | Confirmation delay for power actions | 5-second countdown implemented — ✅ |
 | Reversible actions | Sleep, Lock require no confirmation | Confirmed in §14.2 — ✅ |
 
 ### 19.6 Vibrancy and Materials — Summary of Tinexus Position
@@ -1176,7 +1170,7 @@ via the `Ctrl+K` launcher. App-specific actions belong to each app's own window 
 | `.menu` | Context/dropdown menus | `material.menu` token |
 | `.windowBackground` | Content area | `background.surface` (unchanged from v1.0.0) |
 | `.sheet` | Modal sheets | `material.overlay` scrim + `material.popover` panel |
-| Liquid Glass | Dynamic Metal-based glass (macOS 26+) | **Deferred to v2.0** |
+| Dynamic Refraction | Dynamic shader-based refraction | **Deferred to v2.0** |
 
 ---
 

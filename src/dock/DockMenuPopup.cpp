@@ -46,9 +46,8 @@ bool DockMenuPopup::init(QQmlApplicationEngine* engine) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/DockContextMenu.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/dock/qml/DockContextMenu.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/dock/qml/DockContextMenu.qml"),
         QStringLiteral("src/dock/qml/DockContextMenu.qml"),
-        QStringLiteral("/workspace/src/dock/qml/DockContextMenu.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/dock/qml/DockContextMenu.qml"),
         QStringLiteral("/usr/share/tinexus/dock/qml/DockContextMenu.qml"),
     };
     for (const auto& cand : candidates) {

@@ -13,7 +13,53 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "common/RuntimePaths.hpp"
+
 namespace tinexus::common {
+
+inline std::string resolve_default_wallpaper_path(bool dark_mode) {
+    const char* dark_candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
+        "/usr/share/backgrounds/tinexus-lake-dark.png",
+        "/usr/share/backgrounds/emerald-matrix.png",
+        "assets/wallpaper/tinexus-lake-dark.png",
+        "assets/wallpaper/emerald-matrix.png"
+    };
+    const char* light_candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
+        "/usr/share/backgrounds/tinexus-lake-light.png",
+        "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
+        "/usr/share/backgrounds/emerald-matrix.png",
+        "assets/wallpaper/tinexus-lake-light.png",
+        "assets/wallpaper/emerald-matrix.png"
+    };
+    const auto* cands = dark_mode ? dark_candidates : light_candidates;
+    const size_t count = dark_mode ? 5 : 6;
+    std::error_code ec;
+    for (size_t i = 0; i < count; ++i) {
+        if (std::filesystem::exists(cands[i], ec) && !ec) {
+            return cands[i];
+        }
+    }
+    return dark_mode
+        ? "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+        : "/usr/share/tinexus/wallpapers/tinexus-lake-light.png";
+}
+
+inline void write_current_wallpaper_runtime(const std::string& path) {
+    if (path.empty()) return;
+    std::error_code ec;
+    RuntimePaths::ensure_runtime_dir();
+    const std::string target = RuntimePaths::get_runtime_dir() + "/current_wallpaper";
+    const std::string tmp = target + ".tmp";
+    std::ofstream out(tmp, std::ios::trunc);
+    if (out.is_open()) {
+        out << path << "\n";
+        out.flush();
+        out.close();
+        std::filesystem::rename(tmp, target, ec);
+    }
+}
 
 inline std::string settings_toml_path() {
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
@@ -83,6 +129,10 @@ struct AppearanceState {
     std::string accent_focus_ring{"#4E88EB"};
     std::string theme_mode{"Dark"};
     bool        dark_mode{true};
+    std::string wallpaper_path;
+    std::string wallpaper_light_path;
+    std::string wallpaper_dark_path;
+    bool        wallpaper_dynamic{false};
 };
 
 namespace detail {
@@ -186,12 +236,25 @@ inline AppearanceState load_appearance_settings() {
     int parsed_accent_idx = -1;
     std::string parsed_accent;
     std::string parsed_theme;
+    std::string parsed_wall;
+    std::string parsed_wall_section_path;
+    std::string parsed_wall_light;
+    std::string parsed_wall_dark;
 
     if (ifs.is_open()) {
         std::string line;
+        std::string section;
         while (std::getline(ifs, line)) {
+            auto hash = line.find('#');
+            if (hash != std::string::npos) {
+                line = line.substr(0, hash);
+            }
             std::string t = detail::trim_copy(line);
-            if (t.empty() || t[0] == '#' || (t.front() == '[' && t.back() == ']')) continue;
+            if (t.empty()) continue;
+            if (t.front() == '[' && t.back() == ']') {
+                section = detail::lower_copy(t.substr(1, t.size() - 2));
+                continue;
+            }
             const size_t eq = t.find('=');
             if (eq == std::string::npos) continue;
             const std::string key = detail::trim_copy(t.substr(0, eq));
@@ -205,8 +268,20 @@ inline AppearanceState load_appearance_settings() {
                 } catch (...) {}
             } else if (key == "theme_mode" || key == "theme") {
                 if (!val.empty()) parsed_theme = val;
+            } else if (key == "wallpaper_light_path" && !val.empty()) {
+                parsed_wall_light = val;
+            } else if (key == "wallpaper_dark_path" && !val.empty()) {
+                parsed_wall_dark = val;
+            } else if (key == "wallpaper_path" && !val.empty()) {
+                parsed_wall = val;
+            } else if (key == "path" && (section == "wallpaper" || section == "personalization") && !val.empty()) {
+                parsed_wall_section_path = val;
             }
         }
+    }
+
+    if (parsed_wall.empty()) {
+        parsed_wall = parsed_wall_section_path;
     }
 
     if (!parsed_theme.empty()) {
@@ -214,6 +289,37 @@ inline AppearanceState load_appearance_settings() {
     } else {
         st.dark_mode = true;
         st.theme_mode = "Dark";
+    }
+
+    if (!parsed_wall_light.empty() || !parsed_wall_dark.empty()) {
+        if (parsed_wall_light.empty()) parsed_wall_light = !parsed_wall.empty() ? parsed_wall : parsed_wall_dark;
+        if (parsed_wall_dark.empty()) parsed_wall_dark = !parsed_wall.empty() ? parsed_wall : parsed_wall_light;
+        st.wallpaper_light_path = parsed_wall_light;
+        st.wallpaper_dark_path = parsed_wall_dark;
+        st.wallpaper_dynamic = (!st.wallpaper_light_path.empty() &&
+                                !st.wallpaper_dark_path.empty() &&
+                                st.wallpaper_light_path != st.wallpaper_dark_path);
+        const std::string& preferred = st.dark_mode ? st.wallpaper_dark_path : st.wallpaper_light_path;
+        std::error_code ec;
+        if (!preferred.empty() && std::filesystem::exists(preferred, ec) && !ec) {
+            st.wallpaper_path = preferred;
+        } else if (!parsed_wall.empty() && std::filesystem::exists(parsed_wall, ec) && !ec) {
+            st.wallpaper_path = parsed_wall;
+        } else if (!preferred.empty()) {
+            st.wallpaper_path = preferred;
+        } else {
+            st.wallpaper_path = resolve_default_wallpaper_path(st.dark_mode);
+        }
+    } else if (!parsed_wall.empty()) {
+        st.wallpaper_path = parsed_wall;
+        st.wallpaper_light_path = parsed_wall;
+        st.wallpaper_dark_path = parsed_wall;
+        st.wallpaper_dynamic = false;
+    } else {
+        st.wallpaper_light_path = resolve_default_wallpaper_path(false);
+        st.wallpaper_dark_path = resolve_default_wallpaper_path(true);
+        st.wallpaper_path = st.dark_mode ? st.wallpaper_dark_path : st.wallpaper_light_path;
+        st.wallpaper_dynamic = (st.wallpaper_light_path != st.wallpaper_dark_path);
     }
 
     int resolved_idx = 0;

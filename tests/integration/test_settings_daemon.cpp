@@ -25,6 +25,17 @@ void test_atomic_config_store() {
 
     assert(store.load_settings(config_path));
     assert(store.get_settings().theme == "dark");
+    assert(store.get_settings().wallpaper_dark_path == "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
+    assert(store.get_settings().wallpaper_light_path == "/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
+    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
+
+    auto st = store.get_settings();
+    st.theme = "light";
+    store.update_settings(st);
+    assert(store.save_settings_atomic(config_path));
+    assert(store.load_settings(config_path));
+    assert(store.get_settings().theme == "light");
+    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
 
     std::filesystem::remove(config_path);
     std::cout << "[PASS] test_atomic_config_store\n";

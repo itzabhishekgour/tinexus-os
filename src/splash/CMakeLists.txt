@@ -3,6 +3,7 @@ add_executable(tinexus-splash
 )
 
 target_include_directories(tinexus-splash PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/wallpaper/include
 )
 

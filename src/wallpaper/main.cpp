@@ -13,6 +13,7 @@
 #include "wallpaper/wallpaper_provider.hpp"
 #include "wallpaper/solar_schedule.hpp"
 #include "wallpaper/shm_surface.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/DBusNames.hpp>
@@ -85,6 +86,9 @@ struct OutputSurface {
     // Cross-fade state
     int fade_frame = 0;    // 0 = not fading
     int fade_total = 0;
+    std::vector<uint32_t> current_pixels;
+    std::vector<uint32_t> fade_prev;
+    std::vector<uint32_t> fade_next;
     std::vector<uint32_t> fade_blend;
 
     // Active wallpaper state
@@ -370,19 +374,31 @@ static const struct wl_registry_listener registry_listener = {
 
 [[nodiscard]] static std::string resolve_wallpaper_path_from_settings() {
     std::error_code ec;
+    const auto app_st = tinexus::common::load_appearance_settings();
 
-    // 1. Check runtime wallpaper override files written by SettingsBridge
+    // 1. Prefer dynamic or explicitly configured path resolved for active Dark/Light theme
+    if (!app_st.wallpaper_path.empty() && fs::exists(app_st.wallpaper_path, ec) && !ec) {
+        tinexus::common::write_current_wallpaper_runtime(app_st.wallpaper_path);
+        return app_st.wallpaper_path;
+    }
+
+    // 2. Fallback to runtime wallpaper override files if settings.toml wasn't written yet
     const std::vector<std::string> runtime_files = {
-        "/tmp/current_wallpaper",
-        tinexus::common::RuntimePaths::get_runtime_dir() + "/current_wallpaper"
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/current_wallpaper",
+        "/tmp/current_wallpaper"
     };
     for (const auto& rf : runtime_files) {
         if (fs::exists(rf, ec) && !ec) {
             std::ifstream rff(rf);
             std::string path;
             if (std::getline(rff, path)) {
-                path.erase(0, path.find_first_not_of(" \t\"'"));
-                path.erase(path.find_last_not_of(" \t\"'\r\n") + 1);
+                auto first = path.find_first_not_of(" \t\"'");
+                auto last = path.find_last_not_of(" \t\"'\r\n");
+                if (first != std::string::npos && last != std::string::npos && last >= first) {
+                    path = path.substr(first, last - first + 1);
+                } else {
+                    path.clear();
+                }
                 if (!path.empty() && fs::exists(path, ec) && !ec) {
                     return path;
                 }
@@ -390,57 +406,22 @@ static const struct wl_registry_listener registry_listener = {
         }
     }
 
-    // 2. Parse settings.toml (supporting both [wallpaper] path = ... and root wallpaper_path = ...)
-    fs::path cfg;
-    const char* xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        cfg = fs::path(xdg) / "tinexus/settings.toml";
-    } else {
-        const char* home = std::getenv("HOME");
-        cfg = (home && home[0] != '\0')
-            ? fs::path(home) / ".config/tinexus/settings.toml"
-            : fs::path("/etc/tinexus/settings.toml");
+    // 3. Guaranteed fallback candidates on clean boot (Tinexus Lake paired default)
+    const std::string def_path = tinexus::common::resolve_default_wallpaper_path(app_st.dark_mode);
+    if (!def_path.empty() && fs::exists(def_path, ec) && !ec) {
+        return def_path;
     }
 
-    if (fs::exists(cfg, ec) && !ec) {
-        std::ifstream f(cfg);
-        bool in_wall = false;
-        std::string line;
-        while (std::getline(f, line)) {
-            size_t s = line.find_first_not_of(" \t");
-            if (s == std::string::npos) continue;
-            line = line.substr(s);
-            if (line == "[wallpaper]") { in_wall = true; continue; }
-            if (!line.empty() && line[0] == '[') { in_wall = false; continue; }
-
-            if (in_wall && line.starts_with("path")) {
-                auto eq = line.find('=');
-                if (eq != std::string::npos) {
-                    std::string val = line.substr(eq + 1);
-                    val.erase(0, val.find_first_not_of(" \t\"'"));
-                    val.erase(val.find_last_not_of(" \t\"'\r\n") + 1);
-                    if (!val.empty() && fs::exists(val, ec) && !ec) return val;
-                }
-            } else if (line.starts_with("wallpaper_path")) {
-                auto eq = line.find('=');
-                if (eq != std::string::npos) {
-                    std::string val = line.substr(eq + 1);
-                    val.erase(0, val.find_first_not_of(" \t\"'"));
-                    val.erase(val.find_last_not_of(" \t\"'\r\n") + 1);
-                    if (!val.empty() && fs::exists(val, ec) && !ec) return val;
-                }
-            }
-        }
-    }
-
-    // 3. Guaranteed fallback candidates on clean boot (Emerald Matrix primary default)
     const char* candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
+        "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
+        "/usr/share/backgrounds/tinexus-lake-dark.png",
         "/usr/share/backgrounds/emerald-matrix.png",
         "/usr/share/backgrounds/tinexus-default.jpg",
         "/usr/share/backgrounds/tinexus-os-primary.jpg",
         "/usr/share/backgrounds/sunset-gradient.png",
-        "assets/wallpaper/emerald-matrix.png",
-        "assets/wallpaper/tinexus-default.jpg"
+        "assets/wallpaper/tinexus-lake-dark.png",
+        "assets/wallpaper/emerald-matrix.png"
     };
     for (const char* cand : candidates) {
         if (fs::exists(cand, ec) && !ec) {
@@ -448,7 +429,7 @@ static const struct wl_registry_listener registry_listener = {
         }
     }
 
-    return "/usr/share/backgrounds/emerald-matrix.png";
+    return "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png";
 }
 
 
@@ -506,9 +487,11 @@ static void render_and_commit(OutputSurface& out, const std::string& path) {
     }
     if (!loaded) {
         const char* fallbacks[] = {
+            "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
+            "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
             "/usr/share/backgrounds/emerald-matrix.png",
             "/usr/share/backgrounds/tinexus-default.jpg",
-            "/usr/share/backgrounds/tinexus-os-primary.jpg",
+            "assets/wallpaper/tinexus-lake-dark.png",
             "assets/wallpaper/emerald-matrix.png"
         };
         for (const char* fb : fallbacks) {
@@ -528,6 +511,7 @@ static void render_and_commit(OutputSurface& out, const std::string& path) {
         std::copy(buf.pixels.begin(), buf.pixels.end(), out.buf_a->data());
         apply_output_viewport_zoom(out, g_zoom_scale);
         out.buf_a->present();
+        out.current_pixels = std::move(buf.pixels);
         out.active_path = actual_path;
         log::info("[wallpaper] Committed '{}' ({}x{})", actual_path, out.phys_w, out.phys_h);
     }
@@ -549,7 +533,7 @@ struct AsyncWallpaperJob {
     std::string                  path;
     uint8_t                      mode = 0;
     bool                         dynamic = false;
-    uint16_t                     fade_ms = 500;
+    uint16_t                     fade_ms = 250;
     std::vector<AsyncOutputTask> outputs;
 };
 
@@ -565,34 +549,39 @@ static bool                              g_has_requested_state = false;
 
 static void start_crossfade_with_buffer(OutputSurface& out, const std::string& new_path,
                                         uint16_t fade_ms, const wallpaper::WallpaperBuffer& new_buf) {
-    if (!out.configured || out.phys_w == 0 || new_buf.pixels.empty()) return;
-    if (fade_ms == 0) {
-        if (!out.buf_a) return;
+    if (!out.configured || out.phys_w == 0 || new_buf.pixels.empty() || !out.buf_a) return;
+    const size_t px = static_cast<size_t>(out.phys_w) * out.phys_h;
+    if (fade_ms == 0 || out.current_pixels.size() != px || new_buf.pixels.size() != px) {
         if (out.buf_a->width() != out.phys_w || out.buf_a->height() != out.phys_h)
             out.buf_a->resize(out.phys_w, out.phys_h);
         if (out.buf_a->data()) {
             std::copy(new_buf.pixels.begin(), new_buf.pixels.end(), out.buf_a->data());
             apply_output_viewport_zoom(out, g_zoom_scale);
             out.buf_a->present();
+            out.current_pixels = new_buf.pixels;
             out.active_path = new_path;
             out.fade_frame = 0;
             out.fade_total = 0;
+            out.fade_prev.clear();
+            out.fade_next.clear();
             out.fade_blend.clear();
         }
         return;
     }
-    if (!out.buf_b) return;
-    if (out.buf_b->width() != out.phys_w || out.buf_b->height() != out.phys_h)
-        out.buf_b->resize(out.phys_w, out.phys_h);
-    if (out.buf_b->data())
-        std::copy(new_buf.pixels.begin(), new_buf.pixels.end(), out.buf_b->data());
 
+    // Snapshot previous pixels (either current resting image or mid-fade blend)
+    if (out.fade_frame > 0 && out.fade_blend.size() == px) {
+        out.fade_prev = out.fade_blend;
+    } else {
+        out.fade_prev = out.current_pixels;
+    }
+    out.fade_next = new_buf.pixels;
     out.fade_total = std::max(1, static_cast<int>(static_cast<uint32_t>(fade_ms) * 60 / 1000));
     out.fade_frame = 1;
-    out.fade_blend.resize(static_cast<size_t>(out.phys_w) * out.phys_h);
+    out.fade_blend.resize(px);
     out.pending_path = new_path;
-    log::info("[wallpaper] Cross-fade started '{}' → '{}' ({} frames)",
-              out.active_path, new_path, out.fade_total);
+    log::info("[wallpaper] Cubic cross-fade started '{}' → '{}' ({}ms / {} frames)",
+              out.active_path, new_path, fade_ms, out.fade_total);
 }
 
 static bool queue_async_transition(const std::string& path, wallpaper::FitMode mode,
@@ -671,25 +660,42 @@ static void advance_fade_frame() {
     bool still_fading = false;
     for (auto& [_, out] : g_outputs) {
         if (out.fade_frame <= 0 || out.fade_frame > out.fade_total) continue;
-        if (!out.buf_a || !out.buf_b || !out.buf_a->data() || !out.buf_b->data()) continue;
-
-        const float t  = static_cast<float>(out.fade_frame) / static_cast<float>(out.fade_total);
         const size_t px = static_cast<size_t>(out.phys_w) * out.phys_h;
-        out.fade_blend.resize(px);
+        if (!out.buf_a || !out.buf_a->data() ||
+            out.fade_prev.size() != px || out.fade_next.size() != px) {
+            out.fade_frame = 0;
+            continue;
+        }
+        if (out.buf_a->width() != out.phys_w || out.buf_a->height() != out.phys_h) {
+            out.buf_a->resize(out.phys_w, out.phys_h);
+        }
+        if (!out.buf_a->data()) continue;
 
-        wallpaper::ImageProvider::crossfade_lerp(
-            out.buf_a->data(), out.buf_b->data(), out.fade_blend.data(), px, t);
-
-        std::copy(out.fade_blend.begin(), out.fade_blend.end(), out.buf_a->data());
-        apply_output_viewport_zoom(out, g_zoom_scale);
-        out.buf_a->present();
+        const float raw_t = std::clamp(
+            static_cast<float>(out.fade_frame) / static_cast<float>(out.fade_total),
+            0.0f, 1.0f);
+        // Smooth cubic Hermite ease-in-out
+        const float cubic_t = raw_t * raw_t * (3.0f - 2.0f * raw_t);
 
         if (out.fade_frame >= out.fade_total) {
+            std::copy(out.fade_next.begin(), out.fade_next.end(), out.buf_a->data());
+            apply_output_viewport_zoom(out, g_zoom_scale);
+            out.buf_a->present();
+            out.current_pixels = std::move(out.fade_next);
             out.active_path = out.pending_path;
-            std::swap(out.buf_a, out.buf_b); // buf_a is now the final committed image
-            out.fade_frame = 0; out.fade_total = 0; out.fade_blend.clear();
-            log::info("[wallpaper] Cross-fade complete → '{}'", out.active_path);
+            out.fade_frame = 0;
+            out.fade_total = 0;
+            out.fade_prev.clear();
+            out.fade_next.clear();
+            out.fade_blend.clear();
+            log::info("[wallpaper] Cubic cross-fade complete → '{}'", out.active_path);
         } else {
+            out.fade_blend.resize(px);
+            wallpaper::ImageProvider::crossfade_lerp(
+                out.fade_prev.data(), out.fade_next.data(), out.fade_blend.data(), px, cubic_t);
+            std::copy(out.fade_blend.begin(), out.fade_blend.end(), out.buf_a->data());
+            apply_output_viewport_zoom(out, g_zoom_scale);
+            out.buf_a->present();
             ++out.fade_frame;
             still_fading = true;
         }
@@ -818,7 +824,7 @@ int main() {
     }
 
     std::string current_path    = init_path;
-    uint16_t    current_fade_ms = 500;
+    uint16_t    current_fade_ms = 250;
     auto        current_mode    = wallpaper::FitMode::Fill;
     g_has_requested_state = !init_path.empty();
     g_last_requested_path = init_path;
@@ -844,9 +850,11 @@ int main() {
             bool loaded = !resolved.empty() && worker_provider.load(resolved);
             if (!loaded) {
                 const char* fallbacks[] = {
+                    "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
+                    "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
                     "/usr/share/backgrounds/emerald-matrix.png",
                     "/usr/share/backgrounds/tinexus-default.jpg",
-                    "/usr/share/backgrounds/tinexus-os-primary.jpg",
+                    "assets/wallpaper/tinexus-lake-dark.png",
                     "assets/wallpaper/emerald-matrix.png"
                 };
                 for (const char* fb : fallbacks) {
@@ -881,7 +889,7 @@ int main() {
         // on_set (SetWallpaper method call)
         [&](const std::string& path, uint8_t mode, bool dynamic, uint16_t fade_ms) {
             current_mode    = static_cast<wallpaper::FitMode>(mode);
-            current_fade_ms = fade_ms > 0 ? fade_ms : 500;
+            current_fade_ms = fade_ms > 0 ? fade_ms : 250;
 
             const std::string target = dynamic && g_schedule.is_loaded()
                 ? ([&]() -> std::string {
@@ -891,6 +899,9 @@ int main() {
                 : path;
 
             current_path = target;
+            if (!target.empty()) {
+                tinexus::common::write_current_wallpaper_runtime(target);
+            }
             queue_async_transition(target, current_mode, dynamic, current_fade_ms);
         },
         // on_status (GetStatus method call)

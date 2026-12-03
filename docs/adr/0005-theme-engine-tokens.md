@@ -16,7 +16,7 @@ All styling parameters in `libtxui` must be referenced via centralized **Theme D
 
 ## Rationale
 1. **Instant Dark/Light Mode Switching**: Changing the active token map instantly updates all widgets on the next frame without recreating UI trees.
-2. **Platform Consistency**: Ensures Finder-style Tinexus Files, Dock, Launcher, and Settings share an identical visual language.
+2. **Platform Consistency**: Ensures Miller-column Tinexus Files, Dock, Launcher, and Settings share an identical visual language.
 
 ## Consequences
 - UI widgets must never use literal color constructors (`Color(255, 0, 0)`) in production layout code; they must query `Theme::current().color(ColorToken::AccentActive)`.

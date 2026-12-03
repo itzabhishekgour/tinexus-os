@@ -978,6 +978,23 @@ void BlurManager::release_output_resources(struct wlr_output* output) {
     log::info("[BlurManager] Released GPU FBO/texture pyramid for output {:p}", static_cast<void*>(output));
 }
 
+void BlurManager::invalidate_output(struct wlr_output* output) {
+    if (!m_gl || !output) return;
+    auto it = m_gl->outputs.find(output);
+    if (it != m_gl->outputs.end()) {
+        it->second.valid = false;
+        it->second.light_valid = false;
+    }
+}
+
+void BlurManager::invalidate_all() {
+    if (!m_gl) return;
+    for (auto& [_, pyr] : m_gl->outputs) {
+        pyr.valid = false;
+        pyr.light_valid = false;
+    }
+}
+
 void BlurManager::expand_damage_near_blur(const pixman_region32_t* damage,
                                           const std::vector<BlurTargetBox>& targets,
                                           int32_t blur_pad_px,

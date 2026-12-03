@@ -548,6 +548,7 @@ int main(int argc, char* argv[]) {
     launch_component("shell");
     launch_component("dock");
     launch_component("notifications");
+    launch_component("clipd");
 
     log::info("[Session] All desktop shell components launched.");
 

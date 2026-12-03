@@ -21,7 +21,7 @@ static std::vector<tinexus::launcher::LauncherItem> get_mock_apps() {
         {"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", "system-file-manager", "App", false},
         {"Tinexus Settings", "tinexus-settings-ui", "System Configuration & Control Center", "preferences-desktop", "App", false},
         {"Activity Monitor", "tinexus-monitor", "Platform Resource & Process Monitor", "utilities-system-monitor", "App", false},
-        {"Tinexus Package Manager", "tinexus-pkg", "Package Installer & Software Manager", "system-software-install", "App", false},
+        {"Foot Terminal", "foot", "Wayland Lightweight Terminal Emulator", "utilities-terminal", "App", false},
     };
 }
 
@@ -52,9 +52,10 @@ int main(int argc, char* argv[]) {
     QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/LauncherWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/launcher/qml/LauncherWindow.qml"),
-        QStringLiteral("src/launcher/qml/LauncherWindow.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/launcher/qml/LauncherWindow.qml"),
-        QStringLiteral("/workspace/src/launcher/qml/LauncherWindow.qml")
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/launcher/qml/LauncherWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../../src/launcher/qml/LauncherWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/launcher/qml/LauncherWindow.qml"),
+        QStringLiteral("src/launcher/qml/LauncherWindow.qml")
     };
     for (const auto& cand : candidates) {
         if (QFileInfo::exists(cand)) {

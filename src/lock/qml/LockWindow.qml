@@ -49,13 +49,32 @@ Window {
             event.accepted = true;
         }
 
+        // ── Full-Screen Wallpaper Backdrop (Dynamic Dark/Light Synced) ──
+        Image {
+            id: lockWallpaper
+            anchors.fill: parent
+            z: -1
+            source: (typeof bridge !== "undefined" && bridge.wallpaperPath)
+                    ? ("file://" + bridge.wallpaperPath)
+                    : ""
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            opacity: status === Image.Ready ? 1.0 : 0.0
+            Behavior on opacity {
+                NumberAnimation { duration: 250; easing.type: Easing.InOutCubic }
+            }
+        }
+
         // ── Full-Screen Frosted Glass Material ──────────────────────
         JellyFluid {
             id: bgGlass
             anchors.fill: parent
             materialType: "fullscreen"
             blurAmount: 60.0
-            fluidOpacity: rootWindow.isDark ? 0.72 : 0.78
+            fluidOpacity: lockWallpaper.status === Image.Ready
+                          ? (rootWindow.isDark ? 0.56 : 0.48)
+                          : (rootWindow.isDark ? 0.72 : 0.78)
             cornerRadius: 0
         }
 
@@ -381,17 +400,159 @@ Window {
                 Text {
                     id: errorText
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Incorrect password. Try again."
+                    text: (typeof bridge !== "undefined" && bridge.actionError && bridge.actionError.length > 0)
+                          ? bridge.actionError
+                          : "Incorrect password. Try again."
                     color: rootWindow.pal.error
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    opacity: (typeof bridge !== "undefined" && bridge.authFailed) ? 1.0 : 0.0
+                    opacity: (typeof bridge !== "undefined" && (bridge.authFailed || (bridge.actionError && bridge.actionError.length > 0))) ? 1.0 : 0.0
                     visible: opacity > 0.01
                     Behavior on opacity {
                         NumberAnimation { duration: 150 }
                     }
                 }
+            }
+        }
+
+        // ── Bottom Action Pills: Switch User, Restart, Shut Down ─────
+        component LockActionPill: Item {
+            id: pillRoot
+            property string label: ""
+            property string iconKind: "switch" // switch | restart | power
+            property bool danger: false
+            signal triggered()
+
+            width: pillRow.implicitWidth + 28
+            height: 36
+            scale: pillMouse.pressed ? 0.97 : 1.0
+            Behavior on scale { NumberAnimation { duration: 85 } }
+
+            JellyFluid {
+                anchors.fill: parent
+                materialType: "capsule"
+                darkMode: rootWindow.isDark
+                cornerRadius: 18
+                fluidOpacity: pillMouse.pressed
+                    ? (rootWindow.isDark ? 0.92 : 0.96)
+                    : (pillMouse.containsMouse ? (rootWindow.isDark ? 0.84 : 0.92) : (rootWindow.isDark ? 0.68 : 0.80))
+                shadowEnabled: false
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 18
+                color: "transparent"
+                border.color: pillMouse.containsMouse
+                    ? (pillRoot.danger ? rootWindow.pal.error : rootWindow.acc.primary)
+                    : rootWindow.pal.borderHairline
+                border.width: 1
+            }
+
+            Row {
+                id: pillRow
+                anchors.centerIn: parent
+                spacing: 8
+
+                Canvas {
+                    id: glyphCanvas
+                    width: 15
+                    height: 15
+                    anchors.verticalCenter: parent.verticalCenter
+                    property string kind: pillRoot.iconKind
+                    property color strokeColor: pillMouse.containsMouse
+                        ? (pillRoot.danger ? rootWindow.pal.error : rootWindow.acc.primary)
+                        : rootWindow.pal.textPrimary
+                    onStrokeColorChanged: requestPaint()
+                    Component.onCompleted: requestPaint()
+
+                    onPaint: {
+                        var ctx = getContext("2d");
+                        ctx.clearRect(0, 0, width, height);
+                        ctx.strokeStyle = strokeColor.toString();
+                        ctx.fillStyle = strokeColor.toString();
+                        ctx.lineWidth = 1.5;
+                        ctx.lineCap = "round";
+                        ctx.lineJoin = "round";
+
+                        if (kind === "switch") {
+                            ctx.beginPath();
+                            ctx.arc(7.5, 4.7, 2.4, 0, Math.PI * 2);
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.arc(7.5, 13.5, 4.6, Math.PI * 1.15, Math.PI * 1.85);
+                            ctx.stroke();
+                        } else if (kind === "restart") {
+                            ctx.beginPath();
+                            ctx.arc(7.5, 7.8, 4.8, -0.35, Math.PI * 1.35);
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.moveTo(11.6, 3.3);
+                            ctx.lineTo(12.2, 6.2);
+                            ctx.lineTo(9.3, 5.7);
+                            ctx.stroke();
+                        } else {
+                            ctx.beginPath();
+                            ctx.arc(7.5, 8.2, 4.7, -Math.PI * 0.25, Math.PI * 1.25);
+                            ctx.stroke();
+                            ctx.beginPath();
+                            ctx.moveTo(7.5, 2.2);
+                            ctx.lineTo(7.5, 7.2);
+                            ctx.stroke();
+                        }
+                    }
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: pillRoot.label
+                    color: pillMouse.containsMouse
+                        ? (pillRoot.danger ? rootWindow.pal.error : rootWindow.pal.textPrimary)
+                        : rootWindow.pal.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+            }
+
+            MouseArea {
+                id: pillMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pillRoot.triggered()
+            }
+        }
+
+        Row {
+            id: bottomActionBar
+            z: 2
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Math.max(28, Math.round(rootWindow.height * 0.05))
+            spacing: 12
+
+            LockActionPill {
+                objectName: "lockSwitchUserBtn"
+                label: "Switch User"
+                iconKind: "switch"
+                onTriggered: if (typeof bridge !== "undefined") bridge.switchUser()
+            }
+
+            LockActionPill {
+                objectName: "lockRestartBtn"
+                label: "Restart"
+                iconKind: "restart"
+                onTriggered: if (typeof bridge !== "undefined") bridge.reboot()
+            }
+
+            LockActionPill {
+                objectName: "lockShutdownBtn"
+                label: "Shut Down"
+                iconKind: "power"
+                danger: true
+                onTriggered: if (typeof bridge !== "undefined") bridge.powerOff()
             }
         }
     }

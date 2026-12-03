@@ -558,9 +558,7 @@ std::string AudioUtils::resolve_chime_path(const std::string& preferred_path) {
         "/usr/share/sounds/tinexus/volume-chime.wav",
         "assets/sounds/volume-chime.wav",
         "../assets/sounds/volume-chime.wav",
-        "../../assets/sounds/volume-chime.wav",
-        "/workspace/assets/sounds/volume-chime.wav",
-        "/mnt/e/workspace/Tinexus Manager/assets/sounds/volume-chime.wav"
+        "../../assets/sounds/volume-chime.wav"
     };
     for (const auto& c : candidates) {
         if (fs::exists(c)) {

@@ -40,7 +40,7 @@ The desktop computing world has been moving toward a command palette paradigm. E
 - **VSCode** (2015): Ctrl+Shift+P command palette becomes the primary interaction model
 - **Notion** (2016): Slash commands as primary content creation interface
 - **Linear** (2019): Command+K as primary navigation
-- **Raycast** (2020): Replaces macOS Spotlight with a developer-first command palette
+- **Raycast** (2020): Replaces built-in OS search with a developer-first command palette
 - **Arc Browser** (2022): Command bar replaces traditional browser chrome
 - **Cursor** (2023): AI command bar as primary coding interface
 
@@ -288,9 +288,9 @@ Tinexus Shell targets the LIGHT + INNOVATIVE quadrant:
 
 | Launcher | Platform | Open | Search | Extensions | Performance |
 |---|---|---|---|---|---|
-| **macOS Spotlight** | macOS | ❌ | App+File+Web | ❌ | Fast |
-| **Raycast** | macOS | ❌ | Everything | ✅ (Paid) | Very Fast |
-| **Alfred** | macOS | ❌ | Everything | ✅ (Paid) | Fast |
+| **Proprietary OS Search** | Closed | ❌ | App+File+Web | ❌ | Fast |
+| **Raycast** | Closed | ❌ | Everything | ✅ (Paid) | Very Fast |
+| **Alfred** | Closed | ❌ | Everything | ✅ (Paid) | Fast |
 | **GNOME Search** | Linux | ✅ | Limited | Via extensions | Slow |
 | **KRunner** | Linux | ✅ | Good | Via plugins | Good |
 | **Rofi** | Linux | ✅ | Apps+Windows | Via scripts | Fast |

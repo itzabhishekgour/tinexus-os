@@ -63,7 +63,7 @@ void test_workspace_gestures() {
     assert(!mgr.has_active_animation());
     assert(std::abs(mgr.current_slide_offset() - 1000.0) < 1.0);
 
-    // Case 4: Flick velocity test (macOS flick)
+    // Case 4: Flick velocity test (high-velocity trackpad swipe)
     // From Workspace 2 (offset 1000), flick towards Workspace 3 (dx = -50 in 20ms -> high velocity)
     mgr.begin_gesture_swipe();
     mgr.update_gesture_swipe(-10.0, 10);

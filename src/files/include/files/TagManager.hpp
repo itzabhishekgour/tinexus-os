@@ -5,13 +5,20 @@
 #include <unordered_map>
 #include <filesystem>
 #include <optional>
-#include <txui/graphics/Color.hpp>
+#include <cstdint>
 
 namespace tinexus::files {
 
+struct TagColor {
+    uint8_t r{142};
+    uint8_t g{142};
+    uint8_t b{147};
+    uint8_t a{255};
+};
+
 struct TagDefinition {
     std::string name;
-    txui::Color color;
+    TagColor color;
 };
 
 // Known limitation: tags are keyed by canonical path in ~/.config/tinexus/tags.json
@@ -21,7 +28,7 @@ public:
     static TagManager& instance();
 
     static const std::vector<TagDefinition>& available_tags();
-    static txui::Color tag_color(const std::string& tag_name);
+    static TagColor tag_color(const std::string& tag_name);
 
     [[nodiscard]] std::optional<std::string> get_tag(const std::filesystem::path& path) const;
     void set_tag(const std::filesystem::path& path, const std::string& tag_name);

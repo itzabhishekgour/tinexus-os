@@ -148,9 +148,8 @@ int main(int argc, char* argv[]) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/DockBar.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/dock/qml/DockBar.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/dock/qml/DockBar.qml"),
         QStringLiteral("src/dock/qml/DockBar.qml"),
-        QStringLiteral("/workspace/src/dock/qml/DockBar.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/dock/qml/DockBar.qml"),
         QStringLiteral("/usr/share/tinexus/dock/qml/DockBar.qml"),
     };
     for (const auto& cand : candidates) {

@@ -45,14 +45,22 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
         return s;
     };
 
+    bool saw_wall_path = false;
+    bool saw_light_path = false;
+    bool saw_dark_path = false;
     std::string line;
+    std::string section;
     while (std::getline(in, line)) {
         auto hash = line.find('#');
         if (hash != std::string::npos) {
             line = line.substr(0, hash);
         }
         line = trim(line);
-        if (line.empty() || (line.front() == '[' && line.back() == ']')) continue;
+        if (line.empty()) continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = tinexus::common::detail::lower_copy(line.substr(1, line.size() - 2));
+            continue;
+        }
 
         auto eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -66,7 +74,18 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "accent_color") m_settings.accent_color = val;
             else if (key == "accent_index") m_settings.accent_index = std::stoi(val);
             else if (key == "blur_opacity") m_settings.blur_opacity = std::stof(val);
-            else if (key == "wallpaper_path" || key == "path") m_settings.wallpaper_path = val;
+            else if (key == "wallpaper_path" || (key == "path" && (section == "wallpaper" || section == "personalization"))) {
+                m_settings.wallpaper_path = val;
+                saw_wall_path = true;
+            }
+            else if (key == "wallpaper_light_path") {
+                m_settings.wallpaper_light_path = val;
+                saw_light_path = true;
+            }
+            else if (key == "wallpaper_dark_path") {
+                m_settings.wallpaper_dark_path = val;
+                saw_dark_path = true;
+            }
             else if (key == "mode" || key == "wallpaper_mode") m_settings.wallpaper_mode = val;
             else if (key == "selected_wallpaper_idx") m_settings.selected_wallpaper_idx = std::stoi(val);
             else if (key == "scale" || key == "display_scale") m_settings.display_scale = std::stof(val);
@@ -99,6 +118,26 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
                                          static_cast<int>(tinexus::common::kTinexusAccentSwatches.size()) - 1);
     m_settings.accent_color = tinexus::common::accent_variant(m_settings.accent_index, dm).primary;
 
+    if (saw_wall_path && !saw_light_path && !saw_dark_path) {
+        m_settings.wallpaper_light_path = m_settings.wallpaper_path;
+        m_settings.wallpaper_dark_path = m_settings.wallpaper_path;
+    } else {
+        if (m_settings.wallpaper_light_path.empty()) {
+            m_settings.wallpaper_light_path = !m_settings.wallpaper_path.empty()
+                ? m_settings.wallpaper_path
+                : tinexus::common::resolve_default_wallpaper_path(false);
+        }
+        if (m_settings.wallpaper_dark_path.empty()) {
+            m_settings.wallpaper_dark_path = !m_settings.wallpaper_path.empty()
+                ? m_settings.wallpaper_path
+                : tinexus::common::resolve_default_wallpaper_path(true);
+        }
+        const std::string& resolved = dm ? m_settings.wallpaper_dark_path : m_settings.wallpaper_light_path;
+        if (!resolved.empty()) {
+            m_settings.wallpaper_path = resolved;
+        }
+    }
+
     return true;
 }
 
@@ -118,6 +157,8 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "accent_index = " << m_settings.accent_index << "\n"
         << "selected_wallpaper_idx = " << m_settings.selected_wallpaper_idx << "\n"
         << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
+        << "wallpaper_light_path = \"" << m_settings.wallpaper_light_path << "\"\n"
+        << "wallpaper_dark_path = \"" << m_settings.wallpaper_dark_path << "\"\n"
         << "theme_mode = \"" << m_settings.theme << "\"\n"
         << "display_scale_idx = " << m_settings.display_scale_idx << "\n"
         << "resolution = \"" << m_settings.resolution << "\"\n"
@@ -139,6 +180,12 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "theme = \"" << m_settings.theme << "\"\n"
         << "accent_color = \"" << m_settings.accent_color << "\"\n"
         << "blur_opacity = " << m_settings.blur_opacity << "\n\n"
+        << "[personalization]\n"
+        << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
+        << "wallpaper_light_path = \"" << m_settings.wallpaper_light_path << "\"\n"
+        << "wallpaper_dark_path = \"" << m_settings.wallpaper_dark_path << "\"\n"
+        << "wallpaper_mode = \"" << m_settings.wallpaper_mode << "\"\n"
+        << "selected_wallpaper_idx = " << m_settings.selected_wallpaper_idx << "\n\n"
         << "[wallpaper]\n"
         << "path = \"" << m_settings.wallpaper_path << "\"\n"
         << "mode = \"" << m_settings.wallpaper_mode << "\"\n\n"

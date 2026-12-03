@@ -44,10 +44,9 @@ int main(int argc, char* argv[]) {
             QStringLiteral("/usr/share/tinexus/files/qml/FilesWindow.qml"),
 #if !defined(NDEBUG) || defined(TINEXUS_DEV_BUILD)
             // Development worktree fallback only
-            QStringLiteral("/workspace/src/files/qml/FilesWindow.qml"),
             appDir + QStringLiteral("/../src/files/qml/FilesWindow.qml"),
+            appDir + QStringLiteral("/../../src/files/qml/FilesWindow.qml"),
             QStringLiteral("src/files/qml/FilesWindow.qml"),
-            QStringLiteral("/mnt/host/e/workspace/Tinexus Manager/src/files/qml/FilesWindow.qml"),
 #endif
         };
         for (const auto& cand : candidates) {

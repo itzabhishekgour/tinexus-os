@@ -67,7 +67,7 @@ std::vector<ServiceInfo> PlatformServices::query_supervised_services() {
         {"tinexus-ipcd",     "IPC Broker & Router Daemon",             false},
         {"tinexus-searchd",  "Ranking Engine & Index Daemon",          false},
         {"tinexus-notif",    "Desktop Notification Daemon",            false},
-        {"tinexus-clip",     "Clipboard History Daemon",               false},
+        {"tinexus-clipd",    "Wayland Clipboard History Daemon",       false},
         {"tinexus-settings", "Configuration Authority Daemon",         false}
     };
 

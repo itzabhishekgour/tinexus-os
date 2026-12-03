@@ -23,7 +23,8 @@ static QString findEditorQmlPath() {
         appDir + QStringLiteral("/qml/EditorWindow.qml"),
         QStringLiteral("/usr/share/tinexus/editor/qml/EditorWindow.qml"),
         QStringLiteral("/usr/share/tinexus-edit/qml/EditorWindow.qml"),
-        QStringLiteral("/workspace/src/editor/qml/EditorWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/qml/EditorWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/editor/qml/EditorWindow.qml"),
         QStringLiteral("src/editor/qml/EditorWindow.qml")
     };
     for (const auto& c : candidates) {
@@ -59,7 +60,7 @@ int main(int argc, char* argv[]) {
     engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-edit/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
-    engine.addImportPath(QStringLiteral("/workspace/src/common/qml"));
+    engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/common/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     const QString qmlPath = findEditorQmlPath();

@@ -28,8 +28,8 @@ int main(int argc, char* argv[]) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/AboutWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/about/qml/AboutWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/about/qml/AboutWindow.qml"),
         QStringLiteral("src/about/qml/AboutWindow.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/about/qml/AboutWindow.qml"),
         QStringLiteral("/usr/share/tinexus/about/qml/AboutWindow.qml")
     };
     for (const auto& cand : candidates) {

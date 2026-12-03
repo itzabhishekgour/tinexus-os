@@ -117,6 +117,7 @@ add_test(NAME tier1-launcher-render
 
 set_tests_properties(tier1-gate-headless tier1-spring-golden tier1-dock-render tier1-shell-render tier1-launcher-render PROPERTIES
     LABELS "migration;tier1;gate;render"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=software"
     TIMEOUT 60)
 
 message(STATUS "tier1-gate: CMakeLists.txt configured.")

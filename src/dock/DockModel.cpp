@@ -25,7 +25,6 @@ static std::filesystem::path getDockConfigPath() {
     return std::filesystem::path(home ? home : "/tmp") / ".config" / "tinexus" / "dock.toml";
 }
 
-// ── Constructor ──────────────────────────────────────────────────────────────
 DockModel::DockModel(QObject* parent)
     : QAbstractListModel(parent)
 {
@@ -33,11 +32,9 @@ DockModel::DockModel(QObject* parent)
     appendSeparatorAndStacks();
     rebuildMergedView();
 
-    tinexus::log::info("[DockModel] Initialized with {} items (Slice 2: Live Window Tracking)",
-                       m_merged.size());
+    tinexus::log::info("[DockModel] Initialized with {} items", m_merged.size());
 }
 
-// ── Data Loading ─────────────────────────────────────────────────────────────
 void DockModel::loadHardcodedPinnedItems() {
     m_pinned.clear();
 
@@ -61,7 +58,6 @@ void DockModel::loadHardcodedPinnedItems() {
         make(3, DockItemKind::PinnedApp, "tinexus-monitor",   "Monitor",     "tinexus-monitor",     "barchart"),
         make(4, DockItemKind::PinnedApp, "firefox",           "Firefox",
              "env MOZ_ENABLE_WAYLAND=1 firefox",               "firefox"),
-        make(5, DockItemKind::PinnedApp, "tinexus-store",     "App Store",   "tinexus-store",       "package"),
     };
 }
 

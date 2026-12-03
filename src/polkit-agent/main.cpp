@@ -35,8 +35,8 @@ int main(int argc, char* argv[]) {
     const QStringList fontPaths = {
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Regular.ttf"),
         QStringLiteral("/usr/share/fonts/truetype/inter/Inter-Bold.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Regular.ttf"),
-        QStringLiteral("/workspace/assets/fonts/Inter-Bold.ttf")
+        QStringLiteral("assets/fonts/Inter-Regular.ttf"),
+        QStringLiteral("assets/fonts/Inter-Bold.ttf")
     };
     for (const auto& fp : fontPaths) {
         if (QFileInfo::exists(fp)) {
@@ -54,9 +54,9 @@ int main(int argc, char* argv[]) {
 
     QString qmlPath;
     const QStringList candidates = {
-        QStringLiteral("/workspace/src/polkit-agent/qml/PolkitAuthDialog.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/PolkitAuthDialog.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/polkit-agent/qml/PolkitAuthDialog.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/polkit-agent/qml/PolkitAuthDialog.qml"),
         QStringLiteral("src/polkit-agent/qml/PolkitAuthDialog.qml"),
         QStringLiteral("/usr/share/tinexus/polkit-agent/qml/PolkitAuthDialog.qml"),
         QStringLiteral("/usr/share/tinexus-polkit-agent/qml/PolkitAuthDialog.qml")

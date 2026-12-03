@@ -1,21 +1,15 @@
-find_package(SQLite3 REQUIRED)
-
-add_executable(tinexus-indexerd
+# Shared desktop-entry parser and RAM snapshot helpers used by tinexus-searchd and tests.
+add_library(tinexus_indexer STATIC
     desktop_parser.cpp
     ram_snapshot.cpp
-    index_db.cpp
-    fs_watcher.cpp
-    main.cpp
 )
 
-target_include_directories(tinexus-indexerd PRIVATE
-    include
+target_include_directories(tinexus_indexer PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-set_target_properties(tinexus-indexerd PROPERTIES NO_SYSTEM_FROM_IMPORTED ON)
 
-target_link_libraries(tinexus-indexerd PRIVATE
+target_link_libraries(tinexus_indexer PRIVATE
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers
-    SQLite::SQLite3
 )

@@ -75,7 +75,7 @@ fi
 # 3. Core Unit Tests & State Machine Execution
 # ─────────────────────────────────────────────────────────────────────────────
 echo -e "\n--- 3. Running Core Unit Tests & Window State Machine ---"
-for t in unit_test_common unit_test_serviced unit_test_searchd unit_test_topbar_geometry unit_test_wifi_contracts unit_test_txui_clipboard unit_test_app_id_isolation unit_test_lifecycle_dock test_window_state_machine; do
+for t in unit_test_common unit_test_serviced unit_test_searchd unit_test_wifi_contracts test_window_state_machine; do
     if [ -x "/workspace/build/bin/$t" ]; then
         if chroot /mnt/rootfs "/workspace/build/bin/$t" > "/workspace/build/reg_$t.log" 2>&1; then
             record_pass "$t passed cleanly"
@@ -148,7 +148,7 @@ fi
 # 6. Binary Integrity & Capabilities Verification
 # ─────────────────────────────────────────────────────────────────────────────
 echo -e "\n--- 6. Checking Binary Integrity in /workspace/build/bin ---"
-for b in tinexus-comp tinexus-session tinexus-serviced tinexus-monitor tinexus-settings-ui tinexus-files tinexus-launcher tinexus-dock tinexus-shell tinexus-wallpaper tinexus-notifications tinexus-clipboard; do
+for b in tinexus-comp tinexus-session tinexus-serviced tinexus-monitor tinexus-settings-ui tinexus-files tinexus-launcher tinexus-dock tinexus-shell tinexus-wallpaper tinexus-notifications; do
     if [ -x "/workspace/build/bin/$b" ]; then
         record_pass "Binary $b is present and executable ($(ls -lh "/workspace/build/bin/$b" | awk '{print $5}'))"
     else

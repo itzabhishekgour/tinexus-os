@@ -857,11 +857,13 @@ void TinexusOutput::frame() {
                     }
                     pixman_region32_fini(&expanded_blur_dmg);
 
-                    const bool geom_changed = blur_targets_differ(m_prev_blur_targets, m_composite_info.blur_targets);
+                    // Whenever the background/scene backdrop updates on this output, mark blur pyramids stale
+                    // so all translucent surfaces (TopBar, Dock, AuraHub, Launcher, Alt+Tab) refresh cleanly.
+                    BlurManager::instance().invalidate_output(m_output);
                     if (wlr_renderer_is_gles2(m_renderer) && !m_composite_info.blur_targets.empty()) {
                         BlurManager::instance().prepare_output_blur(
                             m_output, m_renderer, m_last_backdrop_buffer,
-                            intersects_blur || geom_changed, m_composite_info.blur_targets);
+                            true, m_composite_info.blur_targets);
                     }
                 }
                 wlr_output_state_finish(&bd_state);

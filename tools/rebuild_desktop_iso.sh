@@ -237,7 +237,7 @@ EOF_FFDESKTOP
 chmod 0644 /mnt/rootfs/usr/share/applications/firefox.desktop
 success "Firefox profile, dark theme, and desktop entry staged."
 
-# ── Configure Foot Terminal (Dark Theme & macOS/Wayland Aesthetics) ──────────
+# ── Configure Foot Terminal (Dark Theme & JellyFluid/Wayland Aesthetics) ─────
 info "Configuring Foot terminal dark palette and decorations..."
 mkdir -p /mnt/rootfs/etc/xdg/foot /mnt/rootfs/root/.config/foot /mnt/rootfs/etc/skel/.config/foot
 cat > /mnt/rootfs/etc/xdg/foot/foot.ini << 'EOF_FOOT'
@@ -662,6 +662,10 @@ EOF_TTYS0
         cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
         chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
     fi
+    if [ -f /workspace/data/pam/tinexus-lock ]; then
+        cp -f /workspace/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
+        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
+    fi
     rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
     mkdir -p /mnt/rootfs/usr/share/tinexus-dock/qml /mnt/rootfs/usr/share/tinexus/dock/qml
     cp -rf /workspace/src/dock/qml/* /mnt/rootfs/usr/share/tinexus-dock/qml/ 2>/dev/null || true
@@ -870,18 +874,25 @@ fi
 
 # ── 10. Stage Wallpapers, Logos and Libraries ──────────────────────────────────
 info "Staging wallpapers and logos into rootfs..."
-mkdir -p /mnt/rootfs/usr/share/backgrounds /mnt/rootfs/usr/share/tinexus /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/icons/hicolor/32x32/apps
-cp -a /workspace/assets/wallpaper/* /mnt/rootfs/usr/share/backgrounds/ 2>/dev/null || true
-chmod 0644 /mnt/rootfs/usr/share/backgrounds/* 2>/dev/null || true
-ln -sf /usr/share/backgrounds/emerald-matrix.png /mnt/rootfs/usr/share/backgrounds/default.png 2>/dev/null || true
+mkdir -p /mnt/rootfs/usr/share/tinexus/wallpapers /mnt/rootfs/usr/share/backgrounds /mnt/rootfs/usr/share/tinexus /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/icons/hicolor/32x32/apps
+cp -Lf /workspace/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
+chmod 0644 /mnt/rootfs/usr/share/tinexus/wallpapers/* 2>/dev/null || true
+for wf in /mnt/rootfs/usr/share/tinexus/wallpapers/*; do
+    [ -f "$wf" ] || continue
+    bn="$(basename "$wf")"
+    ln -sf "/usr/share/tinexus/wallpapers/$bn" "/mnt/rootfs/usr/share/backgrounds/$bn" 2>/dev/null || true
+done
+ln -sf /usr/share/tinexus/wallpapers/tinexus-lake-dark.png /mnt/rootfs/usr/share/backgrounds/default.png 2>/dev/null || true
 
-# Pre-populate settings template with Emerald Matrix default
+# Pre-populate settings template with Tinexus Lake Dynamic Pair default
 mkdir -p /mnt/rootfs/etc/tinexus /mnt/rootfs/etc/skel/.config/tinexus
 cat << 'EOF' > /mnt/rootfs/etc/tinexus/settings.toml
 # Tinexus Desktop Settings Configuration
 accent_index = 0
 selected_wallpaper_idx = 0
-wallpaper_path = "/usr/share/backgrounds/emerald-matrix.png"
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
 theme_mode = "Dark"
 display_scale_idx = 0
 night_light = false
@@ -893,8 +904,15 @@ lock_on_sleep = true
 pam_auth = true
 clipboard_history_size = 50
 
+[personalization]
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_mode = "fill"
+selected_wallpaper_idx = 0
+
 [wallpaper]
-path = "/usr/share/backgrounds/emerald-matrix.png"
+path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
 mode = "fill"
 EOF
 cp -f /mnt/rootfs/etc/tinexus/settings.toml /mnt/rootfs/etc/skel/.config/tinexus/settings.toml 2>/dev/null || true

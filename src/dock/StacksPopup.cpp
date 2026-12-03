@@ -50,9 +50,8 @@ bool StacksPopup::init(QQmlApplicationEngine* engine) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/StacksPopover.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/dock/qml/StacksPopover.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/dock/qml/StacksPopover.qml"),
         QStringLiteral("src/dock/qml/StacksPopover.qml"),
-        QStringLiteral("/workspace/src/dock/qml/StacksPopover.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/dock/qml/StacksPopover.qml"),
         QStringLiteral("/usr/share/tinexus/dock/qml/StacksPopover.qml"),
     };
     for (const auto& cand : candidates) {

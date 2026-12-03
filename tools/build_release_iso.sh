@@ -255,9 +255,11 @@ EOF_POLICY
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get install -y --no-install-recommends \
             systemd systemd-sysv libpam-systemd \
-            udev kmod dbus dbus-daemon \
+            udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping \
-            wpasupplicant iw rfkill curl ca-certificates \
+            network-manager wpasupplicant iw rfkill curl ca-certificates \
+            bluez upower power-profiles-daemon usbmuxd usb-modeswitch usb-modeswitch-data \
+            pkexec libpolkit-qt6-1-1 \
             fuse3 libfuse3-4 busybox sudo locales \
             alsa-utils libasound2t64 brightnessctl \
             mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri \
@@ -266,29 +268,34 @@ EOF_POLICY
             libxkbcommon0 libpixman-1-0 libinput10 libseat1 \
             libwlroots-0.19 libliftoff0 liblayershellqtinterface6 layer-shell-qt \
             libxcb-errors0 libxcb-ewmh2 libxcb-icccm4 \
-            qt6-wayland libqt6core6t64 libqt6gui6 libqt6qml6 libqt6quick6 \
+            qt6-wayland libqt6core6t64 libqt6gui6 libqt6qml6 libqt6quick6 libqt6opengl6 \
             libqt6quicktemplates2-6 libqt6quickcontrols2-6 \
             qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
-            qml6-module-qtquick-effects \
-            foot fonts-dejavu-core fonts-liberation fontconfig \
+            qml6-module-qtquick-effects qml6-module-qtquick-shapes \
+            qt6-svg-plugins qt6-image-formats-plugins \
+            foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fontconfig \
+            papirus-icon-theme librsvg2-common gtk-update-icon-cache \
             libpam-runtime libpam-modules \
             isc-dhcp-client procps libcap2-bin \
-            parted e2fsprogs dosfstools squashfs-tools grub-efi-amd64-bin \
+            parted e2fsprogs dosfstools squashfs-tools grub-efi-amd64-bin grub-pc-bin \
             calamares calamares-settings-ubuntu-common \
             linux-firmware \
-            xdg-desktop-portal xdg-desktop-portal-wlr \
-            pipewire pipewire-pulse pipewire-alsa pulseaudio-utils libasound2-plugins wireplumber grim slurp xwayland \
+            xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
+            pipewire pipewire-pulse pipewire-alsa pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
+            grim slurp wl-clipboard libnotify-bin xwayland \
             vlc 7zip unzip zip xz-utils zstd \
             udisks2 udiskie exfatprogs ntfs-3g \
             gnome-keyring libpam-gnome-keyring \
             firefox || true
 
-    # Attempt to install signed bootloader packages if available in repository
+    # Install optional multimedia codecs and Secure Boot signed bootloader packages if available
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get install -y --no-install-recommends shim-signed grub-efi-amd64-signed || true
+        apt-get install -y --no-install-recommends \
+            ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver \
+            shim-signed grub-efi-amd64-signed || true
 
     # ── Firefox: Stage Wayland profile & Tinexus single-frame userChrome ────
     # Firefox profile lands in /etc/skel/.mozilla so every user inherits it
@@ -304,9 +311,11 @@ user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 // Prefer Wayland (EGL) rendering
 user_pref("gfx.webrender.enabled", true);
 user_pref("media.ffmpeg.vaapi.enabled", true);
-// Compact mode
+// Compact mode & live XDG Portal light/dark theme integration
 user_pref("browser.uidensity", 1);
-user_pref("browser.in-content.dark-mode", true);
+user_pref("browser.theme.toolbar-theme", 2);
+user_pref("browser.theme.content-theme", 2);
+user_pref("extensions.activeThemeID", "default-theme@mozilla.org");
 user_pref("browser.tabs.inTitlebar", 1);
 user_pref("browser.tabs.drawInTitlebar", true);
 // Disable telemetry
@@ -397,12 +406,66 @@ EOF_FFDESKTOP
                 /tmp/debs/tinexus-apps_1.0.0_amd64.deb
     rm -rf "$ROOTFS_DIR/tmp/debs"
 
-    # Ensure xdg-desktop-portal configuration is in place
-    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal"
+    # Ensure xdg-desktop-portal, PAM, wallpapers, and Firefox system theme configuration are in place
+    mkdir -p "$ROOTFS_DIR/usr/share/tinexus/wallpapers" "$ROOTFS_DIR/usr/share/backgrounds"
+    if [ -d "$PROJECT_DIR/assets/wallpaper" ]; then
+        cp -Lf "$PROJECT_DIR"/assets/wallpaper/* "$ROOTFS_DIR/usr/share/tinexus/wallpapers/" 2>/dev/null || true
+        chmod 0644 "$ROOTFS_DIR/usr/share/tinexus/wallpapers/"* 2>/dev/null || true
+        for wf in "$ROOTFS_DIR/usr/share/tinexus/wallpapers/"*; do
+            [ -f "$wf" ] || continue
+            bn="$(basename "$wf")"
+            ln -sf "/usr/share/tinexus/wallpapers/$bn" "$ROOTFS_DIR/usr/share/backgrounds/$bn"
+        done
+        if [ -f "$ROOTFS_DIR/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" ]; then
+            ln -sf "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" "$ROOTFS_DIR/usr/share/backgrounds/default.png"
+        fi
+    fi
+    mkdir -p "$ROOTFS_DIR/etc/tinexus" "$ROOTFS_DIR/etc/skel/.config/tinexus"
+    cat > "$ROOTFS_DIR/etc/tinexus/settings.toml" << 'EOF_WALLCFG'
+version = 1
+accent_index = 0
+selected_wallpaper_idx = 0
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+theme_mode = "Dark"
+
+[personalization]
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_mode = "fill"
+selected_wallpaper_idx = 0
+
+[wallpaper]
+path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+mode = "fill"
+EOF_WALLCFG
+    cp -f "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
+    chmod 0644 "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
+
+    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal"
     if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
         cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
-        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
+        cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
     fi
+    mkdir -p "$ROOTFS_DIR/etc/pam.d"
+    for pam_file in tinexus-session tinexus-lock; do
+        if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
+            cp -f "$PROJECT_DIR/data/pam/$pam_file" "$ROOTFS_DIR/etc/pam.d/$pam_file"
+            chmod 0644 "$ROOTFS_DIR/etc/pam.d/$pam_file"
+        fi
+    done
+    rm -f "$ROOTFS_DIR/usr/bin/lxpolkit" "$ROOTFS_DIR/etc/xdg/autostart/lxpolkit.desktop" 2>/dev/null || true
+    mkdir -p "$ROOTFS_DIR/etc/firefox" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences"
+    cat > "$ROOTFS_DIR/etc/firefox/firefox.js" << 'EOF_SYSFF'
+pref("browser.theme.toolbar-theme", 2);
+pref("browser.theme.content-theme", 2);
+pref("extensions.activeThemeID", "default-theme@mozilla.org");
+pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+EOF_SYSFF
+    cp -f "$ROOTFS_DIR/etc/firefox/firefox.js" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences/syspref.js" 2>/dev/null || true
 
     # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches & userns sysctl inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
@@ -503,7 +566,7 @@ EOF_FFDESKTOP
 
     # Strict check: Test ldd on all primary Tinexus binaries inside rootfs chroot
     info "Verifying shared library resolution for all Tinexus binaries inside rootfs chroot..."
-    for chk_bin in tinexus-serviced tinexus-ipcd tinexus-session tinexus-comp tinexus-launcher tinexus-settings tinexus-shell tinexus-dock tinexus-wallpaper tinexus-lock tinexus-notifications; do
+    for chk_bin in tinexus-serviced tinexus-ipcd tinexus-session tinexus-comp tinexus-launcher tinexus-settings tinexus-shell tinexus-dock tinexus-wallpaper tinexus-lock tinexus-notifications tinexus-clipd; do
         if [ -x "$ROOTFS_DIR/usr/bin/$chk_bin" ]; then
             local unresolved
             unresolved=$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ldd "/usr/bin/$chk_bin" 2>&1 | grep "not found" || true)
@@ -638,14 +701,9 @@ EOF_PROFILE
         cp -f "$PROJECT_DIR/data/dbus/"*.conf "$ROOTFS_DIR/etc/dbus-1/system.d/" 2>/dev/null || true
     fi
 
-    # Configure autologin drop-ins for tty1 and ttyS0 so live session boots cleanly without password prompts
-    info "Configuring autologin for live session on tty1 and ttyS0..."
-    mkdir -p "$ROOTFS_DIR/etc/systemd/system/getty@tty1.service.d"
-    cat << 'EOF_TTY1' > "$ROOTFS_DIR/etc/systemd/system/getty@tty1.service.d/autologin.conf"
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty -o '-p -f -- \\u' --autologin tinexus --noclear %I $TERM
-EOF_TTY1
+    # Configure serial autologin on ttyS0 for headless diagnostics and mask getty@tty1 so GUI owns tty1 cleanly
+    info "Configuring serial autologin on ttyS0 and masking getty@tty1..."
+    rm -rf "$ROOTFS_DIR/etc/systemd/system/getty@tty1.service.d"
 
     mkdir -p "$ROOTFS_DIR/etc/systemd/system/serial-getty@ttyS0.service.d"
     cat << 'EOF_TTYS0' > "$ROOTFS_DIR/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf"
@@ -654,17 +712,38 @@ ExecStart=
 ExecStart=-/sbin/agetty -o '-p -f -- \\u' --autologin tinexus --noclear --keep-baud 115200,38400,9600 %I $TERM
 EOF_TTYS0
 
+    mkdir -p "$ROOTFS_DIR/etc/NetworkManager/conf.d" "$ROOTFS_DIR/etc/modules-load.d" "$ROOTFS_DIR/etc/tinexus" "$ROOTFS_DIR/var/lib/systemd/linger"
+    cat << 'EOF_NM' > "$ROOTFS_DIR/etc/NetworkManager/conf.d/10-tinexus-wifi.conf"
+[main]
+plugins=keyfile
+
+[device]
+wifi.backend=wpa_supplicant
+EOF_NM
+    cat << 'EOF_NM_MANAGED' > "$ROOTFS_DIR/etc/NetworkManager/conf.d/10-tinexus-managed.conf"
+[keyfile]
+unmanaged-devices=none
+EOF_NM_MANAGED
+    printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > "$ROOTFS_DIR/etc/modules-load.d/tinexus-usbnet.conf"
+    printf 'tinexus\n' > "$ROOTFS_DIR/etc/tinexus/session-user"
+    chmod 0644 "$ROOTFS_DIR/etc/tinexus/session-user"
+    touch "$ROOTFS_DIR/var/lib/systemd/linger/tinexus"
+
     info "Ensuring device access groups and enabling Tinexus session units in systemd..."
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         groupadd -r -f seat 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        usermod -aG video,input,render,seat tinexus 2>/dev/null || true
+        groupadd -r -f netdev 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl preset tinexus-session.target seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+        usermod -aG audio,video,input,render,seat,sudo,adm,systemd-journal,netdev tinexus 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl enable tinexus-session.target seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service 2>/dev/null || true
+        systemctl preset tinexus-session.target tinexus-session-prep.service seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl disable tinexus-shell.service tinexus-dock.service 2>/dev/null || true
+        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service tinexus-session.target tinexus-session-prep.service seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service 2>/dev/null || true
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        systemctl disable wpa_supplicant.service systemd-networkd.service tinexus-shell.service tinexus-dock.service 2>/dev/null || true
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        systemctl mask NetworkManager-wait-online.service systemd-networkd-wait-online.service getty@tty1.service getty@tty.service console-getty.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl set-default tinexus-session.target 2>/dev/null || true
 

@@ -51,10 +51,9 @@ LauncherBridge::LauncherBridge(QObject* parent)
         LauncherItem{"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", resolveIcon("tinexus-files", "system-file-manager"), "App", false},
         LauncherItem{"Tinexus Settings", "tinexus-settings-ui", "System Configuration & Control Center", resolveIcon("tinexus-settings-ui", "preferences-desktop"), "App", false},
         LauncherItem{"Activity Monitor", "tinexus-monitor", "Platform Resource & Process Monitor", resolveIcon("tinexus-monitor", "utilities-system-monitor"), "App", false},
-        LauncherItem{"Tinexus Package Manager", "tinexus-pkg", "Package Installer & Software Manager", resolveIcon("tinexus-pkg", "system-software-install"), "App", false},
         LauncherItem{"Foot Terminal", "foot", "Wayland Lightweight Terminal Emulator", resolveIcon("foot", "utilities-terminal"), "App", false},
 
-        // Restored System Actions (from txui LauncherWidget.cpp §get_system_actions)
+        // System Power & Session Actions
         LauncherItem{"Lock Screen", "tinexus-lock", "Lock the current desktop session", "system-lock-screen", "System", false},
         LauncherItem{"Restart", "systemctl reboot", "Reboot the platform", "system-reboot", "System", false},
         LauncherItem{"Shut Down", "systemctl poweroff", "Safely power off the computer", "system-shutdown", "System", false},
@@ -73,7 +72,7 @@ LauncherBridge::LauncherBridge(QObject* parent)
         LauncherItem{"About This System", "tinexus-settings-ui --page about", "Hardware specs, OS version & software updates", "help-about", "Settings", false, "about system info hardware cpu gpu version updates"},
         LauncherItem{"Bluetooth Settings", "tinexus-settings-ui --page bluetooth", "Pair and manage wireless accessories", "preferences-system-bluetooth", "Settings", false, "bluetooth pairing wireless headphones audio"},
         LauncherItem{"Users & Accounts", "tinexus-settings-ui --page users", "Manage local accounts & authentication", "system-users", "Settings", false, "users accounts profile password"},
-        LauncherItem{"Dock Settings", "tinexus-settings-ui --page dock", "Icon size, hover magnification, auto-hide & indicators", "dockbarx", "Settings", false, "dock taskbar icon size magnification auto-hide indicators"}
+        LauncherItem{"Dock Settings", "tinexus-settings-ui --page dock", "Icon size, hover magnification, auto-hide & indicators", "user-desktop", "Settings", false, "dock taskbar icon size magnification auto-hide indicators"}
     };
 
     m_appWatchDebounceTimer = new QTimer(this);
@@ -748,19 +747,7 @@ void LauncherBridge::refreshResults() {
             }
         }
 
-        // 5. App Store fallback when no installed app matched
-        if (appSubstringHits.empty() && m_results.empty()) {
-            LauncherItem storeItem;
-            storeItem.name = QStringLiteral("Search App Store for \"") + trimmed + QStringLiteral("\"");
-            storeItem.exec = QStringLiteral("tinexus-store");
-            storeItem.description = QStringLiteral("Find and install \"") + trimmed + QStringLiteral("\" from the package repository");
-            storeItem.icon = QStringLiteral("system-software-install");
-            storeItem.kind = QStringLiteral("Store");
-            storeItem.isTerminal = false;
-            m_results.push_back(storeItem);
-        }
-
-        // 6. Web Search fallback / action
+        // 5. Web Search fallback / action
         if (!isCalc && trimmed.length() >= 2) {
             const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(trimmed));
             LauncherItem webItem;

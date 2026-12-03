@@ -214,7 +214,7 @@ Window {
                     }
 
                     Text {
-                        text: "Wayland Desktop Platform"
+                        text: "Ubuntu Base • JellyFluid DE"
                         color: rootWindow.accentPrimary
                         font.pixelSize: 12
                         Layout.alignment: Qt.AlignHCenter
@@ -256,7 +256,7 @@ Window {
                         }
 
                         Text {
-                            text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Aura) • Wayland Desktop"
+                            text: typeof bridge !== "undefined" ? bridge.osVersion : "Version 1.0 (Aura) • Ubuntu-based Linux (wlroots + Qt 6 JellyFluid)"
                             color: rootWindow.accentPrimary
                             font.pixelSize: 12
                         }
@@ -790,7 +790,7 @@ Window {
 
             Text {
                 anchors.centerIn: parent
-                text: "Tinexus Platform • Built with Pure C++20 & Wayland"
+                text: "Tinexus OS (Aura) • Ubuntu Base with C++/wlroots Compositor & Qt 6 / QML JellyFluid DE"
                 color: rootWindow.pal.textSecondary
                 font.pixelSize: 11
             }

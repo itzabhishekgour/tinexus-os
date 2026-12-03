@@ -9,13 +9,13 @@
 namespace tinexus::files {
 
 static const std::vector<TagDefinition> S_TAGS = {
-    {"Red",    txui::Color(255,  69,  58, 255)},
-    {"Orange", txui::Color(255, 159,  10, 255)},
-    {"Yellow", txui::Color(255, 214,  10, 255)},
-    {"Green",  txui::Color( 48, 209,  88, 255)},
-    {"Blue",   txui::Color( 10, 132, 255, 255)},
-    {"Purple", txui::Color(191,  90, 242, 255)},
-    {"Gray",   txui::Color(142, 142, 147, 255)}
+    {"Red",    TagColor{255,  69,  58, 255}},
+    {"Orange", TagColor{255, 159,  10, 255}},
+    {"Yellow", TagColor{255, 214,  10, 255}},
+    {"Green",  TagColor{ 48, 209,  88, 255}},
+    {"Blue",   TagColor{ 10, 132, 255, 255}},
+    {"Purple", TagColor{191,  90, 242, 255}},
+    {"Gray",   TagColor{142, 142, 147, 255}}
 };
 
 TagManager& TagManager::instance() {
@@ -31,11 +31,11 @@ const std::vector<TagDefinition>& TagManager::available_tags() {
     return S_TAGS;
 }
 
-txui::Color TagManager::tag_color(const std::string& tag_name) {
+TagColor TagManager::tag_color(const std::string& tag_name) {
     for (const auto& tag : S_TAGS) {
         if (tag.name == tag_name) return tag.color;
     }
-    return txui::Color(142, 142, 147, 255);
+    return TagColor{142, 142, 147, 255};
 }
 
 std::filesystem::path TagManager::config_file_path() const {

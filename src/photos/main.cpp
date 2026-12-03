@@ -21,9 +21,9 @@ static QString findPhotosQmlPath() {
     const QVector<QString> candidates = {
         appDir + QStringLiteral("/qml/photos/PhotosWindow.qml"),
         appDir + QStringLiteral("/qml/PhotosWindow.qml"),
+        appDir + QStringLiteral("/../../src/photos/qml/PhotosWindow.qml"),
         QStringLiteral("/usr/share/tinexus/photos/qml/PhotosWindow.qml"),
         QStringLiteral("/usr/share/tinexus-photos/qml/PhotosWindow.qml"),
-        QStringLiteral("/workspace/src/photos/qml/PhotosWindow.qml"),
         QStringLiteral("src/photos/qml/PhotosWindow.qml")
     };
     for (const auto& c : candidates) {
@@ -60,7 +60,7 @@ int main(int argc, char* argv[]) {
     engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-photos/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
-    engine.addImportPath(QStringLiteral("/workspace/src/common/qml"));
+    engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/common/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     const QString qmlPath = findPhotosQmlPath();

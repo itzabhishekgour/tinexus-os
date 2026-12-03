@@ -27,16 +27,16 @@ everything not listed under sections 2 or 3.
   src/session/         Session lifecycle
   src/settings/        Settings daemon
   src/notifications/   Notification daemon
-  src/clipboard/       Clipboard manager
+  src/clipd/           Wayland clipboard persistence & history daemon
   src/wallpaper/       Wallpaper renderer
   src/shell/           TopBar (tinexus-shell)
   src/dock/            Dock
   src/launcher/        Command palette
   src/lock/            Lock screen
   src/settings-ui/, src/about/, src/files/, src/terminal/, src/monitor/,
-  src/login/, src/splash/, src/indexer/, src/guard/, src/displayd/,
-  src/pkg/, src/app-installer/, src/iso/, src/liveusb/, src/release/
-  tools/, tests/, benchmarks/, examples/ (unless a file states otherwise)
+  src/splash/, src/guard/, src/screenshot/,
+  src/polkit-agent/, src/editor/, src/photos/, src/calc/,
+  tools/, tests/ (unless a file states otherwise)
 
 
 2. Apache-2.0  (SPDX: Apache-2.0)
@@ -46,9 +46,8 @@ third-party plugins and applications may link against them freely.
 
   sdk/                 Plugin SDK
   src/sdk/             SDK headers and build files
+  src/indexer/         Shared desktop entry parser & RAM snapshot helpers
   src/common/          Shared C++ libraries (D-Bus names, logging, pools)
-  src/txui/            libtxui UI framework
-  include/             Public headers
   protocols/tinexus-global-shortcut-v1.xml
   protocols/tinexus-shell-helper-v1.xml
 
@@ -62,6 +61,7 @@ license stated in its own header:
   protocols/wlr-layer-shell-unstable-v1.xml
   protocols/wlr-screencopy-unstable-v1.xml
   protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+  protocols/wlr-data-control-unstable-v1.xml
   protocols/org-kde-kwin-blur.xml
   assets/fonts/            see assets/fonts/LICENSE.txt
 

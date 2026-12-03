@@ -2,8 +2,8 @@
 # Gate build + run script — executed by WSL Ubuntu
 set -euo pipefail
 
-PROJ_WIN="E:\\workspace\\Tinexus Manager"
-PROJ="/mnt/e/workspace/Tinexus Manager"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJ="$(cd "$SCRIPT_DIR/../.." && pwd)"
 BUILD="/tmp/tinexus_gate_build"
 
 echo "=== ENVIRONMENT ==="

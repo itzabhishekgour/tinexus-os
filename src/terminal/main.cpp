@@ -29,8 +29,8 @@ int main(int argc, char* argv[]) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/TerminalWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/terminal/qml/TerminalWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/terminal/qml/TerminalWindow.qml"),
         QStringLiteral("src/terminal/qml/TerminalWindow.qml"),
-        QStringLiteral("/workspace/src/terminal/qml/TerminalWindow.qml"),
         QStringLiteral("/usr/share/tinexus/terminal/qml/TerminalWindow.qml")
     };
     for (const auto& cand : candidates) {

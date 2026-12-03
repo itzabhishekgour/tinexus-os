@@ -1,0 +1,62 @@
+name: Tinexus CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            wayland-protocols libwayland-dev libsystemd-dev \
+            libsqlite3-dev libssl-dev libpam0g-dev libcurl4-openssl-dev \
+            libxkbcommon-dev libpixman-1-dev libinput-dev libudev-dev \
+            libdrm-dev libgbm-dev libegl-dev libgles2-mesa-dev libseat-dev \
+            libdisplay-info-dev libliftoff-dev libvulkan-dev \
+            libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev \
+            libxcb-icccm4-dev libxcb-errors-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-dev \
+            qt6-wayland-private-dev
+
+      - name: Configure CMake
+        run: |
+          cmake -S . -B build/ci -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DBUILD_TESTING=ON \
+            -DTINEXUS_ENABLE_SANITIZERS=OFF \
+            -DTINEXUS_WARNINGS_AS_ERRORS=OFF
+
+      - name: Build unit test and core targets
+        run: |
+          cmake --build build/ci --target \
+            unit_test_common \
+            unit_test_graphics_probe \
+            unit_test_wifi_contracts \
+            unit_test_searchd \
+            unit_test_serviced \
+            unit_test_clipd \
+            unit_test_calc \
+            unit_test_animation_manager \
+            tinexus-serviced \
+            tinexus-ipcd \
+            tinexus-searchd \
+            tinexus-settings \
+            tinexus-notifications \
+            tinexus-clipd \
+            tinexus-calc \
+            -j"$(nproc)"
+
+      - name: Run CTest unit suite
+        run: |
+          ctest --test-dir build/ci --output-on-failure -R "unit_test_|test_"

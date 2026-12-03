@@ -306,7 +306,7 @@ In accordance with Linux desktop best practices, `tinexus-comp` provides complet
 | **Hyprland** | C++20 + wlroots | Modern animations, custom physics, single-process architecture. Rapidly evolving but prone to breaking plugin changes. | Strict microservice separation via `serviced`; core daemons do not crash if a UI surface restarts. Dedicated Pure C++20 services. |
 | **GNOME Shell** | C + Mutter + JS | Monolithic compositor containing JS shell runtime. Extension crashes often kill the entire user session. | Compositor contains ZERO UI or JavaScript code. All UI surfaces run as external Wayland layer-shell processes. |
 | **KDE Plasma** | C++ + Qt6 / KWin | Highly capable and feature-rich, but high complexity and heavier idle memory footprint. | Focused, curated design philosophy ("simplicity first"), ultra-low memory background daemons (< 12MB RSS), and instant `Ctrl+K` launcher. |
-| **Raycast** | Swift + macOS | Benchmark UX for keyboard-driven command palettes and extension ranking. | Brings the Raycast interaction model natively to Linux Wayland with deep OS-level daemon integration. |
+| **Raycast** | Swift + Desktop | Benchmark UX for keyboard-driven command palettes and extension ranking. | Brings the Raycast interaction model natively to Linux Wayland with deep OS-level daemon integration. |
 
 ---
 

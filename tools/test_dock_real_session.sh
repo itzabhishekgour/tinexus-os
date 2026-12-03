@@ -183,15 +183,15 @@ else
 fi
 
 # 7. PHASE 2 (BUG 2): Non-running App Pin & Atomic Persistence
-echo "[5/11] Running Phase 2 (BUG 2): Pin non-running app ('tinexus-pkg'), verify persistence & unpin..."
-busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock PinApp s "tinexus-pkg"
+echo "[5/11] Running Phase 2 (BUG 2): Pin non-running app ('tinexus-edit'), verify persistence & unpin..."
+busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock PinApp s "tinexus-edit"
 sleep 0.5
 
 # Check dock.toml for pinned item
-if grep -q 'app_id = "tinexus-pkg"' /root/.config/tinexus/dock.toml; then
-    echo "  [SUCCESS] PROOF: 'tinexus-pkg' was persisted to dock.toml immediately upon pin!"
+if grep -q 'app_id = "tinexus-edit"' /root/.config/tinexus/dock.toml; then
+    echo "  [SUCCESS] PROOF: 'tinexus-edit' was persisted to dock.toml immediately upon pin!"
 else
-    echo "  [FAIL] 'tinexus-pkg' NOT found in dock.toml after PinApp call!"
+    echo "  [FAIL] 'tinexus-edit' NOT found in dock.toml after PinApp call!"
     cat /root/.config/tinexus/dock.toml
     kill -9 $DOCK_PID $APP_PID $COMP_PID $DBUS_PID 2>/dev/null || true
     exit 1
@@ -205,25 +205,25 @@ rm -f "$DOCK_LOG"
 DOCK_PID=$!
 sleep 1.2
 
-if grep -iq "loaded.*pinned items" "$DOCK_LOG" && grep -q 'app_id = "tinexus-pkg"' /root/.config/tinexus/dock.toml; then
-    echo "  [SUCCESS] PROOF: 'tinexus-pkg' survived tinexus-dock restart and is rendered in live dock!"
+if grep -iq "loaded.*pinned items" "$DOCK_LOG" && grep -q 'app_id = "tinexus-edit"' /root/.config/tinexus/dock.toml; then
+    echo "  [SUCCESS] PROOF: 'tinexus-edit' survived tinexus-dock restart and is rendered in live dock!"
 else
-    echo "  [FAIL] 'tinexus-pkg' failed to load from dock.toml upon restart!"
+    echo "  [FAIL] 'tinexus-edit' failed to load from dock.toml upon restart!"
     cat "$DOCK_LOG"
     kill -9 $DOCK_PID $APP_PID $COMP_PID $DBUS_PID 2>/dev/null || true
     exit 1
 fi
 
-# Unpin tinexus-pkg and verify removal
-busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock UnpinApp s "tinexus-pkg"
+# Unpin tinexus-edit and verify removal
+busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock UnpinApp s "tinexus-edit"
 sleep 0.5
 
-if grep -q 'app_id = "tinexus-pkg"' /root/.config/tinexus/dock.toml; then
-    echo "  [FAIL] 'tinexus-pkg' still in dock.toml after UnpinApp!"
+if grep -q 'app_id = "tinexus-edit"' /root/.config/tinexus/dock.toml; then
+    echo "  [FAIL] 'tinexus-edit' still in dock.toml after UnpinApp!"
     kill -9 $DOCK_PID $APP_PID $COMP_PID $DBUS_PID 2>/dev/null || true
     exit 1
 else
-    echo "  [SUCCESS] PROOF: 'tinexus-pkg' removed from dock.toml immediately upon unpin!"
+    echo "  [SUCCESS] PROOF: 'tinexus-edit' removed from dock.toml immediately upon unpin!"
 fi
 
 # 8. PHASE 2 (Item #7): Drag-to-reorder with transient unpinned app present

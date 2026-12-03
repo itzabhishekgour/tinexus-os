@@ -46,9 +46,8 @@ bool RestInTrayPopup::init(QQmlApplicationEngine* engine) {
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/RestInTrayPopup.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/dock/qml/RestInTrayPopup.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/dock/qml/RestInTrayPopup.qml"),
         QStringLiteral("src/dock/qml/RestInTrayPopup.qml"),
-        QStringLiteral("/workspace/src/dock/qml/RestInTrayPopup.qml"),
-        QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/dock/qml/RestInTrayPopup.qml"),
         QStringLiteral("/usr/share/tinexus/dock/qml/RestInTrayPopup.qml"),
     };
     for (const auto& cand : candidates) {

@@ -3832,6 +3832,7 @@ private:
                           app_st.accent_name);
             }
             BlurManager::instance().apply_appearance_mode(m_dark_mode);
+            BlurManager::instance().invalidate_all();
             TinexusDecorationManager::instance().set_theme(DecorationTheme::preset_for_mode(m_dark_mode));
             update_background_fill();
             mark_all_outputs_overlay_dirty(true);

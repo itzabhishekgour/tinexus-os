@@ -203,7 +203,7 @@ Version 0.2 completes the user-facing experience. It is suitable for **developer
 
 #### Advanced Core Applications (v3.0 features pulled forward)
 - [x] **Terminal Emulator**: Native C++20 `tinexus-terminal` with PTY backend and LRU font caching.
-- [x] **Dock**: Native macOS-style bottom dock with spring physics (`tinexus-dock`).
+- [x] **Dock**: Native JellyFluid bottom dock with spring physics (`tinexus-dock`).
 - [x] **File Manager**: Native Miller-column file manager (`tinexus-files`).
 - [x] **App Installer**: Built-in AppImage installer (`tinexus-app-installer`).
 - [x] **Crypto Guard**: Binary cryptographic signing module.

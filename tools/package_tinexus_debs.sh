@@ -54,8 +54,8 @@ Priority: required
 Architecture: amd64
 Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38)
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
-Description: Tinexus Platform Core Supervisor and IPC Broke
- Provides PID 1 runtime manager (tinexus-serviced), central IPC broke
+Description: Tinexus Platform Core Supervisor and IPC Broker
+ Provides PID 1 runtime manager (tinexus-serviced), central IPC broker
  (tinexus-ipcd), desktop session supervisor (tinexus-session), and core
  shared libraries.
 EOF
@@ -157,7 +157,7 @@ Description: Tinexus Wayland Compositor (wlroots based)
  Provides tinexus-comp compositor, hardware probe tools, and early splash.
 EOF
 
-for b in tinexus-comp tinexus-splash tinexus-comp-inspector tinexus-drm-info; do
+for b in tinexus-comp tinexus-splash tinexus-comp-inspector; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$COMP_DIR/usr/bin/"
         chmod 0755 "$COMP_DIR/usr/bin/$b"
@@ -210,11 +210,13 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
   - tinexus-dock: floating application dock
   - tinexus-launcher: Ctrl+K command palette
   - tinexus-lock: PAM-authenticated layer-shell lock screen
+  - tinexus-notifications: org.freedesktop.Notifications daemon
+  - tinexus-clipd: Wayland wlr-data-control clipboard persistence daemon
   - tinexus-wallpaper: wallpaper renderer and dynamic solar schedule
 EOF
 
-# Copy binaries
-for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-terminal tinexus-files tinexus-settings tinexus-settings-ui tinexus-monitor tinexus-app-installer tinexus-screenshot; do
+# Copy desktop shell and session binaries
+for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$DESK_DIR/usr/bin/"
         chmod 0755 "$DESK_DIR/usr/bin/$b"
@@ -224,17 +226,13 @@ for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexu
     fi
 done
 
-# Copy QML components
-for comp in common dock shell launcher lock polkit-agent settings-ui terminal monitor; do
+# Copy desktop shell QML components
+for comp in common dock shell launcher lock polkit-agent; do
     if [ -d "$PROJECT_DIR/src/$comp/qml" ]; then
         mkdir -p "$DESK_DIR/usr/share/tinexus/$comp/qml"
         cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus/$comp/qml/"
         mkdir -p "$DESK_DIR/usr/share/tinexus-$comp/qml"
         cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus-$comp/qml/"
-        if [ "$comp" = "settings-ui" ]; then
-            mkdir -p "$DESK_DIR/usr/share/tinexus-settings/qml"
-            cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus-settings/qml/"
-        fi
     fi
     # Also copy any fonts or assets folders if present in component
     for asset_dir in fonts icons assets; do
@@ -270,14 +268,23 @@ if [ -f "$PROJECT_DIR/assets/fonts/Inter-Regular.ttf" ]; then
 fi
 
 # Wallpapers & Logos
-mkdir -p "$DESK_DIR/usr/share/backgrounds" \
+mkdir -p "$DESK_DIR/usr/share/tinexus/wallpapers" \
+         "$DESK_DIR/usr/share/backgrounds" \
          "$DESK_DIR/usr/share/tinexus" \
          "$DESK_DIR/usr/share/pixmaps" \
          "$DESK_DIR/usr/share/icons/hicolor/scalable/apps" \
          "$DESK_DIR/usr/share/icons/hicolor/32x32/apps"
 
 if [ -d "$PROJECT_DIR/assets/wallpaper" ]; then
-    cp -L "$PROJECT_DIR"/assets/wallpaper/* "$DESK_DIR/usr/share/backgrounds/" 2>/dev/null || true
+    cp -L "$PROJECT_DIR"/assets/wallpaper/* "$DESK_DIR/usr/share/tinexus/wallpapers/" 2>/dev/null || true
+    for wf in "$DESK_DIR/usr/share/tinexus/wallpapers/"*; do
+        [ -f "$wf" ] || continue
+        bn="$(basename "$wf")"
+        ln -sf "/usr/share/tinexus/wallpapers/$bn" "$DESK_DIR/usr/share/backgrounds/$bn"
+    done
+    if [ -f "$DESK_DIR/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" ]; then
+        ln -sf "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" "$DESK_DIR/usr/share/backgrounds/default.png"
+    fi
 fi
 if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" ]; then
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$DESK_DIR/usr/share/tinexus/tinexus-logo.png"
@@ -296,17 +303,20 @@ if [ -d "$PROJECT_DIR/assets/sounds" ]; then
     cp -L "$PROJECT_DIR"/assets/sounds/* "$DESK_DIR/usr/share/sounds/tinexus/" 2>/dev/null || true
 fi
 
-# PAM configuration for tinexus-lock
-cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-lock"
+# PAM configuration for tinexus-lock (real pam_unix authentication via common-auth)
+if [ -f "$PROJECT_DIR/data/pam/tinexus-lock" ]; then
+    cp -f "$PROJECT_DIR/data/pam/tinexus-lock" "$DESK_DIR/etc/pam.d/tinexus-lock"
+else
+    cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-lock"
 #%PAM-1.0
-auth      sufficient pam_permit.so
-account   sufficient pam_permit.so
-password  sufficient pam_permit.so
-session   sufficient pam_permit.so
-auth      include   common-auth
-auth      optional  pam_gnome_keyring.so
-account   include   common-account
+@include common-auth
+auth      optional   pam_gnome_keyring.so
+@include common-account
+@include common-password
+@include common-session
 EOF
+fi
+chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-lock"
 
 cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-session"
 #%PAM-1.0
@@ -354,10 +364,10 @@ Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstool
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
- Terminal Emulator, and App Store.
+ Terminal Emulator, Text Editor, Photo Viewer, and Calculator.
 EOF
 
-for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus-store tinexus-terminal tinexus-edit tinexus-photos; do
+for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$APPS_DIR/usr/bin/"
         chmod 0755 "$APPS_DIR/usr/bin/$b"
@@ -368,7 +378,7 @@ for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus
 done
 
 # Copy app QML directories
-for app in settings-ui about monitor files terminal editor photos; do
+for app in settings-ui about monitor files terminal editor photos calc; do
     if [ -d "$PROJECT_DIR/src/$app/qml" ]; then
         target_name="tinexus-$app"
         [ "$app" = "settings-ui" ] && target_name="tinexus-settings"
@@ -378,12 +388,14 @@ for app in settings-ui about monitor files terminal editor photos; do
         if [ -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" ]; then
             cp -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
         fi
-        rm -f "$APPS_DIR/usr/share/$target_name/qml/MacTrafficLights.qml" 2>/dev/null || true
+        rm -f "$APPS_DIR/usr/share/$target_name/qml/"{MacTrafficLights,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon}.qml 2>/dev/null || true
         mkdir -p "$APPS_DIR/usr/share/tinexus/$app/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus/$app/qml/"
+        rm -f "$APPS_DIR/usr/share/tinexus/$app/qml/"{MacTrafficLights,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon}.qml 2>/dev/null || true
         if [ "$app" = "settings-ui" ]; then
             mkdir -p "$APPS_DIR/usr/share/tinexus-settings-ui/qml"
             cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus-settings-ui/qml/"
+            rm -f "$APPS_DIR/usr/share/tinexus-settings-ui/qml/"{MacTrafficLights,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon}.qml 2>/dev/null || true
         fi
     fi
     for asset_dir in fonts icons assets; do
@@ -394,7 +406,7 @@ for app in settings-ui about monitor files terminal editor photos; do
     done
 done
 
-for dfile in tinexus-edit.desktop tinexus-photos.desktop; do
+for dfile in tinexus-edit.desktop tinexus-photos.desktop tinexus-calc.desktop; do
     if [ -f "$PROJECT_DIR/data/applications/$dfile" ]; then
         cp -f "$PROJECT_DIR/data/applications/$dfile" "$APPS_DIR/usr/share/applications/$dfile"
     fi
@@ -406,18 +418,6 @@ if [ -f "$PROJECT_DIR/data/applications/mimeapps.list" ]; then
 fi
 
 # Generate .desktop application launcher entries
-cat > "$APPS_DIR/usr/share/applications/tinexus-store.desktop" << 'EOF'
-[Desktop Entry]
-Name=App Store
-Comment=Discover and install Linux applications
-Exec=/usr/bin/tinexus-store
-Icon=system-software-install
-Terminal=false
-Type=Application
-Categories=System;Utility;PackageManager;
-EOF
-ln -sf tinexus-store.desktop "$APPS_DIR/usr/share/applications/tinexus-app-installer.desktop" 2>/dev/null || true
-
 cat > "$APPS_DIR/usr/share/applications/tinexus-files.desktop" << 'EOF'
 [Desktop Entry]
 Name=Files
