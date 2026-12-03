@@ -17,6 +17,8 @@ class PersonalizationController : public QObject {
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
+    Q_PROPERTY(QString wallpaperLightPath READ wallpaperLightPath NOTIFY wallpapersChanged)
+    Q_PROPERTY(QString wallpaperDarkPath READ wallpaperDarkPath NOTIFY wallpapersChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
 
 public:
@@ -29,6 +31,8 @@ public:
     QString themeMode() const { return m_themeMode; }
     bool darkMode() const;
     int selectedWallpaperIndex() const { return m_selectedWallpaperIndex; }
+    QString wallpaperLightPath() const { return m_wallpaperLightPath; }
+    QString wallpaperDarkPath() const { return m_wallpaperDarkPath; }
     QVariantList wallpapers() const { return m_wallpapers; }
 
 public slots:
@@ -39,7 +43,10 @@ public slots:
     void setSelectedWallpaperIndex(int index);
     void importAndSelectWallpaper(const QUrl& fileUrl);
     void pickWallpaperFile();
-    void applyLoadedConfig(int accentIndex, const QString& themeMode, const QString& wallpaperPath, int wallpaperIndex);
+    void applyLoadedConfig(int accentIndex, const QString& themeMode,
+                           const QString& wallpaperPath, const QString& wallpaperLightPath,
+                           const QString& wallpaperDarkPath, int wallpaperIndex);
+    void refreshActiveThemeWallpapers();
     void scanWallpapers();
 
 signals:
@@ -55,6 +62,8 @@ private:
     int m_accentIndex{0};
     QString m_themeMode{"Dark"};
     int m_selectedWallpaperIndex{0};
+    QString m_wallpaperLightPath;
+    QString m_wallpaperDarkPath;
     QVariantList m_wallpapers;
 };
 

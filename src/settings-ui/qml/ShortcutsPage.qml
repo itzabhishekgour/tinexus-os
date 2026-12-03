@@ -50,14 +50,14 @@ ScrollView {
                 }
             }
 
-            MacButton {
+            TinexusButton {
                 text: "Reset Defaults"
                 onClicked: if (typeof bridge !== "undefined") bridge.resetShortcuts()
             }
         }
 
         // ── Grouped Card: Keyboard Shortcuts ──────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: shortCol.implicitHeight
 

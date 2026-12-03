@@ -41,9 +41,11 @@ int main(int argc, char* argv[]) {
         QString appDir = QCoreApplication::applicationDirPath();
         QStringList candidates = {
             appDir + QStringLiteral("/../src/settings-ui/qml/MainWindow.qml"),
+            appDir + QStringLiteral("/../../src/settings-ui/qml/MainWindow.qml"),
+            appDir + QStringLiteral("/../../../src/settings-ui/qml/MainWindow.qml"),
             appDir + QStringLiteral("/qml/MainWindow.qml"),
-            QStringLiteral("src/settings-ui/qml/MainWindow.qml"),
-            QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/settings-ui/qml/MainWindow.qml")
+            QStringLiteral("/usr/share/tinexus/settings-ui/qml/MainWindow.qml"),
+            QStringLiteral("src/settings-ui/qml/MainWindow.qml")
         };
         for (const auto& cand : candidates) {
             if (QFileInfo::exists(cand)) {

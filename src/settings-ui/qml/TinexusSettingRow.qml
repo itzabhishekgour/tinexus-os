@@ -31,7 +31,7 @@ Item {
         spacing: 12
 
         // Optional Icon
-        MacSquircleIcon {
+        TinexusSquircleIcon {
             visible: root.showIcon
             iconSize: 20
             glyphSize: 11

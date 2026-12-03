@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import "../../common/qml"
 
@@ -30,7 +29,7 @@ ScrollView {
         }
 
         // ── Grouped Card 1: Theme Mode (Light / Dark / Auto) ─────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: themeCol.implicitHeight + 28
 
@@ -162,7 +161,7 @@ ScrollView {
         }
 
         // ── Grouped Card 2: Tinexus 6-Swatch Accent Palette ───────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: accentCol.implicitHeight + 28
 
@@ -236,7 +235,7 @@ ScrollView {
 
             Item { Layout.fillWidth: true }
 
-            MacButton {
+            TinexusButton {
                 text: "Choose Image..."
                 onClicked: {
                     if (typeof bridge !== "undefined") {
@@ -246,19 +245,8 @@ ScrollView {
             }
         }
 
-        FileDialog {
-            id: wallpaperDialog
-            title: "Choose Desktop Wallpaper"
-            nameFilters: ["Image files (*.png *.jpg *.jpeg *.webp)", "All files (*)"]
-            onAccepted: {
-                if (typeof bridge !== "undefined") {
-                    bridge.importWallpaper(selectedFile)
-                }
-            }
-        }
-
         // ── Grouped Card 3: Wallpaper Picker ──────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: wallCol.implicitHeight + 28
 
@@ -278,23 +266,106 @@ ScrollView {
                         model: typeof bridge !== "undefined" ? bridge.wallpapers : []
 
                         delegate: Rectangle {
+                            id: wallpaperTile
                             Layout.fillWidth: true
-                            height: 74
-                            radius: 6
+                            Layout.preferredHeight: 82
+                            radius: 8
                             readonly property bool isSelected: typeof bridge !== "undefined" && bridge.wallpaperIndex === index
+                            readonly property bool isDynPair: modelData.isDynamic === true && modelData.lightPath && modelData.darkPath
                             border.color: isSelected ? root.acc.primary : root.pal.borderHairline
                             border.width: isSelected ? 2 : 1
                             color: modelData.previewColor || root.pal.bgSidebar
                             clip: true
 
+                            // Base layer: Dark variant for dynamic pairs (also visible behind Canvas while loading),
+                            // or standalone static image
                             Image {
                                 anchors.fill: parent
-                                source: modelData.path ? ("file://" + modelData.path) : ""
-                                sourceSize.width: 280
-                                sourceSize.height: 160
+                                source: wallpaperTile.isDynPair
+                                    ? ("file://" + modelData.darkPath)
+                                    : (modelData.path ? ("file://" + modelData.path) : "")
+                                sourceSize.width: 320
+                                sourceSize.height: 180
                                 fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
+                                asynchronous: false
                                 cache: true
+                            }
+
+                            // Crisp diagonal split preview (Daylight top-left / Dusk bottom-right)
+                            Canvas {
+                                id: splitCanvas
+                                anchors.fill: parent
+                                visible: wallpaperTile.isDynPair
+                                readonly property string lightUrl: wallpaperTile.isDynPair ? ("file://" + modelData.lightPath) : ""
+
+                                function reloadLight() {
+                                    if (lightUrl.length > 0) {
+                                        loadImage(lightUrl);
+                                    }
+                                }
+
+                                Component.onCompleted: reloadLight()
+                                onLightUrlChanged: reloadLight()
+                                onImageLoaded: requestPaint()
+                                onWidthChanged: if (width > 0) requestPaint()
+                                onHeightChanged: if (height > 0) requestPaint()
+
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.clearRect(0, 0, width, height);
+                                    if (lightUrl.length === 0 || !isImageLoaded(lightUrl)) {
+                                        return;
+                                    }
+                                    var w = width;
+                                    var h = height;
+                                    var topCut = w * 0.60;
+                                    var botCut = w * 0.40;
+
+                                    ctx.save();
+                                    ctx.beginPath();
+                                    ctx.moveTo(0, 0);
+                                    ctx.lineTo(topCut, 0);
+                                    ctx.lineTo(botCut, h);
+                                    ctx.lineTo(0, h);
+                                    ctx.closePath();
+                                    ctx.clip();
+                                    // PreserveAspectCrop geometry matching full tile
+                                    ctx.drawImage(lightUrl, 0, 0, w, h);
+                                    ctx.restore();
+
+                                    // Crisp diagonal divider hairline between Daylight & Dusk
+                                    ctx.save();
+                                    ctx.beginPath();
+                                    ctx.moveTo(topCut, 0);
+                                    ctx.lineTo(botCut, h);
+                                    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+                                    ctx.lineWidth = 1.5;
+                                    ctx.stroke();
+                                    ctx.restore();
+                                }
+                            }
+
+                            // Dynamic Pair pill badge
+                            Rectangle {
+                                visible: wallpaperTile.isDynPair
+                                anchors.top: parent.top
+                                anchors.left: parent.left
+                                anchors.margins: 5
+                                height: 16
+                                width: dynBadgeTxt.implicitWidth + 10
+                                radius: 8
+                                color: Qt.rgba(0, 0, 0, 0.58)
+                                border.color: Qt.rgba(1, 1, 1, 0.22)
+                                border.width: 1
+
+                                Text {
+                                    id: dynBadgeTxt
+                                    anchors.centerIn: parent
+                                    text: "Dynamic"
+                                    color: "#ffffff"
+                                    font.pixelSize: 9
+                                    font.weight: Font.DemiBold
+                                }
                             }
 
                             // Bottom gradient scrim for text readability
@@ -305,7 +376,7 @@ ScrollView {
                                 height: 26
                                 gradient: Gradient {
                                     GradientStop { position: 0.0; color: "transparent" }
-                                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.75) }
+                                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.78) }
                                 }
                             }
 

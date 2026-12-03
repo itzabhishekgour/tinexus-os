@@ -87,7 +87,7 @@ ScrollView {
         }
 
         // ── Grouped Card: Display Controls ────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: dispCol.implicitHeight
 
@@ -96,12 +96,12 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Resolution"
                     subtitle: "Live DRM/KMS mode for " + (typeof bridge !== "undefined" ? bridge.displayConnector : "Primary Display")
                     showSeparator: true
 
-                    MacComboBox {
+                    TinexusComboBox {
                         id: resolutionBox
                         model: (typeof bridge !== "undefined" && bridge.availableResolutions.length > 0) ? bridge.availableResolutions : ["1920 × 1080"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentResolutionIndex : 0
@@ -109,12 +109,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Refresh Rate"
                     subtitle: "Output scanout frequency in Hz"
                     showSeparator: true
 
-                    MacComboBox {
+                    TinexusComboBox {
                         id: refreshBox
                         model: (typeof bridge !== "undefined" && bridge.availableRefreshRates.length > 0) ? bridge.availableRefreshRates : ["60 Hz"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentRefreshIndex : 0
@@ -134,12 +134,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Display Scaling"
                     subtitle: "Fractional HiDPI Wayland output scaling"
                     showSeparator: true
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: ["100% (Native)", "125% (Balanced)", "150% (Sharp)", "200% (HiDPI)"]
                         currentIndex: bridge.displayScaleIndex
                         onActivated: (index) => bridge.setDisplayScaleIndex(index)
@@ -209,7 +209,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Night Light"
                     subtitle: bridge.nightLight
                               ? ("Apply warm " + bridge.nightLightTemp + "K gamma curve to reduce eye strain")
@@ -302,7 +302,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Variable Refresh Rate (VRR)"
                     subtitle: bridge.vrrSupported ? "Adaptive sync supported by active display" : "Fixed refresh display (hardware VRR unsupported)"
                     showSeparator: false
@@ -324,7 +324,7 @@ ScrollView {
             Layout.leftMargin: 6
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: hwCol.implicitHeight
 
@@ -333,7 +333,7 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Compositor Engine"
                     subtitle: typeof bridge !== "undefined" ? bridge.compositorInfo : "tinexus-comp (wlroots 0.19)"
                     showSeparator: false

@@ -19,7 +19,7 @@ ScrollView {
         Item { height: 4 }
 
         // ── Battery Status Card (Live UPower / sysfs) ─────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: 62
 
@@ -54,13 +54,22 @@ ScrollView {
                     }
                 }
 
-                MacButton {
+                TinexusButton {
                     text: "Lock"
                     onClicked: bridge.sessionLock()
                 }
-                MacButton {
+                TinexusButton {
                     text: "Sleep"
                     onClicked: bridge.sessionSuspend()
+                }
+                TinexusButton {
+                    text: "Restart"
+                    onClicked: bridge.sessionReboot()
+                }
+                TinexusButton {
+                    text: "Shut Down"
+                    destructive: true
+                    onClicked: bridge.sessionShutdown()
                 }
             }
         }
@@ -75,7 +84,7 @@ ScrollView {
         }
 
         // ── Grouped Card 1: Power Controls ────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: powerCol.implicitHeight
 
@@ -85,12 +94,12 @@ ScrollView {
                 spacing: 0
 
                 // Row 1: Energy Mode
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Energy Mode"
                     subtitle: "Optimize for battery life or high performance"
                     showSeparator: true
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: ["Power Saver", "Balanced", "Performance"]
                         currentIndex: bridge.powerProfileIndex
                         onActivated: (index) => bridge.setPowerProfileIndex(index)
@@ -98,12 +107,12 @@ ScrollView {
                 }
 
                 // Row 1b: Battery Percentage Display in TopBar
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Battery Percentage Display"
                     subtitle: "Choose how battery level appears in the top bar"
                     showSeparator: true
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: ["Off", "Inside Battery", "Outside Battery"]
                         currentIndex: bridge.batteryPctMode
                         onActivated: (index) => bridge.setBatteryPctMode(index)
@@ -219,7 +228,7 @@ ScrollView {
         }
 
         // ── Grouped Card 2: Lock Screen ───────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: lockCol.implicitHeight
 
@@ -228,7 +237,7 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Require password after display is turned off"
                     showSeparator: true
 
@@ -238,7 +247,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "PAM User Authentication"
                     subtitle: "Verify lock screen unlock against local Linux credentials"
                     showSeparator: false
@@ -261,7 +270,7 @@ ScrollView {
         }
 
         // ── Grouped Card 3: Clipboard ─────────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: clipCol.implicitHeight
 
@@ -322,12 +331,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Clear All Clipboard History"
-                    subtitle: "Permanently erase stored clips from memory and disk"
+                    subtitle: bridge.clipboardHistoryCount + " cached item(s) persisted across app exit"
                     showSeparator: false
 
-                    MacButton {
+                    TinexusButton {
                         text: "Clear Now"
                         destructive: true
                         onClicked: bridge.clearClipboardHistory()

@@ -31,7 +31,7 @@ ScrollView {
         }
 
         // ── Grouped Card: About Tinexus Specs ─────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: aboutCol.implicitHeight
 
@@ -51,7 +51,7 @@ ScrollView {
                         anchors.rightMargin: 16
                         spacing: 14
 
-                        MacSquircleIcon {
+                        TinexusSquircleIcon {
                             iconSize: 42
                             glyphSize: 22
                             iconColor: root.acc.primary
@@ -78,11 +78,11 @@ ScrollView {
 
                         RowLayout {
                             spacing: 8
-                            MacButton {
+                            TinexusButton {
                                 text: "System Report..."
                                 onClicked: root.requestSystemReport()
                             }
-                            MacButton {
+                            TinexusButton {
                                 text: "Save Config"
                                 primary: true
                                 onClicked: bridge.saveConfig()
@@ -101,7 +101,7 @@ ScrollView {
                 }
 
                 // Specs Rows with hairline dividers
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowOs
                     title: "Operating System"
                     showSeparator: true
@@ -116,7 +116,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowCpu
                     title: "Processor"
                     showSeparator: true
@@ -131,7 +131,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowMem
                     title: "Memory (RAM)"
                     showSeparator: true
@@ -146,7 +146,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowStorage
                     title: "System Storage"
                     showSeparator: true
@@ -161,7 +161,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowDisplay
                     title: "Display"
                     showSeparator: true
@@ -176,7 +176,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowComp
                     visible: false
                     Layout.preferredHeight: 0
@@ -193,7 +193,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowGfx
                     title: "Graphics"
                     showSeparator: true
@@ -208,7 +208,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowIpc
                     title: "IPC Architecture"
                     showSeparator: true
@@ -223,7 +223,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     id: rowLicense
                     title: "License"
                     showSeparator: false
@@ -250,7 +250,7 @@ ScrollView {
         }
 
         // ── Grouped Card: Software Update ─────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: updateCol.implicitHeight
 
@@ -259,12 +259,12 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Software Update"
                     subtitle: typeof bridge !== "undefined" ? bridge.updateStatus : ("Tinexus Platform v" + bridge.platformVersion)
                     showSeparator: false
 
-                    MacButton {
+                    TinexusButton {
                         text: bridge.updateChecking ? "Checking..." : "Check for Updates"
                         enabled: !bridge.updateChecking
                         onClicked: bridge.checkForUpdates()

@@ -355,12 +355,12 @@ ApplicationWindow {
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
                     }
-                    MacButton {
+                    TinexusButton {
                         text: "Copy Report"
                         primary: true
                         onClicked: bridge.copySystemReport()
                     }
-                    MacButton {
+                    TinexusButton {
                         text: "Close"
                         onClicked: window.reportOpen = false
                     }

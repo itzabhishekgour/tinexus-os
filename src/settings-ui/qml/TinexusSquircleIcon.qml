@@ -1,6 +1,5 @@
 // ============================================================================
-// MacSquircleIcon.qml — High-fidelity Tinexus / TxUI Vector Badge Icon
-// Ref: TxUI SettingsWidget::draw_icon_* methods (SettingsWidget.cpp:1509-1565)
+// TinexusSquircleIcon.qml — Vector Badge Icon for Tinexus Settings
 // ============================================================================
 import QtQuick
 import QtQuick.Shapes

@@ -3,7 +3,6 @@
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
-#include <txui/core/SingleInstance.hpp>
 
 #include <QApplication>
 #include <QQmlApplicationEngine>
@@ -18,6 +17,9 @@
 #include <iostream>
 #include <filesystem>
 #include <cstring>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -95,29 +97,42 @@ int main(int argc, char* argv[]) {
     tinexus::log::info("Starting Tinexus Control Center (Qt6/QML) v{}", tinexus::VERSION_STRING);
 
     const QString requestedPage = extractPageTokenFromArgs(argc, argv);
+    bool checkUpdatesRequested = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--check-updates") == 0) {
+            checkUpdatesRequested = true;
+            break;
+        }
+    }
     const std::string controlSockStd = tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-settings-ui.sock";
     const QString controlSockPath = QString::fromStdString(controlSockStd);
 
     // Single-instance enforcement before constructing QApplication so only one QCoreApplication
     // exists and QT_QPA_PLATFORM=wayland is in effect before Qt initializes platform plugins.
-    txui::SingleInstance single_instance("tinexus-settings");
-    if (!single_instance.is_primary()) {
+    tinexus::common::RuntimePaths::ensure_runtime_dir();
+    const std::string lockPath = tinexus::common::RuntimePaths::get_app_lock_path("tinexus-settings");
+    const int lockFd = ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (lockFd >= 0 && ::flock(lockFd, LOCK_EX | LOCK_NB) != 0 &&
+        (errno == EWOULDBLOCK || errno == EAGAIN)) {
         tinexus::log::info("[settings-ui-qt6] Existing instance of tinexus-settings detected — forwarding command '{}' and requesting focus.",
                            requestedPage.toStdString());
-        if (!requestedPage.isEmpty()) {
-            const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            if (fd >= 0) {
-                struct sockaddr_un addr{};
-                addr.sun_family = AF_UNIX;
-                std::strncpy(addr.sun_path, controlSockStd.c_str(), sizeof(addr.sun_path) - 1);
-                if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                    const QByteArray payload = (QStringLiteral("page:") + requestedPage + QLatin1Char('\n')).toUtf8();
-                    ::send(fd, payload.constData(), static_cast<size_t>(payload.size()), MSG_NOSIGNAL);
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0) {
+            struct sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, controlSockStd.c_str(), sizeof(addr.sun_path) - 1);
+            if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                QByteArray payload = requestedPage.isEmpty()
+                    ? QByteArray("focus\n")
+                    : (QStringLiteral("page:") + requestedPage + QLatin1Char('\n')).toUtf8();
+                if (checkUpdatesRequested) {
+                    payload.append("check-updates\n");
                 }
-                ::close(fd);
+                ::send(fd, payload.constData(), static_cast<size_t>(payload.size()), MSG_NOSIGNAL);
             }
+            ::close(fd);
         }
-        single_instance.request_focus_primary();
+        ::close(lockFd);
         return 0;
     }
 
@@ -140,6 +155,9 @@ int main(int argc, char* argv[]) {
             bridge.selectPage(idx);
         }
     }
+    if (checkUpdatesRequested) {
+        QTimer::singleShot(0, &bridge, &tinexus::settings_ui::SettingsBridge::checkForUpdates);
+    }
 
     QQuickWindow* mainWindowPtr = nullptr;
 
@@ -159,6 +177,9 @@ int main(int argc, char* argv[]) {
                             if (idx >= 0) {
                                 bridge.selectPage(idx);
                             }
+                        } else if (cmd == QStringLiteral("check-updates")) {
+                            bridge.selectPage(7);
+                            bridge.checkForUpdates();
                         }
                     }
                     if (mainWindowPtr) {
@@ -195,12 +216,12 @@ int main(int argc, char* argv[]) {
         // Search relative to binary and known locations
         QString appDir = QCoreApplication::applicationDirPath();
         QStringList candidates = {
-            appDir + QStringLiteral("/../src/settings-ui/qml/MainWindow.qml"),
             appDir + QStringLiteral("/qml/MainWindow.qml"),
+            appDir + QStringLiteral("/../src/settings-ui/qml/MainWindow.qml"),
+            appDir + QStringLiteral("/../../src/settings-ui/qml/MainWindow.qml"),
             QStringLiteral("/usr/share/tinexus/settings-ui/qml/MainWindow.qml"),
             QStringLiteral("/usr/share/tinexus-settings-ui/qml/MainWindow.qml"),
-            QStringLiteral("/usr/share/tinexus-settings/qml/MainWindow.qml"),
-            QStringLiteral("/mnt/e/workspace/Tinexus Manager/src/settings-ui/qml/MainWindow.qml")
+            QStringLiteral("/usr/share/tinexus-settings/qml/MainWindow.qml")
         };
         for (const auto& cand : candidates) {
             if (QFileInfo::exists(cand)) {

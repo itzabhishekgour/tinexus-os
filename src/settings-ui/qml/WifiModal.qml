@@ -89,7 +89,7 @@ Rectangle {
 
             RowLayout {
                 spacing: 12
-                MacSquircleIcon {
+                TinexusSquircleIcon {
                     iconSize: 34
                     glyphSize: 18
                     iconColor: root.acc.primary
@@ -229,12 +229,12 @@ Rectangle {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
 
-                MacButton {
+                TinexusButton {
                     text: "Cancel"
                     onClicked: root.closeModal()
                 }
 
-                MacButton {
+                TinexusButton {
                     text: "Join"
                     primary: true
                     enabled: (root.isOtherNetwork && ssidInput.text.trim().length > 0) ||

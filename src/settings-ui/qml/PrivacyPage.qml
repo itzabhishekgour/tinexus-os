@@ -28,7 +28,7 @@ ScrollView {
         }
 
         // ── Grouped Card: Security Controls ───────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: secCol.implicitHeight
 
@@ -37,7 +37,7 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Platform Guard & Ed25519 Signatures"
                     subtitle: "Audits installed applications against root public keys"
                     showSeparator: true
@@ -48,7 +48,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Application Sandbox"
                     subtitle: "Confines untrusted third-party apps via platform security sandbox"
                     showSeparator: true
@@ -59,12 +59,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Application Binary Audit"
                     subtitle: "Scans /opt/tinexus-apps for unverified or modified binaries"
                     showSeparator: false
 
-                    MacButton {
+                    TinexusButton {
                         text: "Rescan Apps"
                         onClicked: bridge.refreshUnverifiedApps()
                     }
@@ -83,7 +83,7 @@ ScrollView {
         }
 
         // Grouped Card: Unverified Apps
-        MacCard {
+        TinexusCard {
             visible: bridge.unverifiedAppsCount > 0
             Layout.fillWidth: true
             implicitHeight: unverifiedCol.implicitHeight
@@ -95,12 +95,12 @@ ScrollView {
 
                 Repeater {
                     model: bridge.unverifiedApps
-                    delegate: MacSettingRow {
+                    delegate: TinexusSettingRow {
                         title: modelData.name || "Unknown Binary"
                         subtitle: "SHA256: " + (modelData.hash ? modelData.hash.substring(0, 16) + "..." : "Untrusted")
                         showSeparator: index < bridge.unverifiedAppsCount - 1
 
-                        MacButton {
+                        TinexusButton {
                             text: "Trust & Allow"
                             primary: true
                             onClicked: bridge.trustApp(modelData.hash)

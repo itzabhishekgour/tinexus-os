@@ -96,6 +96,7 @@ void SettingsBridge::initControllers() {
     connect(m_system.get(), &SystemController::lockOnSleepChanged, this, &SettingsBridge::lockOnSleepChanged);
     connect(m_system.get(), &SystemController::pamAuthChanged, this, &SettingsBridge::pamAuthChanged);
     connect(m_system.get(), &SystemController::clipboardHistorySizeChanged, this, &SettingsBridge::clipboardHistorySizeChanged);
+    connect(m_system.get(), &SystemController::clipboardHistoryCountChanged, this, &SettingsBridge::clipboardHistoryCountChanged);
     connect(m_system.get(), &SystemController::batteryStatusChanged, this, &SettingsBridge::batteryStatusChanged);
     connect(m_system.get(), &SystemController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_system.get(), &SystemController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
@@ -219,6 +220,13 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         if (!val.toString().isEmpty() && val.toString() != key) {
             onDaemonThemeChanged(val.toString());
         }
+    } else if (lower == QStringLiteral("wallpaper") || lower == QStringLiteral("wallpaper_path") ||
+               lower == QStringLiteral("wallpaper_light_path") || lower == QStringLiteral("wallpaper_dark_path")) {
+        const QString p = val.toString();
+        if (!p.isEmpty()) {
+            m_personalization->refreshActiveThemeWallpapers();
+            saveConfig();
+        }
     } else if (lower == QStringLiteral("accent_index")) {
         bool ok = false;
         int idx = val.toInt(&ok);
@@ -271,6 +279,8 @@ void SettingsBridge::loadConfig() {
     int loadedWallIdx = 0;
     QString loadedTheme = QStringLiteral("Dark");
     QString loadedWallPath;
+    QString loadedWallLightPath;
+    QString loadedWallDarkPath;
     QString loadedResolution;
     int loadedRefreshMhz = 0;
 
@@ -292,6 +302,10 @@ void SettingsBridge::loadConfig() {
             try { loadedAccentIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
         } else if (line.starts_with("selected_wallpaper_idx")) {
             try { loadedWallIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
+        } else if (line.starts_with("wallpaper_light_path")) {
+            loadedWallLightPath = stripQuotes(line.substr(pos + 1));
+        } else if (line.starts_with("wallpaper_dark_path")) {
+            loadedWallDarkPath = stripQuotes(line.substr(pos + 1));
         } else if (line.starts_with("wallpaper_path")) {
             loadedWallPath = stripQuotes(line.substr(pos + 1));
         } else if (line.starts_with("theme_mode")) {
@@ -345,7 +359,8 @@ void SettingsBridge::loadConfig() {
         }
     }
 
-    m_personalization->applyLoadedConfig(loadedAccentIdx, loadedTheme, loadedWallPath, loadedWallIdx);
+    m_personalization->applyLoadedConfig(loadedAccentIdx, loadedTheme, loadedWallPath,
+                                         loadedWallLightPath, loadedWallDarkPath, loadedWallIdx);
     if (!loadedResolution.isEmpty() || loadedRefreshMhz > 0) {
         m_display->applyLoadedMode(loadedResolution, loadedRefreshMhz);
     }
@@ -378,9 +393,31 @@ void SettingsBridge::saveConfig() {
         out << "selected_wallpaper_idx = " << m_personalization->selectedWallpaperIndex() << "\n";
         auto walls = m_personalization->wallpapers();
         int wallIdx = m_personalization->selectedWallpaperIndex();
+        std::string wall_light = m_personalization->wallpaperLightPath().toStdString();
+        std::string wall_dark = m_personalization->wallpaperDarkPath().toStdString();
+        std::string wall_path;
         if (wallIdx >= 0 && wallIdx < walls.size()) {
-            std::string wall_path = walls[wallIdx].toMap().value(QStringLiteral("path")).toString().toStdString();
+            const QVariantMap wm = walls[wallIdx].toMap();
+            if (wall_light.empty()) wall_light = wm.value(QStringLiteral("lightPath")).toString().toStdString();
+            if (wall_dark.empty()) wall_dark = wm.value(QStringLiteral("darkPath")).toString().toStdString();
+            wall_path = m_personalization->darkMode()
+                ? (!wall_dark.empty() ? wall_dark : wm.value(QStringLiteral("path")).toString().toStdString())
+                : (!wall_light.empty() ? wall_light : wm.value(QStringLiteral("path")).toString().toStdString());
+        } else {
+            wall_path = m_personalization->darkMode() ? wall_dark : wall_light;
+        }
+        if (wall_light.empty()) wall_light = wall_path;
+        if (wall_dark.empty()) wall_dark = wall_path;
+        if (!wall_path.empty()) {
             out << "wallpaper_path = \"" << wall_path << "\"\n";
+            out << "wallpaper_light_path = \"" << wall_light << "\"\n";
+            out << "wallpaper_dark_path = \"" << wall_dark << "\"\n";
+            out << "\n[personalization]\n";
+            out << "wallpaper_path = \"" << wall_path << "\"\n";
+            out << "wallpaper_light_path = \"" << wall_light << "\"\n";
+            out << "wallpaper_dark_path = \"" << wall_dark << "\"\n";
+            out << "wallpaper_mode = \"fill\"\n";
+            out << "selected_wallpaper_idx = " << wallIdx << "\n";
             out << "\n[wallpaper]\n";
             out << "path = \"" << wall_path << "\"\n";
             out << "mode = \"fill\"\n";

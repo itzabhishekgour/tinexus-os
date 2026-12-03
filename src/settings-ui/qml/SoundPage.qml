@@ -27,7 +27,7 @@ ScrollView {
             Layout.leftMargin: 6
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: outputCol.implicitHeight
 
@@ -100,7 +100,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Mute Output"
                     subtitle: "Silence all desktop audio streams"
                     showSeparator: true
@@ -111,12 +111,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Output Device"
                     subtitle: "Active PipeWire / PulseAudio sink"
                     showSeparator: false
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: (bridge.outputDevices && bridge.outputDevices.length > 0) ? bridge.outputDevices : ["No Audio Output Devices Available"]
                         currentIndex: bridge.currentOutputIndex
                         enabled: (bridge.outputDevices && bridge.outputDevices.length > 0 && bridge.outputDevices[0] !== "No Audio Output Devices Available")
@@ -135,7 +135,7 @@ ScrollView {
             Layout.leftMargin: 6
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: inputCol.implicitHeight
 
@@ -202,7 +202,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Mute Microphone"
                     subtitle: "Mute default PipeWire audio capture source"
                     showSeparator: true
@@ -213,12 +213,12 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Input Device"
                     subtitle: "Active microphone / capture source"
                     showSeparator: false
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: (bridge.inputDevices && bridge.inputDevices.length > 0) ? bridge.inputDevices : ["No Audio Input Devices Available"]
                         currentIndex: bridge.currentInputIndex
                         enabled: (bridge.inputDevices && bridge.inputDevices.length > 0 && bridge.inputDevices[0] !== "No Audio Input Devices Available")
@@ -237,7 +237,7 @@ ScrollView {
             Layout.leftMargin: 6
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: effectsCol.implicitHeight
 
@@ -246,18 +246,18 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Alert & Notification Sounds"
                     subtitle: "Auditory feedback via PipeWire / PulseAudio"
                     showSeparator: false
 
                     RowLayout {
                         spacing: 8
-                        MacButton {
+                        TinexusButton {
                             text: "Refresh"
                             onClicked: bridge.refreshAudioDevices()
                         }
-                        MacButton {
+                        TinexusButton {
                             text: "Play Test Sound"
                             primary: true
                             onClicked: bridge.playTestSound()

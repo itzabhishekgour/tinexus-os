@@ -10,6 +10,9 @@
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusInterface>
 #include <QtDBus/QDBusMessage>
+#include <QtDBus/QDBusPendingCall>
+#include <QtDBus/QDBusPendingCallWatcher>
+#include <QtDBus/QDBusPendingReply>
 #include <QtDBus/QDBusReply>
 #include <QtDBus/QDBusVariant>
 #include <QtGui/QClipboard>
@@ -122,7 +125,17 @@ bool apply_cpu_governor_fallback(int index) {
 SystemController::SystemController(QObject* parent)
     : QObject(parent)
 {
+    if (auto bus = QDBusConnection::sessionBus(); bus.isConnected()) {
+        bus.connect(
+            tinexus::common::dbus::qservice::Clipboard(),
+            tinexus::common::dbus::qpath::Clipboard(),
+            tinexus::common::dbus::qinterface::Clipboard(),
+            QStringLiteral("HistoryChanged"),
+            this,
+            SLOT(onClipboardHistoryChanged(int)));
+    }
     refreshPowerStatus();
+    refreshClipboardStatus();
 }
 
 void SystemController::refreshPowerStatus() {
@@ -387,6 +400,33 @@ void SystemController::setClipboardHistorySize(int size) {
     }
 }
 
+void SystemController::onClipboardHistoryChanged(int count) {
+    const int normalized = std::max(0, count);
+    if (m_clipboardHistoryCount != normalized) {
+        m_clipboardHistoryCount = normalized;
+        emit clipboardHistoryCountChanged();
+    }
+}
+
+void SystemController::refreshClipboardStatus() {
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) return;
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Clipboard(),
+        tinexus::common::dbus::qpath::Clipboard(),
+        tinexus::common::dbus::qinterface::Clipboard(),
+        QStringLiteral("GetCount"));
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+        watcher->deleteLater();
+        QDBusPendingReply<int> reply(*watcher);
+        if (reply.isValid()) {
+            onClipboardHistoryChanged(reply.value());
+        }
+    });
+}
+
 void SystemController::clearClipboardHistory() {
     if (auto* cb = QGuiApplication::clipboard()) {
         cb->clear();
@@ -396,8 +436,21 @@ void SystemController::clearClipboardHistory() {
         tinexus::common::dbus::qpath::Clipboard(),
         tinexus::common::dbus::qinterface::Clipboard(),
         QStringLiteral("ClearHistory"));
-    QDBusConnection::sessionBus().send(msg);
-    emit toastRequested(QStringLiteral("Clipboard history cleared"), false);
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher]() {
+            watcher->deleteLater();
+            if (watcher->isError()) {
+                emit toastRequested(QStringLiteral("Clipboard daemon unavailable"), true);
+                return;
+            }
+            onClipboardHistoryChanged(0);
+            emit toastRequested(QStringLiteral("Clipboard history cleared"), false);
+        });
+    } else {
+        emit toastRequested(QStringLiteral("Clipboard history cleared"), false);
+    }
 }
 
 void SystemController::sessionLock() {

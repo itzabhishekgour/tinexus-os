@@ -98,6 +98,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool lockOnSleep READ lockOnSleep WRITE setLockOnSleep NOTIFY lockOnSleepChanged)
     Q_PROPERTY(bool pamAuth READ pamAuth WRITE setPamAuth NOTIFY pamAuthChanged)
     Q_PROPERTY(int clipboardHistorySize READ clipboardHistorySize WRITE setClipboardHistorySize NOTIFY clipboardHistorySizeChanged)
+    Q_PROPERTY(int clipboardHistoryCount READ clipboardHistoryCount NOTIFY clipboardHistoryCountChanged)
     Q_PROPERTY(bool hasBattery READ hasBattery NOTIFY batteryStatusChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryStatusChanged)
     Q_PROPERTY(QString batteryState READ batteryState NOTIFY batteryStatusChanged)
@@ -219,6 +220,7 @@ public:
     bool lockOnSleep() const { return m_system->lockOnSleep(); }
     bool pamAuth() const { return m_system->pamAuth(); }
     int clipboardHistorySize() const { return m_system->clipboardHistorySize(); }
+    int clipboardHistoryCount() const { return m_system->clipboardHistoryCount(); }
     bool hasBattery() const { return m_system->hasBattery(); }
     int batteryPercent() const { return m_system->batteryPercent(); }
     QString batteryState() const { return m_system->batteryState(); }
@@ -356,8 +358,8 @@ public slots:
     void createUser(const QString& username, const QString& fullName, const QString& password, bool isAdmin) {
         m_users->createUser(username, fullName, password, isAdmin);
     }
-    void changeUserPassword(const QString& username, const QString& newPassword) {
-        m_users->changePassword(username, newPassword);
+    void changeUserPassword(const QString& username, const QString& currentPassword, const QString& newPassword) {
+        m_users->changePassword(username, currentPassword, newPassword);
     }
     void deleteUser(const QString& username) { m_users->deleteUser(username); }
 
@@ -444,6 +446,7 @@ signals:
     void lockOnSleepChanged();
     void pamAuthChanged();
     void clipboardHistorySizeChanged();
+    void clipboardHistoryCountChanged();
     void batteryStatusChanged();
 
     void unverifiedAppsChanged();

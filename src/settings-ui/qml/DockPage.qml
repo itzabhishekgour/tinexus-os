@@ -141,7 +141,7 @@ ScrollView {
         }
 
         // ── Card 1: Size & Hover Magnification ────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: sizeCol.implicitHeight
 
@@ -226,7 +226,7 @@ ScrollView {
                 }
 
                 // Hover Magnification Toggle
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Hover Pill Lift"
                     subtitle: "Subtly elevate minimized window pills when hovering with the pointer"
                     showSeparator: true
@@ -317,7 +317,7 @@ ScrollView {
         }
 
         // ── Card 2: Dock Behavior Toggles ──────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: behCol.implicitHeight
 
@@ -326,7 +326,7 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Compact When Idle"
                     subtitle: "Keep RestInTray completely hidden with zero exclusive zone when empty"
                     showSeparator: true
@@ -337,7 +337,7 @@ ScrollView {
                     }
                 }
 
-                MacSettingRow {
+                TinexusSettingRow {
                     title: "Show Window Titles in RestInTray"
                     subtitle: "Display window title labels alongside application icons inside each pill"
                     showSeparator: false
@@ -357,7 +357,7 @@ ScrollView {
 
             Item { Layout.fillWidth: true }
 
-            MacButton {
+            TinexusButton {
                 text: "Restore RestInTray Defaults"
                 onClicked: if (typeof bridge !== "undefined") bridge.resetDockDefaults()
             }

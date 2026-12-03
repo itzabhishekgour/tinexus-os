@@ -22,7 +22,7 @@ public:
 public slots:
     void refreshUsers();
     void createUser(const QString& username, const QString& fullName, const QString& password, bool isAdmin);
-    void changePassword(const QString& username, const QString& newPassword);
+    void changePassword(const QString& username, const QString& currentPassword, const QString& newPassword);
     void deleteUser(const QString& username);
 
 signals:

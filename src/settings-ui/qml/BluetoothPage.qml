@@ -19,7 +19,7 @@ ScrollView {
         Item { height: 4 }
 
         // ── Bluetooth Banner ──────────────────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: 74
 
@@ -78,20 +78,20 @@ ScrollView {
                 Layout.fillWidth: true
             }
 
-            MacButton {
+            TinexusButton {
                 text: bridge.bluetoothScanning ? "Scanning..." : "Scan Devices"
                 enabled: !bridge.bluetoothScanning
                 onClicked: bridge.startBluetoothDiscovery()
             }
 
-            MacButton {
+            TinexusButton {
                 text: "Refresh"
                 onClicked: bridge.refreshBluetoothDevices()
             }
         }
 
         // ── Error Status Banner (BlueZ D-Bus diagnostics) ─────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             visible: bridge.bluetoothErrorMessage && bridge.bluetoothErrorMessage.length > 0
             implicitHeight: errTxt.implicitHeight + 20
@@ -108,7 +108,7 @@ ScrollView {
         }
 
         // ── Devices Card ──────────────────────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             visible: bridge.bluetoothAvailable && bridge.bluetoothEnabled
             implicitHeight: btCol.implicitHeight
@@ -128,7 +128,7 @@ ScrollView {
 
                 Repeater {
                     model: bridge.bluetoothDevices
-                    delegate: MacSettingRow {
+                    delegate: TinexusSettingRow {
                         title: modelData.name || modelData.address
                         subtitle: (modelData.connected ? "Connected" : (modelData.paired ? "Paired • Not Connected" : "Available")) + "  •  " + modelData.address
                         showSeparator: index < bridge.bluetoothDevices.length - 1
@@ -136,7 +136,7 @@ ScrollView {
                         RowLayout {
                             spacing: 6
 
-                            MacButton {
+                            TinexusButton {
                                 readonly property bool isConnectingDev: bridge.bluetoothConnectingAddress === modelData.address
                                 text: isConnectingDev ? "Connecting..." : (modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair"))
                                 primary: !modelData.connected
@@ -147,7 +147,7 @@ ScrollView {
                                 }
                             }
 
-                            MacButton {
+                            TinexusButton {
                                 visible: modelData.paired
                                 text: "Forget"
                                 destructive: true

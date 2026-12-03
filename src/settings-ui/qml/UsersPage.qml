@@ -29,7 +29,7 @@ ScrollView {
                 Layout.leftMargin: 6
                 Layout.fillWidth: true
             }
-            MacButton {
+            TinexusButton {
                 text: "Add Account..."
                 primary: true
                 onClicked: {
@@ -41,7 +41,7 @@ ScrollView {
             }
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: usersCol.implicitHeight
 
@@ -52,7 +52,7 @@ ScrollView {
 
                 Repeater {
                     model: bridge.systemUsers
-                    delegate: MacSettingRow {
+                    delegate: TinexusSettingRow {
                         title: modelData.realName + (modelData.isCurrent ? " (Current)" : "")
                         subtitle: "@" + modelData.username + "  •  " + (modelData.isAdmin ? "Administrator" : "Standard User") + "  •  UID " + modelData.uid
                         showSeparator: index < bridge.systemUsers.length - 1
@@ -60,16 +60,17 @@ ScrollView {
                         RowLayout {
                             spacing: 6
 
-                            MacButton {
+                            TinexusButton {
                                 text: "Change Password..."
                                 onClicked: {
                                     root.passwordTargetUser = modelData.username
+                                    currentPwInput.text = ""
                                     pwInput.text = ""
                                     changePwModal.visible = true
                                 }
                             }
 
-                            MacButton {
+                            TinexusButton {
                                 visible: !modelData.isCurrent
                                 text: "Delete"
                                 destructive: true
@@ -82,7 +83,7 @@ ScrollView {
         }
 
         // ── Inline Add Account Dialog Card ────────────────────────────────
-        MacCard {
+        TinexusCard {
             id: addUserModal
             visible: false
             Layout.fillWidth: true
@@ -141,11 +142,11 @@ ScrollView {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     spacing: 8
-                    MacButton {
+                    TinexusButton {
                         text: "Cancel"
                         onClicked: addUserModal.visible = false
                     }
-                    MacButton {
+                    TinexusButton {
                         text: "Create Account"
                         primary: true
                         onClicked: {
@@ -158,7 +159,7 @@ ScrollView {
         }
 
         // ── Inline Change Password Card ───────────────────────────────────
-        MacCard {
+        TinexusCard {
             id: changePwModal
             visible: false
             Layout.fillWidth: true
@@ -178,6 +179,18 @@ ScrollView {
                 }
 
                 TextField {
+                    id: currentPwInput
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: root.passwordTargetUser === bridge.currentUserName
+                                     ? "Current Password (leave blank if live user has none)"
+                                     : ("Current Password for @" + bridge.currentUserName)
+                    color: root.pal.textPrimary
+                    placeholderTextColor: root.pal.textSecondary
+                    background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
+                }
+
+                TextField {
                     id: pwInput
                     Layout.fillWidth: true
                     echoMode: TextInput.Password
@@ -190,15 +203,15 @@ ScrollView {
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
                     spacing: 8
-                    MacButton {
+                    TinexusButton {
                         text: "Cancel"
                         onClicked: changePwModal.visible = false
                     }
-                    MacButton {
+                    TinexusButton {
                         text: "Save Password"
                         primary: true
                         onClicked: {
-                            bridge.changeUserPassword(root.passwordTargetUser, pwInput.text)
+                            bridge.changeUserPassword(root.passwordTargetUser, currentPwInput.text, pwInput.text)
                             changePwModal.visible = false
                         }
                     }

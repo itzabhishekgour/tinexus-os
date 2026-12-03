@@ -1,5 +1,10 @@
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+find_library(PAM_LIBRARY pam)
+find_path(PAM_INCLUDE_DIR security/pam_appl.h
+    PATHS /usr/include /usr/local/include
+    PATH_SUFFIXES security
+)
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 DBus Svg WaylandClient QUIET)
 
@@ -136,6 +141,14 @@ if(Qt6_FOUND)
         tinexus_warnings
         tinexus-guard
     )
+    if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
+        foreach(_settings_tgt IN ITEMS tinexus-settings-ui test-settings-render test-settings-wifi-render test-about-live)
+            if(TARGET ${_settings_tgt})
+                target_link_libraries(${_settings_tgt} PRIVATE ${PAM_LIBRARY})
+                target_compile_definitions(${_settings_tgt} PRIVATE TINEXUS_SETTINGS_HAS_PAM=1)
+            endif()
+        endforeach()
+    endif()
 endif()
 
 # Wi-Fi backend contract tests (pure C++20 network logic)

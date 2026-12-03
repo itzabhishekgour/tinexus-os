@@ -106,6 +106,7 @@ ShortcutsController::ShortcutsController(QObject* parent)
         {QStringLiteral("fullscreen"),                QStringLiteral("Toggle fullscreen window"),               QStringLiteral("Super+F"),      QStringLiteral("Super+F")},
         {QStringLiteral("open_terminal"),             QStringLiteral("Launch default terminal emulator"),       QStringLiteral("Super+Return"), QStringLiteral("Super+Return")},
         {QStringLiteral("open_files"),                QStringLiteral("Launch file manager"),                    QStringLiteral("Super+E"),      QStringLiteral("Super+E")},
+        {QStringLiteral("clipboard_history"),         QStringLiteral("Toggle clipboard history popover"),       QStringLiteral("Super+V"),      QStringLiteral("Super+V")},
         {QStringLiteral("screenshot_full"),           QStringLiteral("Capture full screen screenshot"),         QStringLiteral("Print"),        QStringLiteral("Print")},
         {QStringLiteral("screenshot_area"),           QStringLiteral("Capture interactive area screenshot"),    QStringLiteral("Super+Shift+4"),QStringLiteral("Super+Shift+4")},
     };

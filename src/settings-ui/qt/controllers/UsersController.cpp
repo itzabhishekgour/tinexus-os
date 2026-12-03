@@ -8,7 +8,11 @@
 #include <sstream>
 #include <pwd.h>
 #include <unistd.h>
+#include <cstring>
 #include <thread>
+#if TINEXUS_SETTINGS_HAS_PAM
+#include <security/pam_appl.h>
+#endif
 
 namespace tinexus::settings_ui {
 
@@ -74,6 +78,54 @@ bool runPrivileged(const QStringList& cmdArgs, const QByteArray& stdinData, QStr
     }
     return false;
 }
+
+#if TINEXUS_SETTINGS_HAS_PAM
+struct PamAuthState {
+    const char* password;
+};
+
+int users_pam_conversation(int num_msg, const struct pam_message** msg,
+                           struct pam_response** resp, void* appdata_ptr) {
+    auto* state = static_cast<PamAuthState*>(appdata_ptr);
+    *resp = static_cast<struct pam_response*>(
+        calloc(static_cast<size_t>(num_msg), sizeof(struct pam_response)));
+    if (!*resp) return PAM_BUF_ERR;
+    for (int i = 0; i < num_msg; ++i) {
+        if (msg[i]->msg_style == PAM_PROMPT_ECHO_OFF ||
+            msg[i]->msg_style == PAM_PROMPT_ECHO_ON) {
+            (*resp)[i].resp = strdup(state->password ? state->password : "");
+        }
+    }
+    return PAM_SUCCESS;
+}
+
+bool verify_user_pam(const std::string& username, const std::string& password) {
+    if (username.empty()) return false;
+    PamAuthState data{password.c_str()};
+    struct pam_conv conv{users_pam_conversation, &data};
+    pam_handle_t* pamh = nullptr;
+
+    int ret = pam_start("tinexus-lock", username.c_str(), &conv, &pamh);
+    if (ret != PAM_SUCCESS) {
+        if (pamh) {
+            pam_end(pamh, ret);
+            pamh = nullptr;
+        }
+        ret = pam_start("login", username.c_str(), &conv, &pamh);
+    }
+    if (ret != PAM_SUCCESS) {
+        if (pamh) pam_end(pamh, ret);
+        return false;
+    }
+
+    ret = pam_authenticate(pamh, 0);
+    if (ret == PAM_SUCCESS) {
+        ret = pam_acct_mgmt(pamh, 0);
+    }
+    pam_end(pamh, ret);
+    return ret == PAM_SUCCESS;
+}
+#endif
 } // namespace
 
 UsersController::UsersController(QObject* parent)
@@ -167,25 +219,50 @@ void UsersController::createUser(const QString& username, const QString& fullNam
     }).detach();
 }
 
-void UsersController::changePassword(const QString& username, const QString& newPassword) {
+void UsersController::changePassword(const QString& username,
+                                     const QString& currentPassword,
+                                     const QString& newPassword) {
     const QString uname = username.trimmed();
     if (!isValidUnixUsername(uname) || newPassword.size() < 4) {
-        emit toastRequested(QStringLiteral("Password must be at least 4 characters"), true);
+        emit toastRequested(QStringLiteral("New password must be at least 4 characters"), true);
         return;
     }
 
+    const QString verifierUser = (uname == m_currentUser) ? uname : m_currentUser;
     QPointer<UsersController> self(this);
-    std::thread([self, uname, newPassword]() {
+    std::thread([self, uname, verifierUser, currentPassword, newPassword]() {
+#if TINEXUS_SETTINGS_HAS_PAM
+        std::string curPass = currentPassword.toStdString();
+        const bool verified = verify_user_pam(verifierUser.toStdString(), curPass);
+        if (!curPass.empty()) {
+            ::explicit_bzero(curPass.data(), curPass.size());
+        }
+        if (!verified) {
+            if (self) {
+                QMetaObject::invokeMethod(self, [self]() {
+                    if (!self) return;
+                    emit self->toastRequested(QStringLiteral("Current password verification failed"), true);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
+#else
+        (void)verifierUser;
+        (void)currentPassword;
+#endif
         QString err;
         const bool ok = runPrivileged(
             {QStringLiteral("/usr/sbin/chpasswd")},
             (uname + QLatin1Char(':') + newPassword + QLatin1Char('\n')).toUtf8(),
             err, 5000);
         if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, ok]() {
+            QMetaObject::invokeMethod(self, [self, uname, ok, err]() {
                 if (!self) return;
+                const QString failMsg = err.isEmpty()
+                    ? QStringLiteral("Failed to update password")
+                    : QStringLiteral("Password update failed: %1").arg(err);
                 emit self->toastRequested(ok ? QStringLiteral("Updated password for '%1'").arg(uname)
-                                             : QStringLiteral("Failed to update password"), !ok);
+                                             : failMsg, !ok);
             }, Qt::QueuedConnection);
         }
     }).detach();

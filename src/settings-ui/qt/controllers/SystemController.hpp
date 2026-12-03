@@ -16,6 +16,7 @@ class SystemController : public QObject {
     Q_PROPERTY(bool lockOnSleep READ lockOnSleep WRITE setLockOnSleep NOTIFY lockOnSleepChanged)
     Q_PROPERTY(bool pamAuth READ pamAuth WRITE setPamAuth NOTIFY pamAuthChanged)
     Q_PROPERTY(int clipboardHistorySize READ clipboardHistorySize WRITE setClipboardHistorySize NOTIFY clipboardHistorySizeChanged)
+    Q_PROPERTY(int clipboardHistoryCount READ clipboardHistoryCount NOTIFY clipboardHistoryCountChanged)
 
     Q_PROPERTY(bool hasBattery READ hasBattery NOTIFY batteryStatusChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryStatusChanged)
@@ -33,6 +34,7 @@ public:
     bool lockOnSleep() const { return m_lockOnSleep; }
     bool pamAuth() const { return m_pamAuth; }
     int clipboardHistorySize() const { return m_clipboardHistorySize; }
+    int clipboardHistoryCount() const { return m_clipboardHistoryCount; }
 
     bool hasBattery() const { return m_hasBattery; }
     int batteryPercent() const { return m_batteryPercent; }
@@ -50,6 +52,7 @@ public slots:
     void setPamAuth(bool enabled);
     void setClipboardHistorySize(int size);
     void clearClipboardHistory();
+    void refreshClipboardStatus();
     void refreshPowerStatus();
 
     void sessionLock();
@@ -65,9 +68,13 @@ signals:
     void lockOnSleepChanged();
     void pamAuthChanged();
     void clipboardHistorySizeChanged();
+    void clipboardHistoryCountChanged();
     void batteryStatusChanged();
     void toastRequested(const QString& message, bool isError);
     void settingModified(const QString& key, const QVariant& value);
+
+private slots:
+    void onClipboardHistoryChanged(int count);
 
 private:
     int m_screenTimeoutMin{15};
@@ -78,6 +85,7 @@ private:
     bool m_lockOnSleep{true};
     bool m_pamAuth{true};
     int m_clipboardHistorySize{50};
+    int m_clipboardHistoryCount{0};
 
     bool m_hasBattery{false};
     int m_batteryPercent{100};

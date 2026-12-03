@@ -28,7 +28,7 @@ Rectangle {
         { name: "Bluetooth",          papirusIcon: "bluetooth",                   page: 8 },
         { name: "Sound",              papirusIcon: "preferences-desktop-sound",   page: 1 },
         { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   page: 2 },
-        { name: "RestInTray",         papirusIcon: "dockbarx",                    page: 10 },
+        { name: "RestInTray",         papirusIcon: "user-desktop",                page: 10 },
         { name: "Displays",           papirusIcon: "preferences-desktop-display", page: 0 },
         { name: "Battery & Power",    papirusIcon: "battery-full-charged",        page: 4 },
         { name: "Users & Accounts",   papirusIcon: "system-users",                page: 9 },

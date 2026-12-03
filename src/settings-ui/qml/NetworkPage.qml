@@ -22,7 +22,7 @@ ScrollView {
         Item { height: 4 }
 
         // ── 1. Master Wi-Fi Banner Card ───────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: 74
 
@@ -33,7 +33,7 @@ ScrollView {
                 spacing: 14
 
                 // Large Wi-Fi Squircle Icon
-                MacSquircleIcon {
+                TinexusSquircleIcon {
                     iconSize: 36
                     glyphSize: 18
                     iconColor: root.acc.primary
@@ -81,7 +81,7 @@ ScrollView {
                 Layout.leftMargin: 6
             }
 
-            MacCard {
+            TinexusCard {
                 Layout.fillWidth: true
                 implicitHeight: 52
 
@@ -160,12 +160,12 @@ ScrollView {
                         }
                     }
 
-                    MacButton {
+                    TinexusButton {
                         text: "Details..."
                         onClicked: detailsPopup.open()
                     }
 
-                    MacButton {
+                    TinexusButton {
                         text: "Disconnect"
                         onClicked: bridge.disconnectWifi()
                     }
@@ -187,7 +187,7 @@ ScrollView {
                 Layout.leftMargin: 6
             }
 
-            MacCard {
+            TinexusCard {
                 Layout.fillWidth: true
                 implicitHeight: 44
 
@@ -317,7 +317,7 @@ ScrollView {
                 }
             }
 
-            MacCard {
+            TinexusCard {
                 Layout.fillWidth: true
                 implicitHeight: networkListCol.implicitHeight + 8
 
@@ -355,7 +355,7 @@ ScrollView {
                                         elide: Text.ElideRight
                                     }
 
-                                    MacButton {
+                                    TinexusButton {
                                         text: modelData.connected ? "Connected" : "Connect"
                                         primary: false
                                         visible: rowHoverArea.containsMouse || modelData.connected
@@ -462,7 +462,7 @@ ScrollView {
 
                             Item { Layout.fillWidth: true }
 
-                            MacButton {
+                            TinexusButton {
                                 text: "Other..."
                                 onClicked: root.requestWifiPassword("")
                             }
@@ -473,7 +473,7 @@ ScrollView {
         }
 
         // ── 5. Ask to Join Networks ───────────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: askCol.implicitHeight + 20
 
@@ -495,7 +495,7 @@ ScrollView {
 
                     Item { Layout.fillWidth: true }
 
-                    MacComboBox {
+                    TinexusComboBox {
                         model: ["Notify", "Ask", "Off"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.askToJoinMode : 0
                         onActivated: (index) => bridge.setAskToJoinMode(index)
@@ -521,7 +521,7 @@ ScrollView {
             Layout.leftMargin: 6
         }
 
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: ethCol.implicitHeight + 16
 
@@ -594,7 +594,7 @@ ScrollView {
                                 }
                             }
 
-                            MacButton {
+                            TinexusButton {
                                 text: modelData.connected ? "Disconnect" : "Connect"
                                 primary: !modelData.connected
                                 enabled: modelData.connected || modelData.carrier || modelData.isUsb || modelData.managed === false
@@ -619,7 +619,7 @@ ScrollView {
         }
 
         // ── 6. Physical Network Adapters ──────────────────────────────────
-        MacCard {
+        TinexusCard {
             Layout.fillWidth: true
             implicitHeight: adapterCol.implicitHeight + 16
 
@@ -641,7 +641,7 @@ ScrollView {
 
                     Item { Layout.fillWidth: true }
 
-                    MacButton {
+                    TinexusButton {
                         text: "Refresh"
                         onClicked: bridge.refreshNetworkInterfaces()
                     }
@@ -766,7 +766,7 @@ ScrollView {
             RowLayout {
                 Layout.fillWidth: true
                 Item { Layout.fillWidth: true }
-                MacButton {
+                TinexusButton {
                     text: "Done"
                     primary: true
                     onClicked: detailsPopup.close()
