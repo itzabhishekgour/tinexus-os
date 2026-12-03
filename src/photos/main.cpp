@@ -57,6 +57,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-photos/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
     engine.addImportPath(QStringLiteral("/workspace/src/common/qml"));

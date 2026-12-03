@@ -39,7 +39,7 @@ ApplicationWindow {
             case 7: return "About Tinexus"
             case 8: return "Bluetooth"
             case 9: return "Users & Accounts"
-            case 10: return "Dock"
+            case 10: return "RestInTray"
             default: return "Settings"
         }
     }
@@ -106,13 +106,12 @@ ApplicationWindow {
     }
 
     // ── Main Rounded Window Frame ──────────────────────────────────────────
-    Rectangle {
-        anchors.fill: parent
-        radius: 12
-        color: window.pal.bgSidebar
-        border.color: window.pal.borderHairline
-        border.width: 1
-        clip: true
+    RoundedWindowFrame {
+        cornerRadius: 12
+        isSharp: window.visibility === Window.Maximized || window.visibility === Window.FullScreen
+        fillColor: window.pal.bgSidebar
+        borderColor: window.pal.borderHairline
+        borderWidth: isSharp ? 0 : 1
 
         RowLayout {
             anchors.fill: parent
@@ -217,14 +216,38 @@ ApplicationWindow {
                                 }
                             }
 
-                            Text {
-                                text: window.getPageTitle(bridge.currentPage)
-                                color: window.pal.textPrimary
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
+                            Row {
+                                spacing: 4
+                                Text {
+                                    text: "Settings"
+                                    color: window.pal.textSecondary
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: "›"
+                                    color: window.pal.textDisabled
+                                    font.pixelSize: 14
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: window.getPageTitle(bridge.currentPage)
+                                    color: window.pal.textPrimary
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
 
                             Item { Layout.fillWidth: true }
+
+                            WindowControls {
+                                targetWindow: window
+                                isDark: window.isDark
+                                accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+                                Layout.alignment: Qt.AlignVCenter
+                            }
                         }
 
                         Rectangle {

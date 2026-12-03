@@ -782,7 +782,7 @@ void TinexusOutput::frame() {
     }
 
     const bool need_sw_night_light = m_night_light_enabled && !m_night_light_hw_gamma;
-    const bool fullscreen_scanout_bypass = (m_composite_info.fullscreen_active && !m_composite_info.has_modal_overlay && !need_sw_night_light);
+    const bool fullscreen_scanout_bypass = (m_composite_info.fullscreen_active && !m_composite_info.has_visible_overlay && !m_composite_info.has_modal_overlay && !need_sw_night_light);
     const bool need_composite = !fullscreen_scanout_bypass &&
                                 (m_composite_info.has_visible_overlay || !m_composite_info.blur_targets.empty() || need_sw_night_light) &&
                                 m_composite_info.overlay_scene != nullptr;
@@ -940,7 +940,7 @@ void TinexusOutput::frame() {
                 if (ov_scene_out) {
                     ov_ctx.output = m_output;
                     ov_ctx.pass = ov_pass;
-                    ov_ctx.skip_tree = m_composite_info.fullscreen_active ? m_composite_info.top_layer_tree : nullptr;
+                    ov_ctx.skip_tree = nullptr;
                     ov_ctx.out_box = {ov_scene_out->x, ov_scene_out->y, 0, 0};
                     ov_ctx.fb_w = out_buffer->width;
                     ov_ctx.fb_h = out_buffer->height;

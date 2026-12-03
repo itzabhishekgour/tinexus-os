@@ -29,6 +29,8 @@ add_executable(tinexus-dock
     include/dock/ToplevelTracker.hpp
     DockMenuPopup.cpp
     include/dock/DockMenuPopup.hpp
+    RestInTrayPopup.cpp
+    include/dock/RestInTrayPopup.hpp
     DockWindow.cpp
     include/dock/DockWindow.hpp
     DnDHandler.cpp
@@ -51,10 +53,12 @@ add_executable(tinexus-dock
 target_include_directories(tinexus-dock PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/dock
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/wayland/protocol
     ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/files/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
     ${CMAKE_BINARY_DIR}/protocols
 )
 
@@ -93,6 +97,8 @@ add_executable(test-dock-render
     include/dock/ToplevelTracker.hpp
     DockMenuPopup.cpp
     include/dock/DockMenuPopup.hpp
+    RestInTrayPopup.cpp
+    include/dock/RestInTrayPopup.hpp
     DockWindow.cpp
     include/dock/DockWindow.hpp
     DnDHandler.cpp
@@ -115,10 +121,12 @@ add_executable(test-dock-render
 target_include_directories(test-dock-render PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/dock
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/wayland/protocol
     ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/files/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
     ${CMAKE_BINARY_DIR}/protocols
 )
 

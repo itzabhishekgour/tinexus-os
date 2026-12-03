@@ -144,8 +144,8 @@ else
     warn "Firefox binary not found in rootfs, proceeding with desktop build."
 fi
 
-# ── 7. Configure Firefox Profile with macOS Traffic Lights & Dark Theme ────────
-info "Configuring Firefox Wayland profile and Tinexus macOS traffic lights userChrome..."
+# ── 7. Configure Firefox Profile with Single-Frame Tinexus SSD & Dark Theme ────
+info "Configuring Firefox Wayland profile and Tinexus single-frame SSD userChrome..."
 FF_PROFILE="/mnt/rootfs/etc/skel/.mozilla/firefox/tinexus.default"
 mkdir -p "$FF_PROFILE/chrome"
 
@@ -428,7 +428,7 @@ rm -f /workspace/build/bin/tinexus-settings-ui
 BUILD_START_SETTINGS=$(date +%s)
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/SettingsBridge.hpp -o /tmp/build_apps/moc_SettingsBridge.cpp
 chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/include/settings-ui /workspace/src/settings-ui/include/settings-ui/SettingsAdaptor.hpp -o /tmp/build_apps/moc_SettingsAdaptor.cpp
-for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController ShortcutsController; do
+for ctl in DisplayController AudioController NetworkController PersonalizationController SystemController AboutController PrivacyController SearchController BluetoothController UsersController ShortcutsController DockController; do
   chroot /mnt/rootfs "$MOC_BIN" $QT6_INC $COMMON_INC -I/workspace/src/settings-ui/qt /workspace/src/settings-ui/qt/controllers/${ctl}.hpp -o /tmp/build_apps/moc_${ctl}.cpp
 done
 chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
@@ -447,6 +447,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/settings-ui/qt/controllers/BluetoothController.cpp \
   /workspace/src/settings-ui/qt/controllers/UsersController.cpp \
   /workspace/src/settings-ui/qt/controllers/ShortcutsController.cpp \
+  /workspace/src/settings-ui/qt/controllers/DockController.cpp \
   /workspace/src/settings-ui/WifiManager.cpp \
   /tmp/build_apps/org-kde-kwin-blur-protocol.o \
   /tmp/build_apps/moc_SettingsBridge.cpp \
@@ -461,6 +462,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /tmp/build_apps/moc_BluetoothController.cpp \
   /tmp/build_apps/moc_UsersController.cpp \
   /tmp/build_apps/moc_ShortcutsController.cpp \
+  /tmp/build_apps/moc_DockController.cpp \
   -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus-guard -ltinexus_common -lQt6Core -lQt6Gui -lQt6Widgets -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6DBus -lQt6WaylandClient -lwayland-client -lcrypto \
   -o /workspace/build/bin/tinexus-settings-ui
 [ -f /workspace/build/bin/tinexus-settings-ui ] || fatal "tinexus-settings-ui compilation FAILED!"
@@ -707,8 +709,9 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/usr/share/tinexus-edit/qml /mnt/rootfs/usr/share/tinexus-photos/qml
     cp -rf /workspace/src/editor/qml/* /mnt/rootfs/usr/share/tinexus-edit/qml/ 2>/dev/null || true
     cp -rf /workspace/src/photos/qml/* /mnt/rootfs/usr/share/tinexus-photos/qml/ 2>/dev/null || true
-    cp -f /workspace/src/common/qml/MacTrafficLights.qml /mnt/rootfs/usr/share/tinexus-edit/qml/ 2>/dev/null || true
-    cp -f /workspace/src/common/qml/MacTrafficLights.qml /mnt/rootfs/usr/share/tinexus-photos/qml/ 2>/dev/null || true
+    cp -f /workspace/src/common/qml/WindowControls.qml /mnt/rootfs/usr/share/tinexus-edit/qml/ 2>/dev/null || true
+    cp -f /workspace/src/common/qml/WindowControls.qml /mnt/rootfs/usr/share/tinexus-photos/qml/ 2>/dev/null || true
+    rm -f /mnt/rootfs/usr/share/tinexus-edit/qml/MacTrafficLights.qml /mnt/rootfs/usr/share/tinexus-photos/qml/MacTrafficLights.qml 2>/dev/null || true
     cp -f /workspace/data/applications/*.desktop /mnt/rootfs/usr/share/applications/ 2>/dev/null || true
     mkdir -p /mnt/rootfs/etc/xdg
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list 2>/dev/null || true

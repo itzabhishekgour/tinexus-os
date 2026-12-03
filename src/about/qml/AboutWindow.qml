@@ -1,7 +1,7 @@
 // ============================================================================
 // AboutWindow.qml — Qt6 / QML About Tinexus System Profiler
 // 5 Tab Modes: Overview, Displays, Storage, Support, Service
-// Authentic Tinexus Liquid Glass proportions
+// Authentic Tinexus JellyFluid proportions
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -15,7 +15,7 @@ Window {
     height: 480
     minimumWidth: 680
     minimumHeight: 460
-    color: pal.bgCanvas
+    color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
     title: "About Tinexus"
@@ -37,6 +37,13 @@ Window {
     }
 
     property int activeTab: 0 // 0: Overview, 1: Displays, 2: Storage, 3: Support, 4: Service
+
+    RoundedWindowFrame {
+        cornerRadius: 12
+        isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
+        fillColor: rootWindow.pal.bgCanvas
+        borderColor: rootWindow.pal.borderHairline
+        borderWidth: isSharp ? 0 : 1
 
     ColumnLayout {
         anchors.fill: parent
@@ -60,11 +67,14 @@ Window {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
-                anchors.rightMargin: 14
+                anchors.rightMargin: 12
                 spacing: 12
 
-                MacTrafficLights {
-                    targetWindow: rootWindow
+                Text {
+                    text: "About Tinexus"
+                    color: rootWindow.pal.textPrimary
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
                     Layout.alignment: Qt.AlignVCenter
                 }
 
@@ -119,7 +129,13 @@ Window {
                 }
 
                 Item { Layout.fillWidth: true }
-                Item { width: 40 } // Balance traffic lights
+
+                WindowControls {
+                    targetWindow: rootWindow
+                    isDark: rootWindow.isDark
+                    accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+                    Layout.alignment: Qt.AlignVCenter
+                }
             }
         }
 
@@ -779,5 +795,6 @@ Window {
                 font.pixelSize: 11
             }
         }
+    }
     }
 }

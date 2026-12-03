@@ -239,7 +239,7 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 | **Separator lines** | 1px hairline between list rows | `border.default` at `height: 1px` | ✅ Compatible | Already present in sidebar list rows. |
 | **Source list sidebar** | Nav sidebar with monochrome icons, tight rows | `Sidebar.qml` list-row architecture | ✅ Implemented | §19.3 formalizes the pattern spec. |
 | **Menu bar** | Global App/File/Edit/View/Window/Help bar | Not applicable | ➖ N/A | Tinexus uses Ctrl+K command palette. See §19.2. |
-| **Traffic lights** | Red/yellow/green window controls | `MacTrafficLights.qml` (settings-ui only) | ✅ Scoped | Present in settings-ui as a design element; compositor manages windows natively. |
+| **Window controls** | Top-right geometric outline controls (`□ ▽ ×`) | `WindowControls.qml` & compositor SSD | ✅ Unified | Crisp `1.5px` stroke controls across compositor SSD and native CSD headers. |
 | **Focus ring** | System focus indicator | `border.focus` (2px, `accent.primary` 50%) | ✅ Compatible | Our spec matches HIG guidance. |
 | **Reduce Motion** | Minimize animation for accessibility | `motion.reduced_motion` token | ✅ Compatible | Already specified in §5.8. |
 | **Liquid Glass (macOS 26+)** | Dynamic animated glass — Metal GPU pipeline | **Not adopted** | ➖ Deferred | Requires Metal-equivalent GPU pipeline. Qt6/QML evaluation deferred to v2.0. |
@@ -252,9 +252,9 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 | Component | Status | Note |
 |---|---|---|
 | `Sidebar.qml` | ✅ Token-clean | Uses `Theme.colorBg`, `Theme.colorAccent`, `Theme.colorText*` |
-| `MacSwitch.qml` | ✅ Token-clean | Uses `Theme.colorSuccess`, `Theme.colorBg*` |
+| `TinexusSwitch.qml` | ✅ Token-clean | Uses `Theme.colorSuccess`, `Theme.colorBg*` |
 | `MacCard.qml` | ✅ Token-clean | Uses `Theme.colorBg`, `Theme.colorBorder` |
-| `MacTrafficLights.qml` | ⚠️ Intentional hardcode | Fixed colors (`#FF5F57`, `#FFBD2E`, `#28C840`) — universally recognized OS UI conventions, not brand tokens. Accepted. |
+| `WindowControls.qml` | ✅ Token-clean | Uses `pal.success`, `pal.warning`, `pal.error` (`1.5px` outline strokes) |
 | `PrivacyPage.qml` | ✅ Token-clean | Uses `Theme.colorText*`, `Theme.colorAccent` |
 
 **Action required for next sprint:** When implementing `material.*` tokens in `Theme.qml`,  

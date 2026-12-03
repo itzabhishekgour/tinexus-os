@@ -69,8 +69,8 @@ DockWindow::~DockWindow() {
 
 bool DockWindow::init(QQuickWindow* mainWindow, QQmlApplicationEngine* engine, int baseExclusiveZone) {
     m_mainWindow = mainWindow;
-    m_baseExclusiveZone = baseExclusiveZone;
-    m_currentExclusiveZone = baseExclusiveZone;
+    m_baseExclusiveZone = m_restInTrayMode ? 0 : baseExclusiveZone;
+    m_currentExclusiveZone = m_restInTrayMode ? 0 : baseExclusiveZone;
 
     if (!m_mainWindow) {
         tinexus::log::error("[DockWindow] init called with null mainWindow");
@@ -81,8 +81,58 @@ bool DockWindow::init(QQuickWindow* mainWindow, QQmlApplicationEngine* engine, i
     setupTripwireWindow(engine);
     m_mainWindow->installEventFilter(new MainWindowLeaveFilter(this));
 
-    tinexus::log::info("[DockWindow] Initialized successfully. BaseExclusiveZone={}", m_baseExclusiveZone);
+    tinexus::log::info("[DockWindow] Initialized successfully (restInTrayMode={}, BaseExclusiveZone={})",
+                       m_restInTrayMode, m_baseExclusiveZone);
     return true;
+}
+
+void DockWindow::setRestInTrayMode(bool enabled) {
+    m_restInTrayMode = enabled;
+    if (m_restInTrayMode) {
+        applyExclusiveZone(0);
+        if (m_tripwireWindow) {
+            m_tripwireWindow->hide();
+        }
+    }
+}
+
+void DockWindow::setRestInTrayVisible(bool visible) {
+    m_restInTrayVisible = visible;
+    applyExclusiveZone(0);
+
+    if (m_restInTrayVisible) {
+        if (m_tripwireWindow) {
+            const bool needTripwire =
+                m_restInTrayVisible &&
+                (m_autoHideState == AutoHideState::Hidden) &&
+                (m_autoHideEnabled || m_restInTrayMode);
+            if (needTripwire) {
+                setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
+                m_tripwireWindow->show();
+            } else {
+                m_tripwireWindow->hide();
+            }
+        }
+        if (m_mainWindow && !m_mainWindow->isVisible()) {
+            m_mainWindow->show();
+        }
+    } else {
+        m_inputRegionRect = QRect();
+        if (auto* teardownTimer = findChild<QTimer*>(QStringLiteral("dockHideTeardownTimer"))) {
+            teardownTimer->stop();
+        }
+        if (m_tripwireWindow) {
+            m_tripwireWindow->hide();
+        }
+        if (m_mainWindow) {
+            m_mainWindow->setMask(QRegion());
+            if (m_mainWindow->isVisible()) {
+                m_mainWindow->setVisible(false);
+            }
+        }
+        emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
+    }
+    emit restInTrayVisibleChanged(m_restInTrayVisible);
 }
 
 void DockWindow::setupMainWindowLayerShell() {
@@ -133,6 +183,7 @@ void DockWindow::setupMainWindowLayerShell() {
         if (m_tripwireWindow) {
             m_tripwireWindow->setScreen(newScreen);
             m_tripwireWindow->resize(newScreen->geometry().width(), 2);
+            setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
         }
     });
 #else
@@ -173,9 +224,23 @@ void DockWindow::setupTripwireWindow(QQmlApplicationEngine*) {
 
     // Tripwire starts hidden until dock enters Hidden state
     m_tripwireWindow->setVisible(false);
+    setTripwireZone(std::max(0, (screen_w - 260) / 2), std::min(screen_w, 260));
+}
+
+void DockWindow::setTripwireZone(int x, int width) {
+    m_tripwireZoneX = x;
+    m_tripwireZoneW = width;
+    if (!m_tripwireWindow) return;
+    const int winW = m_tripwireWindow->width() > 0 ? m_tripwireWindow->width() : 1920;
+    const int zw = (width > 0) ? std::min(winW, std::max(48, width)) : std::min(winW, 260);
+    const int zx = (x >= 0) ? std::clamp(x, 0, std::max(0, winW - zw)) : std::max(0, (winW - zw) / 2);
+    m_tripwireWindow->setMask(QRegion(zx, 0, zw, 2));
 }
 
 void DockWindow::applyExclusiveZone(int zone) {
+    if (m_restInTrayMode) {
+        zone = 0;
+    }
     if (m_currentExclusiveZone == zone) return;
     m_currentExclusiveZone = zone;
 
@@ -203,14 +268,13 @@ void DockWindow::setAutoHideEnabled(bool enabled) {
         applyExclusiveZone(m_baseExclusiveZone);
         if (m_tripwireWindow) m_tripwireWindow->hide();
     } else {
-        // Enabled: if currently Visible, do NOT zero exclusive zone!
-        // Windows should only overlap when the dock is actually Hidden.
+        const bool allowTrip = !m_restInTrayMode || m_restInTrayVisible;
         if (m_autoHideState == AutoHideState::Visible) {
             applyExclusiveZone(m_baseExclusiveZone);
             if (m_tripwireWindow) m_tripwireWindow->hide();
         } else if (m_autoHideState == AutoHideState::Hidden) {
             applyExclusiveZone(0);
-            if (m_tripwireWindow) m_tripwireWindow->show();
+            if (m_tripwireWindow) m_tripwireWindow->setVisible(allowTrip);
         }
     }
 
@@ -238,11 +302,12 @@ void DockWindow::setAutoHideState(AutoHideState state) {
         applyExclusiveZone(0);
         // Make main surface pass-through to pointer events immediately
         updateInputRegion(0, 0, 0, 0);
-        if (m_autoHideEnabled && m_tripwireWindow) {
+        if ((m_autoHideEnabled || m_restInTrayMode) && m_tripwireWindow && (!m_restInTrayMode || m_restInTrayVisible)) {
+            setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
             m_tripwireWindow->show();
         }
-        // Keep compositor blur region active during the 280ms slide-down YAnimator
-        teardownTimer->start(290);
+        // Keep compositor blur region active briefly during the 180ms slide-down animation
+        teardownTimer->start(195);
     } else if (m_autoHideState == AutoHideState::Visible) {
         teardownTimer->stop();
         // Fix: always maintain baseExclusiveZone while Visible
@@ -277,6 +342,22 @@ void DockWindow::setBaseExclusiveZone(int zone) {
 
 void DockWindow::updateInputRegion(int x, int y, int width, int height) {
     if (!m_mainWindow) return;
+
+    if (m_restInTrayMode) {
+        if (!m_restInTrayVisible || width <= 0 || height <= 0) {
+            if (!m_inputRegionRect.isEmpty()) {
+                m_inputRegionRect = QRect();
+                m_mainWindow->setMask(QRegion());
+            }
+            return;
+        }
+        const QRect rect(x, y, width, height);
+        if (m_inputRegionRect != rect) {
+            m_inputRegionRect = rect;
+            m_mainWindow->setMask(QRegion(rect));
+        }
+        return;
+    }
 
     if (m_autoHideState == AutoHideState::Hidden || width <= 0 || height <= 0) {
         // Keep a bottom 2px hover/reveal strip interactive at all times so

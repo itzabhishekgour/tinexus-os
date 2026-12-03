@@ -109,10 +109,10 @@ int main(int argc, char* argv[]) {
     bridge.setNotchExpanded(false);
     if (!save_frame(1920, 46, "desktop_topbar_idle.png")) return 1;
 
-    // ── 2. Dynamic Island / Aura Notch Expanded (1920 x 84) ──────────────────
+    // ── 2. AuraStatusPopover Expanded (1920 x 140) ──────────────────────────
     bridge.closeAllFlyouts();
     bridge.setNotchExpanded(true);
-    if (!save_frame(1920, 84, "desktop_notch_media_open.png")) return 1;
+    if (!save_frame(1920, 140, "desktop_notch_media_open.png")) return 1;
     bridge.setNotchExpanded(false);
 
     // ── 2. Logo Menu Open (1920 x 290) ───────────────────────────────────────
@@ -134,6 +134,12 @@ int main(int argc, char* argv[]) {
     // ── 6. Brightness Slider Flyout (1920 x 220) ─────────────────────────────
     bridge.setBrightnessFlyoutOpen(true);
     if (!save_frame(1920, 220, "desktop_brightness_open.png")) return 1;
+
+    // ── 7. Unified Aura Hub Flyout (Dark & Light, 1920 x 620) ────────────────
+    bridge.setAuraHubOpen(true);
+    if (!save_frame(1920, 620, "desktop_aura_hub_open.png")) return 1;
+    bridge.toggleDarkMode();
+    if (!save_frame(1920, 620, "desktop_aura_hub_open_light.png")) return 1;
 
     std::cout << "[Visual Test] All shell visual tests passed." << std::endl;
     return 0;

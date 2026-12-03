@@ -74,7 +74,7 @@ void ScrollArea::paint_override(Painter& painter) const noexcept {
     painter.push_clip(frame());
     children().front()->paint(painter);
     
-    // Draw subtle macOS-style scrollbar pill if content overflows vertically
+    // Draw subtle Tinexus scrollbar pill if content overflows vertically
     if (m_max_scroll_y > 0.0) {
         double track_h = frame().height();
         double thumb_h = std::max(24.0, track_h * (track_h / (track_h + m_max_scroll_y)));

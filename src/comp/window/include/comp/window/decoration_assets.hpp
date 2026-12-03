@@ -20,9 +20,14 @@ struct DecorationTheme;
 class DecorationAssetCache {
 public:
     static constexpr int32_t kAssetScale = 2;
-    static constexpr int32_t kCornerRadius = 8;
+    static constexpr int32_t kCornerRadius = 11;
     static constexpr int32_t kTitlebarHeight = 28;
-    static constexpr int32_t kTrafficSize = 12;
+    static constexpr int32_t kControlWidth = 24;
+    static constexpr int32_t kControlHeight = 20;
+    static constexpr int32_t kControlGap = 4;
+    static constexpr int32_t kControlMarginRight = 10;
+    static constexpr int32_t kControlTop = 4;
+    static constexpr int32_t kControlStripWidth = kControlWidth * 3 + kControlGap * 2;
 
     // 9-slice shadow geometry in logical coordinates around [0..total_w, 0..total_h]
     static constexpr int32_t kShadowSide = 32;
@@ -63,10 +68,16 @@ public:
     [[nodiscard]] struct wlr_buffer* corner_tr(bool active) const noexcept {
         return active ? m_corner_tr_active : m_corner_tr_inactive;
     }
+    [[nodiscard]] struct wlr_buffer* corner_bl(bool active) const noexcept {
+        return active ? m_corner_bl_active : m_corner_bl_inactive;
+    }
+    [[nodiscard]] struct wlr_buffer* corner_br(bool active) const noexcept {
+        return active ? m_corner_br_active : m_corner_br_inactive;
+    }
 
     enum class ButtonKind : uint8_t { Close, Minimize, Maximize };
 
-    [[nodiscard]] struct wlr_buffer* traffic_button(ButtonKind kind, bool active, bool hovered) const noexcept;
+    [[nodiscard]] struct wlr_buffer* control_button(ButtonKind kind, bool active, bool hovered) const noexcept;
 
 private:
     bool m_ready{false};
@@ -76,16 +87,22 @@ private:
 
     struct wlr_buffer* m_corner_tl_active{nullptr};
     struct wlr_buffer* m_corner_tr_active{nullptr};
+    struct wlr_buffer* m_corner_bl_active{nullptr};
+    struct wlr_buffer* m_corner_br_active{nullptr};
     struct wlr_buffer* m_corner_tl_inactive{nullptr};
     struct wlr_buffer* m_corner_tr_inactive{nullptr};
+    struct wlr_buffer* m_corner_bl_inactive{nullptr};
+    struct wlr_buffer* m_corner_br_inactive{nullptr};
 
     struct wlr_buffer* m_close_active{nullptr};
     struct wlr_buffer* m_close_hover{nullptr};
+    struct wlr_buffer* m_close_inactive{nullptr};
     struct wlr_buffer* m_min_active{nullptr};
     struct wlr_buffer* m_min_hover{nullptr};
+    struct wlr_buffer* m_min_inactive{nullptr};
     struct wlr_buffer* m_max_active{nullptr};
     struct wlr_buffer* m_max_hover{nullptr};
-    struct wlr_buffer* m_btn_inactive{nullptr};
+    struct wlr_buffer* m_max_inactive{nullptr};
 };
 
 /**

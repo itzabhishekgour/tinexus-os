@@ -244,7 +244,7 @@ Every surface should stay out of the way until the user needs it. The TopBar is 
 Asking a user to wait is disrespecting their time. Every interaction must have a perceived response within 100ms. Animations must communicate state, not waste time. Loading should be invisible wherever possible.
 
 **P3 — Keyboard First, Pointer Never Excluded**  
-The primary interaction model is keyboard, but the pointer is a first-class citizen: TopBar flyouts, Dock launchers and window traffic lights provide complete pointer paths (resolving ADR-000 RISK-004). Every action reachable by mouse must also be reachable by keyboard.
+The primary interaction model is keyboard, but the pointer is a first-class citizen: TopBar flyouts, Dock launchers and top-right geometric window controls provide complete pointer paths (resolving ADR-000 RISK-004). Every action reachable by mouse must also be reachable by keyboard.
 
 **P4 — Progressive Disclosure**  
 Show minimal information first. Reveal more on request. The launcher shows 5 results by default. It shows 50 when the user scrolls. Settings shows basic options first. Advanced options require one more click.

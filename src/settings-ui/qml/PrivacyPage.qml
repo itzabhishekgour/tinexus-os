@@ -42,7 +42,7 @@ ScrollView {
                     subtitle: "Audits installed applications against root public keys"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.guardEnabled
                         onToggled: (val) => bridge.setGuardEnabled(val)
                     }
@@ -53,7 +53,7 @@ ScrollView {
                     subtitle: "Confines untrusted third-party apps via platform security sandbox"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.sandboxEnabled
                         onToggled: (val) => bridge.setSandboxEnabled(val)
                     }

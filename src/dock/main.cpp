@@ -10,6 +10,7 @@
 #include "dock/DnDHandler.hpp"
 #include "dock/StacksModel.hpp"
 #include "dock/StacksPopup.hpp"
+#include "dock/RestInTrayPopup.hpp"
 #include "dock/DockIpcClient.hpp"
 #include "dock/DockIconProvider.hpp"
 #include <common/logger.hpp>
@@ -56,19 +57,22 @@ int main(int argc, char* argv[]) {
     // ── Data Models & Bridge ─────────────────────────────────────────────────
     // DockModel: the QAbstractListModel — pinned items, separator, trash
     tinexus::dock::DockModel  dockModel;
-    // DockBridge: animation engine (fisheye spring math, IPC, icon state, auto-hide)
+    // DockBridge: animation engine (single-icon elevation, IPC, icon state, auto-hide)
     tinexus::dock::DockBridge bridge;
     // DockMenuPopup: secondary Layer-Shell overlay surface for context menu (Slice 3)
     tinexus::dock::DockMenuPopup menuPopup;
     bridge.attachMenuPopup(&menuPopup);
-    // DockWindow: Layer-Shell host, dynamic exclusive zone & auto-hide tripwire (Slice 4)
+    // DockWindow: Layer-Shell host for RestInTray (exclusiveZone=0, shown only on minimized windows)
     tinexus::dock::DockWindow dockWindow;
+    dockWindow.setRestInTrayMode(true);
     bridge.attachDockWindow(&dockWindow);
 
     // ── Folder Aggregator Stacks & Popover (Slice 7) ─────────────────────────
     tinexus::dock::StacksModel stacksModel;
     tinexus::dock::StacksPopup stacksPopup(&stacksModel);
     bridge.attachStacksPopup(&stacksPopup);
+    tinexus::dock::RestInTrayPopup trayPopup;
+    bridge.attachTrayPopup(&trayPopup);
 
     // ── Live Wayland Toplevel Tracker (Slice 2) ──────────────────────────────
     tinexus::dock::ToplevelTracker tracker;
@@ -82,9 +86,8 @@ int main(int argc, char* argv[]) {
     QObject::connect(&tracker, &tinexus::dock::ToplevelTracker::toplevelRemoved,
                      &dockModel, &tinexus::dock::DockModel::onToplevelRemovedWithHandle);
 
-    // Auto-Hide / Intellihide: dock auto-hides when a window is maximized or fullscreen
-    QObject::connect(&dockModel, &tinexus::dock::DockModel::hasMaximizedWindowsChanged,
-                     &dockWindow, &tinexus::dock::DockWindow::onWindowStateChanged);
+    // RestInTray stays completely hidden whenever minimizedCount == 0 (exclusiveZone=0)
+    // Reconnection remains active below.
 
     // Compositor Loss & Reconnection Logic (Slice 2 recovery)
     auto* reconnectTimer = new QTimer(&app);
@@ -170,11 +173,16 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Initialize LayerShell window and auto-hide tripwire (Slice 4)
-    dockWindow.init(window, &engine, static_cast<int>(bridge.exclusiveZone()));
-
-    window->show();
-    tinexus::log::info("[tinexus-dock] Window shown. Initializing context menu overlay...");
+    // Initialize LayerShell host in RestInTray mode (exclusiveZone = 0)
+    dockWindow.init(window, &engine, 0);
+    dockWindow.setRestInTrayVisible(bridge.minimizedCount() > 0);
+    if (bridge.minimizedCount() > 0) {
+        window->show();
+    } else {
+        window->hide();
+    }
+    tinexus::log::info("[tinexus-dock] RestInTray initialized (minimizedCount={}). Initializing overlays...",
+                       bridge.minimizedCount());
 
     // ── Initialize Overlay Context Menu (Slice 3) ────────────────────────────
     if (!menuPopup.init(&engine)) {
@@ -184,6 +192,11 @@ int main(int argc, char* argv[]) {
     // ── Initialize Stacks Popover Overlay (Slice 7) ──────────────────────────
     if (!stacksPopup.init(&engine)) {
         tinexus::log::warn("[tinexus-dock] StacksPopup::init() reported warning or fallback");
+    }
+
+    // ── Initialize RestInTray Grouped Window-List Popover ────────────────────
+    if (!trayPopup.init(&engine)) {
+        tinexus::log::warn("[tinexus-dock] RestInTrayPopup::init() reported warning or fallback");
     }
 
     tinexus::log::info("[tinexus-dock] Entering event loop.");

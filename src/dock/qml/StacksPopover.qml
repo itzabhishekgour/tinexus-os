@@ -1,5 +1,5 @@
 // ============================================================================
-// StacksPopover.qml — LiquidGlass Folder Aggregator Popover (Slice 7)
+// StacksPopover.qml — JellyFluid Folder Aggregator Popover (Slice 7)
 // Ref: Architecture Blueprint §8, docs/05_UI_UX_GUIDELINES.md
 // Grid view layout with scale entry animation, inotify model, and file opening.
 // ============================================================================
@@ -46,7 +46,7 @@ Window {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 1. The LiquidGlass Popover Card
+    // 1. The JellyFluid Popover Card
     // ────────────────────────────────────────────────────────────────────────
     Rectangle {
         id: popoverPill

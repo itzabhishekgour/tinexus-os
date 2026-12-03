@@ -64,7 +64,7 @@ Window {
     SequentialAnimation {
         id: liquidDropOpenSeq
 
-        // Stage 1 (0ms -> 150ms): Gravity droplet fall from AuraNotch (y=28 -> y=28% screen)
+        // Stage 1 (0ms -> 150ms): Gravity droplet fall from AuraStatusCapsule (y=28 -> y=28% screen)
         ParallelAnimation {
             NumberAnimation {
                 target: rootWindow
@@ -92,7 +92,7 @@ Window {
             }
         }
 
-        // Stage 2 (150ms -> 380ms): Impact ripple + teardrop squash -> horizontal Spotlight capsule
+        // Stage 2 (150ms -> 380ms): Impact ripple + teardrop squash -> horizontal Tinexus Search capsule
         ParallelAnimation {
             NumberAnimation {
                 target: rootWindow
@@ -320,7 +320,7 @@ Window {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
 
-        // Gentle radial highlight behind spotlight zone
+        // Gentle radial highlight behind Tinexus Search zone
         Rectangle {
             anchors.centerIn: parent
             anchors.verticalCenterOffset: Math.round(-rootWindow.height * 0.12)
@@ -343,7 +343,7 @@ Window {
         onClicked: rootWindow.dismissLauncher()
     }
 
-    // ── Stage 1: Glowing Tinexus Liquid Drop from AuraNotch ────────────────
+    // ── Stage 1: Glowing Tinexus Liquid Drop from AuraStatusCapsule ────────
     Item {
         id: teardropItem
         width: 56
@@ -445,7 +445,7 @@ Window {
         }
     }
 
-    // ── Stage 2: Expanding Spotlight Capsule (28x22 -> 620x56 -> results) ─
+    // ── Stage 2: Expanding Tinexus Search Capsule (28x22 -> 620x56 -> results) ─
     Item {
         id: container
         readonly property real p: Math.max(0.0, Math.min(1.0, rootWindow.expandProgress))
@@ -482,7 +482,7 @@ Window {
         onOpacityChanged: scheduleBlurSync()
         onVisibleChanged: scheduleBlurSync()
 
-        LiquidGlass {
+        JellyFluid {
             id: glassBg
             anchors.fill: parent
             materialType: "launcher"
@@ -566,7 +566,7 @@ Window {
                 anchors.top: parent.top
                 spacing: 0
 
-            // ── Search Input Row (Sleek Single-Line 620x56 Spotlight Pill) ──
+            // ── Search Input Row (Sleek Single-Line 620x56 Search Pill) ─────
             Item {
                 id: searchBox
                 width: parent.width

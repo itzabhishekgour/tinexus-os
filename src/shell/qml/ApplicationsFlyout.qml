@@ -1,6 +1,6 @@
 // ============================================================================
 // ApplicationsFlyout.qml — Dropdown List of Installed Applications
-// Unified LiquidGlass popover styling matching CalendarFlyout & NotificationFlyout
+// Unified JellyFluid popover styling matching CalendarFlyout & NotificationFlyout
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -24,7 +24,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             id: bg
             anchors.fill: parent
             materialType: "popover"

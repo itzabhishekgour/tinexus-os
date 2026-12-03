@@ -214,6 +214,8 @@ ShellBridge::ShellBridge(QObject* parent)
         pollBattery();
         syncAudioState();
         syncWifiState(false);
+        syncBluetoothState();
+        syncEnergySaverState();
         scanApplications();
 
         // Realtime UPower & NetworkManager D-Bus signal listeners (instant TopBar icon sync)
@@ -455,11 +457,11 @@ void ShellBridge::setAltTabWindow(QQuickWindow* window) {
     m_altTabWindow = window;
 }
 
-void ShellBridge::syncAltTabBlur(bool visible, int width, int height) {
+void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int height) {
     if (!m_altTabBlurState || !m_altTabWindow) return;
     QRegion reg;
     if (visible && m_blurEnabled && width > 0 && height > 0) {
-        reg = QRegion(0, 0, width, height);
+        reg = QRegion(x, y, width, height);
     }
     m_altTabBlurState->applyToWindow(m_altTabWindow, visible && m_blurEnabled, reg);
 }
@@ -1145,10 +1147,11 @@ void ShellBridge::setActiveAppName(const QString& name) {
 void ShellBridge::closeAllFlyouts() {
     bool changed = m_logoMenuOpen || m_appMenuOpen || m_calendarOpen || m_notificationsOpen ||
                    m_volumeFlyoutOpen || m_brightnessFlyoutOpen || m_wifiFlyoutOpen ||
-                   m_rebootConfirmationOpen || m_shutdownConfirmationOpen || m_powerMenuOpen ||
-                   (m_aptUpdateOpen && !m_aptUpdateRunning);
+                   m_auraHubOpen || m_rebootConfirmationOpen || m_shutdownConfirmationOpen ||
+                   m_powerMenuOpen || (m_aptUpdateOpen && !m_aptUpdateRunning);
+    bool notchChanged = m_notchExpanded;
 
-    if (m_brightnessFlyoutOpen) {
+    if (m_brightnessFlyoutOpen || m_auraHubOpen) {
         const int targetBri = m_brightness;
         std::thread([targetBri]() {
             hardware::BacklightUtils::set_brightness_percent(targetBri, /*persist=*/true, /*throttle=*/false);
@@ -1162,14 +1165,19 @@ void ShellBridge::closeAllFlyouts() {
     m_volumeFlyoutOpen         = false;
     m_brightnessFlyoutOpen     = false;
     m_wifiFlyoutOpen           = false;
+    m_auraHubOpen              = false;
     m_rebootConfirmationOpen   = false;
     m_shutdownConfirmationOpen = false;
     m_powerMenuOpen            = false;
+    m_notchExpanded            = false;
     if (!m_aptUpdateRunning) {
         m_aptUpdateOpen        = false;
     }
     m_wifiInputActive          = false;
 
+    if (notchChanged) {
+        emit notchExpandedChanged();
+    }
     if (changed) {
         emit flyoutStateChanged();
     }
@@ -1226,6 +1234,18 @@ void ShellBridge::setWifiFlyoutOpen(bool open) {
         }
     }
     m_wifiFlyoutOpen = open;
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::setAuraHubOpen(bool open) {
+    if (open) {
+        closeAllFlyouts();
+        dismissToast();
+        syncAudioState();
+        syncBluetoothState();
+        syncEnergySaverState();
+    }
+    m_auraHubOpen = open;
     emit flyoutStateChanged();
 }
 
@@ -1306,6 +1326,245 @@ void ShellBridge::toggleWifiFlyout() {
     }
     m_wifiFlyoutOpen = next;
     emit flyoutStateChanged();
+}
+
+void ShellBridge::toggleAuraHub() {
+    const bool next = !m_auraHubOpen;
+    closeAllFlyouts();
+    if (next) {
+        dismissToast();
+        syncAudioState();
+        syncBluetoothState();
+        syncEnergySaverState();
+    }
+    m_auraHubOpen = next;
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::syncBluetoothState() {
+    QPointer<ShellBridge> self(this);
+    std::thread([self]() {
+        bool avail = false;
+        bool powered = false;
+        QString adapterName;
+        std::error_code ec;
+        if (fs::exists("/sys/class/bluetooth", ec)) {
+            for (const auto& entry : fs::directory_iterator("/sys/class/bluetooth", ec)) {
+                const std::string name = entry.path().filename().string();
+                if (name.rfind("hci", 0) == 0 && name.find(':') == std::string::npos) {
+                    avail = true;
+                    adapterName = QString::fromStdString(name);
+                    break;
+                }
+            }
+        }
+        if (avail) {
+            const QString objPath = QStringLiteral("/org/bluez/") + adapterName;
+            QDBusInterface props(QStringLiteral("org.bluez"),
+                                 objPath,
+                                 QStringLiteral("org.freedesktop.DBus.Properties"),
+                                 QDBusConnection::systemBus());
+            if (props.isValid()) {
+                QDBusReply<QDBusVariant> rep = props.call(
+                    QStringLiteral("Get"),
+                    QStringLiteral("org.bluez.Adapter1"),
+                    QStringLiteral("Powered"));
+                if (rep.isValid()) {
+                    powered = rep.value().variant().toBool();
+                }
+            }
+        } else if (fs::exists("/usr/bin/bluetoothctl", ec)) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/bluetoothctl"), {QStringLiteral("show")});
+            if (p.waitForFinished(800) && p.exitCode() == 0) {
+                const QString out = QString::fromUtf8(p.readAllStandardOutput());
+                if (out.contains(QStringLiteral("Controller "), Qt::CaseInsensitive)) {
+                    avail = true;
+                    powered = out.contains(QStringLiteral("Powered: yes"), Qt::CaseInsensitive);
+                }
+            } else if (p.state() != QProcess::NotRunning) {
+                p.kill();
+                p.waitForFinished(200);
+            }
+        }
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, avail, powered]() {
+            if (!self) return;
+            if (self->m_bluetoothAvailable != avail || self->m_bluetoothEnabled != powered) {
+                self->m_bluetoothAvailable = avail;
+                self->m_bluetoothEnabled = powered;
+                emit self->bluetoothChanged();
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void ShellBridge::toggleBluetooth() {
+    const bool next = !m_bluetoothEnabled;
+    if (m_bluetoothAvailable) {
+        m_bluetoothEnabled = next;
+        emit bluetoothChanged();
+    }
+    QPointer<ShellBridge> self(this);
+    std::thread([self, next]() {
+        std::error_code ec;
+        QString adapterName;
+        if (fs::exists("/sys/class/bluetooth", ec)) {
+            for (const auto& entry : fs::directory_iterator("/sys/class/bluetooth", ec)) {
+                const std::string name = entry.path().filename().string();
+                if (name.rfind("hci", 0) == 0 && name.find(':') == std::string::npos) {
+                    adapterName = QString::fromStdString(name);
+                    break;
+                }
+            }
+        }
+        bool updated = false;
+        if (!adapterName.isEmpty()) {
+            const QString objPath = QStringLiteral("/org/bluez/") + adapterName;
+            QDBusInterface props(QStringLiteral("org.bluez"),
+                                 objPath,
+                                 QStringLiteral("org.freedesktop.DBus.Properties"),
+                                 QDBusConnection::systemBus());
+            if (props.isValid()) {
+                QDBusMessage reply = props.call(
+                    QStringLiteral("Set"),
+                    QStringLiteral("org.bluez.Adapter1"),
+                    QStringLiteral("Powered"),
+                    QVariant::fromValue(QDBusVariant(next)));
+                updated = (reply.type() != QDBusMessage::ErrorMessage);
+            }
+        }
+        if (!updated && fs::exists("/usr/bin/bluetoothctl", ec)) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/bluetoothctl"),
+                    {QStringLiteral("power"), next ? QStringLiteral("on") : QStringLiteral("off")});
+            if (!p.waitForFinished(1500) && p.state() != QProcess::NotRunning) {
+                p.kill();
+                p.waitForFinished(200);
+            }
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self.data(), [self]() {
+                if (self) self->syncBluetoothState();
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+}
+
+void ShellBridge::syncEnergySaverState() {
+    QPointer<ShellBridge> self(this);
+    std::thread([self]() {
+        bool saver = false;
+        struct Target { const char* svc; const char* path; const char* iface; };
+        const Target targets[] = {
+            {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"},
+            {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"},
+        };
+        bool resolved = false;
+        for (const auto& t : targets) {
+            QDBusInterface props(QString::fromLatin1(t.svc),
+                                 QString::fromLatin1(t.path),
+                                 QStringLiteral("org.freedesktop.DBus.Properties"),
+                                 QDBusConnection::systemBus());
+            if (!props.isValid()) continue;
+            QDBusReply<QDBusVariant> rep = props.call(
+                QStringLiteral("Get"),
+                QString::fromLatin1(t.iface),
+                QStringLiteral("ActiveProfile"));
+            if (rep.isValid()) {
+                const QString prof = rep.value().variant().toString().trimmed();
+                saver = (prof == QStringLiteral("power-saver"));
+                resolved = true;
+                break;
+            }
+        }
+        std::error_code ec;
+        if (!resolved && fs::exists("/usr/bin/powerprofilesctl", ec)) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/powerprofilesctl"), {QStringLiteral("get")});
+            if (p.waitForFinished(600) && p.exitCode() == 0) {
+                const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+                saver = (out == QStringLiteral("power-saver"));
+                resolved = true;
+            } else if (p.state() != QProcess::NotRunning) {
+                p.kill();
+                p.waitForFinished(200);
+            }
+        }
+        if (!resolved) {
+            std::ifstream pp("/sys/firmware/acpi/platform_profile");
+            if (pp.is_open()) {
+                std::string mode;
+                pp >> mode;
+                saver = (mode == "low-power" || mode == "quiet");
+            }
+        }
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, saver]() {
+            if (!self) return;
+            if (self->m_energySaverEnabled != saver) {
+                self->m_energySaverEnabled = saver;
+                emit self->energySaverChanged();
+            }
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void ShellBridge::toggleEnergySaver() {
+    const bool next = !m_energySaverEnabled;
+    m_energySaverEnabled = next;
+    emit energySaverChanged();
+
+    const QString targetProfile = next ? QStringLiteral("power-saver") : QStringLiteral("balanced");
+    const std::string acpiMode = next ? "low-power" : "balanced";
+    QPointer<ShellBridge> self(this);
+    std::thread([self, targetProfile, acpiMode]() {
+        bool ok = false;
+        struct Target { const char* svc; const char* path; const char* iface; };
+        const Target targets[] = {
+            {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"},
+            {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"},
+        };
+        for (const auto& t : targets) {
+            QDBusInterface props(QString::fromLatin1(t.svc),
+                                 QString::fromLatin1(t.path),
+                                 QStringLiteral("org.freedesktop.DBus.Properties"),
+                                 QDBusConnection::systemBus());
+            if (!props.isValid()) continue;
+            QDBusMessage reply = props.call(
+                QStringLiteral("Set"),
+                QString::fromLatin1(t.iface),
+                QStringLiteral("ActiveProfile"),
+                QVariant::fromValue(QDBusVariant(targetProfile)));
+            if (reply.type() != QDBusMessage::ErrorMessage) {
+                ok = true;
+                break;
+            }
+        }
+        std::error_code ec;
+        if (!ok && fs::exists("/usr/bin/powerprofilesctl", ec)) {
+            QProcess p;
+            p.start(QStringLiteral("/usr/bin/powerprofilesctl"), {QStringLiteral("set"), targetProfile});
+            if (p.waitForFinished(1500) && p.exitCode() == 0) {
+                ok = true;
+            } else if (p.state() != QProcess::NotRunning) {
+                p.kill();
+                p.waitForFinished(200);
+            }
+        }
+        if (!ok) {
+            std::ofstream pp("/sys/firmware/acpi/platform_profile");
+            if (pp.is_open()) {
+                pp << acpiMode << "\n";
+                pp.flush();
+            }
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self.data(), [self]() {
+                if (self) self->syncEnergySaverState();
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
 }
 
 void ShellBridge::onNetworkManagerSignal() {
@@ -1769,8 +2028,12 @@ void ShellBridge::toggleDarkMode() {
     reloadAppearance();
 }
 
+void ShellBridge::toggleLauncher() {
+    onNotchCenterClicked();
+}
+
 void ShellBridge::onNotchCenterClicked() {
-    tinexus::log::info("[Shell] Notch center clicked -> toggling launcher");
+    tinexus::log::info("[Shell] Apps/Launcher trigger clicked -> toggling launcher");
     QLocalSocket socket;
     socket.connectToServer(QStringLiteral("tinexus-launcher-single"));
     if (socket.waitForConnected(250)) {
@@ -2036,6 +2299,7 @@ void ShellBridge::requestBlur(bool enable, int radius) {
 }
 
 void ShellBridge::setNotchExpanded(bool exp) {
+    if (exp) closeAllFlyouts();
     if (m_notchExpanded != exp) {
         m_notchExpanded = exp;
         emit notchExpandedChanged();
@@ -2240,7 +2504,8 @@ void ShellBridge::onIpcdConnected() {
     const uint16_t topics[] = {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
@@ -2348,6 +2613,31 @@ void ShellBridge::onIpcdReadyRead() {
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::FocusedWindowPayload)) {
+            tinexus::ipcd::protocol::FocusedWindowPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            char safeApp[65]{};
+            char safeTitle[129]{};
+            std::memcpy(safeApp, pld.app_id, sizeof(pld.app_id));
+            std::memcpy(safeTitle, pld.title, sizeof(pld.title));
+
+            QString friendlyApp;
+            if (pld.is_focused && safeApp[0] != '\0') {
+                const QString rawApp = QString::fromUtf8(safeApp).trimmed();
+                if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve(rawApp.toStdString())) {
+                    friendlyApp = QString::fromStdString(entry->name);
+                }
+                if (friendlyApp.isEmpty()) {
+                    friendlyApp = rawApp;
+                }
+            }
+            const QString winTitle = pld.is_focused ? QString::fromUtf8(safeTitle).trimmed() : QString();
+            if (m_activeAppName != friendlyApp || m_activeWindowTitle != winTitle) {
+                m_activeAppName = friendlyApp;
+                m_activeWindowTitle = winTitle;
+                emit activeAppChanged();
+            }
         }
         m_ipcReadBuf.remove(0, frameSize);
     }
@@ -2376,6 +2666,23 @@ void ShellBridge::switchWorkspace(int workspaceId) {
     tinexus::ipcd::protocol::WorkspaceSwitchPayload pld{};
     pld.workspace_id = static_cast<uint32_t>(workspaceId);
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::selectAltTabIndex(int index, bool commit) {
+    if (index < 0 || index >= m_alttabEntries.size()) return;
+    if (m_alttabIndex != index) {
+        m_alttabIndex = index;
+        emit alttabChanged();
+    }
+    if (commit && m_alttabVisible) {
+        m_alttabVisible = false;
+        emit alttabChanged();
+    }
+    tinexus::ipcd::protocol::AltTabSelectPayload pld{};
+    pld.index = static_cast<uint8_t>(std::clamp(index, 0, 7));
+    pld.commit = commit ? 1 : 0;
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX),
                  &pld, sizeof(pld));
 }
 

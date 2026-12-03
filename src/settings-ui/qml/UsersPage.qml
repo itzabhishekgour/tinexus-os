@@ -135,7 +135,7 @@ ScrollView {
                         font.pixelSize: 12
                         Layout.fillWidth: true
                     }
-                    MacSwitch { id: newAdminSwitch; checked: false }
+                    TinexusSwitch { id: newAdminSwitch; checked: false }
                 }
 
                 RowLayout {

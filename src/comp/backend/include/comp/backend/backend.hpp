@@ -35,6 +35,7 @@ public:
     virtual void focus_app(const std::string& app_id) noexcept {}
     virtual void notify_app_launching(const std::string& app_id) noexcept {}
     virtual void cycle_focus(bool reverse = false) noexcept {}
+    virtual void select_alttab_index(uint8_t /*index*/, bool /*commit*/) noexcept {}
     virtual bool restore_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool minimize_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }

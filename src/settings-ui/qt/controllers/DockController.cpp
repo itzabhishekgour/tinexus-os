@@ -180,7 +180,7 @@ void DockController::resetDefaults() {
     setDockMagnifyScale(1.38);
     setDockAutoHide(false);
     setDockShowIndicators(true);
-    emit toastRequested(QStringLiteral("Dock settings restored to defaults"), false);
+    emit toastRequested(QStringLiteral("RestInTray settings restored to defaults"), false);
 }
 
 } // namespace tinexus::settings_ui

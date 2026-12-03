@@ -1,5 +1,5 @@
 // ============================================================================
-// TopBar.qml — 32px Top Navigation Bar with LiquidGlass Toolbar Material
+// TopBar.qml — 32px Top Navigation Bar with JellyFluid Toolbar Material
 // Refactored: Pure SVG icon pipeline via TinexusIconProvider (Zero Canvas 2D)
 // ============================================================================
 import QtQuick
@@ -16,15 +16,16 @@ Item {
 
     // Canonical trigger item references for precise dynamic flyout alignment
     readonly property Item logoTriggerItem: logoBtn
-    readonly property Item appTriggerItem: appTrigger
+    readonly property Item appTriggerItem: appsPill
     readonly property Item briTriggerItem: briTrigger
     readonly property Item volTriggerItem: volTrigger
     readonly property Item batTriggerItem: batTrigger
     readonly property Item wifiTriggerItem: wifiTrigger
     readonly property Item notifTriggerItem: notifTrigger
+    readonly property Item auraHubTriggerItem: auraHubTrigger
     readonly property Item centerNotchItem: centerNotch
 
-    LiquidGlass {
+    JellyFluid {
         id: barBg
         anchors.fill: parent
         materialType: "toolbar"
@@ -74,84 +75,83 @@ Item {
             }
         }
 
-        // Clickable "Applications" Dropdown Trigger
+        // 1-Click Tinexus "Apps" Launcher Trigger Pill (launches Tinexus Search / tinexus-launcher)
         Rectangle {
-            id: appTrigger
-            height: 24
-            width: appRow.implicitWidth + 14
-            radius: 5
-            color: (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen))
-                   ? root.pal.hoverFill : "transparent"
+            id: appsPill
+            height: 22
+            width: appsRow.implicitWidth + 16
+            radius: 11
+            color: appsMouse.pressed
+                   ? root.pal.pressedFill
+                   : (appsMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)))
+            border.color: appsMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+            border.width: 1
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Row {
-                id: appRow
+                id: appsRow
                 anchors.centerIn: parent
-                spacing: 6
+                spacing: 5
 
                 Image {
-                    width: 14
-                    height: 14
+                    width: 13
+                    height: 13
                     source: "image://icon/view-app-grid-symbolic?color=" +
-                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? root.acc.primary : root.pal.textPrimary)
+                            (appsMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                     fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
                 Text {
-                    text: "Applications"
+                    text: "Apps"
                     color: root.pal.textPrimary
                     font.family: "Inter"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     font.weight: Font.DemiBold
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Image {
-                    width: 9
-                    height: 9
-                    source: "image://icon/pan-down-symbolic?color=" +
-                            (appMouse.containsMouse || (typeof bridge !== "undefined" && bridge.appMenuOpen) ? root.pal.textPrimary : root.pal.textSecondary)
-                    fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
 
             MouseArea {
-                id: appMouse
+                id: appsMouse
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    if (typeof bridge !== "undefined") {
-                        bridge.toggleAppMenu();
+                    if (typeof bridge !== "undefined" && bridge) {
+                        bridge.toggleLauncher();
                     }
                 }
             }
         }
 
-        // Subtle Tinexus Space Pill Indicator (shown when >1 Space active or on Space 2+)
+        // Active Space Pill Indicator (Desktop 1 / Desktop 2 / Fullscreen)
         Rectangle {
             id: spacePill
-            visible: typeof bridge !== "undefined" && (bridge.activeSpacesCount > 1 || bridge.activeSpaceFullscreen || bridge.activeWorkspaceId > 1)
+            visible: true
             height: 20
-            width: spaceLabel.implicitWidth + 16
+            width: spaceText.implicitWidth + 16
             radius: 10
-            color: spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
-            border.color: root.pal.borderSubtle
+            color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
+                   ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.22 : 0.14)
+                   : (spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill)
+            border.color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen) ? root.acc.primary : root.pal.borderSubtle
             border.width: 1
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
             Text {
-                id: spaceLabel
+                id: spaceText
                 anchors.centerIn: parent
-                text: (typeof bridge !== "undefined") ? bridge.activeSpaceLabel : "Desktop 1"
+                text: (typeof bridge !== "undefined" && bridge)
+                      ? (bridge.activeSpaceFullscreen ? "Fullscreen" : bridge.activeSpaceLabel)
+                      : "Desktop 1"
                 color: root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 11
-                font.weight: Font.Medium
+                font.weight: Font.DemiBold
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 width: Math.min(implicitWidth, 120)
@@ -164,21 +164,62 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    if (typeof bridge !== "undefined") {
+                    if (typeof bridge !== "undefined" && bridge) {
                         var targetWs = (bridge.activeWorkspaceId === 1) ? 2 : 1;
                         bridge.switchWorkspace(targetWs);
                     }
                 }
             }
         }
+
+        // Active Window / Fullscreen App Title Indicator
+        Rectangle {
+            id: focusedAppPill
+            readonly property string rawApp: (typeof bridge !== "undefined" && bridge && bridge.activeAppName) ? bridge.activeAppName : ""
+            readonly property string rawTitle: (typeof bridge !== "undefined" && bridge && bridge.activeWindowTitle) ? bridge.activeWindowTitle : ""
+            readonly property string displayTitle: {
+                if (rawTitle.length > 0 && rawApp.length > 0 &&
+                    rawTitle.toLowerCase().indexOf(rawApp.toLowerCase()) === -1) {
+                    return rawApp + " — " + rawTitle;
+                }
+                return rawTitle.length > 0 ? rawTitle : rawApp;
+            }
+            visible: displayTitle.length > 0
+            height: 20
+            width: Math.min(240, focusedAppText.implicitWidth + 16)
+            radius: 10
+            color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
+                   ? root.pal.hoverFill : "transparent"
+            border.color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
+                          ? root.pal.borderHairline : "transparent"
+            border.width: 1
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+                id: focusedAppText
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                verticalAlignment: Text.AlignVCenter
+                text: focusedAppPill.displayTitle
+                color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
+                       ? root.pal.textPrimary : root.pal.textSecondary
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
+                             ? Font.Medium : Font.Normal
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+        }
     }
 
-    // ── Center: Reactive Dynamic Island Aura Notch ───────────────
-    AuraNotch {
+    // ── Center: Aura Status Capsule ───────────────────────────────
+    AuraStatusCapsule {
         id: centerNotch
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: 1
+        anchors.topMargin: 2
     }
 
     // ── Right: Control Center & Status Tray ─────────────────────
@@ -456,6 +497,62 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: { if (typeof bridge !== "undefined") bridge.toggleNotifications(); }
+            }
+        }
+
+        // Unified Aura Hub (Control Center + Sliders + Calendar + Notifications)
+        Rectangle {
+            id: auraHubTrigger
+            width: 28
+            height: 24
+            radius: 5
+            color: auraHubMouse.containsMouse || (typeof bridge !== "undefined" && bridge.auraHubOpen)
+                   ? root.pal.hoverFill : "transparent"
+            anchors.verticalCenter: parent.verticalCenter
+            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+            Canvas {
+                anchors.centerIn: parent
+                width: 15
+                height: 14
+                property color glyphCol: auraHubMouse.containsMouse || (typeof bridge !== "undefined" && bridge.auraHubOpen)
+                    ? root.acc.primary : root.pal.textPrimary
+                onGlyphColChanged: requestPaint()
+                Component.onCompleted: requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    var c = glyphCol.toString()
+                    ctx.strokeStyle = c
+                    ctx.fillStyle = c
+                    ctx.lineWidth = 1.35
+                    // Top switch capsule (knob left)
+                    ctx.beginPath()
+                    ctx.roundedRect(1.0, 1.5, 13.0, 4.6, 2.3, 2.3)
+                    ctx.stroke()
+                    ctx.beginPath()
+                    ctx.arc(3.4, 3.8, 1.4, 0, Math.PI * 2)
+                    ctx.fill()
+                    // Bottom switch capsule (knob right)
+                    ctx.beginPath()
+                    ctx.roundedRect(1.0, 8.0, 13.0, 4.6, 2.3, 2.3)
+                    ctx.stroke()
+                    ctx.beginPath()
+                    ctx.arc(11.6, 10.3, 1.4, 0, Math.PI * 2)
+                    ctx.fill()
+                }
+            }
+
+            MouseArea {
+                id: auraHubMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.toggleAuraHub()
+                    }
+                }
             }
         }
     }

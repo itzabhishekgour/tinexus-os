@@ -58,6 +58,7 @@ public:
                                          struct wlr_scene_tree* fs_scene_tree);
     uint32_t demote_fullscreen_space(uint64_t window_id, bool immediate_remove = false);
     [[nodiscard]] uint32_t find_fullscreen_space_for_window(uint64_t window_id) const noexcept;
+    void update_fullscreen_space_label(uint64_t window_id, const std::string& label);
 
     void add_window_to_workspace(uint32_t workspace_id, uint64_t window_id);
     void remove_window_from_workspace(uint64_t window_id);

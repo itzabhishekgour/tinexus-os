@@ -607,6 +607,9 @@ void DockModel::onToplevelAddedWithHandle(struct zwlr_foreign_toplevel_handle_v1
                                    DockRole::IsActive, DockRole::IsMinimized, DockRole::ToplevelCount });
             }
             if (isActivated) updateActiveStateAcrossAll(handle);
+            if (isMinimized) {
+                upsertMinimizedWindow(handle, appId, title);
+            }
             tinexus::log::info("[DockModel] Pinned app '{}' updated with new toplevel (total: {})",
                                pinned.appId.toStdString(), pinned.toplevelCount);
             emit dockItemsChanged();
@@ -629,6 +632,9 @@ void DockModel::onToplevelAddedWithHandle(struct zwlr_foreign_toplevel_handle_v1
                                    DockRole::IsMinimized, DockRole::ToplevelCount });
             }
             if (isActivated) updateActiveStateAcrossAll(handle);
+            if (isMinimized) {
+                upsertMinimizedWindow(handle, appId, title);
+            }
             tinexus::log::info("[DockModel] Transient app '{}' updated with new toplevel (total: {})",
                                trans.appId.toStdString(), trans.toplevelCount);
             emit dockItemsChanged();
@@ -657,6 +663,9 @@ void DockModel::onToplevelAddedWithHandle(struct zwlr_foreign_toplevel_handle_v1
     endInsertRows();
 
     if (isActivated) updateActiveStateAcrossAll(handle);
+    if (isMinimized) {
+        upsertMinimizedWindow(handle, appId, title);
+    }
     tinexus::log::info("[DockModel] Dynamically inserted transient app '{}' at row {}",
                        appId.toStdString(), insertRow);
     emit dockItemsChanged();
@@ -664,7 +673,7 @@ void DockModel::onToplevelAddedWithHandle(struct zwlr_foreign_toplevel_handle_v1
 }
 
 void DockModel::onToplevelUpdatedWithHandle(struct zwlr_foreign_toplevel_handle_v1* handle,
-                                          const QString&,
+                                          const QString& appId,
                                           const QString& title,
                                           bool isActivated,
                                           bool isMinimized,
@@ -673,9 +682,17 @@ void DockModel::onToplevelUpdatedWithHandle(struct zwlr_foreign_toplevel_handle_
 {
     if (!handle) return;
 
+    if (!isMinimized) {
+        removeMinimizedWindow(handle);
+    }
+
     DockItemData* targetItem = nullptr;
     const int row = findItemIndexForHandle(handle, &targetItem);
     if (row < 0 || !targetItem) return;
+
+    if (isMinimized) {
+        upsertMinimizedWindow(handle, appId.isEmpty() ? targetItem->appId : appId, title);
+    }
 
     bool modified = false;
     for (auto& t : targetItem->toplevels) {
@@ -706,6 +723,7 @@ void DockModel::onToplevelRemovedWithHandle(struct zwlr_foreign_toplevel_handle_
                                           const QString&)
 {
     if (!handle) return;
+    removeMinimizedWindow(handle);
 
     // Check pinned items
     for (auto& pinned : m_pinned) {
@@ -1024,11 +1042,118 @@ void DockModel::closeApp(const QString& appId) {
 
 void DockModel::activateToplevel(struct zwlr_foreign_toplevel_handle_v1* handle) {
     if (!m_tracker || !m_tracker->isConnected() || !handle) return;
+    m_tracker->setMinimized(handle, false);
     m_tracker->activateWindow(handle);
+}
+
+void DockModel::restoreMinimizedWindow(int index) {
+    if (index < 0 || index >= m_minimizedWindows.size()) return;
+    struct zwlr_foreign_toplevel_handle_v1* handle = m_minimizedWindows.at(index).handle;
+    if (handle) {
+        activateToplevel(handle);
+    }
+}
+
+void DockModel::closeMinimizedWindow(int index) {
+    if (index < 0 || index >= m_minimizedWindows.size()) return;
+    struct zwlr_foreign_toplevel_handle_v1* handle = m_minimizedWindows.at(index).handle;
+    if (handle && m_tracker && m_tracker->isConnected()) {
+        m_tracker->closeWindow(handle);
+    }
+}
+
+void DockModel::restoreMinimizedByHandle(qulonglong handleId) {
+    if (handleId == 0) return;
+    for (const auto& entry : m_minimizedWindows) {
+        if (static_cast<qulonglong>(reinterpret_cast<uintptr_t>(entry.handle)) == handleId) {
+            if (entry.handle) {
+                activateToplevel(entry.handle);
+            }
+            return;
+        }
+    }
+}
+
+void DockModel::closeMinimizedByHandle(qulonglong handleId) {
+    if (handleId == 0 || !m_tracker || !m_tracker->isConnected()) return;
+    for (const auto& entry : m_minimizedWindows) {
+        if (static_cast<qulonglong>(reinterpret_cast<uintptr_t>(entry.handle)) == handleId) {
+            if (entry.handle) {
+                m_tracker->closeWindow(entry.handle);
+            }
+            return;
+        }
+    }
+}
+
+void DockModel::upsertMinimizedWindow(struct zwlr_foreign_toplevel_handle_v1* handle,
+                                      const QString& appId,
+                                      const QString& title) {
+    if (!handle) return;
+    const QString resolvedType = resolveIconType(appId);
+    const QString resolvedApp  = resolveDisplayName(appId, title);
+    const QString cleanTitle   = title.trimmed().isEmpty() ? resolvedApp : title.trimmed();
+    const QUrl resolvedUrl     = resolveIconUrl(appId, resolvedType);
+
+    for (auto& entry : m_minimizedWindows) {
+        if (entry.handle == handle) {
+            bool changed = false;
+            if (!appId.isEmpty() && entry.appId != appId) {
+                entry.appId    = appId;
+                entry.iconType = resolvedType;
+                entry.iconUrl  = resolvedUrl;
+                changed = true;
+            }
+            if (entry.displayName != resolvedApp) {
+                entry.displayName = resolvedApp;
+                changed = true;
+            }
+            if (entry.title != cleanTitle) {
+                entry.title = cleanTitle;
+                changed = true;
+            }
+            if (changed) {
+                emit minimizedWindowsChanged();
+            }
+            return;
+        }
+    }
+
+    MinimizedWindowItem item;
+    item.handle       = handle;
+    item.appId        = appId;
+    item.displayName  = resolvedApp;
+    item.title        = cleanTitle;
+    item.iconType     = resolvedType;
+    item.iconUrl      = resolvedUrl;
+    item.minimizedSeq = m_nextMinimizedSeq++;
+    m_minimizedWindows.append(std::move(item));
+    tinexus::log::info("[RestInTray] Added minimized window '{}' ('{}'), count={}",
+                       appId.toStdString(), cleanTitle.toStdString(), m_minimizedWindows.size());
+    emit minimizedWindowsChanged();
+}
+
+void DockModel::removeMinimizedWindow(struct zwlr_foreign_toplevel_handle_v1* handle) {
+    if (!handle) return;
+    for (int i = 0; i < m_minimizedWindows.size(); ++i) {
+        if (m_minimizedWindows.at(i).handle == handle) {
+            const QString removedTitle = m_minimizedWindows.at(i).title;
+            m_minimizedWindows.removeAt(i);
+            tinexus::log::info("[RestInTray] Removed minimized window '{}', count={}",
+                               removedTitle.toStdString(), m_minimizedWindows.size());
+            emit minimizedWindowsChanged();
+            return;
+        }
+    }
 }
 
 void DockModel::clearAllToplevels() {
     tinexus::log::warn("[DockModel] Compositor/manager disconnected: flushing all toplevel handles");
+
+    if (!m_minimizedWindows.isEmpty()) {
+        m_minimizedWindows.clear();
+        emit minimizedWindowsChanged();
+    }
 
     for (auto& item : m_pinned) {
         item.toplevels.clear();
@@ -1047,14 +1172,14 @@ void DockModel::clearAllToplevels() {
 bool DockModel::hasMaximizedOrFullscreenToplevel() const {
     for (const auto& item : m_pinned) {
         for (const auto& t : item.toplevels) {
-            if (t.isMaximized || t.isFullscreen) {
+            if (!t.isMinimized && (t.isMaximized || t.isFullscreen)) {
                 return true;
             }
         }
     }
     for (const auto& item : m_transient) {
         for (const auto& t : item.toplevels) {
-            if (t.isMaximized || t.isFullscreen) {
+            if (!t.isMinimized && (t.isMaximized || t.isFullscreen)) {
                 return true;
             }
         }

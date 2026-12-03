@@ -133,7 +133,7 @@ ScrollView {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: screenTimeoutSlider
                                 width: 220
                                 from: 1
@@ -186,7 +186,7 @@ ScrollView {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: sleepSlider
                                 width: 220
                                 from: 5
@@ -232,7 +232,7 @@ ScrollView {
                     title: "Require password after display is turned off"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.lockOnSleep
                         onToggled: (val) => bridge.setLockOnSleep(val)
                     }
@@ -243,7 +243,7 @@ ScrollView {
                     subtitle: "Verify lock screen unlock against local Linux credentials"
                     showSeparator: false
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.pamAuth
                         onToggled: (val) => bridge.setPamAuth(val)
                     }
@@ -292,7 +292,7 @@ ScrollView {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: clipSlider
                                 width: 220
                                 from: 10

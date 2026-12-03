@@ -206,7 +206,7 @@ Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-way
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
-  - tinexus-shell: AuraNotch status bar, notification center, control center
+  - tinexus-shell: AuraStatusCapsule top bar, notification center, control center
   - tinexus-dock: floating application dock
   - tinexus-launcher: Ctrl+K command palette
   - tinexus-lock: PAM-authenticated layer-shell lock screen
@@ -375,9 +375,10 @@ for app in settings-ui about monitor files terminal editor photos; do
         [ "$app" = "editor" ] && target_name="tinexus-edit"
         mkdir -p "$APPS_DIR/usr/share/$target_name/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/$target_name/qml/"
-        if [ -f "$PROJECT_DIR/src/common/qml/MacTrafficLights.qml" ]; then
-            cp -f "$PROJECT_DIR/src/common/qml/MacTrafficLights.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
+        if [ -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" ]; then
+            cp -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
         fi
+        rm -f "$APPS_DIR/usr/share/$target_name/qml/MacTrafficLights.qml" 2>/dev/null || true
         mkdir -p "$APPS_DIR/usr/share/tinexus/$app/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus/$app/qml/"
         if [ "$app" = "settings-ui" ]; then

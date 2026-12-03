@@ -125,8 +125,8 @@ double sample_dual_shadow_alpha(double local_x, double local_y, double ref_w, do
     double combined = a_contact + a_ambient * (1.0 - a_contact);
 
     if (clip_inside) {
-        const double sdf = frame_sdf_local(local_x, local_y, ref_w, ref_h,
-                                           static_cast<double>(DecorationAssetCache::kCornerRadius), 1.5);
+        const double r = static_cast<double>(DecorationAssetCache::kCornerRadius);
+        const double sdf = frame_sdf_local(local_x, local_y, ref_w, ref_h, r, r);
         // Zero alpha strictly inside window interior so translucent clients aren't darkened
         const double outside_mask = smoothstep(-0.25, 0.75, sdf);
         combined *= outside_mask;
@@ -192,7 +192,7 @@ DecorationAssetCache::ShadowSlices bake_shadow_set(bool active) {
     return s;
 }
 
-struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4], bool is_right) {
+struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4], bool is_right, bool is_bottom) {
     constexpr int32_t R = DecorationAssetCache::kCornerRadius;
     constexpr int32_t S = DecorationAssetCache::kAssetScale;
     constexpr int32_t PS = R * S;
@@ -201,9 +201,9 @@ struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4],
     std::vector<uint32_t> pixels(static_cast<size_t>(PS) * static_cast<size_t>(PS), 0);
 
     // Circle center in logical [0..R]x[0..R] box:
-    // Left corner curves around (R, R); Right corner curves around (0, R)
+    // Top-Left: (R, R), Top-Right: (0, R), Bottom-Left: (R, 0), Bottom-Right: (0, 0)
     const double cx = is_right ? 0.0 : static_cast<double>(R);
-    const double cy = static_cast<double>(R);
+    const double cy = is_bottom ? 0.0 : static_cast<double>(R);
 
     for (int32_t py = 0; py < PS; ++py) {
         for (int32_t px = 0; px < PS; ++px) {
@@ -214,12 +214,12 @@ struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4],
                     const double ly = (static_cast<double>(py) + (sy + 0.5) / kSub) / static_cast<double>(S);
                     const double dist = std::hypot(lx - cx, ly - cy);
 
-                    if (dist <= static_cast<double>(R) - 1.0) {
+                    if (!is_bottom && dist <= static_cast<double>(R) - 1.0) {
                         accum_r += bg[0];
                         accum_g += bg[1];
                         accum_b += bg[2];
                         accum_a += bg[3];
-                    } else if (dist <= static_cast<double>(R)) {
+                    } else if (dist >= static_cast<double>(R) - 1.0 && dist <= static_cast<double>(R)) {
                         accum_r += border[0];
                         accum_g += border[1];
                         accum_b += border[2];
@@ -238,7 +238,7 @@ struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4],
     return make_pixel_buffer(PS, PS, std::move(pixels));
 }
 
-// Segment distance for crisp glyph strokes inside hovered traffic lights
+// Segment distance for crisp 1.5px geometric window control strokes
 inline double dist_to_segment(double px, double py, double x1, double y1, double x2, double y2) noexcept {
     const double vx = x2 - x1;
     const double vy = y2 - y1;
@@ -252,69 +252,106 @@ inline double dist_to_segment(double px, double py, double x1, double y1, double
     return std::hypot(px - (x1 + t * vx), py - (y1 + t * vy));
 }
 
-struct wlr_buffer* bake_traffic_button(DecorationAssetCache::ButtonKind kind,
-                                       const float fill[4], const float border[4],
+// Signed distance to rounded box centered at (cx, cy) with half-extents (hx, hy) and radius r
+inline double rounded_box_sdf(double px, double py, double cx, double cy,
+                              double hx, double hy, double r) noexcept {
+    const double qx = std::abs(px - cx) - (hx - r);
+    const double qy = std::abs(py - cy) - (hy - r);
+    return std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) + std::min(std::max(qx, qy), 0.0) - r;
+}
+
+inline double point_in_triangle_sdf(double px, double py,
+                                    double x0, double y0,
+                                    double x1, double y1,
+                                    double x2, double y2) noexcept {
+    // Signed distance-like metric for filled downward triangle (negative inside, positive outside)
+    auto edge = [](double ax, double ay, double bx, double by, double qx, double qy) noexcept {
+        return (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+    };
+    const double e0 = edge(x0, y0, x1, y1, px, py);
+    const double e1 = edge(x1, y1, x2, y2, px, py);
+    const double e2 = edge(x2, y2, x0, y0, px, py);
+    const bool inside = (e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0) || (e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0);
+    const double d0 = dist_to_segment(px, py, x0, y0, x1, y1);
+    const double d1 = dist_to_segment(px, py, x1, y1, x2, y2);
+    const double d2 = dist_to_segment(px, py, x2, y2, x0, y0);
+    const double d_min = std::min({d0, d1, d2});
+    return inside ? -d_min : d_min;
+}
+
+struct wlr_buffer* bake_window_control(DecorationAssetCache::ButtonKind kind,
+                                       const float /*idle_stroke*/[4],
+                                       const float fill_color[4],
                                        bool active, bool hovered) {
-    constexpr int32_t LOGICAL = DecorationAssetCache::kTrafficSize; // 12x12
-    constexpr int32_t S = DecorationAssetCache::kAssetScale;        // 2x -> 24x24
-    constexpr int32_t PS = LOGICAL * S;
+    constexpr int32_t LOGICAL_W = DecorationAssetCache::kControlWidth;  // 24
+    constexpr int32_t LOGICAL_H = DecorationAssetCache::kControlHeight; // 20
+    constexpr int32_t S = DecorationAssetCache::kAssetScale;            // 2 -> 48x40
+    constexpr int32_t PW = LOGICAL_W * S;
+    constexpr int32_t PH = LOGICAL_H * S;
     constexpr int32_t kSub = 4;
 
-    const double center = LOGICAL * 0.5;
-    const double radius = LOGICAL * 0.5 - 0.15;
-    const double border_inner = radius - 0.85;
+    const double cx = LOGICAL_W * 0.5;
+    const double cy = LOGICAL_H * 0.5;
+    const double base_alpha = active ? static_cast<double>(fill_color[3]) : 0.48;
 
-    std::vector<uint32_t> pixels(static_cast<size_t>(PS) * static_cast<size_t>(PS), 0);
+    std::vector<uint32_t> pixels(static_cast<size_t>(PW) * static_cast<size_t>(PH), 0);
 
-    for (int32_t py = 0; py < PS; ++py) {
-        for (int32_t px = 0; px < PS; ++px) {
+    for (int32_t py = 0; py < PH; ++py) {
+        for (int32_t px = 0; px < PW; ++px) {
             double accum_r = 0.0, accum_g = 0.0, accum_b = 0.0, accum_a = 0.0;
 
             for (int sy = 0; sy < kSub; ++sy) {
                 for (int sx = 0; sx < kSub; ++sx) {
                     const double lx = (static_cast<double>(px) + (sx + 0.5) / kSub) / static_cast<double>(S);
                     const double ly = (static_cast<double>(py) + (sy + 0.5) / kSub) / static_cast<double>(S);
-                    const double dist = std::hypot(lx - center, ly - center);
 
-                    if (dist > radius) {
+                    double shape_sdf = 99.0;
+
+                    if (kind == DecorationAssetCache::ButtonKind::Maximize) {
+                        if (hovered) {
+                            // Crisp hollow Warm Yellow square (□, 12x12 outer, 1.8px stroke)
+                            const double outer_sdf = rounded_box_sdf(lx, ly, cx, cy, 6.0, 6.0, 2.2);
+                            const double inner_sdf = rounded_box_sdf(lx, ly, cx, cy, 4.2, 4.2, 0.8);
+                            shape_sdf = std::max(outer_sdf, -inner_sdf);
+                        } else {
+                            // Solid Warm Yellow horizontal rect (▭, 14x8.5, r=2)
+                            shape_sdf = rounded_box_sdf(lx, ly, cx, cy, 7.0, 4.25, 2.0);
+                        }
+                    } else if (kind == DecorationAssetCache::ButtonKind::Minimize) {
+                        if (hovered) {
+                            // Crisp Warm Green horizontal minus bar (−, 13 x 2.4)
+                            shape_sdf = rounded_box_sdf(lx, ly, cx, cy, 6.5, 1.2, 1.2);
+                        } else {
+                            // Clearly visible solid Warm Green downward triangle (▽)
+                            shape_sdf = point_in_triangle_sdf(lx, ly,
+                                                              cx - 6.5, cy - 4.2,
+                                                              cx + 6.5, cy - 4.2,
+                                                              cx,       cy + 5.0);
+                        }
+                    } else {
+                        if (hovered) {
+                            // Crisp Warm Red Cross (×, 1.8px stroke -> half-stroke 0.9px)
+                            const double d1 = dist_to_segment(lx, ly, cx - 4.4, cy - 4.4, cx + 4.4, cy + 4.4);
+                            const double d2 = dist_to_segment(lx, ly, cx - 4.4, cy + 4.4, cx + 4.4, cy - 4.4);
+                            shape_sdf = std::min(d1, d2) - 0.9;
+                        } else {
+                            // Clean solid Warm Red circle (13x13, r=6.5) with NO inner cross
+                            shape_sdf = std::hypot(lx - cx, ly - cy) - 6.5;
+                        }
+                    }
+
+                    if (shape_sdf > 0.35) {
+                        continue;
+                    }
+                    const double shape_cov = (shape_sdf <= -0.35) ? 1.0 : smoothstep(0.35, -0.35, shape_sdf);
+                    const double sa = base_alpha * shape_cov;
+                    if (sa <= 1e-6) {
                         continue;
                     }
 
-                    double sr = fill[0];
-                    double sg = fill[1];
-                    double sb = fill[2];
-                    double sa = fill[3];
-
-                    if (dist >= border_inner) {
-                        sr = border[0];
-                        sg = border[1];
-                        sb = border[2];
-                        sa = border[3];
-                    } else if (hovered && active) {
-                        // Crisp dark glyph inside traffic circle on hover
-                        double glyph_d = 99.0;
-                        if (kind == DecorationAssetCache::ButtonKind::Close) {
-                            double d1 = dist_to_segment(lx, ly, center - 2.3, center - 2.3, center + 2.3, center + 2.3);
-                            double d2 = dist_to_segment(lx, ly, center - 2.3, center + 2.3, center + 2.3, center - 2.3);
-                            glyph_d = std::min(d1, d2);
-                        } else if (kind == DecorationAssetCache::ButtonKind::Minimize) {
-                            glyph_d = dist_to_segment(lx, ly, center - 2.7, center, center + 2.7, center);
-                        } else {
-                            double d1 = dist_to_segment(lx, ly, center - 2.5, center, center + 2.5, center);
-                            double d2 = dist_to_segment(lx, ly, center, center - 2.5, center, center + 2.5);
-                            glyph_d = std::min(d1, d2);
-                        }
-                        if (glyph_d <= 0.62) {
-                            // Deep contrasting ink for legibility across red/amber/green
-                            sr *= 0.22;
-                            sg *= 0.22;
-                            sb *= 0.22;
-                        }
-                    }
-
-                    accum_r += sr;
-                    accum_g += sg;
-                    accum_b += sb;
+                    accum_r += static_cast<double>(fill_color[0]) * sa;
+                    accum_g += static_cast<double>(fill_color[1]) * sa;
+                    accum_b += static_cast<double>(fill_color[2]) * sa;
                     accum_a += sa;
                 }
             }
@@ -322,13 +359,13 @@ struct wlr_buffer* bake_traffic_button(DecorationAssetCache::ButtonKind kind,
             constexpr double inv = 1.0 / (kSub * kSub);
             const double a = accum_a * inv;
             if (a > 1e-6) {
-                pixels[static_cast<size_t>(py) * PS + px] = pack_premul_argb(
+                pixels[static_cast<size_t>(py) * PW + px] = pack_premul_argb(
                     accum_r / accum_a, accum_g / accum_a, accum_b / accum_a, a);
             }
         }
     }
 
-    return make_pixel_buffer(PS, PS, std::move(pixels));
+    return make_pixel_buffer(PW, PH, std::move(pixels));
 }
 
 } // namespace
@@ -358,16 +395,22 @@ void DecorationAssetCache::release() {
 
     drop_buffer(m_corner_tl_active);
     drop_buffer(m_corner_tr_active);
+    drop_buffer(m_corner_bl_active);
+    drop_buffer(m_corner_br_active);
     drop_buffer(m_corner_tl_inactive);
     drop_buffer(m_corner_tr_inactive);
+    drop_buffer(m_corner_bl_inactive);
+    drop_buffer(m_corner_br_inactive);
 
     drop_buffer(m_close_active);
     drop_buffer(m_close_hover);
+    drop_buffer(m_close_inactive);
     drop_buffer(m_min_active);
     drop_buffer(m_min_hover);
+    drop_buffer(m_min_inactive);
     drop_buffer(m_max_active);
     drop_buffer(m_max_hover);
-    drop_buffer(m_btn_inactive);
+    drop_buffer(m_max_inactive);
 
     m_ready = false;
 }
@@ -378,32 +421,38 @@ void DecorationAssetCache::rebuild(const DecorationTheme& theme) {
     m_shadow_active = bake_shadow_set(true);
     m_shadow_inactive = bake_shadow_set(false);
 
-    m_corner_tl_active = bake_rounded_corner(theme.title_bg_active, theme.border_active, false);
-    m_corner_tr_active = bake_rounded_corner(theme.title_bg_active, theme.border_active, true);
-    m_corner_tl_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, false);
-    m_corner_tr_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, true);
+    m_corner_tl_active   = bake_rounded_corner(theme.title_bg_active,   theme.border_active,   false, false);
+    m_corner_tr_active   = bake_rounded_corner(theme.title_bg_active,   theme.border_active,   true,  false);
+    m_corner_bl_active   = bake_rounded_corner(theme.title_bg_active,   theme.border_active,   false, true);
+    m_corner_br_active   = bake_rounded_corner(theme.title_bg_active,   theme.border_active,   true,  true);
+    m_corner_tl_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, false, false);
+    m_corner_tr_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, true,  false);
+    m_corner_bl_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, false, true);
+    m_corner_br_inactive = bake_rounded_corner(theme.title_bg_inactive, theme.border_inactive, true,  true);
 
-    m_close_active = bake_traffic_button(ButtonKind::Close, theme.close_fill, theme.close_border, true, false);
-    m_close_hover = bake_traffic_button(ButtonKind::Close, theme.close_fill, theme.close_border, true, true);
-    m_min_active = bake_traffic_button(ButtonKind::Minimize, theme.min_fill, theme.min_border, true, false);
-    m_min_hover = bake_traffic_button(ButtonKind::Minimize, theme.min_fill, theme.min_border, true, true);
-    m_max_active = bake_traffic_button(ButtonKind::Maximize, theme.max_fill, theme.max_border, true, false);
-    m_max_hover = bake_traffic_button(ButtonKind::Maximize, theme.max_fill, theme.max_border, true, true);
-    m_btn_inactive = bake_traffic_button(ButtonKind::Close, theme.inactive_fill, theme.inactive_border, false, false);
+    m_close_active   = bake_window_control(ButtonKind::Close,    theme.control_stroke,  theme.close_fill, true,  false);
+    m_close_hover    = bake_window_control(ButtonKind::Close,    theme.control_stroke,  theme.close_fill, true,  true);
+    m_close_inactive = bake_window_control(ButtonKind::Close,    theme.inactive_fill,   theme.close_fill, false, false);
+    m_min_active     = bake_window_control(ButtonKind::Minimize, theme.control_stroke,  theme.min_fill,   true,  false);
+    m_min_hover      = bake_window_control(ButtonKind::Minimize, theme.control_stroke,  theme.min_fill,   true,  true);
+    m_min_inactive   = bake_window_control(ButtonKind::Minimize, theme.inactive_fill,   theme.min_fill,   false, false);
+    m_max_active     = bake_window_control(ButtonKind::Maximize, theme.control_stroke,  theme.max_fill,   true,  false);
+    m_max_hover      = bake_window_control(ButtonKind::Maximize, theme.control_stroke,  theme.max_fill,   true,  true);
+    m_max_inactive   = bake_window_control(ButtonKind::Maximize, theme.inactive_fill,   theme.max_fill,   false, false);
 
     m_ready = true;
 }
 
-struct wlr_buffer* DecorationAssetCache::traffic_button(ButtonKind kind, bool active, bool hovered) const noexcept {
-    if (!active) {
-        return m_btn_inactive;
-    }
+struct wlr_buffer* DecorationAssetCache::control_button(ButtonKind kind, bool active, bool hovered) const noexcept {
     switch (kind) {
         case ButtonKind::Close:
+            if (!active) return m_close_inactive;
             return hovered ? m_close_hover : m_close_active;
         case ButtonKind::Minimize:
+            if (!active) return m_min_inactive;
             return hovered ? m_min_hover : m_min_active;
         case ButtonKind::Maximize:
+            if (!active) return m_max_inactive;
             return hovered ? m_max_hover : m_max_active;
     }
     return m_close_active;

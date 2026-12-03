@@ -19,8 +19,9 @@ ScrollView {
 
         Item { height: 4 }
 
-        // ── Live Dock Miniature Preview ────────────────────────────────────
+        // ── Live RestInTray Miniature Preview ──────────────────────────────
         Rectangle {
+            id: previewContainer
             Layout.fillWidth: true
             height: 126
             radius: 12
@@ -29,7 +30,7 @@ ScrollView {
             border.width: 1
             clip: true
 
-            // Subtle Tinexus gradient backdrop behind preview dock
+            // Subtle Tinexus gradient backdrop behind preview tray
             Rectangle {
                 anchors.fill: parent
                 radius: 12
@@ -43,10 +44,10 @@ ScrollView {
             }
 
             readonly property real previewScale: typeof bridge !== "undefined"
-                ? Math.max(0.55, Math.min(1.0, bridge.dockIconSize / 64.0))
-                : 0.75
+                ? Math.max(0.65, Math.min(1.15, bridge.dockIconSize / 48.0))
+                : 1.0
 
-            // Auto-hide state hint pill top-right
+            // Top-right badge indicating dynamic RestInTray behavior
             Rectangle {
                 anchors.top: parent.top
                 anchors.right: parent.right
@@ -61,69 +62,69 @@ ScrollView {
                 Text {
                     id: hintText
                     anchors.centerIn: parent
-                    text: (typeof bridge !== "undefined" && bridge.dockAutoHide) ? "Auto-Hide Active" : "Always Visible"
+                    text: "RestInTray · Auto-Shows When Minimized"
                     color: root.pal.textPrimary
                     font.pixelSize: 10
                     font.weight: Font.Medium
                 }
             }
 
-            // Miniature Dock Glass Capsule
+            // Miniature RestInTray Glass Capsule
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: (typeof bridge !== "undefined" && bridge.dockAutoHide) ? 6 : 14
-                width: previewRow.implicitWidth + 24
-                height: Math.round(30 * parent.previewScale + 14)
+                anchors.bottomMargin: 14
+                width: previewRow.implicitWidth + 20
+                height: Math.round(30 * parent.previewScale + 12)
                 radius: Math.round(height * 0.34)
                 color: root.pal.glassTint
                 border.color: root.pal.borderHairline
                 border.width: 1
-                opacity: (typeof bridge !== "undefined" && bridge.dockAutoHide) ? 0.65 : 1.0
-
-                Behavior on anchors.bottomMargin { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 180 } }
 
                 Row {
                     id: previewRow
                     anchors.centerIn: parent
-                    spacing: 8
+                    spacing: 6
 
                     Repeater {
                         model: [
-                            { color: "#38bdf8", running: true,  active: false, mag: 1.0 },
-                            { color: "#818cf8", running: true,  active: true,  mag: (typeof bridge !== "undefined" && bridge.dockMagnification) ? Math.min(1.36, bridge.dockMagnifyScale) : 1.0 },
-                            { color: "#34d399", running: false, active: false, mag: 1.0 },
-                            { color: "#f59e0b", running: true,  active: false, mag: 1.0 },
-                            { color: "#ec4899", running: false, active: false, mag: 1.0 }
+                            { label: "Terminal — bash",   color: "#2ECC6A", active: true },
+                            { label: "Files — Projects",  color: "#38bdf8", active: false },
+                            { label: "Monitor",           color: "#818cf8", active: false }
                         ]
 
-                        delegate: Item {
-                            readonly property real cellBase: Math.round(28 * (typeof bridge !== "undefined" ? (bridge.dockIconSize / 48.0) : 1.0))
-                            readonly property real cellSize: Math.min(44, cellBase * modelData.mag)
-                            width: cellSize
-                            height: cellBase + 8
+                        delegate: Rectangle {
+                            readonly property real previewScale: previewContainer.previewScale
+                            readonly property bool showLabels: typeof bridge === "undefined" || bridge.dockShowIndicators
+                            readonly property real chipH: Math.round(24 * previewScale)
+                            width: showLabels ? chipRow.implicitWidth + 14 : chipH + 4
+                            height: chipH
+                            radius: Math.round(chipH * 0.30)
+                            color: modelData.active ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04))
+                            border.color: modelData.active ? root.acc.primary : root.pal.borderHairline
+                            border.width: 1
 
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.bottom: parent.bottom
-                                anchors.bottomMargin: 6
-                                width: parent.cellSize
-                                height: parent.cellSize
-                                radius: Math.round(width * 0.24)
-                                color: modelData.color
-                                border.color: Qt.rgba(1, 1, 1, 0.30)
-                                border.width: 1
-                            }
+                            Row {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: 5
 
-                            Rectangle {
-                                visible: modelData.running && (typeof bridge === "undefined" || bridge.dockShowIndicators)
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.bottom: parent.bottom
-                                width: modelData.active ? 5 : 4
-                                height: width
-                                radius: width / 2.0
-                                color: modelData.active ? "#ffffff" : Qt.rgba(1, 1, 1, 0.65)
+                                Rectangle {
+                                    width: Math.round(chipH * 0.58)
+                                    height: width
+                                    radius: Math.round(width * 0.28)
+                                    color: modelData.color
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    visible: showLabels
+                                    text: modelData.label
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.previewScale))
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
                         }
                     }
@@ -132,7 +133,7 @@ ScrollView {
         }
 
         Text {
-            text: "SIZE & MAGNIFICATION"
+            text: "RESTINTRAY APPEARANCE"
             color: root.pal.textSecondary
             font.pixelSize: 11
             font.weight: Font.Medium
@@ -165,12 +166,12 @@ ScrollView {
                             spacing: 2
 
                             Text {
-                                text: "Dock Icon Size"
+                                text: "RestInTray Pill Size"
                                 color: root.pal.textPrimary
                                 font.pixelSize: 13
                             }
                             Text {
-                                text: "Adjust base icon size between 36 px and 72 px"
+                                text: "Adjust minimized window pill height (36 px – 72 px scale)"
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
                             }
@@ -186,7 +187,7 @@ ScrollView {
                                 font.pixelSize: 10
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: iconSizeSlider
                                 width: 170
                                 from: 36
@@ -226,11 +227,11 @@ ScrollView {
 
                 // Hover Magnification Toggle
                 MacSettingRow {
-                    title: "Hover Magnification"
-                    subtitle: "Smoothly enlarge Dock icons as the pointer sweeps across"
+                    title: "Hover Pill Lift"
+                    subtitle: "Subtly elevate minimized window pills when hovering with the pointer"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: typeof bridge !== "undefined" ? bridge.dockMagnification : true
                         onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockMagnification(val) }
                     }
@@ -274,7 +275,7 @@ ScrollView {
                                 opacity: (typeof bridge === "undefined" || bridge.dockMagnification) ? 0.9 : 0.45
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: magnifyScaleSlider
                                 width: 170
                                 from: 1.0
@@ -326,22 +327,22 @@ ScrollView {
                 spacing: 0
 
                 MacSettingRow {
-                    title: "Automatically Hide and Show the Dock"
-                    subtitle: "Slide the Dock off-screen until the pointer reaches the bottom edge"
+                    title: "Compact When Idle"
+                    subtitle: "Keep RestInTray completely hidden with zero exclusive zone when empty"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: typeof bridge !== "undefined" ? bridge.dockAutoHide : false
                         onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockAutoHide(val) }
                     }
                 }
 
                 MacSettingRow {
-                    title: "Show Indicators for Open Applications"
-                    subtitle: "Display luminous indicator dots beneath running applications"
+                    title: "Show Window Titles in RestInTray"
+                    subtitle: "Display window title labels alongside application icons inside each pill"
                     showSeparator: false
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: typeof bridge !== "undefined" ? bridge.dockShowIndicators : true
                         onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockShowIndicators(val) }
                     }
@@ -357,7 +358,7 @@ ScrollView {
             Item { Layout.fillWidth: true }
 
             MacButton {
-                text: "Restore Dock Defaults"
+                text: "Restore RestInTray Defaults"
                 onClicked: if (typeof bridge !== "undefined") bridge.resetDockDefaults()
             }
         }

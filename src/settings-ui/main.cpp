@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Wrap in ChromeWidget — provides macOS-style window chrome with
+    // Wrap in ChromeWidget — provides Tinexus window chrome with
     // fully functional close, minimize, and maximize buttons.
     auto chrome = txui::make_ref<txui::ChromeWidget>(
         "Tinexus Settings",

@@ -8,7 +8,7 @@
 
 namespace txui {
 
-// ── Apple-reference traffic light colors ─────────────────────────────────────
+// ── Tinexus geometric window control colors ─────────────────────────────────
 constexpr Color BTN_CLOSE_NORMAL {255,  95,  87, 255}; // #FF5F57
 constexpr Color BTN_CLOSE_HOVER  {255, 125, 120, 255};
 constexpr Color BTN_MIN_NORMAL   {255, 189,  46, 255}; // #FFBD2E
@@ -43,7 +43,7 @@ Rect TitleBarWidget::button_rect(int index) const noexcept {
 }
 
 Size TitleBarWidget::measure_override(const Constraints& constraints) noexcept {
-    // Standard macOS titlebar height 42px, full width
+    // Standard Tinexus titlebar height 42px, full width
     return Size(constraints.max_width, 42.0);
 }
 
@@ -56,7 +56,7 @@ void TitleBarWidget::paint_override(Painter& painter) const noexcept {
     // Bottom border — 1px separator line
     painter.fill_rect(Rect(f.x(), f.y() + f.height() - 1.0, f.width(), 1.0), TITLEBAR_BORDER);
 
-    // Traffic light buttons
+    // Window control buttons
     const Color close_color = (m_hovered_button == 0) ? BTN_CLOSE_HOVER : BTN_CLOSE_NORMAL;
     const Color min_color   = (m_hovered_button == 1) ? BTN_MIN_HOVER   : BTN_MIN_NORMAL;
     const Color max_color   = (m_hovered_button == 2) ? BTN_MAX_HOVER   : BTN_MAX_NORMAL;

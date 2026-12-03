@@ -229,7 +229,7 @@ void read_network_status(int& out_bars, bool& out_connected) {
 DesktopShellWidget::DesktopShellWidget() {
     all_apps = load_system_apps();
 
-    m_notch = txui::make_ref<AuraNotchWidget>();
+    m_notch = txui::make_ref<AuraStatusCapsuleWidget>();
     m_logo_menu = txui::make_ref<LogoMenuWidget>();
     m_calendar_flyout = txui::make_ref<CalendarFlyoutWidget>();
     m_notification_flyout = txui::make_ref<NotificationFlyoutWidget>();

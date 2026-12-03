@@ -1,4 +1,6 @@
 module Tinexus.Common
 singleton Theme 1.0 Theme.qml
-LiquidGlass 1.0 LiquidGlass.qml
-MacTrafficLights 1.0 MacTrafficLights.qml
+JellyFluid 1.0 JellyFluid.qml
+WindowControls 1.0 WindowControls.qml
+TinexusSlider 1.0 TinexusSlider.qml
+RoundedWindowFrame 1.0 RoundedWindowFrame.qml

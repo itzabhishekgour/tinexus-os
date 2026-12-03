@@ -48,7 +48,7 @@ Item {
                     anchors.centerIn: parent
                     spacing: 16
                     Text {
-                        text: "LiquidGlass & Aura Notch"
+                        text: "JellyFluid & Aura Status Capsule"
                         color: "#6B8CEF"
                         font.pixelSize: 20
                         font.bold: true

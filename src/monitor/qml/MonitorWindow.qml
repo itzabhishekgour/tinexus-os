@@ -20,9 +20,44 @@ Window {
     title: "Activity Monitor"
 
     property int activeTab: 0 // 0: Processes, 1: Performance, 2: Services
+    property var tabHistory: [0]
+    property int historyIndex: 0
+    property bool internalNav: false
     property int contextPid: -1
     property string contextName: ""
     property bool contextProtected: false
+
+    function getTabTitle(tab) {
+        switch (tab) {
+            case 0: return "Processes"
+            case 1: return "Performance"
+            case 2: return "Services"
+            default: return "Processes"
+        }
+    }
+
+    function selectTab(tab) {
+        if (activeTab === tab) return
+        activeTab = tab
+    }
+
+    function goBack() {
+        if (historyIndex > 0) {
+            historyIndex--
+            internalNav = true
+            activeTab = tabHistory[historyIndex]
+            internalNav = false
+        }
+    }
+
+    function goForward() {
+        if (historyIndex < tabHistory.length - 1) {
+            historyIndex++
+            internalNav = true
+            activeTab = tabHistory[historyIndex]
+            internalNav = false
+        }
+    }
 
     readonly property bool isDark: (typeof monitorBridge !== "undefined") ? monitorBridge.darkMode : true
     readonly property var pal: Theme.palette(isDark)
@@ -62,6 +97,14 @@ Window {
         }
         if (activeTab === 1) {
             Qt.callLater(repaintAllCharts)
+        }
+        if (!internalNav) {
+            if (tabHistory.length === 0 || tabHistory[historyIndex] !== activeTab) {
+                var nextHist = tabHistory.slice(0, historyIndex + 1)
+                nextHist.push(activeTab)
+                tabHistory = nextHist
+                historyIndex = tabHistory.length - 1
+            }
         }
     }
 
@@ -130,232 +173,441 @@ Window {
         onTriggered: monitorBridge.refresh()
     }
 
-    Rectangle {
+    RoundedWindowFrame {
         id: windowSurface
-        anchors.fill: parent
-        radius: 12
-        color: rootWindow.surfaceColor
-        border.color: rootWindow.pal.borderHairline
-        border.width: 1
-        clip: true
+        cornerRadius: 12
+        isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
+        fillColor: rootWindow.pal.bgSidebar
+        borderColor: rootWindow.pal.borderHairline
+        borderWidth: isSharp ? 0 : 1
 
-        ColumnLayout {
+        RowLayout {
             anchors.fill: parent
             spacing: 0
 
-            // ── Top Titlebar & Segmented Tabs ───────────────────────
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 52
-                z: 10
+            // ── Left Dual-Layer Floating Sidebar ───────────────────────────
+            Rectangle {
+                Layout.preferredWidth: 218
+                Layout.fillHeight: true
+                color: rootWindow.pal.bgSidebar
 
                 Rectangle {
-                    anchors.fill: parent
-                    color: rootWindow.toolbarColor
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
                     anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    height: 1
+                    width: 1
                     color: rootWindow.pal.borderHairline
                 }
 
-                MouseArea {
+                Rectangle {
                     anchors.fill: parent
-                    onPressed: rootWindow.startSystemMove()
-                }
+                    anchors.margins: 10
+                    radius: 14
+                    color: rootWindow.pal.bgCard
+                    border.color: rootWindow.pal.borderHairline
+                    border.width: 1
+                    clip: true
 
-                // Left: Traffic lights & App Identity
-                Row {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 12
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 10
 
-                    MacTrafficLights {
-                        targetWindow: rootWindow
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                        // Draggable App Identity Header
+                        Item {
+                            Layout.fillWidth: true
+                            height: 26
 
-                    Row {
-                        spacing: 7
-                        anchors.verticalCenter: parent.verticalCenter
+                            MouseArea {
+                                anchors.fill: parent
+                                onPressed: rootWindow.startSystemMove()
+                            }
 
-                        Image {
-                            width: 16
-                            height: 16
-                            source: "image://tinexus/utilities-system-monitor"
-                            sourceSize: Qt.size(32, 32)
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: status === Image.Ready
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 8
+
+                                Image {
+                                    width: 16
+                                    height: 16
+                                    source: "image://tinexus/utilities-system-monitor"
+                                    sourceSize: Qt.size(32, 32)
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    visible: status === Image.Ready
+                                }
+
+                                Text {
+                                    text: "Activity Monitor"
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+                            }
+                        }
+
+                        // Hairline Divider
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 1
+                            color: rootWindow.pal.borderSubtle
                         }
 
                         Text {
-                            text: "Activity Monitor"
-                            color: rootWindow.pal.textPrimary
+                            text: "TELEMETRY VIEWS"
+                            color: rootWindow.pal.textSecondary
                             font.family: "Inter"
-                            font.pixelSize: 13
+                            font.pixelSize: 10
                             font.weight: Font.DemiBold
-                            anchors.verticalCenter: parent.verticalCenter
+                            Layout.leftMargin: 6
                         }
-                    }
-                }
 
-                // Center: Segmented Tab Bar
-                Rectangle {
-                    anchors.centerIn: parent
-                    height: 30
-                    width: 312
-                    radius: 8
-                    color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : rootWindow.pal.bgCanvas
-                    border.color: rootWindow.pal.borderHairline
-                    border.width: 1
+                        // Navigation Items
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
 
-                    Row {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        spacing: 2
+                            Repeater {
+                                model: [
+                                    { label: "Processes",   icon: "utilities-system-monitor", tab: 0 },
+                                    { label: "Performance", icon: "cpu",                      tab: 1 },
+                                    { label: "Services",    icon: "preferences-system-services", tab: 2 }
+                                ]
 
-                        Repeater {
-                            model: [
-                                { label: "Processes", tab: 0 },
-                                { label: "Performance", tab: 1 },
-                                { label: "Services", tab: 2 }
-                            ]
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 34
+                                    radius: 8
+                                    readonly property bool isSelected: rootWindow.activeTab === modelData.tab
+                                    color: isSelected
+                                           ? rootWindow.accentColor
+                                           : (navMa.pressed ? rootWindow.pal.pressedFill : (navMa.containsMouse ? rootWindow.pal.hoverFill : "transparent"))
+                                    border.color: isSelected ? rootWindow.pal.borderSubtle : "transparent"
+                                    border.width: 1
+                                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
-                            Rectangle {
-                                width: (parent.width - 4) / 3
-                                height: parent.height
-                                radius: 6
-                                color: rootWindow.activeTab === modelData.tab
-                                       ? rootWindow.accentColor
-                                       : (tabMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
-                                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 8
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.label
-                                    color: rootWindow.activeTab === modelData.tab ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
-                                    font.family: "Inter"
-                                    font.pixelSize: 12
-                                    font.weight: rootWindow.activeTab === modelData.tab ? Font.Medium : Font.Normal
-                                }
-
-                                MouseArea {
-                                    id: tabMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: rootWindow.activeTab = modelData.tab
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Right: Live CPU/Temp Quick Pill & Refresh
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 10
-
-                    Rectangle {
-                        height: 24
-                        width: liveMetaRow.implicitWidth + 16
-                        radius: 12
-                        color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : rootWindow.pal.bgCanvas
-                        border.color: rootWindow.pal.borderHairline
-                        border.width: 1
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        Row {
-                            id: liveMetaRow
-                            anchors.centerIn: parent
-                            spacing: 6
-
-                            Rectangle {
-                                id: liveStatusDot
-                                width: 6
-                                height: 6
-                                radius: 3
-                                color: rootWindow.pal.success
-                                opacity: 0.92
-                                anchors.verticalCenter: parent.verticalCenter
-
-                                // Event-driven data pulse (0% idle CPU, zero infinite timers)
-                                SequentialAnimation {
-                                    id: livePulseAnim
-                                    NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.45; duration: 140; easing.type: Easing.InCubic }
-                                    NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.95; duration: 220; easing.type: Easing.OutCubic }
-                                }
-                                Connections {
-                                    target: monitorBridge
-                                    function onCoreUsagesChanged() {
-                                        if (rootWindow.visible && rootWindow.visibility !== Window.Minimized && !livePulseAnim.running) {
-                                            livePulseAnim.restart();
+                                        Image {
+                                            width: 16
+                                            height: 16
+                                            source: "image://tinexus/" + modelData.icon
+                                            sourceSize: Qt.size(16, 16)
+                                            fillMode: Image.PreserveAspectFit
+                                            Layout.alignment: Qt.AlignVCenter
                                         }
+
+                                        Text {
+                                            text: modelData.label
+                                            color: isSelected ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
+                                            font.family: "Inter"
+                                            font.pixelSize: 13
+                                            font.weight: isSelected ? Font.DemiBold : Font.Normal
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: navMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: rootWindow.selectTab(modelData.tab)
                                     }
                                 }
                             }
-
-                            Text {
-                                text: "CPU " + monitorBridge.cpuUsage.toFixed(0) + "%  ·  " + monitorBridge.cpuTemperatureStr
-                                color: rootWindow.pal.textSecondary
-                                font.family: "JetBrains Mono"
-                                font.pixelSize: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: 26
-                        height: 26
-                        radius: 6
-                        color: refreshMa.pressed ? rootWindow.pal.pressedFill : (refreshMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
-                        Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        Canvas {
-                            id: refreshCanvas
-                            anchors.centerIn: parent
-                            width: 14
-                            height: 14
-                            opacity: 0.88
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                ctx.clearRect(0, 0, width, height)
-                                ctx.strokeStyle = rootWindow.pal.textPrimary.toString()
-                                ctx.fillStyle = rootWindow.pal.textPrimary.toString()
-                                ctx.lineWidth = 1.6
-                                ctx.lineCap = "round"
-                                ctx.beginPath()
-                                ctx.arc(7, 7, 4.6, -Math.PI * 0.25, Math.PI * 1.45, false)
-                                ctx.stroke()
-                                ctx.beginPath()
-                                ctx.moveTo(11.3, 2.7)
-                                ctx.lineTo(12.2, 6.2)
-                                ctx.lineTo(8.7, 5.4)
-                                ctx.closePath()
-                                ctx.fill()
-                            }
                         }
 
-                        MouseArea {
-                            id: refreshMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: monitorBridge.refresh()
+                        Item { Layout.fillHeight: true }
+
+                        // Subtle Live Summary Pill at Sidebar Footer
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 36
+                            radius: 8
+                            color: rootWindow.pal.bgCanvas
+                            border.color: rootWindow.pal.borderHairline
+                            border.width: 1
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 6
+
+                                Rectangle {
+                                    width: 6; height: 6; radius: 3
+                                    color: rootWindow.pal.success
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                Text {
+                                    text: "CPU " + monitorBridge.cpuUsage.toFixed(0) + "%"
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "JetBrains Mono"
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: monitorBridge.cpuTemperatureStr
+                                    color: rootWindow.pal.textSecondary
+                                    font.family: "JetBrains Mono"
+                                    font.pixelSize: 10
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            // ── Right Content Area ─────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: rootWindow.surfaceColor
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    // ── Top < > Navigation Breadcrumb Header & Controls ────
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 48
+                        z: 10
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: rootWindow.pal.bgSidebar
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 1
+                            color: rootWindow.pal.borderHairline
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            onPressed: rootWindow.startSystemMove()
+                            onDoubleClicked: {
+                                if (rootWindow.visibility === Window.Maximized) {
+                                    rootWindow.showNormal()
+                                } else {
+                                    rootWindow.showMaximized()
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 14
+                            spacing: 12
+
+                            // < > Navigation History Buttons
+                            Row {
+                                spacing: 4
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Rectangle {
+                                    width: 24; height: 24; radius: 6
+                                    color: backArea.pressed ? rootWindow.pal.pressedFill : (backArea.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                    border.color: rootWindow.pal.borderHairline
+                                    border.width: 1
+                                    opacity: rootWindow.historyIndex > 0 ? 1.0 : 0.35
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "‹"
+                                        color: rootWindow.pal.textPrimary
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+
+                                    MouseArea {
+                                        id: backArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: rootWindow.historyIndex > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: rootWindow.goBack()
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 24; height: 24; radius: 6
+                                    color: fwdArea.pressed ? rootWindow.pal.pressedFill : (fwdArea.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                    border.color: rootWindow.pal.borderHairline
+                                    border.width: 1
+                                    opacity: rootWindow.historyIndex < rootWindow.tabHistory.length - 1 ? 1.0 : 0.35
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "›"
+                                        color: rootWindow.pal.textPrimary
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+
+                                    MouseArea {
+                                        id: fwdArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: rootWindow.historyIndex < rootWindow.tabHistory.length - 1 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: rootWindow.goForward()
+                                    }
+                                }
+                            }
+
+                            // Breadcrumb Header
+                            Row {
+                                spacing: 5
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Text {
+                                    text: "Activity Monitor"
+                                    color: rootWindow.pal.textSecondary
+                                    font.family: "Inter"
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: "›"
+                                    color: rootWindow.pal.textDisabled
+                                    font.pixelSize: 14
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: rootWindow.getTabTitle(rootWindow.activeTab)
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            // Live CPU/Temp Pill & Refresh
+                            Row {
+                                spacing: 8
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Rectangle {
+                                    height: 24
+                                    width: liveMetaRow.implicitWidth + 16
+                                    radius: 12
+                                    color: rootWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : rootWindow.pal.bgCanvas
+                                    border.color: rootWindow.pal.borderHairline
+                                    border.width: 1
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Row {
+                                        id: liveMetaRow
+                                        anchors.centerIn: parent
+                                        spacing: 6
+
+                                        Rectangle {
+                                            id: liveStatusDot
+                                            width: 6
+                                            height: 6
+                                            radius: 3
+                                            color: rootWindow.pal.success
+                                            opacity: 0.92
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            SequentialAnimation {
+                                                id: livePulseAnim
+                                                NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.45; duration: 140; easing.type: Easing.InCubic }
+                                                NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.95; duration: 220; easing.type: Easing.OutCubic }
+                                            }
+                                            Connections {
+                                                target: monitorBridge
+                                                function onCoreUsagesChanged() {
+                                                    if (rootWindow.visible && rootWindow.visibility !== Window.Minimized && !livePulseAnim.running) {
+                                                        livePulseAnim.restart();
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "CPU " + monitorBridge.cpuUsage.toFixed(0) + "%  ·  " + monitorBridge.cpuTemperatureStr
+                                            color: rootWindow.pal.textSecondary
+                                            font.family: "JetBrains Mono"
+                                            font.pixelSize: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: 26
+                                    height: 26
+                                    radius: 6
+                                    color: refreshMa.pressed ? rootWindow.pal.pressedFill : (refreshMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                                    Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Canvas {
+                                        id: refreshCanvas
+                                        anchors.centerIn: parent
+                                        width: 14
+                                        height: 14
+                                        opacity: 0.88
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = rootWindow.pal.textPrimary.toString()
+                                            ctx.fillStyle = rootWindow.pal.textPrimary.toString()
+                                            ctx.lineWidth = 1.6
+                                            ctx.lineCap = "round"
+                                            ctx.beginPath()
+                                            ctx.arc(7, 7, 4.6, -Math.PI * 0.25, Math.PI * 1.45, false)
+                                            ctx.stroke()
+                                            ctx.beginPath()
+                                            ctx.moveTo(11.3, 2.7)
+                                            ctx.lineTo(12.2, 6.2)
+                                            ctx.lineTo(8.7, 5.4)
+                                            ctx.closePath()
+                                            ctx.fill()
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: refreshMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: monitorBridge.refresh()
+                                    }
+                                }
+
+                                WindowControls {
+                                    targetWindow: rootWindow
+                                    isDark: rootWindow.isDark
+                                    accentIndex: (typeof monitorBridge !== "undefined") ? monitorBridge.accentIndex : 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
 
             // ── Tab 0: Processes ────────────────────────────────────
             Item {
@@ -382,8 +634,8 @@ Window {
                             Layout.preferredHeight: 30
                             radius: 8
                             color: rootWindow.inputBg
-                            border.color: searchInput.activeFocus ? rootWindow.accentColor : rootWindow.pal.borderHairline
-                            border.width: 1
+                            border.color: searchInput.activeFocus ? rootWindow.acc.focus_ring : rootWindow.pal.borderHairline
+                            border.width: searchInput.activeFocus ? 2 : 1
 
                             RowLayout {
                                 anchors.fill: parent
@@ -1562,14 +1814,13 @@ Window {
                                                 font.weight: Font.Medium
                                             }
 
-                                            MouseArea {
-                                                id: rstMa
-                                                anchors.fill: parent
-                                                enabled: !modelData.isProtected
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: monitorBridge.restartService(modelData.name)
-                                            }
+                                        MouseArea {
+                                            id: rstMa
+                                            anchors.fill: parent
+                                            enabled: !modelData.isProtected
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: monitorBridge.restartService(modelData.name)
                                         }
                                     }
                                 }
@@ -1578,6 +1829,9 @@ Window {
                     }
                 }
             }
+            }
+            }
+        }
         }
 
         // ── Process Inspect Modal ───────────────────────────────────

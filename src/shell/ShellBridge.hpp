@@ -58,6 +58,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString outputDeviceName READ outputDeviceName NOTIFY volumeChanged)
     Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
     Q_PROPERTY(QString activeAppName READ activeAppName WRITE setActiveAppName NOTIFY activeAppChanged)
+    Q_PROPERTY(QString activeWindowTitle READ activeWindowTitle NOTIFY activeAppChanged)
     Q_PROPERTY(QString logoUrl READ logoUrl CONSTANT)
     Q_PROPERTY(int activeWorkspaceId READ activeWorkspaceId NOTIFY workspaceStateChanged)
     Q_PROPERTY(int activeWorkspaceSlot READ activeWorkspaceSlot NOTIFY workspaceStateChanged)
@@ -73,6 +74,10 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool volumeFlyoutOpen READ volumeFlyoutOpen WRITE setVolumeFlyoutOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool brightnessFlyoutOpen READ brightnessFlyoutOpen WRITE setBrightnessFlyoutOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool wifiFlyoutOpen READ wifiFlyoutOpen WRITE setWifiFlyoutOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool auraHubOpen READ auraHubOpen WRITE setAuraHubOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool energySaverEnabled READ energySaverEnabled NOTIFY energySaverChanged)
     Q_PROPERTY(bool rebootConfirmationOpen READ rebootConfirmationOpen WRITE setRebootConfirmationOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool shutdownConfirmationOpen READ shutdownConfirmationOpen WRITE setShutdownConfirmationOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool powerMenuOpen READ powerMenuOpen WRITE setPowerMenuOpen NOTIFY flyoutStateChanged)
@@ -142,6 +147,7 @@ public:
     QString outputDeviceName() const { return m_outputDeviceName; }
     int brightness() const { return m_brightness; }
     QString activeAppName() const { return m_activeAppName; }
+    QString activeWindowTitle() const { return m_activeWindowTitle; }
     QString logoUrl() const { return m_logoUrl; }
     int activeWorkspaceId() const { return m_activeWorkspaceId; }
     int activeWorkspaceSlot() const { return m_activeWorkspaceSlot; }
@@ -156,6 +162,10 @@ public:
     bool volumeFlyoutOpen() const { return m_volumeFlyoutOpen; }
     bool brightnessFlyoutOpen() const { return m_brightnessFlyoutOpen; }
     bool wifiFlyoutOpen() const { return m_wifiFlyoutOpen; }
+    bool auraHubOpen() const { return m_auraHubOpen; }
+    bool bluetoothAvailable() const { return m_bluetoothAvailable; }
+    bool bluetoothEnabled() const { return m_bluetoothEnabled; }
+    bool energySaverEnabled() const { return m_energySaverEnabled; }
     bool rebootConfirmationOpen() const { return m_rebootConfirmationOpen; }
     bool shutdownConfirmationOpen() const { return m_shutdownConfirmationOpen; }
     bool powerMenuOpen() const { return m_powerMenuOpen; }
@@ -197,6 +207,7 @@ public:
     void setVolumeFlyoutOpen(bool open);
     void setBrightnessFlyoutOpen(bool open);
     void setWifiFlyoutOpen(bool open);
+    void setAuraHubOpen(bool open);
     void setRebootConfirmationOpen(bool open);
     void setShutdownConfirmationOpen(bool open);
     void setPowerMenuOpen(bool open);
@@ -220,6 +231,9 @@ public:
     Q_INVOKABLE void toggleVolume();
     Q_INVOKABLE void toggleBrightness();
     Q_INVOKABLE void toggleWifiFlyout();
+    Q_INVOKABLE void toggleAuraHub();
+    Q_INVOKABLE void toggleBluetooth();
+    Q_INVOKABLE void toggleEnergySaver();
     Q_INVOKABLE void setWifiEnabled(bool enabled);
     Q_INVOKABLE void scanWifiNetworks();
     Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
@@ -238,10 +252,12 @@ public:
     Q_INVOKABLE void launchApp(const QString& execCmd);
     Q_INVOKABLE void openWifiSettings();
     Q_INVOKABLE void onNotchCenterClicked();
+    Q_INVOKABLE void toggleLauncher();
     Q_INVOKABLE void requestBlur(bool enable = true, int radius = 28);
     Q_INVOKABLE void syncOverlayGeometry();
-    Q_INVOKABLE void syncAltTabBlur(bool visible, int width, int height);
+    Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
+    Q_INVOKABLE void selectAltTabIndex(int index, bool commit = false);
     Q_INVOKABLE void evaluateBatteryWarnings(int pct, bool charging);
     Q_INVOKABLE void toggleDarkMode();
 
@@ -273,6 +289,8 @@ signals:
     void activeAppChanged();
     void workspaceStateChanged();
     void flyoutStateChanged();
+    void bluetoothChanged();
+    void energySaverChanged();
     void aptUpdateChanged();
     void notificationsChanged();
     void applicationsListChanged();
@@ -297,6 +315,8 @@ private:
                                 int toastDurationMs);
     void scanApplications();
     void syncWifiState(bool activeRescan = false);
+    void syncBluetoothState();
+    void syncEnergySaverState();
     void syncActiveNotifications();
     void resolveLogoUrl();
     void setupIpcdClient();
@@ -332,7 +352,8 @@ private:
     bool    m_soundMuted{false};
     QString m_outputDeviceName{"Audio Output"};
     int     m_brightness{80};
-    QString m_activeAppName{"Applications"};
+    QString m_activeAppName{QStringLiteral("")};
+    QString m_activeWindowTitle{QStringLiteral("")};
     QString m_logoUrl;
     int     m_activeWorkspaceId{1};
     int     m_activeWorkspaceSlot{1};
@@ -360,6 +381,10 @@ private:
     bool    m_volumeFlyoutOpen{false};
     bool    m_brightnessFlyoutOpen{false};
     bool    m_wifiFlyoutOpen{false};
+    bool    m_auraHubOpen{false};
+    bool    m_bluetoothAvailable{false};
+    bool    m_bluetoothEnabled{false};
+    bool    m_energySaverEnabled{false};
     bool    m_rebootConfirmationOpen{false};
     bool    m_shutdownConfirmationOpen{false};
     bool    m_powerMenuOpen{false};

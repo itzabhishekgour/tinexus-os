@@ -39,15 +39,14 @@ Window {
         }
     }
 
-    Rectangle {
+    RoundedWindowFrame {
         id: windowFrame
-        anchors.fill: parent
-        radius: 12
-        color: root.pal.bgCanvas
-        border.color: root.active ? root.acc.primary : root.pal.borderHairline
-        Behavior on border.color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
-        border.width: 1
-        clip: true
+        cornerRadius: 12
+        isSharp: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
+        fillColor: root.pal.bgCanvas
+        borderColor: root.active ? root.acc.primary : root.pal.borderHairline
+        Behavior on borderColor { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        borderWidth: isSharp ? 0 : 1
 
         // Top CSD Header Bar
         Rectangle {
@@ -63,29 +62,10 @@ Window {
                 onActiveChanged: if (active) root.startSystemMove()
             }
 
-            // Window Traffic Lights (shared component with hover glyphs)
-            MacTrafficLights {
-                targetWindow: root
+            // Monospace Shell Badge (left)
+            Rectangle {
                 anchors.left: parent.left
                 anchors.leftMargin: 14
-                anchors.verticalCenter: parent.verticalCenter
-                z: 5
-            }
-
-            // Window Title
-            Text {
-                text: "Tinexus Terminal"
-                color: root.pal.textPrimary
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                font.family: "Inter"
-                anchors.centerIn: parent
-            }
-
-            // Monospace Shell Badge
-            Rectangle {
-                anchors.right: parent.right
-                anchors.rightMargin: 14
                 anchors.verticalCenter: parent.verticalCenter
                 width: shellTagText.implicitWidth + 14
                 height: 20
@@ -103,6 +83,27 @@ Window {
                     font.pixelSize: 10
                     font.weight: Font.Medium
                 }
+            }
+
+            // Window Title
+            Text {
+                text: "Tinexus Terminal"
+                color: root.pal.textPrimary
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                font.family: "Inter"
+                anchors.centerIn: parent
+            }
+
+            // Top-Right Signature Geometric Window Controls
+            WindowControls {
+                targetWindow: root
+                isDark: root.isDark
+                accentIndex: termBridge.accentIndex
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                z: 5
             }
 
             // Hairline Bottom Divider

@@ -1,7 +1,7 @@
 // ============================================================================
 // StacksPopup.hpp — Layer-Shell Overlay Surface for Stacks Popover (Slice 7)
 // Ref: Architecture Blueprint §8, docs/05_UI_UX_GUIDELINES.md
-// Hosts StacksPopover.qml on LayerOverlay with LiquidGlass design & grid view.
+// Hosts StacksPopover.qml on LayerOverlay with JellyFluid design & grid view.
 // ============================================================================
 #pragma once
 

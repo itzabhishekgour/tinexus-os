@@ -28,7 +28,7 @@ Rectangle {
         { name: "Bluetooth",          papirusIcon: "bluetooth",                   page: 8 },
         { name: "Sound",              papirusIcon: "preferences-desktop-sound",   page: 1 },
         { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   page: 2 },
-        { name: "Dock",               papirusIcon: "dockbarx",                    page: 10 },
+        { name: "RestInTray",         papirusIcon: "dockbarx",                    page: 10 },
         { name: "Displays",           papirusIcon: "preferences-desktop-display", page: 0 },
         { name: "Battery & Power",    papirusIcon: "battery-full-charged",        page: 4 },
         { name: "Users & Accounts",   papirusIcon: "system-users",                page: 9 },
@@ -56,10 +56,10 @@ Rectangle {
             anchors.rightMargin: 10
             spacing: 10
 
-            // ── Top Header: Traffic Lights & Drag Area ───────────────────
+            // ── Top Header: Drag Area & App Title ────────────────────────
             Item {
                 Layout.fillWidth: true
-                height: 22
+                height: 24
                 Layout.leftMargin: 4
                 Layout.bottomMargin: 2
 
@@ -77,9 +77,22 @@ Rectangle {
                     anchors.fill: parent
                     spacing: 8
 
-                    MacTrafficLights {
-                        id: trafficLights
-                        targetWindow: root.Window.window
+                    Image {
+                        width: 16
+                        height: 16
+                        source: "image://tinexus/preferences-system"
+                        sourceSize: Qt.size(16, 16)
+                        fillMode: Image.PreserveAspectFit
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Text {
+                        text: "Settings"
+                        color: root.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        Layout.alignment: Qt.AlignVCenter
                     }
 
                     Item { Layout.fillWidth: true }
@@ -95,7 +108,7 @@ Rectangle {
                 border.color: searchInput.activeFocus
                               ? root.acc.focus_ring
                               : root.pal.borderHairline
-                border.width: 1
+                border.width: searchInput.activeFocus ? 2 : 1
 
                 RowLayout {
                     anchors.fill: parent

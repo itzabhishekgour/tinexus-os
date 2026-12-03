@@ -7,6 +7,7 @@
 #include "dock/DockMenuPopup.hpp"
 #include "dock/DockWindow.hpp"
 #include "dock/StacksPopup.hpp"
+#include "dock/RestInTrayPopup.hpp"
 #include "dock/DockAdaptor.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
@@ -121,6 +122,15 @@ DockBridge::DockBridge(QObject* parent)
         if (m_autoHideState == 2 || (m_dockWindow && m_dockWindow->mainWindow() && !m_dockWindow->mainWindow()->isVisible())) {
             m_hoverTimer.stop();
             resetHover();
+        }
+    });
+
+    m_idleHideTimer.setSingleShot(true);
+    m_idleHideTimer.setInterval(2400);
+    connect(&m_idleHideTimer, &QTimer::timeout, this, [this]() {
+        if (effectiveAutoHide() && !m_minimizedList.isEmpty() && !m_trayHovered &&
+            (!m_trayPopup || !m_trayPopup->isOpen())) {
+            setAutoHideState(2); // Auto-hide after idle until bottom-center tripwire reveals it
         }
     });
 }
@@ -259,6 +269,7 @@ void DockBridge::updateScreenGeometry(double totalWindowWidth, double totalWindo
     }
     if (changed) {
         recomputeLayout();
+        syncMinimizedWindows();
         emit layoutChanged();
         emit iconsChanged();
     }
@@ -268,31 +279,29 @@ void DockBridge::updateScreenGeometry(double totalWindowWidth, double totalWindo
     if (m_stacksPopup) {
         m_stacksPopup->updateScreenGeometry(m_windowWidth, m_screenHeight);
     }
+    if (m_trayPopup) {
+        m_trayPopup->updateScreenGeometry(m_windowWidth, m_screenHeight);
+    }
 }
 
 void DockBridge::recomputeLayout(bool syncIpc) {
-    // Compute total pill width
+    // Compute total pill width with fixed icon slots (no parabolic neighbor wave shifting)
     double width = DOCK_PAD * 2.0;
     for (const auto& icon : m_icons) {
         if (icon.iconType == QStringLiteral("separator")) {
             width += 1.0;
         } else {
-            double scale = icon.scaleSpring.value;
-            width += m_baseSize * scale;
+            width += m_baseSize;
         }
     }
     width += GAP * static_cast<double>(std::max(0, static_cast<int>(m_icons.size()) - 1));
     m_pillWidth = width;
 
-    // Distribute centers relative to window
+    // Distribute centers relative to window along fixed slots
     const double pillX = (m_windowWidth - m_pillWidth) / 2.0;
     double curX = pillX + DOCK_PAD;
     for (auto& icon : m_icons) {
-        double itemW = 1.0;
-        if (icon.iconType != QStringLiteral("separator")) {
-            double scale = icon.scaleSpring.value;
-            itemW = m_baseSize * scale;
-        }
+        const double itemW = (icon.iconType == QStringLiteral("separator")) ? 1.0 : m_baseSize;
         icon.centerX = curX + itemW / 2.0;
         curX += itemW + GAP;
     }
@@ -312,29 +321,31 @@ void DockBridge::handleHover(double mouseX) {
         m_hoverTimer.start();
     }
 
-    for (size_t i = 0; i < m_icons.size(); ++i) {
-        auto& icon = m_icons[i];
-        double target = 1.0;
-        if (m_magnifyEnabled && m_maxScale > 1.01 &&
-            m_mouseX >= 0.0 && icon.iconType != QStringLiteral("separator")) {
-            const double dist = std::abs(m_mouseX - icon.centerX);
-            if (dist < INFLUENCE_R) {
-                const double norm = std::clamp(dist / INFLUENCE_R, 0.0, 1.0);
-                const double bell = (1.0 - norm * norm);
-                target = 1.0 + (m_maxScale - 1.0) * (bell * bell);
+    const double halfSlot = (m_baseSize / 2.0) + (GAP * 0.50);
+    if (m_mouseX >= 0.0) {
+        for (size_t i = 0; i < m_icons.size(); ++i) {
+            const auto& icon = m_icons[i];
+            if (icon.iconType != QStringLiteral("separator") &&
+                std::abs(m_mouseX - icon.centerX) <= halfSlot) {
+                m_hoveredIndex = static_cast<int>(i);
+                break;
             }
         }
+    }
+
+    const double elevScale = (m_maxScale > 1.01) ? m_maxScale : MAX_SCALE;
+    for (size_t i = 0; i < m_icons.size(); ++i) {
+        auto& icon = m_icons[i];
+        const bool isFocused = (icon.appState == DockIconAppState::RunningFocused);
+        const bool isHovered = (static_cast<int>(i) == m_hoveredIndex && m_magnifyEnabled);
+        const double target = (icon.iconType != QStringLiteral("separator") && (isFocused || isHovered))
+                                  ? elevScale
+                                  : 1.0;
 
         icon.scaleSpring.target = target;
         if (m_reducedMotion) {
             icon.scaleSpring.value = target;
             icon.scaleSpring.velocity = 0.0;
-        }
-
-        double scale = icon.scaleSpring.value;
-        double half = (m_baseSize * scale) / 2.0 + (GAP * 0.50);
-        if (icon.iconType != QStringLiteral("separator") && std::abs(m_mouseX - icon.centerX) <= half) {
-            m_hoveredIndex = static_cast<int>(i);
         }
     }
 
@@ -354,10 +365,14 @@ void DockBridge::resetHover() {
     if (m_hoverTimer.isActive()) {
         m_hoverTimer.stop();
     }
+    const double elevScale = (m_maxScale > 1.01) ? m_maxScale : MAX_SCALE;
     for (auto& icon : m_icons) {
-        icon.scaleSpring.target = 1.0;
+        const bool isFocused = (icon.iconType != QStringLiteral("separator") &&
+                                icon.appState == DockIconAppState::RunningFocused);
+        const double target = isFocused ? elevScale : 1.0;
+        icon.scaleSpring.target = target;
         if (m_reducedMotion) {
-            icon.scaleSpring.value = 1.0;
+            icon.scaleSpring.value = target;
             icon.scaleSpring.velocity = 0.0;
         }
     }
@@ -402,12 +417,6 @@ void DockBridge::tickAnimations(double dt) {
                 (nowMs - icon.launchStartMs) >= 8000) {
                 icon.isLaunching = false;
                 launchStateCleared = true;
-            } else {
-                animating = true;
-                if ((nowMs - icon.lastBounceHopMs) >= 620 && icon.bounceSpring.value < 0.06) {
-                    icon.bounceSpring.reset(0.42, 0.0);
-                    icon.lastBounceHopMs = nowMs;
-                }
             }
         }
         bool s = icon.scaleSpring.step(dt);
@@ -456,14 +465,315 @@ void DockBridge::attachModel(DockModel* model) {
     }
 
     connect(m_model, &DockModel::dockItemsChanged, this, &DockBridge::syncFromModel);
+    connect(m_model, &DockModel::minimizedWindowsChanged, this, &DockBridge::syncMinimizedWindows);
+    connect(m_model, &DockModel::hasMaximizedWindowsChanged, this, &DockBridge::onMaximizedWindowsChanged);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &DockBridge::syncFromModel);
     connect(m_model, &QAbstractItemModel::rowsInserted, this, &DockBridge::syncFromModel);
     connect(m_model, &QAbstractItemModel::rowsRemoved, this, &DockBridge::syncFromModel);
     connect(m_model, &QAbstractItemModel::rowsMoved, this, &DockBridge::syncFromModel);
     connect(m_model, &QAbstractItemModel::modelReset, this, &DockBridge::syncFromModel);
 
+    m_hasMaximizedWindows = m_model->hasMaximizedWindows();
     syncFromModel();
+    syncMinimizedWindows();
     updateTrashBadge();
+    emit effectiveAutoHideChanged();
+}
+
+void DockBridge::syncMinimizedWindows() {
+    if (!m_model) return;
+    const auto& list = m_model->minimizedWindows();
+    const int prevMinCount = static_cast<int>(m_minimizedList.size());
+
+    QVariantList flatOut;
+    flatOut.reserve(list.size());
+
+    const double chipH = restInTrayChipHeight();
+    m_restInTrayHeight = chipH + 14.0;
+    const double iconDim = std::clamp(chipH - 12.0, 22.0, 38.0);
+    const double slotW = chipH + 4.0;
+    const double chipGap = 8.0;
+    const double trayPad = 12.0;
+
+    struct GroupAccum {
+        QString key;
+        QString appId;
+        QString displayName;
+        QString iconType;
+        QString iconUrl;
+        qulonglong primaryHandleId{0};
+        QString firstTitle;
+        QVariantList windows;
+    };
+    std::vector<GroupAccum> groupOrder;
+    std::unordered_map<std::string, size_t> keyToIndex;
+
+    for (int i = 0; i < list.size(); ++i) {
+        const auto& w = list.at(i);
+        const QString titleText = !w.title.isEmpty() ? w.title : w.displayName;
+        const qulonglong handleId = static_cast<qulonglong>(reinterpret_cast<uintptr_t>(w.handle));
+
+        QVariantMap winMap;
+        winMap[QStringLiteral("handleId")]    = handleId;
+        winMap[QStringLiteral("appId")]       = w.appId;
+        winMap[QStringLiteral("displayName")] = w.displayName;
+        winMap[QStringLiteral("title")]       = titleText;
+        winMap[QStringLiteral("iconType")]    = w.iconType;
+        winMap[QStringLiteral("iconUrl")]     = w.iconUrl.toString();
+        winMap[QStringLiteral("chipWidth")]   = slotW;
+        winMap[QStringLiteral("chipHeight")]  = chipH;
+        winMap[QStringLiteral("iconSize")]    = iconDim;
+        flatOut.append(winMap);
+
+        QString normKey = w.appId.trimmed().toLower();
+        if (normKey.isEmpty()) {
+            normKey = w.displayName.trimmed().toLower();
+        }
+        if (normKey.isEmpty()) {
+            normKey = QStringLiteral("window");
+        }
+        const std::string stdKey = normKey.toStdString();
+        auto it = keyToIndex.find(stdKey);
+        if (it == keyToIndex.end()) {
+            keyToIndex[stdKey] = groupOrder.size();
+            GroupAccum g;
+            g.key = normKey;
+            g.appId = w.appId.isEmpty() ? normKey : w.appId;
+            g.displayName = w.displayName.isEmpty() ? titleText : w.displayName;
+            g.iconType = w.iconType;
+            g.iconUrl = w.iconUrl.toString();
+            g.primaryHandleId = handleId;
+            g.firstTitle = titleText;
+            g.windows.append(winMap);
+            groupOrder.push_back(std::move(g));
+        } else {
+            auto& existing = groupOrder[it->second];
+            existing.windows.append(winMap);
+            if (existing.iconUrl.isEmpty() && !w.iconUrl.isEmpty()) {
+                existing.iconUrl = w.iconUrl.toString();
+            }
+        }
+    }
+
+    QVariantList groupsOut;
+    groupsOut.reserve(static_cast<qsizetype>(groupOrder.size()));
+    double totalW = groupOrder.empty() ? 0.0 : (trayPad * 2.0);
+    for (size_t i = 0; i < groupOrder.size(); ++i) {
+        const auto& g = groupOrder[i];
+        QVariantMap gm;
+        gm[QStringLiteral("groupKey")]        = g.key;
+        gm[QStringLiteral("appId")]           = g.appId;
+        gm[QStringLiteral("displayName")]     = g.displayName;
+        gm[QStringLiteral("title")]           = g.firstTitle;
+        gm[QStringLiteral("iconType")]        = g.iconType;
+        gm[QStringLiteral("iconUrl")]         = g.iconUrl;
+        gm[QStringLiteral("count")]           = static_cast<int>(g.windows.size());
+        gm[QStringLiteral("primaryHandleId")] = g.primaryHandleId;
+        gm[QStringLiteral("windows")]         = g.windows;
+        gm[QStringLiteral("slotWidth")]       = slotW;
+        gm[QStringLiteral("slotHeight")]      = chipH;
+        gm[QStringLiteral("iconSize")]        = iconDim;
+        groupsOut.append(gm);
+
+        totalW += slotW;
+        if (i + 1 < groupOrder.size()) {
+            totalW += chipGap;
+        }
+    }
+
+    const double maxAllowedW = std::max(320.0, m_windowWidth - 48.0);
+    m_restInTrayWidth = std::min(totalW, maxAllowedW);
+    m_minimizedList = std::move(flatOut);
+    m_minimizedGroups = std::move(groupsOut);
+
+    if (m_trayPopup) {
+        if (m_minimizedList.isEmpty()) {
+            m_trayPopup->hideImmediate();
+        } else if (m_trayPopup->isOpen()) {
+            bool updated = false;
+            const QString activePopupKey = m_trayPopup->appId().trimmed().toLower();
+            for (const auto& v : m_minimizedGroups) {
+                const QVariantMap gm = v.toMap();
+                if (gm.value(QStringLiteral("appId")).toString().trimmed().toLower() == activePopupKey &&
+                    gm.value(QStringLiteral("count")).toInt() > 1) {
+                    m_trayPopup->showGroup(
+                        gm.value(QStringLiteral("appId")).toString(),
+                        gm.value(QStringLiteral("displayName")).toString(),
+                        gm.value(QStringLiteral("iconUrl")).toString(),
+                        gm.value(QStringLiteral("windows")).toList(),
+                        m_lastPopupAnchorX,
+                        m_lastPopupAnchorY);
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                m_trayPopup->hideImmediate();
+            }
+        }
+    }
+
+    if (m_dockWindow) {
+        const double trayW = m_restInTrayWidth > 0.0 ? m_restInTrayWidth : 120.0;
+        const int tripW = std::max(64, static_cast<int>(std::lround(trayW + 24.0)));
+        const int tripX = std::max(0, static_cast<int>(std::lround((m_windowWidth - tripW) * 0.5)));
+        m_dockWindow->setTripwireZone(tripX, tripW);
+    }
+
+    // Emit QML data & layout signals BEFORE showing/hiding window so QML sees current items
+    emit minimizedWindowsChanged();
+    emit layoutChanged();
+
+    if (m_minimizedList.isEmpty()) {
+        m_trayHovered = false;
+        m_idleHideTimer.stop();
+        if (m_autoHideState != 0) {
+            setAutoHideState(0);
+        }
+    } else if (static_cast<int>(m_minimizedList.size()) > prevMinCount) {
+        // Newly minimized window pops up immediately, then auto-hides after idle if enabled/maximized
+        setAutoHideState(0);
+        if (effectiveAutoHide() && !m_trayHovered) {
+            m_idleHideTimer.start(2400);
+        }
+    } else if (effectiveAutoHide() && !m_trayHovered &&
+               (!m_trayPopup || !m_trayPopup->isOpen()) &&
+               !m_idleHideTimer.isActive()) {
+        setAutoHideState(2);
+    }
+
+    if (m_dockWindow && m_dockWindow->restInTrayMode()) {
+        m_dockWindow->setRestInTrayVisible(!m_minimizedList.isEmpty());
+    }
+}
+
+void DockBridge::onMaximizedWindowsChanged(bool hasMaximized) {
+    if (m_hasMaximizedWindows == hasMaximized) return;
+    m_hasMaximizedWindows = hasMaximized;
+    emit effectiveAutoHideChanged();
+
+    if (m_minimizedList.isEmpty()) {
+        m_trayHovered = false;
+        m_idleHideTimer.stop();
+        if (m_autoHideState != 0) {
+            setAutoHideState(0);
+        }
+        return;
+    }
+
+    if (effectiveAutoHide()) {
+        if (!m_trayHovered && (!m_trayPopup || !m_trayPopup->isOpen())) {
+            m_idleHideTimer.stop();
+            setAutoHideState(2);
+        }
+    } else {
+        m_idleHideTimer.stop();
+        setAutoHideState(0);
+    }
+}
+
+void DockBridge::restoreMinimizedWindow(int index) {
+    if (m_model) {
+        m_model->restoreMinimizedWindow(index);
+    }
+}
+
+void DockBridge::closeMinimizedWindow(int index) {
+    if (m_model) {
+        m_model->closeMinimizedWindow(index);
+    }
+}
+
+void DockBridge::restoreMinimizedByHandle(qulonglong handleId) {
+    if (m_model) {
+        m_model->restoreMinimizedByHandle(handleId);
+    }
+}
+
+void DockBridge::closeMinimizedByHandle(qulonglong handleId) {
+    if (m_model) {
+        m_model->closeMinimizedByHandle(handleId);
+    }
+}
+
+void DockBridge::onTrayGroupClicked(int groupIndex, double screenCenterX, double screenTopY) {
+    if (groupIndex < 0 || groupIndex >= m_minimizedGroups.size()) return;
+    const QVariantMap gm = m_minimizedGroups.at(groupIndex).toMap();
+    const int cnt = gm.value(QStringLiteral("count")).toInt();
+    if (cnt <= 1) {
+        if (m_trayPopup) {
+            m_trayPopup->hideImmediate();
+        }
+        restoreMinimizedByHandle(gm.value(QStringLiteral("primaryHandleId")).toULongLong());
+        return;
+    }
+    const QString appId = gm.value(QStringLiteral("appId")).toString();
+    if (m_trayPopup) {
+        if (m_trayPopup->isOpen() && m_trayPopup->appId() == appId) {
+            m_trayPopup->hideImmediate();
+        } else {
+            m_lastPopupAnchorX = screenCenterX;
+            m_lastPopupAnchorY = screenTopY;
+            m_trayPopup->showGroup(
+                appId,
+                gm.value(QStringLiteral("displayName")).toString(),
+                gm.value(QStringLiteral("iconUrl")).toString(),
+                gm.value(QStringLiteral("windows")).toList(),
+                screenCenterX,
+                screenTopY);
+        }
+    }
+}
+
+void DockBridge::onTrayGroupHovered(int groupIndex, double screenCenterX, double screenTopY) {
+    m_trayHovered = true;
+    m_idleHideTimer.stop();
+    if (groupIndex < 0 || groupIndex >= m_minimizedGroups.size()) {
+        if (m_trayPopup) m_trayPopup->scheduleHide(180);
+        return;
+    }
+    const QVariantMap gm = m_minimizedGroups.at(groupIndex).toMap();
+    const int cnt = gm.value(QStringLiteral("count")).toInt();
+    if (cnt > 1 && m_trayPopup) {
+        m_lastPopupAnchorX = screenCenterX;
+        m_lastPopupAnchorY = screenTopY;
+        m_trayPopup->showGroup(
+            gm.value(QStringLiteral("appId")).toString(),
+            gm.value(QStringLiteral("displayName")).toString(),
+            gm.value(QStringLiteral("iconUrl")).toString(),
+            gm.value(QStringLiteral("windows")).toList(),
+            screenCenterX,
+            screenTopY);
+    } else if (m_trayPopup && m_trayPopup->isOpen()) {
+        m_trayPopup->scheduleHide(120);
+    }
+}
+
+void DockBridge::onTrayHoverExited() {
+    m_trayHovered = false;
+    if (m_trayPopup && m_trayPopup->isOpen()) {
+        m_trayPopup->scheduleHide(200);
+    }
+    if (effectiveAutoHide() && !m_minimizedList.isEmpty()) {
+        m_idleHideTimer.start(m_hasMaximizedWindows && !m_autoHideEnabled ? 350 : 2400);
+    }
+}
+
+void DockBridge::setTrayContainerHovered(bool hovered) {
+    m_trayHovered = hovered;
+    if (hovered) {
+        m_idleHideTimer.stop();
+        if (m_autoHideState != 0) {
+            setAutoHideState(0);
+        }
+    } else {
+        if (m_trayPopup && m_trayPopup->isOpen()) {
+            m_trayPopup->scheduleHide(200);
+        }
+        if (effectiveAutoHide() && !m_minimizedList.isEmpty()) {
+            m_idleHideTimer.start(m_hasMaximizedWindows && !m_autoHideEnabled ? 350 : 2400);
+        }
+    }
 }
 
 void DockBridge::syncFromModel() {
@@ -518,6 +828,19 @@ void DockBridge::syncFromModel() {
             icon.scaleSpring.reset(1.0, 1.0);
             icon.bounceSpring.reset(0.0, 0.0);
         }
+        if (icon.iconType != QStringLiteral("separator")) {
+            const double elevScale = (m_maxScale > 1.01) ? m_maxScale : MAX_SCALE;
+            const bool isFocused = (icon.appState == DockIconAppState::RunningFocused);
+            const bool isHovered = (static_cast<int>(newIcons.size()) == m_hoveredIndex && m_magnifyEnabled);
+            const double target = (isFocused || isHovered) ? elevScale : 1.0;
+            icon.scaleSpring.target = target;
+            if (m_reducedMotion) {
+                icon.scaleSpring.value = target;
+                icon.scaleSpring.velocity = 0.0;
+            } else if (std::abs(icon.scaleSpring.value - target) > 0.002) {
+                anyLaunching = true;
+            }
+        }
         if (icon.isLaunching) anyLaunching = true;
         newIcons.push_back(std::move(icon));
     }
@@ -564,7 +887,9 @@ void DockBridge::attachDockWindow(DockWindow* dockWindow) {
     m_dockWindow = dockWindow;
     if (!m_dockWindow) return;
 
-    if (m_autoHideEnabled) {
+    if (m_dockWindow->restInTrayMode()) {
+        m_dockWindow->setRestInTrayVisible(!m_minimizedList.isEmpty());
+    } else if (m_autoHideEnabled) {
         m_dockWindow->setAutoHideEnabled(m_autoHideEnabled);
     }
 
@@ -597,13 +922,27 @@ void DockBridge::attachStacksPopup(StacksPopup* popup) {
     m_stacksPopup->updateScreenGeometry(m_windowWidth, m_screenHeight);
 }
 
+void DockBridge::attachTrayPopup(RestInTrayPopup* trayPopup) {
+    if (m_trayPopup == trayPopup) return;
+    m_trayPopup = trayPopup;
+    if (!m_trayPopup) return;
+    m_trayPopup->updateScreenGeometry(m_windowWidth, m_screenHeight);
+}
+
 void DockBridge::setAutoHideEnabled(bool val) {
     if (m_autoHideEnabled != val) {
         m_autoHideEnabled = val;
         saveConfig();
         emit autoHideEnabledChanged(m_autoHideEnabled);
+        emit effectiveAutoHideChanged();
         if (m_dockWindow) {
             m_dockWindow->setAutoHideEnabled(m_autoHideEnabled);
+        }
+        if (effectiveAutoHide() && !m_minimizedList.isEmpty() && !m_trayHovered) {
+            m_idleHideTimer.start(2400);
+        } else if (!effectiveAutoHide()) {
+            m_idleHideTimer.stop();
+            setAutoHideState(0);
         }
         if (!m_applyingFromSettings) {
             QDBusConnection bus = QDBusConnection::sessionBus();
@@ -633,6 +972,7 @@ void DockBridge::setIconSizeInternal(int size) {
     if (std::abs(m_baseSize - clamped) >= 0.5) {
         m_baseSize = clamped;
         recomputeLayout(true);
+        syncMinimizedWindows();
         emit layoutChanged();
         emit iconsChanged();
     }
@@ -671,6 +1011,7 @@ void DockBridge::setMaxScaleInternal(double scale) {
 void DockBridge::setShowIndicatorsInternal(bool enabled) {
     if (m_showIndicators != enabled) {
         m_showIndicators = enabled;
+        syncMinimizedWindows();
         emit dockPreferencesChanged();
     }
 }
@@ -687,6 +1028,7 @@ void DockBridge::setAutoHideState(int val) {
     if (m_autoHideState != val) {
         m_autoHideState = val;
         if (m_autoHideState == 2) {
+            m_trayHovered = false;
             resetHover();
         }
         emit autoHideStateChanged(m_autoHideState);
@@ -703,6 +1045,9 @@ void DockBridge::requestHide() {
 
 void DockBridge::requestReveal() {
     setAutoHideState(0); // Visible
+    if (effectiveAutoHide() && !m_minimizedList.isEmpty() && !m_trayHovered) {
+        m_idleHideTimer.start(2200);
+    }
     emit revealRequested();
 }
 
@@ -1241,11 +1586,25 @@ void DockBridge::spawnApp(const QString& execCmd) {
 }
 
 void DockBridge::updateIconState(const QString& appId, DockIconAppState state) {
-    for (auto& icon : m_icons) {
+    const double elevScale = (m_maxScale > 1.01) ? m_maxScale : MAX_SCALE;
+    bool needAnim = false;
+    for (size_t i = 0; i < m_icons.size(); ++i) {
+        auto& icon = m_icons[i];
         if (icon.appId == appId) {
             icon.appState = state;
             if (state != DockIconAppState::NotRunning) {
                 icon.isLaunching = false;
+            }
+            if (icon.iconType != QStringLiteral("separator")) {
+                const bool isHovered = (static_cast<int>(i) == m_hoveredIndex && m_magnifyEnabled);
+                const double target = (state == DockIconAppState::RunningFocused || isHovered) ? elevScale : 1.0;
+                icon.scaleSpring.target = target;
+                if (m_reducedMotion) {
+                    icon.scaleSpring.value = target;
+                    icon.scaleSpring.velocity = 0.0;
+                } else {
+                    needAnim = true;
+                }
             }
             emit iconsChanged();
             if (m_dockAdaptor) {
@@ -1253,6 +1612,9 @@ void DockBridge::updateIconState(const QString& appId, DockIconAppState state) {
             }
             break;
         }
+    }
+    if (needAnim) {
+        requestAnimation();
     }
 }
 

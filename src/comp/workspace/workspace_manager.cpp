@@ -52,6 +52,20 @@ uint32_t WorkspaceManager::active_workspace_id() const noexcept {
     return m_active_id;
 }
 
+void WorkspaceManager::update_fullscreen_space_label(uint64_t window_id, const std::string& label) {
+    uint32_t fs_id = find_fullscreen_space_for_window(window_id);
+    if (fs_id == 0) return;
+    Workspace* ws = get_workspace(fs_id);
+    if (!ws) return;
+    const std::string clean = label.empty() ? std::string("Fullscreen") : label;
+    if (ws->name != clean) {
+        ws->name = clean;
+        if (ws->id == m_active_id) {
+            notify_state_changed();
+        }
+    }
+}
+
 int32_t WorkspaceManager::workspace_slot(uint32_t workspace_id) const noexcept {
     for (size_t i = 0; i < m_workspaces.size(); ++i) {
         if (m_workspaces[i].id == workspace_id) {

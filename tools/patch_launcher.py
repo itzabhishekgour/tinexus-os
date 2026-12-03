@@ -23,7 +23,7 @@ header = content[:idx]  # everything before main
 NEW_MAIN = r'''
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LauncherWidget — full custom-painted spotlight palette
+// LauncherWidget — full custom-painted Tinexus Search palette
 // ─────────────────────────────────────────────────────────────────────────────
 #include <txui/widgets/Widget.hpp>
 

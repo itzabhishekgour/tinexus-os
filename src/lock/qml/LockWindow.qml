@@ -1,5 +1,5 @@
 // ============================================================================
-// LockWindow.qml — Qt6 / QML Lock Screen with LiquidGlass & PAM Integration
+// LockWindow.qml — Qt6 / QML Lock Screen with JellyFluid & PAM Integration
 // Ref: Design Doc §6.1 (60px blur, 80% saturation, 70% brightness)
 // ============================================================================
 import QtQuick
@@ -50,7 +50,7 @@ Window {
         }
 
         // ── Full-Screen Frosted Glass Material ──────────────────────
-        LiquidGlass {
+        JellyFluid {
             id: bgGlass
             anchors.fill: parent
             materialType: "fullscreen"

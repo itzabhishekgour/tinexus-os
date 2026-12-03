@@ -8,8 +8,8 @@
 
 namespace txui {
 
-// ChromeWidget wraps any content widget with a macOS-style title bar
-// (traffic light close/minimize/maximize buttons) and rounded-corner frame.
+// ChromeWidget wraps any content widget with a Tinexus title bar
+// (window close/minimize/maximize controls) and rounded-corner frame.
 class ChromeWidget : public Widget {
 public:
     using ResizeCallback = std::function<void(uint32_t edges, uint32_t serial)>;

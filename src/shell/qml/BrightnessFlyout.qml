@@ -34,7 +34,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             anchors.fill: parent
             materialType: "popover"
             cornerRadius: 14

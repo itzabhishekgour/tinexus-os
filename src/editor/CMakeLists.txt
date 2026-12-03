@@ -30,18 +30,31 @@ target_link_libraries(tinexus-edit PRIVATE
 
 set(TINEXUS_EDITOR_QML_SRC "${CMAKE_CURRENT_SOURCE_DIR}/qml")
 set(TINEXUS_EDITOR_QML_DEST "${CMAKE_BINARY_DIR}/bin/qml/editor")
+set(TINEXUS_COMMON_QML_DEST "${CMAKE_BINARY_DIR}/bin/common/qml")
 add_custom_command(TARGET tinexus-edit POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_EDITOR_QML_DEST}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_COMMON_QML_DEST}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TINEXUS_EDITOR_QML_SRC}/EditorWindow.qml"
-        "${CMAKE_SOURCE_DIR}/src/common/qml/MacTrafficLights.qml"
         "${TINEXUS_EDITOR_QML_DEST}/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
+        "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-edit QML files to ${TINEXUS_EDITOR_QML_DEST}"
 )
 
 install(TARGETS tinexus-edit RUNTIME DESTINATION bin)
 install(FILES
     "${TINEXUS_EDITOR_QML_SRC}/EditorWindow.qml"
-    "${CMAKE_SOURCE_DIR}/src/common/qml/MacTrafficLights.qml"
-    DESTINATION share/tinexus-edit/qml
+    DESTINATION share/tinexus/editor/qml
+)
+install(FILES
+    "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
+    DESTINATION share/tinexus/common/qml
 )

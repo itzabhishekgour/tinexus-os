@@ -1,6 +1,6 @@
 // ============================================================================
-// DockItem.qml — Tinexus Dock: Icon Cell with Pure QML Fisheye Magnification
-// Slice 4: Pure QML cosine curve math, SmoothedAnimation lag, LiquidGlass style.
+// DockItem.qml — TinexusDock: Crisp Single-Icon Elevation & Launch Pulse Ring
+// Slice 4: 1.16x hovered/active icon scale, -5px lift, active accent pill.
 // Ref: Architecture Blueprint §5.1, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================
 import QtQuick
@@ -85,7 +85,7 @@ Item {
         }
     }
 
-    // Direct 60Hz/120Hz lockstep scale driven by DockBridge parabolic spring math
+    // Direct 60Hz/120Hz scale driven by DockBridge elevation state
     readonly property real scaleFactor: Math.max(1.0, externalScale)
 
     // ── Derived geometry ─────────────────────────────────────────────────────
@@ -162,8 +162,44 @@ Item {
         }
     }
 
+    // Aura accent radial pulse ring during app launch until window maps
+    Rectangle {
+        id: launchPulseRing
+        anchors.centerIn: parent
+        width:  iconSize + 10
+        height: iconSize + 10
+        radius: (iconSize + 10) * 0.5
+        color:  "transparent"
+        border.color: root.acc.primary
+        border.width: 2
+        visible: root.isLaunching && root.iconType !== "separator"
+        scale: 0.92
+        opacity: 0.0
+
+        ParallelAnimation {
+            running: launchPulseRing.visible
+            loops: Animation.Infinite
+            NumberAnimation {
+                target: launchPulseRing
+                property: "scale"
+                from: 0.92
+                to: 1.32
+                duration: 950
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: launchPulseRing
+                property: "opacity"
+                from: 0.85
+                to: 0.0
+                duration: 950
+                easing.type: Easing.OutCubic
+            }
+        }
+    }
+
     // ────────────────────────────────────────────────────────────────────────
-    // 3. Icon Background — LiquidGlass material per app type
+    // 3. Icon Background — JellyFluid material per app type
     // ────────────────────────────────────────────────────────────────────────
     Rectangle {
         id: iconBg
@@ -470,58 +506,7 @@ Item {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 4. Running App Floor Reflection & Soft Glow (Item #4)
-    // ────────────────────────────────────────────────────────────────────────
-    Item {
-        id: runningGlow
-        anchors.top:              parent.bottom
-        anchors.topMargin:        0
-        anchors.horizontalCenter: parent.horizontalCenter
-        width:                    iconSize * 0.82
-        height:                   8
-        visible:                  root.isRunning && root.iconType !== "separator"
-        z:                        -1
-
-        // Diffuse luminous reflection pool
-        Rectangle {
-            anchors.fill: parent
-            radius:       height / 2.0
-            opacity:      root.isActive ? 0.45 : 0.24
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop {
-                    position: 0.0
-                    color: {
-                        switch (root.iconType) {
-                        case "folder":   return Qt.rgba(0.17, 0.49, 0.91, 0.70)
-                        case "gear":     return Qt.rgba(0.65, 0.65, 0.70, 0.50)
-                        case "barchart": return Qt.rgba(0.18, 0.80, 0.42, 0.65)
-                        case "firefox":  return Qt.rgba(1.00, 0.45, 0.05, 0.70)
-                        case "package":  return Qt.rgba(0.04, 0.49, 1.00, 0.70)
-                        default:         return Qt.rgba(0.18, 0.80, 0.42, 0.60) // terminal
-                        }
-                    }
-                }
-                GradientStop { position: 1.0; color: "transparent" }
-            }
-            Behavior on opacity { NumberAnimation { duration: 180 } }
-        }
-
-        // Specular glass floor reflection streak
-        Rectangle {
-            anchors.top:              parent.top
-            anchors.horizontalCenter: parent.horizontalCenter
-            width:                    parent.width * 0.60
-            height:                   1.5
-            radius:                   1
-            opacity:                  root.isActive ? 0.60 : 0.30
-            color:                    Qt.rgba(1.0, 1.0, 1.0, 0.70)
-            Behavior on opacity { NumberAnimation { duration: 180 } }
-        }
-    }
-
-    // ────────────────────────────────────────────────────────────────────────
-    // 5. Running Indicator Dots — anchored to dock pill floor
+    // 4. Running Indicator Pill & Dots — anchored cleanly to dock pill floor
     // ────────────────────────────────────────────────────────────────────────
     Row {
         id: dotRow
@@ -531,34 +516,34 @@ Item {
         visible:                  root.showIndicators && root.isRunning && root.iconType !== "separator"
 
         Repeater {
-            model: root.isRunning ? Math.min(3, Math.max(1, root.toplevelCount)) : 0
+            model: root.isActive ? 1 : (root.isRunning ? Math.min(3, Math.max(1, root.toplevelCount)) : 0)
 
             Item {
-                width:  10
-                height: 10
+                width:  root.isActive ? 22 : 8
+                height: 8
 
-                // Soft halo (focused only)
+                // Soft halo (active focused app only)
                 Rectangle {
                     anchors.centerIn: parent
-                    width:   10
-                    height:  10
-                    radius:  5
+                    width:   22
+                    height:  7
+                    radius:  3.5
                     color:   root.isActive ? root.acc.selected_tint : "transparent"
                     visible: root.isActive
 
                     Behavior on color { ColorAnimation { duration: 180 } }
                 }
 
-                // Core dot
+                // Core active accent pill or muted background pill
                 Rectangle {
                     anchors.centerIn: parent
-                    width:   root.isActive ? 5 : 4
-                    height:  width
-                    radius:  width / 2.0
+                    width:   root.isActive ? 18 : 5
+                    height:  root.isActive ? 3.5 : 3
+                    radius:  height / 2.0
                     color:   root.isActive ? root.acc.primary
                              : (root.appState === 3 ? root.pal.textDisabled : root.pal.textSecondary)
 
-                    Behavior on width { NumberAnimation { duration: 150 } }
+                    Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                     Behavior on color { ColorAnimation  { duration: 180 } }
                 }
             }

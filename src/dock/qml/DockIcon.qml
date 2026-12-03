@@ -1,6 +1,6 @@
 // ============================================================================
-// DockIcon.qml — Tinexus Dock: Icon Cell with Pure QML Fisheye Magnification
-// Slice 4: Pure QML cosine curve math, SmoothedAnimation lag, LiquidGlass style.
+// DockIcon.qml — TinexusDock: Crisp Icon Cell with Single-Icon Elevation
+// Slice 4: Single-icon 1.16x elevation, SmoothedAnimation, JellyFluid style.
 // Ref: Architecture Blueprint §5.1, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================
 import QtQuick
@@ -30,12 +30,12 @@ Item {
     // ── Slice 6: Wayland File Drag-and-Drop Drop Target ─────────────────────
     property bool isDropTarget:   false
 
-    // ── Slice 4: Pure QML Fisheye Math Inputs ────────────────────────────────
+    // ── Slice 4: Single-Icon Elevation Inputs ────────────────────────────────
     property real cursorX:       -1.0
     property bool mouseInDock:   false
     property real centerX:       0.0
     property real magnifySpread: 130.0
-    property real maxScale:      1.35
+    property real maxScale:      1.16
 
     signal clicked()
     signal contextMenuRequested()
@@ -55,16 +55,8 @@ Item {
         }
     }
 
-    // ── 1. Pure QML Fisheye Math (Cosine curve, zero timers) ─────────────────
-    readonly property real distanceToCursor: mouseInDock ? Math.abs(centerX - cursorX) : 999999.0
-
-    readonly property real targetScale: {
-        if (!mouseInDock || distanceToCursor >= magnifySpread) return 1.0
-        // Normalized distance t in [0.0, 1.0] where 1.0 is directly under cursor
-        const t = 1.0 - (distanceToCursor / magnifySpread)
-        // Cosine bell curve: cos((1 - t) * PI * 0.5)
-        return 1.0 + (maxScale - 1.0) * Math.cos((1.0 - t) * Math.PI * 0.5)
-    }
+    // ── 1. Single-Icon Elevation Math (Flat 2D, no neighbor wave) ───────────
+    readonly property real targetScale: (isHovered || isActive) ? maxScale : 1.0
 
     // SmoothedAnimation applies natural physics-based lag behind cursor
     property real scaleFactor: targetScale
@@ -151,7 +143,7 @@ Item {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 3. Icon Background — LiquidGlass material per app type
+    // 3. Icon Background — JellyFluid material per app type
     // ────────────────────────────────────────────────────────────────────────
     Rectangle {
         id: iconBg

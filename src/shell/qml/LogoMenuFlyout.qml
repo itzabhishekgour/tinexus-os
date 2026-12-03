@@ -1,5 +1,5 @@
 // ============================================================================
-// LogoMenuFlyout.qml — Tinexus Logo Menu Flyout with LiquidGlass
+// LogoMenuFlyout.qml — Tinexus Logo Menu Flyout with JellyFluid
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -24,7 +24,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             id: bg
             anchors.fill: parent
             materialType: "popover"

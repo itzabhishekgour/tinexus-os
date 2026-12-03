@@ -174,7 +174,7 @@ ScrollView {
                                 opacity: 0.55
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: brightnessSlider
                                 width: 210
                                 from: 10
@@ -216,7 +216,7 @@ ScrollView {
                               : "Apply warm color curve to reduce eye strain"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.nightLight
                         onToggled: (val) => bridge.setNightLight(val)
                     }
@@ -261,7 +261,7 @@ ScrollView {
                                 opacity: bridge.nightLight ? 0.9 : 0.45
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: nightLightTempSlider
                                 width: 170
                                 from: 2700
@@ -307,7 +307,7 @@ ScrollView {
                     subtitle: bridge.vrrSupported ? "Adaptive sync supported by active display" : "Fixed refresh display (hardware VRR unsupported)"
                     showSeparator: false
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.vrrEnabled
                         enabled: bridge.vrrSupported
                         onToggled: (val) => bridge.setVrrEnabled(val)

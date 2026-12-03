@@ -43,7 +43,7 @@ Item {
         visible: status === Image.Ready
     }
 
-    // ── 1. Folder Icon (macOS Finder Style Fallback) ─────────────
+    // ── 1. Folder Icon (Tinexus Files Style Fallback) ────────────
     Item {
         anchors.centerIn: parent
         width: root.iconSize * 0.90

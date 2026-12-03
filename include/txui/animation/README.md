@@ -1,7 +1,7 @@
 # txui::animation — Natural Spring Physics & Fluid Motion Engine
 
 > **Module**: `txui::animation`  
-> **Responsibility**: Apple-style spring physics solvers, tweens, keyframes, and frame schedulers.
+> **Responsibility**: Tinexus physical spring solvers, tweens, keyframes, and frame schedulers.
 
 ## Allowed Dependencies
 - `txui::core`, `txui::math`, `txui::graphics`, `txui::render`, `txui::layout`, `txui::input`.

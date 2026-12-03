@@ -86,18 +86,11 @@ void DockWidget::reset_hover() {
 }
 
 bool DockWidget::tick_animations(double dt) {
-    bool animating = false;
+        bool animating = false;
     for (size_t i = 0; i < m_icons.size(); ++i) {
         auto& icon = m_icons[i];
-        double target_scale = 1.0;
-        if (m_mouse_x >= 0) {
-            double dist = std::abs(m_mouse_x - icon.center_x);
-            if (dist < INFLUENCE_R) {
-                double norm = dist / INFLUENCE_R;
-                double falloff = (std::cos(M_PI * norm) + 1.0) / 2.0;
-                target_scale = 1.0 + (MAX_SCALE - 1.0) * falloff;
-            }
-        }
+        const bool is_hovered = (static_cast<int>(i) == m_hovered_idx);
+        double target_scale = is_hovered ? DockWidget::MAX_SCALE : 1.0;
         icon.scale_spring.target = target_scale;
         bool s = icon.scale_spring.step(dt);
         bool b = icon.bounce_offset_spring.step(dt);

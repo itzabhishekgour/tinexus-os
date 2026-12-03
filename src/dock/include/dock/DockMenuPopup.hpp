@@ -1,7 +1,7 @@
 // ============================================================================
 // DockMenuPopup.hpp — Layer-Shell Context Menu Overlay for tinexus-dock (Slice 3)
 // Creates an independent zwlr_layer_shell_v1 surface on LayerOverlay to host
-// DockContextMenu.qml with LiquidGlass styling, precise HiDPI screen space
+// DockContextMenu.qml with JellyFluid styling, precise HiDPI screen space
 // coordinates, outside-click dismissal, and keyboard accessibility.
 // Ref: Architecture Blueprint §1.1, Decision B, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================

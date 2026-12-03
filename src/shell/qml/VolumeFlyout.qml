@@ -1,5 +1,5 @@
 // ============================================================================
-// VolumeFlyout.qml — Tactile Control-Center Pill Sound Flyout with LiquidGlass
+// VolumeFlyout.qml — Tactile Control-Center Pill Sound Flyout with JellyFluid
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -36,7 +36,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             anchors.fill: parent
             materialType: "popover"
             cornerRadius: 14

@@ -64,8 +64,15 @@ DecorationTheme DecorationTheme::preset_for_mode(bool dark_mode) {
         th.divider_inactive[0] = 0.831f; th.divider_inactive[1] = 0.820f; th.divider_inactive[2] = 0.784f; th.divider_inactive[3] = 1.0f;
         th.border_active[0] = 0.788f; th.border_active[1] = 0.776f; th.border_active[2] = 0.741f; th.border_active[3] = 1.0f;
         th.border_inactive[0] = 0.871f; th.border_inactive[1] = 0.863f; th.border_inactive[2] = 0.835f; th.border_inactive[3] = 1.0f;
-        th.inactive_fill[0] = 0.78f; th.inactive_fill[1] = 0.77f; th.inactive_fill[2] = 0.74f; th.inactive_fill[3] = 1.0f;
-        th.inactive_border[0] = 0.68f; th.inactive_border[1] = 0.67f; th.inactive_border[2] = 0.64f; th.inactive_border[3] = 1.0f;
+        th.control_stroke[0] = 0.369f; th.control_stroke[1] = 0.361f; th.control_stroke[2] = 0.337f; th.control_stroke[3] = 1.0f; // #5E5C56
+        th.close_fill[0] = 0.863f; th.close_fill[1] = 0.149f; th.close_fill[2] = 0.149f; th.close_fill[3] = 1.0f; // #DC2626
+        th.close_border[0] = 0.863f; th.close_border[1] = 0.149f; th.close_border[2] = 0.149f; th.close_border[3] = 1.0f;
+        th.min_fill[0] = 0.082f; th.min_fill[1] = 0.502f; th.min_fill[2] = 0.239f; th.min_fill[3] = 1.0f;     // #15803D
+        th.min_border[0] = 0.082f; th.min_border[1] = 0.502f; th.min_border[2] = 0.239f; th.min_border[3] = 1.0f;
+        th.max_fill[0] = 0.851f; th.max_fill[1] = 0.467f; th.max_fill[2] = 0.024f; th.max_fill[3] = 1.0f;     // #D97706
+        th.max_border[0] = 0.851f; th.max_border[1] = 0.467f; th.max_border[2] = 0.024f; th.max_border[3] = 1.0f;
+        th.inactive_fill[0] = 0.604f; th.inactive_fill[1] = 0.592f; th.inactive_fill[2] = 0.561f; th.inactive_fill[3] = 1.0f; // #9A978F
+        th.inactive_border[0] = 0.604f; th.inactive_border[1] = 0.592f; th.inactive_border[2] = 0.561f; th.inactive_border[3] = 1.0f;
     }
     return th;
 }
@@ -166,7 +173,8 @@ void TinexusWindowFrame::update_geometry(int32_t w, int32_t h) {
 
     const int32_t total_w = client_width + 2;
     const int32_t total_h = client_height + DecorationAssetCache::kTitlebarHeight + 2;
-    constexpr int32_t R = DecorationAssetCache::kCornerRadius;
+    const bool sharp = (is_maximized || is_fullscreen);
+    const int32_t R = sharp ? 0 : DecorationAssetCache::kCornerRadius;
     constexpr int32_t M_X = DecorationAssetCache::kShadowSide;
     constexpr int32_t M_T = DecorationAssetCache::kShadowTop;
     constexpr int32_t M_B = DecorationAssetCache::kShadowBottom;
@@ -175,40 +183,59 @@ void TinexusWindowFrame::update_geometry(int32_t w, int32_t h) {
 
     const int32_t top_inner_w = std::max(0, total_w - 2 * R);
     if (corner_tl) {
+        wlr_scene_node_set_enabled(&corner_tl->node, !sharp && !is_fullscreen);
         wlr_scene_node_set_position(&corner_tl->node, 0, 0);
-        wlr_scene_buffer_set_dest_size(corner_tl, R, R);
+        wlr_scene_buffer_set_dest_size(corner_tl, std::max(1, R), std::max(1, R));
     }
     if (corner_tr) {
+        wlr_scene_node_set_enabled(&corner_tr->node, !sharp && !is_fullscreen);
         wlr_scene_node_set_position(&corner_tr->node, total_w - R, 0);
-        wlr_scene_buffer_set_dest_size(corner_tr, R, R);
+        wlr_scene_buffer_set_dest_size(corner_tr, std::max(1, R), std::max(1, R));
+    }
+    if (corner_bl) {
+        wlr_scene_node_set_enabled(&corner_bl->node, !sharp && !is_fullscreen);
+        wlr_scene_node_set_position(&corner_bl->node, 0, std::max(0, total_h - R));
+        wlr_scene_buffer_set_dest_size(corner_bl, std::max(1, R), std::max(1, R));
+    }
+    if (corner_br) {
+        wlr_scene_node_set_enabled(&corner_br->node, !sharp && !is_fullscreen);
+        wlr_scene_node_set_position(&corner_br->node, std::max(0, total_w - R), std::max(0, total_h - R));
+        wlr_scene_buffer_set_dest_size(corner_br, std::max(1, R), std::max(1, R));
     }
     if (border_top) {
         wlr_scene_rect_set_size(border_top, top_inner_w, 1);
         wlr_scene_node_set_position(&border_top->node, R, 0);
     }
     if (titlebar_top_bg) {
-        wlr_scene_rect_set_size(titlebar_top_bg, top_inner_w, R - 1);
+        wlr_scene_node_set_enabled(&titlebar_top_bg->node, !sharp && !is_fullscreen);
+        wlr_scene_rect_set_size(titlebar_top_bg, std::max(1, top_inner_w), std::max(1, R - 1));
         wlr_scene_node_set_position(&titlebar_top_bg->node, R, 1);
     }
     if (titlebar_bg) {
-        wlr_scene_rect_set_size(titlebar_bg, total_w - 2, DecorationAssetCache::kTitlebarHeight - R);
-        wlr_scene_node_set_position(&titlebar_bg->node, 1, R);
+        const int32_t bg_y = sharp ? 1 : R;
+        const int32_t bg_h = std::max(1, DecorationAssetCache::kTitlebarHeight - bg_y);
+        wlr_scene_rect_set_size(titlebar_bg, total_w - 2, bg_h);
+        wlr_scene_node_set_position(&titlebar_bg->node, 1, bg_y);
     }
     if (titlebar_divider) {
         wlr_scene_rect_set_size(titlebar_divider, total_w - 2, 1);
         wlr_scene_node_set_position(&titlebar_divider->node, 1, 28);
     }
     if (border_bottom) {
-        wlr_scene_rect_set_size(border_bottom, total_w, 1);
-        wlr_scene_node_set_position(&border_bottom->node, 0, total_h - 1);
+        wlr_scene_rect_set_size(border_bottom, std::max(1, top_inner_w), 1);
+        wlr_scene_node_set_position(&border_bottom->node, R, total_h - 1);
     }
     if (border_left) {
-        wlr_scene_rect_set_size(border_left, 1, total_h - R);
+        wlr_scene_rect_set_size(border_left, 1, std::max(1, total_h - 2 * R));
         wlr_scene_node_set_position(&border_left->node, 0, R);
     }
     if (border_right) {
-        wlr_scene_rect_set_size(border_right, 1, total_h - R);
+        wlr_scene_rect_set_size(border_right, 1, std::max(1, total_h - 2 * R));
         wlr_scene_node_set_position(&border_right->node, total_w - 1, R);
+    }
+    if (controls_tree) {
+        const int32_t strip_x = std::max(8, total_w - DecorationAssetCache::kControlMarginRight - DecorationAssetCache::kControlStripWidth);
+        wlr_scene_node_set_position(&controls_tree->node, strip_x, DecorationAssetCache::kControlTop);
     }
 
     const int32_t span_x = std::max(1, total_w - 2 * IN);
@@ -264,11 +291,13 @@ void TinexusWindowFrame::refresh_visual_buffers() {
 
     if (corner_tl) wlr_scene_buffer_set_buffer(corner_tl, assets.corner_tl(is_active));
     if (corner_tr) wlr_scene_buffer_set_buffer(corner_tr, assets.corner_tr(is_active));
+    if (corner_bl) wlr_scene_buffer_set_buffer(corner_bl, assets.corner_bl(is_active));
+    if (corner_br) wlr_scene_buffer_set_buffer(corner_br, assets.corner_br(is_active));
 
     using BK = DecorationAssetCache::ButtonKind;
-    if (btn_close) wlr_scene_buffer_set_buffer(btn_close, assets.traffic_button(BK::Close, is_active, traffic_hovered));
-    if (btn_min)   wlr_scene_buffer_set_buffer(btn_min, assets.traffic_button(BK::Minimize, is_active, traffic_hovered));
-    if (btn_max)   wlr_scene_buffer_set_buffer(btn_max, assets.traffic_button(BK::Maximize, is_active, traffic_hovered));
+    if (btn_max)   wlr_scene_buffer_set_buffer(btn_max,   assets.control_button(BK::Maximize, is_active, hovered_control == HitTarget::MaximizeButton));
+    if (btn_min)   wlr_scene_buffer_set_buffer(btn_min,   assets.control_button(BK::Minimize, is_active, hovered_control == HitTarget::MinimizeButton));
+    if (btn_close) wlr_scene_buffer_set_buffer(btn_close, assets.control_button(BK::Close,    is_active, hovered_control == HitTarget::CloseButton));
 
     update_geometry(client_width, client_height);
 }
@@ -305,31 +334,37 @@ void TinexusWindowFrame::set_active(bool active) {
     refresh_visual_buffers();
 }
 
-void TinexusWindowFrame::set_traffic_hovered(bool hovered) {
-    if (traffic_hovered == hovered) return;
-    traffic_hovered = hovered;
+void TinexusWindowFrame::set_hovered_control(HitTarget hovered) {
+    if (hovered != HitTarget::CloseButton && hovered != HitTarget::MinimizeButton && hovered != HitTarget::MaximizeButton) {
+        hovered = HitTarget::None;
+    }
+    if (hovered_control == hovered) return;
+    hovered_control = hovered;
     const auto& assets = TinexusDecorationManager::instance().assets();
     if (!assets.is_ready()) return;
 
     using BK = DecorationAssetCache::ButtonKind;
-    if (btn_close) wlr_scene_buffer_set_buffer(btn_close, assets.traffic_button(BK::Close, is_active, traffic_hovered));
-    if (btn_min)   wlr_scene_buffer_set_buffer(btn_min, assets.traffic_button(BK::Minimize, is_active, traffic_hovered));
-    if (btn_max)   wlr_scene_buffer_set_buffer(btn_max, assets.traffic_button(BK::Maximize, is_active, traffic_hovered));
+    if (btn_max)   wlr_scene_buffer_set_buffer(btn_max,   assets.control_button(BK::Maximize, is_active, hovered_control == HitTarget::MaximizeButton));
+    if (btn_min)   wlr_scene_buffer_set_buffer(btn_min,   assets.control_button(BK::Minimize, is_active, hovered_control == HitTarget::MinimizeButton));
+    if (btn_close) wlr_scene_buffer_set_buffer(btn_close, assets.control_button(BK::Close,    is_active, hovered_control == HitTarget::CloseButton));
 }
 
 void TinexusWindowFrame::set_fullscreen(bool fullscreen) {
     is_fullscreen = fullscreen;
 
     const bool show_decor = !fullscreen;
+    const bool show_rounded = !fullscreen && !is_maximized;
     const bool show_shadow = (!fullscreen && !is_maximized);
 
     if (shadow_tree) wlr_scene_node_set_enabled(&shadow_tree->node, show_shadow);
-    if (corner_tl) wlr_scene_node_set_enabled(&corner_tl->node, show_decor);
-    if (corner_tr) wlr_scene_node_set_enabled(&corner_tr->node, show_decor);
-    if (titlebar_top_bg) wlr_scene_node_set_enabled(&titlebar_top_bg->node, show_decor);
+    if (corner_tl) wlr_scene_node_set_enabled(&corner_tl->node, show_rounded);
+    if (corner_tr) wlr_scene_node_set_enabled(&corner_tr->node, show_rounded);
+    if (corner_bl) wlr_scene_node_set_enabled(&corner_bl->node, show_rounded);
+    if (corner_br) wlr_scene_node_set_enabled(&corner_br->node, show_rounded);
+    if (titlebar_top_bg) wlr_scene_node_set_enabled(&titlebar_top_bg->node, show_rounded);
     if (titlebar_bg) wlr_scene_node_set_enabled(&titlebar_bg->node, show_decor);
     if (titlebar_divider) wlr_scene_node_set_enabled(&titlebar_divider->node, show_decor);
-    if (traffic_tree) wlr_scene_node_set_enabled(&traffic_tree->node, show_decor);
+    if (controls_tree) wlr_scene_node_set_enabled(&controls_tree->node, show_decor);
     if (border_top) wlr_scene_node_set_enabled(&border_top->node, show_decor);
     if (border_bottom) wlr_scene_node_set_enabled(&border_bottom->node, show_decor);
     if (border_left) wlr_scene_node_set_enabled(&border_left->node, show_decor);
@@ -338,13 +373,21 @@ void TinexusWindowFrame::set_fullscreen(bool fullscreen) {
     if (client_tree) {
         wlr_scene_node_set_position(&client_tree->node, fullscreen ? 0 : 1, fullscreen ? 0 : 29);
     }
+    update_geometry(client_width, client_height);
 }
 
 void TinexusWindowFrame::set_maximized(bool maximized) {
     is_maximized = maximized;
+    const bool show_rounded = !is_fullscreen && !is_maximized;
     if (shadow_tree) {
-        wlr_scene_node_set_enabled(&shadow_tree->node, !is_fullscreen && !is_maximized);
+        wlr_scene_node_set_enabled(&shadow_tree->node, show_rounded);
     }
+    if (corner_tl) wlr_scene_node_set_enabled(&corner_tl->node, show_rounded);
+    if (corner_tr) wlr_scene_node_set_enabled(&corner_tr->node, show_rounded);
+    if (corner_bl) wlr_scene_node_set_enabled(&corner_bl->node, show_rounded);
+    if (corner_br) wlr_scene_node_set_enabled(&corner_br->node, show_rounded);
+    if (titlebar_top_bg) wlr_scene_node_set_enabled(&titlebar_top_bg->node, show_rounded);
+    update_geometry(client_width, client_height);
 }
 
 void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
@@ -352,6 +395,8 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
     if (scale >= 0.9999 && op >= 0.999f) {
         if (corner_tl) wlr_scene_buffer_set_opacity(corner_tl, 1.0f);
         if (corner_tr) wlr_scene_buffer_set_opacity(corner_tr, 1.0f);
+        if (corner_bl) wlr_scene_buffer_set_opacity(corner_bl, 1.0f);
+        if (corner_br) wlr_scene_buffer_set_opacity(corner_br, 1.0f);
         if (btn_close) wlr_scene_buffer_set_opacity(btn_close, 1.0f);
         if (btn_min)   wlr_scene_buffer_set_opacity(btn_min, 1.0f);
         if (btn_max)   wlr_scene_buffer_set_opacity(btn_max, 1.0f);
@@ -393,14 +438,14 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
             if (shadow_br) wlr_scene_buffer_set_opacity(shadow_br, shadow_op);
         }
     }
-    if (traffic_tree) {
+    if (controls_tree) {
         const float btn_fade = static_cast<float>(std::clamp((s - 0.58) / 0.32, 0.0, 1.0));
         const float btn_op = op * btn_fade;
-        wlr_scene_node_set_enabled(&traffic_tree->node, !is_fullscreen && btn_op > 0.01f);
+        wlr_scene_node_set_enabled(&controls_tree->node, !is_fullscreen && btn_op > 0.01f);
         if (btn_op > 0.01f) {
-            if (btn_close) wlr_scene_buffer_set_opacity(btn_close, btn_op);
-            if (btn_min)   wlr_scene_buffer_set_opacity(btn_min,   btn_op);
             if (btn_max)   wlr_scene_buffer_set_opacity(btn_max,   btn_op);
+            if (btn_min)   wlr_scene_buffer_set_opacity(btn_min,   btn_op);
+            if (btn_close) wlr_scene_buffer_set_opacity(btn_close, btn_op);
         }
     }
 
@@ -409,18 +454,34 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
     const int32_t tb = is_fullscreen ? 0 : std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kTitlebarHeight * s)));
     const int32_t total_w = sw + (is_fullscreen ? 0 : 2);
     const int32_t total_h = sh + tb + (is_fullscreen ? 0 : 2);
-    const int32_t R = std::max(1, std::min(tb, static_cast<int32_t>(std::lround(DecorationAssetCache::kCornerRadius * s))));
+    const int32_t R = (is_maximized || is_fullscreen)
+        ? 0
+        : std::max(1, std::min(tb, static_cast<int32_t>(std::lround(DecorationAssetCache::kCornerRadius * s))));
     const int32_t top_inner_w = std::max(1, total_w - 2 * R);
 
     if (corner_tl) {
+        wlr_scene_node_set_enabled(&corner_tl->node, R > 0 && !is_fullscreen);
         wlr_scene_node_set_position(&corner_tl->node, 0, 0);
-        wlr_scene_buffer_set_dest_size(corner_tl, R, R);
+        wlr_scene_buffer_set_dest_size(corner_tl, std::max(1, R), std::max(1, R));
         wlr_scene_buffer_set_opacity(corner_tl, op);
     }
     if (corner_tr) {
+        wlr_scene_node_set_enabled(&corner_tr->node, R > 0 && !is_fullscreen);
         wlr_scene_node_set_position(&corner_tr->node, std::max(0, total_w - R), 0);
-        wlr_scene_buffer_set_dest_size(corner_tr, R, R);
+        wlr_scene_buffer_set_dest_size(corner_tr, std::max(1, R), std::max(1, R));
         wlr_scene_buffer_set_opacity(corner_tr, op);
+    }
+    if (corner_bl) {
+        wlr_scene_node_set_enabled(&corner_bl->node, R > 0 && !is_fullscreen);
+        wlr_scene_node_set_position(&corner_bl->node, 0, std::max(0, total_h - R));
+        wlr_scene_buffer_set_dest_size(corner_bl, std::max(1, R), std::max(1, R));
+        wlr_scene_buffer_set_opacity(corner_bl, op);
+    }
+    if (corner_br) {
+        wlr_scene_node_set_enabled(&corner_br->node, R > 0 && !is_fullscreen);
+        wlr_scene_node_set_position(&corner_br->node, std::max(0, total_w - R), std::max(0, total_h - R));
+        wlr_scene_buffer_set_dest_size(corner_br, std::max(1, R), std::max(1, R));
+        wlr_scene_buffer_set_opacity(corner_br, op);
     }
     if (border_top) {
         wlr_scene_rect_set_size(border_top, top_inner_w, 1);
@@ -428,13 +489,15 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
         wlr_scene_rect_set_color(border_top, bdr_col);
     }
     if (titlebar_top_bg) {
+        wlr_scene_node_set_enabled(&titlebar_top_bg->node, R > 0 && !is_fullscreen);
         wlr_scene_rect_set_size(titlebar_top_bg, top_inner_w, std::max(1, R - 1));
         wlr_scene_node_set_position(&titlebar_top_bg->node, R, 1);
         wlr_scene_rect_set_color(titlebar_top_bg, title_col);
     }
     if (titlebar_bg) {
-        wlr_scene_rect_set_size(titlebar_bg, std::max(1, total_w - 2), std::max(1, tb - R));
-        wlr_scene_node_set_position(&titlebar_bg->node, 1, R);
+        const int32_t bg_y = (R == 0) ? 1 : R;
+        wlr_scene_rect_set_size(titlebar_bg, std::max(1, total_w - 2), std::max(1, tb - bg_y));
+        wlr_scene_node_set_position(&titlebar_bg->node, 1, bg_y);
         wlr_scene_rect_set_color(titlebar_bg, title_col);
     }
     if (titlebar_divider) {
@@ -443,19 +506,40 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
         wlr_scene_rect_set_color(titlebar_divider, div_col);
     }
     if (border_bottom) {
-        wlr_scene_rect_set_size(border_bottom, total_w, 1);
-        wlr_scene_node_set_position(&border_bottom->node, 0, std::max(0, total_h - 1));
+        wlr_scene_rect_set_size(border_bottom, top_inner_w, 1);
+        wlr_scene_node_set_position(&border_bottom->node, R, std::max(0, total_h - 1));
         wlr_scene_rect_set_color(border_bottom, bdr_col);
     }
     if (border_left) {
-        wlr_scene_rect_set_size(border_left, 1, std::max(1, total_h - R));
+        wlr_scene_rect_set_size(border_left, 1, std::max(1, total_h - 2 * R));
         wlr_scene_node_set_position(&border_left->node, 0, R);
         wlr_scene_rect_set_color(border_left, bdr_col);
     }
     if (border_right) {
-        wlr_scene_rect_set_size(border_right, 1, std::max(1, total_h - R));
+        wlr_scene_rect_set_size(border_right, 1, std::max(1, total_h - 2 * R));
         wlr_scene_node_set_position(&border_right->node, std::max(0, total_w - 1), R);
         wlr_scene_rect_set_color(border_right, bdr_col);
+    }
+    if (controls_tree) {
+        const int32_t cw = std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kControlWidth * s)));
+        const int32_t ch = std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kControlHeight * s)));
+        const int32_t cg = std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kControlGap * s)));
+        const int32_t rm = std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kControlMarginRight * s)));
+        const int32_t ct = std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kControlTop * s)));
+        const int32_t strip_w = cw * 3 + cg * 2;
+        wlr_scene_node_set_position(&controls_tree->node, std::max(4, total_w - rm - strip_w), ct);
+        if (btn_max) {
+            wlr_scene_node_set_position(&btn_max->node, 0, 0);
+            wlr_scene_buffer_set_dest_size(btn_max, cw, ch);
+        }
+        if (btn_min) {
+            wlr_scene_node_set_position(&btn_min->node, cw + cg, 0);
+            wlr_scene_buffer_set_dest_size(btn_min, cw, ch);
+        }
+        if (btn_close) {
+            wlr_scene_node_set_position(&btn_close->node, (cw + cg) * 2, 0);
+            wlr_scene_buffer_set_dest_size(btn_close, cw, ch);
+        }
     }
 
     if (client_tree) {
@@ -475,11 +559,19 @@ HitTarget TinexusWindowFrame::hit_test(double local_x, double local_y) const {
         return HitTarget::None;
     }
 
-    // Titlebar traffic lights first so top-edge pixels of close/min/max aren't stolen by resize
+    // Top-right geometric window controls first so top-edge pixels aren't stolen by resize
     if (local_y >= 2.0 && local_y <= 26.0) {
-        if (local_x >= 10.0 && local_x <= 28.0) return HitTarget::CloseButton;
-        if (local_x >= 28.0 && local_x <= 48.0) return HitTarget::MinimizeButton;
-        if (local_x >= 48.0 && local_x <= 68.0) return HitTarget::MaximizeButton;
+        const double strip_left = static_cast<double>(total_w - DecorationAssetCache::kControlMarginRight - DecorationAssetCache::kControlStripWidth);
+        const double step = static_cast<double>(DecorationAssetCache::kControlWidth + DecorationAssetCache::kControlGap);
+        if (local_x >= strip_left - 2.0 && local_x < strip_left + DecorationAssetCache::kControlWidth + 2.0) {
+            return HitTarget::MaximizeButton;
+        }
+        if (local_x >= strip_left + step - 2.0 && local_x < strip_left + step + DecorationAssetCache::kControlWidth + 2.0) {
+            return HitTarget::MinimizeButton;
+        }
+        if (local_x >= strip_left + step * 2.0 - 2.0 && local_x <= strip_left + DecorationAssetCache::kControlStripWidth + 2.0) {
+            return HitTarget::CloseButton;
+        }
     }
 
     // 8px edge/corner resize zones (corners checked before orthogonal edges)
@@ -702,46 +794,62 @@ TinexusWindowFrame* TinexusDecorationManager::create_frame_impl(void* window_key
     frame->titlebar_divider = wlr_scene_rect_create(frame->frame_tree, 800, 1, m_theme.divider_active);
     wlr_scene_node_set_position(&frame->titlebar_divider->node, 1, 28);
 
-    // 4. Crisp 1px outer borders joining seamlessly into rounded top corner arcs
+    // 4. Crisp 1px outer borders joining seamlessly into rounded top and bottom corner arcs
     frame->border_top = wlr_scene_rect_create(frame->frame_tree, 802 - 2 * R, 1, m_theme.border_active);
     wlr_scene_node_set_position(&frame->border_top->node, R, 0);
 
-    frame->border_bottom = wlr_scene_rect_create(frame->frame_tree, 802, 1, m_theme.border_active);
-    wlr_scene_node_set_position(&frame->border_bottom->node, 0, 629);
+    frame->border_bottom = wlr_scene_rect_create(frame->frame_tree, 802 - 2 * R, 1, m_theme.border_active);
+    wlr_scene_node_set_position(&frame->border_bottom->node, R, 629);
 
-    frame->border_left = wlr_scene_rect_create(frame->frame_tree, 1, 630 - R, m_theme.border_active);
+    frame->border_left = wlr_scene_rect_create(frame->frame_tree, 1, 630 - 2 * R, m_theme.border_active);
     wlr_scene_node_set_position(&frame->border_left->node, 0, R);
 
-    frame->border_right = wlr_scene_rect_create(frame->frame_tree, 1, 630 - R, m_theme.border_active);
+    frame->border_right = wlr_scene_rect_create(frame->frame_tree, 1, 630 - 2 * R, m_theme.border_active);
     wlr_scene_node_set_position(&frame->border_right->node, 801, R);
 
     frame->corner_tl = make_decor_sprite(frame->frame_tree, m_assets.corner_tl(true));
     frame->corner_tr = make_decor_sprite(frame->frame_tree, m_assets.corner_tr(true));
 
-    // 5. HiDPI antialiased traffic light buttons (14px left margin, 8px top)
-    frame->traffic_tree = wlr_scene_tree_create(frame->frame_tree);
-    wlr_scene_node_set_position(&frame->traffic_tree->node, 14, 8);
+    // 5. HiDPI top-right geometric outline window controls (□ Maximize, ▽ Minimize, × Close)
+    frame->controls_tree = wlr_scene_tree_create(frame->frame_tree);
+    wlr_scene_node_set_position(&frame->controls_tree->node,
+                                802 - DecorationAssetCache::kControlMarginRight - DecorationAssetCache::kControlStripWidth,
+                                DecorationAssetCache::kControlTop);
 
     using BK = DecorationAssetCache::ButtonKind;
-    frame->btn_close = make_decor_sprite(frame->traffic_tree, m_assets.traffic_button(BK::Close, true, false));
-    if (frame->btn_close) {
-        wlr_scene_node_set_position(&frame->btn_close->node, 0, 0);
-        wlr_scene_buffer_set_dest_size(frame->btn_close, DecorationAssetCache::kTrafficSize, DecorationAssetCache::kTrafficSize);
-    }
-    frame->btn_min = make_decor_sprite(frame->traffic_tree, m_assets.traffic_button(BK::Minimize, true, false));
-    if (frame->btn_min) {
-        wlr_scene_node_set_position(&frame->btn_min->node, 20, 0);
-        wlr_scene_buffer_set_dest_size(frame->btn_min, DecorationAssetCache::kTrafficSize, DecorationAssetCache::kTrafficSize);
-    }
-    frame->btn_max = make_decor_sprite(frame->traffic_tree, m_assets.traffic_button(BK::Maximize, true, false));
+    constexpr int32_t cw = DecorationAssetCache::kControlWidth;
+    constexpr int32_t ch = DecorationAssetCache::kControlHeight;
+    constexpr int32_t step = cw + DecorationAssetCache::kControlGap;
+
+    frame->btn_max = make_decor_sprite(frame->controls_tree, m_assets.control_button(BK::Maximize, true, false));
     if (frame->btn_max) {
-        wlr_scene_node_set_position(&frame->btn_max->node, 40, 0);
-        wlr_scene_buffer_set_dest_size(frame->btn_max, DecorationAssetCache::kTrafficSize, DecorationAssetCache::kTrafficSize);
+        wlr_scene_node_set_position(&frame->btn_max->node, 0, 0);
+        wlr_scene_buffer_set_dest_size(frame->btn_max, cw, ch);
+    }
+    frame->btn_min = make_decor_sprite(frame->controls_tree, m_assets.control_button(BK::Minimize, true, false));
+    if (frame->btn_min) {
+        wlr_scene_node_set_position(&frame->btn_min->node, step, 0);
+        wlr_scene_buffer_set_dest_size(frame->btn_min, cw, ch);
+    }
+    frame->btn_close = make_decor_sprite(frame->controls_tree, m_assets.control_button(BK::Close, true, false));
+    if (frame->btn_close) {
+        wlr_scene_node_set_position(&frame->btn_close->node, step * 2, 0);
+        wlr_scene_buffer_set_dest_size(frame->btn_close, cw, ch);
     }
 
     // 6. Client tree container (offset by 1px left, 29px top)
     frame->client_tree = wlr_scene_tree_create(frame->frame_tree);
     wlr_scene_node_set_position(&frame->client_tree->node, 1, 29);
+
+    // Bottom corner border caps sit above client_tree so rounded corner strokes stay crisp
+    frame->corner_bl = make_decor_sprite(frame->frame_tree, m_assets.corner_bl(true));
+    if (frame->corner_bl) {
+        wlr_scene_node_set_position(&frame->corner_bl->node, 0, 630 - R);
+    }
+    frame->corner_br = make_decor_sprite(frame->frame_tree, m_assets.corner_br(true));
+    if (frame->corner_br) {
+        wlr_scene_node_set_position(&frame->corner_br->node, 802 - R, 630 - R);
+    }
 
     frame->set_active(true);
 
@@ -902,7 +1010,7 @@ bool TinexusDecorationManager::handle_cursor_button(struct wlr_scene_node* node,
 HitTarget TinexusDecorationManager::handle_cursor_motion(struct wlr_scene_node* node, double cursor_x, double cursor_y) {
     TinexusWindowFrame* frame = find_frame_from_node(node);
     if (m_hovered_frame && m_hovered_frame != frame) {
-        m_hovered_frame->set_traffic_hovered(false);
+        m_hovered_frame->set_hovered_control(HitTarget::None);
         m_hovered_frame = nullptr;
     }
     if (!frame || !frame->frame_tree) {
@@ -911,18 +1019,18 @@ HitTarget TinexusDecorationManager::handle_cursor_motion(struct wlr_scene_node* 
 
     int world_x = 0, world_y = 0;
     if (!wlr_scene_node_coords(&frame->frame_tree->node, &world_x, &world_y)) {
-        frame->set_traffic_hovered(false);
+        frame->set_hovered_control(HitTarget::None);
         if (m_hovered_frame == frame) m_hovered_frame = nullptr;
         return HitTarget::None;
     }
 
     HitTarget target = frame->hit_test(cursor_x - static_cast<double>(world_x),
                                        cursor_y - static_cast<double>(world_y));
-    const bool over_traffic = (target == HitTarget::CloseButton ||
+    const bool over_control = (target == HitTarget::CloseButton ||
                                target == HitTarget::MinimizeButton ||
                                target == HitTarget::MaximizeButton);
-    frame->set_traffic_hovered(over_traffic);
-    m_hovered_frame = over_traffic ? frame : nullptr;
+    frame->set_hovered_control(over_control ? target : HitTarget::None);
+    m_hovered_frame = over_control ? frame : nullptr;
     return target;
 }
 

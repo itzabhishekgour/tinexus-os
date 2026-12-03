@@ -98,6 +98,7 @@ target_include_directories(test-shell-live PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 target_link_libraries(test-shell-live PRIVATE
     tinexus_common

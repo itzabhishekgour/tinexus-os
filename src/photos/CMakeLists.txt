@@ -30,18 +30,31 @@ target_link_libraries(tinexus-photos PRIVATE
 
 set(TINEXUS_PHOTOS_QML_SRC "${CMAKE_CURRENT_SOURCE_DIR}/qml")
 set(TINEXUS_PHOTOS_QML_DEST "${CMAKE_BINARY_DIR}/bin/qml/photos")
+set(TINEXUS_COMMON_QML_DEST "${CMAKE_BINARY_DIR}/bin/common/qml")
 add_custom_command(TARGET tinexus-photos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_PHOTOS_QML_DEST}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_COMMON_QML_DEST}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TINEXUS_PHOTOS_QML_SRC}/PhotosWindow.qml"
-        "${CMAKE_SOURCE_DIR}/src/common/qml/MacTrafficLights.qml"
         "${TINEXUS_PHOTOS_QML_DEST}/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
+        "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-photos QML files to ${TINEXUS_PHOTOS_QML_DEST}"
 )
 
 install(TARGETS tinexus-photos RUNTIME DESTINATION bin)
 install(FILES
     "${TINEXUS_PHOTOS_QML_SRC}/PhotosWindow.qml"
-    "${CMAKE_SOURCE_DIR}/src/common/qml/MacTrafficLights.qml"
-    DESTINATION share/tinexus-photos/qml
+    DESTINATION share/tinexus/photos/qml
+)
+install(FILES
+    "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
+    DESTINATION share/tinexus/common/qml
 )

@@ -60,7 +60,7 @@ ScrollView {
                     }
                 }
 
-                MacSwitch {
+                TinexusSwitch {
                     checked: bridge.wifiEnabled
                     onToggled: (val) => bridge.setWifiEnabled(val)
                 }

@@ -25,7 +25,7 @@ using namespace txui;
 
 namespace tinexus::settings_ui {
 
-// ── Color Palette & macOS Tokens ─────────────────────────────────────────────
+// ── Color Palette & Tinexus Tokens ───────────────────────────────────────────
 static const txui::Color BG_DARK      (14, 14, 20, 255);
 static const txui::Color SIDEBAR_BG   (19, 19, 27, 255);
 static const txui::Color CARD_TOP     (26, 26, 38, 255);
@@ -46,7 +46,7 @@ static const txui::Color DANGER_TXT   (255, 90, 90, 255);
 // ── Accent Palette Options ───────────────────────────────────────────────────
 const tinexus::settings_ui::AccentOption ACCENT_PALETTE[] = {
     {0,   195, 255, "Electric Cyan"},
-    {0,   122, 255, "macOS Blue"},
+    {0,   122, 255, "Cobalt Blue"},
     {88,  86,  214, "Deep Violet"},
     {255, 45,  85,  "Hot Pink"},
     {255, 149, 0,   "Vibrant Orange"},
@@ -1256,7 +1256,7 @@ void SettingsWidget::paint_network_page(txui::Painter& p, const txui::Rect& area
     }
 }
 
-// ── macOS-Style Wi-Fi Password Connect Modal Dialog ──────────────────────────
+// ── Tinexus Wi-Fi Password Connect Modal Dialog ──────────────────────────────
 void SettingsWidget::paint_wifi_modal(txui::Painter& p) const noexcept {
     const auto current_accent = ACCENT_PALETTE[m_selected_accent_idx];
     const txui::Color active_accent(current_accent.r, current_accent.g, current_accent.b, 255);

@@ -1,5 +1,5 @@
 // ============================================================================
-// MacSquircleIcon.qml — High-fidelity macOS / TxUI Vector Badge Icon
+// MacSquircleIcon.qml — High-fidelity Tinexus / TxUI Vector Badge Icon
 // Ref: TxUI SettingsWidget::draw_icon_* methods (SettingsWidget.cpp:1509-1565)
 // ============================================================================
 import QtQuick
@@ -18,7 +18,7 @@ Rectangle {
     radius: Math.round(iconSize * 0.22) // ~4.5px radius for 20px squircle
     clip: true
 
-    // Subtle vertical gradient for macOS glossy/depth look
+    // Subtle vertical gradient for glossy/depth look
     gradient: Gradient {
         GradientStop { position: 0.0; color: Qt.lighter(root.iconColor, 1.15) }
         GradientStop { position: 1.0; color: root.iconColor }

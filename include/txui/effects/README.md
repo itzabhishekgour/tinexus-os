@@ -12,4 +12,4 @@
 
 ## Core Classes
 - `BlurEffect`: API stub defining `Radius`, `Sigma`, and `Quality`.
-- `GlassEffect`: Backdrop blur and tint parameters for macOS/iOS style frosted glass.
+- `GlassEffect`: Backdrop blur and tint parameters for Tinexus Warm Frosted Glass.

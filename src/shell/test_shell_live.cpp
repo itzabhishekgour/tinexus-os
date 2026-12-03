@@ -7,6 +7,8 @@
 #include <QtCore/QUrl>
 #include <iostream>
 #include <cassert>
+#include <thread>
+#include <chrono>
 
 int main(int argc, char* argv[]) {
     // Run headless / offscreen Qt core loop
@@ -51,6 +53,10 @@ int main(int argc, char* argv[]) {
     // TEST 2: FIX 4 — Applications Dropdown (.desktop Scanner & Launch)
     // ────────────────────────────────────────────────────────────────────────
     std::cout << "\n[TEST 2] Verifying Applications Dropdown & .desktop Scanner..." << std::endl;
+    for (int i = 0; i < 100 && bridge.applicationsList().isEmpty(); ++i) {
+        app.processEvents();
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
     QVariantList apps = bridge.applicationsList();
     std::cout << "  Scanned applications count: " << apps.size() << std::endl;
     if (apps.isEmpty()) {
@@ -71,10 +77,10 @@ int main(int argc, char* argv[]) {
     std::cout << "  -> PASS: Fix 4 (Applications scanner & menu state verified)" << std::endl;
 
     // ────────────────────────────────────────────────────────────────────────
-    // TEST 3: FIX 5 — AuraNotch Interactivity
+    // TEST 3: FIX 5 — AuraStatusCapsule Interactivity
     // ────────────────────────────────────────────────────────────────────────
-    std::cout << "\n[TEST 3] Verifying AuraNotch Interactivity..." << std::endl;
-    // Notch center click
+    std::cout << "\n[TEST 3] Verifying AuraStatusCapsule Interactivity..." << std::endl;
+    // Capsule center click
     bridge.onNotchCenterClicked();
     // Calendar toggle
     assert(!bridge.calendarOpen());
@@ -82,7 +88,7 @@ int main(int argc, char* argv[]) {
     assert(bridge.calendarOpen());
     bridge.closeAllFlyouts();
     assert(!bridge.calendarOpen());
-    std::cout << "  -> PASS: Fix 5 (AuraNotch click handlers & calendar toggle verified)" << std::endl;
+    std::cout << "  -> PASS: Fix 5 (AuraStatusCapsule click handlers & calendar toggle verified)" << std::endl;
 
     // ────────────────────────────────────────────────────────────────────────
     // TEST 4: FIX 6 — LogoMenu Actions & Power Dialog

@@ -87,7 +87,7 @@ Item {
         }
     }
 
-    LiquidGlass {
+    JellyFluid {
         id: toastBg
         anchors.fill: parent
         materialType: "popover"

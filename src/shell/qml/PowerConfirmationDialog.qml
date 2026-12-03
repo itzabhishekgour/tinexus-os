@@ -46,8 +46,8 @@ Item {
         }
     }
 
-    // Card background (LiquidGlass provides Dual-Kawase blur, specular rim, and MultiEffect shadows)
-    LiquidGlass {
+    // Card background (JellyFluid provides Dual-Kawase blur, specular rim, and MultiEffect shadows)
+    JellyFluid {
         anchors.fill: parent
         materialType: "popover"
         cornerRadius: 14

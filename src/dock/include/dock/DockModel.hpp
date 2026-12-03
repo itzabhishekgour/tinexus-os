@@ -40,6 +40,17 @@ enum class DockAppState : int {
     Minimized      = 3,
 };
 
+// ── Minimized Window Tray Entry (RestInTray) ─────────────────────────────────
+struct MinimizedWindowItem {
+    struct zwlr_foreign_toplevel_handle_v1* handle{nullptr};
+    QString appId;
+    QString title;
+    QString displayName;
+    QString iconType;
+    QUrl    iconUrl;
+    qint64  minimizedSeq{0};
+};
+
 // ── Toplevel Reference (live Wayland window handle) ───────────────────────────
 struct ToplevelRef {
     struct zwlr_foreign_toplevel_handle_v1* handle{nullptr};
@@ -144,6 +155,8 @@ public:
     // Direct access for DockBridge animation layer
     [[nodiscard]] const QList<DockItemData>& pinnedItems() const { return m_pinned; }
     [[nodiscard]] const QList<DockItemData>& mergedItems() const { return m_merged; }
+    [[nodiscard]] const QList<MinimizedWindowItem>& minimizedWindows() const { return m_minimizedWindows; }
+    [[nodiscard]] int minimizedCount() const { return static_cast<int>(m_minimizedWindows.size()); }
     [[nodiscard]] int pinnedCount() const { return static_cast<int>(m_pinned.size()); }
     [[nodiscard]] int findItemIndex(const QString& appId) const;
     [[nodiscard]] bool isPinned(const QString& appId) const;
@@ -172,6 +185,10 @@ public slots:
     void minimizeApp(const QString& appId);
     void closeApp(const QString& appId);
     void activateToplevel(struct zwlr_foreign_toplevel_handle_v1* handle);
+    void restoreMinimizedWindow(int index);
+    void closeMinimizedWindow(int index);
+    void restoreMinimizedByHandle(qulonglong handleId);
+    void closeMinimizedByHandle(qulonglong handleId);
 
     /// Compositor crash/disconnect handler (Slice 2 recovery)
     void clearAllToplevels();
@@ -179,6 +196,7 @@ public slots:
 signals:
     void itemActivationRequested(const QString& appId);
     void dockItemsChanged();
+    void minimizedWindowsChanged();
     void hasMaximizedWindowsChanged(bool hasMaximized);
 
 private:
@@ -207,6 +225,13 @@ private:
 
     // ── Merged flat list (what QML sees via ListView) ─────────────────────────
     QList<DockItemData> m_merged;
+    QList<MinimizedWindowItem> m_minimizedWindows;
+    qint64 m_nextMinimizedSeq{1};
+
+    void upsertMinimizedWindow(struct zwlr_foreign_toplevel_handle_v1* handle,
+                               const QString& appId,
+                               const QString& title);
+    void removeMinimizedWindow(struct zwlr_foreign_toplevel_handle_v1* handle);
 
     ToplevelTracker* m_tracker{nullptr};
     tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};

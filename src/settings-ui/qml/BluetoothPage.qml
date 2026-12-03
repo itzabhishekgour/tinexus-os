@@ -56,7 +56,7 @@ ScrollView {
                     }
                 }
 
-                MacSwitch {
+                TinexusSwitch {
                     checked: bridge.bluetoothEnabled
                     enabled: bridge.bluetoothAvailable
                     onToggled: (val) => bridge.setBluetoothEnabled(val)

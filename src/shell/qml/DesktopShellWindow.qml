@@ -10,26 +10,28 @@ Window {
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
-    // Dynamically expand window height when a flyout is open or closing, toast arrives, or AuraNotch expands
+    // Dynamically expand window height when a flyout is open or closing, toast arrives, or AuraStatusCapsule expands
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
+        bridge.auraHubOpen ||
         bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen ||
-        bridge.aptUpdateOpen
+        bridge.aptUpdateOpen || bridge.notchExpanded
     )
     readonly property bool anyFlyoutVisible: anyFlyoutOpen ||
+        statusPopoverHost.animatingVisible ||
         logoFlyoutHost.animatingVisible || appsFlyoutHost.animatingVisible ||
         calFlyoutHost.animatingVisible || notifFlyoutHost.animatingVisible ||
         volFlyoutHost.animatingVisible || briFlyoutHost.animatingVisible ||
-        wifiFlyoutHost.animatingVisible || powerDialogHost.animatingVisible ||
-        aptUpdateDialogHost.animatingVisible
+        wifiFlyoutHost.animatingVisible || auraHubFlyoutHost.animatingVisible ||
+        powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
 
-    // Keep root layer-shell height fixed at 440px at all times so Qt Wayland RHI
-    // never destroys/reallocates the backing swapchain when flyovers open or close.
+    // Keep root layer-shell height fixed at 620px at all times so Qt Wayland RHI
+    // never destroys/reallocates the backing swapchain when flyouts or Aura Hub (544px + shadow) open/close.
     // Input routing and Dual-Kawase blur still shrink to the 32px TopBar when idle.
-    height: 440
+    height: 620
 
     Shortcut {
         sequence: "Escape"
@@ -182,6 +184,122 @@ Window {
         }
     }
 
+    // Dedicated right-edge horizontal slide drawer host for Aura Hub (220ms OutCubic / 180ms InCubic)
+    component RightDrawerHost: Item {
+        id: drawerHost
+        property bool open: false
+        property alias sourceComponent: drawerLoader.sourceComponent
+        property bool animatingVisible: open || (fadeOpacity > 0.005)
+        property real fadeOpacity: 0.0
+        property real slideOffsetX: hiddenSlideX
+        readonly property real hiddenSlideX: Math.max(360.0, (width > 0 ? width : 380.0) + 16.0)
+
+        width: drawerLoader.item ? drawerLoader.item.width : 0
+        height: drawerLoader.item ? drawerLoader.item.height : 0
+        visible: animatingVisible
+        opacity: fadeOpacity
+
+        transform: Translate {
+            x: drawerHost.slideOffsetX
+        }
+
+        function scheduleGeometrySync() {
+            Qt.callLater(function() {
+                if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                    bridge.syncOverlayGeometry();
+                }
+            });
+        }
+
+        ParallelAnimation {
+            id: drawerOpenAnim
+            NumberAnimation {
+                target: drawerHost
+                property: "slideOffsetX"
+                to: 0.0
+                duration: 220
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: drawerHost
+                property: "fadeOpacity"
+                to: 1.0
+                duration: 220
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        ParallelAnimation {
+            id: drawerCloseAnim
+            NumberAnimation {
+                target: drawerHost
+                property: "slideOffsetX"
+                to: drawerHost.hiddenSlideX
+                duration: 180
+                easing.type: Easing.InCubic
+            }
+            NumberAnimation {
+                target: drawerHost
+                property: "fadeOpacity"
+                to: 0.0
+                duration: 180
+                easing.type: Easing.InCubic
+            }
+            onFinished: {
+                if (!drawerHost.open) {
+                    drawerLoader.active = false;
+                    drawerHost.slideOffsetX = drawerHost.hiddenSlideX;
+                    drawerHost.scheduleGeometrySync();
+                }
+            }
+        }
+
+        onAnimatingVisibleChanged: drawerHost.scheduleGeometrySync()
+        onXChanged: drawerHost.scheduleGeometrySync()
+        onYChanged: drawerHost.scheduleGeometrySync()
+        onSlideOffsetXChanged: drawerHost.scheduleGeometrySync()
+        onFadeOpacityChanged: drawerHost.scheduleGeometrySync()
+
+        onOpenChanged: {
+            if (open) {
+                drawerCloseAnim.stop();
+                drawerLoader.active = true;
+                if (fadeOpacity <= 0.005) {
+                    slideOffsetX = hiddenSlideX;
+                    fadeOpacity = 0.01;
+                }
+                Qt.callLater(function() {
+                    if (drawerHost.open) {
+                        drawerOpenAnim.restart();
+                        drawerHost.scheduleGeometrySync();
+                    }
+                });
+            } else {
+                drawerOpenAnim.stop();
+                if (fadeOpacity > 0.005) {
+                    drawerCloseAnim.restart();
+                } else {
+                    fadeOpacity = 0.0;
+                    slideOffsetX = hiddenSlideX;
+                    drawerLoader.active = false;
+                    drawerHost.scheduleGeometrySync();
+                }
+            }
+        }
+
+        Connections {
+            target: drawerLoader.item
+            function onWidthChanged() { drawerHost.scheduleGeometrySync(); }
+            function onHeightChanged() { drawerHost.scheduleGeometrySync(); }
+        }
+
+        Loader {
+            id: drawerLoader
+            active: false
+            onLoaded: drawerHost.scheduleGeometrySync()
+        }
+    }
+
     Item {
         id: container
         anchors.fill: parent
@@ -198,13 +316,29 @@ Window {
             }
         }
 
-        // ── Top Bar (32px baseline + notch) ─────────────────────────
+        // ── Top Bar (32px baseline + AuraStatusCapsule) ─────────────
         TopBar {
             id: topBar
             z: 10
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
+        }
+
+        // ── AuraStatusPopover Floating Dropdown Card (Spring-animated) ─
+        FlyoutHost {
+            id: statusPopoverHost
+            readonly property real pad: 18
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: topBar.height + 4 - pad
+            open: typeof bridge !== "undefined" && bridge.notchExpanded
+            sourceComponent: Component {
+                AuraStatusPopover {
+                    id: statusPopover
+                    objectName: "auraStatusPopover"
+                    visible: true
+                }
+            }
         }
 
         // ── Logo Menu Flyout (Spring-animated, Lazy-loaded on open) ─
@@ -327,6 +461,23 @@ Window {
                 WifiQuickFlyout {
                     id: wifiFlyout
                     objectName: "wifiFlyout"
+                    visible: true
+                }
+            }
+        }
+
+        // ── Unified Aura Hub Right-Edge Slide-In Drawer ─────────────
+        RightDrawerHost {
+            id: auraHubFlyoutHost
+            readonly property real pad: 18
+            readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 344
+            x: (container.width - cardW - 16) - pad
+            y: topBar.height + 4 - pad
+            open: typeof bridge !== "undefined" && bridge.auraHubOpen
+            sourceComponent: Component {
+                AuraHubFlyout {
+                    id: auraHubFlyout
+                    objectName: "auraHubFlyout"
                     visible: true
                 }
             }

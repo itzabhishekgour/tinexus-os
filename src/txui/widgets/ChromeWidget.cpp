@@ -5,7 +5,7 @@
 
 namespace txui {
 
-// Window corner radius — matches macOS ~11px rounding
+// Window corner radius — matches Tinexus 11px rounding
 constexpr double WINDOW_RADIUS = 11.0;
 
 // Drop shadow — semi-transparent black, painted behind the window rect

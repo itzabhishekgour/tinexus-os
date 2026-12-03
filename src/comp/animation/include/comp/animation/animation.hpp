@@ -93,7 +93,7 @@ private:
 };
 
 // ── SpringAnimation — physics-based, no fixed duration ───────────────────
-// Updates via tick(dt). Settles automatically. Feels like iOS/macOS.
+// Updates via tick(dt). Settles automatically with crisp physical inertia.
 class SpringAnimation : public IAnimation {
 public:
     // from: starting value, to: target value

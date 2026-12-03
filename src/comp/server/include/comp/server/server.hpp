@@ -32,6 +32,7 @@ public:
     void notify_app_started(const std::string& app_id);
     void notify_app_closed(const std::string& app_id);
     void notify_app_focus_changed(const std::string& app_id, uint8_t is_focused);
+    void notify_focused_window(const std::string& app_id, const std::string& title, bool is_focused, bool is_fullscreen);
     void notify_workspace_state();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
     void notify_power_dialog_requested();

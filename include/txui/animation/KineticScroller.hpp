@@ -6,7 +6,7 @@
 namespace txui {
 
 // Simulates natural scrolling physics (momentum, deceleration, and rubber-banding).
-// Based on typical spring physics used in iOS/macOS.
+// Based on critically-damped physical spring kinetics.
 class KineticScroller {
 public:
     KineticScroller();

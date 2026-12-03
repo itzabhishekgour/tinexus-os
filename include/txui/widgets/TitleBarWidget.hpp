@@ -25,9 +25,9 @@ private:
     int m_hovered_button{-1}; // 0: close, 1: minimize, 2: maximize, -1: none
     bool m_is_maximized{false}; // toggled on each maximize click
 
-    // Layout geometry — Apple HIG proportions
+    // Layout geometry — Tinexus titlebar proportions
     constexpr static double BUTTON_RADIUS  = 6.0;   // 12px diameter
-    constexpr static double BUTTON_SPACING = 18.0;  // Apple-style gap
+    constexpr static double BUTTON_SPACING = 18.0;  // Control button gap
     constexpr static double LEFT_PADDING   = 18.0;  // 18px left inset from window edge
 
     [[nodiscard]] Rect button_rect(int index) const noexcept;

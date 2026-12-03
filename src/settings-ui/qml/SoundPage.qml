@@ -64,7 +64,7 @@ ScrollView {
                                 opacity: 0.7
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: volumeSlider
                                 width: 210
                                 from: 0
@@ -105,7 +105,7 @@ ScrollView {
                     subtitle: "Silence all desktop audio streams"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.muted
                         onToggled: (val) => bridge.setMuted(val)
                     }
@@ -172,7 +172,7 @@ ScrollView {
                                 opacity: 0.75
                             }
 
-                            MacSlider {
+                            TinexusSlider {
                                 id: inputSlider
                                 width: 210
                                 from: 0
@@ -207,7 +207,7 @@ ScrollView {
                     subtitle: "Mute default PipeWire audio capture source"
                     showSeparator: true
 
-                    MacSwitch {
+                    TinexusSwitch {
                         checked: bridge.inputMuted
                         onToggled: (val) => bridge.setInputMuted(val)
                     }

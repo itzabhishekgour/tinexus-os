@@ -7,12 +7,12 @@
 
 namespace tinexus::shell {
 
-class AuraNotchWidget : public txui::Widget {
+class AuraStatusCapsuleWidget : public txui::Widget {
 public:
     std::function<void()> on_center_clicked;
     std::function<void()> on_date_clicked;
 
-    AuraNotchWidget();
+    AuraStatusCapsuleWidget();
 
     txui::Size measure_override(const txui::Constraints& constraints) noexcept override;
     void layout_override(const txui::Rect& frame) noexcept override;

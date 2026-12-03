@@ -1,6 +1,6 @@
 // ============================================================================
 // DockWindow.hpp — Layer-Shell Host & Auto-Hide Controller for tinexus-dock
-// Slice 4: Fisheye Magnification & Auto-Hide
+// Slice 4: Single-Icon Elevation & Auto-Hide
 // Manages LayerShell exclusive zone adjustments and the bottom-edge tripwire.
 // Ref: Architecture Blueprint §1.1, §5.2, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================
@@ -24,12 +24,19 @@ class DockWindow : public QObject {
     Q_PROPERTY(bool autoHideEnabled READ autoHideEnabled WRITE setAutoHideEnabled NOTIFY autoHideEnabledChanged)
     Q_PROPERTY(int autoHideState READ autoHideStateInt WRITE setAutoHideStateInt NOTIFY autoHideStateChanged)
     Q_PROPERTY(int exclusiveZone READ exclusiveZone NOTIFY exclusiveZoneChanged)
+    Q_PROPERTY(bool restInTrayMode READ restInTrayMode CONSTANT)
+    Q_PROPERTY(bool restInTrayVisible READ restInTrayVisible NOTIFY restInTrayVisibleChanged)
 
 public:
     explicit DockWindow(QObject* parent = nullptr);
     ~DockWindow() override;
 
-    bool init(QQuickWindow* mainWindow, QQmlApplicationEngine* engine, int baseExclusiveZone = 72);
+    bool init(QQuickWindow* mainWindow, QQmlApplicationEngine* engine, int baseExclusiveZone = 0);
+
+    [[nodiscard]] bool restInTrayMode() const { return m_restInTrayMode; }
+    void setRestInTrayMode(bool enabled);
+    [[nodiscard]] bool restInTrayVisible() const { return m_restInTrayVisible; }
+    void setRestInTrayVisible(bool visible);
 
     [[nodiscard]] bool autoHideEnabled() const { return m_autoHideEnabled; }
     void setAutoHideEnabled(bool enabled);
@@ -54,6 +61,7 @@ public:
     Q_INVOKABLE void onTripwireEntered();
     Q_INVOKABLE void updateInputRegion(int x, int y, int width, int height);
     Q_INVOKABLE void updateBlurRegion(int x, int y, int width, int height, double cornerRadius, bool visible);
+    void setTripwireZone(int x, int width);
 
     [[nodiscard]] QRect inputRegionRect() const { return m_inputRegionRect; }
 
@@ -64,6 +72,7 @@ signals:
     void autoHideEnabledChanged(bool enabled);
     void autoHideStateChanged(int state);
     void exclusiveZoneChanged(int zone);
+    void restInTrayVisibleChanged(bool visible);
     void revealRequested();
     void hideRequested();
     void peakRequested();
@@ -80,9 +89,13 @@ private:
 
     bool m_autoHideEnabled{false};
     AutoHideState m_autoHideState{AutoHideState::Visible};
-    int m_baseExclusiveZone{72};
-    int m_currentExclusiveZone{72};
+    bool m_restInTrayMode{true};
+    bool m_restInTrayVisible{false};
+    int m_baseExclusiveZone{0};
+    int m_currentExclusiveZone{0};
     QRect m_inputRegionRect{};
+    int m_tripwireZoneX{-1};
+    int m_tripwireZoneW{0};
 };
 
 } // namespace tinexus::dock

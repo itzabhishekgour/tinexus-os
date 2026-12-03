@@ -12,28 +12,30 @@ Window {
     readonly property int tileW: 84
     readonly property int tileH: 88
     readonly property int tileSpacing: 10
-    readonly property int itemCount: (typeof bridge !== "undefined" && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
+    readonly property int itemCount: (typeof bridge !== "undefined" && bridge && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
     readonly property int cardWidth: Math.max(260, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 32)
     readonly property int cardHeight: 146
-    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
 
     width: Screen.width > 0 ? Screen.width : 1920
     height: Screen.height > 0 ? Screen.height : 1080
     color: "transparent"
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowTransparentForInput
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
-    readonly property bool hudOpen: typeof bridge !== "undefined" && bridge.alttabVisible && itemCount > 0
+    readonly property bool hudOpen: typeof bridge !== "undefined" && bridge && bridge.alttabVisible && itemCount > 0
     property real fadeOpacity: 0.0
     property real animScale: 0.94
 
     visible: fadeOpacity > 0.01 || hudOpen
 
     function syncBackdropBlur() {
-        if (typeof bridge !== "undefined" && typeof bridge.syncAltTabBlur === "function") {
+        if (typeof bridge !== "undefined" && bridge && typeof bridge.syncAltTabBlur === "function") {
             const en = hudWindow.visible && (hudWindow.hudOpen || hudWindow.fadeOpacity > 0.01);
-            bridge.syncAltTabBlur(en, Math.round(hudWindow.width), Math.round(hudWindow.height));
+            const bx = Math.max(0, Math.round((hudWindow.width - hudWindow.cardWidth) * 0.5));
+            const by = Math.max(0, Math.round((hudWindow.height - hudWindow.cardHeight) * 0.5));
+            bridge.syncAltTabBlur(en, bx, by, hudWindow.cardWidth, hudWindow.cardHeight);
         }
     }
 
@@ -97,6 +99,7 @@ Window {
 
     Item {
         id: hudCard
+        objectName: "altTabHudCard"
         anchors.centerIn: parent
         width: hudWindow.cardWidth
         height: hudWindow.cardHeight
@@ -104,7 +107,7 @@ Window {
         scale: hudWindow.animScale
         transformOrigin: Item.Center
 
-        LiquidGlass {
+        JellyFluid {
             anchors.fill: parent
             materialType: "popover"
             cornerRadius: 20
@@ -128,7 +131,7 @@ Window {
                 // Smoothly gliding spring selection highlight pill
                 Rectangle {
                     id: selHighlight
-                    readonly property int safeIdx: (typeof bridge !== "undefined")
+                    readonly property int safeIdx: (typeof bridge !== "undefined" && bridge)
                         ? Math.max(0, Math.min(hudWindow.itemCount - 1, bridge.alttabIndex))
                         : 0
                     x: safeIdx * (hudWindow.tileW + hudWindow.tileSpacing)
@@ -155,14 +158,30 @@ Window {
                     spacing: hudWindow.tileSpacing
 
                     Repeater {
-                        model: typeof bridge !== "undefined" ? bridge.alttabEntries : []
+                        model: (typeof bridge !== "undefined" && bridge) ? bridge.alttabEntries : []
 
                         delegate: Item {
                             id: tileDelegate
                             width: hudWindow.tileW
                             height: hudWindow.tileH
-                            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.alttabIndex === index
+                            readonly property bool isSelected: (typeof bridge !== "undefined" && bridge) && bridge.alttabIndex === index
                             readonly property real tileScale: isSelected ? 1.06 : 0.96
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onEntered: {
+                                    if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                        bridge.selectAltTabIndex(index, false);
+                                    }
+                                }
+                                onClicked: {
+                                    if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                        bridge.selectAltTabIndex(index, true);
+                                    }
+                                }
+                            }
 
                             Image {
                                 id: tileIcon
@@ -222,7 +241,7 @@ Window {
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 text: {
-                    if (typeof bridge === "undefined" || !bridge.alttabEntries || bridge.alttabEntries.length === 0) return "";
+                    if (typeof bridge === "undefined" || !bridge || !bridge.alttabEntries || bridge.alttabEntries.length === 0) return "";
                     var idx = Math.max(0, Math.min(bridge.alttabEntries.length - 1, bridge.alttabIndex));
                     return bridge.alttabEntries[idx].title || bridge.alttabEntries[idx].appId || "";
                 }

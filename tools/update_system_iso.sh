@@ -74,16 +74,26 @@ QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agen
 for m in "${QML_MODULES[@]}"; do
     if [ -d "/workspace/src/$m/qml" ]; then
         mkdir -p "/mnt/rootfs/usr/share/tinexus/$m/qml"
+        rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,AuraNotch}.qml 2>/dev/null || true
+        if [ "$m" = "settings-ui" ]; then
+            rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/TinexusSlider.qml" 2>/dev/null || true
+            rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/TinexusSlider.qml" 2>/dev/null || true
+        fi
         cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus/$m/qml/"
         # Sync legacy compatibility symlink/path if present
         mkdir -p "/mnt/rootfs/usr/share/tinexus-$m/qml" 2>/dev/null || true
+        rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,AuraNotch}.qml 2>/dev/null || true
         cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
     fi
 done
 
 # Ensure tinexus-settings compatibility path
 mkdir -p /mnt/rootfs/usr/share/tinexus-settings/qml 2>/dev/null || true
+rm -f /mnt/rootfs/usr/share/tinexus-settings/qml/{MacTrafficLights,MacSwitch,MacSlider,TinexusSlider}.qml 2>/dev/null || true
 cp -rf /workspace/src/settings-ui/qml/* /mnt/rootfs/usr/share/tinexus-settings/qml/ 2>/dev/null || true
+if [ -f /workspace/src/common/qml/TinexusSlider.qml ]; then
+    cp -f /workspace/src/common/qml/TinexusSlider.qml /mnt/rootfs/usr/share/tinexus-settings/qml/TinexusSlider.qml 2>/dev/null || true
+fi
 
 # Sync branding (/etc/os-release), Calamares grubcfg, and compositor unit into rootfs
 cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
@@ -419,26 +429,70 @@ if [ -f "$BUILD_DIR/kernel/initramfs.img" ]; then
 fi
 
 rm -f "$NEW_ISO"
-xorriso -indev "$ORIG_ISO" \
-        -outdev "$NEW_ISO" \
-        "${XORRISO_UPDATES[@]}" \
-        -boot_image any discard \
-        -boot_image grub system_area="$GRUB_STAGING/boot_hybrid.img" \
-        -boot_image grub partition_table=on \
-        -boot_image grub bin_path=/boot/grub/i386-pc/eltorito.img \
-        -boot_image any emul_type=no_emulation \
-        -boot_image any load_size=2048 \
-        -boot_image any boot_info_table=on \
-        -boot_image any next \
-        -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$ESP_IMG" \
-        -boot_image any appended_part_as=gpt \
-        -boot_image any efi_path=--interval:appended_partition_2:all:: \
-        -boot_image any emul_type=no_emulation \
-        -boot_image any cat_path=/boot.catalog
+if command -v xorriso >/dev/null 2>&1; then
+    xorriso -indev "$ORIG_ISO" \
+            -outdev "$NEW_ISO" \
+            "${XORRISO_UPDATES[@]}" \
+            -boot_image any discard \
+            -boot_image grub system_area="$GRUB_STAGING/boot_hybrid.img" \
+            -boot_image grub partition_table=on \
+            -boot_image grub bin_path=/boot/grub/i386-pc/eltorito.img \
+            -boot_image any emul_type=no_emulation \
+            -boot_image any load_size=2048 \
+            -boot_image any boot_info_table=on \
+            -boot_image any next \
+            -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$ESP_IMG" \
+            -boot_image any appended_part_as=gpt \
+            -boot_image any efi_path=--interval:appended_partition_2:all:: \
+            -boot_image any emul_type=no_emulation \
+            -boot_image any cat_path=/boot.catalog
+    echo "[INFO] Verifying updated ISO boot catalog..."
+    xorriso -indev "$NEW_ISO" -report_el_torito plain
+else
+    echo "[INFO] Host xorriso not found — staging inside /mnt/rootfs chroot..."
+    mkdir -p /mnt/rootfs/workspace /mnt/rootfs/var/tmp /mnt/rootfs/mnt/iso_staging
+    mountpoint -q /mnt/rootfs/workspace || mount --bind /workspace /mnt/rootfs/workspace
+    mountpoint -q /mnt/rootfs/var/tmp || mount --bind /var/tmp /mnt/rootfs/var/tmp
+    cp -rf "$GRUB_STAGING" /mnt/rootfs/mnt/iso_staging/grub_staging
+    cp -f "$TEMP_GRUB_CFG" /mnt/rootfs/mnt/iso_staging/grub.cfg
+    CHROOT_UPDATES=(
+        -update "$NEW_SQUASHFS" /live/rootfs.squashfs
+        -update /mnt/iso_staging/grub.cfg /boot/grub/grub.cfg
+        -update /mnt/iso_staging/grub_staging/BOOTX64.EFI /EFI/BOOT/BOOTX64.EFI
+        -update_r /mnt/iso_staging/grub_staging/x86_64-efi /boot/grub/x86_64-efi
+        -update_r /mnt/iso_staging/grub_staging/i386-pc /boot/grub/i386-pc
+    )
+    if [ -d /workspace/data/grub/themes/tinexus ]; then
+        CHROOT_UPDATES+=( -update_r /workspace/data/grub/themes/tinexus /boot/grub/themes/tinexus )
+    fi
+    if [ -f "$BUILD_DIR/kernel/initramfs.img" ]; then
+        CHROOT_UPDATES+=( -update "$BUILD_DIR/kernel/initramfs.img" /boot/initramfs.img )
+    fi
+    chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin xorriso \
+            -indev "$ORIG_ISO" \
+            -outdev "$NEW_ISO" \
+            "${CHROOT_UPDATES[@]}" \
+            -boot_image any discard \
+            -boot_image grub system_area="/mnt/iso_staging/grub_staging/boot_hybrid.img" \
+            -boot_image grub partition_table=on \
+            -boot_image grub bin_path=/boot/grub/i386-pc/eltorito.img \
+            -boot_image any emul_type=no_emulation \
+            -boot_image any load_size=2048 \
+            -boot_image any boot_info_table=on \
+            -boot_image any next \
+            -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "/mnt/iso_staging/grub_staging/esp.img" \
+            -boot_image any appended_part_as=gpt \
+            -boot_image any efi_path=--interval:appended_partition_2:all:: \
+            -boot_image any emul_type=no_emulation \
+            -boot_image any cat_path=/boot.catalog
+    echo "[INFO] Verifying updated ISO boot catalog..."
+    chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin xorriso \
+            -indev "$NEW_ISO" -report_el_torito plain
+    umount -l /mnt/rootfs/var/tmp 2>/dev/null || true
+    umount -l /mnt/rootfs/workspace 2>/dev/null || true
+    rm -rf /mnt/rootfs/mnt/iso_staging
+fi
 rm -rf "$TEMP_GRUB_CFG" "$GRUB_STAGING"
-
-echo "[INFO] Verifying updated ISO boot catalog..."
-xorriso -indev "$NEW_ISO" -report_el_torito plain
 
 echo "[INFO] Replacing original ISO with updated ISO..."
 cp -f "$ORIG_ISO" "$BUILD_DIR/Tinexus-x86_64.iso.bak" 2>/dev/null || true

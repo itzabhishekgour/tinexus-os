@@ -1,5 +1,5 @@
 import QtQuick
-import "../../common/qml"
+import "."
 
 Item {
     id: root

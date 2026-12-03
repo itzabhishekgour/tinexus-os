@@ -37,7 +37,7 @@ Window {
     readonly property color errorColor: pal.error
     readonly property color successColor: pal.success
     readonly property color warningColor: pal.warning
-    color: windowBg
+    color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     visibility: Window.Windowed
     title: typeof bridge !== "undefined" ? ("Files — " + bridge.currentDirName) : "Files"
@@ -458,6 +458,13 @@ Window {
         }
     }
 
+    RoundedWindowFrame {
+        cornerRadius: 12
+        isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
+        fillColor: rootWindow.windowBg
+        borderColor: rootWindow.borderSubtle
+        borderWidth: isSharp ? 0 : 1
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -486,17 +493,9 @@ Window {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 12
-
-                // Traffic Light Window Controls
-                MacTrafficLights {
-                    targetWindow: rootWindow
-                    Layout.alignment: Qt.AlignVCenter
-                }
-
-                Item { width: 8 }
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
 
                 // Navigation: Back / Forward / Up
                 Row {
@@ -504,8 +503,11 @@ Window {
                     Layout.alignment: Qt.AlignVCenter
 
                     Rectangle {
-                        width: 28; height: 28; radius: 6
+                        width: 26; height: 26; radius: 6
                         color: (typeof bridge !== "undefined" && bridge.canGoBack) ? (bMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
+                        border.color: rootWindow.borderSubtle
+                        border.width: 1
+                        opacity: (typeof bridge !== "undefined" && bridge.canGoBack) ? 1.0 : 0.35
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-left"
@@ -520,8 +522,11 @@ Window {
                     }
 
                     Rectangle {
-                        width: 28; height: 28; radius: 6
+                        width: 26; height: 26; radius: 6
                         color: (typeof bridge !== "undefined" && bridge.canGoForward) ? (fMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
+                        border.color: rootWindow.borderSubtle
+                        border.width: 1
+                        opacity: (typeof bridge !== "undefined" && bridge.canGoForward) ? 1.0 : 0.35
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-right"
@@ -536,8 +541,10 @@ Window {
                     }
 
                     Rectangle {
-                        width: 28; height: 28; radius: 6
+                        width: 26; height: 26; radius: 6
                         color: uMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                        border.color: rootWindow.borderSubtle
+                        border.width: 1
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "arrow-up"
@@ -708,14 +715,15 @@ Window {
                 Rectangle {
                     id: addressBarContainer
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 110
                     height: 28
                     radius: 6
                     clip: true
                     color: rootWindow.inputBg
                     border.color: (typeof bridge !== "undefined" && bridge.addressError !== "")
-                                  ? "#FF453A"
-                                  : (rootWindow.addressBarEditMode ? rootWindow.accentColor : rootWindow.borderSubtle)
-                    border.width: (rootWindow.addressBarEditMode || (typeof bridge !== "undefined" && bridge.addressError !== "")) ? 1.5 : 1
+                                  ? rootWindow.pal.error
+                                  : (rootWindow.addressBarEditMode ? rootWindow.acc.focus_ring : rootWindow.borderSubtle)
+                    border.width: (rootWindow.addressBarEditMode || (typeof bridge !== "undefined" && bridge.addressError !== "")) ? 2 : 1
                     Layout.alignment: Qt.AlignVCenter
 
                     // Interactive Clickable Breadcrumb Display Mode
@@ -896,13 +904,13 @@ Window {
                 // Toolbar Search Bar (Ctrl+F)
                 Rectangle {
                     id: searchBarBox
-                    width: searchInput.activeFocus || (searchInput.text.length > 0) ? 190 : 140
+                    width: searchInput.activeFocus || (searchInput.text.length > 0) ? 175 : 130
                     height: 28
                     radius: 6
                     clip: true
                     color: rootWindow.inputBg
-                    border.color: searchInput.activeFocus ? rootWindow.accentColor : rootWindow.borderSubtle
-                    border.width: searchInput.activeFocus ? 1.5 : 1
+                    border.color: searchInput.activeFocus ? rootWindow.acc.focus_ring : rootWindow.borderSubtle
+                    border.width: searchInput.activeFocus ? 2 : 1
                     Layout.alignment: Qt.AlignVCenter
 
                     Behavior on width {
@@ -1001,6 +1009,14 @@ Window {
                             }
                         }
                     }
+                }
+
+                // Top-Right Signature Geometric Window Controls
+                WindowControls {
+                    targetWindow: rootWindow
+                    isDark: rootWindow.isDark
+                    accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+                    Layout.alignment: Qt.AlignVCenter
                 }
             }
         }
@@ -1342,29 +1358,47 @@ Window {
             Layout.fillHeight: true
             spacing: 0
 
-            // Left Sidebar
+            // Dual-Layer Floating Left Sidebar
             Rectangle {
-                Layout.preferredWidth: 190
+                Layout.preferredWidth: 206
                 Layout.fillHeight: true
                 color: rootWindow.sidebarBg
-                border.color: rootWindow.borderSubtle
-                border.width: 1
 
-                ScrollView {
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 1
+                    color: rootWindow.borderSubtle
+                }
+
+                Rectangle {
                     anchors.fill: parent
                     anchors.margins: 10
+                    radius: 14
+                    color: rootWindow.pal.bgCard
+                    border.color: rootWindow.borderSubtle
+                    border.width: 1
                     clip: true
 
-                    Column {
-                        width: 166
-                        spacing: 2
+                    ScrollView {
+                        id: sidebarScroll
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        clip: true
+                        contentWidth: availableWidth
 
-                        Repeater {
-                            model: typeof bridge !== "undefined" ? bridge.sidebarLocations : []
+                        Column {
+                            id: sidebarCol
+                            width: sidebarScroll.availableWidth
+                            spacing: 2
 
-                            delegate: Item {
-                                width: 166
-                                height: modelData.isHeader ? 24 : 32
+                            Repeater {
+                                model: typeof bridge !== "undefined" ? bridge.sidebarLocations : []
+
+                                delegate: Item {
+                                    width: sidebarCol.width
+                                    height: modelData.isHeader ? 24 : 32
 
                                 // Section Header
                                 Text {
@@ -1466,6 +1500,7 @@ Window {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -4247,6 +4282,7 @@ Window {
                 }
             }
         }
+    }
     }
 }
 

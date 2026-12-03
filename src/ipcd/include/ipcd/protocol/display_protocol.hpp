@@ -15,7 +15,27 @@ enum class DisplayMessageType : uint16_t {
     SETTINGS_RELOAD          = 0x0077, // settings/ui -> comp: reload idle/power/display settings
     POWER_DIALOG_REQUEST     = 0x0078, // comp -> shell: open PowerConfirmationDialog on empty-desktop Alt+F4
     APP_LAUNCH_STARTED       = 0x0079, // dock/launcher -> comp: show busy launch cursor until map or timeout
+    FOCUSED_WINDOW_CHANGED   = 0x007A, // comp -> shell: active app_id + window title telemetry
+    ALTTAB_SELECT_INDEX      = 0x007B, // shell -> comp: hover/click selection in Alt+Tab HUD
 };
+
+struct __attribute__((packed)) AltTabSelectPayload {
+    uint8_t index;
+    uint8_t commit;
+    uint8_t reserved[2];
+};
+
+static_assert(sizeof(AltTabSelectPayload) == 4, "AltTabSelectPayload size mismatch");
+
+struct __attribute__((packed)) FocusedWindowPayload {
+    char     app_id[64];
+    char     title[128];
+    uint8_t  is_focused;
+    uint8_t  is_fullscreen;
+    uint8_t  reserved[2];
+};
+
+static_assert(sizeof(FocusedWindowPayload) == 196, "FocusedWindowPayload size mismatch");
 
 struct __attribute__((packed)) AppLaunchStartedPayload {
     char app_id[128];

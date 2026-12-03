@@ -13,10 +13,10 @@
 
 This document serves as the **foundational Architecture Decision Record (ADR-000)** and comprehensive architectural review for the **Tinexus Platform** (a Wayland-native Linux desktop platform). Originally drafted as a pre-documentation critique prior to code generation, this document has been systematically audited, re-evaluated, and updated to reflect the **authoritative architectural ground truth** of the production codebase.
 
-Where earlier design drafts hypothesized a purely launcher-centric desktop devoid of visual affordances, the production platform has converged into a **cohesive 3-pillar LiquidGlass shell architecture**:
+Where earlier design drafts hypothesized a purely launcher-centric desktop devoid of visual affordances, the production platform has converged into a **cohesive 3-pillar JellyFluid shell architecture**:
 1. **Command Palette (`tinexus-launcher`)** — A high-performance, keyboard-first modal launcher (`Ctrl+K`) for rapid application dispatch, inline calculations, and system controls.
-2. **TopBar Panel (`tinexus-shell`)** — A floating Aura notch pill on `LayerTop` displaying real-time telemetry (clock, battery, network, audio), workspace indicators, and interactive flyouts.
-3. **Intellihide Dock (`tinexus-dock`)** — A standalone bottom-anchored `LayerTop` surface featuring smooth fisheye magnification, running application tracking via `zwlr_foreign_toplevel_manager_v1`, and dynamic exclusive zone negotiation with auto-hide.
+2. **TopBar Panel (`tinexus-shell`)** — A floating `AuraStatusCapsule` pill on `LayerTop` displaying real-time telemetry (clock, date, audio status popover), workspace indicators, and interactive flyouts.
+3. **Intellihide Dock (`tinexus-dock`)** — A standalone bottom-anchored `LayerTop` surface featuring crisp focused-icon elevation, running application tracking via `zwlr_foreign_toplevel_manager_v1`, and dynamic exclusive zone negotiation with auto-hide.
 
 The underlying platform strictly enforces a **microservice-inspired daemon architecture**:
 - **Pure C++20 Core Daemons**: Compositor (`tinexus-comp`), Supervisor (`tinexus-serviced`), Search Engine (`tinexus-searchd`), Configuration (`tinexus-settings`), Session (`tinexus-session`), Notifications (`tinexus-notif`), and Clipboard (`tinexus-clip`) contain **ZERO Qt dependencies** and operate with ultra-low background RSS (< 12MB each).
@@ -89,7 +89,7 @@ The underlying platform strictly enforces a **microservice-inspired daemon archi
 - **Resolution:** **Formally adopted wlroots 0.18/0.19.** Implemented `tinexus-comp` in `src/comp/` using C++20, utilizing `wlr_scene` for damage-tracked scene composition. 
 - **Production Implementation:**
   - Multi-tier scene hierarchy: `m_scene_tree_bg`, `m_scene_tree_bottom`, `m_scene_tree_normal` (with per-workspace subtrees), `m_scene_tree_top`, `m_scene_tree_fullscreen`, and `m_scene_tree_overlay`.
-  - Native Server-Side Decoration (`TinexusWindowFrame` / `TinexusDecorationManager` in `src/comp/decorations/`) rendering macOS-style traffic lights with `zxdg_decoration_manager_v1` negotiation.
+  - Native Server-Side Decoration (`TinexusWindowFrame` / `TinexusDecorationManager` in `src/comp/window/`) rendering top-right geometric outline controls (`□ ▽ ×`) with `zxdg_decoration_manager_v1` negotiation.
   - Native XWayland integration with seamless window reparenting and SSD decorations.
   - Output management with multi-monitor support, dynamic mode switching, and hardware auto-detected rendering via `wlr_renderer_autocreate`.
 
@@ -165,7 +165,7 @@ Kernel Interface        Linux 6.x (x86_64)      ✅ Verified              Stock 
 Display Protocol        Wayland Core + Ext      ✅ Verified              xdg-shell, layer-shell, ext-session-lock
 Compositor Base         wlroots 0.18 / 0.19     ✅ Verified              Scene graph (wlr_scene), output mgmt
 Compositor Core         tinexus-comp            ✅ Verified (Pure C++20) Hardware auto-detect rendering via Mesa
-Window Decorations      TinexusWindowFrame      ✅ Verified (Pure C++20) macOS traffic lights, zxdg-decoration
+Window Decorations      TinexusWindowFrame      ✅ Verified (Pure C++20) Top-right geometric controls, zxdg-decoration
 Supervisor Engine       tinexus-serviced        ✅ Verified (Pure C++20) Supervision tree, restart backoff, health
 Platform IPC            D-Bus (io.tinexus.shell)✅ Verified (Pure C++20) Canonical names in DBusNames.hpp
 Search Engine           tinexus-searchd         ✅ Verified (Pure C++20) Trigram indexing, heuristic ranking
@@ -233,7 +233,7 @@ graph TD
 
 ## 4. Design Philosophy & Window Management
 
-### 4.1 The 3-Pillar LiquidGlass Interaction Model
+### 4.1 The 3-Pillar JellyFluid Interaction Model
 
 The desktop interface unifies ergonomics and visual elegance:
 
@@ -246,7 +246,7 @@ The desktop interface unifies ergonomics and visual elegance:
 2. **Intellihide Dock (`tinexus-dock`)**:
    - Anchored to `LayerTop` at bottom-center (`LayerAnchor::Bottom`).
    - Floats with a 12px bottom margin (ADR 0007).
-   - Smooth non-linear fisheye magnification on pointer hover.
+   - Crisp single-icon elevation on pointer hover and active focus.
    - Live application tracking via `zwlr_foreign_toplevel_manager_v1` with running dots and badge indicators.
    - **Intellihide Logic**: Dynamically adjusts its exclusive zone. When a regular application window enters the dock's screen area, the dock smoothly conceals or relinquishes exclusive space to prevent content clipping.
 
@@ -292,7 +292,7 @@ The window compositor (`tinexus-comp`) organizes surfaces into an explicit, dama
 
 In accordance with Linux desktop best practices, `tinexus-comp` provides complete Server-Side Window Decorations via `TinexusWindowFrame`:
 - **Protocol Support**: Negotiates decoration mode with clients using `zxdg_decoration_manager_v1`.
-- **Aesthetic**: Minimalist macOS-style traffic light controls (Close: Red, Minimize: Yellow, Maximize: Green) with hover states.
+- **Aesthetic**: Top-right geometric outline window controls (`□` Maximize, `▽` Minimize, `×` Close, `1.5px` stroke) with hover pill states.
 - **Dynamic Theming**: Configurable themes loaded from `DecorationTheme`.
 - **Universal Uniformity**: Wayland-native clients requesting SSD and all legacy X11/XWayland applications receive identical, pixel-perfect window frames, drag titles, and resize borders.
 
@@ -302,7 +302,7 @@ In accordance with Linux desktop best practices, `tinexus-comp` provides complet
 
 | Project | Foundation | Architecture Analysis | Tinexus Platform Differentiation |
 |---|---|---|---|
-| **Sway** | C + wlroots | Monolithic compositor handling i3 tiling and IPC. Minimalist, but lacks unified modern aesthetic out of the box. | Tinexus integrates a complete, cohesive LiquidGlass shell (TopBar + Dock + Launcher) with unified styling and out-of-the-box system daemons. |
+| **Sway** | C + wlroots | Monolithic compositor handling i3 tiling and IPC. Minimalist, but lacks unified modern aesthetic out of the box. | Tinexus integrates a complete, cohesive JellyFluid shell (TopBar + Dock + Launcher) with unified styling and out-of-the-box system daemons. |
 | **Hyprland** | C++20 + wlroots | Modern animations, custom physics, single-process architecture. Rapidly evolving but prone to breaking plugin changes. | Strict microservice separation via `serviced`; core daemons do not crash if a UI surface restarts. Dedicated Pure C++20 services. |
 | **GNOME Shell** | C + Mutter + JS | Monolithic compositor containing JS shell runtime. Extension crashes often kill the entire user session. | Compositor contains ZERO UI or JavaScript code. All UI surfaces run as external Wayland layer-shell processes. |
 | **KDE Plasma** | C++ + Qt6 / KWin | Highly capable and feature-rich, but high complexity and heavier idle memory footprint. | Focused, curated design philosophy ("simplicity first"), ultra-low memory background daemons (< 12MB RSS), and instant `Ctrl+K` launcher. |
@@ -379,7 +379,7 @@ The lessons learned during implementation have been codified into **unbreakable 
 | **ADR-006** | Out-of-Process Plugin Sandboxing | Prevents untrusted third-party code from compromising compositor stability | ACCEPTED & VERIFIED |
 | **ADR-007** | First-Class 3-Pillar Shell (TopBar + Dock + Launcher)| Ergonomic hybrid design offering instant keyboard power and full pointer discoverability | ACCEPTED & VERIFIED |
 | **ADR-008** | In-House Trigram Search Engine (`searchd`) | Millisecond response latency without heavy external database dependencies | ACCEPTED & VERIFIED |
-| **ADR-009** | Server-Side Window Decorations (SSD) | Uniform macOS-style traffic lights across all native Wayland and XWayland windows | ACCEPTED & VERIFIED |
+| **ADR-009** | Server-Side Window Decorations (SSD) | Uniform top-right geometric controls (`□ ▽ ×`) across all native Wayland and XWayland windows | ACCEPTED & VERIFIED |
 | **ADR-010** | Cryptographic Session Lock (`ext_session_lock_v1`) | Protocol-level display isolation with Linux PAM authentication | ACCEPTED & VERIFIED |
 | **ADR-011** | Dedicated Fullscreen Elevation Layer | Reparents fullscreen windows to occlude TopBar and Dock while preserving modals | ACCEPTED & VERIFIED |
 | **ADR-012** | Native Hardware Auto-Detect Rendering | Uses `wlr_renderer_autocreate(m_wlr_backend)` (GLES2/Vulkan) via Mesa drivers | ACCEPTED & VERIFIED |

@@ -25,7 +25,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             id: flyoutBg
             anchors.fill: parent
             materialType: "popover"

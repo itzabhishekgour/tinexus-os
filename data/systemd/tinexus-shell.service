@@ -1,5 +1,5 @@
 [Unit]
-Description=Tinexus Shell (AuraNotch, Notification Center, Status Bar)
+Description=Tinexus Shell (AuraStatusCapsule, Notification Center, Status Bar)
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 After=tinexus-comp.service
 BindsTo=tinexus-comp.service

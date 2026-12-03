@@ -47,6 +47,7 @@ target_include_directories(tinexus-launcher PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/indexer/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 target_link_libraries(tinexus-launcher PRIVATE
@@ -89,6 +90,7 @@ target_include_directories(test-launcher-render PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/indexer/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 target_link_libraries(test-launcher-render PRIVATE
@@ -122,6 +124,7 @@ target_include_directories(test-launcher-live PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
     ${CMAKE_SOURCE_DIR}/src/indexer/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 target_link_libraries(test-launcher-live PRIVATE
     tinexus_common

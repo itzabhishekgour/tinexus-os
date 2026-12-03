@@ -1,5 +1,5 @@
 [Unit]
-Description=Tinexus Dock (LiquidGlass Layer-Shell Dock)
+Description=Tinexus Dock (JellyFluid Layer-Shell Dock)
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 After=tinexus-comp.service tinexus-shell.service
 BindsTo=tinexus-comp.service

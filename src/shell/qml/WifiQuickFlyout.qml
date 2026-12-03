@@ -1,5 +1,5 @@
 // ============================================================================
-// WifiQuickFlyout.qml — Inline Topbar Wi-Fi Quick Controls with LiquidGlass
+// WifiQuickFlyout.qml — Inline Topbar Wi-Fi Quick Controls with JellyFluid
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -55,7 +55,7 @@ Item {
         width: root.cardWidth
         height: root.cardHeight
 
-        LiquidGlass {
+        JellyFluid {
             anchors.fill: parent
             materialType: "popover"
             cornerRadius: 14

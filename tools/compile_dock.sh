@@ -65,6 +65,7 @@ chroot /mnt/rootfs "$MOC_BIN" $COMMON_INC /workspace/src/dock/include/dock/Stack
 chroot /mnt/rootfs "$MOC_BIN" $COMMON_INC /workspace/src/dock/include/dock/StacksPopup.hpp -o /tmp/build_apps/moc_StacksPopup.cpp
 chroot /mnt/rootfs "$MOC_BIN" $COMMON_INC /workspace/src/dock/include/dock/DockIpcClient.hpp -o /tmp/build_apps/moc_DockIpcClient.cpp
 chroot /mnt/rootfs "$MOC_BIN" $COMMON_INC /workspace/src/dock/include/dock/DockAdaptor.hpp -o /tmp/build_apps/moc_DockAdaptor.cpp
+chroot /mnt/rootfs "$MOC_BIN" $COMMON_INC /workspace/src/dock/include/dock/RestInTrayPopup.hpp -o /tmp/build_apps/moc_RestInTrayPopup.cpp
 
 echo "[INFO] Compiling Wayland Foreign Toplevel protocol glue..."
 chroot /mnt/rootfs /usr/bin/gcc -O2 -fPIC -I/workspace/src/dock -I/usr/include/wayland \
@@ -86,6 +87,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/dock/DnDHandler.cpp \
   /workspace/src/dock/StacksModel.cpp \
   /workspace/src/dock/StacksPopup.cpp \
+  /workspace/src/dock/RestInTrayPopup.cpp \
   /workspace/src/dock/DockIpcClient.cpp \
   /workspace/src/dock/DockAdaptor.cpp \
   /workspace/src/files/trash_manager.cpp \
@@ -126,6 +128,7 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 \
   /workspace/src/dock/DnDHandler.cpp \
   /workspace/src/dock/StacksModel.cpp \
   /workspace/src/dock/StacksPopup.cpp \
+  /workspace/src/dock/RestInTrayPopup.cpp \
   /workspace/src/dock/DockIpcClient.cpp \
   /workspace/src/dock/DockAdaptor.cpp \
   /workspace/src/files/trash_manager.cpp \

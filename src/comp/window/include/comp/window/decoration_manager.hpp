@@ -44,14 +44,15 @@ struct DecorationTheme {
     float divider_inactive[4]{0.165f, 0.157f, 0.145f, 1.0f};  // #2A2825
     float border_active[4]{0.200f, 0.192f, 0.176f, 1.0f};     // #33312D
     float border_inactive[4]{0.149f, 0.145f, 0.133f, 1.0f};   // #262522
-    float close_fill[4]{1.0f, 0.373f, 0.337f, 1.0f}; // #ff5f56
-    float close_border[4]{0.878f, 0.267f, 0.243f, 1.0f}; // #e0443e
-    float min_fill[4]{1.0f, 0.741f, 0.180f, 1.0f}; // #ffbd2e
-    float min_border[4]{0.871f, 0.631f, 0.137f, 1.0f}; // #dea123
-    float max_fill[4]{0.153f, 0.788f, 0.247f, 1.0f}; // #27c93f
-    float max_border[4]{0.102f, 0.671f, 0.161f, 1.0f}; // #1aab29
-    float inactive_fill[4]{0.25f, 0.24f, 0.22f, 1.0f};
-    float inactive_border[4]{0.20f, 0.19f, 0.17f, 1.0f};
+    float control_stroke[4]{0.620f, 0.608f, 0.576f, 1.0f};    // #9E9B93 (Tinexus Dusk)
+    float close_fill[4]{0.973f, 0.443f, 0.443f, 1.0f};        // #F87171 (Warm Red Dusk)
+    float close_border[4]{0.973f, 0.443f, 0.443f, 1.0f};
+    float min_fill[4]{0.290f, 0.871f, 0.502f, 1.0f};          // #4ADE80 (Warm Green Dusk)
+    float min_border[4]{0.290f, 0.871f, 0.502f, 1.0f};
+    float max_fill[4]{0.980f, 0.800f, 0.082f, 1.0f};          // #FACC15 (Warm Yellow Dusk)
+    float max_border[4]{0.980f, 0.800f, 0.082f, 1.0f};
+    float inactive_fill[4]{0.369f, 0.361f, 0.337f, 1.0f};     // #5E5C56
+    float inactive_border[4]{0.369f, 0.361f, 0.337f, 1.0f};
 
     static DecorationTheme preset_for_mode(bool dark_mode);
     static DecorationTheme load_from_config(const std::string& path = "");
@@ -83,9 +84,11 @@ struct TinexusWindowFrame {
     struct wlr_scene_buffer* shadow_b{nullptr};
     struct wlr_scene_buffer* shadow_br{nullptr};
 
-    // HiDPI antialiased rounded top corners + crisp titlebar/border geometry
+    // HiDPI antialiased rounded top & bottom corners + crisp titlebar/border geometry
     struct wlr_scene_buffer* corner_tl{nullptr};
     struct wlr_scene_buffer* corner_tr{nullptr};
+    struct wlr_scene_buffer* corner_bl{nullptr};
+    struct wlr_scene_buffer* corner_br{nullptr};
     struct wlr_scene_rect* titlebar_top_bg{nullptr};
     struct wlr_scene_rect* titlebar_bg{nullptr};
     struct wlr_scene_rect* titlebar_divider{nullptr};
@@ -94,8 +97,8 @@ struct TinexusWindowFrame {
     struct wlr_scene_rect* border_left{nullptr};
     struct wlr_scene_rect* border_right{nullptr};
 
-    // Antialiased circular traffic light buttons with hover glyphs
-    struct wlr_scene_tree* traffic_tree{nullptr};
+    // Top-right geometric outline window controls (□ Maximize, ▽ Minimize, × Close)
+    struct wlr_scene_tree* controls_tree{nullptr};
     struct wlr_scene_buffer* btn_close{nullptr};
     struct wlr_scene_buffer* btn_min{nullptr};
     struct wlr_scene_buffer* btn_max{nullptr};
@@ -105,13 +108,13 @@ struct TinexusWindowFrame {
     bool is_active{false};
     bool is_fullscreen{false};
     bool is_maximized{false};
-    bool traffic_hovered{false};
+    HitTarget hovered_control{HitTarget::None};
 
     void update_geometry(int32_t w, int32_t h);
     void set_active(bool active);
     void set_fullscreen(bool fullscreen);
     void set_maximized(bool maximized);
-    void set_traffic_hovered(bool hovered);
+    void set_hovered_control(HitTarget hovered);
     void set_visual_transform(double scale, float opacity);
     void refresh_visual_buffers();
     [[nodiscard]] HitTarget hit_test(double local_x, double local_y) const;

@@ -290,7 +290,7 @@ EOF_POLICY
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get install -y --no-install-recommends shim-signed grub-efi-amd64-signed || true
 
-    # ── Firefox: Stage Wayland profile & macOS traffic-light userChrome ────
+    # ── Firefox: Stage Wayland profile & Tinexus single-frame userChrome ────
     # Firefox profile lands in /etc/skel/.mozilla so every user inherits it
     info "Staging Firefox Wayland profile and Tinexus-themed userChrome.css..."
     local FF_PROFILE="$ROOTFS_DIR/etc/skel/.mozilla/firefox/tinexus.default"

@@ -7,7 +7,7 @@
 #include <common/NetUtils.hpp>
 #include <indexer/desktop_entry.hpp>
 
-#include "shell/ui/AuraNotchWidget.hpp"
+#include "shell/ui/AuraStatusCapsuleWidget.hpp"
 #include "shell/ui/LogoMenuWidget.hpp"
 #include "shell/ui/CalendarFlyoutWidget.hpp"
 #include "shell/ui/NotificationFlyoutWidget.hpp"
@@ -113,7 +113,7 @@ public:
     bool       handle_event(const txui::Event& event)       noexcept override;
 
 private:
-    txui::Ref<AuraNotchWidget>          m_notch;
+    txui::Ref<AuraStatusCapsuleWidget>  m_notch;
     txui::Ref<LogoMenuWidget>           m_logo_menu;
     txui::Ref<CalendarFlyoutWidget>     m_calendar_flyout;
     txui::Ref<NotificationFlyoutWidget> m_notification_flyout;

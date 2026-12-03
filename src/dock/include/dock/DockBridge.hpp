@@ -3,7 +3,7 @@
 // Ref: 05_UI_UX_GUIDELINES.md §5, 06_COMPONENT_DESIGN.md §8
 // Reuses: SpringStatePortable.hpp (Gate 3), IpcBridge pattern (Gate 2)
 // Slice 3: Click, Activate, Context Menu Overlay Routing
-// Slice 4: Fisheye Magnification & Auto-Hide State Controller
+// Slice 4: Single-Icon Elevation & Auto-Hide State Controller
 // Slice 6: Wayland File Drag-and-Drop Drop Target Integration
 // Slice 7: Stacks Popover & D-Bus Badges Integration
 // Phase 3: Standardized on Qt6 D-Bus (io.tinexus.shell.Dock)
@@ -72,12 +72,21 @@ class DockModel;
 class DockMenuPopup;
 class DockWindow;
 class StacksPopup;
+class RestInTrayPopup;
 
 class DockBridge : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QVariantList icons READ iconsList NOTIFY iconsChanged)
     Q_PROPERTY(int iconCount READ iconCount NOTIFY iconStructureChanged)
+    Q_PROPERTY(int minimizedCount READ minimizedCount NOTIFY minimizedWindowsChanged)
+    Q_PROPERTY(int minimizedGroupCount READ minimizedGroupCount NOTIFY minimizedWindowsChanged)
+    Q_PROPERTY(QVariantList minimizedWindows READ minimizedWindows NOTIFY minimizedWindowsChanged)
+    Q_PROPERTY(QVariantList minimizedGroups READ minimizedGroups NOTIFY minimizedWindowsChanged)
+    Q_PROPERTY(bool trayVisible READ trayVisible NOTIFY minimizedWindowsChanged)
+    Q_PROPERTY(double restInTrayWidth READ restInTrayWidth NOTIFY layoutChanged)
+    Q_PROPERTY(double restInTrayHeight READ restInTrayHeight NOTIFY layoutChanged)
+    Q_PROPERTY(double restInTrayChipHeight READ restInTrayChipHeight NOTIFY layoutChanged)
     Q_PROPERTY(int hoveredIndex READ hoveredIndex NOTIFY hoverChanged)
     Q_PROPERTY(double pillWidth READ pillWidth NOTIFY layoutChanged)
     Q_PROPERTY(double pillHeight READ pillHeight NOTIFY layoutChanged)
@@ -89,6 +98,8 @@ class DockBridge : public QObject {
     Q_PROPERTY(bool magnifyEnabled READ magnifyEnabled NOTIFY dockPreferencesChanged)
     Q_PROPERTY(double maxScale READ maxScale NOTIFY dockPreferencesChanged)
     Q_PROPERTY(bool showIndicators READ showIndicators NOTIFY dockPreferencesChanged)
+    Q_PROPERTY(bool effectiveAutoHide READ effectiveAutoHide NOTIFY effectiveAutoHideChanged)
+    Q_PROPERTY(bool hasMaximizedWindows READ hasMaximizedWindows NOTIFY effectiveAutoHideChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
@@ -108,14 +119,21 @@ public:
     static constexpr double DOCK_PAD        = 16.0;
     static constexpr double DOCK_BOT_MARGIN = 14.0;
     static constexpr double PILL_HEIGHT     = 68.0;
-    static constexpr double MAX_SCALE       = 1.38;
-    static constexpr double INFLUENCE_R     = 136.0;
+    static constexpr double MAX_SCALE       = 1.16;
 
     explicit DockBridge(QObject* parent = nullptr);
     ~DockBridge() override;
 
     [[nodiscard]] QVariantList iconsList() const;
     [[nodiscard]] int iconCount() const { return static_cast<int>(m_icons.size()); }
+    [[nodiscard]] int minimizedCount() const { return static_cast<int>(m_minimizedList.size()); }
+    [[nodiscard]] int minimizedGroupCount() const { return static_cast<int>(m_minimizedGroups.size()); }
+    [[nodiscard]] QVariantList minimizedWindows() const { return m_minimizedList; }
+    [[nodiscard]] QVariantList minimizedGroups() const { return m_minimizedGroups; }
+    [[nodiscard]] bool trayVisible() const { return !m_minimizedList.isEmpty(); }
+    [[nodiscard]] double restInTrayWidth() const { return m_restInTrayWidth; }
+    [[nodiscard]] double restInTrayHeight() const { return m_restInTrayHeight; }
+    [[nodiscard]] double restInTrayChipHeight() const { return std::clamp(m_baseSize * 0.78, 34.0, 50.0); }
     [[nodiscard]] int hoveredIndex() const { return m_hoveredIndex; }
     [[nodiscard]] double pillWidth() const { return m_pillWidth; }
     [[nodiscard]] double pillHeight() const { return m_baseSize + 20.0; }
@@ -132,6 +150,8 @@ public:
 
     [[nodiscard]] bool autoHideEnabled() const { return m_autoHideEnabled; }
     Q_INVOKABLE void setAutoHideEnabled(bool val);
+    [[nodiscard]] bool hasMaximizedWindows() const { return m_hasMaximizedWindows; }
+    [[nodiscard]] bool effectiveAutoHide() const { return m_autoHideEnabled || m_hasMaximizedWindows; }
     [[nodiscard]] int autoHideState() const { return m_autoHideState; }
     Q_INVOKABLE void setAutoHideState(int val);
 
@@ -143,6 +163,14 @@ public:
     Q_INVOKABLE void resetHover();
     Q_INVOKABLE void onIconClicked(int index);
     Q_INVOKABLE void activateApp(const QString& appId);
+    Q_INVOKABLE void restoreMinimizedWindow(int index);
+    Q_INVOKABLE void closeMinimizedWindow(int index);
+    Q_INVOKABLE void restoreMinimizedByHandle(qulonglong handleId);
+    Q_INVOKABLE void closeMinimizedByHandle(qulonglong handleId);
+    Q_INVOKABLE void onTrayGroupClicked(int groupIndex, double screenCenterX = 0.0, double screenTopY = 0.0);
+    Q_INVOKABLE void onTrayGroupHovered(int groupIndex, double screenCenterX, double screenTopY);
+    Q_INVOKABLE void onTrayHoverExited();
+    Q_INVOKABLE void setTrayContainerHovered(bool hovered);
     Q_INVOKABLE void requestContextMenu(int index);
     Q_INVOKABLE void updateLayout(double totalWindowWidth);
     Q_INVOKABLE void updateScreenGeometry(double totalWindowWidth, double totalWindowHeight,
@@ -170,9 +198,11 @@ public:
     void attachMenuPopup(DockMenuPopup* popup);
     void attachDockWindow(DockWindow* dockWindow);
     void attachStacksPopup(StacksPopup* stacksPopup);
+    void attachTrayPopup(RestInTrayPopup* trayPopup);
     [[nodiscard]] DockMenuPopup* menuPopup() const { return m_menuPopup; }
     [[nodiscard]] DockWindow* dockWindow() const { return m_dockWindow; }
     [[nodiscard]] StacksPopup* stacksPopup() const { return m_stacksPopup; }
+    [[nodiscard]] RestInTrayPopup* trayPopup() const { return m_trayPopup; }
     void updateIconState(const QString& appId, DockIconAppState state);
     void tickAnimations(double dt);
     const std::vector<DockIconItem>& rawIcons() const { return m_icons; }
@@ -197,10 +227,12 @@ public:
 signals:
     void iconsChanged();
     void iconStructureChanged();
+    void minimizedWindowsChanged();
     void hoverChanged();
     void layoutChanged();
     void reducedMotionChanged();
     void autoHideEnabledChanged(bool enabled);
+    void effectiveAutoHideChanged();
     void autoHideStateChanged(int state);
     void revealRequested();
     void hideRequested();
@@ -209,6 +241,8 @@ signals:
 
 public slots:
     void syncFromModel();
+    void syncMinimizedWindows();
+    void onMaximizedWindowsChanged(bool hasMaximized);
     void onMenuActionTriggered(const QString& action, const QString& appId, const QVariantMap& params);
 
     // D-Bus slots: window state change handlers
@@ -258,10 +292,19 @@ private:
     void sendAppLaunchingIpc(const QString& appId);
 
     std::vector<DockIconItem> m_icons;
+    QVariantList m_minimizedList;
+    QVariantList m_minimizedGroups;
+    double m_restInTrayWidth{0.0};
+    double m_restInTrayHeight{54.0};
     DockModel* m_model{nullptr};
     DockMenuPopup* m_menuPopup{nullptr};
     DockWindow* m_dockWindow{nullptr};
     StacksPopup* m_stacksPopup{nullptr};
+    RestInTrayPopup* m_trayPopup{nullptr};
+    QTimer m_idleHideTimer;
+    bool m_trayHovered{false};
+    double m_lastPopupAnchorX{0.0};
+    double m_lastPopupAnchorY{0.0};
 
     int    m_hoveredIndex{-1};
     int    m_dropTargetIndex{-1};
@@ -279,6 +322,7 @@ private:
     bool   m_hasSettingsAutoHide{false};
     bool   m_reducedMotion{false};
     bool   m_autoHideEnabled{false};
+    bool   m_hasMaximizedWindows{false};
     int    m_autoHideState{0}; // 0=Visible, 1=Peaking, 2=Hidden
 
     QTimer m_animTimer;

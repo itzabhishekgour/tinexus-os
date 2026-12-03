@@ -1,5 +1,5 @@
 // ============================================================================
-// LiquidGlass.qml — Tinexus Shell Specular Glass Material Component
+// JellyFluid.qml — Tinexus Shell Specular Glass Material Component
 // Theme-reactive Tinexus Daylight & Tinexus Dusk frosted surfaces (>=22px blur)
 // Ref: docs/05_UI_UX_GUIDELINES.md §6.1 (Backdrop Blur), §6.4 (Materials)
 // ============================================================================
@@ -13,7 +13,7 @@ Item {
     // shadows are clipped at the item bounding box.
 
     // ── Semantic Material Preset Types ───────────────────────────
-    property string materialType: "popover" // "popover" | "toolbar" | "sidebar" | "launcher" | "notch"
+    property string materialType: "popover" // "popover" | "toolbar" | "sidebar" | "launcher" | "capsule"
 
     // ── Public API ──────────────────────────────────────────────
     property Item sourceItem: null // Maintained for backward compatibility
@@ -21,16 +21,18 @@ Item {
 
     // Canonical Tinexus Glass Presets (Tinexus Dusk vs Tinexus Daylight)
     readonly property var _presetConfig: {
-        const tintHex = root.darkMode ? "#1A1917" : "#F8F7F3"
-        const fallbackHex = root.darkMode ? "#242320" : "#FFFFFF"
+        const pal = Theme.palette(root.darkMode)
+        const tintHex = pal.glassTintHex
+        const fallbackHex = pal.bgCard
         const baseOp = root.darkMode ? 0.82 : 0.84
         switch (root.materialType) {
         case "toolbar":
             return { radius: 0,  opacity: baseOp, tint: tintHex, rimOp: 0.34, fallback: fallbackHex }
+        case "capsule":
         case "notch":
-            return { radius: 15, opacity: root.darkMode ? 0.84 : 0.86, tint: tintHex, rimOp: 0.36, fallback: fallbackHex }
+            return { radius: 13, opacity: root.darkMode ? 0.84 : 0.86, tint: tintHex, rimOp: 0.34, fallback: fallbackHex }
         case "sidebar":
-            return { radius: 0,  opacity: baseOp, tint: root.darkMode ? "#131210" : "#EAE8E2", rimOp: 0.30, fallback: root.darkMode ? "#131210" : "#EAE8E2" }
+            return { radius: 0,  opacity: baseOp, tint: pal.bgSidebar, rimOp: 0.30, fallback: pal.bgSidebar }
         case "launcher":
             return { radius: 18, opacity: baseOp, tint: tintHex, rimOp: 0.36, fallback: fallbackHex }
         case "popover":
@@ -109,9 +111,7 @@ Item {
         color: root.reduceTransparency
                ? root.fallbackColor
                : Qt.rgba(root.tintColor.r, root.tintColor.g, root.tintColor.b, root.fluidOpacity)
-        border.color: root.darkMode
-                      ? Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, Math.max(0.11, root.rimOpacity * 0.34))
-                      : Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, Math.max(0.11, root.rimOpacity * 0.34))
+        border.color: Theme.palette(root.darkMode).borderHairline
         border.width: root.rimWidth
     }
 

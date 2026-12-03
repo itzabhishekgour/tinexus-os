@@ -56,13 +56,12 @@ ApplicationWindow {
     Shortcut { sequence: "R"; onActivated: if (typeof bridge !== "undefined") bridge.rotateRight() }
     Shortcut { sequence: "I"; onActivated: rootWindow.infoVisible = !rootWindow.infoVisible }
 
-    Rectangle {
-        anchors.fill: parent
-        radius: 12
-        color: rootWindow.pal.bgCanvas
-        border.color: rootWindow.pal.borderHairline
-        border.width: 1
-        clip: true
+    RoundedWindowFrame {
+        cornerRadius: 12
+        isSharp: rootWindow.visibility === Window.Maximized || rootWindow.visibility === Window.FullScreen
+        fillColor: rootWindow.pal.bgCanvas
+        borderColor: rootWindow.pal.borderHairline
+        borderWidth: isSharp ? 0 : 1
 
         ColumnLayout {
             anchors.fill: parent
@@ -84,10 +83,6 @@ ApplicationWindow {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 12
                     spacing: 10
-
-                    MacTrafficLights {
-                        targetWindow: rootWindow
-                    }
 
                     Text {
                         text: typeof bridge !== "undefined" ? bridge.fileName : "Tinexus Photos"
@@ -183,6 +178,13 @@ ApplicationWindow {
                                 onClicked: bridge.setAsWallpaper()
                             }
                         }
+                    }
+
+                    WindowControls {
+                        targetWindow: rootWindow
+                        isDark: rootWindow.isDark
+                        accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+                        Layout.leftMargin: 4
                     }
                 }
             }

@@ -812,7 +812,7 @@ public:
         m_cursor_frame_listener.notify = handle_cursor_frame;
         wl_signal_add(&m_cursor->events.frame, &m_cursor_frame_listener);
 
-        // Trackpad multi-finger gesture listeners (3-finger / 4-finger macOS-style Spaces)
+        // Trackpad multi-finger gesture listeners (3-finger / 4-finger Workspace navigation)
         m_cursor_swipe_begin_listener.notify = handle_cursor_swipe_begin;
         wl_signal_add(&m_cursor->events.swipe_begin, &m_cursor_swipe_begin_listener);
 
@@ -1290,7 +1290,7 @@ public:
             else if (ns && (strcmp(ns, "tinexus-launcher") == 0 || strcmp(ns, "launcher") == 0)) cr = 18.0f;
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 14.0f;
-            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 0.0f;
+            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 20.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const uint32_t tint_hex = st ? st->tint : BlurManager::instance().config().tint;
@@ -1816,11 +1816,11 @@ private:
     uint32_t m_grab_edges{0};
     SnapMode m_pending_snap{SnapMode::None};
 
-    // Dock icon position cache for minimize-to-dock suction (keyed by canonical app_id)
+    // Dock icon geometry cache (keyed by canonical app_id)
     struct DockIconTarget { int32_t x{0}, y{0}, w{0}, h{0}; };
     std::unordered_map<std::string, DockIconTarget> m_dock_icons;
     bool    m_has_dock_blur_rect{false};
-    bool    m_dock_blur_visible{true};
+    bool    m_dock_blur_visible{false};
     int32_t m_dock_blur_x{0}, m_dock_blur_y{0}, m_dock_blur_w{0}, m_dock_blur_h{0};
     float   m_dock_blur_radius{22.0f};
     bool    m_has_launcher_blur_rect{false};
@@ -1834,85 +1834,6 @@ private:
     struct wlr_output* m_snap_preview_output{nullptr};
     bool m_snap_preview_visible{false};
     bool m_snap_preview_animating{false};
-
-    bool resolve_suction_target(const std::string& app_id, DockIconTarget& out) const {
-        auto it = m_dock_icons.find(app_id);
-        if (it != m_dock_icons.end()) { out = it->second; return out.w > 0 && out.h > 0; }
-        it = m_dock_icons.find(get_canonical_app_id(app_id));
-        if (it != m_dock_icons.end()) { out = it->second; return out.w > 0 && out.h > 0; }
-        return false;
-    }
-
-    void resolve_suction_center(const std::string& app_id,
-                                struct wlr_output* win_out,
-                                int32_t& out_cx,
-                                int32_t& out_cy) {
-        if (!app_id.empty() && TinexusServer::instance()) {
-            TinexusServer::instance()->query_dock_icon_position(app_id);
-        }
-
-        // Locate dock surface geometry for fallback and dock-local coordinate translation
-        bool has_dock = false;
-        int32_t dock_x = 0, dock_y = 0, dock_h = 0;
-        int32_t pill_cx = 0, pill_cy = 0;
-        bool has_pill = false;
-        for (auto* lw : m_layer_surfaces) {
-            if (!lw || !lw->layer_surface || !lw->layer_surface->surface || !lw->scene_layer || !lw->scene_layer->tree) {
-                continue;
-            }
-            if (!lw->layer_surface->surface->mapped) continue;
-            const char* ns = lw->layer_surface->wl_namespace;
-            if (!ns || (strcmp(ns, "dock") != 0 && strcmp(ns, "tinexus-dock") != 0)) continue;
-            if (win_out && lw->layer_surface->output && lw->layer_surface->output != win_out && has_dock) continue;
-
-            int sx = 0, sy = 0;
-            wlr_scene_node_coords(&lw->scene_layer->tree->node, &sx, &sy);
-            dock_x = sx;
-            dock_y = sy;
-            dock_h = static_cast<int32_t>(lw->layer_surface->surface->current.height);
-            has_dock = true;
-
-            if (pixman_region32_not_empty(&lw->layer_surface->surface->input_region)) {
-                const pixman_box32_t* ext = pixman_region32_extents(&lw->layer_surface->surface->input_region);
-                if (ext && ext->x2 > ext->x1 && ext->y2 > ext->y1) {
-                    pill_cx = dock_x + (ext->x1 + ext->x2) / 2;
-                    pill_cy = dock_y + (ext->y1 + ext->y2) / 2;
-                    has_pill = true;
-                }
-            }
-            if (!win_out || lw->layer_surface->output == win_out) break;
-        }
-
-        DockIconTarget icon{};
-        if (!app_id.empty() && resolve_suction_target(app_id, icon)) {
-            int32_t gx = icon.x;
-            int32_t gy = icon.y;
-            if (has_dock && dock_h > 0 && gy >= 0 && gy < dock_h && dock_y > dock_h) {
-                // Convert dock-window-local coordinates into global layout space
-                gx += dock_x;
-                gy += dock_y;
-            }
-            out_cx = gx + icon.w / 2;
-            out_cy = gy + icon.h / 2;
-            return;
-        }
-
-        if (has_pill) {
-            out_cx = pill_cx;
-            out_cy = pill_cy;
-            return;
-        }
-
-        if (!win_out) win_out = get_primary_output();
-        if (win_out) {
-            OutputGeometry og = get_output_geometry(win_out);
-            out_cx = og.global_x + og.logical_width / 2;
-            out_cy = og.global_y + og.logical_height - 36;
-        } else {
-            out_cx = 960;
-            out_cy = 1044;
-        }
-    }
 
     static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale, double opacity) {
         if (!tree) return;
@@ -1979,6 +1900,7 @@ private:
         struct wlr_scene_layer_surface_v1* scene_layer{nullptr};
         struct wl_listener destroy;
         struct wl_listener commit;
+        struct wl_listener map;
         struct wl_listener unmap;
         WlrootsBackend* backend{nullptr};
         uint32_t surface_id{0};
@@ -2004,8 +1926,9 @@ private:
         struct wl_listener request_minimize;
         struct wl_listener request_move;
         struct wl_listener request_resize;
-        struct wl_listener set_app_id;
-        struct wl_listener set_parent;
+        struct wl_listener set_app_id{};
+        struct wl_listener set_title{};
+        struct wl_listener set_parent{};
         WlrootsBackend* backend{nullptr};
         TinexusWindowFrame* frame{nullptr};
         uint32_t workspace_id{1};
@@ -2358,6 +2281,8 @@ private:
             const bool is_lock_ns = (std::strcmp(destroyed_ns, "tinexus-lock") == 0 ||
                                      std::strcmp(destroyed_ns, "lock") == 0 ||
                                      std::strcmp(destroyed_ns, "lockscreen") == 0);
+            const bool is_dock_ns = (std::strcmp(destroyed_ns, "dock") == 0 ||
+                                     std::strcmp(destroyed_ns, "tinexus-dock") == 0);
             const bool was_lock_layer = b && (
                 is_lock_ns ||
                 (w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface) ||
@@ -2393,8 +2318,14 @@ private:
             // handler pattern and prevent double-remove under reentrancy.
             if (w->destroy.link.next) { wl_list_remove(&w->destroy.link); w->destroy.link.next = nullptr; }
             if (w->commit.link.next)  { wl_list_remove(&w->commit.link);  w->commit.link.next  = nullptr; }
+            if (w->map.link.next)     { wl_list_remove(&w->map.link);     w->map.link.next     = nullptr; }
             if (w->unmap.link.next)   { wl_list_remove(&w->unmap.link);   w->unmap.link.next   = nullptr; }
             delete w;
+
+            if (is_dock_ns && b) {
+                b->m_dock_blur_visible = false;
+                b->m_has_dock_blur_rect = false;
+            }
 
             if (was_lock_layer && b && b->m_is_locked) {
                 log::info("[LayerShell] Lock screen layer destroyed — marking session UNLOCKED atomically");
@@ -2416,9 +2347,30 @@ private:
         };
         wl_signal_add(&layer_surface->events.destroy, &wrapper->destroy);
 
+        wrapper->map.notify = [](struct wl_listener* l, void* /*d*/) {
+            LayerSurfaceWrapper* w = wl_container_of(l, w, map);
+            if (!w || !w->backend || !w->layer_surface) return;
+            if (w->scene_layer && w->scene_layer->tree && !w->backend->m_is_locked) {
+                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
+            }
+            if (w->layer_surface->output) {
+                w->backend->rearrange_layers(w->layer_surface->output);
+            }
+            w->backend->mark_all_outputs_overlay_dirty(true);
+        };
+        wl_signal_add(&layer_surface->surface->events.map, &wrapper->map);
+
         wrapper->unmap.notify = [](struct wl_listener* l, void* d) {
             LayerSurfaceWrapper* w = wl_container_of(l, w, unmap);
             if (w && w->layer_surface && w->layer_surface->surface) {
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                }
+                const char* ns = w->layer_surface->wl_namespace;
+                if (w->backend && ns && (std::strcmp(ns, "dock") == 0 || std::strcmp(ns, "tinexus-dock") == 0)) {
+                    w->backend->m_dock_blur_visible = false;
+                    w->backend->m_has_dock_blur_rect = false;
+                }
                 if (w->backend && FocusManager::instance().keyboard_focus() == w->layer_surface->surface) {
                     if (w->backend->m_lock_surface) {
                         FocusManager::instance().set_keyboard_focus(w->backend->m_lock_surface);
@@ -2730,6 +2682,12 @@ private:
     void focus_wrapper_any(WindowWrapperBase* base) noexcept {
         if (!base) return;
         m_in_alttab = true;
+        activate_wrapper_common(base);
+        m_in_alttab = false;
+    }
+
+    void activate_wrapper_common(WindowWrapperBase* base) noexcept {
+        if (!base) return;
         const uint32_t target_ws = resolve_wrapper_workspace_id(base);
         auto& ws_mgr = WorkspaceManager::instance();
         if (target_ws != 0 && target_ws != ws_mgr.active_workspace_id() && ws_mgr.get_workspace(target_ws)) {
@@ -2751,7 +2709,6 @@ private:
             }
             focus_xwayland(xw);
         }
-        m_in_alttab = false;
     }
 
     void broadcast_alttab_state(bool visible) noexcept {
@@ -2790,6 +2747,8 @@ private:
 
     void cycle_focus(bool reverse = false) noexcept override {
         if (m_is_locked) {
+            m_alttab_snapshot.clear();
+            m_alttab_index = 0;
             broadcast_alttab_state(false);
             return;
         }
@@ -2812,6 +2771,9 @@ private:
                     m_alttab_snapshot.push_back(xw.get());
                 }
             }
+            if (m_alttab_snapshot.size() > 8) {
+                m_alttab_snapshot.resize(8);
+            }
             m_alttab_index = 0;
         }
 
@@ -2821,18 +2783,44 @@ private:
         }
 
         if (m_alttab_snapshot.size() == 1) {
-            focus_wrapper_any(m_alttab_snapshot[0]);
+            m_alttab_index = 0;
             broadcast_alttab_state(true);
             return;
         }
 
+        const size_t cnt = m_alttab_snapshot.size();
         if (reverse) {
-            m_alttab_index = (m_alttab_index == 0) ? (m_alttab_snapshot.size() - 1) : (m_alttab_index - 1);
+            m_alttab_index = (m_alttab_index == 0) ? (cnt - 1) : (m_alttab_index - 1);
         } else {
-            m_alttab_index = (m_alttab_index + 1) % m_alttab_snapshot.size();
+            m_alttab_index = (m_alttab_index + 1) % cnt;
         }
-        focus_wrapper_any(m_alttab_snapshot[m_alttab_index]);
+        // Keep focus & MRU untouched until Alt is released or HUD tile clicked so
+        // mid-hold focus/restacking/workspace events cannot corrupt m_alttab_snapshot.
         broadcast_alttab_state(true);
+    }
+
+    void select_alttab_index(uint8_t index, bool commit) noexcept override {
+        if (m_is_locked || m_alttab_snapshot.empty()) {
+            if (commit) {
+                m_alttab_snapshot.clear();
+                m_alttab_index = 0;
+                broadcast_alttab_state(false);
+            }
+            return;
+        }
+        const size_t cnt = std::min<size_t>(m_alttab_snapshot.size(), 8);
+        const size_t idx = std::min<size_t>(index, cnt - 1);
+        m_alttab_index = idx;
+        if (!commit) {
+            broadcast_alttab_state(true);
+            return;
+        }
+        WindowWrapperBase* chosen = m_alttab_snapshot[idx];
+        m_alttab_snapshot.clear();
+        m_alttab_index = 0;
+        broadcast_alttab_state(false);
+        focus_wrapper_any(chosen);
+        touch_focus_mru(chosen);
     }
 
     void focus_xwayland(XwaylandWrapper* wrapper) {
@@ -2892,18 +2880,24 @@ private:
                 FocusManager::instance().set_keyboard_focus(wrapper->xsurface->surface);
             }
             std::string app_id_str = wrapper->xsurface->c_class ? get_canonical_app_id(wrapper->xsurface->c_class) : "";
-            if (!app_id_str.empty() && TinexusServer::instance()) {
-                TinexusServer::instance()->notify_app_focus_changed(app_id_str, 1);
+            std::string title_str = wrapper->xsurface->title ? wrapper->xsurface->title : app_id_str;
+            if (TinexusServer::instance()) {
+                if (!app_id_str.empty()) {
+                    TinexusServer::instance()->notify_app_focus_changed(app_id_str, 1);
+                }
+                TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
             }
         } else {
             FocusManager::instance().set_keyboard_focus(nullptr);
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_focused_window("", "", false, false);
+            }
         }
     }
 
     void xwayland_set_minimized(XwaylandWrapper* wrapper, bool minimized) {
         if (!wrapper || !wrapper->xsurface || !wrapper->scene_tree) return;
         std::string app_id_str = wrapper->xsurface->c_class ? get_canonical_app_id(wrapper->xsurface->c_class) : "";
-        struct wlr_output* out = get_output_for_xwayland(wrapper);
         int32_t cur_w = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
         int32_t cur_h = wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600;
         const int32_t total_w = cur_w + (wrapper->frame ? 2 : 0);
@@ -2930,32 +2924,28 @@ private:
 
             const int32_t start_x = wrapper->scene_tree->node.x;
             const int32_t start_y = wrapper->scene_tree->node.y;
-            int32_t icon_cx = 0, icon_cy = 0;
-            resolve_suction_center(app_id_str, out, icon_cx, icon_cy);
-            constexpr double kEndScale = 0.16;
-            const int32_t end_x = icon_cx - static_cast<int32_t>(std::lround(total_w * kEndScale * 0.5));
-            const int32_t end_y = icon_cy - static_cast<int32_t>(std::lround(total_h * kEndScale * 0.5));
+            constexpr double kEndScale = 0.88;
+            const int32_t end_x = start_x + static_cast<int32_t>(std::lround(total_w * (1.0 - kEndScale) * 0.5));
+            const int32_t end_y = start_y + static_cast<int32_t>(std::lround(total_h * (1.0 - kEndScale) * 0.5));
 
             AnimationManager::instance().start_animation({
                 .window_id = anim_id,
                 .target_handle = wrapper,
                 .type = WindowAnimationType::Minimize,
-                .curve = AnimationCurve::EaseDecelerate,
-                .duration_sec = 0.280,
+                .curve = AnimationCurve::EaseInCubic,
+                .duration_sec = 0.160,
                 .start_geom = {start_x, start_y, total_w, total_h},
                 .target_geom = {end_x, end_y, total_w, total_h},
                 .start_opacity = 1.0,
                 .target_opacity = 0.0,
                 .start_scale = 1.0,
                 .target_scale = kEndScale,
-                .use_spring = true,
-                .curved_suction = true,
-                .suction_restore = false,
-                .spring_stiffness = 420.0,
-                .spring_damping = 39.5,
-                .on_step = [wrapper](const WindowAnimation& a) {
+                .use_spring = false,
+                .on_step = [wrapper, start_x, start_y, total_w, total_h](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                        const int32_t sx = start_x + static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
+                        const int32_t sy = start_y + static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, sx, sy);
                         apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, a.current_scale, a.current_opacity);
                         wrapper->opacity = a.current_opacity;
                     }
@@ -2986,11 +2976,9 @@ private:
             const auto& cg = wrapper->state_machine.geometry().current_geom;
             const int32_t rest_x = (cg.width > 0 && cg.height > 0) ? cg.x : wrapper->scene_tree->node.x;
             const int32_t rest_y = (cg.width > 0 && cg.height > 0) ? cg.y : wrapper->scene_tree->node.y;
-            int32_t icon_cx = 0, icon_cy = 0;
-            resolve_suction_center(app_id_str, out, icon_cx, icon_cy);
-            constexpr double kStartScale = 0.16;
-            const int32_t start_x = icon_cx - static_cast<int32_t>(std::lround(total_w * kStartScale * 0.5));
-            const int32_t start_y = icon_cy - static_cast<int32_t>(std::lround(total_h * kStartScale * 0.5));
+            constexpr double kStartScale = 0.88;
+            const int32_t start_x = rest_x + static_cast<int32_t>(std::lround(total_w * (1.0 - kStartScale) * 0.5));
+            const int32_t start_y = rest_y + static_cast<int32_t>(std::lround(total_h * (1.0 - kStartScale) * 0.5));
 
             wlr_scene_node_set_position(&wrapper->scene_tree->node, start_x, start_y);
             apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, kStartScale, 0.0);
@@ -3001,22 +2989,20 @@ private:
                 .window_id = anim_id,
                 .target_handle = wrapper,
                 .type = WindowAnimationType::Restore,
-                .curve = AnimationCurve::EaseDecelerate,
-                .duration_sec = 0.280,
+                .curve = AnimationCurve::EaseOutCubic,
+                .duration_sec = 0.160,
                 .start_geom = {start_x, start_y, total_w, total_h},
                 .target_geom = {rest_x, rest_y, total_w, total_h},
                 .start_opacity = 0.0,
                 .target_opacity = 1.0,
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
-                .use_spring = true,
-                .curved_suction = true,
-                .suction_restore = true,
-                .spring_stiffness = 420.0,
-                .spring_damping = 39.5,
-                .on_step = [wrapper](const WindowAnimation& a) {
+                .use_spring = false,
+                .on_step = [wrapper, rest_x, rest_y, total_w, total_h](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                        const int32_t sx = rest_x + static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
+                        const int32_t sy = rest_y + static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, sx, sy);
                         apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, a.current_scale, a.current_opacity);
                         wrapper->opacity = a.current_opacity;
                     }
@@ -3130,8 +3116,12 @@ private:
         FocusManager::instance().set_keyboard_focus(wrapper->toplevel->base->surface);
 
         std::string app_id_str = wrapper->toplevel->app_id ? get_canonical_app_id(wrapper->toplevel->app_id) : "";
-        if (!app_id_str.empty() && TinexusServer::instance()) {
-            TinexusServer::instance()->notify_app_focus_changed(app_id_str, 1);
+        std::string title_str = wrapper->toplevel->title ? wrapper->toplevel->title : app_id_str;
+        if (TinexusServer::instance()) {
+            if (!app_id_str.empty()) {
+                TinexusServer::instance()->notify_app_focus_changed(app_id_str, 1);
+            }
+            TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
         }
     }
 
@@ -4765,7 +4755,7 @@ private:
 
         wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
             ToplevelWrapper* w = wl_container_of(l, w, foreign_request_activate);
-            if (w && w->backend) w->backend->focus_toplevel(w);
+            if (w && w->backend) w->backend->activate_wrapper_common(w);
         };
         wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
 
@@ -4823,7 +4813,7 @@ private:
 
         wrapper->foreign_request_activate.notify = [](struct wl_listener* l, void* /*data*/) {
             XwaylandWrapper* w = wl_container_of(l, w, foreign_request_activate);
-            if (w && w->backend) w->backend->focus_xwayland(w);
+            if (w && w->backend) w->backend->activate_wrapper_common(w);
         };
         wl_signal_add(&wrapper->foreign_handle->events.request_activate, &wrapper->foreign_request_activate);
 
@@ -5494,7 +5484,6 @@ private:
         if (!wrapper || !wrapper->scene_tree) return;
         std::string app_id_str = (wrapper->toplevel && wrapper->toplevel->app_id) ?
                                  get_canonical_app_id(wrapper->toplevel->app_id) : "";
-        struct wlr_output* out = get_output_for_toplevel(wrapper);
         int32_t cur_w = (wrapper->toplevel && wrapper->toplevel->base && wrapper->toplevel->base->current.geometry.width > 0)
                             ? wrapper->toplevel->base->current.geometry.width
                             : (wrapper->saved_width > 0 ? wrapper->saved_width : 800);
@@ -5526,33 +5515,29 @@ private:
 
             const int32_t start_x = wrapper->scene_tree->node.x;
             const int32_t start_y = wrapper->scene_tree->node.y;
-            int32_t icon_cx = 0, icon_cy = 0;
-            resolve_suction_center(app_id_str, out, icon_cx, icon_cy);
-            constexpr double kEndScale = 0.16;
-            const int32_t end_x = icon_cx - static_cast<int32_t>(std::lround(total_w * kEndScale * 0.5));
-            const int32_t end_y = icon_cy - static_cast<int32_t>(std::lround(total_h * kEndScale * 0.5));
-            log::info("[Window] Minimizing '{}' via spring suction toward dock icon ({}, {})", app_id_str, icon_cx, icon_cy);
+            constexpr double kEndScale = 0.88;
+            const int32_t end_x = start_x + static_cast<int32_t>(std::lround(total_w * (1.0 - kEndScale) * 0.5));
+            const int32_t end_y = start_y + static_cast<int32_t>(std::lround(total_h * (1.0 - kEndScale) * 0.5));
+            log::info("[Window] Minimizing '{}' via uniform ScaleFade (1.0x -> 0.88x, 160ms)", app_id_str);
 
             AnimationManager::instance().start_animation({
                 .window_id = anim_id,
                 .target_handle = wrapper,
                 .type = WindowAnimationType::Minimize,
-                .curve = AnimationCurve::EaseDecelerate,
-                .duration_sec = 0.280,
+                .curve = AnimationCurve::EaseInCubic,
+                .duration_sec = 0.160,
                 .start_geom = {start_x, start_y, total_w, total_h},
                 .target_geom = {end_x, end_y, total_w, total_h},
                 .start_opacity = 1.0,
                 .target_opacity = 0.0,
                 .start_scale = 1.0,
                 .target_scale = kEndScale,
-                .use_spring = true,
-                .curved_suction = true,
-                .suction_restore = false,
-                .spring_stiffness = 420.0,
-                .spring_damping = 39.5,
-                .on_step = [wrapper](const WindowAnimation& a) {
+                .use_spring = false,
+                .on_step = [wrapper, start_x, start_y, total_w, total_h](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                        const int32_t sx = start_x + static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
+                        const int32_t sy = start_y + static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, sx, sy);
                         apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, a.current_scale, a.current_opacity);
                         wrapper->opacity = a.current_opacity;
                     }
@@ -5594,12 +5579,10 @@ private:
             const auto& cg = wrapper->state_machine.geometry().current_geom;
             const int32_t rest_x = (cg.width > 0 && cg.height > 0) ? cg.x : wrapper->scene_tree->node.x;
             const int32_t rest_y = (cg.width > 0 && cg.height > 0) ? cg.y : wrapper->scene_tree->node.y;
-            int32_t icon_cx = 0, icon_cy = 0;
-            resolve_suction_center(app_id_str, out, icon_cx, icon_cy);
-            constexpr double kStartScale = 0.16;
-            const int32_t start_x = icon_cx - static_cast<int32_t>(std::lround(total_w * kStartScale * 0.5));
-            const int32_t start_y = icon_cy - static_cast<int32_t>(std::lround(total_h * kStartScale * 0.5));
-            log::info("[Window] Restoring '{}' via spring suction from dock icon ({}, {})", app_id_str, icon_cx, icon_cy);
+            constexpr double kStartScale = 0.88;
+            const int32_t start_x = rest_x + static_cast<int32_t>(std::lround(total_w * (1.0 - kStartScale) * 0.5));
+            const int32_t start_y = rest_y + static_cast<int32_t>(std::lround(total_h * (1.0 - kStartScale) * 0.5));
+            log::info("[Window] Restoring '{}' via uniform ScaleFade (0.88x -> 1.0x, 160ms)", app_id_str);
 
             wlr_scene_node_set_position(&wrapper->scene_tree->node, start_x, start_y);
             apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, kStartScale, 0.0);
@@ -5610,22 +5593,20 @@ private:
                 .window_id = anim_id,
                 .target_handle = wrapper,
                 .type = WindowAnimationType::Restore,
-                .curve = AnimationCurve::EaseDecelerate,
-                .duration_sec = 0.280,
+                .curve = AnimationCurve::EaseOutCubic,
+                .duration_sec = 0.160,
                 .start_geom = {start_x, start_y, total_w, total_h},
                 .target_geom = {rest_x, rest_y, total_w, total_h},
                 .start_opacity = 0.0,
                 .target_opacity = 1.0,
                 .start_scale = kStartScale,
                 .target_scale = 1.0,
-                .use_spring = true,
-                .curved_suction = true,
-                .suction_restore = true,
-                .spring_stiffness = 420.0,
-                .spring_damping = 39.5,
-                .on_step = [wrapper](const WindowAnimation& a) {
+                .use_spring = false,
+                .on_step = [wrapper, rest_x, rest_y, total_w, total_h](const WindowAnimation& a) {
                     if (wrapper && wrapper->scene_tree) {
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                        const int32_t sx = rest_x + static_cast<int32_t>(std::lround(total_w * (1.0 - a.current_scale) * 0.5));
+                        const int32_t sy = rest_y + static_cast<int32_t>(std::lround(total_h * (1.0 - a.current_scale) * 0.5));
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, sx, sy);
                         apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, a.current_scale, a.current_opacity);
                         wrapper->opacity = a.current_opacity;
                     }
@@ -5875,6 +5856,11 @@ private:
             if (top_ws && top_ws->toplevel && top_ws->toplevel->base && top_ws->toplevel->base->surface) {
                 m_active_toplevel = top_ws;
                 FocusManager::instance().set_keyboard_focus(top_ws->toplevel->base->surface);
+                if (TinexusServer::instance()) {
+                    std::string app_id_str = top_ws->toplevel->app_id ? get_canonical_app_id(top_ws->toplevel->app_id) : "";
+                    std::string title_str = top_ws->toplevel->title ? top_ws->toplevel->title : app_id_str;
+                    TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, top_ws->is_fullscreen);
+                }
                 return;
             }
             XwaylandWrapper* xw_ws = nullptr;
@@ -5888,8 +5874,16 @@ private:
             if (xw_ws && xw_ws->xsurface && xw_ws->xsurface->surface) {
                 m_active_xwayland = xw_ws;
                 FocusManager::instance().set_keyboard_focus(xw_ws->xsurface->surface);
+                if (TinexusServer::instance()) {
+                    std::string app_id_str = xw_ws->xsurface->c_class ? get_canonical_app_id(xw_ws->xsurface->c_class) : "";
+                    std::string title_str = xw_ws->xsurface->title ? xw_ws->xsurface->title : app_id_str;
+                    TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, xw_ws->is_fullscreen);
+                }
             } else {
                 FocusManager::instance().set_keyboard_focus(nullptr);
+                if (TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_focused_window("", "", false, false);
+                }
             }
         }
     }
@@ -6385,6 +6379,22 @@ private:
         }
     }
 
+    static void handle_toplevel_set_title(struct wl_listener* listener, void* /*data*/) {
+        ToplevelWrapper* wrapper = wl_container_of(listener, wrapper, set_title);
+        if (!wrapper || !wrapper->toplevel) return;
+        const char* title = wrapper->toplevel->title ? wrapper->toplevel->title : "";
+        if (wrapper->foreign_handle) {
+            wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, title);
+        }
+        std::string app_id_str = wrapper->toplevel->app_id ? get_canonical_app_id(wrapper->toplevel->app_id) : "";
+        std::string title_str = *title ? std::string(title) : app_id_str;
+        WorkspaceManager::instance().update_fullscreen_space_label(
+            reinterpret_cast<uint64_t>(wrapper), title_str);
+        if (wrapper->backend && wrapper->backend->m_active_toplevel == wrapper && TinexusServer::instance()) {
+            TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
+        }
+    }
+
     static void handle_new_xdg_toplevel(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_new_xdg_surface_listener);
         auto* xdg_toplevel = static_cast<struct wlr_xdg_toplevel*>(data);
@@ -6467,6 +6477,10 @@ private:
         // set_app_id fires when the client updates or initializes its app_id
         wrapper->set_app_id.notify = handle_toplevel_set_app_id;
         wl_signal_add(&xdg_toplevel->events.set_app_id, &wrapper->set_app_id);
+
+        // set_title fires when the client updates its window title
+        wrapper->set_title.notify = handle_toplevel_set_title;
+        wl_signal_add(&xdg_toplevel->events.set_title, &wrapper->set_title);
 
         // set_parent fires when toplevel updates or links to parent window
         wrapper->set_parent.notify = handle_toplevel_set_parent;
@@ -6931,6 +6945,7 @@ private:
         if (wrapper->map.link.next != nullptr) { wl_list_remove(&wrapper->map.link); wrapper->map.link.next = nullptr; }
         if (wrapper->commit.link.next != nullptr) { wl_list_remove(&wrapper->commit.link); wrapper->commit.link.next = nullptr; }
         if (wrapper->set_app_id.link.next != nullptr) { wl_list_remove(&wrapper->set_app_id.link); wrapper->set_app_id.link.next = nullptr; }
+        if (wrapper->set_title.link.next != nullptr) { wl_list_remove(&wrapper->set_title.link); wrapper->set_title.link.next = nullptr; }
         if (wrapper->set_parent.link.next != nullptr) { wl_list_remove(&wrapper->set_parent.link); wrapper->set_parent.link.next = nullptr; }
         if (wrapper->destroy.link.next != nullptr) { wl_list_remove(&wrapper->destroy.link); wrapper->destroy.link.next = nullptr; }
         if (wrapper->request_maximize.link.next != nullptr) { wl_list_remove(&wrapper->request_maximize.link); wrapper->request_maximize.link.next = nullptr; }
@@ -7210,6 +7225,16 @@ private:
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, set_title);
         if (wrapper->xsurface && wrapper->xsurface->title) {
             log::debug("[XWayland] Title set to '{}'", wrapper->xsurface->title);
+            if (wrapper->foreign_handle) {
+                wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->xsurface->title);
+            }
+            std::string app_id_str = wrapper->xsurface->c_class ? get_canonical_app_id(wrapper->xsurface->c_class) : "";
+            std::string title_str = wrapper->xsurface->title[0] ? std::string(wrapper->xsurface->title) : app_id_str;
+            WorkspaceManager::instance().update_fullscreen_space_label(
+                reinterpret_cast<uint64_t>(wrapper), title_str);
+            if (wrapper->backend && wrapper->backend->m_active_xwayland == wrapper && TinexusServer::instance()) {
+                TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
+            }
         }
     }
 
@@ -7651,15 +7676,15 @@ private:
         }
 
         // Commit Alt+Tab MRU choice once Alt modifier key is released
-        if (!is_pressed && (event->keycode == 56 || event->keycode == 100) &&
-            !wrapper->backend->m_alttab_snapshot.empty()) {
-            size_t idx = std::min(wrapper->backend->m_alttab_index, wrapper->backend->m_alttab_snapshot.size() - 1);
-            WindowWrapperBase* chosen = wrapper->backend->m_alttab_snapshot[idx];
-            wrapper->backend->m_alttab_snapshot.clear();
-            wrapper->backend->m_alttab_index = 0;
-            wrapper->backend->broadcast_alttab_state(false);
-            wrapper->backend->focus_wrapper_any(chosen);
-            wrapper->backend->touch_focus_mru(chosen);
+        const bool is_alt_release = !is_pressed && (
+            event->keycode == 56 || event->keycode == 100 ||
+            primary_sym == XKB_KEY_Alt_L || primary_sym == XKB_KEY_Alt_R ||
+            primary_sym == XKB_KEY_Meta_L || primary_sym == XKB_KEY_Meta_R);
+        if (is_alt_release && !wrapper->backend->m_alttab_snapshot.empty()) {
+            const uint8_t commit_idx = static_cast<uint8_t>(std::min<size_t>(
+                wrapper->backend->m_alttab_index,
+                std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(), 8) - 1));
+            wrapper->backend->select_alttab_index(commit_idx, true);
         }
 
         // ── Global shortcut interception (Ctrl+K → launcher) ──────────────────
@@ -8179,7 +8204,7 @@ private:
                 ly < -outer_margin || ly >= static_cast<double>(h) + outer_margin) {
                 return WLR_EDGE_NONE;
             }
-            // Do not hijack SSD traffic lights or header action strip
+            // Do not hijack SSD window controls or header action strip
             if (ly >= 2.0 && ly <= 28.0 && lx >= 8.0 && lx <= 76.0) {
                 return WLR_EDGE_NONE;
             }
@@ -8282,8 +8307,7 @@ private:
     }
 
     void process_cursor_motion(uint32_t time) {
-        const bool skip_top_overlay = is_fullscreen_space_active_on_cursor(m_cursor->x, m_cursor->y);
-        FocusManager::instance().set_skip_overlay_tree(skip_top_overlay ? m_scene_tree_top : nullptr);
+        FocusManager::instance().set_skip_overlay_tree(nullptr);
 
         if (m_cursor_mode == CursorMode::Move && m_grabbed_toplevel != nullptr) {
             // Drag > 8px triggers un-snap / un-maximize
@@ -8466,11 +8490,11 @@ private:
             FocusManager::instance().update_pointer_focus(pick, time);
         }
 
-        // Update SSD traffic-light hover state and CSD/SSD resize edge cursor when in passthrough
+        // Update SSD window control hover state and CSD/SSD resize edge cursor when in passthrough
         if (m_cursor_mode == CursorMode::Passthrough && m_scene) {
             double hx = 0.0, hy = 0.0;
             struct wlr_scene_node* hover_node = nullptr;
-            const bool blocked_by_ov = is_point_blocked_by_overlay(m_cursor->x, m_cursor->y, skip_top_overlay);
+            const bool blocked_by_ov = is_point_blocked_by_overlay(m_cursor->x, m_cursor->y, false);
             if (m_overlay_scene && blocked_by_ov) {
                 hover_node = wlr_scene_node_at(
                     &m_overlay_scene->tree.node, m_cursor->x, m_cursor->y, &hx, &hy);
@@ -8527,12 +8551,11 @@ private:
 
         // Click-to-focus: on button press, find window from clicked scene node, focus & raise it
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-            const bool skip_top_overlay = self->is_fullscreen_space_active_on_cursor(self->m_cursor->x, self->m_cursor->y);
-            FocusManager::instance().set_skip_overlay_tree(skip_top_overlay ? self->m_scene_tree_top : nullptr);
+            FocusManager::instance().set_skip_overlay_tree(nullptr);
             if (self->m_is_locked && self->m_lock_surface != nullptr) {
                 FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
             } else {
-                const bool blocked_by_ov = self->is_point_blocked_by_overlay(self->m_cursor->x, self->m_cursor->y, skip_top_overlay);
+                const bool blocked_by_ov = self->is_point_blocked_by_overlay(self->m_cursor->x, self->m_cursor->y, false);
                 const bool exclusive_overlay = self->has_exclusive_overlay_surface();
                 if (!blocked_by_ov && !exclusive_overlay && event->button == 0x110 /* BTN_LEFT */) {
                     WindowWrapperBase* resize_target = nullptr;
@@ -8572,13 +8595,13 @@ private:
                             self->focus_toplevel(clicked_wrapper);
                         }
 
-                        // If clicked window has an SSD frame, check if titlebar/traffic lights consume the event
+                        // If clicked window has an SSD frame, check if titlebar/window controls consume the event
                         if (clicked_wrapper->frame != nullptr) {
                             bool handled = TinexusDecorationManager::instance().handle_cursor_button(
                                 node, self->m_cursor->x, self->m_cursor->y,
                                 event->button, event->state, clicked_wrapper);
                             if (handled) {
-                                return; // Consumed by Tinexus SSD titlebar or traffic lights!
+                                return; // Consumed by Tinexus SSD titlebar or window controls!
                             }
                         }
                     } else {
@@ -8589,13 +8612,13 @@ private:
                                       static_cast<void*>(clicked_xwayland));
                             self->focus_xwayland(clicked_xwayland);
 
-                            // If clicked XWayland window has an SSD frame, check if titlebar/traffic lights consume the event
+                            // If clicked XWayland window has an SSD frame, check if titlebar/window controls consume the event
                             if (clicked_xwayland->frame != nullptr) {
                                 bool handled = TinexusDecorationManager::instance().handle_cursor_button(
                                     node, self->m_cursor->x, self->m_cursor->y,
                                     event->button, event->state, clicked_xwayland);
                                 if (handled) {
-                                    return; // Consumed by Tinexus SSD titlebar or traffic lights!
+                                    return; // Consumed by Tinexus SSD titlebar or window controls!
                                 }
                             }
                         } else {
@@ -8736,7 +8759,7 @@ private:
 
         log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
 
-        // Intercept 3-finger (or 4-finger) horizontal swipe for macOS-style Spaces navigation
+        // Intercept 3-finger (or 4-finger) horizontal swipe for SpaceOverview navigation
         if (event->fingers >= 3) {
             self->m_active_swipe_gesture = true;
             WorkspaceManager::instance().begin_gesture_swipe();

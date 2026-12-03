@@ -38,7 +38,7 @@ void Icon::render(Painter& painter, IconType type, const Rect& bounds) noexcept 
 
     switch (type) {
         case IconType::Folder: {
-            // macOS / Wayland tabbed folder
+            // Wayland tabbed folder
             // 1. Back folder tab
             painter.fill_rounded_rect(Rect(fx + s * 0.08, fy + s * 0.16, s * 0.40, s * 0.22), s * 0.06, Color(30, 130, 230, 255));
             // 2. Main folder body

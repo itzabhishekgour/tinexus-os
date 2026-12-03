@@ -40,7 +40,7 @@ protected:
                                m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
                                m_bridge->wifiFlyoutOpen() ||
                                m_bridge->rebootConfirmationOpen() || m_bridge->shutdownConfirmationOpen() ||
-                               m_bridge->powerMenuOpen();
+                               m_bridge->powerMenuOpen() || m_bridge->notchExpanded();
                 if (anyOpen && !m_bridge->aptUpdateOpen()) {
                     tinexus::log::debug("[shell] Focus lost — auto-dismissing active flyout");
                     m_bridge->closeAllFlyouts();
@@ -146,8 +146,8 @@ int main(int argc, char* argv[]) {
         // ── Dynamic input-region mask (Precise Compound Geometry) ───────────
         // The shell window dynamically expands up to 420px height when a flyout
         // opens. We construct an exact compound QRegion containing ONLY:
-        //   1. The 32px baseline top bar (which already encloses the 30px idle notch)
-        //   2. Expanded AuraNotch area (420x68 when expanded or animating > 32px)
+        //   1. The 32px baseline top bar (which encloses the 28px AuraStatusCapsule)
+        //   2. Expanded AuraStatusPopover floating card below the bar (420x84)
         //   3. The exact bounding box of whichever flyout is currently visible/animating,
         //      queried dynamically from the QML item scene mapping to prevent drift.
         //
@@ -163,24 +163,11 @@ int main(int argc, char* argv[]) {
             int cx = w / 2;
             QRegion mask;
 
-            // 1. Always mask the top bar (also covers the 236x30 idle AuraNotch at y=1)
+            // 1. Always mask the top bar (also covers the 274x28 AuraStatusCapsule at y=2)
             mask += QRect(0, 0, w, kBarH);
 
-            // 2. Center notch geometry only extends below bar when expanded/animating
-            if (bridge.notchExpanded()) {
-                mask += QRect(cx - 210, 0, 420, 70);
-            } else if (auto* notchItem = window->findChild<QQuickItem*>(QStringLiteral("centerNotchPill"))) {
-                if (notchItem->height() > 33.0) {
-                    QPointF p = notchItem->mapToScene(QPointF(0, 0));
-                    mask += QRect(static_cast<int>(std::floor(p.x())),
-                                  static_cast<int>(std::floor(p.y())),
-                                  static_cast<int>(std::ceil(notchItem->width())),
-                                  static_cast<int>(std::ceil(notchItem->height())));
-                }
-            }
-
-            // 3. Add dynamic geometry for open or closing-animation flyouts
-            auto addFlyoutItemMask = [window, &mask](const char* objName, const QRect& fallbackRect, bool isOpen) {
+            // 2. Dynamic geometry for open or closing-animation flyouts (including AuraStatusPopover)
+            auto addFlyoutItemMask = [window, w, &mask](const char* objName, const QRect& fallbackRect, bool isOpen) {
                 bool added = false;
                 if (auto* item = window->findChild<QQuickItem*>(QString::fromLatin1(objName))) {
                     if (item->isVisible() && item->width() > 0.0 && item->height() > 0.0) {
@@ -195,14 +182,21 @@ int main(int argc, char* argv[]) {
                         const double innerH = std::max(1.0, item->height() - 2.0 * pad);
                         const bool hostVisible = host ? (host->opacity() > 0.005) : (item->opacity() > 0.005);
                         if (hostVisible) {
-                            // mapRectToScene incorporates FlyoutHost spring scale + Translate(y)
-                            // so blur and input mask track the inner glass card cleanly.
+                            // mapRectToScene incorporates host scale + Translate(x/y)
+                            // so blur and input mask track animated drawers cleanly inside bounds.
                             const QRectF sceneRect = item->mapRectToScene(QRectF(pad, pad, innerW, innerH));
-                            const int rx = std::max(0, static_cast<int>(std::floor(sceneRect.x())));
-                            const int ry = std::max(0, static_cast<int>(std::floor(sceneRect.y())));
+                            const int rx = static_cast<int>(std::floor(sceneRect.x()));
+                            const int ry = static_cast<int>(std::floor(sceneRect.y()));
                             const int rw = std::max(1, static_cast<int>(std::ceil(sceneRect.width())));
                             const int rh = std::max(1, static_cast<int>(std::ceil(sceneRect.height())));
-                            mask += QRect(rx, ry, rw, rh);
+                            const QRect bounds(0, 0, w, std::max(1, window->height()));
+                            const QRect clipped = QRect(rx, ry, rw, rh).intersected(bounds);
+                            if (!clipped.isEmpty()) {
+                                mask += clipped;
+                            }
+                            added = true;
+                        } else if (host) {
+                            // Host intentionally hidden / waiting to fade in: do not add fallback rect
                             added = true;
                         }
                     }
@@ -212,6 +206,7 @@ int main(int argc, char* argv[]) {
                 }
             };
 
+            addFlyoutItemMask("auraStatusPopover", QRect(cx - 210, 36, 420, 84), bridge.notchExpanded());
             addFlyoutItemMask("logoFlyout",   QRect(8, 36, 224, 274),        bridge.logoMenuOpen());
             addFlyoutItemMask("appsFlyout",   QRect(48, 36, 248, 360),       bridge.appMenuOpen());
             addFlyoutItemMask("calFlyout",    QRect(cx - 90, 36, 284, 326),  bridge.calendarOpen());
@@ -219,6 +214,7 @@ int main(int argc, char* argv[]) {
             addFlyoutItemMask("volFlyout",    QRect(w - 310, 36, 272, 178),  bridge.volumeFlyoutOpen());
             addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
             addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
+            addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
             addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
             addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
             addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
@@ -228,8 +224,9 @@ int main(int argc, char* argv[]) {
                 bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
                 bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
                 bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
+                bridge.auraHubOpen() ||
                 bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
-                bridge.powerMenuOpen() || bridge.aptUpdateOpen();
+                bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
             if (wantKbInteractive != lastShellKbInteractive) {
                 lastShellKbInteractive = wantKbInteractive;
                 if (auto* lsShell = LayerShellQt::Window::get(window)) {
@@ -274,7 +271,7 @@ int main(int argc, char* argv[]) {
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::toastVisibleChanged,
                          window, scheduleInputMask);
 
-        // Re-apply whenever AuraNotch expands or collapses
+        // Re-apply whenever AuraStatusCapsule popover expands or collapses
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::notchExpandedChanged,
                          window, scheduleInputMask);
 
@@ -311,6 +308,34 @@ int main(int argc, char* argv[]) {
                 lsAlt->setScope(QStringLiteral("tinexus-alttab"));
             }
 #endif
+            auto applyAltTabMask = [altWin, &bridge]() {
+                QRegion mask;
+                if (bridge.alttabVisible()) {
+                    if (auto* card = altWin->findChild<QQuickItem*>(QStringLiteral("altTabHudCard"))) {
+                        const QRectF r = card->mapRectToScene(QRectF(0.0, 0.0, card->width(), card->height()));
+                        mask = QRegion(QRect(
+                            std::max(0, static_cast<int>(std::floor(r.x()))),
+                            std::max(0, static_cast<int>(std::floor(r.y()))),
+                            std::max(1, static_cast<int>(std::ceil(r.width()))),
+                            std::max(1, static_cast<int>(std::ceil(r.height())))));
+                    } else {
+                        const int cw = std::max(260, static_cast<int>(bridge.alttabEntries().size()) * 94 + 22);
+                        const int ch = 146;
+                        mask = QRegion(QRect(
+                            std::max(0, (altWin->width() - cw) / 2),
+                            std::max(0, (altWin->height() - ch) / 2),
+                            cw, ch));
+                    }
+                }
+                altWin->setMask(mask);
+            };
+            applyAltTabMask();
+            QObject::connect(&bridge, &tinexus::shell::ShellBridge::alttabChanged, altWin, [altWin, applyAltTabMask]() {
+                QTimer::singleShot(0, altWin, applyAltTabMask);
+            });
+            QObject::connect(altWin, &QWindow::widthChanged, altWin, [applyAltTabMask](int) {
+                applyAltTabMask();
+            });
         } else if (altComp.isError()) {
             for (const auto& err : altComp.errors()) {
                 std::cerr << "[tinexus-shell] AltTabHudWindow QML error: " << err.toString().toStdString() << std::endl;

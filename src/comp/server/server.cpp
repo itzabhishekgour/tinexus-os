@@ -597,7 +597,8 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_RELOAD),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_INHIBIT),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX)
             };
             
             for (uint16_t t : sub_types) {
@@ -738,6 +739,14 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         }
         return;
     }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::ALTTAB_SELECT_INDEX) &&
+        payload_len >= sizeof(AltTabSelectPayload)) {
+        const auto* p = static_cast<const AltTabSelectPayload*>(payload);
+        if (m_backend) {
+            m_backend->select_alttab_index(p->index, p->commit != 0);
+        }
+        return;
+    }
     if (msg_type == static_cast<uint16_t>(DockMessageType::DOCK_RESTORE_REQUEST) && payload_len >= sizeof(DockNotifyPayload)) {
         const auto* p = static_cast<const DockNotifyPayload*>(payload);
         if (m_backend) {
@@ -847,6 +856,26 @@ void TinexusServer::notify_app_focus_changed(const std::string& app_id, uint8_t 
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
         msg.pld.is_focused = is_focused;
         send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+    }
+}
+
+void TinexusServer::notify_focused_window(const std::string& app_id, const std::string& title,
+                                          bool is_focused, bool is_fullscreen) {
+    if (m_ipc_socket < 0) setup_ipc_connection();
+    if (m_ipc_socket >= 0) {
+        struct {
+            tinexus::ipcd::protocol::Header hdr;
+            tinexus::ipcd::protocol::FocusedWindowPayload pld;
+        } __attribute__((packed)) msg{};
+        msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+        msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+        msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED);
+        msg.hdr.payload_len = sizeof(msg.pld);
+        std::strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
+        std::strncpy(msg.pld.title, title.c_str(), sizeof(msg.pld.title) - 1);
+        msg.pld.is_focused = is_focused ? 1 : 0;
+        msg.pld.is_fullscreen = is_fullscreen ? 1 : 0;
+        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
     }
 }
 

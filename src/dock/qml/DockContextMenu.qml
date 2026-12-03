@@ -1,5 +1,5 @@
 // ============================================================================
-// DockContextMenu.qml — Tinexus Dock: LiquidGlass Context Menu Overlay
+// DockContextMenu.qml — Tinexus Dock: JellyFluid Context Menu Overlay
 // Slice 3: Right-Click / Control-Click Menu on LayerOverlay
 // Ref: Architecture Blueprint §1.1, Decision B, docs/05_UI_UX_GUIDELINES.md
 // ============================================================================
@@ -45,7 +45,7 @@ Window {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // 2. LiquidGlass Context Menu Card
+    // 2. JellyFluid Context Menu Card
     // ────────────────────────────────────────────────────────────────────────
     Item {
         id: menuCard
@@ -103,7 +103,7 @@ Window {
             color: Qt.rgba(0.0, 0.0, 0.0, 0.20)
         }
 
-        // ── LiquidGlass Card Body ───────────────────────────────────────────
+        // ── JellyFluid Card Body ────────────────────────────────────────────
         Rectangle {
             id: cardBg
             anchors.fill: parent

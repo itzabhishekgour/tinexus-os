@@ -119,9 +119,9 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. External App SSD & Circular Traffic Lights Regression Verification
+# 5. External App SSD & Top-Right Geometric Controls Regression Verification
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 5. Testing External App SSD & Traffic Lights Verification ---"
+echo -e "\n--- 5. Testing External App SSD & Geometric Window Controls Verification ---"
 if [ -f "/workspace/build/comp_ff.log" ]; then
     if grep -q "app_id='firefox'" /workspace/build/comp_ff.log && \
        ! grep -E "Attached Tinexus SSD frame.*app_id=.firefox." /workspace/build/comp_ff.log; then
@@ -156,9 +156,9 @@ for b in tinexus-comp tinexus-session tinexus-serviced tinexus-monitor tinexus-s
     fi
 done
 # ─────────────────────────────────────────────────────────────────────────────
-# 7. XWayland Server-Side Decoration & Traffic Lights Verification (Decoration-2)
+# 7. XWayland Server-Side Decoration & Geometric Window Controls Verification (Decoration-2)
 # ─────────────────────────────────────────────────────────────────────────────
-echo -e "\n--- 7. Testing XWayland App SSD & Traffic Lights Verification ---"
+echo -e "\n--- 7. Testing XWayland App SSD & Geometric Window Controls Verification ---"
 if [ -f "/workspace/build/comp_vlc.log" ]; then
     if grep -E "Attached Tinexus SSD frame to XWayland surface.*class='vlc'" /workspace/build/comp_vlc.log; then
         record_pass "vlc: Successfully wrapped in Tinexus SSD frame on XWayland"
@@ -174,14 +174,14 @@ if [ -f "/workspace/build/comp_vlc.log" ]; then
 
     if grep -q "Maximized window to" /workspace/build/comp_vlc.log && \
        grep -q "Restored window to" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Traffic-light Maximize/Restore button functional on XWayland"
+        record_pass "vlc: Window Maximize/Restore control functional on XWayland"
     else
         record_fail "vlc: Maximize/Restore button failed on XWayland"
     fi
 
     if grep -q "Hit Close button on window" /workspace/build/comp_vlc.log && \
        grep -E "Detached Tinexus SSD frame from XWayland surface.*class='vlc'" /workspace/build/comp_vlc.log; then
-        record_pass "vlc: Traffic-light Close button functional on XWayland"
+        record_pass "vlc: Window Close control functional on XWayland"
     else
         record_fail "vlc: Close button failed on XWayland"
     fi
