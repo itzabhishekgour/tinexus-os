@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Scientific & Standard Calculator
+Comment=Standard and scientific calculator for Tinexus OS
+Exec=/usr/bin/tinexus-calc
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+StartupNotify=true
+Keywords=calculator;math;scientific;arithmetic;

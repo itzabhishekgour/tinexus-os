@@ -1,0 +1,369 @@
+#include "CalcBridge.hpp"
+#include "CalcEngine.hpp"
+
+#include <common/AppearanceUtils.hpp>
+#include <common/DBusNames.hpp>
+
+#include <QClipboard>
+#include <QDateTime>
+#include <QDBusConnection>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QTimer>
+#include <QVariantMap>
+
+namespace tinexus::calc {
+
+namespace {
+bool is_binary_op_char(QChar ch) {
+    return ch == QLatin1Char('+') || ch == QLatin1Char('-') ||
+           ch == QLatin1Char('*') || ch == QLatin1Char('/') ||
+           ch == QLatin1Char('^') || ch == QChar(0x00D7) ||
+           ch == QChar(0x00F7) || ch == QChar(0x2212);
+}
+
+bool is_digit_or_dot(QChar ch) {
+    return ch.isDigit() || ch == QLatin1Char('.');
+}
+} // namespace
+
+CalcBridge::CalcBridge(QObject* parent)
+    : QObject(parent)
+{
+    loadThemeConfig();
+    const QString cfgPath = QString::fromStdString(tinexus::common::settings_toml_path());
+    if (QFileInfo::exists(cfgPath)) {
+        m_settingsWatcher.addPath(cfgPath);
+    }
+    const QString cfgDir = QFileInfo(cfgPath).absolutePath();
+    if (QDir(cfgDir).exists()) {
+        m_settingsWatcher.addPath(cfgDir);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged,
+            this, [this, cfgPath](const QString&) {
+                if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+                    m_settingsWatcher.addPath(cfgPath);
+                }
+                loadThemeConfig();
+            });
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged,
+            this, [this, cfgPath](const QString&) {
+                if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+                    m_settingsWatcher.addPath(cfgPath);
+                }
+                loadThemeConfig();
+            });
+
+    auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const QString primarySvc = tinexus::common::dbus::qservice::Settings();
+        const QString primaryPath = tinexus::common::dbus::qpath::Settings();
+        const QString primaryIface = tinexus::common::dbus::qinterface::Settings();
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ThemeChanged"), this, SLOT(loadThemeConfig()));
+        bus.connect(primarySvc, primaryPath, primaryIface, QStringLiteral("ConfigChanged"), this, SLOT(loadThemeConfig()));
+        const QString legacySvc = tinexus::common::dbus::qservice::legacy::Settings();
+        const QString legacyPath = tinexus::common::dbus::qpath::legacy::Settings();
+        const QString legacyIface = tinexus::common::dbus::qinterface::legacy::Settings();
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(loadThemeConfig()));
+        bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(loadThemeConfig()));
+    }
+}
+
+void CalcBridge::loadThemeConfig() {
+    const auto st = tinexus::common::load_appearance_settings();
+    const QString newAccent = QString::fromStdString(st.accent_color);
+    const int newIndex = st.accent_index;
+    const QString newBtnText = QString::fromStdString(st.accent_btn_text);
+    const bool newDark = st.dark_mode;
+    if (newAccent != m_accentColor || newIndex != m_accentIndex ||
+        newBtnText != m_accentBtnText || newDark != m_darkMode) {
+        m_accentColor = newAccent;
+        m_accentIndex = newIndex;
+        m_accentBtnText = newBtnText;
+        m_darkMode = newDark;
+        emit themeChanged();
+    }
+}
+
+void CalcBridge::setExpression(const QString& expr) {
+    if (m_expression != expr) {
+        m_expression = expr;
+        m_justEvaluated = false;
+        updateLivePreview();
+        emit displayChanged();
+    }
+}
+
+void CalcBridge::setHistoryOpen(bool open) {
+    if (m_historyOpen != open) {
+        m_historyOpen = open;
+        emit historyOpenChanged();
+    }
+}
+
+void CalcBridge::updateLivePreview() {
+    m_errorText.clear();
+    if (m_expression.trimmed().isEmpty()) {
+        m_preview.clear();
+        return;
+    }
+    const EvalResult res = CalcEngine::evaluate(m_expression.toStdString(), m_degreesMode);
+    if (res.ok) {
+        const QString valStr = QString::fromStdString(res.formatted);
+        m_preview = (valStr != m_expression.trimmed()) ? valStr : QString();
+    } else {
+        m_preview.clear();
+    }
+}
+
+void CalcBridge::appendToken(const QString& token) {
+    if (token.isEmpty()) return;
+
+    const bool tokenIsOp = (token.size() == 1 && is_binary_op_char(token.at(0)));
+    const bool tokenIsDot = (token == QStringLiteral("."));
+    const bool tokenStartsNumber = tokenIsDot || (token.size() == 1 && token.at(0).isDigit());
+
+    if (m_justEvaluated) {
+        m_justEvaluated = false;
+        if (tokenStartsNumber || token.endsWith(QLatin1Char('(')) ||
+            token == QStringLiteral("π") || token == QStringLiteral("pi") || token == QStringLiteral("e")) {
+            m_expression.clear();
+        } else if (m_result != QStringLiteral("Error")) {
+            m_expression = m_result;
+        }
+    }
+
+    // Prevent consecutive duplicate decimal dots in the active numeric segment
+    if (tokenIsDot) {
+        int pos = static_cast<int>(m_expression.size()) - 1;
+        bool hasDot = false;
+        while (pos >= 0 && is_digit_or_dot(m_expression.at(pos))) {
+            if (m_expression.at(pos) == QLatin1Char('.')) {
+                hasDot = true;
+                break;
+            }
+            --pos;
+        }
+        if (hasDot) return;
+        if (m_expression.isEmpty() || !m_expression.back().isDigit()) {
+            m_expression.append(QStringLiteral("0."));
+            updateLivePreview();
+            emit displayChanged();
+            return;
+        }
+    }
+
+    // Replace trailing binary operator if another binary operator is entered (except unary minus after */(^)
+    if (tokenIsOp && !m_expression.isEmpty() && is_binary_op_char(m_expression.back())) {
+        if (token == QStringLiteral("-") && m_expression.back() != QLatin1Char('-')) {
+            // Allow e.g. 5*-3
+        } else {
+            m_expression.chop(1);
+        }
+    }
+
+    if (tokenIsOp && m_expression.isEmpty() && token != QStringLiteral("-")) {
+        m_expression = (m_result == QStringLiteral("Error")) ? QStringLiteral("0") : m_result;
+    }
+
+    m_expression.append(token);
+    updateLivePreview();
+    if (!m_preview.isEmpty()) {
+        m_result = m_preview;
+    } else if (!m_expression.isEmpty()) {
+        m_result = m_expression;
+    }
+    emit displayChanged();
+}
+
+void CalcBridge::backspace() {
+    m_justEvaluated = false;
+    if (m_expression.isEmpty()) {
+        m_result = QStringLiteral("0");
+        m_preview.clear();
+        m_errorText.clear();
+        emit displayChanged();
+        return;
+    }
+    static const QStringList kFuncSuffixes = {
+        QStringLiteral("asin("), QStringLiteral("acos("), QStringLiteral("atan("),
+        QStringLiteral("sinh("), QStringLiteral("cosh("), QStringLiteral("tanh("),
+        QStringLiteral("sqrt("), QStringLiteral("cbrt("), QStringLiteral("log("),
+        QStringLiteral("sin("), QStringLiteral("cos("), QStringLiteral("tan("),
+        QStringLiteral("ln("), QStringLiteral("abs("), QStringLiteral("exp(")
+    };
+    bool choppedFunc = false;
+    for (const QString& fn : kFuncSuffixes) {
+        if (m_expression.endsWith(fn)) {
+            m_expression.chop(fn.size());
+            choppedFunc = true;
+            break;
+        }
+    }
+    if (!choppedFunc) {
+        m_expression.chop(1);
+    }
+    updateLivePreview();
+    if (m_expression.isEmpty()) {
+        m_result = QStringLiteral("0");
+    } else if (!m_preview.isEmpty()) {
+        m_result = m_preview;
+    } else {
+        m_result = m_expression;
+    }
+    emit displayChanged();
+}
+
+void CalcBridge::clearAll() {
+    m_expression.clear();
+    m_result = QStringLiteral("0");
+    m_preview.clear();
+    m_errorText.clear();
+    m_justEvaluated = false;
+    emit displayChanged();
+}
+
+void CalcBridge::clearEntry() {
+    m_justEvaluated = false;
+    m_errorText.clear();
+    if (m_expression.isEmpty()) {
+        m_result = QStringLiteral("0");
+        emit displayChanged();
+        return;
+    }
+    while (!m_expression.isEmpty() && is_digit_or_dot(m_expression.back())) {
+        m_expression.chop(1);
+    }
+    updateLivePreview();
+    m_result = m_expression.isEmpty() ? QStringLiteral("0") : (m_preview.isEmpty() ? m_expression : m_preview);
+    emit displayChanged();
+}
+
+void CalcBridge::toggleSign() {
+    if (m_expression.isEmpty()) {
+        if (m_result != QStringLiteral("0") && m_result != QStringLiteral("Error")) {
+            if (m_result.startsWith(QLatin1Char('-'))) {
+                m_result.remove(0, 1);
+            } else {
+                m_result.prepend(QLatin1Char('-'));
+            }
+            m_expression = m_result;
+            updateLivePreview();
+            emit displayChanged();
+        }
+        return;
+    }
+    if (m_expression.startsWith(QStringLiteral("-(")) && m_expression.endsWith(QLatin1Char(')'))) {
+        m_expression = m_expression.mid(2, m_expression.size() - 3);
+    } else if (m_expression.startsWith(QLatin1Char('-')) &&
+               m_expression.indexOf(QLatin1Char('+'), 1) < 0 &&
+               m_expression.indexOf(QLatin1Char('-'), 1) < 0 &&
+               m_expression.indexOf(QLatin1Char('*'), 1) < 0 &&
+               m_expression.indexOf(QLatin1Char('/'), 1) < 0) {
+        m_expression.remove(0, 1);
+    } else {
+        bool plainNumber = true;
+        for (const QChar c : m_expression) {
+            if (!is_digit_or_dot(c)) {
+                plainNumber = false;
+                break;
+            }
+        }
+        if (plainNumber) {
+            m_expression.prepend(QLatin1Char('-'));
+        } else {
+            m_expression = QStringLiteral("-(") + m_expression + QLatin1Char(')');
+        }
+    }
+    updateLivePreview();
+    if (!m_preview.isEmpty()) m_result = m_preview;
+    else m_result = m_expression;
+    emit displayChanged();
+}
+
+void CalcBridge::evaluate() {
+    const QString exprToEval = m_expression.trimmed().isEmpty() ? m_result : m_expression.trimmed();
+    if (exprToEval.isEmpty() || exprToEval == QStringLiteral("Error")) return;
+
+    const EvalResult res = CalcEngine::evaluate(exprToEval.toStdString(), m_degreesMode);
+    if (!res.ok) {
+        m_errorText = QString::fromStdString(res.error);
+        m_result = QStringLiteral("Error");
+        m_preview.clear();
+        m_justEvaluated = true;
+        emit displayChanged();
+        return;
+    }
+
+    const QString formatted = QString::fromStdString(res.formatted);
+    m_errorText.clear();
+    m_preview.clear();
+    m_result = formatted;
+    m_justEvaluated = true;
+
+    QVariantMap row;
+    row[QStringLiteral("expr")] = exprToEval;
+    row[QStringLiteral("result")] = formatted;
+    row[QStringLiteral("time")] = QDateTime::currentDateTime().toString(QStringLiteral("h:mm AP"));
+    m_history.prepend(row);
+    if (m_history.size() > 50) {
+        m_history.removeLast();
+    }
+    emit historyChanged();
+    emit displayChanged();
+}
+
+void CalcBridge::useHistoryEntry(int index) {
+    if (index < 0 || index >= m_history.size()) return;
+    const QVariantMap row = m_history.at(index).toMap();
+    const QString expr = row.value(QStringLiteral("expr")).toString();
+    const QString res = row.value(QStringLiteral("result")).toString();
+    m_expression = expr;
+    m_result = res;
+    m_errorText.clear();
+    m_justEvaluated = false;
+    updateLivePreview();
+    emit displayChanged();
+}
+
+void CalcBridge::clearHistory() {
+    if (!m_history.isEmpty()) {
+        m_history.clear();
+        emit historyChanged();
+    }
+}
+
+void CalcBridge::copyResult() {
+    const QString textToCopy = (!m_result.isEmpty() && m_result != QStringLiteral("Error"))
+        ? m_result
+        : m_expression;
+    if (textToCopy.isEmpty()) return;
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(textToCopy);
+        m_copiedFeedback = true;
+        emit copiedFeedbackChanged();
+        QTimer::singleShot(1400, this, [this]() {
+            if (m_copiedFeedback) {
+                m_copiedFeedback = false;
+                emit copiedFeedbackChanged();
+            }
+        });
+    }
+}
+
+void CalcBridge::toggleScientificMode() {
+    m_scientificMode = !m_scientificMode;
+    emit modeChanged();
+}
+
+void CalcBridge::toggleDegreesMode() {
+    m_degreesMode = !m_degreesMode;
+    updateLivePreview();
+    emit modeChanged();
+    emit displayChanged();
+}
+
+} // namespace tinexus::calc
+
+#include "moc_CalcBridge.cpp"
