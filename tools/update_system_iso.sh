@@ -234,6 +234,11 @@ if [ -f /workspace/assets/icons/tinexus-settings.svg ]; then
                /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg \
                /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
 fi
+if [ -d /workspace/assets/icons/status ]; then
+    mkdir -p /mnt/rootfs/usr/share/tinexus/icons/status
+    cp -f /workspace/assets/icons/status/*.svg /mnt/rootfs/usr/share/tinexus/icons/status/ 2>/dev/null || true
+    chmod 0644 /mnt/rootfs/usr/share/tinexus/icons/status/*.svg 2>/dev/null || true
+fi
 if [ -f /workspace/data/applications/tinexus-settings.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
     cp -f /workspace/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop

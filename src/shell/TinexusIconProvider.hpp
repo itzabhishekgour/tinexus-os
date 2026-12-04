@@ -29,6 +29,7 @@ public:
     {
         // Standard XDG and project asset search paths
         m_searchDirs = {
+            QStringLiteral("/usr/share/tinexus/icons/status"),
             QStringLiteral("/usr/share/icons/Papirus/24x24/panel"),
             QStringLiteral("/usr/share/icons/Papirus/22x22/panel"),
             QStringLiteral("/usr/share/icons/Papirus/16x16/panel"),

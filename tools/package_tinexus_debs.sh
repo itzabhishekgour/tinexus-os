@@ -304,6 +304,11 @@ fi
 if [ -f "$PROJECT_DIR/assets/icons/tinexus-settings.svg" ]; then
     cp -L "$PROJECT_DIR/assets/icons/tinexus-settings.svg" "$DESK_DIR/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg"
 fi
+if [ -d "$PROJECT_DIR/assets/icons/status" ]; then
+    mkdir -p "$DESK_DIR/usr/share/tinexus/icons/status"
+    cp -L "$PROJECT_DIR"/assets/icons/status/*.svg "$DESK_DIR/usr/share/tinexus/icons/status/" 2>/dev/null || true
+    chmod 0644 "$DESK_DIR/usr/share/tinexus/icons/status/"*.svg 2>/dev/null || true
+fi
 
 # System Audio Assets & Sounds
 mkdir -p "$DESK_DIR/usr/share/sounds/tinexus"

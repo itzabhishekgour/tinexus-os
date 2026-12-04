@@ -373,7 +373,7 @@ Item {
                                 width: 15
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/battery-low-symbolic?color=" + (saverPill.active ? "#191816" : root.pal.textPrimary)
+                                source: "image://icon/power-profile-power-saver-symbolic?color=" + (saverPill.active ? "#191816" : root.pal.textPrimary)
                             }
                         }
 
