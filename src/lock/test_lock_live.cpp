@@ -76,6 +76,25 @@ int main(int argc, char* argv[]) {
     assert(!emptyUnlockFired);
     std::cout << "  -> PASS: Real PAM rejected empty password for password-protected account!" << std::endl;
 
+    // 5. Crash-free Switch User inline account switcher & unknown-account PAM guard
+    std::cout << "\n[TEST 5] Verifying Crash-Free Switch User Inline Switcher..." << std::endl;
+    assert(!bridge.switchUserMode());
+    assert(!bridge.localUsers().isEmpty());
+    bridge.switchUser();
+    assert(bridge.switchUserMode());
+    bridge.cancelSwitchUser();
+    assert(!bridge.switchUserMode());
+
+    bool unknownUnlockFired = false;
+    QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&]() {
+        unknownUnlockFired = true;
+    });
+    bridge.selectLocalUser(QStringLiteral("nonexistent_test_user_999"));
+    bridge.authenticate(QStringLiteral("test_password_1234"));
+    assert(bridge.authFailed());
+    assert(!unknownUnlockFired);
+    std::cout << "  -> PASS: Switch User inline account switcher & PAM guard verified (" << bridge.localUsers().size() << " accounts)." << std::endl;
+
     std::cout << "\n>>> ALL LOCK UNIT & PAM CONTRACT VERIFICATIONS PASSED! <<<" << std::endl;
     return 0;
 }
