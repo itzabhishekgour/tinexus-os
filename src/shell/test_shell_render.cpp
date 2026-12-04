@@ -85,7 +85,7 @@ int main(int argc, char* argv[]) {
 
     auto save_frame = [&](int targetW, int targetH, const std::string& filename) -> bool {
         window->resize(targetW, targetH);
-        for (int i = 0; i < 8; ++i) {
+        for (int i = 0; i < 14; ++i) {
             app.processEvents();
             usleep(20000);
         }
@@ -140,6 +140,13 @@ int main(int argc, char* argv[]) {
     if (!save_frame(1920, 620, "desktop_aura_hub_open.png")) return 1;
     bridge.toggleDarkMode();
     if (!save_frame(1920, 620, "desktop_aura_hub_open_light.png")) return 1;
+
+    // ── 8. Full-Screen AppGridOverview (Light & Dark, 1920 x 1080) ───────────
+    bridge.setAppGridOpen(true);
+    if (!save_frame(1920, 1080, "desktop_app_grid_light.png")) return 1;
+    bridge.toggleDarkMode();
+    if (!save_frame(1920, 1080, "desktop_app_grid_dark.png")) return 1;
+    bridge.closeAllFlyouts();
 
     std::cout << "[Visual Test] All shell visual tests passed." << std::endl;
     return 0;
