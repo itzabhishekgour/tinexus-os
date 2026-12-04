@@ -95,6 +95,7 @@ ShortcutsController::ShortcutsController(QObject* parent)
 {
     m_entries = {
         {QStringLiteral("launcher_toggle"),           QStringLiteral("Command Palette & Global Search"),        QStringLiteral("Ctrl+K"),       QStringLiteral("Ctrl+K")},
+        {QStringLiteral("app_grid_toggle"),           QStringLiteral("Toggle full-screen App Grid & Spaces"),   QStringLiteral("Super"),        QStringLiteral("Super")},
         {QStringLiteral("close_window"),              QStringLiteral("Close focused window"),                   QStringLiteral("Alt+F4"),       QStringLiteral("Alt+F4")},
         {QStringLiteral("lock_screen"),               QStringLiteral("Lock desktop session immediately"),       QStringLiteral("Super+L"),      QStringLiteral("Super+L")},
         {QStringLiteral("alttab_next"),               QStringLiteral("Interactive window switcher"),            QStringLiteral("Alt+Tab"),      QStringLiteral("Alt+Tab")},
