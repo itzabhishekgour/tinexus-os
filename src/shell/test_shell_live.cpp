@@ -68,13 +68,22 @@ int main(int argc, char* argv[]) {
         std::cout << "    [" << i << "] Name: '" << entry["name"].toString().toStdString()
                   << "', Exec: '" << entry["exec"].toString().toStdString() << "'" << std::endl;
     }
-    // Test app menu toggle
+    // Test app menu & full-screen app grid overview toggles + folder model
     assert(!bridge.appMenuOpen());
     bridge.toggleAppMenu();
     assert(bridge.appMenuOpen());
     bridge.closeAllFlyouts();
     assert(!bridge.appMenuOpen());
-    std::cout << "  -> PASS: Fix 4 (Applications scanner & menu state verified)" << std::endl;
+
+    assert(!bridge.appGridOpen());
+    bridge.toggleAppGrid();
+    assert(bridge.appGridOpen());
+    assert(!bridge.appGridModel().isEmpty());
+    assert(bridge.workspaceCardsModel().size() >= 4);
+    assert(!bridge.wallpaperPath().isEmpty());
+    bridge.closeAllFlyouts();
+    assert(!bridge.appGridOpen());
+    std::cout << "  -> PASS: Fix 4 (Applications scanner, AppGridOverview, WorkspaceCards & menu state verified)" << std::endl;
 
     // ────────────────────────────────────────────────────────────────────────
     // TEST 3: FIX 5 — AuraStatusCapsule Interactivity
