@@ -1,0 +1,1581 @@
+// ============================================================================
+// AppGridOverview.qml — Full-Screen Stage-Zoom Cylindrical Workspace Carousel
+//                       & 2-Row Horizontal JellyFluid App Strip
+// Triggered from TopBar "Apps" pill or Single Super Key Tap (keeps Ctrl+K launcher)
+// ============================================================================
+import QtQuick
+import QtQuick.Layouts
+import "../../common/qml"
+
+Item {
+    id: root
+    objectName: "appGridOverview"
+
+    readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
+    readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
+
+    property string searchText: ""
+    property var activeFolder: null
+    property bool folderOpen: activeFolder !== null
+    property int stageIndex: 0
+    property real topBarBottomOffset: 32
+    property real enterProgress: 0.0
+    property real bgEnterOpacity: 1.0
+    property bool dragMorphActive: false
+    property bool exiting: false
+    readonly property real dockSlideProgress: Math.max(0.0, Math.min(1.0, (enterProgress - 0.08) / 0.92))
+
+    readonly property bool isSearchActive: searchText.trim().length > 0
+    readonly property var flatApps: (typeof bridge !== "undefined" && bridge && bridge.applicationsList)
+                                    ? bridge.applicationsList : []
+    readonly property var rootModel: (typeof bridge !== "undefined" && bridge && bridge.appGridModel)
+                                     ? bridge.appGridModel : []
+
+    readonly property var filteredApps: {
+        var q = searchText.trim().toLowerCase();
+        if (q.length === 0) return [];
+        var prefix = [];
+        var substr = [];
+        for (var i = 0; i < flatApps.length; ++i) {
+            var item = flatApps[i];
+            var nm = (item.name || "").toLowerCase();
+            var cm = (item.comment || "").toLowerCase();
+            var ex = (item.exec || "").toLowerCase();
+            if (nm.indexOf(q) === 0) {
+                prefix.push(item);
+            } else if (nm.indexOf(q) !== -1 || cm.indexOf(q) !== -1 || ex.indexOf(q) !== -1) {
+                substr.push(item);
+            }
+        }
+        return prefix.concat(substr);
+    }
+
+    readonly property var activeSourceList: isSearchActive ? filteredApps : rootModel
+
+    readonly property var workspaceCards: (typeof bridge !== "undefined" && bridge && bridge.workspaceCardsModel && bridge.workspaceCardsModel.length > 0)
+                                          ? bridge.workspaceCardsModel
+                                          : [
+                                                { wsId: 1, label: "Desktop 1", isCurrent: true, windows: [], windowCount: 0 },
+                                                { wsId: 2, label: "Desktop 2", isCurrent: false, windows: [], windowCount: 0 },
+                                                { wsId: 3, label: "Desktop 3", isCurrent: false, windows: [], windowCount: 0 },
+                                                { wsId: 4, label: "Desktop 4", isCurrent: false, windows: [], windowCount: 0 }
+                                            ]
+    readonly property int currentWorkspaceId: (typeof bridge !== "undefined" && bridge) ? bridge.activeWorkspaceId : 1
+    readonly property string wallpaperSource: (typeof bridge !== "undefined" && bridge && bridge.wallpaperPath && bridge.wallpaperPath.length > 0)
+                                            ? ("file://" + bridge.wallpaperPath) : ""
+
+    // Unified Drag-and-Drop State (App -> Workspace Card or Mini-Window -> Workspace Card)
+    property string dragKind: ""
+    property string dragLabel: ""
+    property string dragIcon: ""
+    property string dragExec: ""
+    property string dragWindowId: ""
+    property int dragSourceWsId: 0
+    property int hoveredDropWsId: -1
+    property real dragGhostX: 0
+    property real dragGhostY: 0
+
+    function startAppDrag(name, icon, exec, gx, gy) {
+        dragKind = "app";
+        dragLabel = name || "";
+        dragIcon = icon || "application-x-executable";
+        dragExec = exec || "";
+        dragWindowId = "";
+        dragSourceWsId = 0;
+        updateDragPosition(gx, gy);
+    }
+
+    function startWindowDrag(windowId, title, icon, srcWsId, gx, gy) {
+        dragKind = "window";
+        dragLabel = title || "";
+        dragIcon = icon || "application-x-executable";
+        dragExec = "";
+        dragWindowId = windowId || "";
+        dragSourceWsId = srcWsId || 0;
+        dragMorphActive = false;
+        updateDragPosition(gx, gy);
+        dragMorphTimer.restart();
+    }
+
+    function updateDragPosition(gx, gy) {
+        dragGhostX = gx;
+        dragGhostY = gy;
+        var hitWs = -1;
+        var bestZ = -1e9;
+        for (var i = 0; i < spacesRepeater.count; ++i) {
+            var item = spacesRepeater.itemAt(i);
+            if (!item || !item.visible) continue;
+            var local = item.mapFromItem(root, gx, gy);
+            if (local.x >= -8 && local.x <= item.width + 8 &&
+                local.y >= -8 && local.y <= item.height + 8 &&
+                item.z > bestZ) {
+                bestZ = item.z;
+                hitWs = item.wsId;
+            }
+        }
+        hoveredDropWsId = hitWs;
+    }
+
+    function finishDrag() {
+        var kind = dragKind;
+        var targetWs = hoveredDropWsId;
+        var execCmd = dragExec;
+        var winId = dragWindowId;
+        var srcWs = dragSourceWsId;
+        dragMorphTimer.stop();
+        dragMorphActive = false;
+        dragKind = "";
+        dragLabel = "";
+        dragIcon = "";
+        dragExec = "";
+        dragWindowId = "";
+        dragSourceWsId = 0;
+        hoveredDropWsId = -1;
+
+        if (targetWs > 0 && typeof bridge !== "undefined" && bridge) {
+            if (kind === "app" && execCmd.length > 0) {
+                bridge.launchAppInWorkspace(execCmd, targetWs);
+                bridge.closeAllFlyouts();
+            } else if (kind === "window" && winId.length > 0 && targetWs !== srcWs) {
+                bridge.moveWindowToWorkspace(winId, targetWs);
+            }
+        }
+    }
+
+    function cancelDrag() {
+        dragMorphTimer.stop();
+        dragMorphActive = false;
+        dragKind = "";
+        hoveredDropWsId = -1;
+    }
+
+    function syncStageToWorkspace() {
+        var idx = Math.max(0, Math.min(workspaceCards.length - 1, currentWorkspaceId - 1));
+        stageIndex = idx;
+    }
+
+    function selectCarouselWorkspace(index) {
+        var clamped = Math.max(0, Math.min(workspaceCards.length - 1, index));
+        stageIndex = clamped;
+        var card = workspaceCards[clamped];
+        if (card && typeof bridge !== "undefined" && bridge) {
+            bridge.switchWorkspace(card.wsId || (clamped + 1));
+        }
+    }
+
+    function stepStripHorizontal(deltaCols) {
+        var maxX = Math.max(0, appsFlickable.contentWidth - appsFlickable.width);
+        if (maxX <= 0) return;
+        var step = Math.max(126 * deltaCols, Math.round(appsFlickable.width * 0.65) * (deltaCols > 0 ? 1 : -1));
+        var nextX = Math.max(0, Math.min(maxX, appsFlickable.contentX + step));
+        stripScrollAnim.to = nextX;
+        stripScrollAnim.restart();
+    }
+
+    function resetAndFocus() {
+        searchText = "";
+        activeFolder = null;
+        cancelDrag();
+        syncStageToWorkspace();
+        appsFlickable.contentX = 0;
+        exiting = false;
+        stageExitAnim.stop();
+        enterProgress = 0.0;
+        bgEnterOpacity = 0.0;
+        stageEnterAnim.restart();
+        Qt.callLater(function() {
+            searchInput.forceActiveFocus();
+        });
+    }
+
+    onCurrentWorkspaceIdChanged: syncStageToWorkspace()
+
+    onSearchTextChanged: {
+        appsFlickable.contentX = 0;
+        if (searchText.trim().length > 0 && activeFolder !== null) {
+            activeFolder = null;
+        }
+    }
+
+    Component.onCompleted: {
+        syncStageToWorkspace();
+        exiting = false;
+        enterProgress = 0.0;
+        bgEnterOpacity = 0.0;
+        stageEnterAnim.restart();
+        Qt.callLater(function() {
+            searchInput.forceActiveFocus();
+        });
+    }
+
+    Connections {
+        target: typeof bridge !== "undefined" ? bridge : null
+        function onFlyoutStateChanged() {
+            if (bridge.appGridOpen) {
+                root.resetAndFocus();
+            } else if (!root.exiting) {
+                root.exiting = true;
+                stageEnterAnim.stop();
+                root.activeFolder = null;
+                root.cancelDrag();
+                stageExitAnim.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: dragMorphTimer
+        interval: 16
+        repeat: false
+        onTriggered: {
+            if (root.dragKind === "window") {
+                root.dragMorphActive = true;
+            }
+        }
+    }
+
+    // 260ms Choreographed Stage-Zoom Entrance Animation
+    // Primary desktop shrinks smoothly from full-screen (1.0x, radius 0) into the 16:10 stage card
+    ParallelAnimation {
+        id: stageEnterAnim
+        NumberAnimation {
+            target: root
+            property: "enterProgress"
+            from: 0.0
+            to: 1.0
+            duration: 260
+            easing.type: Easing.OutQuint
+        }
+        NumberAnimation {
+            target: root
+            property: "bgEnterOpacity"
+            from: 0.0
+            to: 1.0
+            duration: 220
+            easing.type: Easing.OutCubic
+        }
+    }
+
+    // 220ms Synchronized Stage-Zoom Exit Animation (no aggressive OutQuint backdrop drop)
+    ParallelAnimation {
+        id: stageExitAnim
+        NumberAnimation {
+            target: root
+            property: "enterProgress"
+            to: 0.0
+            duration: 220
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: root
+            property: "bgEnterOpacity"
+            to: 0.0
+            duration: 220
+            easing.type: Easing.InOutCubic
+        }
+    }
+
+    // Full-screen translucent JellyFluid backdrop
+    JellyFluid {
+        id: overviewBg
+        anchors.fill: parent
+        materialType: "fullscreen"
+        cornerRadius: 0
+        blurAmount: 48
+        fluidOpacity: root.isDark ? 0.72 : 0.78
+        opacity: root.bgEnterOpacity
+        shadowEnabled: false
+        topSpecularOpacity: 0.0
+    }
+
+    // Empty backdrop click dismisses folder popover or closes overview
+    MouseArea {
+        anchors.fill: parent
+        z: 0
+        onClicked: {
+            if (root.folderOpen) {
+                root.activeFolder = null;
+                searchInput.forceActiveFocus();
+            } else if (typeof bridge !== "undefined" && bridge) {
+                bridge.closeAllFlyouts();
+            }
+        }
+    }
+
+    Timer {
+        id: carouselWheelDebounce
+        interval: 170
+        repeat: false
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Escape) {
+            if (root.folderOpen) {
+                root.activeFolder = null;
+                searchInput.forceActiveFocus();
+            } else if (root.searchText.length > 0) {
+                root.searchText = "";
+            } else if (typeof bridge !== "undefined" && bridge) {
+                bridge.closeAllFlyouts();
+            }
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Left && (!searchInput.activeFocus || root.searchText.length === 0)) {
+            if (root.stageIndex > 0) root.selectCarouselWorkspace(root.stageIndex - 1);
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Right && (!searchInput.activeFocus || root.searchText.length === 0)) {
+            if (root.stageIndex < root.workspaceCards.length - 1) root.selectCarouselWorkspace(root.stageIndex + 1);
+            event.accepted = true;
+        }
+    }
+
+    // ── Main Content Stage + Search Pill + 2-Row App Strip ────────
+    Item {
+        id: contentArea
+        anchors.fill: parent
+        anchors.topMargin: Math.round(root.topBarBottomOffset + 10)
+        anchors.bottomMargin: 16
+        z: 1
+
+        readonly property int stripColsPerView: Math.max(4, Math.min(9, Math.floor((width - 130) / 124)))
+        readonly property int tileW: 108
+        readonly property int tileH: 94
+        readonly property int stripColSpacing: 16
+        readonly property int stripRowSpacing: 10
+        readonly property int stripHeight: (tileH * 2) + stripRowSpacing + 4
+
+        // ── 1. Cylindrical Horizontal Workspace Stage Carousel ───
+        Item {
+            id: stageHost
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: searchBarHost.top
+            anchors.bottomMargin: 16
+            clip: root.enterProgress >= 0.999
+
+            property real animStageIndex: root.stageIndex
+            Behavior on animStageIndex {
+                NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+            }
+
+            readonly property int headerBandH: 26
+            readonly property int cardMaxW: Math.round(width * 0.64)
+            readonly property int cardMaxH: Math.max(170, height - headerBandH - 22)
+            readonly property int cardW: Math.min(cardMaxW, Math.round(cardMaxH * 1.6))
+            readonly property int cardH: Math.round(cardW * 0.625)
+            readonly property int cardStride: Math.round(cardW * 0.94)
+            readonly property real fullScreenCardScale: (cardW > 0 && cardH > 0)
+                                                        ? Math.max(root.width / cardW, root.height / cardH) : 1.75
+
+            // Horizontal wheel / trackpad swipe switches workspaces in carousel
+            MouseArea {
+                anchors.fill: parent
+                z: 0
+                onClicked: {
+                    if (root.folderOpen) {
+                        root.activeFolder = null;
+                    } else if (typeof bridge !== "undefined" && bridge) {
+                        bridge.closeAllFlyouts();
+                    }
+                }
+                onWheel: (wheel) => {
+                    if (carouselWheelDebounce.running) return;
+                    var delta = Math.abs(wheel.angleDelta.x) >= Math.abs(wheel.angleDelta.y)
+                              ? wheel.angleDelta.x : wheel.angleDelta.y;
+                    if (delta < -15 && root.stageIndex < root.workspaceCards.length - 1) {
+                        root.selectCarouselWorkspace(root.stageIndex + 1);
+                        carouselWheelDebounce.restart();
+                    } else if (delta > 15 && root.stageIndex > 0) {
+                        root.selectCarouselWorkspace(root.stageIndex - 1);
+                        carouselWheelDebounce.restart();
+                    }
+                }
+            }
+
+            Repeater {
+                id: spacesRepeater
+                model: root.workspaceCards
+
+                delegate: Item {
+                    id: spaceCard
+                    required property var modelData
+                    required property int index
+                    readonly property int wsId: modelData.wsId || (index + 1)
+                    readonly property bool isCentered: index === root.stageIndex
+                    readonly property bool isCurrent: root.currentWorkspaceId === wsId
+                    readonly property bool isDropTarget: root.dragKind.length > 0 && root.hoveredDropWsId === wsId
+                    readonly property bool dropValid: isDropTarget && !(root.dragKind === "window" && root.dragSourceWsId === wsId)
+                    readonly property var wsWindows: modelData.windows || []
+
+                    readonly property real delta: index - stageHost.animStageIndex
+                    readonly property real absDelta: Math.abs(delta)
+                    readonly property real cylindricalScale: Math.max(0.76, 1.0 - absDelta * 0.14)
+                    readonly property real enterPrimaryScale: isCentered
+                        ? (1.0 + (1.0 - root.enterProgress) * (stageHost.fullScreenCardScale - 1.0))
+                        : cylindricalScale
+                    readonly property real sideEnterOpacity: isCentered
+                        ? 1.0 : Math.max(0.0, (root.enterProgress - 0.18) / 0.82)
+                    readonly property real sideEnterShiftX: isCentered
+                        ? 0.0 : ((1.0 - root.enterProgress) * (delta > 0 ? 110 : -110))
+                    readonly property real baseY: Math.round((stageHost.height - height) / 2 + Math.min(2.0, absDelta) * absDelta * 12)
+                    readonly property real thumbCenterInRootY: contentArea.y + stageHost.y + baseY + stageHost.headerBandH + 6 + stageHost.cardH / 2
+                    readonly property real primaryEnterShiftY: isCentered
+                        ? ((1.0 - root.enterProgress) * ((root.height / 2) - thumbCenterInRootY))
+                        : 0.0
+                    readonly property string stageTitle: {
+                        var activeTitle = "";
+                        for (var i = 0; i < wsWindows.length; ++i) {
+                            var w = wsWindows[i];
+                            if (w.isFocused) {
+                                activeTitle = w.title || w.appId || "";
+                                break;
+                            }
+                            if (activeTitle.length === 0 && !w.isMinimized) {
+                                activeTitle = w.title || w.appId || "";
+                            }
+                        }
+                        var wsName = modelData.label || ("Desktop " + wsId);
+                        return activeTitle.length > 0 ? (activeTitle + "  —  " + wsName) : wsName;
+                    }
+
+                    width: stageHost.cardW
+                    height: stageHost.cardH + stageHost.headerBandH + 6
+                    x: Math.round((stageHost.width - width) / 2 + delta * stageHost.cardStride + sideEnterShiftX)
+                    y: Math.round(baseY + primaryEnterShiftY)
+                    z: 100 - Math.round(absDelta * 10)
+                    visible: absDelta < 2.2 && opacity > 0.01
+                    transformOrigin: Item.Center
+                    scale: dropValid ? (enterPrimaryScale * 1.03) : enterPrimaryScale
+                    opacity: Math.max(0.0, 1.0 - absDelta * 0.22) * sideEnterOpacity
+
+                    Behavior on scale {
+                        enabled: root.enterProgress >= 0.99 && !root.exiting
+                        NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                    }
+
+                    // Clean window/workspace title above top-left of card
+                    Item {
+                        id: cardHeaderRow
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: stageHost.headerBandH
+                        opacity: spaceCard.isCentered ? Math.max(0.0, (root.enterProgress - 0.35) / 0.65) : 1.0
+
+                        Row {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+
+                            Rectangle {
+                                width: 8
+                                height: 8
+                                radius: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: spaceCard.isCurrent
+                                color: root.acc.primary
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(implicitWidth, stageHost.cardW - 96)
+                                text: spaceCard.stageTitle
+                                color: spaceCard.isCentered ? root.pal.textPrimary : root.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                                font.weight: spaceCard.isCentered ? Font.DemiBold : Font.Medium
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        // Subtle open-windows count badge on top-right
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: spaceCard.wsWindows.length > 0
+                            height: 20
+                            width: winCountTxt.implicitWidth + 14
+                            radius: 10
+                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
+
+                            Text {
+                                id: winCountTxt
+                                anchors.centerIn: parent
+                                text: spaceCard.wsWindows.length + (spaceCard.wsWindows.length === 1 ? " window" : " windows")
+                                color: root.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+                    }
+
+                    // 16:10 Workspace Preview Stage Frame (radius: 0 -> 16 on entrance shrink)
+                    Rectangle {
+                        id: thumbFrame
+                        anchors.top: cardHeaderRow.bottom
+                        anchors.topMargin: 6
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: stageHost.cardH
+                        radius: spaceCard.isCentered ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35)) : 16
+                        color: root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92)
+                        border.color: spaceCard.dropValid
+                                      ? root.acc.primary
+                                      : (spaceCard.isCurrent
+                                         ? root.acc.primary
+                                         : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
+                        border.width: (spaceCard.isCentered && root.enterProgress < 0.25) ? 0
+                                      : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
+
+                        // Theme-aware Live Wallpaper Backdrop (5px inset stays strictly inside 16px arc once settled)
+                        Image {
+                            id: thumbBgImg
+                            anchors.fill: parent
+                            anchors.margins: spaceCard.isCentered ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35)) : 5
+                            source: root.wallpaperSource
+                            sourceSize.width: 1280
+                            sourceSize.height: 800
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: false
+                            cache: true
+                            visible: status === Image.Ready
+                        }
+
+                        // Gradient fallback if image unavailable
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 5
+                            radius: 11
+                            visible: thumbBgImg.status !== Image.Ready
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
+                                GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                            }
+                        }
+
+                        // Subtle inner specular highlight along top edge of active stage
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.margins: thumbFrame.border.width
+                            height: 1
+                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.48)
+                        }
+
+                        // Proportionally Scaled Live Mini-Windows inside Workspace
+                        Repeater {
+                            model: spaceCard.wsWindows
+
+                            delegate: Rectangle {
+                                id: miniWin
+                                required property var modelData
+                                readonly property bool isFocusedWin: modelData.isFocused === true
+                                readonly property bool beingDragged: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+
+                                x: Math.max(8, Math.min(thumbFrame.width - 68, Math.round((modelData.normX || 0.08) * thumbFrame.width)))
+                                y: Math.max(8, Math.min(thumbFrame.height - 52, Math.round((modelData.normY || 0.10) * thumbFrame.height)))
+                                width: Math.max(60, Math.min(thumbFrame.width - x - 8, Math.round((modelData.normW || 0.48) * thumbFrame.width)))
+                                height: Math.max(44, Math.min(thumbFrame.height - y - 8, Math.round((modelData.normH || 0.56) * thumbFrame.height)))
+                                radius: 10
+                                opacity: beingDragged ? 0.32 : 0.96
+                                color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95)
+                                border.color: isFocusedWin
+                                              ? root.acc.primary
+                                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16))
+                                border.width: isFocusedWin ? 1.8 : 1
+
+                                // Mini Window Titlebar Chrome
+                                Rectangle {
+                                    id: miniTitleBar
+                                    anchors.top: parent.top
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    height: Math.min(22, Math.max(12, Math.round(parent.height * 0.12)))
+                                    radius: 8
+                                    color: isFocusedWin
+                                           ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
+                                           : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
+
+                                    Text {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: miniWin.modelData.title || miniWin.modelData.appId || ""
+                                        color: root.pal.textPrimary
+                                        font.family: "Inter"
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                        visible: miniWin.width >= 110 && miniTitleBar.height >= 16
+                                    }
+                                }
+
+                                // Centered App Icon inside Mini-Window
+                                Image {
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: 6
+                                    width: Math.max(20, Math.min(48, Math.round(Math.min(parent.width, parent.height) * 0.34)))
+                                    height: width
+                                    sourceSize.width: 96
+                                    sourceSize.height: 96
+                                    fillMode: Image.PreserveAspectFit
+                                    source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
+                                }
+
+                                // Mini-Window Drag Handle across Workspace Cards
+                                MouseArea {
+                                    id: miniWinMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: root.dragKind === "window" ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                    property real pressRootX: 0
+                                    property real pressRootY: 0
+                                    property bool draggingWin: false
+
+                                    onPressed: (mouse) => {
+                                        var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
+                                        pressRootX = pt.x;
+                                        pressRootY = pt.y;
+                                        draggingWin = false;
+                                    }
+                                    onPositionChanged: (mouse) => {
+                                        if (!(mouse.buttons & Qt.LeftButton)) return;
+                                        var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
+                                        if (!draggingWin && (Math.abs(pt.x - pressRootX) > 6 || Math.abs(pt.y - pressRootY) > 6)) {
+                                            draggingWin = true;
+                                            root.startWindowDrag(miniWin.modelData.windowId,
+                                                                 miniWin.modelData.title,
+                                                                 miniWin.modelData.iconName,
+                                                                 spaceCard.wsId,
+                                                                 pt.x, pt.y);
+                                        } else if (draggingWin) {
+                                            root.updateDragPosition(pt.x, pt.y);
+                                        }
+                                    }
+                                    onReleased: {
+                                        if (draggingWin) {
+                                            draggingWin = false;
+                                            root.finishDrag();
+                                        } else if (typeof bridge !== "undefined" && bridge) {
+                                            if (spaceCard.isCentered) {
+                                                bridge.switchWorkspace(spaceCard.wsId);
+                                                bridge.closeAllFlyouts();
+                                            } else {
+                                                root.selectCarouselWorkspace(spaceCard.index);
+                                            }
+                                        }
+                                    }
+                                    onCanceled: {
+                                        draggingWin = false;
+                                        root.cancelDrag();
+                                    }
+                                }
+                            }
+                        }
+
+                        // Drop Highlight Overlay when Dragging App or Mini-Window
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: spaceCard.dropValid
+                            color: root.acc.selected_tint
+                            z: 5
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                height: 32
+                                width: dropBadgeTxt.implicitWidth + 24
+                                radius: 16
+                                color: root.acc.primary
+
+                                Text {
+                                    id: dropBadgeTxt
+                                    anchors.centerIn: parent
+                                    text: root.dragKind === "app" ? ("Launch on Desktop " + spaceCard.wsId)
+                                                                  : ("Move to Desktop " + spaceCard.wsId)
+                                    color: root.acc.btn_text
+                                    font.family: "Inter"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: cardMouse
+                            anchors.fill: parent
+                            z: -1
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (spaceCard.isCentered) {
+                                    if (typeof bridge !== "undefined" && bridge) {
+                                        bridge.switchWorkspace(spaceCard.wsId);
+                                        bridge.closeAllFlyouts();
+                                    }
+                                } else {
+                                    root.selectCarouselWorkspace(spaceCard.index);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Carousel Left Chevron Arrow
+            Rectangle {
+                visible: root.stageIndex > 0
+                anchors.left: parent.left
+                anchors.leftMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 10
+                width: 38
+                height: 38
+                radius: 19
+                z: 150
+                color: stagePrevMouse.pressed
+                       ? root.pal.pressedFill
+                       : (stagePrevMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(25/255, 25/255, 28/255, 0.72) : Qt.rgba(255, 255, 255, 0.78)))
+                border.color: stagePrevMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "‹"
+                    color: root.pal.textPrimary
+                    font.pixelSize: 22
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: stagePrevMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectCarouselWorkspace(root.stageIndex - 1)
+                }
+            }
+
+            // Carousel Right Chevron Arrow
+            Rectangle {
+                visible: root.stageIndex < root.workspaceCards.length - 1
+                anchors.right: parent.right
+                anchors.rightMargin: 22
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 10
+                width: 38
+                height: 38
+                radius: 19
+                z: 150
+                color: stageNextMouse.pressed
+                       ? root.pal.pressedFill
+                       : (stageNextMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(25/255, 25/255, 28/255, 0.72) : Qt.rgba(255, 255, 255, 0.78)))
+                border.color: stageNextMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "›"
+                    color: root.pal.textPrimary
+                    font.pixelSize: 22
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: stageNextMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectCarouselWorkspace(root.stageIndex + 1)
+                }
+            }
+        }
+
+        // ── 2. Centered Frosted JellyFluid Search Pill (rises from bottom) ─
+        Item {
+            id: searchBarHost
+            anchors.bottom: appsStripHost.top
+            anchors.bottomMargin: 16
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(360, parent.width - 72)
+            height: 40
+            opacity: root.dockSlideProgress
+            transform: Translate {
+                y: Math.round((1.0 - root.dockSlideProgress) * 72)
+            }
+
+            JellyFluid {
+                anchors.fill: parent
+                materialType: "capsule"
+                cornerRadius: 20
+                blurAmount: 26
+                fluidOpacity: root.isDark ? 0.74 : 0.86
+                shadowEnabled: false
+                topSpecularOpacity: root.isDark ? 0.16 : 0.45
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: 20
+                color: "transparent"
+                border.color: searchInput.activeFocus ? root.acc.primary : root.pal.borderHairline
+                border.width: searchInput.activeFocus ? 1.5 : 1
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: searchInput.forceActiveFocus()
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 15
+                anchors.rightMargin: 12
+                spacing: 9
+
+                Image {
+                    Layout.preferredWidth: 15
+                    Layout.preferredHeight: 15
+                    sourceSize.width: 30
+                    sourceSize.height: 30
+                    source: "image://icon/edit-find-symbolic?color=" +
+                            (searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        text: "Search"
+                        color: root.pal.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        visible: searchInput.text.length === 0
+                    }
+
+                    TextInput {
+                        id: searchInput
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        text: root.searchText
+                        color: root.pal.textPrimary
+                        selectionColor: root.acc.primary
+                        selectedTextColor: root.acc.btn_text
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        clip: true
+                        focus: true
+                        onTextChanged: root.searchText = text
+
+                        Keys.onReturnPressed: (event) => {
+                            if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
+                                bridge.launchApp(root.filteredApps[0].exec);
+                                bridge.closeAllFlyouts();
+                            } else if (!root.isSearchActive && root.activeSourceList.length > 0 &&
+                                       root.activeSourceList[0].type !== "folder" &&
+                                       typeof bridge !== "undefined" && bridge) {
+                                bridge.launchApp(root.activeSourceList[0].exec);
+                                bridge.closeAllFlyouts();
+                            }
+                            event.accepted = true;
+                        }
+                        Keys.onEnterPressed: (event) => {
+                            if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
+                                bridge.launchApp(root.filteredApps[0].exec);
+                                bridge.closeAllFlyouts();
+                            }
+                            event.accepted = true;
+                        }
+                        Keys.onEscapePressed: (event) => {
+                            if (root.folderOpen) {
+                                root.activeFolder = null;
+                            } else if (text.length > 0) {
+                                text = "";
+                            } else if (typeof bridge !== "undefined" && bridge) {
+                                bridge.closeAllFlyouts();
+                            }
+                            event.accepted = true;
+                        }
+                        Keys.onLeftPressed: (event) => {
+                            if (text.length === 0 && root.stageIndex > 0) {
+                                root.selectCarouselWorkspace(root.stageIndex - 1);
+                                event.accepted = true;
+                            }
+                        }
+                        Keys.onRightPressed: (event) => {
+                            if (text.length === 0 && root.stageIndex < root.workspaceCards.length - 1) {
+                                root.selectCarouselWorkspace(root.stageIndex + 1);
+                                event.accepted = true;
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                    radius: 10
+                    visible: root.searchText.length > 0
+                    color: clearMouse.containsMouse ? root.pal.hoverFill : "transparent"
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "✕"
+                        color: root.pal.textSecondary
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        id: clearMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            searchInput.text = "";
+                            searchInput.forceActiveFocus();
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 3. Bottom 2-Row Horizontally Scrolling (X) App Strip (staggered bottom rise) ─
+        Item {
+            id: appsStripHost
+            anchors.bottom: stripPaginationBar.top
+            anchors.bottomMargin: 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(parent.width - 124,
+                            contentArea.stripColsPerView * contentArea.tileW +
+                            Math.max(0, contentArea.stripColsPerView - 1) * contentArea.stripColSpacing + 16)
+            height: contentArea.stripHeight
+            opacity: root.dockSlideProgress
+            transform: Translate {
+                y: Math.round((1.0 - root.dockSlideProgress) * 96)
+            }
+
+            NumberAnimation {
+                id: stripScrollAnim
+                target: appsFlickable
+                property: "contentX"
+                duration: 210
+                easing.type: Easing.OutCubic
+            }
+
+            // Empty search result feedback
+            Row {
+                anchors.centerIn: parent
+                spacing: 10
+                visible: root.activeSourceList.length === 0
+
+                Image {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 28
+                    height: 28
+                    source: "image://icon/edit-find-symbolic?color=" + root.pal.textSecondary
+                    opacity: 0.75
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.isSearchActive ? ("No apps matching \"" + root.searchText + "\"") : "No applications found"
+                    color: root.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 13
+                }
+            }
+
+            Flickable {
+                id: appsFlickable
+                anchors.fill: parent
+                visible: root.activeSourceList.length > 0
+                clip: true
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                contentWidth: Math.max(width, stripGrid.implicitWidth + 16)
+                contentHeight: height
+
+                Grid {
+                    id: stripGrid
+                    x: Math.max(8, Math.round((appsFlickable.width - width) / 2))
+                    anchors.verticalCenter: parent.verticalCenter
+                    rows: 2
+                    flow: Grid.TopToBottom
+                    columnSpacing: contentArea.stripColSpacing
+                    rowSpacing: contentArea.stripRowSpacing
+
+                    Repeater {
+                        model: root.activeSourceList
+
+                        delegate: Item {
+                            id: tileRoot
+                            required property var modelData
+                            required property int index
+                            readonly property bool isFolder: modelData.type === "folder"
+
+                            width: contentArea.tileW
+                            height: contentArea.tileH
+
+                            MouseArea {
+                                id: tileMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                property real pressRootX: 0
+                                property real pressRootY: 0
+                                property bool draggingApp: false
+
+                                onPressed: (mouse) => {
+                                    var pt = tileMouse.mapToItem(root, mouse.x, mouse.y);
+                                    pressRootX = pt.x;
+                                    pressRootY = pt.y;
+                                    draggingApp = false;
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (tileRoot.isFolder || !(mouse.buttons & Qt.LeftButton)) return;
+                                    var pt = tileMouse.mapToItem(root, mouse.x, mouse.y);
+                                    if (!draggingApp && (Math.abs(pt.x - pressRootX) > 8 || Math.abs(pt.y - pressRootY) > 8)) {
+                                        draggingApp = true;
+                                        root.startAppDrag(tileRoot.modelData.name,
+                                                          tileRoot.modelData.icon,
+                                                          tileRoot.modelData.exec,
+                                                          pt.x, pt.y);
+                                    } else if (draggingApp) {
+                                        root.updateDragPosition(pt.x, pt.y);
+                                    }
+                                }
+                                onReleased: {
+                                    if (draggingApp) {
+                                        draggingApp = false;
+                                        root.finishDrag();
+                                    }
+                                }
+                                onCanceled: {
+                                    draggingApp = false;
+                                    root.cancelDrag();
+                                }
+                                onClicked: {
+                                    if (draggingApp) return;
+                                    if (tileRoot.isFolder) {
+                                        root.activeFolder = tileRoot.modelData;
+                                    } else if (typeof bridge !== "undefined" && bridge) {
+                                        bridge.launchApp(tileRoot.modelData.exec);
+                                        bridge.closeAllFlyouts();
+                                    }
+                                }
+                            }
+
+                            Column {
+                                anchors.centerIn: parent
+                                width: parent.width
+                                spacing: 6
+
+                                // Squircle Tile Icon Container (radius: 16)
+                                Rectangle {
+                                    id: squircle
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 62
+                                    height: 62
+                                    radius: 16
+                                    scale: tileMouse.pressed ? 0.94 : (tileMouse.containsMouse ? 1.07 : 1.0)
+                                    color: tileRoot.isFolder
+                                           ? (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(255, 255, 255, 0.72))
+                                           : (tileMouse.containsMouse
+                                              ? (root.isDark ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(255, 255, 255, 0.84))
+                                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(255, 255, 255, 0.48)))
+                                    border.color: tileMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                                    border.width: tileMouse.containsMouse ? 1.5 : 1
+
+                                    Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                                    // Single App Icon
+                                    Image {
+                                        visible: !tileRoot.isFolder
+                                        anchors.centerIn: parent
+                                        width: 42
+                                        height: 42
+                                        sourceSize.width: 84
+                                        sourceSize.height: 84
+                                        fillMode: Image.PreserveAspectFit
+                                        source: !tileRoot.isFolder
+                                                ? ("image://icon/" + ((tileRoot.modelData.icon && tileRoot.modelData.icon.length > 0)
+                                                                      ? tileRoot.modelData.icon
+                                                                      : "application-x-executable"))
+                                                : ""
+                                    }
+
+                                    // 2x2 Mini-Icon Folder Preview
+                                    Grid {
+                                        visible: tileRoot.isFolder
+                                        anchors.centerIn: parent
+                                        columns: 2
+                                        rows: 2
+                                        spacing: 4
+
+                                        Repeater {
+                                            model: tileRoot.isFolder && tileRoot.modelData.previewIcons
+                                                   ? tileRoot.modelData.previewIcons : []
+
+                                            delegate: Image {
+                                                required property string modelData
+                                                width: 20
+                                                height: 20
+                                                sourceSize.width: 40
+                                                sourceSize.height: 40
+                                                fillMode: Image.PreserveAspectFit
+                                                source: "image://icon/" + (modelData.length > 0 ? modelData : "application-x-executable")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width - 4
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: tileRoot.modelData.name || ""
+                                    color: root.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    font.weight: tileMouse.containsMouse ? Font.DemiBold : Font.Medium
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Vertical/horizontal mouse wheel translates cleanly into horizontal X scrolling
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (wheel) => {
+                        var maxX = Math.max(0, appsFlickable.contentWidth - appsFlickable.width);
+                        if (maxX <= 0) return;
+                        var delta = Math.abs(wheel.angleDelta.x) >= Math.abs(wheel.angleDelta.y)
+                                  ? wheel.angleDelta.x : wheel.angleDelta.y;
+                        appsFlickable.contentX = Math.max(0, Math.min(maxX, appsFlickable.contentX - delta));
+                    }
+                }
+            }
+
+            // Left App Strip Scroll Arrow
+            Rectangle {
+                visible: appsFlickable.contentX > 4
+                anchors.right: appsStripHost.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34
+                height: 34
+                radius: 17
+                color: stripPrevMouse.pressed
+                       ? root.pal.pressedFill
+                       : (stripPrevMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
+                border.color: stripPrevMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "‹"
+                    color: root.pal.textPrimary
+                    font.pixelSize: 20
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: stripPrevMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.stepStripHorizontal(-4)
+                }
+            }
+
+            // Right App Strip Scroll Arrow
+            Rectangle {
+                visible: appsFlickable.contentWidth > appsFlickable.width + 4 &&
+                         appsFlickable.contentX < (appsFlickable.contentWidth - appsFlickable.width - 4)
+                anchors.left: appsStripHost.right
+                anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34
+                height: 34
+                radius: 17
+                color: stripNextMouse.pressed
+                       ? root.pal.pressedFill
+                       : (stripNextMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)))
+                border.color: stripNextMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "›"
+                    color: root.pal.textPrimary
+                    font.pixelSize: 20
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: stripNextMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.stepStripHorizontal(4)
+                }
+            }
+        }
+
+        // ── 4. Horizontal Scroll Page Dots Indicator ─────────────
+        Row {
+            id: stripPaginationBar
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 14
+            spacing: 7
+            opacity: root.dockSlideProgress
+            transform: Translate {
+                y: Math.round((1.0 - root.dockSlideProgress) * 104)
+            }
+            readonly property int scrollPages: appsFlickable.width > 0
+                                               ? Math.max(1, Math.ceil(appsFlickable.contentWidth / appsFlickable.width))
+                                               : 1
+            readonly property int activeScrollPage: {
+                var maxX = Math.max(1, appsFlickable.contentWidth - appsFlickable.width);
+                if (scrollPages <= 1) return 0;
+                return Math.min(scrollPages - 1, Math.round((appsFlickable.contentX / maxX) * (scrollPages - 1)));
+            }
+            visible: scrollPages > 1
+
+            Repeater {
+                model: stripPaginationBar.scrollPages
+
+                delegate: Rectangle {
+                    required property int index
+                    readonly property bool activeDot: index === stripPaginationBar.activeScrollPage
+                    width: activeDot ? 18 : 7
+                    height: 7
+                    radius: 3.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: activeDot
+                           ? root.acc.primary
+                           : (dotMouse.containsMouse ? root.pal.textSecondary : root.pal.borderSubtle)
+                    Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                    MouseArea {
+                        id: dotMouse
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var maxX = Math.max(0, appsFlickable.contentWidth - appsFlickable.width);
+                            var target = stripPaginationBar.scrollPages > 1
+                                       ? Math.round((index / (stripPaginationBar.scrollPages - 1)) * maxX) : 0;
+                            stripScrollAnim.to = target;
+                            stripScrollAnim.restart();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Centered JellyFluid App Folder Popover ───────────────────
+    Item {
+        id: folderOverlay
+        anchors.fill: parent
+        visible: root.folderOpen
+        z: 10
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.isDark ? Qt.rgba(0, 0, 0, 0.42) : Qt.rgba(0, 0, 0, 0.22)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    root.activeFolder = null;
+                    searchInput.forceActiveFocus();
+                }
+            }
+        }
+
+        Item {
+            id: folderCard
+            readonly property var folderApps: (root.activeFolder && root.activeFolder.apps) ? root.activeFolder.apps : []
+            readonly property int fCols: Math.max(2, Math.min(4, folderApps.length))
+            readonly property int fRows: Math.max(1, Math.ceil(folderApps.length / fCols))
+            width: Math.min(root.width - 64, Math.max(320, fCols * 124 + 56))
+            height: Math.min(root.height - 120, fRows * 116 + 86)
+            anchors.centerIn: parent
+            scale: root.folderOpen ? 1.0 : 0.94
+            opacity: root.folderOpen ? 1.0 : 0.0
+            Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {}
+            }
+
+            JellyFluid {
+                anchors.fill: parent
+                materialType: "popover"
+                cornerRadius: 22
+                blurAmount: 36
+                fluidOpacity: root.isDark ? 0.86 : 0.90
+                shadowEnabled: true
+                topSpecularOpacity: root.isDark ? 0.16 : 0.45
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 14
+
+                // Folder Header
+                Item {
+                    width: parent.width
+                    height: 28
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: (root.activeFolder && root.activeFolder.name) ? root.activeFolder.name : "Folder"
+                        color: root.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26
+                        height: 26
+                        radius: 13
+                        color: fCloseMouse.containsMouse ? root.pal.hoverFill : "transparent"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "✕"
+                            color: root.pal.textSecondary
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                        }
+
+                        MouseArea {
+                            id: fCloseMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.activeFolder = null;
+                                searchInput.forceActiveFocus();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    height: 1
+                    color: root.pal.borderSubtle
+                }
+
+                Grid {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    columns: folderCard.fCols
+                    columnSpacing: 14
+                    rowSpacing: 14
+
+                    Repeater {
+                        model: folderCard.folderApps
+
+                        delegate: Item {
+                            id: fAppTile
+                            required property var modelData
+                            width: 108
+                            height: 98
+
+                            MouseArea {
+                                id: fAppMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                property real pressRootX: 0
+                                property real pressRootY: 0
+                                property bool draggingApp: false
+
+                                onPressed: (mouse) => {
+                                    var pt = fAppMouse.mapToItem(root, mouse.x, mouse.y);
+                                    pressRootX = pt.x;
+                                    pressRootY = pt.y;
+                                    draggingApp = false;
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (!(mouse.buttons & Qt.LeftButton)) return;
+                                    var pt = fAppMouse.mapToItem(root, mouse.x, mouse.y);
+                                    if (!draggingApp && (Math.abs(pt.x - pressRootX) > 8 || Math.abs(pt.y - pressRootY) > 8)) {
+                                        draggingApp = true;
+                                        root.startAppDrag(fAppTile.modelData.name,
+                                                          fAppTile.modelData.icon,
+                                                          fAppTile.modelData.exec,
+                                                          pt.x, pt.y);
+                                    } else if (draggingApp) {
+                                        root.updateDragPosition(pt.x, pt.y);
+                                    }
+                                }
+                                onReleased: {
+                                    if (draggingApp) {
+                                        draggingApp = false;
+                                        root.finishDrag();
+                                    }
+                                }
+                                onCanceled: {
+                                    draggingApp = false;
+                                    root.cancelDrag();
+                                }
+                                onClicked: {
+                                    if (draggingApp) return;
+                                    if (typeof bridge !== "undefined" && bridge) {
+                                        bridge.launchApp(fAppTile.modelData.exec);
+                                        bridge.closeAllFlyouts();
+                                    }
+                                }
+                            }
+
+                            Column {
+                                anchors.centerIn: parent
+                                width: parent.width
+                                spacing: 6
+
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 58
+                                    height: 58
+                                    radius: 16
+                                    scale: fAppMouse.pressed ? 0.94 : (fAppMouse.containsMouse ? 1.07 : 1.0)
+                                    color: fAppMouse.containsMouse
+                                           ? (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(255, 255, 255, 0.85))
+                                           : (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(255, 255, 255, 0.48))
+                                    border.color: fAppMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                                    border.width: fAppMouse.containsMouse ? 1.5 : 1
+                                    Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 38
+                                        height: 38
+                                        sourceSize.width: 76
+                                        sourceSize.height: 76
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://icon/" + ((fAppTile.modelData.icon && fAppTile.modelData.icon.length > 0)
+                                                                   ? fAppTile.modelData.icon
+                                                                   : "application-x-executable")
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width - 4
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: fAppTile.modelData.name || ""
+                                    color: root.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    font.weight: fAppMouse.containsMouse ? Font.DemiBold : Font.Medium
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 2
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Floating Drag-and-Drop Ghost Overlay (Apps & Morphing Mini-Windows) ──
+    Item {
+        id: dragGhostOverlay
+        readonly property bool isWindowDrag: root.dragKind === "window"
+        readonly property bool showAsSquircle: root.dragKind === "app" || (isWindowDrag && root.dragMorphActive)
+        visible: root.dragKind.length > 0
+        x: Math.round(root.dragGhostX - width / 2)
+        y: Math.round(root.dragGhostY - height / 2)
+        width: showAsSquircle ? 72 : 138
+        height: showAsSquircle ? 72 : 66
+        z: 200
+        scale: showAsSquircle ? 1.0 : 0.98
+
+        Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            id: dragGhostSurface
+            anchors.fill: parent
+            radius: dragGhostOverlay.showAsSquircle ? 18 : 12
+            color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(255/255, 255/255, 255/255, 0.94)
+            border.color: root.acc.primary
+            border.width: 1.5
+            Behavior on radius { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 6
+                opacity: dragGhostOverlay.isWindowDrag && !dragGhostOverlay.showAsSquircle ? 1.0 : 0.0
+                visible: opacity > 0.01
+                Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                Image {
+                    width: 24
+                    height: 24
+                    sourceSize.width: 48
+                    sourceSize.height: 48
+                    anchors.verticalCenter: parent.verticalCenter
+                    fillMode: Image.PreserveAspectFit
+                    source: "image://icon/" + (root.dragIcon.length > 0 ? root.dragIcon : "application-x-executable")
+                }
+
+                Text {
+                    width: 86
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.dragLabel
+                    color: root.pal.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+            }
+
+            Image {
+                anchors.centerIn: parent
+                width: 44
+                height: 44
+                sourceSize.width: 88
+                sourceSize.height: 88
+                fillMode: Image.PreserveAspectFit
+                opacity: dragGhostOverlay.showAsSquircle ? 1.0 : 0.0
+                visible: opacity > 0.01
+                Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+                source: "image://icon/" + (root.dragIcon.length > 0 ? root.dragIcon : "application-x-executable")
+            }
+        }
+    }
+}
