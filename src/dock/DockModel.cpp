@@ -454,7 +454,7 @@ QUrl DockModel::resolveIconUrl(const QString& appId, const QString& iconType, co
     } else if (iconType == QStringLiteral("folder") || low.contains(QStringLiteral("files"))) {
         candidates << QStringLiteral("system-file-manager");
     } else if (iconType == QStringLiteral("gear") || low.contains(QStringLiteral("settings"))) {
-        candidates << QStringLiteral("preferences-system");
+        candidates << QStringLiteral("tinexus-settings") << QStringLiteral("preferences-system");
     } else if (iconType == QStringLiteral("barchart") || low.contains(QStringLiteral("monitor"))) {
         candidates << QStringLiteral("utilities-system-monitor");
     } else if (iconType == QStringLiteral("firefox") || low.contains(QStringLiteral("firefox"))) {
