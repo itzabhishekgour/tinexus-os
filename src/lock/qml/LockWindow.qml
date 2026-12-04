@@ -44,8 +44,13 @@ Window {
         }
 
         Keys.onEscapePressed: (event) => {
-            passwordField.text = "";
-            rootWindow.showPassword = false;
+            if (typeof bridge !== "undefined" && bridge.switchUserMode) {
+                bridge.cancelSwitchUser();
+                passwordField.forceActiveFocus();
+            } else {
+                passwordField.text = "";
+                rootWindow.showPassword = false;
+            }
             event.accepted = true;
         }
 
@@ -146,6 +151,7 @@ Window {
             width: 340
             height: 256
             anchors.centerIn: parent
+            visible: !(typeof bridge !== "undefined" && bridge.switchUserMode)
 
             transform: Translate {
                 id: shakeTranslate
@@ -411,6 +417,176 @@ Window {
                     visible: opacity > 0.01
                     Behavior on opacity {
                         NumberAnimation { duration: 150 }
+                    }
+                }
+            }
+        }
+
+        // ── Center: Inline Account Switcher Card (Crash-Free Switch User) ──
+        Item {
+            id: accountSwitcherBox
+            objectName: "accountSwitcherBox"
+            width: 356
+            height: Math.min(380, 124 + ((typeof bridge !== "undefined" && bridge.localUsers) ? bridge.localUsers.length : 1) * 58)
+            anchors.centerIn: parent
+            visible: typeof bridge !== "undefined" && bridge.switchUserMode
+            z: 2
+
+            JellyFluid {
+                anchors.fill: parent
+                materialType: "popover"
+                darkMode: rootWindow.isDark
+                cornerRadius: 18
+                blurAmount: 32
+                fluidOpacity: rootWindow.isDark ? 0.86 : 0.92
+                shadowEnabled: true
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 12
+
+                Row {
+                    width: parent.width
+                    height: 28
+
+                    Text {
+                        width: parent.width - cancelSwitchBtn.width
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Switch Account"
+                        color: rootWindow.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                    }
+
+                    Rectangle {
+                        id: cancelSwitchBtn
+                        width: 68
+                        height: 26
+                        radius: 13
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: cancelSwitchMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Cancel"
+                            color: rootWindow.pal.textSecondary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                        }
+
+                        MouseArea {
+                            id: cancelSwitchMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") bridge.cancelSwitchUser();
+                                passwordField.forceActiveFocus();
+                            }
+                        }
+                    }
+                }
+
+                ListView {
+                    id: accountsListView
+                    width: parent.width
+                    height: parent.height - 44
+                    clip: true
+                    spacing: 8
+                    model: (typeof bridge !== "undefined" && bridge.localUsers) ? bridge.localUsers : []
+
+                    delegate: Rectangle {
+                        id: acctRow
+                        required property var modelData
+                        readonly property bool isCur: modelData.isCurrent === true
+                        readonly property bool isSelected: (typeof bridge !== "undefined" && bridge.username === modelData.username)
+                        width: accountsListView.width
+                        height: 50
+                        radius: 12
+                        color: acctMouse.containsMouse
+                               ? rootWindow.pal.hoverFill
+                               : (isSelected ? rootWindow.acc.selected_tint : (rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)))
+                        border.color: isSelected ? rootWindow.acc.primary : rootWindow.pal.borderHairline
+                        border.width: isSelected ? 1.5 : 1
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            Rectangle {
+                                width: 32
+                                height: 32
+                                radius: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: isSelected ? rootWindow.acc.primary : rootWindow.pal.hoverFill
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: (acctRow.modelData.username && acctRow.modelData.username.length > 0)
+                                          ? acctRow.modelData.username.charAt(0).toUpperCase() : "U"
+                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 110
+                                spacing: 1
+
+                                Text {
+                                    width: parent.width
+                                    text: acctRow.modelData.displayName || acctRow.modelData.username
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: "@" + (acctRow.modelData.username || "")
+                                    color: rootWindow.pal.textSecondary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: acctRow.isCur ? "Signed In" : "Select"
+                                color: acctRow.isCur ? rootWindow.acc.primary : rootWindow.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        MouseArea {
+                            id: acctMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.selectLocalUser(acctRow.modelData.username);
+                                }
+                                passwordField.text = "";
+                                passwordField.forceActiveFocus();
+                            }
+                        }
                     }
                 }
             }
