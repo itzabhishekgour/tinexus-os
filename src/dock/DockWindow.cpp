@@ -113,8 +113,17 @@ void DockWindow::setRestInTrayVisible(bool visible) {
                 m_tripwireWindow->hide();
             }
         }
-        if (m_mainWindow && !m_mainWindow->isVisible()) {
-            m_mainWindow->show();
+        if (m_mainWindow) {
+            if (m_autoHideState == AutoHideState::Hidden) {
+                static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+                m_inputRegionRect = QRect();
+                m_mainWindow->setMask(kEmptyInputMask);
+                if (m_mainWindow->isVisible()) {
+                    m_mainWindow->setVisible(false);
+                }
+            } else if (!m_mainWindow->isVisible()) {
+                m_mainWindow->show();
+            }
         }
     } else {
         m_inputRegionRect = QRect();
@@ -125,7 +134,8 @@ void DockWindow::setRestInTrayVisible(bool visible) {
             m_tripwireWindow->hide();
         }
         if (m_mainWindow) {
-            m_mainWindow->setMask(QRegion());
+            static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+            m_mainWindow->setMask(kEmptyInputMask);
             if (m_mainWindow->isVisible()) {
                 m_mainWindow->setVisible(false);
             }
@@ -294,22 +304,30 @@ void DockWindow::setAutoHideState(AutoHideState state) {
         QObject::connect(teardownTimer, &QTimer::timeout, this, [this]() {
             if (m_autoHideState == AutoHideState::Hidden) {
                 emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
+                if (m_restInTrayMode && m_mainWindow && m_mainWindow->isVisible()) {
+                    static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+                    m_mainWindow->setMask(kEmptyInputMask);
+                    m_mainWindow->setVisible(false);
+                }
             }
         });
     }
 
     if (m_autoHideState == AutoHideState::Hidden) {
         applyExclusiveZone(0);
-        // Make main surface pass-through to pointer events immediately
+        // Make main surface immediately click-through via off-surface 1x1 mask (Qt treats QRegion() as NO mask = full surface!)
         updateInputRegion(0, 0, 0, 0);
         if ((m_autoHideEnabled || m_restInTrayMode) && m_tripwireWindow && (!m_restInTrayMode || m_restInTrayVisible)) {
             setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
             m_tripwireWindow->show();
         }
-        // Keep compositor blur region active briefly during the 180ms slide-down animation
+        // Keep compositor blur region active briefly during the 180ms slide-down animation, then unmap surface
         teardownTimer->start(195);
     } else if (m_autoHideState == AutoHideState::Visible) {
         teardownTimer->stop();
+        if (m_restInTrayMode && m_restInTrayVisible && m_mainWindow && !m_mainWindow->isVisible()) {
+            m_mainWindow->show();
+        }
         // Fix: always maintain baseExclusiveZone while Visible
         applyExclusiveZone(m_baseExclusiveZone);
         if (!m_inputRegionRect.isEmpty()) {
@@ -321,6 +339,9 @@ void DockWindow::setAutoHideState(AutoHideState state) {
         }
     } else if (m_autoHideState == AutoHideState::Peaking) {
         teardownTimer->stop();
+        if (m_restInTrayMode && m_restInTrayVisible && m_mainWindow && !m_mainWindow->isVisible()) {
+            m_mainWindow->show();
+        }
         applyExclusiveZone(0);
     }
 
@@ -344,11 +365,12 @@ void DockWindow::updateInputRegion(int x, int y, int width, int height) {
     if (!m_mainWindow) return;
 
     if (m_restInTrayMode) {
-        if (!m_restInTrayVisible || width <= 0 || height <= 0) {
-            if (!m_inputRegionRect.isEmpty()) {
-                m_inputRegionRect = QRect();
-                m_mainWindow->setMask(QRegion());
-            }
+        if (!m_restInTrayVisible || m_autoHideState == AutoHideState::Hidden || width <= 0 || height <= 0) {
+            // Qt6 Wayland interprets QRegion() as "clear mask = entire surface accepts input".
+            // Use an off-surface 1x1 QRegion(-16, -16, 1, 1) so wl_surface.input_region clips to empty (0x0).
+            static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+            m_inputRegionRect = QRect();
+            m_mainWindow->setMask(kEmptyInputMask);
             return;
         }
         const QRect rect(x, y, width, height);
