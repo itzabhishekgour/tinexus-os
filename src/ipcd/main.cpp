@@ -87,7 +87,7 @@ void dispatch_message(int sender_fd,
     if ((hdr.msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
          hdr.msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         (hdr.msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
-         hdr.msg_type <= static_cast<uint16_t>(DSM::CLIPBOARD_HISTORY_TOGGLE))) {
+         hdr.msg_type <= static_cast<uint16_t>(DSM::SHELL_BLUR_STATE))) {
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(hdr.msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;
