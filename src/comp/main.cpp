@@ -85,9 +85,18 @@ void install_crash_handlers() noexcept {
 } // namespace
 
 int main(int argc, char** argv) {
-    (void)argc;
-    (void)argv;
     tinexus::log::set_component_name("tinexus-comp");
+
+    for (int i = 1; i < argc; ++i) {
+        if ((std::strcmp(argv[i], "--socket") == 0 || std::strcmp(argv[i], "-s") == 0) && (i + 1) < argc) {
+            const char* sock = argv[++i];
+            if (sock && *sock) {
+                ::setenv("TINEXUS_WAYLAND_SOCKET", sock, 1);
+            }
+        } else if (std::strncmp(argv[i], "--socket=", 9) == 0 && argv[i][9] != '\0') {
+            ::setenv("TINEXUS_WAYLAND_SOCKET", argv[i] + 9, 1);
+        }
+    }
 
     int boot_tier = 1;
     for (const std::string& p : {

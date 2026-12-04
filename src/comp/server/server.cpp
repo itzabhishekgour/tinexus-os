@@ -175,8 +175,10 @@ bool TinexusServer::initialize() {
     }
 
     // Clean up stale lock and socket if they exist
-    std::string lock_file = std::string(xdg_runtime) + "/wayland-0.lock";
-    std::string sock_file = std::string(xdg_runtime) + "/wayland-0";
+    const char* req_sock = getenv("TINEXUS_WAYLAND_SOCKET");
+    const char* sock_target = (req_sock && *req_sock) ? req_sock : "wayland-0";
+    std::string lock_file = std::string(xdg_runtime) + "/" + sock_target + ".lock";
+    std::string sock_file = std::string(xdg_runtime) + "/" + sock_target;
     unlink(lock_file.c_str());
     unlink(sock_file.c_str());
 
@@ -187,8 +189,18 @@ bool TinexusServer::initialize() {
         // Legacy fallback link creation is best-effort
     }
 
-    // 3. Add Wayland socket
-    const char* socket_name = wl_display_add_socket_auto(m_wl_display);
+    // 3. Add Wayland socket (honoring TINEXUS_WAYLAND_SOCKET if requested by SDDM)
+    const char* socket_name = nullptr;
+    if (req_sock && *req_sock) {
+        if (wl_display_add_socket(m_wl_display, req_sock) == 0) {
+            socket_name = req_sock;
+        } else {
+            log::warn("TinexusServer: Failed to bind requested socket '{}': {}", req_sock, strerror(errno));
+        }
+    }
+    if (!socket_name) {
+        socket_name = wl_display_add_socket_auto(m_wl_display);
+    }
     if (!socket_name) {
         log::warn("TinexusServer: wl_display_add_socket_auto failed ({}), trying explicit wl_display_add_socket('wayland-0')...", strerror(errno));
         if (wl_display_add_socket(m_wl_display, "wayland-0") == 0) {
@@ -543,10 +555,7 @@ int TinexusServer::handle_signal_fd(int fd, uint32_t /*mask*/, void* data) {
     while (::read(fd, buf, sizeof(buf)) > 0) {}
     auto* srv = static_cast<TinexusServer*>(data);
     if (srv) {
-        tinexus::log::info("Received shutdown signal on event loop, blanking outputs & terminating...");
-        if (srv->m_backend) {
-            srv->m_backend->blank_outputs_for_shutdown();
-        }
+        tinexus::log::info("Received shutdown signal on event loop, terminating cleanly for session/VT handoff...");
         srv->stop();
     }
     return 0;

@@ -50,6 +50,9 @@ extern "C" {
 #include <wlr/util/edges.h>
 #include <xkbcommon/xkbcommon.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
@@ -94,6 +97,7 @@ extern "C" {
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
+#include <systemd/sd-login.h>
 #include <fcntl.h>
 #include <algorithm>
 #include <cctype>
@@ -153,6 +157,44 @@ public:
         shutdown();
     }
 
+    static void ensure_own_logind_session_active() noexcept {
+        std::string sid;
+        if (const char* env_sid = ::getenv("XDG_SESSION_ID"); env_sid && env_sid[0] != '\0') {
+            sid = env_sid;
+        } else {
+            char* raw = nullptr;
+            if (::sd_pid_get_session(::getpid(), &raw) >= 0 && raw) {
+                sid = raw;
+                std::free(raw);
+            }
+        }
+        if (sid.empty()) return;
+        sd_bus* sbus = nullptr;
+        if (::sd_bus_open_system(&sbus) < 0 || !sbus) {
+            if (sbus) ::sd_bus_unref(sbus);
+            return;
+        }
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = ::sd_bus_call_method(
+            sbus,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "ActivateSession",
+            &err,
+            nullptr,
+            "s",
+            sid.c_str());
+        if (r >= 0) {
+            log::info("[Session] Requested logind ActivateSession('{}') for VT handoff.", sid);
+        } else {
+            log::debug("[Session] ActivateSession('{}') returned: {}",
+                       sid, err.message ? err.message : std::strerror(-r));
+        }
+        ::sd_bus_error_free(&err);
+        ::sd_bus_unref(sbus);
+    }
+
     bool initialize() override {
         // Initialize wlroots logging early with maximum verbosity
         wlr_log_init(WLR_DEBUG, wlroots_log_callback);
@@ -184,41 +226,39 @@ public:
 
         auto clear_fallback_tier = [&]() {
             std::error_code ec;
-            std::filesystem::remove(sys_tier_path, ec);
             std::filesystem::remove(user_tier_path, ec);
+            if (::geteuid() == 0) {
+                std::filesystem::remove(sys_tier_path, ec);
+            }
         };
 
         auto read_fallback_tier = [&]() -> int {
-            for (const auto& path : {sys_tier_path, user_tier_path}) {
-                std::ifstream ifs(path);
-                if (ifs.is_open()) {
-                    int val = 1;
-                    if (ifs >> val && val >= 1 && val <= 4) {
-                        return val;
-                    }
+            std::ifstream ifs(user_tier_path);
+            if (ifs.is_open()) {
+                int val = 1;
+                if (ifs >> val && val >= 1 && val <= 4) {
+                    return val;
                 }
             }
             return 1;
         };
 
         auto write_fallback_tier = [&](int next_tier) {
-            for (const auto& path : {sys_tier_path, user_tier_path}) {
-                try {
-                    std::filesystem::path p(path);
-                    std::filesystem::create_directories(p.parent_path());
-                    std::ofstream ofs(path, std::ios::trunc);
-                    if (ofs.is_open()) {
-                        ofs << next_tier << "\n";
-                        ofs.flush();
-                        ofs.close();
-                        int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-                        if (fd >= 0) {
-                            ::fsync(fd);
-                            ::close(fd);
-                        }
+            try {
+                std::filesystem::path p(user_tier_path);
+                std::filesystem::create_directories(p.parent_path());
+                std::ofstream ofs(user_tier_path, std::ios::trunc);
+                if (ofs.is_open()) {
+                    ofs << next_tier << "\n";
+                    ofs.flush();
+                    ofs.close();
+                    int fd = ::open(user_tier_path.c_str(), O_RDONLY | O_CLOEXEC);
+                    if (fd >= 0) {
+                        ::fsync(fd);
+                        ::close(fd);
                     }
-                } catch (...) {}
-            }
+                }
+            } catch (...) {}
         };
 
         auto reexec_for_tier = [&](int next_tier) -> bool {
@@ -395,24 +435,43 @@ public:
             }
         }
 
-        // Bounded retry only when seatd is explicitly requested
+        // Bounded retry for DRM/seat handoff (logind VT switch or seatd release races)
         auto autocreate_backend_with_retry = [this, is_headless_backend, is_explicit_nested_backend]() -> struct wlr_backend* {
             const char* libseat_backend = ::getenv("LIBSEAT_BACKEND");
-            const bool using_seatd = (!is_headless_backend && !is_explicit_nested_backend) &&
-                                     (libseat_backend && std::strcmp(libseat_backend, "seatd") == 0);
-            constexpr int kMaxAttempts = 5;
-            constexpr int kBackoffMs[kMaxAttempts] = {0, 75, 150, 250, 400};
+            const bool using_seat = (!is_headless_backend && !is_explicit_nested_backend);
+            if (using_seat) {
+                ensure_own_logind_session_active();
+            }
+            constexpr int kMaxAttempts = 10;
+            constexpr int kBackoffMs[kMaxAttempts] = {0, 50, 100, 150, 200, 300, 400, 500, 700, 900};
             for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
                 if (attempt > 0) {
-                    log::warn("[Backend] Retrying wlr_backend_autocreate (attempt {}/{}) after seatd backoff {}ms...",
-                              attempt + 1, kMaxAttempts, kBackoffMs[attempt]);
+                    if (using_seat && (attempt % 2 == 0)) {
+                        ensure_own_logind_session_active();
+                    }
+                    log::warn("[Backend] Retrying wlr_backend_autocreate (attempt {}/{}, backend='{}') after {}ms...",
+                              attempt + 1, kMaxAttempts, libseat_backend ? libseat_backend : "auto", kBackoffMs[attempt]);
                     std::this_thread::sleep_for(std::chrono::milliseconds(kBackoffMs[attempt]));
                 }
                 struct wlr_backend* bk = wlr_backend_autocreate(wl_display_get_event_loop(m_display), &m_wlr_session);
                 if (bk) {
+                    if (m_wlr_session && !m_wlr_session->active && using_seat) {
+                        ensure_own_logind_session_active();
+                        if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                            for (int p = 0; p < 40 && !m_wlr_session->active; ++p) {
+                                if (p == 10 || p == 25) {
+                                    ensure_own_logind_session_active();
+                                }
+                                wl_event_loop_dispatch(loop, 50);
+                            }
+                        }
+                        if (!m_wlr_session->active) {
+                            log::warn("[Session] wlr_session still inactive at startup; deferring output redraw until logind activates seat.");
+                        }
+                    }
                     return bk;
                 }
-                if (!using_seatd) {
+                if (!using_seat) {
                     break;
                 }
             }
@@ -448,7 +507,7 @@ public:
                 }
             }
 
-            if ((!m_wlr_backend || !m_wlr_renderer || !m_wlr_allocator) && !is_headless_backend) {
+            if (m_wlr_backend && (!m_wlr_renderer || !m_wlr_allocator) && !is_headless_backend) {
                 log::warn("[Renderer] Tier-1 Hardware acceleration failed (backend={}, renderer={}, allocator={}). Triggering clean execv to Tier-2...",
                           static_cast<void*>(m_wlr_backend),
                           static_cast<void*>(m_wlr_renderer),
@@ -474,7 +533,7 @@ public:
                 }
             }
 
-            if (!m_wlr_backend || !m_wlr_renderer || !m_wlr_allocator) {
+            if (m_wlr_backend && (!m_wlr_renderer || !m_wlr_allocator)) {
                 log::warn("[Renderer] Tier-2 Hardware Safe Mode failed (backend={}, renderer={}, allocator={}). Triggering clean execv to Tier-3 (Vulkan Zink)...",
                           static_cast<void*>(m_wlr_backend),
                           static_cast<void*>(m_wlr_renderer),
@@ -510,7 +569,7 @@ public:
                 }
             }
 
-            if (!m_wlr_backend || !m_wlr_renderer || !m_wlr_allocator) {
+            if (m_wlr_backend && (!m_wlr_renderer || !m_wlr_allocator)) {
                 log::warn("[Renderer] Tier-3 Zink Vulkan acceleration failed (backend={}, renderer={}, allocator={}). Triggering clean execv to Tier-4 (Pixman)...",
                           static_cast<void*>(m_wlr_backend),
                           static_cast<void*>(m_wlr_renderer),
@@ -636,6 +695,7 @@ public:
         m_output_layout = wlr_output_layout_create(m_display);
         wlr_xdg_output_manager_v1_create(m_display, m_output_layout);
         m_foreign_toplevel_mgr = wlr_foreign_toplevel_manager_v1_create(m_display);
+        m_ext_foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
         m_fractional_scale_mgr = wlr_fractional_scale_manager_v1_create(m_display, 1);
         m_presentation = wlr_presentation_create(m_display, m_wlr_backend, 2);
         if (wlr_viewporter_create(m_display)) {
@@ -873,6 +933,14 @@ public:
             log::warn("[Backend] Failed to create wlr_screencopy_manager_v1.");
         }
 
+        m_ext_image_copy_capture_mgr = wlr_ext_image_copy_capture_manager_v1_create(m_display, 1);
+        m_ext_output_capture_src_mgr = wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
+        if (m_ext_image_copy_capture_mgr && m_ext_output_capture_src_mgr) {
+            log::info("[Backend] ext_image_copy_capture_v1 + ext_output_image_capture_source_v1 created.");
+        } else {
+            log::warn("[Backend] Failed to create ext_image_copy_capture_v1 protocols.");
+        }
+
         m_linux_dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, m_wlr_renderer);
         if (m_linux_dmabuf) {
             if (m_scene) {
@@ -939,6 +1007,10 @@ public:
         if (!wlr_backend_start(m_wlr_backend)) {
             log::error("[Backend] Failed to start wlroots backend.");
             return false;
+        }
+        if (m_wlr_session && !m_wlr_session->active) {
+            m_pending_wake_restore = true;
+            ensure_own_logind_session_active();
         }
         log::info("[Backend] wlroots backend started successfully.");
         return true;
@@ -1602,6 +1674,9 @@ private:
     struct wlr_data_control_manager_v1* m_data_control_manager{nullptr};
     struct wlr_primary_selection_v1_device_manager* m_primary_selection_manager{nullptr};
     struct wlr_screencopy_manager_v1* m_screencopy_manager{nullptr};
+    struct wlr_ext_image_copy_capture_manager_v1* m_ext_image_copy_capture_mgr{nullptr};
+    struct wlr_ext_output_image_capture_source_manager_v1* m_ext_output_capture_src_mgr{nullptr};
+    struct wlr_ext_foreign_toplevel_list_v1* m_ext_foreign_toplevel_list{nullptr};
     struct wlr_linux_dmabuf_v1* m_linux_dmabuf{nullptr};
 
     struct wlr_output_layout* m_output_layout{nullptr};
@@ -1680,9 +1755,13 @@ private:
     struct timespec m_last_input_time{0, 0};
     int32_t m_screen_timeout_min{5};
     int32_t m_sleep_after_min{15};
+    int32_t m_power_profile_idx{1};
     bool m_lock_on_sleep{true};
     bool m_dpms_blanked{false};
     bool m_sleep_triggered{false};
+    uint32_t m_idle_tick_counter{0};
+    std::filesystem::file_time_type m_last_settings_mtime{};
+    bool m_has_settings_mtime{false};
     struct SwitchWrapper {
         struct wlr_switch* sw{nullptr};
         WlrootsBackend* backend{nullptr};
@@ -1868,6 +1947,106 @@ private:
     struct wlr_output* m_snap_preview_output{nullptr};
     bool m_snap_preview_visible{false};
     bool m_snap_preview_animating{false};
+    uint32_t m_cascade_index{0};
+
+    std::pair<int32_t, int32_t> compute_cascade_position(struct wlr_output* out,
+                                                         int32_t win_w,
+                                                         int32_t win_h,
+                                                         uint32_t ws_id,
+                                                         const void* self_ptr) {
+        WorkArea wa = get_output_work_area(out);
+        if (wa.width <= 0 || wa.height <= 0) {
+            wa = WorkArea{0, 32, 1920, 1048};
+        }
+        const int32_t eff_w = std::max<int32_t>(120, win_w);
+        const int32_t eff_h = std::max<int32_t>(100, win_h);
+        const int32_t min_x = wa.x;
+        const int32_t min_y = wa.y;
+        const int32_t max_x = wa.x + std::max<int32_t>(0, wa.width - eff_w);
+        const int32_t max_y = wa.y + std::max<int32_t>(0, wa.height - eff_h);
+
+        auto collides_existing = [this, ws_id, self_ptr](int32_t px, int32_t py) -> bool {
+            for (const auto& t : m_toplevels) {
+                if (!t || t.get() == self_ptr || !t->scene_tree || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
+                if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
+                if (t->workspace_id != ws_id || t->state_machine.state() == WindowState::Minimized) continue;
+                if (std::abs(t->scene_tree->node.x - px) < 28 && std::abs(t->scene_tree->node.y - py) < 28) {
+                    return true;
+                }
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (!xw || xw.get() == self_ptr || !xw->scene_tree || !xw->xsurface || !xw->xsurface->surface) continue;
+                if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
+                if (xw->workspace_id != ws_id || xw->state_machine.state() == WindowState::Minimized) continue;
+                if (std::abs(xw->scene_tree->node.x - px) < 28 && std::abs(xw->scene_tree->node.y - py) < 28) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        int visible_floating = 0;
+        for (const auto& t : m_toplevels) {
+            if (!t || t.get() == self_ptr || !t->toplevel || !t->toplevel->base || !t->toplevel->base->surface) continue;
+            if (!t->toplevel->base->surface->mapped || t->is_closing || t->is_maximized || t->is_fullscreen) continue;
+            if (t->workspace_id == ws_id && t->state_machine.state() != WindowState::Minimized) {
+                ++visible_floating;
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || xw.get() == self_ptr || !xw->xsurface || !xw->xsurface->surface) continue;
+            if (!xw->xsurface->surface->mapped || xw->is_closing || xw->is_maximized || xw->is_fullscreen) continue;
+            if (xw->workspace_id == ws_id && xw->state_machine.state() != WindowState::Minimized) {
+                ++visible_floating;
+            }
+        }
+        if (visible_floating == 0) {
+            m_cascade_index = 0;
+        }
+
+        const int32_t mx = std::min<int32_t>(24, std::max<int32_t>(0, (max_x - min_x) / 8));
+        const int32_t my = std::min<int32_t>(20, std::max<int32_t>(0, (max_y - min_y) / 8));
+        const int32_t left_x   = std::clamp(wa.x + mx, min_x, max_x);
+        const int32_t right_x  = std::clamp(max_x - mx, min_x, max_x);
+        const int32_t top_y    = std::clamp(wa.y + my, min_y, max_y);
+        const int32_t bottom_y = std::clamp(max_y - my, min_y, max_y);
+        const int32_t center_x = std::clamp(wa.x + std::max<int32_t>(0, (wa.width - eff_w) / 2), min_x, max_x);
+        const int32_t center_y = std::clamp(wa.y + std::max<int32_t>(0, (wa.height - eff_h) / 2), min_y, max_y);
+
+        // 5-zone smart desktop placement: Top-Left -> Bottom-Left -> Top-Right -> Bottom-Right -> Center
+        const std::array<std::pair<int32_t, int32_t>, 5> zones = {{
+            {left_x,   top_y},
+            {left_x,   bottom_y},
+            {right_x,  top_y},
+            {right_x,  bottom_y},
+            {center_x, center_y}
+        }};
+
+        const uint32_t seq = m_cascade_index++;
+        const uint32_t start_slot = seq % 5;
+        for (uint32_t offset = 0; offset < 5; ++offset) {
+            const auto [zx, zy] = zones[(start_slot + offset) % 5];
+            if (!collides_existing(zx, zy)) {
+                return {zx, zy};
+            }
+        }
+
+        // All 5 primary zones are occupied: cascade cleanly from Center with bounded collision nudges
+        constexpr int32_t kStepX = 36;
+        constexpr int32_t kStepY = 32;
+        const int32_t ring = static_cast<int32_t>((seq / 5) + 1);
+        int32_t cand_x = std::clamp(center_x + ((ring % 3) - 1) * kStepX, min_x, max_x);
+        int32_t cand_y = std::clamp(center_y + ((ring % 4) - 1) * kStepY, min_y, max_y);
+        const int32_t span_x = std::max<int32_t>(1, right_x - left_x);
+        const int32_t span_y = std::max<int32_t>(1, bottom_y - top_y);
+        for (int nudge = 0; nudge < 8 && collides_existing(cand_x, cand_y); ++nudge) {
+            cand_x = left_x + ((cand_x - left_x + kStepX) % span_x);
+            cand_y = top_y + ((cand_y - top_y + kStepY) % span_y);
+            cand_x = std::clamp(cand_x, min_x, max_x);
+            cand_y = std::clamp(cand_y, min_y, max_y);
+        }
+        return {cand_x, cand_y};
+    }
 
     static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale, double opacity) {
         if (!tree) return;
@@ -1989,6 +2168,7 @@ private:
 
         // Foreign toplevel management
         struct wlr_foreign_toplevel_handle_v1* foreign_handle{nullptr};
+        struct wlr_ext_foreign_toplevel_handle_v1* ext_foreign_handle{nullptr};
         struct wl_listener foreign_request_maximize{};
         struct wl_listener foreign_request_minimize{};
         struct wl_listener foreign_request_activate{};
@@ -2040,6 +2220,7 @@ private:
 
         // Foreign toplevel management
         struct wlr_foreign_toplevel_handle_v1* foreign_handle{nullptr};
+        struct wlr_ext_foreign_toplevel_handle_v1* ext_foreign_handle{nullptr};
         struct wl_listener foreign_request_maximize{};
         struct wl_listener foreign_request_minimize{};
         struct wl_listener foreign_request_activate{};
@@ -4008,14 +4189,22 @@ private:
                         try { m_screen_timeout_min = std::clamp(std::stoi(v), 1, 180); } catch (...) {}
                     } else if (k == "sleep_after_min") {
                         try { m_sleep_after_min = std::clamp(std::stoi(v), 5, 360); } catch (...) {}
+                    } else if (k == "power_profile_idx") {
+                        try { m_power_profile_idx = std::clamp(std::stoi(v), 0, 2); } catch (...) {}
                     } else if (k == "lock_on_sleep") {
                         m_lock_on_sleep = (v == "true" || v == "1");
                     }
                 }
+                std::error_code ec2;
+                auto mt = std::filesystem::last_write_time(p, ec2);
+                if (!ec2) {
+                    m_last_settings_mtime = mt;
+                    m_has_settings_mtime = true;
+                }
                 break;
             }
-            log::info("[Power] Loaded idle policy: screen_off={}m (on battery), sleep={}m, lock_on_sleep={}",
-                      m_screen_timeout_min, m_sleep_after_min, m_lock_on_sleep);
+            log::info("[Power] Loaded idle policy: screen_off={}m (on battery), sleep={}m, power_profile_idx={}, lock_on_sleep={}",
+                      m_screen_timeout_min, m_sleep_after_min, m_power_profile_idx, m_lock_on_sleep);
 
             const auto app_st = tinexus::common::load_appearance_settings();
             if (m_dark_mode != app_st.dark_mode) {
@@ -4132,12 +4321,31 @@ private:
         auto* self = static_cast<WlrootsBackend*>(data);
         if (!self || self->m_shutting_down) return 0;
 
+        if ((++self->m_idle_tick_counter % 5) == 0) {
+            std::filesystem::path cfg_p;
+            if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
+                cfg_p = std::filesystem::path(xdg) / "tinexus" / "settings.toml";
+            } else if (const char* home = std::getenv("HOME"); home && *home) {
+                cfg_p = std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml";
+            }
+            std::error_code ec;
+            if (!cfg_p.empty() && std::filesystem::exists(cfg_p, ec)) {
+                auto mt = std::filesystem::last_write_time(cfg_p, ec);
+                if (!ec && (!self->m_has_settings_mtime || mt != self->m_last_settings_mtime)) {
+                    self->reload_runtime_settings();
+                }
+            }
+        }
+
         struct timespec now{};
         clock_gettime(CLOCK_MONOTONIC, &now);
         const double idle_sec = static_cast<double>(now.tv_sec - self->m_last_input_time.tv_sec) +
                                 static_cast<double>(now.tv_nsec - self->m_last_input_time.tv_nsec) / 1e9;
 
-        const double screen_off_sec = static_cast<double>(std::max(1, self->m_screen_timeout_min)) * 60.0;
+        const int32_t eff_screen_min = (self->m_power_profile_idx == 0)
+            ? std::min<int32_t>(std::max<int32_t>(1, self->m_screen_timeout_min), 2)
+            : std::max<int32_t>(1, self->m_screen_timeout_min);
+        const double screen_off_sec = static_cast<double>(eff_screen_min) * 60.0;
         const double sleep_sec = static_cast<double>(std::max(5, self->m_sleep_after_min)) * 60.0;
 
         if (!self->m_dpms_blanked && idle_sec >= screen_off_sec && is_system_on_battery()) {
@@ -4911,7 +5119,14 @@ private:
     }
 
     void setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper) {
-        if (!wrapper || !m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
+        if (!wrapper) return;
+        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = wrapper->toplevel ? wrapper->toplevel->title : nullptr;
+            ext_st.app_id = wrapper->toplevel ? wrapper->toplevel->app_id : nullptr;
+            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
+        }
+        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
         wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
         if (!wrapper->foreign_handle) return;
 
@@ -4968,7 +5183,14 @@ private:
     }
 
     void setup_foreign_toplevel_for_xwayland(XwaylandWrapper* wrapper) {
-        if (!wrapper || !m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
+        if (!wrapper) return;
+        if (m_ext_foreign_toplevel_list && !wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = wrapper->xsurface ? wrapper->xsurface->title : nullptr;
+            ext_st.app_id = wrapper->xsurface ? wrapper->xsurface->c_class : nullptr;
+            wrapper->ext_foreign_handle = wlr_ext_foreign_toplevel_handle_v1_create(m_ext_foreign_toplevel_list, &ext_st);
+        }
+        if (!m_foreign_toplevel_mgr || wrapper->foreign_handle) return;
         wrapper->foreign_handle = wlr_foreign_toplevel_handle_v1_create(m_foreign_toplevel_mgr);
         if (!wrapper->foreign_handle) return;
 
@@ -5026,7 +5248,12 @@ private:
     }
 
     void cleanup_foreign_toplevel_native(ToplevelWrapper* wrapper) {
-        if (!wrapper || !wrapper->foreign_handle) return;
+        if (!wrapper) return;
+        if (wrapper->ext_foreign_handle) {
+            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
+            wrapper->ext_foreign_handle = nullptr;
+        }
+        if (!wrapper->foreign_handle) return;
         if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
         if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
         if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
@@ -5037,7 +5264,12 @@ private:
     }
 
     void cleanup_foreign_toplevel_xwayland(XwaylandWrapper* wrapper) {
-        if (!wrapper || !wrapper->foreign_handle) return;
+        if (!wrapper) return;
+        if (wrapper->ext_foreign_handle) {
+            wlr_ext_foreign_toplevel_handle_v1_destroy(wrapper->ext_foreign_handle);
+            wrapper->ext_foreign_handle = nullptr;
+        }
+        if (!wrapper->foreign_handle) return;
         if (wrapper->foreign_request_maximize.link.next) { wl_list_remove(&wrapper->foreign_request_maximize.link); wrapper->foreign_request_maximize.link.next = nullptr; }
         if (wrapper->foreign_request_minimize.link.next) { wl_list_remove(&wrapper->foreign_request_minimize.link); wrapper->foreign_request_minimize.link.next = nullptr; }
         if (wrapper->foreign_request_activate.link.next) { wl_list_remove(&wrapper->foreign_request_activate.link); wrapper->foreign_request_activate.link.next = nullptr; }
@@ -5093,6 +5325,7 @@ private:
             wrapper->state_machine.request_maximize(work_area);
             wrapper->is_maximized = true;
             if (wrapper->frame) {
+                wrapper->frame->set_tiled(false);
                 wrapper->frame->set_maximized(true);
             }
             if (wrapper->foreign_handle) {
@@ -5246,6 +5479,7 @@ private:
                     wlr_xwayland_surface_set_maximized(wrapper->xsurface, true, true);
                     wlr_xwayland_surface_configure(wrapper->xsurface, wa.x, wa.y, wa.width, wa.height);
                     if (wrapper->frame) {
+                        wrapper->frame->set_tiled(false);
                         wrapper->frame->set_maximized(true);
                         wrapper->frame->update_geometry(wa.width, wa.height);
                     }
@@ -5492,6 +5726,7 @@ private:
                             wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600};
         wlr_xwayland_surface_configure(wrapper->xsurface, snap_box.x, snap_box.y, snap_box.width, snap_box.height);
         if (wrapper->frame) {
+            wrapper->frame->set_tiled(true);
             wrapper->frame->update_geometry(snap_box.width, snap_box.height);
         }
         AnimationManager::instance().start_animation({
@@ -5589,6 +5824,9 @@ private:
             wlr_xdg_toplevel_set_tiled(wrapper->toplevel, tiled_edges);
         }
         wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, snap_box.width), std::max(0, snap_box.height));
+        if (wrapper->frame) {
+            wrapper->frame->set_tiled(true);
+        }
 
         WindowBox target_box = snap_box;
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
@@ -5641,6 +5879,9 @@ private:
             wlr_xdg_toplevel_set_tiled(wrapper->toplevel, WLR_EDGE_NONE);
         }
         wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
+        if (wrapper->frame) {
+            wrapper->frame->set_tiled(false);
+        }
 
         WindowBox target_box = norm;
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
@@ -6560,6 +6801,12 @@ private:
         ToplevelWrapper* wrapper = wl_container_of(listener, wrapper, set_app_id);
         const char* app_id = wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "";
         log::info("[XDGShell] toplevel set_app_id: app_id='{}'", app_id);
+        if (wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = wrapper->toplevel->title;
+            ext_st.app_id = wrapper->toplevel->app_id;
+            wlr_ext_foreign_toplevel_handle_v1_update_state(wrapper->ext_foreign_handle, &ext_st);
+        }
         wrapper->backend->ensure_decoration_mode(wrapper);
 
         bool is_launcher = (std::string(app_id) == "tinexus-launcher" ||
@@ -6581,6 +6828,12 @@ private:
         const char* title = wrapper->toplevel->title ? wrapper->toplevel->title : "";
         if (wrapper->foreign_handle) {
             wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, title);
+        }
+        if (wrapper->ext_foreign_handle) {
+            struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+            ext_st.title = title;
+            ext_st.app_id = wrapper->toplevel->app_id;
+            wlr_ext_foreign_toplevel_handle_v1_update_state(wrapper->ext_foreign_handle, &ext_st);
         }
         std::string app_id_str = wrapper->toplevel->app_id ? get_canonical_app_id(wrapper->toplevel->app_id) : "";
         std::string title_str = *title ? std::string(title) : app_id_str;
@@ -6657,10 +6910,6 @@ private:
             self->position_launcher_toplevel(wrapper.get(), 640);
         } else {
             struct wlr_output* spawn_out = self->get_preferred_spawn_output();
-            WorkArea wa = self->get_output_work_area(spawn_out);
-            int32_t offset_x = wa.x + 50 + static_cast<int32_t>((self->m_toplevels.size() % 5) * 30);
-            int32_t offset_y = wa.y + 100 + static_cast<int32_t>((self->m_toplevels.size() % 5) * 30);
-            wlr_scene_node_set_position(&wrapper->scene_tree->node, offset_x, offset_y);
             if (spawn_out) {
                 wrapper->state_machine.set_assigned_output(spawn_out);
             }
@@ -6874,13 +7123,20 @@ private:
                 wrapper->state_machine.set_assigned_output(out);
                 WorkArea wa = wrapper->backend->get_output_work_area(out);
                 if (wa.width > 0 && wa.height > 0 && wrapper->scene_tree) {
-                    int32_t cur_x = wrapper->scene_tree->node.x;
-                    int32_t cur_y = wrapper->scene_tree->node.y;
-                    int32_t max_x = wa.x + std::max(0, wa.width - init_w);
-                    int32_t max_y = wa.y + std::max(0, wa.height - init_h);
-                    cur_x = std::clamp(cur_x, wa.x, std::max(wa.x, max_x));
-                    cur_y = std::clamp(cur_y, wa.y, std::max(wa.y, max_y));
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, cur_x, cur_y);
+                    if (!wrapper->is_maximized && !wrapper->is_fullscreen &&
+                        wrapper->state_machine.snap_mode() == SnapMode::None) {
+                        const auto [cx, cy] = wrapper->backend->compute_cascade_position(
+                            out, init_w, init_h, wrapper->workspace_id, wrapper);
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
+                    } else {
+                        int32_t cur_x = wrapper->scene_tree->node.x;
+                        int32_t cur_y = wrapper->scene_tree->node.y;
+                        int32_t max_x = wa.x + std::max(0, wa.width - init_w);
+                        int32_t max_y = wa.y + std::max(0, wa.height - init_h);
+                        cur_x = std::clamp(cur_x, wa.x, std::max(wa.x, max_x));
+                        cur_y = std::clamp(cur_y, wa.y, std::max(wa.y, max_y));
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, cur_x, cur_y);
+                    }
                 }
             }
             wrapper->state_machine.update_floating_geometry(
@@ -7270,8 +7526,10 @@ private:
                 int32_t cur_x = xsurface->x;
                 int32_t cur_y = xsurface->y;
                 if (cur_x == 0 && cur_y == 0) {
-                    cur_x = wa.x + std::max(0, (wa.width - init_w) / 2);
-                    cur_y = wa.y + std::max(10, (wa.height - init_h) / 3);
+                    const auto [cx, cy] = wrapper->backend->compute_cascade_position(
+                        out, init_w, init_h, wrapper->workspace_id, wrapper);
+                    cur_x = cx;
+                    cur_y = cy;
                 } else {
                     int32_t max_x = wa.x + std::max(0, wa.width - init_w);
                     int32_t max_y = wa.y + std::max(0, wa.height - init_h);
@@ -7439,6 +7697,12 @@ private:
             log::debug("[XWayland] Title set to '{}'", wrapper->xsurface->title);
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_title(wrapper->foreign_handle, wrapper->xsurface->title);
+            }
+            if (wrapper->ext_foreign_handle) {
+                struct wlr_ext_foreign_toplevel_handle_v1_state ext_st{};
+                ext_st.title = wrapper->xsurface->title;
+                ext_st.app_id = wrapper->xsurface->c_class;
+                wlr_ext_foreign_toplevel_handle_v1_update_state(wrapper->ext_foreign_handle, &ext_st);
             }
             std::string app_id_str = wrapper->xsurface->c_class ? get_canonical_app_id(wrapper->xsurface->c_class) : "";
             std::string title_str = wrapper->xsurface->title[0] ? std::string(wrapper->xsurface->title) : app_id_str;
@@ -8548,6 +8812,46 @@ private:
         self->process_cursor_motion(event->time_msec);
     }
 
+    /// Clamp window movement below TopBar and detect window-top or cursor-top snap zones uniformly.
+    void resolve_move_drag(int raw_x, int raw_y, struct wlr_output* out,
+                           int& out_x, int& out_y, SnapMode& out_snap) const {
+        out_x = raw_x;
+        out_y = raw_y;
+        out_snap = SnapMode::None;
+        if (!out) {
+            return;
+        }
+
+        const OutputGeometry out_geom = get_output_geometry(out);
+        const WorkArea wa = out_geom.work_area();
+        const bool has_output_above =
+            m_output_layout &&
+            (wlr_output_layout_output_at(m_output_layout, m_cursor->x,
+                                         static_cast<double>(out_geom.global_y) - 1.0) != nullptr);
+
+        if (!has_output_above && wa.height > 0) {
+            out_y = std::max(raw_y, wa.y);
+            const bool moving_up = (m_cursor->y < m_grab_y - 2.0);
+            const bool touched_top_bar = (raw_y <= wa.y) && moving_up;
+            const bool cursor_at_very_top = (m_cursor->y <= static_cast<double>(wa.y) + 4.0);
+            if (touched_top_bar || cursor_at_very_top) {
+                const int corner_thresh = 64;
+                if (m_cursor->x <= out_geom.global_x + corner_thresh) {
+                    out_snap = SnapMode::TopLeft;
+                    return;
+                }
+                if (m_cursor->x >= out_geom.global_x + out_geom.logical_width - corner_thresh) {
+                    out_snap = SnapMode::TopRight;
+                    return;
+                }
+                out_snap = SnapMode::Top;
+                return;
+            }
+        }
+
+        out_snap = detect_snap_zone(m_cursor->x, m_cursor->y, out);
+    }
+
     void process_cursor_motion(uint32_t time) {
         FocusManager::instance().set_skip_overlay_tree(nullptr);
 
@@ -8572,8 +8876,15 @@ private:
                 }
             }
 
-            int new_x = m_grab_geo_x + static_cast<int>(m_cursor->x - m_grab_x);
-            int new_y = m_grab_geo_y + static_cast<int>(m_cursor->y - m_grab_y);
+            const int raw_x = m_grab_geo_x + static_cast<int>(m_cursor->x - m_grab_x);
+            const int raw_y = m_grab_geo_y + static_cast<int>(m_cursor->y - m_grab_y);
+            struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, m_cursor->x, m_cursor->y);
+            if (!out) out = get_output_for_toplevel(m_grabbed_toplevel);
+
+            int new_x = raw_x;
+            int new_y = raw_y;
+            resolve_move_drag(raw_x, raw_y, out, new_x, new_y, m_pending_snap);
+
             wlr_scene_node_set_position(&m_grabbed_toplevel->scene_tree->node, new_x, new_y);
             if (m_grabbed_toplevel->state_machine.state() == WindowState::Normal &&
                 m_grabbed_toplevel->state_machine.snap_mode() == SnapMode::None) {
@@ -8585,9 +8896,6 @@ private:
                 );
             }
 
-            struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, m_cursor->x, m_cursor->y);
-            if (!out) out = get_output_for_toplevel(m_grabbed_toplevel);
-            m_pending_snap = detect_snap_zone(m_cursor->x, m_cursor->y, out);
             update_snap_preview(m_pending_snap, out);
             return;
         } else if (m_cursor_mode == CursorMode::Move && m_grab_xwayland != nullptr) {
@@ -8607,6 +8915,7 @@ private:
                     int32_t rh = norm.height > 0 ? norm.height : (m_grab_xwayland->saved_height > 0 ? m_grab_xwayland->saved_height : 600);
                     wlr_xwayland_surface_configure(m_grab_xwayland->xsurface, m_grab_xwayland->saved_x, m_grab_xwayland->saved_y, rw, rh);
                     if (m_grab_xwayland->frame) {
+                        m_grab_xwayland->frame->set_tiled(false);
                         m_grab_xwayland->frame->update_geometry(rw, rh);
                     }
                     m_grab_geo_x = static_cast<int>(m_cursor->x - (rw / 2.0));
@@ -8616,8 +8925,15 @@ private:
                 }
             }
 
-            int new_x = m_grab_geo_x + static_cast<int>(m_cursor->x - m_grab_x);
-            int new_y = m_grab_geo_y + static_cast<int>(m_cursor->y - m_grab_y);
+            const int raw_x = m_grab_geo_x + static_cast<int>(m_cursor->x - m_grab_x);
+            const int raw_y = m_grab_geo_y + static_cast<int>(m_cursor->y - m_grab_y);
+            struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, m_cursor->x, m_cursor->y);
+            if (!out) out = get_output_for_xwayland(m_grab_xwayland);
+
+            int new_x = raw_x;
+            int new_y = raw_y;
+            resolve_move_drag(raw_x, raw_y, out, new_x, new_y, m_pending_snap);
+
             if (m_grab_xwayland->scene_tree) {
                 wlr_scene_node_set_position(&m_grab_xwayland->scene_tree->node, new_x, new_y);
             }
@@ -8636,9 +8952,6 @@ private:
                 );
             }
 
-            struct wlr_output* out = wlr_output_layout_output_at(m_output_layout, m_cursor->x, m_cursor->y);
-            if (!out) out = get_output_for_xwayland(m_grab_xwayland);
-            m_pending_snap = detect_snap_zone(m_cursor->x, m_cursor->y, out);
             update_snap_preview(m_pending_snap, out);
             return;
         } else if (m_cursor_mode == CursorMode::Resize && m_grab_xwayland != nullptr) {

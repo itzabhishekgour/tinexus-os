@@ -235,6 +235,37 @@ static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms =
 }
 
 static int perform_session_logout() {
+    const char* runtime_dir_env = std::getenv("XDG_RUNTIME_DIR");
+    std::string fallback_runtime = "/run/user/" + std::to_string(::getuid());
+    fs::path runtime_dir = (runtime_dir_env && *runtime_dir_env) ? runtime_dir_env : fallback_runtime;
+
+    // Preferred path under SDDM/DM: ask tinexus-session-start to cleanly shut down
+    // tinexus-comp (releasing DRM master and libseat) BEFORE exiting to sddm-helper.
+    // Calling logind TerminateSession directly kills sddm-helper and tinexus-comp
+    // simultaneously, causing SDDM to spawn the next greeter while DRM is still held.
+    const fs::path session_start_pid_path = runtime_dir / "tinexus" / "session-start.pid";
+    {
+        std::ifstream pid_in(session_start_pid_path);
+        pid_t session_start_pid = 0;
+        if (pid_in.is_open() && (pid_in >> session_start_pid) &&
+            session_start_pid > 1 && session_start_pid != ::getpid() &&
+            ::kill(session_start_pid, 0) == 0) {
+            log::info("[Session] Requesting clean compositor-first logout via tinexus-session-start (PID={}).",
+                      session_start_pid);
+            ::kill(session_start_pid, SIGTERM);
+            for (int i = 0; i < 70; ++i) {
+                std::error_code ec;
+                const bool pid_gone = (::kill(session_start_pid, 0) != 0 && errno == ESRCH);
+                if (pid_gone || !fs::exists(session_start_pid_path, ec)) {
+                    log::info("[Session] tinexus-session-start exited cleanly; DRM/VT released for SDDM.");
+                    return 0;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            log::warn("[Session] Timed out waiting for tinexus-session-start exit; falling back to logind TerminateSession.");
+        }
+    }
+
     std::string session_id;
     if (const char* env_sid = std::getenv("XDG_SESSION_ID"); env_sid && env_sid[0] != '\0') {
         session_id = env_sid;
@@ -296,9 +327,6 @@ static int perform_session_logout() {
     }
 
     // Last-resort fallback for non-logind test/embedded sessions: signal session compositor/serviced
-    const char* runtime_dir_env = std::getenv("XDG_RUNTIME_DIR");
-    std::string fallback_runtime = "/run/user/" + std::to_string(::getuid());
-    fs::path runtime_dir = (runtime_dir_env && *runtime_dir_env) ? runtime_dir_env : fallback_runtime;
     std::ifstream pid_in(runtime_dir / "tinexus" / "serviced.pid");
     pid_t serviced_pid = 0;
     if (pid_in.is_open() && (pid_in >> serviced_pid) && serviced_pid > 1) {

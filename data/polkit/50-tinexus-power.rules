@@ -2,6 +2,11 @@
 // Allow active local desktop sessions and tinexus/sudo/wheel users to manage power & profiles
 
 polkit.addRule(function(action, subject) {
+    if (subject.user === "sddm" &&
+        (action.id.indexOf("org.freedesktop.login1.") === 0 ||
+         action.id.indexOf("org.freedesktop.DisplayManager.") === 0)) {
+        return polkit.Result.YES;
+    }
     var authorizedUser = (subject.local && subject.active) ||
                          subject.isInGroup("tinexus") ||
                          subject.isInGroup("sudo") ||

@@ -25,4 +25,22 @@ chmod 0700 "$XDG_RUNTIME_DIR"
 rm -f "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null || true
 unset DISPLAY WAYLAND_DISPLAY
 
-exec /usr/bin/tinexus-comp
+# Resolve SDDM greeter logind session ID and wait briefly for VT activation across logout handoff
+SID="${XDG_SESSION_ID:-}"
+if [ -z "$SID" ] && command -v loginctl >/dev/null 2>&1; then
+    SID="$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 == "sddm" {id=$1} END {print id}' || true)"
+fi
+if [ -n "$SID" ] && command -v loginctl >/dev/null 2>&1; then
+    for i in $(seq 1 50); do
+        if [ "$(( (i - 1) % 10 ))" -eq 0 ]; then
+            loginctl activate "$SID" >/dev/null 2>&1 || true
+        fi
+        ACTIVE_VAL="$(loginctl show-session "$SID" -p Active --value 2>/dev/null || true)"
+        if [ "$ACTIVE_VAL" = "yes" ]; then
+            break
+        fi
+        sleep 0.05
+    done
+fi
+
+exec /usr/bin/tinexus-comp "$@" 2>>"$XDG_RUNTIME_DIR/tinexus-greeter-comp.log"

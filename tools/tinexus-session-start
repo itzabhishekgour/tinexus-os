@@ -39,18 +39,43 @@ unset DISPLAY WAYLAND_DISPLAY
 /usr/bin/tinexus-comp &
 COMP_PID=$!
 SERV_PID=""
+SESSION_START_PID_FILE="$XDG_RUNTIME_DIR/tinexus/session-start.pid"
+CLEANED_UP=0
+printf '%s\n' "$$" > "$SESSION_START_PID_FILE"
 
 cleanup_session() {
-    if [ -n "$SERV_PID" ] && kill -0 "$SERV_PID" 2>/dev/null; then
-        kill -TERM "$SERV_PID" 2>/dev/null || true
-        wait "$SERV_PID" 2>/dev/null || true
+    if [ "$CLEANED_UP" -eq 1 ]; then
+        return 0
     fi
+    CLEANED_UP=1
+
+    # Release DRM master / VT immediately before SDDM restarts the greeter
     if kill -0 "$COMP_PID" 2>/dev/null; then
         kill -TERM "$COMP_PID" 2>/dev/null || true
+        for _ in $(seq 1 40); do
+            kill -0 "$COMP_PID" 2>/dev/null || break
+            sleep 0.05
+        done
+        if kill -0 "$COMP_PID" 2>/dev/null; then
+            kill -KILL "$COMP_PID" 2>/dev/null || true
+        fi
         wait "$COMP_PID" 2>/dev/null || true
     fi
+    if [ -n "$SERV_PID" ] && kill -0 "$SERV_PID" 2>/dev/null; then
+        kill -TERM "$SERV_PID" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            kill -0 "$SERV_PID" 2>/dev/null || break
+            sleep 0.05
+        done
+        if kill -0 "$SERV_PID" 2>/dev/null; then
+            kill -KILL "$SERV_PID" 2>/dev/null || true
+        fi
+        wait "$SERV_PID" 2>/dev/null || true
+    fi
+    rm -f "$XDG_RUNTIME_DIR"/wayland-0 "$XDG_RUNTIME_DIR"/wayland-0.lock "$SESSION_START_PID_FILE" 2>/dev/null || true
 }
-trap cleanup_session EXIT INT TERM HUP
+trap cleanup_session EXIT
+trap 'cleanup_session; exit 0' INT TERM HUP
 
 for _ in $(seq 1 100); do
     if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
