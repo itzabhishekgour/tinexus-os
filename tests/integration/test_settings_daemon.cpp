@@ -25,9 +25,9 @@ void test_atomic_config_store() {
 
     assert(store.load_settings(config_path));
     assert(store.get_settings().theme == "dark");
-    assert(store.get_settings().wallpaper_dark_path == "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
-    assert(store.get_settings().wallpaper_light_path == "/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
-    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
+    assert(store.get_settings().wallpaper_dark_path == "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png");
+    assert(store.get_settings().wallpaper_light_path == "/usr/share/tinexus/wallpapers/tinexus-glass-light.png");
+    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png");
 
     auto st = store.get_settings();
     st.theme = "light";
@@ -35,7 +35,7 @@ void test_atomic_config_store() {
     assert(store.save_settings_atomic(config_path));
     assert(store.load_settings(config_path));
     assert(store.get_settings().theme == "light");
-    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
+    assert(store.get_settings().wallpaper_path == "/usr/share/tinexus/wallpapers/tinexus-glass-light.png");
 
     std::filesystem::remove(config_path);
     std::cout << "[PASS] test_atomic_config_store\n";
@@ -47,6 +47,11 @@ void test_settings_daemon_updates() {
     assert(daemon.initialize(config_path));
 
     assert(daemon.update_theme("light"));
+    assert(tinexus::settings::ConfigStore::instance().get_settings().wallpaper_path ==
+           "/usr/share/tinexus/wallpapers/tinexus-glass-light.png");
+    assert(daemon.update_theme("dark"));
+    assert(tinexus::settings::ConfigStore::instance().get_settings().wallpaper_path ==
+           "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png");
     assert(!daemon.update_theme("invalid_theme"));
 
     assert(daemon.update_scale(1.5f));
