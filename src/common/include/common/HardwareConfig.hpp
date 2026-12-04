@@ -6,9 +6,9 @@
 namespace tinexus::hardware {
 
 struct HardwareSettings {
-    int  volume{75};      // 0 - 100%
+    int  volume{75};     // 0 - 100%
     bool muted{false};
-    int  brightness{80};  // 5 - 100%
+    int  brightness{45}; // 5 - 100%
 };
 
 class HardwareConfig {

@@ -188,7 +188,8 @@ Item {
                         onPositionChanged: function(mouse) {
                             if (pressed) applyFromMouse(mouse.x)
                         }
-                        onReleased: {
+                        onReleased: function(mouse) {
+                            applyFromMouse(mouse.x)
                             if (typeof bridge !== "undefined") bridge.endVolumeDrag()
                         }
                         onCanceled: {

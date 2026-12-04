@@ -64,6 +64,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(int activeWorkspaceSlot READ activeWorkspaceSlot NOTIFY workspaceStateChanged)
     Q_PROPERTY(int activeSpacesCount READ activeSpacesCount NOTIFY workspaceStateChanged)
     Q_PROPERTY(bool activeSpaceFullscreen READ activeSpaceFullscreen NOTIFY workspaceStateChanged)
+    Q_PROPERTY(bool fullscreenBarPeeking READ fullscreenBarPeeking WRITE setFullscreenBarPeeking NOTIFY fullscreenBarPeekingChanged)
     Q_PROPERTY(QString activeSpaceLabel READ activeSpaceLabel NOTIFY workspaceStateChanged)
     Q_PROPERTY(QVariantList workspaceCardsModel READ workspaceCardsModel NOTIFY workspaceCardsChanged)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY appearanceChanged)
@@ -159,6 +160,8 @@ public:
     int activeWorkspaceSlot() const { return m_activeWorkspaceSlot; }
     int activeSpacesCount() const { return m_activeSpacesCount; }
     bool activeSpaceFullscreen() const { return m_activeSpaceFullscreen; }
+    bool fullscreenBarPeeking() const { return m_fullscreenBarPeeking; }
+    Q_INVOKABLE void setFullscreenBarPeeking(bool peeking);
     QString activeSpaceLabel() const { return m_activeSpaceLabel; }
     QVariantList workspaceCardsModel() const { return m_workspaceCardsModel; }
     QString wallpaperPath() const { return m_wallpaperPath; }
@@ -318,6 +321,7 @@ signals:
     void brightnessChanged();
     void activeAppChanged();
     void workspaceStateChanged();
+    void fullscreenBarPeekingChanged();
     void workspaceCardsChanged();
     void flyoutStateChanged();
     void clipboardHistoryChanged();
@@ -381,7 +385,7 @@ private:
     int     m_volume{75};
     bool    m_soundMuted{false};
     QString m_outputDeviceName{"Audio Output"};
-    int     m_brightness{80};
+    int     m_brightness{45};
     QString m_activeAppName{QStringLiteral("")};
     QString m_activeWindowTitle{QStringLiteral("")};
     QString m_logoUrl;
@@ -391,6 +395,7 @@ private:
     int     m_activeSpacesCount{1};
     int     m_desktopCount{4};
     bool    m_activeSpaceFullscreen{false};
+    bool    m_fullscreenBarPeeking{false};
     QString m_activeSpaceLabel{QStringLiteral("Desktop 1")};
     QVariantList m_workspaceWindowsRaw;
     QVariantList m_workspaceCardsModel;
@@ -425,6 +430,7 @@ private:
     bool    m_bluetoothAvailable{false};
     bool    m_bluetoothEnabled{false};
     bool    m_energySaverEnabled{false};
+    int     m_preEnergySaverBrightness{-1};
     bool    m_rebootConfirmationOpen{false};
     bool    m_shutdownConfirmationOpen{false};
     bool    m_powerMenuOpen{false};
@@ -456,6 +462,8 @@ private:
     int          m_pendingBrightness{-1};
     bool         m_draggingVolume{false};
     bool         m_draggingBrightness{false};
+    qint64       m_lastVolumeWriteMs{0};
+    std::shared_ptr<std::atomic<uint64_t>> m_volumeEpoch{std::make_shared<std::atomic<uint64_t>>(0)};
     std::shared_ptr<std::atomic<bool>> m_audioPolling{std::make_shared<std::atomic<bool>>(false)};
     std::shared_ptr<std::atomic<bool>> m_audioWriting{std::make_shared<std::atomic<bool>>(false)};
     std::shared_ptr<std::atomic<bool>> m_brightnessWriting{std::make_shared<std::atomic<bool>>(false)};

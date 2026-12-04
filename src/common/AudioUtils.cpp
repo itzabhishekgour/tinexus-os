@@ -447,7 +447,10 @@ bool AudioUtils::set_volume_percent(int pct, bool persist, bool throttle) {
         }
     }
 
-    // 1. Primary PipeWire (wpctl) + PulseAudio bridge (pactl) synchronization
+    // 1. Primary PipeWire (wpctl) + PulseAudio fallback (pactl) synchronization.
+    //    NEVER run raw ALSA `amixer sset Master <pct>%` when PipeWire/PulseAudio succeeded,
+    //    because ALSA hardware dB steps differ from PipeWire cubic mapping and make WirePlumber
+    //    read back a lower volume percentage (e.g. 43% -> 21%, 78% -> 49%).
     bool pw_ok = false;
     if (fs::exists("/usr/bin/wpctl")) {
         const std::string vol_str = format_wpctl_volume(pct);
@@ -455,14 +458,14 @@ bool AudioUtils::set_volume_percent(int pct, bool persist, bool throttle) {
         bool m_ok = run_cmd_status("/usr/bin/wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", (pct == 0 ? "1" : "0")}, 1000);
         pw_ok = v_ok && m_ok;
     }
-    if ((!pw_ok || !throttle) && fs::exists("/usr/bin/pactl")) {
+    if (!pw_ok && fs::exists("/usr/bin/pactl")) {
         bool v_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-volume", "@DEFAULT_SINK@", std::to_string(pct) + "%"}, 1000);
         bool m_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", (pct == 0 ? "1" : "0")}, 1000);
-        pw_ok = pw_ok || v_ok || m_ok;
+        pw_ok = v_ok || m_ok;
     }
 
-    // 2. ALSA hardware mixer fallback/sync (unmutes analog stage cleanly)
-    if (!throttle || !pw_ok) {
+    // 2. ALSA hardware mixer fallback ONLY when neither PipeWire nor PulseAudio is available
+    if (!pw_ok) {
         auto cards = get_sound_cards();
         if (!cards.empty() && fs::exists("/usr/bin/amixer")) {
             int card_id = detect_primary_card_id();
@@ -521,17 +524,18 @@ bool AudioUtils::toggle_mute(bool persist) {
     if (fs::exists("/usr/bin/wpctl")) {
         pw_ok = run_cmd_status("/usr/bin/wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", target_muted ? "1" : "0"}, 1000);
     }
-    if ((!pw_ok || fs::exists("/usr/bin/pactl")) && fs::exists("/usr/bin/pactl")) {
-        bool pa_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", target_muted ? "1" : "0"}, 1000);
-        pw_ok = pw_ok || pa_ok;
+    if (!pw_ok && fs::exists("/usr/bin/pactl")) {
+        pw_ok = run_cmd_status("/usr/bin/pactl", {"set-sink-mute", "@DEFAULT_SINK@", target_muted ? "1" : "0"}, 1000);
     }
 
-    auto cards = get_sound_cards();
-    if (!cards.empty() && fs::exists("/usr/bin/amixer")) {
-        int card_id = detect_primary_card_id();
-        std::string card_str = std::to_string(card_id);
-        std::string ctrl = detect_primary_control();
-        run_cmd_async("/usr/bin/amixer", {"-c", card_str, "sset", ctrl, target_muted ? "mute" : "unmute"});
+    if (!pw_ok) {
+        auto cards = get_sound_cards();
+        if (!cards.empty() && fs::exists("/usr/bin/amixer")) {
+            int card_id = detect_primary_card_id();
+            std::string card_str = std::to_string(card_id);
+            std::string ctrl = detect_primary_control();
+            run_cmd_async("/usr/bin/amixer", {"-c", card_str, "sset", ctrl, target_muted ? "mute" : "unmute"});
+        }
     }
 
     if (persist) {
@@ -554,11 +558,18 @@ std::string AudioUtils::resolve_chime_path(const std::string& preferred_path) {
     if (!preferred_path.empty() && fs::exists(preferred_path)) {
         return preferred_path;
     }
+    std::string fname = "volume-chime.wav";
+    if (!preferred_path.empty()) {
+        std::string extracted = fs::path(preferred_path).filename().string();
+        if (!extracted.empty()) {
+            fname = extracted;
+        }
+    }
     const std::vector<std::string> candidates = {
-        "/usr/share/sounds/tinexus/volume-chime.wav",
-        "assets/sounds/volume-chime.wav",
-        "../assets/sounds/volume-chime.wav",
-        "../../assets/sounds/volume-chime.wav"
+        "/usr/share/sounds/tinexus/" + fname,
+        "assets/sounds/" + fname,
+        "../assets/sounds/" + fname,
+        "../../assets/sounds/" + fname
     };
     for (const auto& c : candidates) {
         if (fs::exists(c)) {

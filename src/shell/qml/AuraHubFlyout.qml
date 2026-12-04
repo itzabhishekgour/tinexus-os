@@ -451,17 +451,20 @@ Item {
                             from: 5
                             to: 100
                             stepSize: 1
-                            value: typeof bridge !== "undefined" ? bridge.brightness : 80
+                            value: typeof bridge !== "undefined" ? bridge.brightness : 45
                             onPressedChanged: {
-                                if (typeof bridge === "undefined") return
-                                if (pressed) bridge.beginBrightnessDrag()
-                                else bridge.endBrightnessDrag()
+                                if (typeof bridge !== "undefined" && pressed) {
+                                    bridge.beginBrightnessDrag()
+                                }
                             }
                             onMoved: (val) => {
                                 if (typeof bridge !== "undefined") bridge.brightness = Math.round(val)
                             }
                             onReleased: (val) => {
-                                if (typeof bridge !== "undefined") bridge.brightness = Math.round(val)
+                                if (typeof bridge !== "undefined") {
+                                    bridge.brightness = Math.round(val)
+                                    bridge.endBrightnessDrag()
+                                }
                             }
                         }
 
@@ -516,15 +519,18 @@ Item {
                             stepSize: 1
                             value: typeof bridge !== "undefined" ? bridge.volume : 75
                             onPressedChanged: {
-                                if (typeof bridge === "undefined") return
-                                if (pressed) bridge.beginVolumeDrag()
-                                else bridge.endVolumeDrag()
+                                if (typeof bridge !== "undefined" && pressed) {
+                                    bridge.beginVolumeDrag()
+                                }
                             }
                             onMoved: (val) => {
                                 if (typeof bridge !== "undefined") bridge.volume = Math.round(val)
                             }
                             onReleased: (val) => {
-                                if (typeof bridge !== "undefined") bridge.volume = Math.round(val)
+                                if (typeof bridge !== "undefined") {
+                                    bridge.volume = Math.round(val)
+                                    bridge.endVolumeDrag()
+                                }
                             }
                         }
 

@@ -171,7 +171,7 @@ ShellBridge::ShellBridge(QObject* parent)
     // Initialize fast lightweight defaults for immediate zero-lag mapping
     m_volume = 75;
     m_soundMuted = false;
-    m_brightness = 80;
+    m_brightness = 45;
 
     resolveLogoUrl();
     reloadAppearance();
@@ -358,34 +358,30 @@ ShellBridge::ShellBridge(QObject* parent)
         }
         const int targetVol = m_pendingVolume;
         const bool persistNow = m_pendingPersist || !m_draggingVolume;
-        const bool dragActive = m_draggingVolume && !m_pendingPersist;
+        const uint64_t writeEpoch = m_volumeEpoch->load();
         m_pendingVolume = -1;
         m_pendingPersist = false;
+        m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
         QPointer<ShellBridge> self(this);
         auto writingFlag = m_audioWriting;
-        std::thread([self, writingFlag, targetVol, persistNow, dragActive]() {
-            hardware::AudioUtils::set_volume_percent(targetVol, /*persist=*/persistNow, /*throttle=*/dragActive);
-            const int actualVol = hardware::AudioUtils::get_volume_percent();
-            const bool actualMuted = hardware::AudioUtils::is_muted() || (actualVol == 0);
+        auto volEpoch = m_volumeEpoch;
+        std::thread([self, writingFlag, volEpoch, writeEpoch, targetVol, persistNow]() {
+            // m_volumeApplyTimer already coalesces at 35ms; never let AudioUtils silently skip a write.
+            hardware::AudioUtils::set_volume_percent(targetVol, /*persist=*/persistNow, /*throttle=*/false);
             if (!self) {
                 writingFlag->store(false);
                 return;
             }
-            QMetaObject::invokeMethod(self, [self, writingFlag, actualVol, actualMuted]() {
+            QMetaObject::invokeMethod(self, [self, writingFlag, volEpoch, writeEpoch]() {
                 writingFlag->store(false);
                 if (!self) return;
-                if (self->m_pendingVolume >= 0) {
+                self->m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
+                if (self->m_pendingVolume >= 0 && !self->m_volumeApplyTimer.isActive()) {
                     self->m_volumeApplyTimer.start(0);
                     return;
                 }
-                if (self->m_draggingVolume) {
-                    return;
-                }
-                if (self->m_volume != actualVol || self->m_soundMuted != actualMuted) {
-                    self->m_volume = actualVol;
-                    self->m_soundMuted = actualMuted;
-                    emit self->volumeChanged();
-                }
+                Q_UNUSED(volEpoch);
+                Q_UNUSED(writeEpoch);
             }, Qt::QueuedConnection);
         }).detach();
     });
@@ -1138,14 +1134,18 @@ void ShellBridge::dispatchBatteryWarning(const QString& title,
 }
 
 void ShellBridge::syncAudioState() {
-    if (m_draggingVolume || m_audioWriting->load() || m_audioPolling->exchange(true)) {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_draggingVolume || m_pendingVolume >= 0 || m_audioWriting->load() ||
+        (nowMs - m_lastVolumeWriteMs) < 1200 || m_audioPolling->exchange(true)) {
         return;
     }
 
+    const uint64_t pollEpoch = m_volumeEpoch->load();
     QPointer<ShellBridge> self(this);
     auto pollingFlag = m_audioPolling;
+    auto volEpoch = m_volumeEpoch;
 
-    std::thread([self, pollingFlag]() {
+    std::thread([self, pollingFlag, volEpoch, pollEpoch]() {
         int cur_vol = hardware::AudioUtils::get_volume_percent();
         bool cur_muted = hardware::AudioUtils::is_muted() || (cur_vol == 0);
         QString dev_name = QStringLiteral("Audio Output");
@@ -1161,9 +1161,18 @@ void ShellBridge::syncAudioState() {
             pollingFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, pollingFlag, cur_vol, cur_muted, dev_name]() {
+        QMetaObject::invokeMethod(self, [self, pollingFlag, volEpoch, pollEpoch, cur_vol, cur_muted, dev_name]() {
             pollingFlag->store(false);
-            if (!self || self->m_draggingVolume) return;
+            if (!self) return;
+            const qint64 cbNowMs = QDateTime::currentMSecsSinceEpoch();
+            if (self->m_draggingVolume || self->m_pendingVolume >= 0 || self->m_audioWriting->load() ||
+                pollEpoch != volEpoch->load() || (cbNowMs - self->m_lastVolumeWriteMs) < 1200) {
+                if (self->m_outputDeviceName != dev_name) {
+                    self->m_outputDeviceName = dev_name;
+                    emit self->volumeChanged();
+                }
+                return;
+            }
             if (self->m_volume != cur_vol || self->m_soundMuted != cur_muted || self->m_outputDeviceName != dev_name) {
                 self->m_volume = cur_vol;
                 self->m_soundMuted = cur_muted;
@@ -1192,6 +1201,8 @@ void ShellBridge::updateClock() {
 
 void ShellBridge::setVolume(int vol) {
     vol = std::clamp(vol, 0, 100);
+    ++(*m_volumeEpoch);
+    m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
     const bool newMuted = (vol == 0);
     if (m_volume != vol || m_soundMuted != newMuted) {
         m_volume = vol;
@@ -1208,12 +1219,16 @@ void ShellBridge::setVolume(int vol) {
 }
 
 void ShellBridge::setSoundMuted(bool muted) {
+    ++(*m_volumeEpoch);
+    m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
     if (m_soundMuted != muted) {
         m_soundMuted = muted;
         emit volumeChanged();
     }
+    const uint64_t muteEpoch = m_volumeEpoch->load();
+    auto volEpoch = m_volumeEpoch;
     QPointer<ShellBridge> self(this);
-    std::thread([self, muted]() {
+    std::thread([self, volEpoch, muteEpoch, muted]() {
         const int curVol = hardware::AudioUtils::get_volume_percent();
         if (!muted && curVol == 0) {
             hardware::AudioUtils::set_volume_percent(25, /*persist=*/true, /*throttle=*/false);
@@ -1223,8 +1238,8 @@ void ShellBridge::setSoundMuted(bool muted) {
         const int actualVol = hardware::AudioUtils::get_volume_percent();
         const bool actualMuted = hardware::AudioUtils::is_muted() || (actualVol == 0);
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, actualVol, actualMuted]() {
-            if (!self) return;
+        QMetaObject::invokeMethod(self, [self, volEpoch, muteEpoch, actualVol, actualMuted]() {
+            if (!self || self->m_draggingVolume || muteEpoch != volEpoch->load()) return;
             if (self->m_volume != actualVol || self->m_soundMuted != actualMuted) {
                 self->m_volume = actualVol;
                 self->m_soundMuted = actualMuted;
@@ -1263,10 +1278,14 @@ void ShellBridge::setBrightness(int bri) {
 }
 
 void ShellBridge::beginVolumeDrag() {
+    ++(*m_volumeEpoch);
+    m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
     m_draggingVolume = true;
 }
 
 void ShellBridge::endVolumeDrag() {
+    ++(*m_volumeEpoch);
+    m_lastVolumeWriteMs = QDateTime::currentMSecsSinceEpoch();
     m_draggingVolume = false;
     m_pendingVolume = m_volume;
     m_pendingPersist = true;
@@ -1284,6 +1303,13 @@ void ShellBridge::endBrightnessDrag() {
     std::thread([self, targetBri]() {
         hardware::BacklightUtils::set_brightness_percent(targetBri, /*persist=*/true, /*throttle=*/false);
     }).detach();
+}
+
+void ShellBridge::setFullscreenBarPeeking(bool peeking) {
+    if (m_fullscreenBarPeeking != peeking) {
+        m_fullscreenBarPeeking = peeking;
+        emit fullscreenBarPeekingChanged();
+    }
 }
 
 void ShellBridge::setActiveAppName(const QString& name) {
@@ -1872,6 +1898,27 @@ void ShellBridge::toggleEnergySaver() {
     m_energySaverEnabled = next;
     emit energySaverChanged();
 
+    if (next) {
+        m_preEnergySaverBrightness = m_brightness;
+        if (m_brightness > 35) {
+            m_brightness = 35;
+            emit brightnessChanged();
+            std::thread([]() {
+                hardware::BacklightUtils::set_brightness_percent(35, /*persist=*/false, /*throttle=*/false);
+            }).detach();
+        }
+    } else if (m_preEnergySaverBrightness >= 5 && m_preEnergySaverBrightness != m_brightness) {
+        const int restoreBri = std::clamp(m_preEnergySaverBrightness, 5, 100);
+        m_preEnergySaverBrightness = -1;
+        m_brightness = restoreBri;
+        emit brightnessChanged();
+        std::thread([restoreBri]() {
+            hardware::BacklightUtils::set_brightness_percent(restoreBri, /*persist=*/false, /*throttle=*/false);
+        }).detach();
+    } else {
+        m_preEnergySaverBrightness = -1;
+    }
+
     const QString targetProfile = next ? QStringLiteral("power-saver") : QStringLiteral("balanced");
     const std::string acpiMode = next ? "low-power" : "balanced";
     const int profileIdx = next ? 0 : 1;
@@ -1965,6 +2012,21 @@ void ShellBridge::toggleEnergySaver() {
                         break;
                     }
                 }
+                std::ofstream epf(cpufreq / "energy_performance_preference");
+                if (epf.is_open()) {
+                    epf << (next ? "power\n" : "balance_performance\n");
+                    epf.flush();
+                }
+            }
+            std::ofstream nt("/sys/devices/system/cpu/intel_pstate/no_turbo");
+            if (nt.is_open()) {
+                nt << (next ? "1\n" : "0\n");
+                nt.flush();
+            }
+            std::ofstream boost("/sys/devices/system/cpu/cpufreq/boost");
+            if (boost.is_open()) {
+                boost << (next ? "0\n" : "1\n");
+                boost.flush();
             }
         }
         if (self) {
@@ -3095,6 +3157,10 @@ void ShellBridge::onIpcdReadyRead() {
                 m_desktopCount = deskCnt;
                 m_activeSpaceFullscreen = fs;
                 m_activeSpaceLabel = label;
+                if (!fs && m_fullscreenBarPeeking) {
+                    m_fullscreenBarPeeking = false;
+                    emit fullscreenBarPeekingChanged();
+                }
                 emit workspaceStateChanged();
                 rebuildWorkspaceCards();
             }
