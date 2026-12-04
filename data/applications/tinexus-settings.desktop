@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Settings
+Comment=Tinexus System Settings
+Exec=/usr/bin/tinexus-settings-ui
+Icon=tinexus-settings
+Terminal=false
+Type=Application
+Categories=System;Settings;
