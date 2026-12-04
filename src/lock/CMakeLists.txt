@@ -91,3 +91,16 @@ set_target_properties(test-lock-live PROPERTIES
 
 set_target_properties(tinexus-lock PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 install(TARGETS tinexus-lock RUNTIME DESTINATION bin)
+
+if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
+    add_executable(tinexus-switch-login
+        SwitchLoginHelper.cpp
+    )
+    target_link_libraries(tinexus-switch-login PRIVATE
+        ${PAM_LIBRARY}
+        tinexus_warnings
+    )
+    set_target_properties(tinexus-switch-login PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    install(TARGETS tinexus-switch-login RUNTIME DESTINATION bin)
+endif()
