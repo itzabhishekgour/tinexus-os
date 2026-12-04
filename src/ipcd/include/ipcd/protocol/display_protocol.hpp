@@ -16,8 +16,13 @@ enum class DisplayMessageType : uint16_t {
     POWER_DIALOG_REQUEST     = 0x0078, // comp -> shell: open PowerConfirmationDialog on empty-desktop Alt+F4
     APP_LAUNCH_STARTED       = 0x0079, // dock/launcher -> comp: show busy launch cursor until map or timeout
     FOCUSED_WINDOW_CHANGED   = 0x007A, // comp -> shell: active app_id + window title telemetry
-    ALTTAB_SELECT_INDEX      = 0x007B, // shell -> comp: hover/click selection in Alt+Tab HUD
-    CLIPBOARD_HISTORY_TOGGLE = 0x007C, // comp -> shell: toggle Super+V clipboard history popover
+    ALTTAB_SELECT_INDEX        = 0x007B, // shell -> comp: hover/click selection in Alt+Tab HUD
+    CLIPBOARD_HISTORY_TOGGLE   = 0x007C, // comp -> shell: toggle Super+V clipboard history popover
+    WORKSPACE_WINDOWS_STATE    = 0x007D, // comp -> shell: scaled workspace window preview telemetry
+    MOVE_WINDOW_TO_WORKSPACE   = 0x007E, // shell -> comp: move window_id to workspace_id
+    WORKSPACE_SNAPSHOT_REQUEST = 0x007F, // shell -> comp: request fresh workspace/window telemetry
+    APP_GRID_TOGGLE            = 0x0080, // comp -> shell: single Super tap toggles AppGridOverview
+    SHELL_BLUR_STATE           = 0x0081, // shell -> comp: AppGrid backdrop blur opacity (0.0..1.0)
 };
 
 struct __attribute__((packed)) AltTabSelectPayload {
@@ -100,6 +105,41 @@ struct __attribute__((packed)) WorkspaceSwitchPayload {
 
 static_assert(sizeof(WorkspaceSwitchPayload) == 4, "WorkspaceSwitchPayload size mismatch");
 
+struct __attribute__((packed)) WorkspaceWindowEntry {
+    uint64_t window_id;
+    uint32_t workspace_id;
+    int32_t  x;
+    int32_t  y;
+    int32_t  width;
+    int32_t  height;
+    uint8_t  is_focused;
+    uint8_t  is_minimized;
+    uint8_t  is_fullscreen;
+    uint8_t  reserved;
+    char     app_id[48];
+    char     title[64];
+};
+
+static_assert(sizeof(WorkspaceWindowEntry) == 144, "WorkspaceWindowEntry size mismatch");
+
+struct __attribute__((packed)) WorkspaceWindowsPayload {
+    uint32_t active_workspace_id;
+    int32_t  output_width;
+    int32_t  output_height;
+    uint16_t count;
+    uint16_t reserved;
+    WorkspaceWindowEntry entries[24];
+};
+
+static_assert(sizeof(WorkspaceWindowsPayload) == 16 + 24 * 144, "WorkspaceWindowsPayload size mismatch");
+
+struct __attribute__((packed)) MoveWindowWorkspacePayload {
+    uint64_t window_id;
+    uint32_t target_workspace_id;
+};
+
+static_assert(sizeof(MoveWindowWorkspacePayload) == 12, "MoveWindowWorkspacePayload size mismatch");
+
 enum DisplayApplyFlags : uint8_t {
     DISPLAY_FLAG_MODE        = 1 << 0,
     DISPLAY_FLAG_SCALE       = 1 << 1,
@@ -121,5 +161,13 @@ struct __attribute__((packed)) DisplayApplyPayload {
 };
 
 static_assert(sizeof(DisplayApplyPayload) == 86, "DisplayApplyPayload size mismatch");
+
+struct __attribute__((packed)) ShellBlurStatePayload {
+    float   opacity;
+    uint8_t app_grid_active;
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(ShellBlurStatePayload) == 8, "ShellBlurStatePayload size mismatch");
 
 } // namespace tinexus::ipcd::protocol
