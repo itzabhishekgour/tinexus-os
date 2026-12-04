@@ -22,8 +22,8 @@
 
 | Component | Tech Stack | Role |
 |---|---|---|
-| **Wayland Compositor (`tinexus-comp`)** | C++20 + `wlroots-0.19` + `libinput` | DRM/KMS & Wayland compositor, SSD/CSD framing, workspaces, animations, gestures, XWayland |
-| **Desktop Shell (`tinexus-shell`)** | C++20 + Qt 6 / QML + `LayerShellQt` | Top bar, Aura notch/capsule, calendar, quick settings, brightness/audio/Wi-Fi flyouts |
+| **Wayland Compositor (`tinexus-comp`)** | C++20 + `wlroots-0.19` + `libinput` | DRM/KMS & Wayland compositor, SSD/CSD framing, workspaces, animations, gestures, single `Super` tap App Grid & XWayland |
+| **Desktop Shell (`tinexus-shell`)** | C++20 + Qt 6 / QML + `LayerShellQt` | Top bar, Aura notch/capsule, calendar, quick settings, cylindrical Stage & 2-row App Grid Overview (`Super`), brightness/audio/Wi-Fi flyouts |
 | **Application Dock (`tinexus-dock`)** | C++20 + Qt 6 / QML + `wlr-foreign-toplevel` | Magnification dock, running window tracking, stacks, drag-and-drop, trash |
 | **Command Palette (`tinexus-launcher`)** | C++20 + Qt 6 / QML + `LayerShellQt` | `Ctrl+K` fuzzy launcher, calculator, settings/file search, web fallback |
 | **Clipboard Daemon (`tinexus-clipd`)** | C++20 + `wlr-data-control-v1` + `sd-bus` | `Super+V` clipboard history popover, persistence across app exit & bounded `io.tinexus.shell.Clipboard` history |
