@@ -1345,7 +1345,7 @@ public:
                     if (rw <= 0 || rh <= 0) continue;
                     float rect_cr = cr;
                     if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0) &&
-                        ry0 == 0 && rw >= (sw - 4) && rh <= 36) {
+                        ry0 == 0 && rw >= (sw - 4) && (rh <= 36 || rh >= (sh - 4))) {
                         rect_cr = 0.0f;
                     } else if (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0)) {
                         rect_cr = (rh <= 64) ? std::min(28.0f, static_cast<float>(rh) * 0.5f) : 18.0f;
@@ -1389,11 +1389,19 @@ public:
                     if (rw <= 0 || rh <= 0) continue;
                     // Top bar strip uses crisp square corners while notch/flyouts stay rounded
                     float rect_cr = cr;
-                    if ((strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0) &&
-                        ry0 == 0 && rw >= (sw - 4) && rh <= 36) {
+                    const bool is_shell_ns_blur = (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0);
+                    const bool is_full_appgrid_blur = is_shell_ns_blur && m_shell_appgrid_blur_active && (rh >= sh - 4);
+                    if (is_shell_ns_blur &&
+                        ry0 == 0 && rw >= (sw - 4) && (rh <= 36 || rh >= (sh - 4))) {
                         rect_cr = 0.0f;
                     }
+                    if (is_full_appgrid_blur && m_shell_appgrid_blur_opacity <= 0.001f) {
+                        continue;
+                    }
                     emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
+                    if (is_full_appgrid_blur && !out_info.blur_targets.empty()) {
+                        out_info.blur_targets.back().opacity = m_shell_appgrid_blur_opacity;
+                    }
                 }
                 continue;
             }
@@ -1546,6 +1554,17 @@ public:
         m_launcher_blur_w = m_launcher_blur_visible ? w : 0;
         m_launcher_blur_h = m_launcher_blur_visible ? h : 0;
         m_launcher_blur_radius = corner_radius;
+        mark_all_outputs_overlay_dirty(true);
+    }
+
+    void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept override {
+        const float clamped = std::clamp(opacity, 0.0f, 1.0f);
+        if (m_shell_appgrid_blur_active == app_grid_active &&
+            std::fabs(m_shell_appgrid_blur_opacity - clamped) < 0.002f) {
+            return;
+        }
+        m_shell_appgrid_blur_active = app_grid_active;
+        m_shell_appgrid_blur_opacity = clamped;
         mark_all_outputs_overlay_dirty(true);
     }
 
@@ -1801,6 +1820,7 @@ private:
     // and keyboard input goes exclusively to the lock client
     bool m_is_locked{false};
     bool m_dark_mode{true};
+    bool m_super_tap_candidate{false};
 
     // Tracks the Wayland socket name so child processes inherit WAYLAND_DISPLAY
     std::string m_wayland_socket{};
@@ -1827,6 +1847,8 @@ private:
     bool    m_launcher_blur_visible{false};
     int32_t m_launcher_blur_x{0}, m_launcher_blur_y{0}, m_launcher_blur_w{0}, m_launcher_blur_h{0};
     float   m_launcher_blur_radius{28.0f};
+    bool    m_shell_appgrid_blur_active{false};
+    float   m_shell_appgrid_blur_opacity{1.0f};
 
     // Snap preview spring state (0=hidden → 1=fully shown)
     SpringState m_snap_preview_spring;
@@ -3231,6 +3253,165 @@ private:
                 }
                 return true;
             }
+        }
+        return false;
+    }
+
+    void fill_workspace_windows_payload(tinexus::ipcd::protocol::WorkspaceWindowsPayload& out) const noexcept override {
+        out = tinexus::ipcd::protocol::WorkspaceWindowsPayload{};
+        auto& ws_mgr = WorkspaceManager::instance();
+        out.active_workspace_id = ws_mgr.active_workspace_id();
+
+        int32_t ref_w = 1920;
+        int32_t ref_h = 1080;
+        if (!m_outputs.empty() && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
+            OutputGeometry og = get_output_geometry(m_outputs.front()->get_wlr_output());
+            if (og.logical_width > 0 && og.logical_height > 0) {
+                ref_w = og.logical_width;
+                ref_h = og.logical_height;
+            }
+        }
+        out.output_width = ref_w;
+        out.output_height = ref_h;
+
+        auto append_entry = [&](uint64_t win_id, uint32_t ws_id, int32_t wx, int32_t wy,
+                                int32_t ww, int32_t wh, bool focused, bool minimized, bool fullscreen,
+                                const std::string& app_id, const std::string& title) {
+            if (out.count >= 24) return;
+            auto& ent = out.entries[out.count++];
+            ent = tinexus::ipcd::protocol::WorkspaceWindowEntry{};
+            ent.window_id = win_id;
+            ent.workspace_id = ws_id;
+            ent.x = wx;
+            ent.y = wy;
+            ent.width = std::max<int32_t>(120, ww);
+            ent.height = std::max<int32_t>(80, wh);
+            ent.is_focused = focused ? 1 : 0;
+            ent.is_minimized = minimized ? 1 : 0;
+            ent.is_fullscreen = fullscreen ? 1 : 0;
+            if (!app_id.empty()) {
+                std::strncpy(ent.app_id, app_id.c_str(), sizeof(ent.app_id) - 1);
+            }
+            if (!title.empty()) {
+                std::strncpy(ent.title, title.c_str(), sizeof(ent.title) - 1);
+            }
+        };
+
+        for (const auto& w : m_toplevels) {
+            if (!w || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) continue;
+            if (!w->toplevel->base->surface->mapped || w->is_closing) continue;
+            if (w->toplevel->base->surface == m_lock_surface) continue;
+            const char* raw_aid = w->toplevel->app_id ? w->toplevel->app_id : "";
+            if (std::string_view(raw_aid) == "tinexus-launcher" ||
+                std::string_view(raw_aid) == "launcher" ||
+                std::string_view(raw_aid) == tinexus::common::dbus::service::Launcher) {
+                continue;
+            }
+            const bool is_min = (w->state_machine.state() == WindowState::Minimized);
+            const int32_t wx = w->scene_tree ? w->scene_tree->node.x : w->saved_x;
+            const int32_t wy = w->scene_tree ? w->scene_tree->node.y : w->saved_y;
+            const int32_t ww = (w->toplevel->base->current.geometry.width > 0)
+                ? w->toplevel->base->current.geometry.width
+                : (w->saved_width > 0 ? w->saved_width : 800);
+            const int32_t wh = (w->toplevel->base->current.geometry.height > 0)
+                ? w->toplevel->base->current.geometry.height
+                : (w->saved_height > 0 ? w->saved_height : 600);
+            const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
+            const std::string ttl = (w->toplevel->title && w->toplevel->title[0]) ? w->toplevel->title : aid;
+            uint32_t effective_ws = w->workspace_id;
+            if (const Workspace* ws = ws_mgr.get_workspace(w->workspace_id)) {
+                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
+                    effective_ws = ws->restore_workspace_id;
+                }
+            }
+            append_entry(reinterpret_cast<uint64_t>(w.get()), effective_ws, wx, wy, ww, wh,
+                         m_active_toplevel == w.get(), is_min, w->is_fullscreen, aid, ttl);
+        }
+
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || !xw->xsurface || !xw->xsurface->surface) continue;
+            if (!xw->xsurface->surface->mapped || xw->is_closing) continue;
+            const bool is_min = (xw->state_machine.state() == WindowState::Minimized);
+            const int32_t wx = xw->scene_tree ? xw->scene_tree->node.x : xw->xsurface->x;
+            const int32_t wy = xw->scene_tree ? xw->scene_tree->node.y : xw->xsurface->y;
+            const int32_t ww = xw->xsurface->width > 0 ? xw->xsurface->width : (xw->saved_width > 0 ? xw->saved_width : 800);
+            const int32_t wh = xw->xsurface->height > 0 ? xw->xsurface->height : (xw->saved_height > 0 ? xw->saved_height : 600);
+            const std::string aid = (xw->xsurface->c_class && xw->xsurface->c_class[0])
+                ? get_canonical_app_id(xw->xsurface->c_class) : "application-x-executable";
+            const std::string ttl = (xw->xsurface->title && xw->xsurface->title[0]) ? xw->xsurface->title : aid;
+            uint32_t effective_ws = xw->workspace_id;
+            if (const Workspace* ws = ws_mgr.get_workspace(xw->workspace_id)) {
+                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
+                    effective_ws = ws->restore_workspace_id;
+                }
+            }
+            append_entry(reinterpret_cast<uint64_t>(xw.get()), effective_ws, wx, wy, ww, wh,
+                         m_active_xwayland == xw.get(), is_min, xw->is_fullscreen, aid, ttl);
+        }
+    }
+
+    bool move_window_to_workspace(uint64_t window_id, uint32_t target_workspace_id) noexcept override {
+        auto& ws_mgr = WorkspaceManager::instance();
+        const Workspace* target_ws = ws_mgr.get_workspace(target_workspace_id);
+        if (!target_ws || target_ws->kind != WorkspaceKind::Desktop) {
+            return false;
+        }
+        struct wlr_scene_tree* target_tree = ws_mgr.get_workspace_scene_tree(target_workspace_id);
+        if (!target_tree) return false;
+
+        for (const auto& w : m_toplevels) {
+            if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
+            if (w->is_fullscreen) {
+                toplevel_set_fullscreen(w.get(), false);
+            }
+            if (w->workspace_id == target_workspace_id) return true;
+            const uint32_t prev_ws = w->workspace_id;
+            w->workspace_id = target_workspace_id;
+            w->restore_workspace_id = target_workspace_id;
+            ws_mgr.add_window_to_workspace(target_workspace_id, window_id);
+            restore_window_node(w->scene_tree, target_workspace_id);
+            wlr_scene_node_set_enabled(&target_tree->node,
+                                       target_ws->is_active || ws_mgr.has_active_animation());
+            if (prev_ws == ws_mgr.active_workspace_id() && m_active_toplevel == w.get()) {
+                if (w->frame) TinexusDecorationManager::instance().set_toplevel_active(w->toplevel, false);
+                m_active_toplevel = nullptr;
+                restore_top_window_focus();
+            }
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+            }
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+            log::info("[Workspace] Moved native toplevel {} from workspace {} to {}",
+                      window_id, prev_ws, target_workspace_id);
+            return true;
+        }
+
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || reinterpret_cast<uint64_t>(xw.get()) != window_id) continue;
+            if (xw->is_fullscreen) {
+                xwayland_set_fullscreen(xw.get(), false);
+            }
+            if (xw->workspace_id == target_workspace_id) return true;
+            const uint32_t prev_ws = xw->workspace_id;
+            xw->workspace_id = target_workspace_id;
+            xw->restore_workspace_id = target_workspace_id;
+            ws_mgr.add_window_to_workspace(target_workspace_id, window_id);
+            restore_window_node(xw->scene_tree, target_workspace_id);
+            wlr_scene_node_set_enabled(&target_tree->node,
+                                       target_ws->is_active || ws_mgr.has_active_animation());
+            if (prev_ws == ws_mgr.active_workspace_id() && m_active_xwayland == xw.get()) {
+                m_active_xwayland = nullptr;
+                restore_top_window_focus();
+            }
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+            }
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+            log::info("[Workspace] Moved XWayland window {} from workspace {} to {}",
+                      window_id, prev_ws, target_workspace_id);
+            return true;
         }
         return false;
     }
@@ -6377,6 +6558,8 @@ private:
             WorkspaceManager::instance().remove_window_from_workspace(
                 reinterpret_cast<uint64_t>(wrapper));
             wrapper->backend->position_launcher_toplevel(wrapper, 640);
+        } else if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_windows_state();
         }
     }
 
@@ -6391,8 +6574,12 @@ private:
         std::string title_str = *title ? std::string(title) : app_id_str;
         WorkspaceManager::instance().update_fullscreen_space_label(
             reinterpret_cast<uint64_t>(wrapper), title_str);
-        if (wrapper->backend && wrapper->backend->m_active_toplevel == wrapper && TinexusServer::instance()) {
-            TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
+        if (TinexusServer::instance()) {
+            if (wrapper->backend && wrapper->backend->m_active_toplevel == wrapper) {
+                TinexusServer::instance()->notify_focused_window(app_id_str, title_str, true, wrapper->is_fullscreen);
+            } else {
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
         }
     }
 
@@ -6770,6 +6957,9 @@ private:
         }
 
         wrapper->backend->focus_toplevel(wrapper);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_windows_state();
+        }
     }
 
 
@@ -6987,6 +7177,9 @@ private:
 
         // 6. Restore focus immediately without focus gap across Wayland and XWayland clients
         backend->restore_top_window_focus();
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_state();
+        }
     }
 
     static void handle_xwayland_ready(struct wl_listener* listener, void* /*data*/) {
@@ -7156,6 +7349,9 @@ private:
         }
 
         wrapper->backend->focus_xwayland(wrapper);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_windows_state();
+        }
     }
 
     static void handle_xwayland_unmap(struct wl_listener* listener, void* /*data*/) {
@@ -7220,6 +7416,9 @@ private:
     static void handle_xwayland_request_activate(struct wl_listener* listener, void* /*data*/) {
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, request_activate);
         wrapper->backend->focus_xwayland(wrapper);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_windows_state();
+        }
     }
 
     static void handle_xwayland_set_title(struct wl_listener* listener, void* /*data*/) {
@@ -7313,6 +7512,9 @@ private:
                 }
             }
             backend->restore_top_window_focus();
+        }
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_state();
         }
     }
 
@@ -7688,15 +7890,42 @@ private:
             wrapper->backend->select_alttab_index(commit_idx, true);
         }
 
-        // ── Global shortcut interception (Ctrl+K → launcher) ──────────────────
+        // ── Global shortcut interception (Ctrl+K → launcher, single Super tap → AppGridOverview) ──
         // SECURITY: when locked, ALL shortcuts are suppressed — keys go to lock client only
         if (!wrapper->backend->m_is_locked) {
             uint32_t wlr_mods = wlr_keyboard_get_modifiers(wrapper->keyboard);
+            const uint32_t non_super_mods =
+                wlr_mods & (WLR_MODIFIER_SHIFT | WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT);
+            const bool is_super_key =
+                (primary_sym == XKB_KEY_Super_L || primary_sym == XKB_KEY_Super_R ||
+                 primary_sym == XKB_KEY_Meta_L  || primary_sym == XKB_KEY_Meta_R  ||
+                 event->keycode == 125 /* KEY_LEFTMETA */ || event->keycode == 126 /* KEY_RIGHTMETA */);
+
+            if (is_pressed) {
+                if (is_super_key) {
+                    if (non_super_mods == 0) {
+                        wrapper->backend->m_super_tap_candidate = true;
+                    }
+                } else {
+                    // Any non-Super key press cancels single-Super tap (e.g. Super+V, Super+1, Super+Tab)
+                    wrapper->backend->m_super_tap_candidate = false;
+                }
+            } else if (is_super_key) {
+                const bool fire_app_grid = wrapper->backend->m_super_tap_candidate;
+                wrapper->backend->m_super_tap_candidate = false;
+                if (fire_app_grid && !ShortcutEngine::instance().is_inhibited() && TinexusServer::instance()) {
+                    log::info("[Keyboard] Single Super key tap — toggling AppGridOverview");
+                    TinexusServer::instance()->notify_app_grid_requested();
+                }
+            }
+
             if (ShortcutEngine::instance().process_key_event(wlr_mods, event->keycode, is_pressed, primary_sym)) {
+                wrapper->backend->m_super_tap_candidate = false;
                 log::info("[Keyboard] Global shortcut intercepted — swallowing key event.");
                 return;
             }
         } else {
+            wrapper->backend->m_super_tap_candidate = false;
             // Lock mode safety: ensure focus is strictly on lock surface
             if (wrapper->backend->m_lock_surface != nullptr &&
                 FocusManager::instance().keyboard_focus() != wrapper->backend->m_lock_surface) {
@@ -8552,6 +8781,7 @@ private:
 
         // Click-to-focus: on button press, find window from clicked scene node, focus & raise it
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            self->m_super_tap_candidate = false;
             FocusManager::instance().set_skip_overlay_tree(nullptr);
             if (self->m_is_locked && self->m_lock_surface != nullptr) {
                 FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
@@ -8709,6 +8939,9 @@ private:
                 self->m_grab_edges = 0;
                 self->m_current_cursor_name = "default";
                 self->apply_active_cursor_visual();
+                if (TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_workspace_windows_state();
+                }
             }
         }
 
