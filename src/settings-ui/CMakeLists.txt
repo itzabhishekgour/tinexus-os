@@ -165,3 +165,15 @@ target_link_libraries(test-wifi-backend-contracts PRIVATE
 set_target_properties(test-wifi-backend-contracts PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
+
+# Pure C++20 atomic user management helper (zero Qt, zero /bin/sh)
+add_executable(tinexus-user-admin
+    UsersAdminHelper.cpp
+)
+target_link_libraries(tinexus-user-admin PRIVATE
+    tinexus_warnings
+)
+set_target_properties(tinexus-user-admin PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+install(TARGETS tinexus-user-admin RUNTIME DESTINATION bin)
