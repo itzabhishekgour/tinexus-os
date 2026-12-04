@@ -363,7 +363,7 @@ EOF_POLICY
             papirus-icon-theme librsvg2-common gtk-update-icon-cache \
             libpam-runtime libpam-modules sddm \
             isc-dhcp-client procps libcap2-bin \
-            parted e2fsprogs dosfstools squashfs-tools grub-efi-amd64-bin grub-pc-bin \
+            parted e2fsprogs dosfstools squashfs-tools rsync efibootmgr btrfs-progs grub-efi-amd64-bin grub-pc-bin \
             calamares calamares-settings-ubuntu-common \
             linux-firmware \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \

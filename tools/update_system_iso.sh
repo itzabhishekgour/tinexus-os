@@ -307,18 +307,24 @@ if ! chroot /mnt/rootfs which 7z >/dev/null 2>&1 || ! chroot /mnt/rootfs which u
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends 7zip unzip zip 2>/dev/null || true
 fi
-# Storage, filesystem, MTP phone support (GVfs), OS keyring, and SDDM packages
+# Storage, filesystem, MTP phone support (GVfs), Calamares installer tools (rsync, efibootmgr, btrfs-progs), OS keyring, and SDDM packages
 if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s gvfs-backends >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s gvfs-fuse >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s rsync >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s efibootmgr >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s btrfs-progs >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1; then
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
         udisks2 udiskie exfatprogs ntfs-3g \
+        rsync efibootmgr btrfs-progs \
         gvfs gvfs-backends gvfs-fuse mtp-tools \
         gnome-keyring libpam-gnome-keyring \
         2>/dev/null || true
 fi
+chroot /mnt/rootfs which rsync >/dev/null 2>&1 || { echo "[FATAL] rsync missing inside rootfs (required by Calamares unpackfs)"; exit 1; }
+chroot /mnt/rootfs which efibootmgr >/dev/null 2>&1 || { echo "[FATAL] efibootmgr missing inside rootfs (required by Calamares UEFI bootloader)"; exit 1; }
 if ! chroot /mnt/rootfs dpkg -s sddm >/dev/null 2>&1; then
     if ls /workspace/tools/debs/sddm*.deb >/dev/null 2>&1 || ls /workspace/build/debs/sddm*.deb >/dev/null 2>&1; then
         mkdir -p /mnt/rootfs/tmp/offline_debs
