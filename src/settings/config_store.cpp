@@ -24,6 +24,13 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
     m_settings = generate_defaults();
 
     if (!std::filesystem::exists(config_path, ec)) {
+        const std::filesystem::path sys_cfg("/etc/tinexus/settings.toml");
+        if (config_path != sys_cfg && std::filesystem::exists(sys_cfg, ec)) {
+            log::info("ConfigStore: Seeding '{}' from '/etc/tinexus/settings.toml'", config_path.string());
+            load_settings(sys_cfg);
+            save_settings_atomic(config_path);
+            return true;
+        }
         log::info("ConfigStore: Config file not found. Generating defaults...");
         save_settings_atomic(config_path);
         return true;
