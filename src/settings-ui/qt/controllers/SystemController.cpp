@@ -142,6 +142,7 @@ void SystemController::refreshPowerStatus() {
     QPointer<SystemController> self(this);
     std::thread([self]() {
         int profileIdx = 1;
+        bool resolved = false;
         if (fs::exists("/usr/bin/powerprofilesctl")) {
             QProcess p;
             p.start(QStringLiteral("/usr/bin/powerprofilesctl"), {QStringLiteral("get")});
@@ -150,14 +151,27 @@ void SystemController::refreshPowerStatus() {
                 if (out == QStringLiteral("power-saver")) profileIdx = 0;
                 else if (out == QStringLiteral("performance")) profileIdx = 2;
                 else profileIdx = 1;
+                resolved = true;
             }
-        } else {
+        }
+        if (!resolved) {
             std::ifstream pp("/sys/firmware/acpi/platform_profile");
             if (pp.is_open()) {
                 std::string mode;
                 pp >> mode;
                 if (mode == "low-power" || mode == "quiet") profileIdx = 0;
                 else if (mode == "performance") profileIdx = 2;
+                else profileIdx = 1;
+                resolved = true;
+            }
+        }
+        if (!resolved) {
+            std::ifstream gov("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+            if (gov.is_open()) {
+                std::string g;
+                gov >> g;
+                if (g == "powersave" || g == "conservative") profileIdx = 0;
+                else if (g == "performance") profileIdx = 2;
                 else profileIdx = 1;
             }
         }

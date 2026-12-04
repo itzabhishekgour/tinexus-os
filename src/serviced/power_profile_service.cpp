@@ -109,6 +109,22 @@ bool apply_kernel_power_profile(const std::string& raw_mode, std::string& out_ba
         }
     }
 
+    // Limit CPU turbo boost on Intel/AMD when Power Saver is requested
+    {
+        std::ofstream nt("/sys/devices/system/cpu/intel_pstate/no_turbo");
+        if (nt.is_open()) {
+            nt << (idx == 0 ? "1\n" : "0\n");
+            nt.flush();
+            if (!nt.fail()) applied = true;
+        }
+        std::ofstream boost("/sys/devices/system/cpu/cpufreq/boost");
+        if (boost.is_open()) {
+            boost << (idx == 0 ? "0\n" : "1\n");
+            boost.flush();
+            if (!boost.fail()) applied = true;
+        }
+    }
+
     if (applied) {
         g_last_applied_mode = (idx == 0) ? "power-saver" : (idx == 2 ? "performance" : "balanced");
     }
