@@ -34,9 +34,11 @@ public:
     void notify_app_focus_changed(const std::string& app_id, uint8_t is_focused);
     void notify_focused_window(const std::string& app_id, const std::string& title, bool is_focused, bool is_fullscreen);
     void notify_workspace_state();
+    void notify_workspace_windows_state();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
     void notify_power_dialog_requested();
     void notify_clipboard_history_requested();
+    void notify_app_grid_requested();
     void query_dock_icon_position(const std::string& app_id);
 
     [[nodiscard]] const std::string& wayland_display() const noexcept;
@@ -64,6 +66,7 @@ private:
     static int handle_ipc_retry_timer(void* data);
     static int handle_signal_fd(int fd, uint32_t mask, void* data);
     void setup_ipc_connection();
+    void send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType msg_type);
     void process_ipc_message(uint16_t msg_type, const void* payload, uint32_t payload_len);
 };
 
