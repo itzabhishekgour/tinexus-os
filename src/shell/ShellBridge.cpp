@@ -175,6 +175,7 @@ ShellBridge::ShellBridge(QObject* parent)
 
     resolveLogoUrl();
     reloadAppearance();
+    rebuildWorkspaceCards();
 
     // Defer all I/O, subprocess audio probing, .desktop scanning, and D-Bus subscription
     // until immediately after the TopBar maps cleanly onto the compositor output.
@@ -188,6 +189,10 @@ ShellBridge::ShellBridge(QObject* parent)
                     QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
         bus.connect(QString(), tinexus::common::dbus::qpath::legacy::Settings(), tinexus::common::dbus::qinterface::legacy::Settings(),
                     QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), QString(), tinexus::common::dbus::qinterface::Wallpaper(),
+                    QStringLiteral("WallpaperChanged"), this, SLOT(reloadAppearance()));
+        bus.connect(QString(), QString(), tinexus::common::dbus::qinterface::legacy::Wallpaper(),
+                    QStringLiteral("WallpaperChanged"), this, SLOT(reloadAppearance()));
         bool addedOk = bus.connect(
             QString(),
             QStringLiteral("/org/freedesktop/Notifications"),
@@ -521,15 +526,17 @@ void ShellBridge::reloadAppearance() {
             }
         }
     }
+    const QString nextWall = QString::fromStdString(st.wallpaper_path);
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
         m_accentBtnText != nextAccentBtnText || m_themeMode != nextThemeMode ||
-        m_darkMode != nextDark || m_batteryPctMode != nextPctMode) {
+        m_darkMode != nextDark || m_batteryPctMode != nextPctMode || m_wallpaperPath != nextWall) {
         m_accentColor = nextAccent;
         m_accentIndex = nextAccentIdx;
         m_accentBtnText = nextAccentBtnText;
         m_themeMode = nextThemeMode;
         m_darkMode = nextDark;
         m_batteryPctMode = nextPctMode;
+        m_wallpaperPath = nextWall;
         emit appearanceChanged();
     }
 }
@@ -576,6 +583,8 @@ void ShellBridge::scanApplications() {
         std::string exec_key;
         std::string icon;
         std::string comment;
+        std::string categories;
+        std::string desktop_id;
         bool is_tinexus{false};
     };
 
@@ -713,6 +722,7 @@ void ShellBridge::scanApplications() {
                     std::string try_exec;
                     std::string icon;
                     std::string comment;
+                    std::string categories;
                     std::string type;
                     std::string only_show_in;
                     std::string not_show_in;
@@ -736,6 +746,8 @@ void ShellBridge::scanApplications() {
                             icon = line.substr(5);
                         } else if (line.rfind("Comment=", 0) == 0 && comment.empty()) {
                             comment = line.substr(8);
+                        } else if (line.rfind("Categories=", 0) == 0 && categories.empty()) {
+                            categories = line.substr(11);
                         } else if (line.rfind("Type=", 0) == 0 && type.empty()) {
                             type = line.substr(5);
                         } else if (line.rfind("OnlyShowIn=", 0) == 0 && only_show_in.empty()) {
@@ -775,7 +787,7 @@ void ShellBridge::scanApplications() {
                         if (to_lower(existing.name) == name_low ||
                             (!exec_key.empty() && existing.exec_key == exec_key)) {
                             if (is_tinexus_entry && !existing.is_tinexus) {
-                                existing = {name, exec, exec_key, icon, comment, true};
+                                existing = {name, exec, exec_key, icon, comment, categories, base_id, true};
                             }
                             dup = true;
                             break;
@@ -784,7 +796,8 @@ void ShellBridge::scanApplications() {
                     if (dup) continue;
 
                     scanned.push_back({std::move(name), std::move(exec), std::move(exec_key),
-                                       std::move(icon), std::move(comment), is_tinexus_entry});
+                                       std::move(icon), std::move(comment), std::move(categories),
+                                       base_id, is_tinexus_entry});
                 }
             } catch (...) {}
         }
@@ -805,6 +818,8 @@ void ShellBridge::scanApplications() {
                 "firefox",
                 "firefox",
                 "Mozilla Firefox Web Browser",
+                "Network;WebBrowser;",
+                "firefox.desktop",
                 false
             });
         }
@@ -822,8 +837,11 @@ void ShellBridge::scanApplications() {
             newList.reserve(static_cast<int>(scanned.size()));
             for (const auto& e : scanned) {
                 QVariantMap item;
+                item[QStringLiteral("type")] = QStringLiteral("app");
                 item[QStringLiteral("name")] = QString::fromStdString(e.name);
                 item[QStringLiteral("exec")] = QString::fromStdString(e.exec);
+                item[QStringLiteral("desktopId")] = QString::fromStdString(e.desktop_id);
+                item[QStringLiteral("categories")] = QString::fromStdString(e.categories);
                 QString iconStr = QString::fromStdString(e.icon);
                 if (iconStr.isEmpty()) {
                     iconStr = QStringLiteral("application-x-executable");
@@ -841,7 +859,88 @@ void ShellBridge::scanApplications() {
                        b.toMap().value(QStringLiteral("name")).toString().toLower();
             });
 
+            // Group system/utility tools into clean App Folders while keeping primary desktop apps ungrouped
+            QVariantList topApps;
+            QVariantList systemFolderApps;
+            QVariantList utilityFolderApps;
+
+            auto isPrimaryRootApp = [](const QVariantMap& m) {
+                const QString did = m.value(QStringLiteral("desktopId")).toString().toLower();
+                const QString nm = m.value(QStringLiteral("name")).toString().toLower();
+                return did == QLatin1String("tinexus-files.desktop") ||
+                       did == QLatin1String("tinexus-terminal.desktop") ||
+                       did == QLatin1String("tinexus-settings.desktop") ||
+                       did == QLatin1String("tinexus-photos.desktop") ||
+                       did == QLatin1String("firefox.desktop") ||
+                       nm.contains(QLatin1String("files")) ||
+                       nm.contains(QLatin1String("firefox")) ||
+                       nm == QLatin1String("tinexus terminal") ||
+                       nm == QLatin1String("settings");
+            };
+
+            auto classifyFolder = [](const QVariantMap& m) -> int {
+                const QString cats = m.value(QStringLiteral("categories")).toString().toLower();
+                const QString nm = m.value(QStringLiteral("name")).toString().toLower();
+                const QString did = m.value(QStringLiteral("desktopId")).toString().toLower();
+                if (cats.contains(QLatin1String("system")) ||
+                    cats.contains(QLatin1String("settings")) ||
+                    cats.contains(QLatin1String("packagemanager")) ||
+                    nm.contains(QLatin1String("monitor")) ||
+                    nm.contains(QLatin1String("install")) ||
+                    nm.contains(QLatin1String("about")) ||
+                    did.contains(QLatin1String("calamares"))) {
+                    return 1; // System & Admin
+                }
+                if (cats.contains(QLatin1String("utility")) ||
+                    cats.contains(QLatin1String("accessories")) ||
+                    cats.contains(QLatin1String("calculator")) ||
+                    cats.contains(QLatin1String("texteditor")) ||
+                    nm.contains(QLatin1String("calculator")) ||
+                    nm.contains(QLatin1String("screenshot")) ||
+                    nm.contains(QLatin1String("editor"))) {
+                    return 2; // Utilities
+                }
+                return 0; // Top-level app
+            };
+
+            for (const QVariant& entryVar : newList) {
+                const QVariantMap entry = entryVar.toMap();
+                if (isPrimaryRootApp(entry)) {
+                    topApps.append(entry);
+                    continue;
+                }
+                const int bucket = classifyFolder(entry);
+                if (bucket == 1) systemFolderApps.append(entry);
+                else if (bucket == 2) utilityFolderApps.append(entry);
+                else topApps.append(entry);
+            }
+
+            QVariantList gridList;
+            for (const QVariant& v : topApps) gridList.append(v);
+
+            auto appendFolderOrUnwrap = [&](const QString& folderTitle, QVariantList& bucketApps) {
+                if (bucketApps.size() >= 2) {
+                    QVariantMap folder;
+                    folder[QStringLiteral("type")] = QStringLiteral("folder");
+                    folder[QStringLiteral("name")] = folderTitle;
+                    folder[QStringLiteral("apps")] = bucketApps;
+                    QStringList previewIcons;
+                    for (int i = 0; i < std::min<int>(4, bucketApps.size()); ++i) {
+                        previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+                    }
+                    folder[QStringLiteral("previewIcons")] = previewIcons;
+                    gridList.append(folder);
+                } else {
+                    for (const QVariant& v : bucketApps) {
+                        gridList.append(v);
+                    }
+                }
+            };
+            appendFolderOrUnwrap(QStringLiteral("System & Admin"), systemFolderApps);
+            appendFolderOrUnwrap(QStringLiteral("Utilities"), utilityFolderApps);
+
             self->m_applicationsList = std::move(newList);
+            self->m_appGridModel = std::move(gridList);
             emit self->applicationsListChanged();
         }, Qt::QueuedConnection);
     }).detach();
@@ -1195,7 +1294,7 @@ void ShellBridge::setActiveAppName(const QString& name) {
 }
 
 void ShellBridge::closeAllFlyouts() {
-    bool changed = m_logoMenuOpen || m_appMenuOpen || m_calendarOpen || m_notificationsOpen ||
+    bool changed = m_logoMenuOpen || m_appMenuOpen || m_appGridOpen || m_calendarOpen || m_notificationsOpen ||
                    m_volumeFlyoutOpen || m_brightnessFlyoutOpen || m_wifiFlyoutOpen ||
                    m_auraHubOpen || m_clipboardHistoryOpen ||
                    m_rebootConfirmationOpen || m_shutdownConfirmationOpen ||
@@ -1211,6 +1310,7 @@ void ShellBridge::closeAllFlyouts() {
 
     m_logoMenuOpen             = false;
     m_appMenuOpen              = false;
+    m_appGridOpen              = false;
     m_calendarOpen             = false;
     m_notificationsOpen        = false;
     m_volumeFlyoutOpen         = false;
@@ -1245,6 +1345,19 @@ void ShellBridge::setAppMenuOpen(bool open) {
     if (open) closeAllFlyouts();
     m_appMenuOpen = open;
     emit flyoutStateChanged();
+}
+
+void ShellBridge::setAppGridOpen(bool open) {
+    if (open) {
+        closeAllFlyouts();
+        dismissToast();
+        requestWorkspaceSnapshot();
+        rebuildWorkspaceCards();
+    }
+    if (m_appGridOpen != open) {
+        m_appGridOpen = open;
+        emit flyoutStateChanged();
+    }
 }
 
 void ShellBridge::setCalendarOpen(bool open) {
@@ -1349,6 +1462,18 @@ void ShellBridge::toggleAppMenu() {
     bool next = !m_appMenuOpen;
     closeAllFlyouts();
     m_appMenuOpen = next;
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::toggleAppGrid() {
+    if (m_appGridOpen) {
+        closeAllFlyouts();
+        return;
+    }
+    closeAllFlyouts();
+    dismissToast();
+    requestWorkspaceSnapshot();
+    m_appGridOpen = true;
     emit flyoutStateChanged();
 }
 
@@ -2310,6 +2435,11 @@ void ShellBridge::toggleDarkMode() {
     const QString nextTheme = nextDark ? QStringLiteral("Dark") : QStringLiteral("Light");
     m_darkMode = nextDark;
     m_themeMode = nextTheme;
+    const auto stPreview = tinexus::common::load_appearance_settings();
+    const std::string& candWall = nextDark ? stPreview.wallpaper_dark_path : stPreview.wallpaper_light_path;
+    if (!candWall.empty()) {
+        m_wallpaperPath = QString::fromStdString(candWall);
+    }
     emit appearanceChanged();
 
     auto bus = QDBusConnection::sessionBus();
@@ -2320,17 +2450,21 @@ void ShellBridge::toggleDarkMode() {
         QStringLiteral("SetValue"));
     msg << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
     QDBusMessage reply = bus.call(msg);
-    if (reply.type() == QDBusMessage::ErrorMessage) {
+    bool dbusOk = (reply.type() != QDBusMessage::ErrorMessage);
+    if (!dbusOk) {
         QDBusMessage legacyMsg = QDBusMessage::createMethodCall(
             tinexus::common::dbus::qservice::legacy::Settings(),
             tinexus::common::dbus::qpath::legacy::Settings(),
             tinexus::common::dbus::qinterface::legacy::Settings(),
             QStringLiteral("SetValue"));
         legacyMsg << QStringLiteral("theme") << QVariant::fromValue(QDBusVariant(nextTheme));
-        bus.call(legacyMsg);
+        QDBusMessage legacyReply = bus.call(legacyMsg);
+        dbusOk = (legacyReply.type() != QDBusMessage::ErrorMessage);
     }
     tinexus::common::sync_system_portal_theme(nextDark);
-    reloadAppearance();
+    if (dbusOk) {
+        reloadAppearance();
+    }
 }
 
 void ShellBridge::toggleLauncher() {
@@ -2898,15 +3032,18 @@ void ShellBridge::onIpcdConnected() {
 
     const uint16_t topics[] = {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
                      &topic, sizeof(topic));
     }
+    requestWorkspaceSnapshot();
     tinexus::log::info("[Shell] Connected to ipcd socket for Spaces and Alt+Tab HUD telemetry");
 }
 
@@ -2938,18 +3075,66 @@ void ShellBridge::onIpcdReadyRead() {
                 : (pld.is_fullscreen ? QStringLiteral("Fullscreen") : QStringLiteral("Desktop %1").arg(pld.active_id));
 
             const bool fs = (pld.is_fullscreen != 0);
+            const int deskCnt = std::clamp(static_cast<int>(pld.desktop_count > 0 ? pld.desktop_count : 4), 1, 9);
             if (m_activeWorkspaceId != static_cast<int>(pld.active_id) ||
                 m_activeWorkspaceSlot != static_cast<int>(pld.active_slot) ||
                 m_activeSpacesCount != static_cast<int>(pld.active_spaces) ||
+                m_desktopCount != deskCnt ||
                 m_activeSpaceFullscreen != fs ||
                 m_activeSpaceLabel != label) {
                 m_activeWorkspaceId = static_cast<int>(pld.active_id);
                 m_activeWorkspaceSlot = static_cast<int>(pld.active_slot);
                 m_activeSpacesCount = static_cast<int>(pld.active_spaces);
+                m_desktopCount = deskCnt;
                 m_activeSpaceFullscreen = fs;
                 m_activeSpaceLabel = label;
                 emit workspaceStateChanged();
+                rebuildWorkspaceCards();
             }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::WorkspaceWindowsPayload)) {
+            tinexus::ipcd::protocol::WorkspaceWindowsPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            m_wsOutputW = pld.output_width > 0 ? pld.output_width : 1920;
+            m_wsOutputH = pld.output_height > 0 ? pld.output_height : 1080;
+            if (pld.active_workspace_id > 0) {
+                m_activeWorkspaceId = static_cast<int>(pld.active_workspace_id);
+            }
+            m_workspaceWindowsRaw.clear();
+            const int cnt = std::min<int>(pld.count, 24);
+            for (int i = 0; i < cnt; ++i) {
+                const auto& ent = pld.entries[i];
+                char safeApp[49]{};
+                char safeTitle[65]{};
+                std::memcpy(safeApp, ent.app_id, sizeof(ent.app_id));
+                std::memcpy(safeTitle, ent.title, sizeof(ent.title));
+                const QString appId = QString::fromUtf8(safeApp).trimmed();
+                const QString title = QString::fromUtf8(safeTitle).trimmed();
+                QString iconName = appId;
+                if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(appId.toStdString())) {
+                    if (!resolved->icon.empty()) {
+                        iconName = QString::fromStdString(resolved->icon);
+                    }
+                }
+                if (iconName == appId && appId.toLower().contains(QStringLiteral("settings"))) {
+                    iconName = QStringLiteral("tinexus-settings");
+                }
+                QVariantMap wm;
+                wm[QStringLiteral("windowId")] = QString::number(static_cast<qulonglong>(ent.window_id));
+                wm[QStringLiteral("workspaceId")] = static_cast<int>(ent.workspace_id);
+                wm[QStringLiteral("x")] = ent.x;
+                wm[QStringLiteral("y")] = ent.y;
+                wm[QStringLiteral("width")] = ent.width;
+                wm[QStringLiteral("height")] = ent.height;
+                wm[QStringLiteral("isFocused")] = (ent.is_focused != 0);
+                wm[QStringLiteral("isMinimized")] = (ent.is_minimized != 0);
+                wm[QStringLiteral("isFullscreen")] = (ent.is_fullscreen != 0);
+                wm[QStringLiteral("appId")] = appId;
+                wm[QStringLiteral("iconName")] = iconName.isEmpty() ? QStringLiteral("application-x-executable") : iconName;
+                wm[QStringLiteral("title")] = title.isEmpty() ? appId : title;
+                m_workspaceWindowsRaw.append(wm);
+            }
+            rebuildWorkspaceCards();
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AltTabStatePayload)) {
             tinexus::ipcd::protocol::AltTabStatePayload pld{};
@@ -2971,7 +3156,7 @@ void ShellBridge::onIpcdReadyRead() {
                     } else if (low.contains(QStringLiteral("files"))) {
                         candidates << QStringLiteral("system-file-manager");
                     } else if (low.contains(QStringLiteral("settings"))) {
-                        candidates << QStringLiteral("preferences-system");
+                        candidates << QStringLiteral("tinexus-settings") << QStringLiteral("preferences-system");
                     } else if (low.contains(QStringLiteral("monitor"))) {
                         candidates << QStringLiteral("utilities-system-monitor");
                     } else if (low.contains(QStringLiteral("firefox"))) {
@@ -3012,6 +3197,9 @@ void ShellBridge::onIpcdReadyRead() {
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE)) {
             tinexus::log::info("[Shell] Received CLIPBOARD_HISTORY_TOGGLE (Super+V)");
             toggleClipboardHistory();
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE)) {
+            tinexus::log::info("[Shell] Received APP_GRID_TOGGLE (Single Super tap)");
+            toggleAppGrid();
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::FocusedWindowPayload)) {
             tinexus::ipcd::protocol::FocusedWindowPayload pld{};
@@ -3060,12 +3248,104 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
     m_ipcSocket->write(frame);
 }
 
+void ShellBridge::rebuildWorkspaceCards() {
+    const int cardCount = std::clamp(std::max({m_activeSpacesCount, m_activeWorkspaceId, 4}), 4, 9);
+    const double outW = static_cast<double>(std::max(320, m_wsOutputW));
+    const double outH = static_cast<double>(std::max(240, m_wsOutputH));
+    QVariantList cards;
+
+    for (int wsId = 1; wsId <= cardCount; ++wsId) {
+        QVariantMap card;
+        card[QStringLiteral("wsId")] = wsId;
+        card[QStringLiteral("label")] = QStringLiteral("Desktop %1").arg(wsId);
+        card[QStringLiteral("isCurrent")] = (m_activeWorkspaceId == wsId);
+
+        QVariantList wins;
+        for (const QVariant& v : m_workspaceWindowsRaw) {
+            const QVariantMap w = v.toMap();
+            if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
+            QVariantMap item = w;
+            const double rx = std::clamp(w.value(QStringLiteral("x")).toDouble() / outW, 0.02, 0.80);
+            const double ry = std::clamp(w.value(QStringLiteral("y")).toDouble() / outH, 0.05, 0.80);
+            const double rw = std::clamp(w.value(QStringLiteral("width")).toDouble() / outW, 0.16, 0.92);
+            const double rh = std::clamp(w.value(QStringLiteral("height")).toDouble() / outH, 0.16, 0.88);
+            item[QStringLiteral("normX")] = rx;
+            item[QStringLiteral("normY")] = ry;
+            item[QStringLiteral("normW")] = std::min(rw, 0.98 - rx);
+            item[QStringLiteral("normH")] = std::min(rh, 0.96 - ry);
+            wins.append(item);
+        }
+        card[QStringLiteral("windows")] = wins;
+        card[QStringLiteral("windowCount")] = wins.size();
+        cards.append(card);
+    }
+
+    if (m_workspaceCardsModel != cards) {
+        m_workspaceCardsModel = cards;
+        emit workspaceCardsChanged();
+    }
+}
+
+void ShellBridge::requestWorkspaceSnapshot() {
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
+                 nullptr, 0);
+}
+
+void ShellBridge::syncAppGridBlurOpacity(double opacity, bool active) {
+    const float clamped = active ? static_cast<float>(std::clamp(opacity, 0.0, 1.0)) : 0.0f;
+    if (m_lastAppGridBlurActive == active &&
+        std::fabs(m_lastAppGridBlurOpacity - clamped) < 0.002f) {
+        return;
+    }
+    m_lastAppGridBlurActive = active;
+    m_lastAppGridBlurOpacity = clamped;
+    tinexus::ipcd::protocol::ShellBlurStatePayload pld{};
+    pld.opacity = clamped;
+    pld.app_grid_active = active ? 1 : 0;
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE),
+                 &pld, sizeof(pld));
+}
+
 void ShellBridge::switchWorkspace(int workspaceId) {
     if (workspaceId <= 0) return;
     tinexus::ipcd::protocol::WorkspaceSwitchPayload pld{};
     pld.workspace_id = static_cast<uint32_t>(workspaceId);
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST),
                  &pld, sizeof(pld));
+}
+
+void ShellBridge::moveWindowToWorkspace(const QString& windowIdStr, int workspaceId) {
+    bool ok = false;
+    const quint64 winId = windowIdStr.toULongLong(&ok);
+    if (!ok || winId == 0 || workspaceId <= 0) return;
+
+    // Optimistic local preview update so UI responds instantaneously
+    for (int i = 0; i < m_workspaceWindowsRaw.size(); ++i) {
+        QVariantMap wm = m_workspaceWindowsRaw[i].toMap();
+        if (wm.value(QStringLiteral("windowId")).toString() == windowIdStr) {
+            wm[QStringLiteral("workspaceId")] = workspaceId;
+            m_workspaceWindowsRaw[i] = wm;
+            break;
+        }
+    }
+    rebuildWorkspaceCards();
+
+    tinexus::ipcd::protocol::MoveWindowWorkspacePayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    pld.target_workspace_id = static_cast<uint32_t>(workspaceId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::launchAppInWorkspace(const QString& execCmd, int workspaceId) {
+    if (execCmd.trimmed().isEmpty()) return;
+    if (workspaceId > 0) {
+        switchWorkspace(workspaceId);
+    }
+    const QString cmdCopy = execCmd;
+    QTimer::singleShot(45, this, [this, cmdCopy]() {
+        launchApp(cmdCopy);
+    });
 }
 
 void ShellBridge::selectAltTabIndex(int index, bool commit) {
