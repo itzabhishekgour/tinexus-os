@@ -17,6 +17,39 @@ set(PROTOCOL_XMLS
     wlr-data-control-unstable-v1.xml
 )
 
+find_package(PkgConfig REQUIRED)
+pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+if(NOT WAYLAND_PROTOCOLS_DIR)
+    set(WAYLAND_PROTOCOLS_DIR "/usr/share/wayland-protocols")
+endif()
+
+set(SYSTEM_PROTOCOL_XMLS
+    "${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"
+    "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml"
+    "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml"
+)
+
+foreach(xml ${SYSTEM_PROTOCOL_XMLS})
+    if(EXISTS "${xml}")
+        get_filename_component(protocol_name ${xml} NAME_WE)
+        set(header_file "${CMAKE_CURRENT_BINARY_DIR}/${protocol_name}-protocol.h")
+        set(source_file "${CMAKE_CURRENT_BINARY_DIR}/${protocol_name}-protocol.c")
+        add_custom_command(
+            OUTPUT ${header_file}
+            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} server-header ${xml} ${header_file}
+            DEPENDS ${xml}
+            VERBATIM
+        )
+        add_custom_command(
+            OUTPUT ${source_file}
+            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} private-code ${xml} ${source_file}
+            DEPENDS ${xml} ${header_file}
+            VERBATIM
+        )
+        target_sources(tinexus_protocols PRIVATE ${source_file} ${header_file})
+    endif()
+endforeach()
+
 foreach(xml ${PROTOCOL_XMLS})
     get_filename_component(protocol_name ${xml} NAME_WE)
     
