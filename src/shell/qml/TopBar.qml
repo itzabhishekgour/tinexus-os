@@ -75,16 +75,17 @@ Item {
             }
         }
 
-        // 1-Click Tinexus "Apps" Launcher Trigger Pill (launches Tinexus Search / tinexus-launcher)
+        // 1-Click Tinexus "Apps" Full-Screen Grid Overview Trigger Pill (Ctrl+K remains wired to Tinexus Search)
         Rectangle {
             id: appsPill
+            readonly property bool gridOpen: typeof bridge !== "undefined" && bridge && bridge.appGridOpen
             height: 22
             width: appsRow.implicitWidth + 16
             radius: 11
             color: appsMouse.pressed
                    ? root.pal.pressedFill
-                   : (appsMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)))
-            border.color: appsMouse.containsMouse ? root.acc.primary : root.pal.borderHairline
+                   : (gridOpen ? root.acc.selected_tint : (appsMouse.containsMouse ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05))))
+            border.color: (gridOpen || appsMouse.containsMouse) ? root.acc.primary : root.pal.borderHairline
             border.width: 1
             anchors.verticalCenter: parent.verticalCenter
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
@@ -99,7 +100,7 @@ Item {
                     width: 13
                     height: 13
                     source: "image://icon/view-app-grid-symbolic?color=" +
-                            (appsMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
+                            ((appsPill.gridOpen || appsMouse.containsMouse) ? root.acc.primary : root.pal.textPrimary)
                     fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -121,7 +122,7 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     if (typeof bridge !== "undefined" && bridge) {
-                        bridge.toggleLauncher();
+                        bridge.toggleAppGrid();
                     }
                 }
             }
