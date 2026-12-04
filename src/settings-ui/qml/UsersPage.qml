@@ -178,13 +178,22 @@ ScrollView {
                     font.weight: Font.DemiBold
                 }
 
+                Text {
+                    text: root.passwordTargetUser === bridge.currentUserName
+                          ? "Enter your current password to confirm the change."
+                          : ("Administrator authorization will be requested to set a new password for @" + root.passwordTargetUser + ".")
+                    color: root.pal.textSecondary
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+
                 TextField {
                     id: currentPwInput
                     Layout.fillWidth: true
+                    visible: root.passwordTargetUser === bridge.currentUserName
                     echoMode: TextInput.Password
-                    placeholderText: root.passwordTargetUser === bridge.currentUserName
-                                     ? "Current Password (leave blank if live user has none)"
-                                     : ("Current Password for @" + bridge.currentUserName)
+                    placeholderText: "Current Password (leave blank if live user has none)"
                     color: root.pal.textPrimary
                     placeholderTextColor: root.pal.textSecondary
                     background: Rectangle { color: root.pal.bgCanvas; radius: 6; border.color: root.pal.borderHairline }
@@ -211,7 +220,10 @@ ScrollView {
                         text: "Save Password"
                         primary: true
                         onClicked: {
-                            bridge.changeUserPassword(root.passwordTargetUser, currentPwInput.text, pwInput.text)
+                            const curPw = (root.passwordTargetUser === bridge.currentUserName) ? currentPwInput.text : ""
+                            bridge.changeUserPassword(root.passwordTargetUser, curPw, pwInput.text)
+                            currentPwInput.text = ""
+                            pwInput.text = ""
                             changePwModal.visible = false
                         }
                     }
