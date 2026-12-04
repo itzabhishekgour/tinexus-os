@@ -28,6 +28,7 @@ echo "[INFO] Installing updated binaries into rootfs..."
 CORE_BINARIES=(
     "tinexus-settings"
     "tinexus-settings-ui"
+    "tinexus-user-admin"
     "tinexus-session"
     "tinexus-notifications"
     "tinexus-clipd"
@@ -40,6 +41,7 @@ CORE_BINARIES=(
     "tinexus-launcher"
     "tinexus-wallpaper"
     "tinexus-lock"
+    "tinexus-switch-login"
     "tinexus-terminal"
     "tinexus-serviced"
     "tinexus-ipcd"
@@ -66,6 +68,10 @@ for b in "${CORE_BINARIES[@]}"; do
         chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
     fi
 done
+if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
+    chown root:root /mnt/rootfs/usr/bin/tinexus-switch-login
+    chmod 4755 /mnt/rootfs/usr/bin/tinexus-switch-login
+fi
 
 if [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
     echo "[INFO] Syncing libtinexus_common.so* -> /mnt/rootfs/usr/lib/"
@@ -96,8 +102,10 @@ for m in "${QML_MODULES[@]}"; do
 done
 
 if [ -d /workspace/assets/wallpaper ]; then
-    echo "[INFO] Syncing wallpapers -> /mnt/rootfs/usr/share/tinexus/wallpapers/..."
+    echo "[INFO] Pruning legacy static wallpapers and syncing dynamic pairs -> /mnt/rootfs/usr/share/tinexus/wallpapers/..."
     mkdir -p /mnt/rootfs/usr/share/tinexus/wallpapers /mnt/rootfs/usr/share/backgrounds
+    rm -f /mnt/rootfs/usr/share/tinexus/wallpapers/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} \
+          /mnt/rootfs/usr/share/backgrounds/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} 2>/dev/null || true
     cp -Lf /workspace/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/tinexus/wallpapers/* 2>/dev/null || true
     for wf in /mnt/rootfs/usr/share/tinexus/wallpapers/*; do
@@ -106,35 +114,35 @@ if [ -d /workspace/assets/wallpaper ]; then
         rm -f "/mnt/rootfs/usr/share/backgrounds/$bn"
         ln -sf "/usr/share/tinexus/wallpapers/$bn" "/mnt/rootfs/usr/share/backgrounds/$bn"
     done
-    if [ -f /mnt/rootfs/usr/share/tinexus/wallpapers/tinexus-lake-dark.png ]; then
-        ln -sf /usr/share/tinexus/wallpapers/tinexus-lake-dark.png /mnt/rootfs/usr/share/backgrounds/default.png
+    if [ -f /mnt/rootfs/usr/share/tinexus/wallpapers/tinexus-glass-dark.png ]; then
+        ln -sf /usr/share/tinexus/wallpapers/tinexus-glass-dark.png /mnt/rootfs/usr/share/backgrounds/default.png
     fi
 fi
 
-# Seed /etc/tinexus/settings.toml & live user config with paired Dynamic "Tinexus Lake" default
+# Seed /etc/tinexus/settings.toml & live user config with paired Dynamic "Tinexus Glass" default
 mkdir -p /mnt/rootfs/etc/tinexus /mnt/rootfs/etc/skel/.config/tinexus /mnt/rootfs/home/tinexus/.config/tinexus
 cat > /mnt/rootfs/etc/tinexus/settings.toml << 'EOF_WALLCFG'
 version = 1
 accent_index = 0
 selected_wallpaper_idx = 0
-wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
-wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
-wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-glass-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 theme_mode = "Dark"
 
 [personalization]
-wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
-wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
-wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-glass-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 wallpaper_mode = "fill"
 selected_wallpaper_idx = 0
 
 [wallpaper]
-path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 mode = "fill"
 EOF_WALLCFG
 cp -f /mnt/rootfs/etc/tinexus/settings.toml /mnt/rootfs/etc/skel/.config/tinexus/settings.toml
-if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -q 'emerald-matrix\.png' /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml 2>/dev/null; then
+if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE 'emerald-matrix\.png|sunset-gradient\.png|tinexus-default\.jpg|tinexus-os-primary\.jpg|tinexus-lake-' /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml 2>/dev/null; then
     cp -f /mnt/rootfs/etc/tinexus/settings.toml /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
@@ -194,6 +202,20 @@ rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.deskto
 if [ -f /workspace/tools/tinexus-session-prep ]; then
     cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
+fi
+if [ -f /workspace/assets/icons/tinexus-settings.svg ]; then
+    mkdir -p /mnt/rootfs/usr/share/icons/hicolor/scalable/apps /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/tinexus
+    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg
+    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg
+    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
+    chmod 0644 /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg \
+               /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg \
+               /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
+fi
+if [ -f /workspace/data/applications/tinexus-settings.desktop ]; then
+    mkdir -p /mnt/rootfs/usr/share/applications
+    cp -f /workspace/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
+    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
 fi
 if [ -f /workspace/data/applications/tinexus-edit.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
@@ -272,6 +294,11 @@ printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /mnt/rootfs
 if [ -f /workspace/data/polkit/50-tinexus-power.rules ]; then
     mkdir -p /mnt/rootfs/etc/polkit-1/rules.d
     cp -f /workspace/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
+fi
+if [ -f /workspace/data/polkit/io.tinexus.users.policy ]; then
+    mkdir -p /mnt/rootfs/usr/share/polkit-1/actions
+    cp -f /workspace/data/polkit/io.tinexus.users.policy /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
+    chmod 0644 /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
 fi
 if [ -f /workspace/assets/portals/tinexus-portals.conf ]; then
     mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal
