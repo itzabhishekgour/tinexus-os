@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <csignal>
@@ -18,6 +19,8 @@
 #include <chrono>
 #include <unordered_map>
 #include <sstream>
+#include <systemd/sd-bus.h>
+#include <systemd/sd-login.h>
 
 using namespace tinexus;
 namespace fs = std::filesystem;
@@ -224,9 +227,86 @@ static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms =
     }
 }
 
+static int perform_session_logout() {
+    std::string session_id;
+    if (const char* env_sid = std::getenv("XDG_SESSION_ID"); env_sid && env_sid[0] != '\0') {
+        session_id = env_sid;
+    } else {
+        char* raw_sid = nullptr;
+        if (::sd_pid_get_session(::getpid(), &raw_sid) >= 0 && raw_sid) {
+            session_id = raw_sid;
+            std::free(raw_sid);
+        }
+    }
+
+    if (!session_id.empty()) {
+        sd_bus* bus = nullptr;
+        sd_bus_error error = SD_BUS_ERROR_NULL;
+        int r = ::sd_bus_open_system(&bus);
+        if (r >= 0 && bus) {
+            r = ::sd_bus_call_method(bus,
+                                     "org.freedesktop.login1",
+                                     "/org/freedesktop/login1",
+                                     "org.freedesktop.login1.Manager",
+                                     "TerminateSession",
+                                     &error,
+                                     nullptr,
+                                     "s",
+                                     session_id.c_str());
+            if (r >= 0) {
+                log::info("[Session] Terminated logind session '{}' via D-Bus.", session_id);
+                ::sd_bus_error_free(&error);
+                ::sd_bus_unref(bus);
+                return 0;
+            }
+            log::warn("[Session] logind TerminateSession('{}') failed: {}",
+                      session_id, error.message ? error.message : "unknown error");
+            ::sd_bus_error_free(&error);
+            ::sd_bus_unref(bus);
+        } else if (bus) {
+            ::sd_bus_unref(bus);
+        }
+
+        // Safe direct execv fallback to loginctl (no shell)
+        pid_t child = ::fork();
+        if (child == 0) {
+            char* const args[] = {
+                const_cast<char*>("/usr/bin/loginctl"),
+                const_cast<char*>("terminate-session"),
+                const_cast<char*>(session_id.c_str()),
+                nullptr
+            };
+            ::execv("/usr/bin/loginctl", args);
+            ::_exit(127);
+        }
+        if (child > 0) {
+            int st = 0;
+            ::waitpid(child, &st, 0);
+            if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+                return 0;
+            }
+        }
+    }
+
+    // Last-resort fallback for non-logind test/embedded sessions: signal session compositor/serviced
+    const char* runtime_dir_env = std::getenv("XDG_RUNTIME_DIR");
+    std::string fallback_runtime = "/run/user/" + std::to_string(::getuid());
+    fs::path runtime_dir = (runtime_dir_env && *runtime_dir_env) ? runtime_dir_env : fallback_runtime;
+    std::ifstream pid_in(runtime_dir / "tinexus" / "serviced.pid");
+    pid_t serviced_pid = 0;
+    if (pid_in.is_open() && (pid_in >> serviced_pid) && serviced_pid > 1) {
+        ::kill(serviced_pid, SIGTERM);
+    }
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
-    (void)argc; (void)argv;
     log::set_component_name("session");
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "logout") == 0 || std::strcmp(argv[i], "--logout") == 0) {
+            return perform_session_logout();
+        }
+    }
     log::info("[Session] Tinexus Desktop Session Supervisor starting...");
 
     tinexus::session::EnvBootstrap::apply_environment();
@@ -490,9 +570,19 @@ int main(int argc, char* argv[]) {
     launch_component("wallpaper");
     launch_component("launcher");
 
-    // 4. Present lock screen on startup
-    log::info("[Session] Presenting tinexus-lock...");
-    pid_t lock_pid = launch_component("lock");
+    // 4. Present lock screen on startup (skip when session was already authenticated via DM)
+    const char* greetd_auth = std::getenv("TINEXUS_GREETD_AUTHENTICATED");
+    const char* dm_auth = std::getenv("TINEXUS_DM_AUTHENTICATED");
+    const char* xdg_sess_path = std::getenv("XDG_SESSION_PATH");
+    const bool skip_initial_lock =
+        (greetd_auth && std::strcmp(greetd_auth, "1") == 0) ||
+        (dm_auth && std::strcmp(dm_auth, "1") == 0) ||
+        (xdg_sess_path && xdg_sess_path[0] != '\0');
+    if (skip_initial_lock) {
+        log::info("[Session] Session started via Display Manager — launching desktop UI directly.");
+    } else {
+        log::info("[Session] Presenting tinexus-lock...");
+        pid_t lock_pid = launch_component("lock");
 
     // Bounded gating on tinexus-lock with exponential backoff & retry limit
     constexpr int kMaxLockRetries = 3;
@@ -541,6 +631,7 @@ int main(int argc, char* argv[]) {
             log::warn("[Session] Lock process already reaped or missing.");
             break;
         }
+    }
     }
 
     // 5. Spawn desktop UI components without delay (wallpaper already warmed up)

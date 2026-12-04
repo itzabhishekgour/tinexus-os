@@ -40,6 +40,7 @@ CORE_BINARIES=(
     "tinexus-dock"
     "tinexus-launcher"
     "tinexus-wallpaper"
+    "tinexus-hardware-probe"
     "tinexus-lock"
     "tinexus-switch-login"
     "tinexus-terminal"
@@ -60,10 +61,16 @@ done
 rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/share/applications/tinexus-app-installer.desktop 2>/dev/null || true
 
 for b in "${CORE_BINARIES[@]}"; do
-    if [ -f "/workspace/build/bin/$b" ]; then
+    SRC_BIN=""
+    if [ -f "/workspace/build/clean_cmake/bin/$b" ]; then
+        SRC_BIN="/workspace/build/clean_cmake/bin/$b"
+    elif [ -f "/workspace/build/bin/$b" ]; then
+        SRC_BIN="/workspace/build/bin/$b"
+    fi
+    if [ -n "$SRC_BIN" ]; then
         echo "[INFO] Syncing $b -> /mnt/rootfs/usr/bin/$b"
         rm -f "/mnt/rootfs/usr/bin/$b"
-        cp -f "/workspace/build/bin/$b" "/mnt/rootfs/usr/bin/$b"
+        cp -f "$SRC_BIN" "/mnt/rootfs/usr/bin/$b"
         chmod 755 "/mnt/rootfs/usr/bin/$b"
         chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
     fi
@@ -94,10 +101,12 @@ for m in "${QML_MODULES[@]}"; do
             rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/TinexusSlider.qml" 2>/dev/null || true
         fi
         cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus/$m/qml/"
-        # Sync legacy compatibility symlink/path if present
-        mkdir -p "/mnt/rootfs/usr/share/tinexus-$m/qml" 2>/dev/null || true
-        rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
-        cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
+        # Sync legacy compatibility path for non-settings modules (settings-ui resolves ../../common/qml strictly from /usr/share/tinexus/settings-ui/qml)
+        if [ "$m" != "settings-ui" ]; then
+            mkdir -p "/mnt/rootfs/usr/share/tinexus-$m/qml" 2>/dev/null || true
+            rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
+            cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
+        fi
     fi
 done
 
@@ -147,13 +156,20 @@ if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE '
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
 
-# Ensure tinexus-settings compatibility path
-mkdir -p /mnt/rootfs/usr/share/tinexus-settings/qml 2>/dev/null || true
-rm -f /mnt/rootfs/usr/share/tinexus-settings/qml/{MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,TinexusSlider}.qml 2>/dev/null || true
-cp -rf /workspace/src/settings-ui/qml/* /mnt/rootfs/usr/share/tinexus-settings/qml/ 2>/dev/null || true
-if [ -f /workspace/src/common/qml/TinexusSlider.qml ]; then
-    cp -f /workspace/src/common/qml/TinexusSlider.qml /mnt/rootfs/usr/share/tinexus-settings/qml/TinexusSlider.qml 2>/dev/null || true
-fi
+# Remove broken legacy settings-ui QML paths so ../../common/qml always resolves to /usr/share/tinexus/common/qml
+rm -rf /mnt/rootfs/usr/share/tinexus-settings /mnt/rootfs/usr/share/tinexus-settings-ui 2>/dev/null || true
+
+# Sanitize /etc/profile and /etc/environment to remove stale TINEXUS_SETTINGS_QML and ensure /usr/share/tinexus is in QML import paths
+cat > /mnt/rootfs/etc/profile << 'EOF_PROFILE'
+export PS1='\e[01;32m\u@\h\e[00m:\e[01;34m\w\e[00m\$ '
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export QT_QPA_PLATFORM=wayland
+export QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins
+export QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
+export QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
+EOF_PROFILE
+chmod 0644 /mnt/rootfs/etc/profile
+sed -i '/^TINEXUS_SETTINGS_QML=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
 
 # Sync branding (/etc/os-release), Calamares grubcfg, and compositor unit into rootfs
 cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
@@ -203,6 +219,12 @@ if [ -f /workspace/tools/tinexus-session-prep ]; then
     cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
 fi
+for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
+    if [ -f "/workspace/tools/$sess_bin" ]; then
+        tr -d '\r' < "/workspace/tools/$sess_bin" > "/mnt/rootfs/usr/bin/$sess_bin"
+        chmod 0755 "/mnt/rootfs/usr/bin/$sess_bin"
+    fi
+done
 if [ -f /workspace/assets/icons/tinexus-settings.svg ]; then
     mkdir -p /mnt/rootfs/usr/share/icons/hicolor/scalable/apps /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/tinexus
     cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg
@@ -249,7 +271,7 @@ if ! chroot /mnt/rootfs which 7z >/dev/null 2>&1 || ! chroot /mnt/rootfs which u
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends 7zip unzip zip 2>/dev/null || true
 fi
-# Storage, filesystem and OS keyring packages required for USB auto-mount and credential storage
+# Storage, filesystem, OS keyring, and greetd display manager packages
 if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1; then
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
@@ -258,11 +280,63 @@ if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
         gnome-keyring libpam-gnome-keyring \
         2>/dev/null || true
 fi
+if ! chroot /mnt/rootfs dpkg -s sddm >/dev/null 2>&1; then
+    if ls /workspace/tools/debs/sddm*.deb >/dev/null 2>&1 || ls /workspace/build/debs/sddm*.deb >/dev/null 2>&1; then
+        mkdir -p /mnt/rootfs/tmp/offline_debs
+        cp -f /workspace/tools/debs/sddm*.deb /workspace/build/debs/sddm*.deb /mnt/rootfs/tmp/offline_debs/ 2>/dev/null || true
+        chroot /mnt/rootfs /bin/bash -c 'dpkg -i /tmp/offline_debs/sddm*.deb || apt-get install -f -y --no-install-recommends' || true
+        rm -rf /mnt/rootfs/tmp/offline_debs
+    else
+        echo "[INFO] Installing sddm via apt-get update..."
+        chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false || true
+        chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends sddm || true
+    fi
+fi
+[ -x /mnt/rootfs/usr/bin/sddm ] || { echo "[FATAL] /usr/bin/sddm missing after install (check apt network or tools/debs/sddm*.deb offline fallback)"; exit 1; }
+if [ -f /workspace/data/sddm/tinexus.conf ]; then
+    mkdir -p /mnt/rootfs/etc/sddm.conf.d
+    tr -d '\r' < /workspace/data/sddm/tinexus.conf > /mnt/rootfs/etc/sddm.conf.d/tinexus.conf
+    chmod 0644 /mnt/rootfs/etc/sddm.conf.d/tinexus.conf
+fi
+if [ -f /workspace/data/wayland-sessions/tinexus.desktop ]; then
+    mkdir -p /mnt/rootfs/usr/share/wayland-sessions
+    tr -d '\r' < /workspace/data/wayland-sessions/tinexus.desktop > /mnt/rootfs/usr/share/wayland-sessions/tinexus.desktop
+    chmod 0644 /mnt/rootfs/usr/share/wayland-sessions/tinexus.desktop
+fi
+if [ -d /workspace/data/sddm/theme ]; then
+    mkdir -p /mnt/rootfs/usr/share/sddm/themes/tinexus
+    for f in metadata.desktop theme.conf Main.qml; do
+        [ -f "/workspace/data/sddm/theme/$f" ] && tr -d '\r' < "/workspace/data/sddm/theme/$f" > "/mnt/rootfs/usr/share/sddm/themes/tinexus/$f"
+    done
+    if [ -f /workspace/assets/wallpaper/tinexus-glass-dark.png ]; then
+        cp -f /workspace/assets/wallpaper/tinexus-glass-dark.png /mnt/rootfs/usr/share/sddm/themes/tinexus/background.png
+    fi
+    chmod 0644 /mnt/rootfs/usr/share/sddm/themes/tinexus/*
+fi
+if [ -f /workspace/data/systemd/sddm.service.d/10-tinexus.conf ]; then
+    mkdir -p /mnt/rootfs/etc/systemd/system/sddm.service.d
+    tr -d '\r' < /workspace/data/systemd/sddm.service.d/10-tinexus.conf > /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
+    chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
+fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
 if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d
     cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
     chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+fi
+rm -f /mnt/rootfs/etc/sysctl.d/20-quiet-printk.conf 2>/dev/null || true
+if [ -f /workspace/data/sysctl/90-quiet-printk.conf ]; then
+    mkdir -p /mnt/rootfs/etc/sysctl.d
+    tr -d '\r' < /workspace/data/sysctl/90-quiet-printk.conf > /mnt/rootfs/etc/sysctl.d/90-quiet-printk.conf
+    chmod 0644 /mnt/rootfs/etc/sysctl.d/90-quiet-printk.conf
+fi
+if [ -x /mnt/rootfs/usr/bin/sddm-greeter-qt6 ] && [ ! -e /mnt/rootfs/usr/bin/sddm-greeter ]; then
+    ln -sf sddm-greeter-qt6 /mnt/rootfs/usr/bin/sddm-greeter
+fi
+if [ -f /workspace/data/systemd/10-quiet-console.conf ]; then
+    mkdir -p /mnt/rootfs/etc/systemd/system.conf.d
+    tr -d '\r' < /workspace/data/systemd/10-quiet-console.conf > /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
+    chmod 0644 /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
 fi
 if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
     printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
@@ -388,23 +462,41 @@ sync
 umount "$GRUB_STAGING/esp_mnt"
 rm -f /mnt/rootfs/tmp/BOOTX64.EFI /mnt/rootfs/tmp/core.img /mnt/rootfs/tmp/grub_embedded.cfg
 
-# Ensure seatd, presets, and disable duplicate shell/dock services
-echo "[INFO] Ensuring systemd unit presets, seatd, and device permissions..."
+# Ensure sddm (DisplayServer=wayland) + systemd-logind presets, sddm device groups, and retire greetd/seatd/legacy unit chain
+echo "[INFO] Ensuring SDDM Wayland + logind presets and device permissions..."
 if [ -f "/workspace/data/systemd/90-tinexus.preset" ]; then
     mkdir -p /mnt/rootfs/etc/systemd/system-preset /mnt/rootfs/lib/systemd/system-preset
-    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/etc/systemd/system-preset/ 2>/dev/null || true
-    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/lib/systemd/system-preset/ 2>/dev/null || true
+    tr -d '\r' < /workspace/data/systemd/90-tinexus.preset > /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset
+    tr -d '\r' < /workspace/data/systemd/90-tinexus.preset > /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset
 fi
 chroot /mnt/rootfs /bin/bash -c "
     groupadd -r -f seat 2>/dev/null || true
     usermod -aG video,input,render,seat tinexus 2>/dev/null || true
-    systemctl enable seatd.service 2>/dev/null || true
+    if id sddm >/dev/null 2>&1; then
+        usermod -aG video,input,render,seat sddm 2>/dev/null || true
+    fi
+    systemctl disable greetd.service 2>/dev/null || true
+    systemctl disable seatd.service 2>/dev/null || true
+    systemctl disable tinexus-session.target 2>/dev/null || true
+    systemctl disable tinexus-session-prep.service 2>/dev/null || true
+    systemctl disable tinexus-comp.service 2>/dev/null || true
+    systemctl disable tinexus-serviced.service 2>/dev/null || true
+    systemctl disable tinexus-shell.service 2>/dev/null || true
+    systemctl disable tinexus-dock.service 2>/dev/null || true
+    systemctl disable getty@tty1.service 2>/dev/null || true
+    systemctl enable tinexus-hardware-env.service 2>/dev/null || true
+    systemctl enable sddm.service 2>/dev/null || true
+    mkdir -p /etc/X11
+    echo '/usr/bin/sddm' > /etc/X11/default-display-manager
+    if [ -f /usr/lib/systemd/system/sddm.service ]; then
+        ln -sf /usr/lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
+    elif [ -f /lib/systemd/system/sddm.service ]; then
+        ln -sf /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
+    fi
     systemctl enable usbmuxd.service 2>/dev/null || true
     systemctl enable power-profiles-daemon.service 2>/dev/null || true
     systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
     systemctl mask systemd-networkd-wait-online.service 2>/dev/null || true
-    systemctl disable tinexus-shell.service 2>/dev/null || true
-    systemctl disable tinexus-dock.service 2>/dev/null || true
 "
 
 echo "[INFO] Verifying rootfs binaries..."
@@ -491,12 +583,12 @@ set color_normal=light-gray/black
 set color_highlight=white/black
 
 menuentry "Tinexus OS Live (Wayland Desktop)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 
 menuentry "Tinexus OS Live (Safe Graphics / nomodeset)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 

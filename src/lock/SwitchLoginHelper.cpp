@@ -1,24 +1,16 @@
 // ============================================================================
-// SwitchLoginHelper.cpp — Privileged Root PAM Verification & VT Session Launcher
-// Pure C++20 (zero Qt, zero /bin/sh). Owned root:root mode 04755.
-// Enables cross-user verification when tinexus-lock runs unprivileged,
-// bypassing /sbin/unix_chkpwd's UID == target_uid restriction WITHOUT bypassing PAM.
+// SwitchLoginHelper.cpp — Minimal Privileged Cross-UID PAM Check Helper
+// Pure C++20 (zero Qt, zero /bin/sh, zero systemd-run/VT/chvt). Owned root:root mode 04755.
+// Session lifecycle and VT switching are delegated cleanly to greetd + systemd-logind.
 // ============================================================================
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
-#include <grp.h>
 #include <iostream>
-#include <linux/vt.h>
 #include <pwd.h>
 #include <security/pam_appl.h>
 #include <string>
-#include <sys/ioctl.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
 
 namespace {
 
@@ -116,135 +108,6 @@ bool authenticate_root_pam(const std::string& target_user,
     return ret == PAM_SUCCESS;
 }
 
-int run_exec_wait(const char* prog, const std::vector<std::string>& args) {
-    pid_t pid = ::fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        std::vector<char*> ptrs;
-        ptrs.reserve(args.size() + 1);
-        for (const auto& s : args) {
-            ptrs.push_back(const_cast<char*>(s.c_str()));
-        }
-        ptrs.push_back(nullptr);
-        ::execv(prog, ptrs.data());
-        ::_exit(127);
-    }
-    int status = 0;
-    while (::waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return -1;
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-int allocate_free_vt() {
-    int tty_fd = ::open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (tty_fd < 0) return -1;
-    int vtnr = -1;
-    if (::ioctl(tty_fd, VT_OPENQRY, &vtnr) != 0 || vtnr < 2 || vtnr > 12) {
-        vtnr = -1;
-    }
-    ::close(tty_fd);
-    return vtnr;
-}
-
-bool launch_user_vt_session(const struct passwd* pw, std::string& err_out) {
-    const std::string uname = pw->pw_name;
-    const std::string home = pw->pw_dir && pw->pw_dir[0] ? pw->pw_dir : ("/home/" + uname);
-    const std::string run_dir = "/run/user/" + std::to_string(pw->pw_uid);
-
-    if (::access("/usr/bin/dm-tool", X_OK) == 0) {
-        if (run_exec_wait("/usr/bin/dm-tool", {"/usr/bin/dm-tool", "switch-to-user", uname}) == 0) {
-            return true;
-        }
-    }
-
-    const int vtnr = allocate_free_vt();
-    if (vtnr < 2) {
-        err_out = "No free virtual terminal available for secondary graphical session";
-        return false;
-    }
-
-    ::mkdir("/run/user", 0755);
-    ::mkdir(run_dir.c_str(), 0700);
-    if (::chown(run_dir.c_str(), pw->pw_uid, pw->pw_gid) != 0) {
-        err_out = "chown failed on runtime dir " + run_dir;
-        return false;
-    }
-    ::chmod(run_dir.c_str(), 0700);
-
-    if (::access("/usr/bin/systemd-run", X_OK) != 0) {
-        err_out = "systemd-run unavailable to launch secondary seat0 user session";
-        return false;
-    }
-
-    const std::string unit_comp = "tinexus-switch-comp-" + std::to_string(pw->pw_uid) + "-tty" + std::to_string(vtnr);
-    const std::string unit_serv = "tinexus-switch-serv-" + std::to_string(pw->pw_uid) + "-tty" + std::to_string(vtnr);
-    const std::string tty_path = "/dev/tty" + std::to_string(vtnr);
-
-    // Stop stale transient units with same name if any
-    run_exec_wait("/bin/systemctl", {"/bin/systemctl", "stop", unit_serv + ".service"});
-    run_exec_wait("/bin/systemctl", {"/bin/systemctl", "stop", unit_comp + ".service"});
-
-    const int comp_rc = run_exec_wait("/usr/bin/systemd-run", {
-        "/usr/bin/systemd-run",
-        "--unit=" + unit_comp,
-        "--uid=" + std::to_string(pw->pw_uid),
-        "--gid=" + std::to_string(pw->pw_gid),
-        "--property=SupplementaryGroups=video input render seat audio",
-        "--property=PAMName=tinexus-session",
-        "--property=TTYPath=" + tty_path,
-        "--setenv=USER=" + uname,
-        "--setenv=LOGNAME=" + uname,
-        "--setenv=HOME=" + home,
-        "--setenv=XDG_RUNTIME_DIR=" + run_dir,
-        "--setenv=XDG_VTNR=" + std::to_string(vtnr),
-        "--setenv=XDG_SEAT=seat0",
-        "--setenv=XDG_SESSION_TYPE=wayland",
-        "--setenv=XDG_CURRENT_DESKTOP=Tinexus:wlroots",
-        "--setenv=LIBSEAT_BACKEND=seatd",
-        "--setenv=SEATD_SOCK=/run/seatd.sock",
-        "/usr/bin/tinexus-comp"
-    });
-    if (comp_rc != 0) {
-        err_out = "Failed to launch secondary compositor session on " + tty_path;
-        return false;
-    }
-
-    // Activate target VT so compositor acquires DRM master and renders LockWindow/Session cleanly
-    if (::access("/usr/bin/chvt", X_OK) == 0) {
-        run_exec_wait("/usr/bin/chvt", {"/usr/bin/chvt", std::to_string(vtnr)});
-    } else if (::access("/bin/chvt", X_OK) == 0) {
-        run_exec_wait("/bin/chvt", {"/bin/chvt", std::to_string(vtnr)});
-    }
-
-    // Wait briefly for target user's Wayland socket before starting tinexus-serviced
-    const std::string wl_sock = run_dir + "/wayland-0";
-    for (int i = 0; i < 40; ++i) {
-        if (::access(wl_sock.c_str(), F_OK) == 0) break;
-        ::usleep(50000);
-    }
-
-    run_exec_wait("/usr/bin/systemd-run", {
-        "/usr/bin/systemd-run",
-        "--unit=" + unit_serv,
-        "--uid=" + std::to_string(pw->pw_uid),
-        "--gid=" + std::to_string(pw->pw_gid),
-        "--property=SupplementaryGroups=audio video input render seat netdev",
-        "--property=PAMName=tinexus-session",
-        "--setenv=USER=" + uname,
-        "--setenv=LOGNAME=" + uname,
-        "--setenv=HOME=" + home,
-        "--setenv=XDG_RUNTIME_DIR=" + run_dir,
-        "--setenv=WAYLAND_DISPLAY=wayland-0",
-        "--setenv=XDG_VTNR=" + std::to_string(vtnr),
-        "--setenv=XDG_SEAT=seat0",
-        "--setenv=XDG_SESSION_TYPE=wayland",
-        "--setenv=XDG_CURRENT_DESKTOP=Tinexus:wlroots",
-        "/usr/bin/tinexus-serviced"
-    });
-    return true;
-}
-
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -271,6 +134,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    if (mode != "check") {
+        std::cerr << "Unsupported mode '" << mode << "': session switching uses greetd + systemd-logind\n";
+        return 2;
+    }
     if (!is_valid_username(target_user)) {
         std::cerr << "Invalid target username\n";
         return 2;
@@ -307,19 +174,5 @@ int main(int argc, char* argv[]) {
         std::cerr << (pam_err.empty() ? "PAM authentication failed" : pam_err) << "\n";
         return pam_infra_err ? 3 : 1;
     }
-
-    if (mode == "check") {
-        return 0;
-    }
-    if (mode == "switch") {
-        std::string launch_err;
-        if (!launch_user_vt_session(res, launch_err)) {
-            std::cerr << launch_err << "\n";
-            return 3;
-        }
-        return 0;
-    }
-
-    std::cerr << "Invalid mode: " << mode << "\n";
-    return 2;
+    return 0;
 }

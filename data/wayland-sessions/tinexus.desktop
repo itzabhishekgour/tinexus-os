@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Tinexus
+Comment=Tinexus Wayland Desktop Platform
+Exec=/usr/bin/tinexus-session-start
+TryExec=/usr/bin/tinexus-session-start
+Type=Application
+DesktopNames=Tinexus;wlroots

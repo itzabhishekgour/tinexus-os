@@ -256,7 +256,8 @@ Window {
                             id: passwordField
                             anchors.fill: parent
                             verticalAlignment: TextInput.AlignVCenter
-                            echoMode: rootWindow.showPassword ? TextInput.Normal : TextInput.Password
+                            echoMode: (rootWindow.showPassword || (typeof bridge !== "undefined" && bridge.promptIsVisible))
+                                      ? TextInput.Normal : TextInput.Password
                             autoScroll: true
                             clip: true
                             color: rootWindow.pal.textPrimary
@@ -283,7 +284,11 @@ Window {
                             Text {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
-                                text: "Enter password to unlock"
+                                text: (typeof bridge !== "undefined" && bridge.promptMessage && bridge.promptMessage.length > 0)
+                                      ? bridge.promptMessage
+                                      : ((typeof bridge !== "undefined" && bridge.isGreeterMode)
+                                         ? "Enter password to sign in"
+                                         : "Enter password to unlock")
                                 color: rootWindow.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
@@ -496,7 +501,7 @@ Window {
                 ListView {
                     id: accountsListView
                     width: parent.width
-                    height: parent.height - 44
+                    height: parent.height - 84
                     clip: true
                     spacing: 8
                     model: (typeof bridge !== "undefined" && bridge.localUsers) ? bridge.localUsers : []
@@ -566,8 +571,10 @@ Window {
 
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: acctRow.isCur ? "Signed In" : "Select"
-                                color: acctRow.isCur ? rootWindow.acc.primary : rootWindow.pal.textSecondary
+                                text: (!((typeof bridge !== "undefined" && bridge.isGreeterMode)) && acctRow.isCur)
+                                      ? "Signed In" : "Select"
+                                color: (!((typeof bridge !== "undefined" && bridge.isGreeterMode)) && acctRow.isCur)
+                                       ? rootWindow.acc.primary : rootWindow.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -585,6 +592,37 @@ Window {
                                 }
                                 passwordField.text = "";
                                 passwordField.forceActiveFocus();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: greeterJumpBtn
+                    width: parent.width
+                    height: 32
+                    radius: 10
+                    color: greeterJumpMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                    border.color: rootWindow.pal.borderHairline
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Open Login Greeter..."
+                        color: rootWindow.acc.primary
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+
+                    MouseArea {
+                        id: greeterJumpMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                bridge.switchToGreeter();
                             }
                         }
                     }
@@ -711,9 +749,17 @@ Window {
 
             LockActionPill {
                 objectName: "lockSwitchUserBtn"
-                label: "Switch User"
+                label: (typeof bridge !== "undefined" && bridge.isGreeterMode) ? "Switch Account" : "Switch User"
                 iconKind: "switch"
                 onTriggered: if (typeof bridge !== "undefined") bridge.switchUser()
+            }
+
+            LockActionPill {
+                objectName: "lockLogoutBtn"
+                visible: !(typeof bridge !== "undefined" && bridge.isGreeterMode)
+                label: "Log Out"
+                iconKind: "switch"
+                onTriggered: if (typeof bridge !== "undefined") bridge.logOut()
             }
 
             LockActionPill {

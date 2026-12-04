@@ -725,6 +725,7 @@ bool TinexusOutput::request_display_config(int32_t width,
 
 void TinexusOutput::frame() {
     if (!m_scene || !m_output) return;
+    if (m_delegate && !m_delegate->is_session_active()) return;
 
     struct wlr_scene_output* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output);
     if (!bd_scene_out) {

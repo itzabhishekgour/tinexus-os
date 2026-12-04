@@ -1,0 +1,52 @@
+#!/bin/bash
+set -euo pipefail
+
+export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-logind}"
+export XDG_SESSION_TYPE="wayland"
+export XDG_CURRENT_DESKTOP="Tinexus:wlroots"
+export LANG="${LANG:-C.UTF-8}"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/tinexus"
+chmod 0700 "$XDG_RUNTIME_DIR"
+
+unset DISPLAY WAYLAND_DISPLAY
+
+/usr/bin/tinexus-comp &
+COMP_PID=$!
+
+cleanup_greeter() {
+    if [ -n "${WALL_PID:-}" ] && kill -0 "$WALL_PID" 2>/dev/null; then
+        kill -TERM "$WALL_PID" 2>/dev/null || true
+    fi
+    if kill -0 "$COMP_PID" 2>/dev/null; then
+        kill -TERM "$COMP_PID" 2>/dev/null || true
+        wait "$COMP_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup_greeter EXIT INT TERM HUP
+
+for _ in $(seq 1 100); do
+    if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
+        break
+    fi
+    if ! kill -0 "$COMP_PID" 2>/dev/null; then
+        exit 1
+    fi
+    sleep 0.05
+done
+
+export WAYLAND_DISPLAY="wayland-0"
+
+if [ -x /usr/bin/tinexus-wallpaper ]; then
+    /usr/bin/tinexus-wallpaper &
+    WALL_PID=$!
+fi
+
+/usr/bin/tinexus-lock --greeter
+RC=$?
+cleanup_greeter
+exit "$RC"

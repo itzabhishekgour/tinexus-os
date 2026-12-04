@@ -387,11 +387,19 @@ public:
             ::unsetenv("WAYLAND_DISPLAY");
         }
 
-        // Bounded retry for transient seatd socket busy/release races across restarts
+        // Default libseat backend to systemd-logind for clean VT & DRM master handoff across sessions
+        if (!is_headless_backend && !is_explicit_nested_backend) {
+            const char* env_libseat = ::getenv("LIBSEAT_BACKEND");
+            if (!env_libseat || env_libseat[0] == '\0') {
+                ::setenv("LIBSEAT_BACKEND", "logind", 0);
+            }
+        }
+
+        // Bounded retry only when seatd is explicitly requested
         auto autocreate_backend_with_retry = [this, is_headless_backend, is_explicit_nested_backend]() -> struct wlr_backend* {
             const char* libseat_backend = ::getenv("LIBSEAT_BACKEND");
             const bool using_seatd = (!is_headless_backend && !is_explicit_nested_backend) &&
-                                     (!libseat_backend || std::strcmp(libseat_backend, "seatd") == 0);
+                                     (libseat_backend && std::strcmp(libseat_backend, "seatd") == 0);
             constexpr int kMaxAttempts = 5;
             constexpr int kBackoffMs[kMaxAttempts] = {0, 75, 150, 250, 400};
             for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
@@ -1495,6 +1503,10 @@ public:
         return m_snap_preview_animating || m_splash_curtain_fading;
     }
 
+    bool is_session_active() const noexcept override {
+        return !m_wlr_session || m_wlr_session->active;
+    }
+
     void step_overlay_animations(double dt) override {
         if (m_snap_preview_animating || m_snap_preview_visible || m_snap_preview_spring.value > 0.001) {
             bool settled = m_snap_preview_spring.step(dt, 420.0, 39.5);
@@ -1777,10 +1789,10 @@ private:
         if (!self || !self->m_wlr_session) return;
 
         if (self->m_wlr_session->active) {
-            self->wake_outputs_from_sleep_or_dpms("DRM/Seat session reactivated");
+            self->wake_outputs_from_sleep_or_dpms("DRM/Seat session reactivated via logind");
         } else {
             self->m_pending_wake_restore = true;
-            log::info("[Session] DRM/Seat session paused (suspend / VT switch).");
+            log::info("[Session] DRM/Seat session paused via logind — suspending output commits until VT reactivates.");
         }
     }
 

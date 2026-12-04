@@ -7,6 +7,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Qml
     WaylandClient
     DBus
+    Network
 )
 
 set(CMAKE_AUTOMOC ON)
@@ -26,6 +27,8 @@ add_executable(tinexus-lock
     main.cpp
     LockBridge.cpp
     LockBridge.hpp
+    GreetdClient.cpp
+    GreetdClient.h
 )
 
 target_include_directories(tinexus-lock PRIVATE
@@ -44,6 +47,7 @@ target_link_libraries(tinexus-lock PRIVATE
     Qt6::Qml
     Qt6::WaylandClient
     Qt6::DBus
+    Qt6::Network
 )
 
 if(LayerShellQt_FOUND)
@@ -65,6 +69,8 @@ add_executable(test-lock-live
     test_lock_live.cpp
     LockBridge.cpp
     LockBridge.hpp
+    GreetdClient.cpp
+    GreetdClient.h
 )
 target_include_directories(test-lock-live PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -78,6 +84,7 @@ target_link_libraries(test-lock-live PRIVATE
     Qt6::Core
     Qt6::Gui
     Qt6::DBus
+    Qt6::Network
 )
 if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
     target_link_libraries(test-lock-live PRIVATE ${PAM_LIBRARY})

@@ -665,9 +665,8 @@ export PS1='\e[01;32m\u@\h\e[00m:\e[01;34m\w\e[00m\$ '
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export QT_QPA_PLATFORM=wayland
 export QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins
-export QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml
-export QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml
-export TINEXUS_SETTINGS_QML=/usr/share/tinexus-settings/qml/MainWindow.qml
+export QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
+export QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
 EOF_PROFILE
 
     # Ensure Init symlinks (standard systemd PID 1 with serviced fallback)
@@ -706,6 +705,27 @@ EOF_PROFILE
     if [ -d "$PROJECT_DIR/data/udev" ]; then
         mkdir -p "$ROOTFS_DIR/etc/udev/rules.d"
         cp -f "$PROJECT_DIR/data/udev/"*.rules "$ROOTFS_DIR/etc/udev/rules.d/" 2>/dev/null || true
+    fi
+    if [ -d "$PROJECT_DIR/data/sysctl" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
+        cp -f "$PROJECT_DIR/data/sysctl/"*.conf "$ROOTFS_DIR/etc/sysctl.d/" 2>/dev/null || true
+    fi
+    if [ -f "$PROJECT_DIR/data/systemd/10-quiet-console.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/systemd/system.conf.d"
+        cp -f "$PROJECT_DIR/data/systemd/10-quiet-console.conf" "$ROOTFS_DIR/etc/systemd/system.conf.d/10-quiet-console.conf"
+    fi
+    if [ -f "$PROJECT_DIR/data/sddm/tinexus.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/sddm.conf.d"
+        cp -f "$PROJECT_DIR/data/sddm/tinexus.conf" "$ROOTFS_DIR/etc/sddm.conf.d/tinexus.conf"
+    fi
+    if [ -f "$PROJECT_DIR/data/wayland-sessions/tinexus.desktop" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/wayland-sessions"
+        cp -f "$PROJECT_DIR/data/wayland-sessions/tinexus.desktop" "$ROOTFS_DIR/usr/share/wayland-sessions/tinexus.desktop"
+    fi
+    if [ -d "$PROJECT_DIR/data/sddm/theme" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/sddm/themes/tinexus"
+        cp -f "$PROJECT_DIR/data/sddm/theme/"* "$ROOTFS_DIR/usr/share/sddm/themes/tinexus/" 2>/dev/null || true
+        [ -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" ] && cp -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" "$ROOTFS_DIR/usr/share/sddm/themes/tinexus/background.png"
     fi
     if [ -d "$PROJECT_DIR/data/dbus" ]; then
         mkdir -p "$ROOTFS_DIR/etc/dbus-1/system.d"
@@ -748,15 +768,15 @@ EOF_NM_MANAGED
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         usermod -aG audio,video,input,render,seat,sudo,adm,systemd-journal,netdev tinexus 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl preset tinexus-session.target tinexus-session-prep.service seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+        /bin/bash -c "id sddm >/dev/null 2>&1 && usermod -aG video,input,render,seat sddm || true" 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service tinexus-session.target tinexus-session-prep.service seatd.service tinexus-comp.service tinexus-serviced.service tinexus-hardware-env.service 2>/dev/null || true
+        systemctl preset sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl disable wpa_supplicant.service systemd-networkd.service tinexus-shell.service tinexus-dock.service 2>/dev/null || true
+        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        systemctl disable wpa_supplicant.service systemd-networkd.service greetd.service seatd.service tinexus-session.target tinexus-session-prep.service tinexus-comp.service tinexus-serviced.service tinexus-shell.service tinexus-dock.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl mask NetworkManager-wait-online.service systemd-networkd-wait-online.service getty@tty1.service getty@tty.service console-getty.service 2>/dev/null || true
-    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl set-default tinexus-session.target 2>/dev/null || true
 
     # Audio priority config (auto-detect dsp_driver=0 for universal hardware compatibility)
     mkdir -p "$ROOTFS_DIR/etc/modprobe.d"
@@ -984,8 +1004,10 @@ if [ "$IS_DEBUG" = "1" ]; then
     fi
 else
     exec >/run/initramfs/init.log 2>&1
-    printf '\033[?25l\033[?1c\033[2J\033[H' > /dev/tty0 2>/dev/null || true
-    printf '\033[?25l\033[?1c\033[2J\033[H' > /dev/tty1 2>/dev/null || true
+    echo "0 0 0 0" > /proc/sys/kernel/printk 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty0 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty1 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty2 2>/dev/null || true
 fi
 
 log_step() {
@@ -1292,7 +1314,7 @@ if [ $OVERLAY_STATUS -ne 0 ]; then
     /bin/mount -t squashfs -o ro "/mnt/$SQUASH_PATH" /newroot
 else
     log_step "STEP 7: Writable OverlayFS mounted successfully on /newroot."
-    df -h /newroot > /dev/console 2>&1 || true
+    df -h /newroot >> /run/initramfs/init.log 2>&1 || true
 fi
 
 log_step "STEP 8: Mounting virtual filesystems into /newroot..."
@@ -1347,6 +1369,11 @@ if [ ! -x "/newroot$INIT_EXEC" ]; then
     elif [ -x "/newroot/bin/systemd" ]; then
         INIT_EXEC="/bin/systemd"
     fi
+fi
+if [ "$IS_DEBUG" != "1" ]; then
+    echo "0 0 0 0" > /proc/sys/kernel/printk 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty0 2>/dev/null || true
+    printf '\033[?25l\033[?1c\033[30;40m\033[2J\033[H' > /dev/tty1 2>/dev/null || true
 fi
 log_step "Executing switch_root -c /dev/console /newroot $INIT_EXEC..."
 exec switch_root -c /dev/console /newroot "$INIT_EXEC"
@@ -1432,12 +1459,12 @@ set color_normal=light-gray/black
 set color_highlight=white/black
 
 menuentry "Tinexus OS Live (Wayland Desktop)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 
 menuentry "Tinexus OS Live (Safe Graphics / nomodeset)" {
-    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false vt.global_cursor_default=0 logo.nologo fbcon=nodefer console=ttyS0,115200n8
+    linux   /boot/vmlinuz root=live:CDLABEL=TINEXUS_LIVE boot=live rd.live.image rd.live.dir=/live rd.live.squashimg=rootfs.squashfs nomodeset quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 rd.systemd.show_status=false systemd.show_status=false systemd.log_level=err systemd.log_target=journal vt.global_cursor_default=0 logo.nologo fbcon=nodefer
     initrd  /boot/initramfs.img
 }
 
@@ -1613,7 +1640,7 @@ validate_iso() {
     [ -f "$ISO_TREE/boot/initramfs.img" ] || fatal "initramfs missing."
     [ -f "$ISO_TREE/boot/vmlinuz" ] || fatal "vmlinuz missing."
     [ -f "$ISO_TREE/boot/grub/grub.cfg" ] || fatal "grub.cfg missing."
-    [ -f "$ROOTFS_DIR/usr/share/tinexus-settings/qml/MainWindow.qml" ] || fatal "MainWindow.qml missing from rootfs."
+    [ -f "$ROOTFS_DIR/usr/share/tinexus/settings-ui/qml/MainWindow.qml" ] || fatal "MainWindow.qml missing from rootfs."
     [ -e "$ROOTFS_DIR/usr/lib/x86_64-linux-gnu/libtinexus_common.so.0" ] || [ -e "$ROOTFS_DIR/usr/lib/libtinexus_common.so.0" ] || fatal "CRITICAL ERROR: libtinexus_common.so.0 missing from rootfs in validate_iso!"
 
     # Validate ISO vmlinuz version synchronization with rootfs modules

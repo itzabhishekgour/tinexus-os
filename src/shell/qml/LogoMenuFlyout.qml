@@ -54,6 +54,7 @@ Item {
                     { label: "App Store",          icon: "system-software-install-symbolic", shortcut: "",   action: "launch", arg: "tinexus-store",       dividerAfter: false },
                     { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
                     { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
+                    { label: "Log Out...",         icon: "system-log-out-symbolic",     shortcut: "",        action: "logout", arg: "",                    dividerAfter: false },
                     { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
                     { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
                     { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
@@ -127,6 +128,8 @@ Item {
                                 } else if (modelData.action === "sleep") {
                                     bridge.powerSleep();
                                     bridge.closeAllFlyouts();
+                                } else if (modelData.action === "logout") {
+                                    bridge.requestLogout();
                                 } else if (modelData.action === "reboot") {
                                     bridge.requestReboot();
                                 } else if (modelData.action === "power") {

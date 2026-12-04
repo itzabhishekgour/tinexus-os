@@ -30,9 +30,39 @@ mount -o loop,ro "$ORIG_ISO" "$WORK_DIR/isomnt_init"
 cp -f "$WORK_DIR/isomnt_init/boot/initramfs.img" "$WORK_DIR/initramfs_orig.img"
 umount "$WORK_DIR/isomnt_init"
 
+CPIO_BIN="cpio"
+if ! command -v cpio >/dev/null 2>&1; then
+    if [ -x /mnt/rootfs/usr/bin/cpio ]; then
+        CPIO_BIN="/mnt/rootfs/usr/bin/cpio"
+    elif [ -n "$CHROOT_WORK_DIR" ] && [ -x /mnt/rootfs/usr/bin/busybox ]; then
+        CPIO_BIN="busybox_chroot_cpio"
+    fi
+fi
+
+run_cpio_extract() {
+    local target_dir="$1"
+    shift || true
+    if [ "$CPIO_BIN" = "busybox_chroot_cpio" ]; then
+        local rel="${target_dir#/mnt/rootfs}"
+        chroot /mnt/rootfs /bin/sh -c "cd '$rel' && /usr/bin/busybox cpio -idmu $*"
+    else
+        (cd "$target_dir" && "$CPIO_BIN" -idmv "$@")
+    fi
+}
+
+run_cpio_create() {
+    local src_dir="$1"
+    if [ "$CPIO_BIN" = "busybox_chroot_cpio" ]; then
+        local rel="${src_dir#/mnt/rootfs}"
+        chroot /mnt/rootfs /bin/sh -c "cd '$rel' && find . | /usr/bin/busybox cpio -o -H newc"
+    else
+        (cd "$src_dir" && find . | "$CPIO_BIN" -o -H newc)
+    fi
+}
+
 echo "[INFO] Unpacking initramfs..."
 cd "$WORK_DIR/extracted"
-gzip -dc "$WORK_DIR/initramfs_orig.img" | cpio -idmv 2>/dev/null
+gzip -dc "$WORK_DIR/initramfs_orig.img" | run_cpio_extract "$WORK_DIR/extracted" 2>/dev/null
 
 echo "[INFO] Verifying original /init script:"
 grep -n "switch_root" init
@@ -67,8 +97,10 @@ BEGIN { skipping = 0; }
     print "    fi"
     print "else"
     print "    exec >/run/initramfs/init.log 2>&1"
-    print "    printf '\''\\033[?25l\\033[?1c\\033[2J\\033[H'\'' > /dev/tty0 2>/dev/null || true"
-    print "    printf '\''\\033[?25l\\033[?1c\\033[2J\\033[H'\'' > /dev/tty1 2>/dev/null || true"
+    print "    echo \"0 0 0 0\" > /proc/sys/kernel/printk 2>/dev/null || true"
+    print "    printf '\''\\033[?25l\\033[?1c\\033[30;40m\\033[2J\\033[H'\'' > /dev/tty0 2>/dev/null || true"
+    print "    printf '\''\\033[?25l\\033[?1c\\033[30;40m\\033[2J\\033[H'\'' > /dev/tty1 2>/dev/null || true"
+    print "    printf '\''\\033[?25l\\033[?1c\\033[30;40m\\033[2J\\033[H'\'' > /dev/tty2 2>/dev/null || true"
     print "fi"
     print ""
     print "log_step() {"
@@ -115,10 +147,11 @@ skip_late == 1 {
 # Strip any duplicate /dev/console or /dev/tty0 echoes and add splash progress milestones
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/console/d' init
 sed -i '/echo ">>> \[TINEXUS-STEP\] \$1" > \/dev\/tty0/d' init
+sed -i 's@df -h /newroot > /dev/console 2>&1 || true@df -h /newroot >> /run/initramfs/init.log 2>\&1 || true@g' init
 if ! grep -q "echo 40 > /tmp/splash_progress" init; then
     sed -i 's@log_step "STEP 4:@echo 40 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 4:@' init
     sed -i 's@log_step "STEP 6:@echo 70 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 6:@' init
-    sed -i 's@log_step "STEP 11:@echo 95 > /tmp/splash_progress 2>/dev/null || true\nlog_step "STEP 11:@' init
+    sed -i 's@log_step "STEP 11:@echo 95 > /tmp/splash_progress 2>/dev/null || true\nif [ "$IS_DEBUG" != "1" ]; then echo "0 0 0 0" > /proc/sys/kernel/printk 2>/dev/null || true; printf "\\033[?25l\\033[?1c\\033[30;40m\\033[2J\\033[H" > /dev/tty0 2>/dev/null || true; printf "\\033[?25l\\033[?1c\\033[30;40m\\033[2J\\033[H" > /dev/tty1 2>/dev/null || true; fi\nlog_step "STEP 11:@' init
 fi
 
 chmod 0755 init
@@ -238,7 +271,11 @@ if root and os.path.isdir(root):
                     fi
                 fi
             done
-            depmod -b "$WORK_DIR/extracted" "$KVER_DIR" 2>/dev/null || true
+            if command -v depmod >/dev/null 2>&1; then
+                depmod -b "$WORK_DIR/extracted" "$KVER_DIR" 2>/dev/null || true
+            elif [ -n "$CHROOT_WORK_DIR" ]; then
+                chroot /mnt/rootfs depmod -b "$CHROOT_WORK_DIR/extracted" "$KVER_DIR" 2>/dev/null || true
+            fi
         fi
     fi
 
@@ -256,7 +293,7 @@ echo "[INFO] Repacking updated initramfs..."
 mkdir -p "$BUILD_DIR/kernel"
 OUTPUT_INITRAMFS="$BUILD_DIR/kernel/initramfs.img"
 rm -f "$OUTPUT_INITRAMFS"
-find . | cpio -o -H newc 2>/dev/null | gzip -6 > "$OUTPUT_INITRAMFS"
+run_cpio_create "$WORK_DIR/extracted" 2>/dev/null | gzip -6 > "$OUTPUT_INITRAMFS"
 
 echo "[SUCCESS] New initramfs generated at $OUTPUT_INITRAMFS:"
 ls -lh "$OUTPUT_INITRAMFS"
@@ -264,7 +301,7 @@ ls -lh "$OUTPUT_INITRAMFS"
 # Verify the new initramfs
 echo "[INFO] Verifying newly generated initramfs content..."
 mkdir -p "$WORK_DIR/verify"
-(cd "$WORK_DIR/verify" && gzip -dc "$OUTPUT_INITRAMFS" | cpio -idmv init 2>/dev/null)
+gzip -dc "$OUTPUT_INITRAMFS" | run_cpio_extract "$WORK_DIR/verify" init 2>/dev/null
 grep -n -C 3 "switch_root" "$WORK_DIR/verify/init"
 
 cd /workspace

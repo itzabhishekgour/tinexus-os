@@ -4,6 +4,7 @@
 //   • D-Bus subscriber for live wallpaper sync (io.tinexus.shell.Wallpaper)
 // ============================================================================
 #include "LockBridge.hpp"
+#include "GreetdClient.h"
 #include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>
@@ -56,15 +57,45 @@ namespace tinexus::lock {
 LockBridge::LockBridge(QObject* parent)
     : QObject(parent)
 {
-    if (struct passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_name && pw->pw_name[0] != '\0') {
-        m_sessionUser = QString::fromUtf8(pw->pw_name);
+    m_greeterMode = GreetdClient::isAvailable();
+    if (m_greeterMode) {
+        m_greetd = std::make_unique<GreetdClient>(this);
+        connect(m_greetd.get(), &GreetdClient::authMessageRequested,
+                this, &LockBridge::onGreetdAuthMessage);
+        connect(m_greetd.get(), &GreetdClient::authSucceeded,
+                this, &LockBridge::onGreetdAuthSucceeded);
+        connect(m_greetd.get(), &GreetdClient::sessionStarted,
+                this, &LockBridge::onGreetdSessionStarted);
+        connect(m_greetd.get(), &GreetdClient::greetdError,
+                this, &LockBridge::onGreetdError);
+        m_greetd->connectToDaemon(1000);
+
+        m_sessionUser.clear();
+        loadLocalUsers();
+        QString defaultUser = QStringLiteral("tinexus");
+        bool hasDefault = false;
+        for (const QVariant& v : m_localUsers) {
+            const QString u = v.toMap().value(QStringLiteral("username")).toString();
+            if (u == defaultUser) {
+                hasDefault = true;
+                break;
+            }
+        }
+        if (!hasDefault && !m_localUsers.isEmpty()) {
+            defaultUser = m_localUsers.first().toMap().value(QStringLiteral("username")).toString();
+        }
+        m_username = defaultUser;
     } else {
-        const char* u = getenv("USER");
-        if (!u) u = getenv("LOGNAME");
-        m_sessionUser = u ? QString::fromUtf8(u) : QStringLiteral("tinexus");
+        if (struct passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_name && pw->pw_name[0] != '\0') {
+            m_sessionUser = QString::fromUtf8(pw->pw_name);
+        } else {
+            const char* u = getenv("USER");
+            if (!u) u = getenv("LOGNAME");
+            m_sessionUser = u ? QString::fromUtf8(u) : QStringLiteral("tinexus");
+        }
+        m_username = m_sessionUser;
+        loadLocalUsers();
     }
-    m_username = m_sessionUser;
-    loadLocalUsers();
 
     updateClock();
     connect(&m_clockTimer, &QTimer::timeout, this, &LockBridge::updateClock);
@@ -74,6 +105,19 @@ LockBridge::LockBridge(QObject* parent)
 
     // Subscribe to D-Bus io.tinexus.shell.Wallpaper for instantaneous wallpaper updates
     setupDBus();
+}
+
+LockBridge::~LockBridge() {
+    wipePendingSecret();
+}
+
+void LockBridge::wipePendingSecret() {
+    if (!m_pendingGreetdSecret.isEmpty()) {
+        ::explicit_bzero(m_pendingGreetdSecret.data(),
+                         static_cast<size_t>(m_pendingGreetdSecret.size()) * sizeof(QChar));
+        m_pendingGreetdSecret.clear();
+    }
+    m_hasPendingGreetdSecret = false;
 }
 
 void LockBridge::updateClock() {
@@ -100,7 +144,6 @@ bool LockBridge::verifyPam(const std::string& targetUser,
     char pwBuf[4096]{};
     if (::getpwnam_r(user, &pwd, pwBuf, sizeof(pwBuf), &pwdResult) != 0 || !pwdResult) {
         tinexus::log::warn("[lock] Unknown local user '{}' in PAM lookup", user);
-        if (infraErrorOut) *infraErrorOut = QStringLiteral("Account '%1' does not exist").arg(QString::fromUtf8(user));
         return false;
     }
     const std::string shell = pwdResult->pw_shell ? std::string(pwdResult->pw_shell) : std::string();
@@ -227,130 +270,6 @@ bool LockBridge::verifyPam(const std::string& targetUser,
 #endif
 }
 
-void LockBridge::authenticate(const QString& password) {
-    if (m_isAuthenticating) return;
-
-    m_isAuthenticating = true;
-    m_actionError.clear();
-    emit actionErrorChanged();
-    emit authStateChanged();
-
-    std::string pass = password.toStdString();
-    const std::string authUser = m_username.toStdString();
-    QString pamInfraErr;
-    bool success = verifyPam(authUser, pass, &pamInfraErr);
-
-    if (success && m_username != m_sessionUser) {
-        m_isAuthenticating = false;
-        emit authStateChanged();
-
-        m_authFailed = false;
-        m_actionError.clear();
-        emit authFailedChanged();
-        emit actionErrorChanged();
-
-        // 1. If another active seat0 logind session already exists for target user, switch to it
-        QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                              QStringLiteral("/org/freedesktop/login1"),
-                              QStringLiteral("org.freedesktop.login1.Manager"),
-                              QDBusConnection::systemBus());
-        if (login1.isValid()) {
-            QDBusMessage listRep = login1.call(QStringLiteral("ListSessions"));
-            if (listRep.type() == QDBusMessage::ReplyMessage && !listRep.arguments().isEmpty()) {
-                const QDBusArgument arg = listRep.arguments().at(0).value<QDBusArgument>();
-                arg.beginArray();
-                while (!arg.atEnd()) {
-                    QString sid, user, seat, path;
-                    uint uid = 0;
-                    arg.beginStructure();
-                    arg >> sid >> uid >> user >> seat >> path;
-                    arg.endStructure();
-                    if (user == m_username && seat == QStringLiteral("seat0") && !sid.isEmpty()) {
-                        QDBusMessage actRep = login1.call(QStringLiteral("ActivateSession"), sid);
-                        if (actRep.type() != QDBusMessage::ErrorMessage) {
-                            arg.endArray();
-                            if (!pass.empty()) ::explicit_bzero(pass.data(), pass.size());
-                            return;
-                        }
-                    }
-                }
-                arg.endArray();
-            }
-        }
-
-        // 2. Otherwise start a new privileged VT session for target user cleanly
-        bool switched = false;
-        QString switchErr;
-        if (QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-switch-login"))) {
-            QProcess switcher;
-            switcher.start(QStringLiteral("/usr/bin/tinexus-switch-login"),
-                           {QStringLiteral("--mode"), QStringLiteral("switch"),
-                            QStringLiteral("--username"), m_username});
-            if (switcher.waitForStarted(2000)) {
-                QByteArray pwBytes = QByteArray(pass.data(), static_cast<qsizetype>(pass.size()));
-                pwBytes.append('\n');
-                switcher.write(pwBytes);
-                switcher.closeWriteChannel();
-                if (!pwBytes.isEmpty()) {
-                    ::explicit_bzero(pwBytes.data(), static_cast<size_t>(pwBytes.size()));
-                    pwBytes.clear();
-                }
-                if (switcher.waitForFinished(10000) &&
-                    switcher.exitStatus() == QProcess::NormalExit &&
-                    switcher.exitCode() == 0) {
-                    switched = true;
-                } else {
-                    switchErr = QString::fromUtf8(switcher.readAllStandardError()).trimmed();
-                }
-            }
-        }
-
-        if (!pass.empty()) {
-            ::explicit_bzero(pass.data(), pass.size());
-        }
-
-        if (!switched) {
-            m_actionError = switchErr.isEmpty()
-                ? QStringLiteral("Authenticated '%1', but no secondary VT session manager is available").arg(m_username)
-                : switchErr;
-            emit actionErrorChanged();
-        }
-        return;
-    }
-
-    if (!pass.empty()) {
-        ::explicit_bzero(pass.data(), pass.size());
-    }
-
-    m_isAuthenticating = false;
-    emit authStateChanged();
-
-    if (success) {
-        m_authFailed = false;
-        m_actionError.clear();
-        emit authFailedChanged();
-        emit actionErrorChanged();
-        emit unlockSuccess();
-    } else if (!pamInfraErr.isEmpty()) {
-        m_authFailed = false;
-        m_actionError = pamInfraErr;
-        emit authFailedChanged();
-        emit actionErrorChanged();
-    } else {
-        m_actionError.clear();
-        m_authFailed = true;
-        emit actionErrorChanged();
-        emit authFailedChanged();
-    }
-}
-
-void LockBridge::resetAuthFailed() {
-    if (m_authFailed) {
-        m_authFailed = false;
-        emit authFailedChanged();
-    }
-}
-
 namespace {
 bool invoke_logind_power(const QString& methodName, const QString& systemctlAction) {
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
@@ -405,7 +324,318 @@ QString resolve_current_session_id() {
     }
     return sid;
 }
+
+struct LogindSeat0Sessions {
+    QString targetUserSessionId;
+    QString greeterSessionId;
+    QString otherUserSessionId;
+};
+
+LogindSeat0Sessions query_seat0_sessions(const QString& targetUser, const QString& curSessionId) {
+    LogindSeat0Sessions out;
+    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
+                          QStringLiteral("/org/freedesktop/login1"),
+                          QStringLiteral("org.freedesktop.login1.Manager"),
+                          QDBusConnection::systemBus());
+    if (!login1.isValid()) {
+        return out;
+    }
+    QDBusMessage listRep = login1.call(QStringLiteral("ListSessions"));
+    if (listRep.type() != QDBusMessage::ReplyMessage || listRep.arguments().isEmpty()) {
+        return out;
+    }
+
+    const QDBusArgument arg = listRep.arguments().at(0).value<QDBusArgument>();
+    arg.beginArray();
+    while (!arg.atEnd()) {
+        QString sid, user, seat, path;
+        uint uid = 0;
+        arg.beginStructure();
+        arg >> sid >> uid >> user >> seat >> path;
+        arg.endStructure();
+        if (sid.isEmpty() || seat != QLatin1String("seat0")) {
+            continue;
+        }
+
+        QString sessClass;
+        QString sessState;
+        if (!path.isEmpty()) {
+            QDBusInterface sProps(QStringLiteral("org.freedesktop.login1"),
+                                  path,
+                                  QStringLiteral("org.freedesktop.DBus.Properties"),
+                                  QDBusConnection::systemBus());
+            const QDBusMessage stRep = sProps.call(QStringLiteral("Get"),
+                                                   QStringLiteral("org.freedesktop.login1.Session"),
+                                                   QStringLiteral("State"));
+            if (stRep.type() == QDBusMessage::ReplyMessage && !stRep.arguments().isEmpty()) {
+                sessState = stRep.arguments().at(0).value<QDBusVariant>().variant().toString();
+            }
+            const QDBusMessage clRep = sProps.call(QStringLiteral("Get"),
+                                                   QStringLiteral("org.freedesktop.login1.Session"),
+                                                   QStringLiteral("Class"));
+            if (clRep.type() == QDBusMessage::ReplyMessage && !clRep.arguments().isEmpty()) {
+                sessClass = clRep.arguments().at(0).value<QDBusVariant>().variant().toString();
+            }
+        }
+        if (sessState == QLatin1String("closing")) {
+            continue;
+        }
+        if (sessClass == QLatin1String("greeter")) {
+            if (out.greeterSessionId.isEmpty()) {
+                out.greeterSessionId = sid;
+            }
+            continue;
+        }
+        if (sid != curSessionId) {
+            if (out.otherUserSessionId.isEmpty()) {
+                out.otherUserSessionId = sid;
+            }
+            if (!targetUser.isEmpty() && user == targetUser && out.targetUserSessionId.isEmpty()) {
+                out.targetUserSessionId = sid;
+            }
+        }
+    }
+    arg.endArray();
+    return out;
+}
+
+bool activate_logind_session(const QString& sid) {
+    if (sid.isEmpty()) {
+        return false;
+    }
+    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
+                          QStringLiteral("/org/freedesktop/login1"),
+                          QStringLiteral("org.freedesktop.login1.Manager"),
+                          QDBusConnection::systemBus());
+    if (login1.isValid()) {
+        const QDBusMessage actRep = login1.call(QStringLiteral("ActivateSession"), sid);
+        if (actRep.type() != QDBusMessage::ErrorMessage) {
+            return true;
+        }
+        tinexus::log::warn("[lock] ActivateSession({}) D-Bus failed: {}",
+                           sid.toStdString(), actRep.errorMessage().toStdString());
+    }
+    if (QFileInfo::exists(QStringLiteral("/usr/bin/loginctl")) &&
+        QProcess::startDetached(QStringLiteral("/usr/bin/loginctl"), {QStringLiteral("activate"), sid})) {
+        return true;
+    }
+    return false;
+}
+
+bool switch_to_display_manager_greeter() {
+    QString seatPath = qEnvironmentVariable("XDG_SEAT_PATH").trimmed();
+    if (seatPath.isEmpty()) {
+        seatPath = QStringLiteral("/org/freedesktop/DisplayManager/Seat0");
+    }
+    QDBusInterface dmSeat(QStringLiteral("org.freedesktop.DisplayManager"),
+                          seatPath,
+                          QStringLiteral("org.freedesktop.DisplayManager.Seat"),
+                          QDBusConnection::systemBus());
+    if (!dmSeat.isValid()) {
+        return false;
+    }
+    const QDBusMessage rep = dmSeat.call(QStringLiteral("SwitchToGreeter"));
+    if (rep.type() == QDBusMessage::ErrorMessage) {
+        tinexus::log::warn("[lock] SwitchToGreeter({}) failed: {}",
+                           seatPath.toStdString(), rep.errorMessage().toStdString());
+        return false;
+    }
+    return true;
+}
 } // namespace
+
+void LockBridge::authenticate(const QString& password) {
+    if (m_isAuthenticating) return;
+
+    m_isAuthenticating = true;
+    m_actionError.clear();
+    m_authFailed = false;
+    emit actionErrorChanged();
+    emit authFailedChanged();
+    emit authStateChanged();
+
+    if (m_greeterMode && m_greetd) {
+        if (m_awaitingGreetdPrompt) {
+            m_awaitingGreetdPrompt = false;
+            if (!m_promptMessage.isEmpty() || m_promptIsVisible) {
+                m_promptMessage.clear();
+                m_promptIsVisible = false;
+                emit promptMessageChanged();
+            }
+            if (!m_greetd->postAuthMessageResponse(password, false)) {
+                m_isAuthenticating = false;
+                emit authStateChanged();
+            }
+            return;
+        }
+
+        m_greetd->cancelSession();
+        wipePendingSecret();
+        m_pendingGreetdSecret = password;
+        m_hasPendingGreetdSecret = true;
+        if (!m_greetd->createSession(m_username)) {
+            wipePendingSecret();
+            m_isAuthenticating = false;
+            emit authStateChanged();
+        }
+        return;
+    }
+
+    std::string pass = password.toStdString();
+    const std::string authUser = m_username.toStdString();
+    QString pamInfraErr;
+    bool success = verifyPam(authUser, pass, &pamInfraErr);
+    if (!pass.empty()) {
+        ::explicit_bzero(pass.data(), pass.size());
+    }
+
+    m_isAuthenticating = false;
+    emit authStateChanged();
+
+    if (success && m_username != m_sessionUser) {
+        m_authFailed = false;
+        m_actionError.clear();
+        emit authFailedChanged();
+        emit actionErrorChanged();
+
+        const LogindSeat0Sessions snap = query_seat0_sessions(m_username, resolve_current_session_id());
+        if (activate_logind_session(snap.targetUserSessionId)) {
+            return;
+        }
+        if (activate_logind_session(snap.greeterSessionId)) {
+            return;
+        }
+        if (switch_to_display_manager_greeter()) {
+            return;
+        }
+
+        m_actionError = QStringLiteral("Authenticated '%1'. No background session or Display Manager seat available for multi-VT switch.")
+                            .arg(m_username);
+        emit actionErrorChanged();
+        return;
+    }
+
+    if (success) {
+        m_authFailed = false;
+        m_actionError.clear();
+        emit authFailedChanged();
+        emit actionErrorChanged();
+        emit unlockSuccess();
+    } else if (!pamInfraErr.isEmpty()) {
+        m_authFailed = false;
+        m_actionError = pamInfraErr;
+        emit authFailedChanged();
+        emit actionErrorChanged();
+    } else {
+        m_actionError.clear();
+        m_authFailed = true;
+        emit actionErrorChanged();
+        emit authFailedChanged();
+    }
+}
+
+void LockBridge::onGreetdAuthMessage(int authMessageType, const QString& prompt) {
+    if (!m_greetd) return;
+    const auto msgType = static_cast<GreetdClient::AuthMessageType>(authMessageType);
+
+    if ((msgType == GreetdClient::AuthMessageType::Secret ||
+         msgType == GreetdClient::AuthMessageType::Visible) &&
+        m_hasPendingGreetdSecret) {
+        const QString secretCopy = m_pendingGreetdSecret;
+        wipePendingSecret();
+        if (!m_greetd->postAuthMessageResponse(secretCopy, false)) {
+            m_isAuthenticating = false;
+            emit authStateChanged();
+        }
+        return;
+    }
+
+    if (msgType == GreetdClient::AuthMessageType::Info) {
+        m_promptMessage = prompt;
+        m_promptIsVisible = false;
+        emit promptMessageChanged();
+        m_greetd->postAuthMessageResponse(QString(), true);
+        return;
+    }
+    if (msgType == GreetdClient::AuthMessageType::Error) {
+        m_actionError = prompt;
+        emit actionErrorChanged();
+        m_greetd->postAuthMessageResponse(QString(), true);
+        return;
+    }
+
+    // Secondary/interactive prompt requested
+    m_isAuthenticating = false;
+    m_awaitingGreetdPrompt = true;
+    m_promptMessage = prompt;
+    m_promptIsVisible = (msgType == GreetdClient::AuthMessageType::Visible);
+    emit promptMessageChanged();
+    emit authStateChanged();
+}
+
+void LockBridge::onGreetdAuthSucceeded() {
+    wipePendingSecret();
+    m_awaitingGreetdPrompt = false;
+    if (!m_promptMessage.isEmpty() || m_promptIsVisible) {
+        m_promptMessage.clear();
+        m_promptIsVisible = false;
+        emit promptMessageChanged();
+    }
+    if (!m_greetd) return;
+
+    const QStringList cmd = {QStringLiteral("/usr/bin/tinexus-session-start")};
+    const QStringList env = {
+        QStringLiteral("TINEXUS_GREETD_AUTHENTICATED=1"),
+        QStringLiteral("XDG_CURRENT_DESKTOP=Tinexus:wlroots"),
+        QStringLiteral("XDG_SESSION_TYPE=wayland")
+    };
+    if (!m_greetd->startSession(cmd, env)) {
+        m_isAuthenticating = false;
+        emit authStateChanged();
+    }
+}
+
+void LockBridge::onGreetdSessionStarted() {
+    wipePendingSecret();
+    m_isAuthenticating = false;
+    m_authFailed = false;
+    m_actionError.clear();
+    emit authStateChanged();
+    emit authFailedChanged();
+    emit actionErrorChanged();
+    emit unlockSuccess();
+}
+
+void LockBridge::onGreetdError(const QString& errorType, const QString& description) {
+    wipePendingSecret();
+    m_awaitingGreetdPrompt = false;
+    if (!m_promptMessage.isEmpty() || m_promptIsVisible) {
+        m_promptMessage.clear();
+        m_promptIsVisible = false;
+        emit promptMessageChanged();
+    }
+    m_isAuthenticating = false;
+    emit authStateChanged();
+
+    if (errorType == QLatin1String("auth_error")) {
+        m_actionError.clear();
+        m_authFailed = true;
+        emit actionErrorChanged();
+        emit authFailedChanged();
+    } else {
+        m_authFailed = false;
+        m_actionError = description.isEmpty() ? QStringLiteral("Authentication error") : description;
+        emit authFailedChanged();
+        emit actionErrorChanged();
+    }
+}
+
+void LockBridge::resetAuthFailed() {
+    if (m_authFailed) {
+        m_authFailed = false;
+        emit authFailedChanged();
+    }
+}
 
 void LockBridge::loadLocalUsers() {
     QVariantList users;
@@ -477,6 +707,16 @@ void LockBridge::selectLocalUser(const QString& username) {
         m_username = trimmed;
         emit activeUserChanged();
     }
+    if (m_greeterMode && m_greetd) {
+        m_greetd->cancelSession();
+        wipePendingSecret();
+        m_awaitingGreetdPrompt = false;
+        if (!m_promptMessage.isEmpty() || m_promptIsVisible) {
+            m_promptMessage.clear();
+            m_promptIsVisible = false;
+            emit promptMessageChanged();
+        }
+    }
     m_authFailed = false;
     m_actionError.clear();
     emit authFailedChanged();
@@ -493,68 +733,54 @@ void LockBridge::switchUser() {
     m_actionError.clear();
     emit actionErrorChanged();
 
-    // 1. LightDM / display-manager greeter switch if installed
-    if (QFileInfo::exists(QStringLiteral("/usr/bin/dm-tool")) &&
-        QProcess::startDetached(QStringLiteral("/usr/bin/dm-tool"), {QStringLiteral("switch-to-greeter")})) {
-        return;
-    }
-
-    const QString curSessionId = resolve_current_session_id();
-
-    // 2. If another active (non-closing) session exists on seat0, switch to it via logind / loginctl
-    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                          QStringLiteral("/org/freedesktop/login1"),
-                          QStringLiteral("org.freedesktop.login1.Manager"),
-                          QDBusConnection::systemBus());
-    if (login1.isValid()) {
-        QDBusMessage listRep = login1.call(QStringLiteral("ListSessions"));
-        if (listRep.type() == QDBusMessage::ReplyMessage && !listRep.arguments().isEmpty()) {
-            const QDBusArgument arg = listRep.arguments().at(0).value<QDBusArgument>();
-            arg.beginArray();
-            while (!arg.atEnd()) {
-                QString sid, user, seat, path;
-                uint uid = 0;
-                arg.beginStructure();
-                arg >> sid >> uid >> user >> seat >> path;
-                arg.endStructure();
-                if (!sid.isEmpty() && sid != curSessionId && seat == QStringLiteral("seat0")) {
-                    bool isClosing = false;
-                    if (!path.isEmpty()) {
-                        QDBusInterface sProps(QStringLiteral("org.freedesktop.login1"),
-                                              path,
-                                              QStringLiteral("org.freedesktop.DBus.Properties"),
-                                              QDBusConnection::systemBus());
-                        QDBusMessage stRep = sProps.call(QStringLiteral("Get"),
-                                                         QStringLiteral("org.freedesktop.login1.Session"),
-                                                         QStringLiteral("State"));
-                        if (stRep.type() == QDBusMessage::ReplyMessage && !stRep.arguments().isEmpty()) {
-                            const QString st = stRep.arguments().at(0).value<QDBusVariant>().variant().toString();
-                            if (st == QStringLiteral("closing")) {
-                                isClosing = true;
-                            }
-                        }
-                    }
-                    if (isClosing) continue;
-                    QDBusMessage actRep = login1.call(QStringLiteral("ActivateSession"), sid);
-                    if (actRep.type() != QDBusMessage::ErrorMessage) {
-                        arg.endArray();
-                        return;
-                    }
-                    if (QFileInfo::exists(QStringLiteral("/usr/bin/loginctl")) &&
-                        QProcess::startDetached(QStringLiteral("/usr/bin/loginctl"), {QStringLiteral("activate"), sid})) {
-                        arg.endArray();
-                        return;
-                    }
-                }
-            }
-            arg.endArray();
+    if (!m_greeterMode) {
+        const LogindSeat0Sessions snap = query_seat0_sessions(QString(), resolve_current_session_id());
+        if (activate_logind_session(snap.greeterSessionId)) {
+            return;
+        }
+        // Only jump straight to greeter when no other active session exists on seat0.
+        // If another user session is already active, open the inline switcher so users
+        // can pick either an active session or "Sign In Other User" via greeter.
+        if (snap.otherUserSessionId.isEmpty() && switch_to_display_manager_greeter()) {
+            return;
         }
     }
 
-    // 3. No external greeter/session active: open crash-free inline Account Switcher inside LockWindow
-    // (Never terminate the active compositor session!)
     loadLocalUsers();
     setSwitchUserMode(true);
+}
+
+void LockBridge::switchToGreeter() {
+    tinexus::log::info("[lock] Direct SwitchToGreeter requested");
+    m_actionError.clear();
+    emit actionErrorChanged();
+
+    const LogindSeat0Sessions snap = query_seat0_sessions(QString(), resolve_current_session_id());
+    if (activate_logind_session(snap.greeterSessionId)) {
+        setSwitchUserMode(false);
+        return;
+    }
+    if (switch_to_display_manager_greeter()) {
+        setSwitchUserMode(false);
+        return;
+    }
+    m_actionError = QStringLiteral("Unable to reach Display Manager greeter");
+    emit actionErrorChanged();
+}
+
+void LockBridge::logOut() {
+    tinexus::log::info("[lock] Log Out requested from lock screen");
+    m_actionError.clear();
+    emit actionErrorChanged();
+    if (!QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
+                                 {QStringLiteral("logout")})) {
+        const QString sid = resolve_current_session_id();
+        if (sid.isEmpty() || !QProcess::startDetached(QStringLiteral("/usr/bin/loginctl"),
+                                                      {QStringLiteral("terminate-session"), sid})) {
+            m_actionError = QStringLiteral("Unable to terminate session cleanly");
+            emit actionErrorChanged();
+        }
+    }
 }
 
 void LockBridge::reboot() {

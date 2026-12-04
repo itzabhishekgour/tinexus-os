@@ -10,8 +10,11 @@
 #include <QtCore/QTimer>
 #include <QtCore/QDateTime>
 #include <QtCore/QVariantList>
+#include <memory>
 
 namespace tinexus::lock {
+
+class GreetdClient;
 
 class LockBridge : public QObject {
     Q_OBJECT
@@ -30,10 +33,13 @@ class LockBridge : public QObject {
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
     Q_PROPERTY(bool switchUserMode READ switchUserMode WRITE setSwitchUserMode NOTIFY switchUserModeChanged)
     Q_PROPERTY(QVariantList localUsers READ localUsers NOTIFY localUsersChanged)
+    Q_PROPERTY(bool isGreeterMode READ isGreeterMode CONSTANT)
+    Q_PROPERTY(QString promptMessage READ promptMessage NOTIFY promptMessageChanged)
+    Q_PROPERTY(bool promptIsVisible READ promptIsVisible NOTIFY promptMessageChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
-    ~LockBridge() override = default;
+    ~LockBridge() override;
 
     QString currentTime()   const { return m_currentTime; }
     QString currentDate()   const { return m_currentDate; }
@@ -48,11 +54,16 @@ public:
     QString actionError()   const { return m_actionError; }
     bool    switchUserMode() const { return m_switchUserMode; }
     QVariantList localUsers() const { return m_localUsers; }
+    bool    isGreeterMode() const { return m_greeterMode; }
+    QString promptMessage() const { return m_promptMessage; }
+    bool    promptIsVisible() const { return m_promptIsVisible; }
     void    setSwitchUserMode(bool enabled);
 
     Q_INVOKABLE void authenticate(const QString& password);
     Q_INVOKABLE void resetAuthFailed();
     Q_INVOKABLE void switchUser();
+    Q_INVOKABLE void switchToGreeter();
+    Q_INVOKABLE void logOut();
     Q_INVOKABLE void selectLocalUser(const QString& username);
     Q_INVOKABLE void cancelSwitchUser();
     Q_INVOKABLE void reboot();
@@ -70,6 +81,7 @@ signals:
     void actionErrorChanged();
     void switchUserModeChanged();
     void localUsersChanged();
+    void promptMessageChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
@@ -79,11 +91,16 @@ public slots:
 
 private slots:
     void updateClock();
+    void onGreetdAuthMessage(int authMessageType, const QString& prompt);
+    void onGreetdAuthSucceeded();
+    void onGreetdSessionStarted();
+    void onGreetdError(const QString& errorType, const QString& description);
 
 private:
     bool verifyPam(const std::string& targetUser, const std::string& password, QString* infraErrorOut = nullptr);
     void loadLocalUsers();
     void setupDBus();
+    void wipePendingSecret();
 
     QString m_currentTime;
     QString m_currentDate;
@@ -91,6 +108,13 @@ private:
     QString m_username;
     QString m_wallpaperPath;          // live path
     QVariantList m_localUsers;
+    bool    m_greeterMode{false};
+    std::unique_ptr<GreetdClient> m_greetd;
+    QString m_pendingGreetdSecret;
+    bool    m_hasPendingGreetdSecret{false};
+    bool    m_awaitingGreetdPrompt{false};
+    QString m_promptMessage;
+    bool    m_promptIsVisible{false};
     bool    m_switchUserMode{false};
     bool    m_isAuthenticating{false};
     bool    m_authFailed{false};

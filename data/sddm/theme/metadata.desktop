@@ -1,0 +1,15 @@
+[SddmGreeterTheme]
+Name=Tinexus
+Description=Tinexus OS Native Wayland Greeter Theme
+Author=Tinexus Platform
+Copyright=Tinexus OS
+License=GPL-2.0-or-later
+Type=sddm-theme
+Version=1.0
+Website=https://github.com/itzabhishekgour/TinexusShell
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=translations
+Theme-Id=tinexus
+Theme-API=2.0
+QtVersion=6

@@ -3,9 +3,8 @@ Description=Tinexus Wayland Compositor (tinexus-comp)
 Documentation=https://github.com/itzabhishekgour/TinexusShell
 # Compositor must start after the graphics stack and input devices are probed.
 # systemd-udev-settle.service ensures DRM nodes (/dev/dri/card*) exist.
-After=dbus.service seatd.service tinexus-session-prep.service tinexus-hardware-env.service
-Requires=dbus.service tinexus-session-prep.service
-Wants=seatd.service
+After=dbus.service tinexus-hardware-env.service
+Requires=dbus.service
 Conflicts=getty@tty1.service
 # The rest of the session depends on this unit.
 PartOf=tinexus-session.target
@@ -30,10 +29,8 @@ EnvironmentFile=-/run/tinexus/env
 UnsetEnvironment=DISPLAY WAYLAND_DISPLAY
 ExecStartPre=+/bin/sh -c 'if [ -f /run/tinexus/env ]; then sed -i "/^DISPLAY=/d;/^WAYLAND_DISPLAY=/d" /run/tinexus/env 2>/dev/null || true; fi'
 
-# Additional Wayland/seatd settings that are compositor-specific.
-Environment="LIBSEAT_BACKEND=seatd"
-Environment="SEATD_SOCK=/run/seatd.sock"
-Environment="XDG_VTNR=1"
+# Additional Wayland/logind settings that are compositor-specific.
+Environment="LIBSEAT_BACKEND=logind"
 Environment="WLR_LOG_LEVEL=info"
 Environment="LANG=C.UTF-8"
 Environment="LC_ALL=C.UTF-8"

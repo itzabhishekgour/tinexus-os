@@ -23,16 +23,26 @@ int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("lock");
     tinexus::log::info("tinexus-lock starting (Qt6)...");
 
-    // Single-instance guard
+    const bool greeterMode = !qEnvironmentVariable("GREETD_SOCK").trimmed().isEmpty();
+    for (int i = 1; i < argc; ++i) {
+        if (QString::fromUtf8(argv[i]) == QStringLiteral("--greeter")) {
+            tinexus::log::info("[lock] Launching in greetd greeter mode");
+        }
+    }
+
+    // Single-instance guard (skip lock contention in dedicated greetd greeter session)
     tinexus::common::RuntimePaths::ensure_runtime_dir();
-    std::string lock_path = tinexus::common::RuntimePaths::get_app_lock_path("tinexus-lock");
-    int lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lock_fd >= 0) {
-        int res = ::flock(lock_fd, LOCK_EX | LOCK_NB);
-        if (res != 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
-            tinexus::log::warn("[lock] tinexus-lock is already active; exiting secondary instance.");
-            ::close(lock_fd);
-            return 0;
+    int lock_fd = -1;
+    if (!greeterMode) {
+        std::string lock_path = tinexus::common::RuntimePaths::get_app_lock_path("tinexus-lock");
+        lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (lock_fd >= 0) {
+            int res = ::flock(lock_fd, LOCK_EX | LOCK_NB);
+            if (res != 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
+                tinexus::log::warn("[lock] tinexus-lock is already active; exiting secondary instance.");
+                ::close(lock_fd);
+                return 0;
+            }
         }
     }
 

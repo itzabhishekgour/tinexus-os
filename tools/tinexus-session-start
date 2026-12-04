@@ -1,0 +1,77 @@
+#!/bin/bash
+set -euo pipefail
+
+if [ -f /run/tinexus/env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /run/tinexus/env
+    set +a
+fi
+
+export LIBSEAT_BACKEND="logind"
+export XDG_SESSION_TYPE="wayland"
+export XDG_CURRENT_DESKTOP="Tinexus:wlroots"
+export XDG_SESSION_CLASS="user"
+export LANG="${LANG:-C.UTF-8}"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
+# Mark session as pre-authenticated only when launched by Display Manager (SDDM/greetd)
+if [ -n "${XDG_SESSION_PATH:-}" ] || [ -n "${GREETD_SOCK:-}" ]; then
+    export TINEXUS_DM_AUTHENTICATED=1
+fi
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/tinexus"
+chmod 0700 "$XDG_RUNTIME_DIR"
+
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    elif command -v dbus-run-session >/dev/null 2>&1; then
+        exec dbus-run-session -- /usr/bin/tinexus-session-start
+    fi
+fi
+
+unset DISPLAY WAYLAND_DISPLAY
+
+/usr/bin/tinexus-comp &
+COMP_PID=$!
+SERV_PID=""
+
+cleanup_session() {
+    if [ -n "$SERV_PID" ] && kill -0 "$SERV_PID" 2>/dev/null; then
+        kill -TERM "$SERV_PID" 2>/dev/null || true
+        wait "$SERV_PID" 2>/dev/null || true
+    fi
+    if kill -0 "$COMP_PID" 2>/dev/null; then
+        kill -TERM "$COMP_PID" 2>/dev/null || true
+        wait "$COMP_PID" 2>/dev/null || true
+    fi
+}
+trap cleanup_session EXIT INT TERM HUP
+
+for _ in $(seq 1 100); do
+    if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
+        break
+    fi
+    if ! kill -0 "$COMP_PID" 2>/dev/null; then
+        exit 1
+    fi
+    sleep 0.05
+done
+
+export WAYLAND_DISPLAY="wayland-0"
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
+fi
+
+/usr/bin/tinexus-serviced &
+SERV_PID=$!
+
+while kill -0 "$COMP_PID" 2>/dev/null && kill -0 "$SERV_PID" 2>/dev/null; do
+    sleep 0.25
+done
+cleanup_session
+exit 0

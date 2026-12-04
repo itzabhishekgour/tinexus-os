@@ -2589,6 +2589,13 @@ void ShellBridge::powerLock() {
     }
 }
 
+void ShellBridge::requestLogout() {
+    tinexus::log::info("[Shell] Executing session Log Out");
+    closeAllFlyouts();
+    QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
+                            {QStringLiteral("logout")});
+}
+
 void ShellBridge::closeAptUpdate() {
     if (m_aptProcess && m_aptProcess->state() != QProcess::NotRunning) {
         m_aptProcess->terminate();

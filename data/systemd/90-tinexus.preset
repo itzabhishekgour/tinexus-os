@@ -1,12 +1,14 @@
 # Tinexus Desktop Platform Systemd Unit Presets
-# Enables the desktop session target and core session services by default
-enable tinexus-session.target
-enable tinexus-session-prep.service
+# SDDM (DisplayServer=wayland) + systemd-logind manages seat0 multi-VT sessions
+enable sddm.service
 enable tinexus-splash.service
 enable tinexus-hardware-env.service
-enable seatd.service
-enable tinexus-comp.service
-enable tinexus-serviced.service
+disable greetd.service
+disable seatd.service
+disable tinexus-session.target
+disable tinexus-session-prep.service
+disable tinexus-comp.service
+disable tinexus-serviced.service
 disable tinexus-shell.service
 disable tinexus-dock.service
 disable getty@tty1.service

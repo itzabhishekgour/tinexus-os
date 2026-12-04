@@ -33,6 +33,7 @@ public:
     virtual void query_output_composite_info(struct wlr_output* output, OutputCompositeInfo& out_info) = 0;
     virtual bool has_active_overlay_animations() const = 0;
     virtual void step_overlay_animations(double dt) = 0;
+    virtual bool is_session_active() const noexcept { return true; }
 };
 
 class TinexusOutput {

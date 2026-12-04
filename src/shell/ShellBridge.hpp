@@ -233,6 +233,7 @@ public:
     Q_INVOKABLE void powerShutdown();
     Q_INVOKABLE void powerSleep();
     Q_INVOKABLE void powerLock();
+    Q_INVOKABLE void requestLogout();
     Q_INVOKABLE void requestAptUpdate();
     Q_INVOKABLE void closeAptUpdate();
 
