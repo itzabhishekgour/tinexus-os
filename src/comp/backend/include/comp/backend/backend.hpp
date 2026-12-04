@@ -4,6 +4,7 @@
 #include <string>
 #include <memory>
 #include "comp/window/window_state.hpp"
+#include "ipcd/protocol/display_protocol.hpp"
 
 struct wl_display;
 
@@ -38,6 +39,8 @@ public:
     virtual void select_alttab_index(uint8_t /*index*/, bool /*commit*/) noexcept {}
     virtual bool restore_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool minimize_window_by_app_id(const std::string& app_id) noexcept { return false; }
+    virtual bool move_window_to_workspace(uint64_t /*window_id*/, uint32_t /*target_workspace_id*/) noexcept { return false; }
+    virtual void fill_workspace_windows_payload(tinexus::ipcd::protocol::WorkspaceWindowsPayload& /*out*/) const noexcept {}
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }
     virtual bool toggle_launcher() noexcept { return false; }
     virtual void update_dock_icon_position(const std::string& app_id, int32_t x, int32_t y,
@@ -46,6 +49,7 @@ public:
                                          float corner_radius, bool visible) noexcept {}
     virtual void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
                                              float corner_radius, bool visible) noexcept {}
+    virtual void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept {}
     virtual bool apply_display_config(const std::string& connector,
                                       int32_t width,
                                       int32_t height,
