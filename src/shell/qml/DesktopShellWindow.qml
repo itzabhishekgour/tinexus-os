@@ -30,6 +30,19 @@ Window {
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
     readonly property bool appGridActive: typeof bridge !== "undefined" && (bridge.appGridOpen || appGridOverlayHost.animatingVisible)
+    readonly property bool activeSpaceFullscreenNow: typeof bridge !== "undefined" && bridge.activeSpaceFullscreen
+    readonly property bool fullscreenBarHidden: activeSpaceFullscreenNow && !anyFlyoutVisible && !(typeof bridge !== "undefined" && bridge.fullscreenBarPeeking)
+
+    onAnyFlyoutOpenChanged: {
+        if (!anyFlyoutOpen && activeSpaceFullscreenNow && !topBarHover.hovered) {
+            fsPeekHideTimer.restart();
+        }
+    }
+    onFullscreenBarHiddenChanged: {
+        if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+            bridge.syncOverlayGeometry();
+        }
+    }
 
     // Keep baseline layer-shell height at 620px for popovers/Aura Hub without swapchain churn,
     // and expand cleanly to full output bounds when the full-screen AppGridOverview opens.
@@ -343,17 +356,64 @@ Window {
             }
         }
 
-        // ── Top Bar (32px baseline, slides smoothly up off-screen when AppGrid opens) ──
+        // ── 1px Top-Edge Peek Sensor (Reveals TopBar in Dedicated Fullscreen Spaces) ──
+        Item {
+            id: fullscreenPeekEdge
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            z: 25
+            visible: rootWindow.activeSpaceFullscreenNow && !rootWindow.anyFlyoutOpen
+
+            HoverHandler {
+                enabled: fullscreenPeekEdge.visible
+                onHoveredChanged: {
+                    if (hovered && typeof bridge !== "undefined") {
+                        fsPeekHideTimer.stop();
+                        bridge.setFullscreenBarPeeking(true);
+                    }
+                }
+            }
+        }
+
+        Timer {
+            id: fsPeekHideTimer
+            interval: 450
+            repeat: false
+            onTriggered: {
+                if (typeof bridge !== "undefined" &&
+                    rootWindow.activeSpaceFullscreenNow &&
+                    !topBarHover.hovered &&
+                    !rootWindow.anyFlyoutOpen) {
+                    bridge.setFullscreenBarPeeking(false);
+                }
+            }
+        }
+
+        // ── Top Bar (32px baseline, slides smoothly up off-screen in AppGrid or Fullscreen Space) ──
         TopBar {
             id: topBar
             z: 20
             readonly property bool appGridOpenNow: typeof bridge !== "undefined" && bridge.appGridOpen
-            y: appGridOpenNow ? -height : 0
-            opacity: appGridOpenNow ? 0.0 : 1.0
+            y: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? -height : 0
+            opacity: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? 0.0 : 1.0
             anchors.left: parent.left
             anchors.right: parent.right
             Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
             Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuint } }
+
+            HoverHandler {
+                id: topBarHover
+                enabled: rootWindow.activeSpaceFullscreenNow
+                onHoveredChanged: {
+                    if (hovered) {
+                        fsPeekHideTimer.stop();
+                    } else if (!rootWindow.anyFlyoutOpen && typeof bridge !== "undefined" && bridge.fullscreenBarPeeking) {
+                        fsPeekHideTimer.restart();
+                    }
+                }
+            }
         }
 
         // ── Full-Screen Frosted App Grid Overview Host ──────────────

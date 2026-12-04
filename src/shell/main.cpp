@@ -184,13 +184,28 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // 1. Always mask the top bar unless full-screen AppGridOverview has yielded TopBar
+            const bool anyFlyoutActive =
+                bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.appGridOpen() ||
+                bridge.calendarOpen() || bridge.notificationsOpen() ||
+                bridge.volumeFlyoutOpen() || bridge.brightnessFlyoutOpen() ||
+                bridge.wifiFlyoutOpen() || bridge.auraHubOpen() ||
+                bridge.clipboardHistoryOpen() ||
+                bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
+                bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
+            const bool fsHideTopBar =
+                bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive;
+
+            // 1. Mask TopBar: 32px normally, 1px top-edge peek strip in Dedicated Fullscreen Space, hidden in AppGridOverview
             if (!appGridVisible) {
-                mask += QRect(0, 0, w, kBarH);
+                mask += QRect(0, 0, w, fsHideTopBar ? 1 : kBarH);
             }
 
             // 2. Dynamic geometry for open or closing-animation flyouts (including AuraStatusPopover)
-            auto addFlyoutItemMask = [window, w, &mask](const char* objName, const QRect& fallbackRect, bool isOpen) {
+            QRegion blurMask;
+            if (!appGridVisible && !fsHideTopBar) {
+                blurMask += QRect(0, 0, w, kBarH);
+            }
+            auto addFlyoutItemMask = [window, w, &mask, &blurMask](const char* objName, const QRect& fallbackRect, bool isOpen) {
                 bool added = false;
                 if (auto* item = window->findChild<QQuickItem*>(QString::fromLatin1(objName))) {
                     if (item->isVisible() && item->width() > 0.0 && item->height() > 0.0) {
@@ -216,6 +231,7 @@ int main(int argc, char* argv[]) {
                             const QRect clipped = QRect(rx, ry, rw, rh).intersected(bounds);
                             if (!clipped.isEmpty()) {
                                 mask += clipped;
+                                blurMask += clipped;
                             }
                             added = true;
                         } else if (host && !isOpen) {
@@ -226,11 +242,13 @@ int main(int argc, char* argv[]) {
                 }
                 if (!added && isOpen) {
                     mask += fallbackRect;
+                    blurMask += fallbackRect;
                 }
             };
 
             if (appGridVisible) {
                 mask = QRegion(0, 0, w, std::max(1, window->height()));
+                blurMask = mask;
             } else {
                 addFlyoutItemMask("auraStatusPopover", QRect(cx - 210, 36, 420, 84), bridge.notchExpanded());
                 addFlyoutItemMask("logoFlyout",   QRect(8, 36, 224, 274),        bridge.logoMenuOpen());
@@ -248,7 +266,7 @@ int main(int argc, char* argv[]) {
             }
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
-            const int desiredExcl = appGridVisible ? -1 : kBarH;
+            const int desiredExcl = appGridVisible ? -1 : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
             if (desiredExcl != lastExclusiveZone) {
                 lastExclusiveZone = desiredExcl;
                 if (auto* lsShell = LayerShellQt::Window::get(window)) {
@@ -291,7 +309,7 @@ int main(int argc, char* argv[]) {
 
             window->setMask(mask);
             window->requestUpdate();
-            bridge.syncBlurRegion(mask);
+            bridge.syncBlurRegion(blurMask);
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
             if (wantExclusiveKb && !window->isActive()) {
                 window->requestActivate();
@@ -329,6 +347,12 @@ int main(int argc, char* argv[]) {
 
         // Re-apply whenever AuraStatusCapsule popover expands or collapses
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::notchExpandedChanged,
+                         window, scheduleInputMask);
+
+        // Re-apply when active Space enters/leaves Dedicated Fullscreen Space or peeks
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::workspaceStateChanged,
+                         window, scheduleInputMask);
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::fullscreenBarPeekingChanged,
                          window, scheduleInputMask);
 
         // Re-apply when QML flyout loaders / spring animations settle
