@@ -1,4 +1,5 @@
 #include "settings/settings_daemon.hpp"
+#include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
 #include <iostream>
 #include <csignal>
@@ -14,9 +15,7 @@ int main() {
     tinexus::log::set_component_name("settings");
     tinexus::log::info("Starting Tinexus Settings Daemon (tinexus-settings)...");
 
-    const char* home = std::getenv("HOME");
-    std::filesystem::path config_path = home ? std::filesystem::path(home) / ".config/tinexus/settings.toml"
-                                             : std::filesystem::path("/home/user/.config/tinexus/settings.toml");
+    std::filesystem::path config_path(tinexus::common::settings_toml_path());
 
     if (!tinexus::settings::SettingsDaemon::instance().initialize(config_path)) {
         tinexus::log::error("Failed to initialize Settings Daemon!");
