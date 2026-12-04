@@ -413,15 +413,13 @@ static const struct wl_registry_listener registry_listener = {
     }
 
     const char* candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png",
+        "/usr/share/tinexus/wallpapers/tinexus-glass-light.png",
         "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
         "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
-        "/usr/share/backgrounds/tinexus-lake-dark.png",
-        "/usr/share/backgrounds/emerald-matrix.png",
-        "/usr/share/backgrounds/tinexus-default.jpg",
-        "/usr/share/backgrounds/tinexus-os-primary.jpg",
-        "/usr/share/backgrounds/sunset-gradient.png",
-        "assets/wallpaper/tinexus-lake-dark.png",
-        "assets/wallpaper/emerald-matrix.png"
+        "/usr/share/backgrounds/tinexus-glass-dark.png",
+        "assets/wallpaper/tinexus-glass-dark.png",
+        "assets/wallpaper/tinexus-lake-dark.png"
     };
     for (const char* cand : candidates) {
         if (fs::exists(cand, ec) && !ec) {
@@ -429,7 +427,7 @@ static const struct wl_registry_listener registry_listener = {
         }
     }
 
-    return "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png";
+    return "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png";
 }
 
 
@@ -487,12 +485,12 @@ static void render_and_commit(OutputSurface& out, const std::string& path) {
     }
     if (!loaded) {
         const char* fallbacks[] = {
+            "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png",
+            "/usr/share/tinexus/wallpapers/tinexus-glass-light.png",
             "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
             "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
-            "/usr/share/backgrounds/emerald-matrix.png",
-            "/usr/share/backgrounds/tinexus-default.jpg",
-            "assets/wallpaper/tinexus-lake-dark.png",
-            "assets/wallpaper/emerald-matrix.png"
+            "assets/wallpaper/tinexus-glass-dark.png",
+            "assets/wallpaper/tinexus-lake-dark.png"
         };
         for (const char* fb : fallbacks) {
             if (g_provider.load(fb)) {
@@ -546,6 +544,7 @@ static uint64_t                          g_worker_generation = 0;
 static std::string                       g_last_requested_path;
 static wallpaper::FitMode                g_last_requested_mode = wallpaper::FitMode::Fill;
 static bool                              g_has_requested_state = false;
+static bool                              g_worker_busy = false;
 
 static void start_crossfade_with_buffer(OutputSurface& out, const std::string& new_path,
                                         uint16_t fade_ms, const wallpaper::WallpaperBuffer& new_buf) {
@@ -588,6 +587,15 @@ static bool queue_async_transition(const std::string& path, wallpaper::FitMode m
                                    bool dynamic, uint16_t fade_ms, bool force = false) {
     if (!force && g_has_requested_state &&
         path == g_last_requested_path && mode == g_last_requested_mode) {
+        bool inflight_or_ready = false;
+        {
+            std::lock_guard<std::mutex> lock(g_worker_mutex);
+            if ((g_pending_worker_job && g_pending_worker_job->path == path) ||
+                (g_ready_worker_job && g_ready_worker_job->path == path) ||
+                g_worker_busy) {
+                inflight_or_ready = true;
+            }
+        }
         bool already_matches = true;
         for (const auto& [_, out] : g_outputs) {
             if (!out.configured || out.phys_w == 0) continue;
@@ -597,7 +605,7 @@ static bool queue_async_transition(const std::string& path, wallpaper::FitMode m
                 break;
             }
         }
-        if (already_matches) {
+        if (already_matches || inflight_or_ready) {
             log::debug("[wallpaper] Deduplicated redundant transition to '{}'", path);
             return false;
         }
@@ -843,6 +851,7 @@ int main() {
                 if (!g_running.load(std::memory_order_acquire)) break;
                 job = std::move(g_pending_worker_job);
                 g_pending_worker_job.reset();
+                g_worker_busy = true;
             }
             if (!job) continue;
 
@@ -850,12 +859,12 @@ int main() {
             bool loaded = !resolved.empty() && worker_provider.load(resolved);
             if (!loaded) {
                 const char* fallbacks[] = {
+                    "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png",
+                    "/usr/share/tinexus/wallpapers/tinexus-glass-light.png",
                     "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
                     "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
-                    "/usr/share/backgrounds/emerald-matrix.png",
-                    "/usr/share/backgrounds/tinexus-default.jpg",
-                    "assets/wallpaper/tinexus-lake-dark.png",
-                    "assets/wallpaper/emerald-matrix.png"
+                    "assets/wallpaper/tinexus-glass-dark.png",
+                    "assets/wallpaper/tinexus-lake-dark.png"
                 };
                 for (const char* fb : fallbacks) {
                     if (worker_provider.load(fb)) {
@@ -873,6 +882,7 @@ int main() {
             }
             {
                 std::lock_guard<std::mutex> lock(g_worker_mutex);
+                g_worker_busy = false;
                 if (!g_pending_worker_job.has_value()) {
                     g_ready_worker_job = std::move(job);
                     if (g_worker_eventfd >= 0) {
