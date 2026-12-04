@@ -65,10 +65,13 @@ class ShellBridge : public QObject {
     Q_PROPERTY(int activeSpacesCount READ activeSpacesCount NOTIFY workspaceStateChanged)
     Q_PROPERTY(bool activeSpaceFullscreen READ activeSpaceFullscreen NOTIFY workspaceStateChanged)
     Q_PROPERTY(QString activeSpaceLabel READ activeSpaceLabel NOTIFY workspaceStateChanged)
+    Q_PROPERTY(QVariantList workspaceCardsModel READ workspaceCardsModel NOTIFY workspaceCardsChanged)
+    Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY appearanceChanged)
 
     // Flyout & Dialog Visibility States
     Q_PROPERTY(bool logoMenuOpen READ logoMenuOpen WRITE setLogoMenuOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool appMenuOpen READ appMenuOpen WRITE setAppMenuOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool appGridOpen READ appGridOpen WRITE setAppGridOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool calendarOpen READ calendarOpen WRITE setCalendarOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool notificationsOpen READ notificationsOpen WRITE setNotificationsOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool volumeFlyoutOpen READ volumeFlyoutOpen WRITE setVolumeFlyoutOpen NOTIFY flyoutStateChanged)
@@ -99,6 +102,7 @@ class ShellBridge : public QObject {
 
     Q_PROPERTY(QVariantList notifications READ notifications NOTIFY notificationsChanged)
     Q_PROPERTY(QVariantList applicationsList READ applicationsList NOTIFY applicationsListChanged)
+    Q_PROPERTY(QVariantList appGridModel READ appGridModel NOTIFY applicationsListChanged)
 
     // Dynamic Toast Notification Properties
     Q_PROPERTY(bool toastVisible READ toastVisible WRITE setToastVisible NOTIFY toastVisibleChanged)
@@ -156,9 +160,12 @@ public:
     int activeSpacesCount() const { return m_activeSpacesCount; }
     bool activeSpaceFullscreen() const { return m_activeSpaceFullscreen; }
     QString activeSpaceLabel() const { return m_activeSpaceLabel; }
+    QVariantList workspaceCardsModel() const { return m_workspaceCardsModel; }
+    QString wallpaperPath() const { return m_wallpaperPath; }
 
     bool logoMenuOpen() const { return m_logoMenuOpen; }
     bool appMenuOpen() const { return m_appMenuOpen; }
+    bool appGridOpen() const { return m_appGridOpen; }
     bool calendarOpen() const { return m_calendarOpen; }
     bool notificationsOpen() const { return m_notificationsOpen; }
     bool volumeFlyoutOpen() const { return m_volumeFlyoutOpen; }
@@ -189,6 +196,7 @@ public:
 
     QVariantList notifications() const { return m_notifications; }
     QVariantList applicationsList() const { return m_applicationsList; }
+    QVariantList appGridModel() const { return m_appGridModel; }
 
     bool toastVisible() const { return m_toastVisible; }
     QString toastTitle() const { return m_toastTitle; }
@@ -206,6 +214,7 @@ public:
     void setNotchExpanded(bool exp);
     void setLogoMenuOpen(bool open);
     void setAppMenuOpen(bool open);
+    void setAppGridOpen(bool open);
     void setCalendarOpen(bool open);
     void setNotificationsOpen(bool open);
     void setVolumeFlyoutOpen(bool open);
@@ -231,6 +240,7 @@ public:
     Q_INVOKABLE void closeAllFlyouts();
     Q_INVOKABLE void toggleLogoMenu();
     Q_INVOKABLE void toggleAppMenu();
+    Q_INVOKABLE void toggleAppGrid();
     Q_INVOKABLE void toggleCalendar();
     Q_INVOKABLE void toggleNotifications();
     Q_INVOKABLE void toggleVolume();
@@ -267,6 +277,10 @@ public:
     Q_INVOKABLE void syncOverlayGeometry();
     Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
+    Q_INVOKABLE void moveWindowToWorkspace(const QString& windowIdStr, int workspaceId);
+    Q_INVOKABLE void launchAppInWorkspace(const QString& execCmd, int workspaceId);
+    Q_INVOKABLE void requestWorkspaceSnapshot();
+    Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);
     Q_INVOKABLE void selectAltTabIndex(int index, bool commit = false);
     Q_INVOKABLE void evaluateBatteryWarnings(int pct, bool charging);
     Q_INVOKABLE void toggleDarkMode();
@@ -303,6 +317,7 @@ signals:
     void brightnessChanged();
     void activeAppChanged();
     void workspaceStateChanged();
+    void workspaceCardsChanged();
     void flyoutStateChanged();
     void clipboardHistoryChanged();
     void bluetoothChanged();
@@ -369,11 +384,17 @@ private:
     QString m_activeAppName{QStringLiteral("")};
     QString m_activeWindowTitle{QStringLiteral("")};
     QString m_logoUrl;
+    void rebuildWorkspaceCards();
     int     m_activeWorkspaceId{1};
     int     m_activeWorkspaceSlot{1};
     int     m_activeSpacesCount{1};
+    int     m_desktopCount{4};
     bool    m_activeSpaceFullscreen{false};
     QString m_activeSpaceLabel{QStringLiteral("Desktop 1")};
+    QVariantList m_workspaceWindowsRaw;
+    QVariantList m_workspaceCardsModel;
+    int     m_wsOutputW{1920};
+    int     m_wsOutputH{1080};
 
     QLocalSocket* m_ipcSocket{nullptr};
     QTimer        m_ipcReconnectTimer;
@@ -391,6 +412,7 @@ private:
 
     bool    m_logoMenuOpen{false};
     bool    m_appMenuOpen{false};
+    bool    m_appGridOpen{false};
     bool    m_calendarOpen{false};
     bool    m_notificationsOpen{false};
     bool    m_volumeFlyoutOpen{false};
@@ -421,6 +443,7 @@ private:
 
     QVariantList m_notifications;
     QVariantList m_applicationsList;
+    QVariantList m_appGridModel;
     QTimer       m_clockTimer;
     QTimer       m_batteryTimer;
     QTimer       m_audioTimer;
@@ -447,11 +470,14 @@ private:
     QRegion m_lastBlurRegion;
     bool    m_blurEnabled{true};
     int     m_blurRadius{28};
+    bool    m_lastAppGridBlurActive{false};
+    float   m_lastAppGridBlurOpacity{-1.0f};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int     m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
     QString m_themeMode{QStringLiteral("Dark")};
     bool    m_darkMode{true};
+    QString m_wallpaperPath;
     bool    m_alttabVisible{false};
     int     m_alttabIndex{0};
     QVariantList m_alttabEntries;
