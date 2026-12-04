@@ -19,19 +19,19 @@ namespace tinexus::common {
 
 inline std::string resolve_default_wallpaper_path(bool dark_mode) {
     const char* dark_candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png",
+        "/usr/share/backgrounds/tinexus-glass-dark.png",
         "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
-        "/usr/share/backgrounds/tinexus-lake-dark.png",
-        "/usr/share/backgrounds/emerald-matrix.png",
-        "assets/wallpaper/tinexus-lake-dark.png",
-        "assets/wallpaper/emerald-matrix.png"
+        "assets/wallpaper/tinexus-glass-dark.png",
+        "assets/wallpaper/tinexus-lake-dark.png"
     };
     const char* light_candidates[] = {
+        "/usr/share/tinexus/wallpapers/tinexus-glass-light.png",
+        "/usr/share/backgrounds/tinexus-glass-light.png",
         "/usr/share/tinexus/wallpapers/tinexus-lake-light.png",
-        "/usr/share/backgrounds/tinexus-lake-light.png",
-        "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png",
-        "/usr/share/backgrounds/emerald-matrix.png",
-        "assets/wallpaper/tinexus-lake-light.png",
-        "assets/wallpaper/emerald-matrix.png"
+        "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png",
+        "assets/wallpaper/tinexus-glass-light.png",
+        "assets/wallpaper/tinexus-lake-light.png"
     };
     const auto* cands = dark_mode ? dark_candidates : light_candidates;
     const size_t count = dark_mode ? 5 : 6;
@@ -42,8 +42,8 @@ inline std::string resolve_default_wallpaper_path(bool dark_mode) {
         }
     }
     return dark_mode
-        ? "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
-        : "/usr/share/tinexus/wallpapers/tinexus-lake-light.png";
+        ? "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
+        : "/usr/share/tinexus/wallpapers/tinexus-glass-light.png";
 }
 
 inline void write_current_wallpaper_runtime(const std::string& path) {
