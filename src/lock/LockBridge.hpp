@@ -9,6 +9,7 @@
 #include <QtCore/QString>
 #include <QtCore/QTimer>
 #include <QtCore/QDateTime>
+#include <QtCore/QVariantList>
 
 namespace tinexus::lock {
 
@@ -17,7 +18,7 @@ class LockBridge : public QObject {
 
     Q_PROPERTY(QString currentTime   READ currentTime   NOTIFY timeChanged)
     Q_PROPERTY(QString currentDate   READ currentDate   NOTIFY timeChanged)
-    Q_PROPERTY(QString username      READ username      CONSTANT)
+    Q_PROPERTY(QString username      READ username      NOTIFY activeUserChanged)
     Q_PROPERTY(bool   isAuthenticating READ isAuthenticating NOTIFY authStateChanged)
     Q_PROPERTY(bool   authFailed     READ authFailed    NOTIFY authFailedChanged)
     // Live wallpaper path — updated instantly via io.tinexus.shell.Wallpaper.WallpaperChanged
@@ -27,6 +28,8 @@ class LockBridge : public QObject {
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
     Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
+    Q_PROPERTY(bool switchUserMode READ switchUserMode WRITE setSwitchUserMode NOTIFY switchUserModeChanged)
+    Q_PROPERTY(QVariantList localUsers READ localUsers NOTIFY localUsersChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
@@ -43,14 +46,20 @@ public:
     int     accentIndex()   const { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
     QString actionError()   const { return m_actionError; }
+    bool    switchUserMode() const { return m_switchUserMode; }
+    QVariantList localUsers() const { return m_localUsers; }
+    void    setSwitchUserMode(bool enabled);
 
     Q_INVOKABLE void authenticate(const QString& password);
     Q_INVOKABLE void resetAuthFailed();
     Q_INVOKABLE void switchUser();
+    Q_INVOKABLE void selectLocalUser(const QString& username);
+    Q_INVOKABLE void cancelSwitchUser();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
 
 signals:
+    void activeUserChanged();
     void timeChanged();
     void authStateChanged();
     void authFailedChanged();
@@ -59,6 +68,8 @@ signals:
     void wallpaperPathChanged();
     void appearanceChanged();
     void actionErrorChanged();
+    void switchUserModeChanged();
+    void localUsersChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
@@ -70,13 +81,17 @@ private slots:
     void updateClock();
 
 private:
-    bool verifyPam(const std::string& password);
+    bool verifyPam(const std::string& targetUser, const std::string& password, QString* infraErrorOut = nullptr);
+    void loadLocalUsers();
     void setupDBus();
 
     QString m_currentTime;
     QString m_currentDate;
+    QString m_sessionUser;
     QString m_username;
     QString m_wallpaperPath;          // live path
+    QVariantList m_localUsers;
+    bool    m_switchUserMode{false};
     bool    m_isAuthenticating{false};
     bool    m_authFailed{false};
     QTimer  m_clockTimer;
