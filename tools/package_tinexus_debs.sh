@@ -216,7 +216,7 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy desktop shell and session binaries
-for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-switch-login tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$DESK_DIR/usr/bin/"
         chmod 0755 "$DESK_DIR/usr/bin/$b"
@@ -225,6 +225,9 @@ for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexu
         chmod 0755 "$DESK_DIR/usr/bin/$b"
     fi
 done
+if [ -f "$DESK_DIR/usr/bin/tinexus-switch-login" ]; then
+    chmod 4755 "$DESK_DIR/usr/bin/tinexus-switch-login"
+fi
 
 # Copy desktop shell QML components
 for comp in common dock shell launcher lock polkit-agent; do
@@ -250,12 +253,14 @@ if [ -d "$PROJECT_DIR/data/udev" ]; then
     chmod 0644 "$DESK_DIR/etc/udev/rules.d/"*.rules 2>/dev/null || true
 fi
 
-# Stage polkit authorization rules (poweroff, reboot, suspend)
-mkdir -p "$DESK_DIR/etc/polkit-1/rules.d"
+# Stage polkit authorization rules & actions (poweroff, reboot, suspend, user admin)
+mkdir -p "$DESK_DIR/etc/polkit-1/rules.d" "$DESK_DIR/usr/share/polkit-1/actions"
 if [ -d "$PROJECT_DIR/data/polkit" ]; then
     cp -f "$PROJECT_DIR/data/polkit/"*.rules "$DESK_DIR/etc/polkit-1/rules.d/" 2>/dev/null || true
+    cp -f "$PROJECT_DIR/data/polkit/"*.policy "$DESK_DIR/usr/share/polkit-1/actions/" 2>/dev/null || true
     chmod 0755 "$DESK_DIR/etc/polkit-1/rules.d"
     chmod 0644 "$DESK_DIR/etc/polkit-1/rules.d/"*.rules 2>/dev/null || true
+    chmod 0644 "$DESK_DIR/usr/share/polkit-1/actions/"*.policy 2>/dev/null || true
 fi
 
 # Fonts
@@ -295,6 +300,9 @@ if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo-32.png" ]; then
 fi
 if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.svg" ]; then
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.svg" "$DESK_DIR/usr/share/icons/hicolor/scalable/apps/tinexus-logo.svg"
+fi
+if [ -f "$PROJECT_DIR/assets/icons/tinexus-settings.svg" ]; then
+    cp -L "$PROJECT_DIR/assets/icons/tinexus-settings.svg" "$DESK_DIR/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg"
 fi
 
 # System Audio Assets & Sounds
@@ -367,7 +375,7 @@ Description: Tinexus Core User Applications
  Terminal Emulator, Text Editor, Photo Viewer, and Calculator.
 EOF
 
-for b in tinexus-settings-ui tinexus-files tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
+for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
     if [ -f "$BIN_DIR/$b" ]; then
         cp -L "$BIN_DIR/$b" "$APPS_DIR/usr/bin/"
         chmod 0755 "$APPS_DIR/usr/bin/$b"
@@ -456,7 +464,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-settings.desktop" << 'EOF'
 Name=Settings
 Comment=Tinexus System Settings
 Exec=/usr/bin/tinexus-settings-ui
-Icon=preferences-system
+Icon=tinexus-settings
 Terminal=false
 Type=Application
 Categories=System;Settings;
