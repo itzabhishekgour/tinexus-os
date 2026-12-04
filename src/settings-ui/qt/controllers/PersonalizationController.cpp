@@ -455,12 +455,12 @@ void PersonalizationController::scanWallpapers() {
     const bool dm = darkMode();
     int colorIdx = 0;
 
-    // Sort complete dynamic pairs so tinexus-lake appears first, then tinexus-glass, then remaining pairs
+    // Sort complete dynamic pairs so tinexus-glass appears first (default), then tinexus-lake, then remaining pairs
     std::stable_sort(pairOrder.begin(), pairOrder.end(), [](const PairAccum& a, const PairAccum& b) {
         auto rank = [](const QString& s) {
             const QString low = s.toLower();
-            if (low == QLatin1String("tinexus-lake")) return 0;
-            if (low == QLatin1String("tinexus-glass")) return 1;
+            if (low == QLatin1String("tinexus-glass")) return 0;
+            if (low == QLatin1String("tinexus-lake")) return 1;
             return 2;
         };
         const int ra = rank(a.slug);
@@ -502,17 +502,6 @@ void PersonalizationController::scanWallpapers() {
     }
 
     if (m_wallpapers.isEmpty()) {
-        QVariantMap lake;
-        lake[QStringLiteral("name")] = QStringLiteral("Tinexus Lake");
-        lake[QStringLiteral("lightPath")] = QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
-        lake[QStringLiteral("darkPath")] = QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
-        lake[QStringLiteral("path")] = dm
-            ? QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-dark.png")
-            : QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
-        lake[QStringLiteral("isDynamic")] = true;
-        lake[QStringLiteral("previewColor")] = QStringLiteral("#121b2d");
-        m_wallpapers.append(lake);
-
         QVariantMap glass;
         glass[QStringLiteral("name")] = QStringLiteral("Tinexus Glass");
         glass[QStringLiteral("lightPath")] = QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-glass-light.png");
@@ -524,21 +513,16 @@ void PersonalizationController::scanWallpapers() {
         glass[QStringLiteral("previewColor")] = QStringLiteral("#18223c");
         m_wallpapers.append(glass);
 
-        const struct WallDef { const char* name; const char* fileName; const char* color; } defaults[] = {
-            {"Emerald Matrix", "emerald-matrix.png", "#0f2f2e"},
-            {"Sunset Gradient", "sunset-gradient.png", "#4a1d36"}
-        };
-        for (const auto& w : defaults) {
-            const QString p = QStringLiteral("/usr/share/tinexus/wallpapers/") + QString::fromLatin1(w.fileName);
-            QVariantMap map;
-            map[QStringLiteral("name")] = QString::fromLatin1(w.name);
-            map[QStringLiteral("path")] = p;
-            map[QStringLiteral("lightPath")] = p;
-            map[QStringLiteral("darkPath")] = p;
-            map[QStringLiteral("isDynamic")] = false;
-            map[QStringLiteral("previewColor")] = QString::fromLatin1(w.color);
-            m_wallpapers.append(map);
-        }
+        QVariantMap lake;
+        lake[QStringLiteral("name")] = QStringLiteral("Tinexus Lake");
+        lake[QStringLiteral("lightPath")] = QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
+        lake[QStringLiteral("darkPath")] = QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-dark.png");
+        lake[QStringLiteral("path")] = dm
+            ? QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-dark.png")
+            : QStringLiteral("/usr/share/tinexus/wallpapers/tinexus-lake-light.png");
+        lake[QStringLiteral("isDynamic")] = true;
+        lake[QStringLiteral("previewColor")] = QStringLiteral("#121b2d");
+        m_wallpapers.append(lake);
     }
 
     if (m_selectedWallpaperIndex >= 0 && m_selectedWallpaperIndex < m_wallpapers.size()) {
