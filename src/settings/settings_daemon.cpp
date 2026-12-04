@@ -33,18 +33,9 @@ namespace tinexus::settings {
 // ─────────────────────────────────────────────────────────────────────────────
 namespace {
 
-/// Resolve the settings.toml path cleanly, with no hardcoded usernames.
+/// Resolve the settings.toml path cleanly, aligned with common::settings_toml_path().
 [[nodiscard]] std::filesystem::path resolve_config_path() {
-    const char* xdg = std::getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        return std::filesystem::path(xdg) / "tinexus/settings.toml";
-    }
-    const char* home = std::getenv("HOME");
-    if (home && home[0] != '\0') {
-        return std::filesystem::path(home) / ".config/tinexus/settings.toml";
-    }
-    // System-wide fallback — no username, no hardcoded UID
-    return std::filesystem::path("/etc/tinexus/settings.toml");
+    return std::filesystem::path(tinexus::common::settings_toml_path());
 }
 
 void notify_compositor_settings_reload() {
@@ -165,32 +156,43 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
     bool switched_wallpaper_dynamic = false;
     uint8_t switched_wallpaper_mode = 0;
 
+    auto apply_theme_value = [&](std::string_view val) {
+        std::string norm;
+        const bool dm = tinexus::common::resolve_dark_mode_for_theme(val, &norm);
+        settings.theme = norm;
+        settings.accent_color = tinexus::common::accent_variant(settings.accent_index, dm).primary;
+        if (settings.wallpaper_light_path.empty() && settings.wallpaper_dark_path.empty()) {
+            settings.wallpaper_light_path = tinexus::common::resolve_default_wallpaper_path(false);
+            settings.wallpaper_dark_path = tinexus::common::resolve_default_wallpaper_path(true);
+        }
+        const std::string& candidate = dm ? settings.wallpaper_dark_path : settings.wallpaper_light_path;
+        const std::string resolved = !candidate.empty() ? candidate : settings.wallpaper_path;
+        switched_wallpaper_dynamic = (!settings.wallpaper_light_path.empty() &&
+                                      !settings.wallpaper_dark_path.empty() &&
+                                      settings.wallpaper_light_path != settings.wallpaper_dark_path);
+        if (!resolved.empty()) {
+            std::error_code ec;
+            if (std::filesystem::exists(resolved, ec) && !ec) {
+                const bool changed_path = (resolved != settings.wallpaper_path);
+                settings.wallpaper_path = resolved;
+                if (changed_path || switched_wallpaper_dynamic) {
+                    switched_wallpaper_path = resolved;
+                    theme_switched_wallpaper = true;
+                    if (settings.wallpaper_mode == "fit") switched_wallpaper_mode = 1;
+                    else if (settings.wallpaper_mode == "center") switched_wallpaper_mode = 2;
+                    else if (settings.wallpaper_mode == "tile") switched_wallpaper_mode = 3;
+                    else if (settings.wallpaper_mode == "stretch") switched_wallpaper_mode = 4;
+                }
+            }
+        }
+    };
+
     if (type == SD_BUS_TYPE_STRING) {
         const char* val = nullptr;
         sd_bus_message_read(m, "s", &val);
         if (val) {
             if (k == "theme" || k == "theme_mode" || k == "currenttheme") {
-                std::string norm;
-                const bool dm = tinexus::common::resolve_dark_mode_for_theme(val, &norm);
-                settings.theme = norm;
-                settings.accent_color = tinexus::common::accent_variant(settings.accent_index, dm).primary;
-                const std::string& candidate = dm ? settings.wallpaper_dark_path : settings.wallpaper_light_path;
-                const std::string resolved = !candidate.empty() ? candidate : settings.wallpaper_path;
-                switched_wallpaper_dynamic = (!settings.wallpaper_light_path.empty() &&
-                                              !settings.wallpaper_dark_path.empty() &&
-                                              settings.wallpaper_light_path != settings.wallpaper_dark_path);
-                if (!resolved.empty() && resolved != settings.wallpaper_path) {
-                    std::error_code ec;
-                    if (std::filesystem::exists(resolved, ec) && !ec) {
-                        settings.wallpaper_path = resolved;
-                        switched_wallpaper_path = resolved;
-                        theme_switched_wallpaper = true;
-                        if (settings.wallpaper_mode == "fit") switched_wallpaper_mode = 1;
-                        else if (settings.wallpaper_mode == "center") switched_wallpaper_mode = 2;
-                        else if (settings.wallpaper_mode == "tile") switched_wallpaper_mode = 3;
-                        else if (settings.wallpaper_mode == "stretch") switched_wallpaper_mode = 4;
-                    }
-                }
+                apply_theme_value(val);
             } else if (k == "wallpaper_light_path") {
                 settings.wallpaper_light_path = val;
                 const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
@@ -255,7 +257,10 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         int val = 0;
         sd_bus_message_read(m, "b", &val);
         const bool b = (val != 0);
-        if (k == "night_light") settings.night_light = b;
+        if (k == "dark_mode") {
+            apply_theme_value(b ? "Dark" : "Light");
+        }
+        else if (k == "night_light") settings.night_light = b;
         else if (k == "vrr_enabled") settings.vrr_enabled = b;
         else if (k == "lock_on_sleep") settings.lock_on_sleep = b;
         else if (k == "pam_auth") settings.pam_auth = b;
@@ -277,7 +282,7 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
     ConfigStore::instance().update_settings(settings);
     ConfigStore::instance().save_settings_atomic(resolve_config_path());
 
-    const bool is_theme_key = (k == "theme" || k == "theme_mode" || k == "currenttheme");
+    const bool is_theme_key = (k == "theme" || k == "theme_mode" || k == "currenttheme" || k == "dark_mode");
     const bool is_accent_key = (k == "accent" || k == "accent_color" || k == "accentcolor" || k == "accent_index");
     if (is_theme_key) {
         const bool effective_dark = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
@@ -294,7 +299,11 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
 
     SettingsDaemon::instance().broadcast_settings_changed(k);
     if (is_theme_key) {
+        SettingsDaemon::instance().broadcast_settings_changed("theme");
         SettingsDaemon::instance().broadcast_settings_changed("accent_color");
+        if (theme_switched_wallpaper) {
+            SettingsDaemon::instance().broadcast_settings_changed("wallpaper_path");
+        }
     }
 
     if (k == "screen_timeout_min" || k == "sleep_after_min" || k == "lock_on_sleep" || is_theme_key || is_accent_key) {
@@ -707,6 +716,12 @@ bool SettingsDaemon::update_theme(const std::string& new_theme) {
 
     auto settings = ConfigStore::instance().get_settings();
     settings.theme = new_theme;
+    const bool dm = tinexus::common::resolve_dark_mode_for_theme(new_theme);
+    settings.accent_color = tinexus::common::accent_variant(settings.accent_index, dm).primary;
+    const std::string& candidate = dm ? settings.wallpaper_dark_path : settings.wallpaper_light_path;
+    if (!candidate.empty()) {
+        settings.wallpaper_path = candidate;
+    }
     ConfigStore::instance().update_settings(settings);
 
     if (ConfigStore::instance().save_settings_atomic(resolve_config_path())) {
