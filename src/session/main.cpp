@@ -1,11 +1,17 @@
 #include "common/logger.hpp"
 #include "common/AppearanceUtils.hpp"
+#include "common/AudioUtils.hpp"
+#include "common/BacklightUtils.hpp"
+#include "common/HardwareConfig.hpp"
+#include "common/DBusNames.hpp"
 #include "session/env_bootstrap.hpp"
 #include "session/sleep_inhibitor.hpp"
+#include <array>
 #include <iostream>
 #include <fstream>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -19,6 +25,7 @@
 #include <chrono>
 #include <unordered_map>
 #include <sstream>
+#include <libudev.h>
 #include <systemd/sd-bus.h>
 #include <systemd/sd-login.h>
 
@@ -487,8 +494,184 @@ int main(int argc, char* argv[]) {
     // Sync initial XDG Portal (color-scheme) & GTK dark/light preference before launching portals/apps
     tinexus::common::sync_system_portal_theme(tinexus::common::load_appearance_settings().dark_mode);
 
+    // Apply initial/persisted display brightness immediately (without overwriting user config)
+    {
+        const auto hw_cfg = tinexus::hardware::HardwareConfig::load();
+        tinexus::hardware::BacklightUtils::set_brightness_percent(hw_cfg.brightness, /*persist=*/false, /*throttle=*/false);
+        log::info("[Session] Applied initial display brightness: {}%", hw_cfg.brightness);
+    }
+
+    // Ensure GVfs daemon is warmed up for MTP phone / removable volume mounting in tinexus-files
+    if (fs::exists("/usr/libexec/gvfsd") && !is_process_running_comm("gvfsd")) {
+        pid_t gvfs_pid = fork();
+        if (gvfs_pid == 0) {
+            ::setsid();
+            execl("/usr/libexec/gvfsd", "gvfsd", nullptr);
+            _exit(127);
+        }
+        if (gvfs_pid > 0) {
+            log::info("[Session] Started gvfsd (PID={})", gvfs_pid);
+        }
+    }
+
+    // Restore persisted power_profile_idx (0=Power Saver, 1=Balanced, 2=Performance) on login
+    std::thread([]() {
+        int saved_idx = -1;
+        for (const auto& cfg_p : {
+                 fs::path(tinexus::common::settings_toml_path()),
+                 fs::path("/etc/tinexus/settings.toml")}) {
+            std::error_code ec;
+            if (!fs::exists(cfg_p, ec)) continue;
+            std::ifstream in(cfg_p);
+            std::string line;
+            while (in.is_open() && std::getline(in, line)) {
+                auto eq = line.find('=');
+                if (eq == std::string::npos) continue;
+                std::string k = line.substr(0, eq);
+                auto a = k.find_first_not_of(" \t");
+                auto b = k.find_last_not_of(" \t");
+                if (a == std::string::npos) continue;
+                k = k.substr(a, b - a + 1);
+                if (k == "power_profile_idx") {
+                    try {
+                        saved_idx = std::clamp(std::stoi(line.substr(eq + 1)), 0, 2);
+                    } catch (...) {}
+                    break;
+                }
+            }
+            if (saved_idx >= 0) break;
+        }
+        if (saved_idx < 0) return;
+
+        const char* mode = (saved_idx == 0) ? "power-saver" : (saved_idx == 2 ? "performance" : "balanced");
+        bool applied = false;
+        sd_bus* sbus = nullptr;
+        if (::sd_bus_open_system(&sbus) >= 0 && sbus) {
+            sd_bus_error err = SD_BUS_ERROR_NULL;
+            int r = ::sd_bus_call_method(
+                sbus,
+                "net.hadess.PowerProfiles",
+                "/net/hadess/PowerProfiles",
+                "org.freedesktop.DBus.Properties",
+                "Set",
+                &err,
+                nullptr,
+                "ssv",
+                "net.hadess.PowerProfiles",
+                "ActiveProfile",
+                "s",
+                mode);
+            applied = (r >= 0);
+            ::sd_bus_error_free(&err);
+            if (!applied) {
+                sd_bus_error err2 = SD_BUS_ERROR_NULL;
+                r = ::sd_bus_call_method(
+                    sbus,
+                    tinexus::common::dbus::service::Supervisor,
+                    tinexus::common::dbus::path::Supervisor,
+                    tinexus::common::dbus::interface::Supervisor,
+                    "SetPowerProfile",
+                    &err2,
+                    nullptr,
+                    "s",
+                    mode);
+                applied = (r >= 0);
+                ::sd_bus_error_free(&err2);
+            }
+            ::sd_bus_unref(sbus);
+        }
+        if (!applied && fs::exists("/usr/bin/powerprofilesctl")) {
+            pid_t p = ::fork();
+            if (p == 0) {
+                ::execl("/usr/bin/powerprofilesctl", "powerprofilesctl", "set", mode, nullptr);
+                ::_exit(127);
+            }
+            if (p > 0) {
+                int st = 0;
+                while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+            }
+        }
+        log::info("[Session] Restored power profile '{}' (idx={})", mode, saved_idx);
+    }).detach();
+
     // Ensure xdg-desktop-portal-gtk, xdg-desktop-portal-wlr, xdg-desktop-portal & Polkit authentication agent are running
-    auto launch_bg_if_absent = [](const char* comm, const char* bin_path) {
+    // Wait for PipeWire + WirePlumber readiness first so ScreenCast portal binds and initial master volume applies cleanly.
+    if (fs::exists("/usr/bin/pipewire")) {
+        if (wait_for_socket_ready(runtime_dir / "pipewire-0", 3000)) {
+            log::info("[Session] PipeWire socket ready at {}", (runtime_dir / "pipewire-0").string());
+        } else {
+            log::warn("[Session] Timed out waiting for PipeWire socket; continuing portal launch.");
+        }
+        wait_for_socket_ready(runtime_dir / "pulse" / "native", 1500);
+
+        // Apply saved/default master audio volume now that PipeWire + WirePlumber default sink is registering
+        std::thread([]() {
+            const auto hw_cfg = tinexus::hardware::HardwareConfig::load();
+            if (!hw_cfg.muted && fs::exists("/usr/bin/amixer")) {
+                const auto cards = tinexus::hardware::AudioUtils::get_sound_cards();
+                if (!cards.empty()) {
+                    const std::string cid = std::to_string(tinexus::hardware::AudioUtils::detect_primary_card_id());
+                    const std::string ctrl = tinexus::hardware::AudioUtils::detect_primary_control();
+                    for (const char* c : {ctrl.c_str(), "Master", "Speaker", "Headphone", "PCM"}) {
+                        pid_t ap = ::fork();
+                        if (ap == 0) {
+                            ::execl("/usr/bin/amixer", "amixer", "-c", cid.c_str(), "sset", c, "unmute", "-q", nullptr);
+                            ::_exit(127);
+                        }
+                        if (ap > 0) {
+                            int st = 0;
+                            while (::waitpid(ap, &st, 0) < 0 && errno == EINTR) {}
+                        }
+                    }
+                }
+            }
+
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                if (fs::exists("/usr/bin/wpctl")) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                }
+                const auto devs = tinexus::hardware::AudioUtils::get_output_devices();
+                if (!devs.empty() && devs[0] != "No Audio Output Devices Available" &&
+                    devs[0].find("Dummy Output") == std::string::npos) {
+                    break;
+                }
+            }
+            tinexus::hardware::AudioUtils::set_volume_percent(hw_cfg.volume, /*persist=*/false, /*throttle=*/false);
+            if (hw_cfg.muted && !tinexus::hardware::AudioUtils::is_muted()) {
+                tinexus::hardware::AudioUtils::toggle_mute(/*persist=*/false);
+            }
+            log::info("[Session] Applied PipeWire master volume: {}% (muted={})", hw_cfg.volume, hw_cfg.muted);
+        }).detach();
+    }
+
+    auto dbus_has_name = [](const char* bus_name) -> bool {
+        sd_bus* sbus = nullptr;
+        if (::sd_bus_open_user(&sbus) < 0 || !sbus) {
+            if (sbus) ::sd_bus_unref(sbus);
+            return false;
+        }
+        sd_bus_message* reply = nullptr;
+        int has_owner = 0;
+        int r = ::sd_bus_call_method(
+            sbus,
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            nullptr,
+            &reply,
+            "s",
+            bus_name);
+        if (r >= 0 && reply) {
+            ::sd_bus_message_read(reply, "b", &has_owner);
+        }
+        if (reply) ::sd_bus_message_unref(reply);
+        ::sd_bus_unref(sbus);
+        return has_owner != 0;
+    };
+
+    std::vector<pid_t> aux_bg_pids;
+    auto launch_bg_if_absent = [&aux_bg_pids](const char* comm, const char* bin_path) {
         if (!fs::exists(bin_path) || is_process_running_comm(comm)) return;
         pid_t pid = fork();
         if (pid == 0) {
@@ -497,11 +680,18 @@ int main(int argc, char* argv[]) {
             _exit(127);
         }
         if (pid > 0) {
+            aux_bg_pids.push_back(pid);
             log::info("[Session] Started {} (PID={})", comm, pid);
         }
     };
     launch_bg_if_absent("xdg-desktop-portal-gtk", "/usr/libexec/xdg-desktop-portal-gtk");
     launch_bg_if_absent("xdg-desktop-portal-wlr", "/usr/libexec/xdg-desktop-portal-wlr");
+    for (int i = 0; i < 30; ++i) {
+        if (dbus_has_name("org.freedesktop.impl.portal.desktop.wlr")) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     launch_bg_if_absent("xdg-desktop-portal", "/usr/libexec/xdg-desktop-portal");
     launch_bg_if_absent("tinexus-polkit-agent", "/usr/bin/tinexus-polkit-agent");
 
@@ -643,6 +833,124 @@ int main(int argc, char* argv[]) {
 
     log::info("[Session] All desktop shell components launched.");
 
+    // USB storage & MTP phone hotplug monitor (auto-mount MTP via GVfs + play connect/disconnect chimes)
+    std::thread usb_monitor_thread([runtime_dir]() {
+        struct udev* udev = ::udev_new();
+        if (!udev) return;
+        struct udev_monitor* mon = ::udev_monitor_new_from_netlink(udev, "udev");
+        if (!mon) {
+            ::udev_unref(udev);
+            return;
+        }
+        ::udev_monitor_filter_add_match_subsystem_devtype(mon, "usb", "usb_device");
+        ::udev_monitor_filter_add_match_subsystem_devtype(mon, "block", "partition");
+        ::udev_monitor_enable_receiving(mon);
+        const int mon_fd = ::udev_monitor_get_fd(mon);
+        const auto start_tp = std::chrono::steady_clock::now();
+        auto last_add_chime = start_tp - std::chrono::seconds(5);
+        auto last_rem_chime = start_tp - std::chrono::seconds(5);
+
+        auto try_mount_mtp_uris = []() {
+            if (!fs::exists("/usr/bin/gio")) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(800));
+            int pfd[2]{-1, -1};
+            if (::pipe2(pfd, O_CLOEXEC) != 0) return;
+            pid_t p = ::fork();
+            if (p == 0) {
+                ::close(pfd[0]);
+                ::dup2(pfd[1], STDOUT_FILENO);
+                ::close(pfd[1]);
+                ::execl("/usr/bin/gio", "gio", "mount", "-li", nullptr);
+                ::_exit(127);
+            }
+            ::close(pfd[1]);
+            std::string listing;
+            if (p > 0) {
+                std::array<char, 512> buf{};
+                for (;;) {
+                    ssize_t n = ::read(pfd[0], buf.data(), buf.size());
+                    if (n > 0) listing.append(buf.data(), static_cast<size_t>(n));
+                    else if (n < 0 && errno == EINTR) continue;
+                    else break;
+                }
+                int st = 0;
+                while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+            }
+            ::close(pfd[0]);
+
+            std::istringstream iss(listing);
+            std::string line;
+            while (std::getline(iss, line)) {
+                size_t pos = line.find("mtp://");
+                if (pos == std::string::npos) pos = line.find("gphoto2://");
+                if (pos == std::string::npos) continue;
+                size_t end = line.find_first_of(" \t\r\n'", pos);
+                std::string uri = (end == std::string::npos) ? line.substr(pos) : line.substr(pos, end - pos);
+                if (uri.empty()) continue;
+                pid_t mp = ::fork();
+                if (mp == 0) {
+                    int devnull = ::open("/dev/null", O_RDWR);
+                    if (devnull >= 0) {
+                        ::dup2(devnull, STDIN_FILENO);
+                        ::dup2(devnull, STDOUT_FILENO);
+                        ::dup2(devnull, STDERR_FILENO);
+                        if (devnull > 2) ::close(devnull);
+                    }
+                    ::execl("/usr/bin/gio", "gio", "mount", uri.c_str(), nullptr);
+                    ::_exit(127);
+                }
+                if (mp > 0) {
+                    int mst = 0;
+                    while (::waitpid(mp, &mst, 0) < 0 && errno == EINTR) {}
+                }
+            }
+        };
+
+        while (!g_shutdown_requested) {
+            struct pollfd pfd{};
+            pfd.fd = mon_fd;
+            pfd.events = POLLIN;
+            int pr = ::poll(&pfd, 1, 300);
+            if (pr <= 0) continue;
+            struct udev_device* dev = ::udev_monitor_receive_device(mon);
+            if (!dev) continue;
+            const char* action = ::udev_device_get_action(dev);
+            const char* subsys = ::udev_device_get_subsystem(dev);
+            const auto now = std::chrono::steady_clock::now();
+            const bool past_boot_grace = (now - start_tp) > std::chrono::seconds(3);
+
+            if (action && past_boot_grace) {
+                if (std::strcmp(action, "add") == 0) {
+                    if (subsys && std::strcmp(subsys, "usb") == 0) {
+                        const char* id_mtp = ::udev_device_get_property_value(dev, "ID_MTP_DEVICE");
+                        const char* id_media = ::udev_device_get_property_value(dev, "ID_MEDIA_PLAYER");
+                        const char* devnum = ::udev_device_get_property_value(dev, "DEVNUM");
+                        const bool maybe_phone = (id_mtp && std::strcmp(id_mtp, "1") == 0) ||
+                                                 (id_media && *id_media != '\0') ||
+                                                 (devnum && *devnum != '\0');
+                        if (maybe_phone) {
+                            std::thread(try_mount_mtp_uris).detach();
+                        }
+                    }
+                    if ((now - last_add_chime) > std::chrono::milliseconds(650) &&
+                        !tinexus::hardware::AudioUtils::is_muted()) {
+                        last_add_chime = now;
+                        tinexus::hardware::AudioUtils::play_chime("device-added.wav");
+                    }
+                } else if (std::strcmp(action, "remove") == 0) {
+                    if ((now - last_rem_chime) > std::chrono::milliseconds(650) &&
+                        !tinexus::hardware::AudioUtils::is_muted()) {
+                        last_rem_chime = now;
+                        tinexus::hardware::AudioUtils::play_chime("device-removed.wav");
+                    }
+                }
+            }
+            ::udev_device_unref(dev);
+        }
+        ::udev_monitor_unref(mon);
+        ::udev_unref(udev);
+    });
+
 
     // Supervision loop: reap zombies & monitor daemons until shutdown signal
     struct sigaction sa{};
@@ -750,11 +1058,15 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Terminate all managed session components rapidly without respawning
-    if (g_shutdown_requested && !g_managed_components.empty()) {
-        log::info("[Session] Shutdown signal received — terminating {} managed children...", g_managed_components.size());
+    // Terminate all managed session components & auxiliary portals cleanly without respawning
+    if (g_shutdown_requested && (!g_managed_components.empty() || !aux_bg_pids.empty())) {
+        log::info("[Session] Shutdown signal received — terminating {} managed children and {} portals/agents...",
+                  g_managed_components.size(), aux_bg_pids.size());
         for (const auto& [cpid, _] : g_managed_components) {
             if (cpid > 0) ::kill(cpid, SIGTERM);
+        }
+        for (pid_t apid : aux_bg_pids) {
+            if (apid > 0) ::kill(apid, SIGTERM);
         }
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
         while (!g_managed_components.empty() && std::chrono::steady_clock::now() < deadline) {
@@ -769,11 +1081,21 @@ int main(int argc, char* argv[]) {
         for (const auto& [cpid, _] : g_managed_components) {
             if (cpid > 0) ::kill(cpid, SIGKILL);
         }
+        for (pid_t apid : aux_bg_pids) {
+            if (apid > 0) ::kill(apid, SIGKILL);
+        }
         for (const auto& [cpid, _] : g_managed_components) {
             if (cpid > 0) ::waitpid(cpid, nullptr, WNOHANG);
         }
+        for (pid_t apid : aux_bg_pids) {
+            if (apid > 0) ::waitpid(apid, nullptr, WNOHANG);
+        }
     }
     sleep_inhibitor.stop();
+    g_shutdown_requested = 1;
+    if (usb_monitor_thread.joinable()) {
+        usb_monitor_thread.join();
+    }
 
     return 0;
 }

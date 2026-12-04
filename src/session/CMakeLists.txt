@@ -12,12 +12,14 @@ target_include_directories(tinexus-session PRIVATE
 
 find_package(PkgConfig QUIET)
 pkg_check_modules(SYSTEMD QUIET libsystemd)
+pkg_check_modules(UDEV REQUIRED IMPORTED_TARGET libudev)
 
 target_link_libraries(tinexus-session PRIVATE
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers
     systemd
+    PkgConfig::UDEV
 )
 
 install(TARGETS tinexus-session RUNTIME DESTINATION bin)

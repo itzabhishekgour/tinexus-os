@@ -19,8 +19,10 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QStorageInfo>
+#include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <fcntl.h>
+#include <unistd.h>
 #include <algorithm>
 #include <filesystem>
 #include <set>
@@ -324,6 +326,7 @@ QVariantList FilesBridge::sidebarLocations() const {
         QString deviceNode;
         QString sizeStr;
         bool canEject{false};
+        QString iconName{QStringLiteral("drive-removable-media")};
     };
     QList<ExternalEntry> externalVolumes;
     std::set<QString> seenPaths;
@@ -411,6 +414,47 @@ QVariantList FilesBridge::sidebarLocations() const {
         }
     }
 
+    // GVfs user-space mounts (Android MTP / File Transfer, PTP cameras, GIO shares)
+    const QString rtDir = qEnvironmentVariable("XDG_RUNTIME_DIR",
+                                               QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid())));
+    const QString gvfsRoot = rtDir + QStringLiteral("/gvfs");
+    QDir gvfsDir(gvfsRoot);
+    if (gvfsDir.exists()) {
+        const auto gvfsEntries = gvfsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const auto& ge : gvfsEntries) {
+            const QString clean = QDir::cleanPath(ge.absoluteFilePath());
+            if (!seenPaths.insert(clean).second) continue;
+            const QString rawName = ge.fileName();
+            QString friendly = rawName;
+            bool isPhone = false;
+            if (friendly.startsWith(QStringLiteral("mtp:host="))) {
+                friendly = friendly.mid(9);
+                isPhone = true;
+            } else if (friendly.startsWith(QStringLiteral("gphoto2:host="))) {
+                friendly = friendly.mid(13);
+                isPhone = true;
+            } else {
+                const qsizetype eq = friendly.indexOf(QLatin1Char('='));
+                if (eq >= 0) friendly = friendly.mid(eq + 1);
+            }
+            friendly = QUrl::fromPercentEncoding(friendly.toUtf8());
+            friendly.replace(QLatin1Char('_'), QLatin1Char(' '));
+            friendly = friendly.simplified();
+            if (friendly.isEmpty()) friendly = isPhone ? QStringLiteral("Mobile Device") : rawName;
+
+            QStorageInfo st(clean);
+            const QString szStr = (st.isValid() && st.bytesTotal() > 0) ? formatVolumeSize(st.bytesTotal()) : QString();
+            externalVolumes.push_back(ExternalEntry{
+                friendly,
+                clean,
+                rawName,
+                szStr,
+                true,
+                isPhone ? QStringLiteral("smartphone") : QStringLiteral("drive-removable-media")
+            });
+        }
+    }
+
     if (!externalVolumes.isEmpty()) {
         addLoc(QStringLiteral("EXTERNAL STORAGE"), QString(), QString(), true);
         for (const auto& ev : externalVolumes) {
@@ -418,7 +462,7 @@ QVariantList FilesBridge::sidebarLocations() const {
                    ev.path,
                    QStringLiteral("archive"),
                    false,
-                   QStringLiteral("drive-removable-media"),
+                   ev.iconName,
                    ev.canEject,
                    ev.deviceNode,
                    ev.sizeStr);
@@ -442,10 +486,14 @@ void FilesBridge::setupStorageMonitor() {
     });
 
     const QString userName = qEnvironmentVariable("USER");
+    const QString rtDir = qEnvironmentVariable("XDG_RUNTIME_DIR",
+                                               QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid())));
     QStringList watchDirs = {
         QStringLiteral("/media"),
         QStringLiteral("/run/media"),
         QStringLiteral("/mnt"),
+        rtDir,
+        rtDir + QStringLiteral("/gvfs"),
     };
     if (!userName.isEmpty()) {
         watchDirs << (QStringLiteral("/media/") + userName)
@@ -455,6 +503,26 @@ void FilesBridge::setupStorageMonitor() {
         if (QFileInfo(dir).isDir() && !m_mediaWatcher.directories().contains(dir)) {
             m_mediaWatcher.addPath(dir);
         }
+    }
+
+    auto sessBus = QDBusConnection::sessionBus();
+    if (sessBus.isConnected()) {
+        sessBus.connect(
+            QStringLiteral("org.gtk.vfs.Daemon"),
+            QStringLiteral("/org/gtk/vfs/mounttracker"),
+            QStringLiteral("org.gtk.vfs.MountTracker"),
+            QStringLiteral("Mounted"),
+            this,
+            SLOT(onStorageMountsChanged())
+        );
+        sessBus.connect(
+            QStringLiteral("org.gtk.vfs.Daemon"),
+            QStringLiteral("/org/gtk/vfs/mounttracker"),
+            QStringLiteral("org.gtk.vfs.MountTracker"),
+            QStringLiteral("Unmounted"),
+            this,
+            SLOT(onStorageMountsChanged())
+        );
     }
 
     // Monitor kernel /proc/self/mountinfo POLLPRI/POLLERR events for instant mount/unmount updates
@@ -489,10 +557,14 @@ void FilesBridge::setupStorageMonitor() {
 
 void FilesBridge::onStorageMountsChanged() {
     const QString userName = qEnvironmentVariable("USER");
+    const QString rtDir = qEnvironmentVariable("XDG_RUNTIME_DIR",
+                                               QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid())));
     for (const auto& dir : {
              QStringLiteral("/media"),
              QStringLiteral("/run/media"),
              QStringLiteral("/mnt"),
+             rtDir,
+             rtDir + QStringLiteral("/gvfs"),
              userName.isEmpty() ? QString() : (QStringLiteral("/media/") + userName),
              userName.isEmpty() ? QString() : (QStringLiteral("/run/media/") + userName),
          }) {
