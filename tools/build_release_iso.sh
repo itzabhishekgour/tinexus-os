@@ -408,6 +408,8 @@ EOF_FFDESKTOP
 
     # Ensure xdg-desktop-portal, PAM, wallpapers, and Firefox system theme configuration are in place
     mkdir -p "$ROOTFS_DIR/usr/share/tinexus/wallpapers" "$ROOTFS_DIR/usr/share/backgrounds"
+    rm -f "$ROOTFS_DIR/usr/share/tinexus/wallpapers/"{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} \
+          "$ROOTFS_DIR/usr/share/backgrounds/"{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} 2>/dev/null || true
     if [ -d "$PROJECT_DIR/assets/wallpaper" ]; then
         cp -Lf "$PROJECT_DIR"/assets/wallpaper/* "$ROOTFS_DIR/usr/share/tinexus/wallpapers/" 2>/dev/null || true
         chmod 0644 "$ROOTFS_DIR/usr/share/tinexus/wallpapers/"* 2>/dev/null || true
@@ -416,8 +418,8 @@ EOF_FFDESKTOP
             bn="$(basename "$wf")"
             ln -sf "/usr/share/tinexus/wallpapers/$bn" "$ROOTFS_DIR/usr/share/backgrounds/$bn"
         done
-        if [ -f "$ROOTFS_DIR/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" ]; then
-            ln -sf "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png" "$ROOTFS_DIR/usr/share/backgrounds/default.png"
+        if [ -f "$ROOTFS_DIR/usr/share/tinexus/wallpapers/tinexus-glass-dark.png" ]; then
+            ln -sf "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png" "$ROOTFS_DIR/usr/share/backgrounds/default.png"
         fi
     fi
     mkdir -p "$ROOTFS_DIR/etc/tinexus" "$ROOTFS_DIR/etc/skel/.config/tinexus"
@@ -425,20 +427,20 @@ EOF_FFDESKTOP
 version = 1
 accent_index = 0
 selected_wallpaper_idx = 0
-wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
-wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
-wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-glass-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 theme_mode = "Dark"
 
 [personalization]
-wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
-wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-lake-light.png"
-wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+wallpaper_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
+wallpaper_light_path = "/usr/share/tinexus/wallpapers/tinexus-glass-light.png"
+wallpaper_dark_path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 wallpaper_mode = "fill"
 selected_wallpaper_idx = 0
 
 [wallpaper]
-path = "/usr/share/tinexus/wallpapers/tinexus-lake-dark.png"
+path = "/usr/share/tinexus/wallpapers/tinexus-glass-dark.png"
 mode = "fill"
 EOF_WALLCFG
     cp -f "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
@@ -457,6 +459,15 @@ EOF_WALLCFG
             chmod 0644 "$ROOTFS_DIR/etc/pam.d/$pam_file"
         fi
     done
+    if [ -f "$ROOTFS_DIR/usr/bin/tinexus-switch-login" ]; then
+        chown root:root "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
+        chmod 4755 "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
+    fi
+    if [ -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/polkit-1/actions"
+        cp -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" "$ROOTFS_DIR/usr/share/polkit-1/actions/io.tinexus.users.policy"
+        chmod 0644 "$ROOTFS_DIR/usr/share/polkit-1/actions/io.tinexus.users.policy"
+    fi
     rm -f "$ROOTFS_DIR/usr/bin/lxpolkit" "$ROOTFS_DIR/etc/xdg/autostart/lxpolkit.desktop" 2>/dev/null || true
     mkdir -p "$ROOTFS_DIR/etc/firefox" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences"
     cat > "$ROOTFS_DIR/etc/firefox/firefox.js" << 'EOF_SYSFF'
