@@ -53,30 +53,78 @@ bool runPrivileged(const QStringList& cmdArgs, const QByteArray& stdinData, QStr
     QStringList sudoArgs{QStringLiteral("-n")};
     sudoArgs.append(cmdArgs);
     p.start(QStringLiteral("/usr/bin/sudo"), sudoArgs);
-    if (!stdinData.isEmpty()) {
-        p.write(stdinData);
-    }
-    p.closeWriteChannel();
-    if (p.waitForFinished(timeoutMs) && p.exitCode() == 0) {
-        return true;
+    if (p.waitForStarted(2000)) {
+        if (!stdinData.isEmpty()) {
+            p.write(stdinData);
+        }
+        p.closeWriteChannel();
+        if (p.waitForFinished(timeoutMs) &&
+            p.exitStatus() == QProcess::NormalExit &&
+            p.exitCode() == 0) {
+            return true;
+        }
     }
     errOut = QString::fromUtf8(p.readAllStandardError()).trimmed();
 
     if (std::filesystem::exists("/usr/bin/pkexec")) {
         QProcess pk;
         pk.start(QStringLiteral("/usr/bin/pkexec"), cmdArgs);
-        if (!stdinData.isEmpty()) {
-            pk.write(stdinData);
-        }
-        pk.closeWriteChannel();
-        if (pk.waitForFinished(30000) && pk.exitCode() == 0) {
-            errOut.clear();
-            return true;
+        if (pk.waitForStarted(2000)) {
+            if (!stdinData.isEmpty()) {
+                pk.write(stdinData);
+            }
+            pk.closeWriteChannel();
+            if (pk.waitForFinished(30000) &&
+                pk.exitStatus() == QProcess::NormalExit &&
+                pk.exitCode() == 0) {
+                errOut.clear();
+                return true;
+            }
         }
         const QString pkErr = QString::fromUtf8(pk.readAllStandardError()).trimmed();
         if (!pkErr.isEmpty()) errOut = pkErr;
     }
     return false;
+}
+
+QString resolveValidUserGroups(bool isAdmin) {
+    std::ifstream gf("/etc/group");
+    QStringList existing;
+    std::string line;
+    QStringList desired = {
+        QStringLiteral("audio"),
+        QStringLiteral("video"),
+        QStringLiteral("input"),
+        QStringLiteral("render"),
+        QStringLiteral("seat"),
+        QStringLiteral("plugdev"),
+        QStringLiteral("netdev")
+    };
+    if (isAdmin) {
+        desired.prepend(QStringLiteral("sudo"));
+    }
+    if (gf.is_open()) {
+        std::vector<std::string> present;
+        while (std::getline(gf, line)) {
+            const auto colon = line.find(':');
+            if (colon != std::string::npos) {
+                present.push_back(line.substr(0, colon));
+            }
+        }
+        for (const QString& g : desired) {
+            const std::string gs = g.toStdString();
+            for (const auto& p : present) {
+                if (p == gs) {
+                    existing.append(g);
+                    break;
+                }
+            }
+        }
+    }
+    if (existing.isEmpty()) {
+        return isAdmin ? QStringLiteral("sudo,audio,video") : QStringLiteral("audio,video");
+    }
+    return existing.join(QLatin1Char(','));
 }
 
 #if TINEXUS_SETTINGS_HAS_PAM
@@ -176,44 +224,69 @@ void UsersController::createUser(const QString& username, const QString& fullNam
         emit toastRequested(QStringLiteral("Invalid username (use lowercase letters, digits, '-' or '_')"), true);
         return;
     }
-    if (password.size() < 4) {
-        emit toastRequested(QStringLiteral("Password must be at least 4 characters"), true);
+    if (password.size() < 4 ||
+        password.contains(QLatin1Char('\n')) ||
+        password.contains(QLatin1Char('\r')) ||
+        password.contains(QLatin1Char('\0'))) {
+        emit toastRequested(QStringLiteral("Password must be at least 4 characters and single-line"), true);
         return;
     }
 
-    const QString safeReal = fullName.trimmed().isEmpty() ? uname : fullName.trimmed();
+    QString safeReal = fullName.trimmed().isEmpty() ? uname : fullName.trimmed();
+    safeReal.remove(QLatin1Char(':'));
+    safeReal.remove(QLatin1Char('\n'));
+    safeReal.remove(QLatin1Char('\r'));
+
     QPointer<UsersController> self(this);
     std::thread([self, uname, safeReal, password, isAdmin]() {
-        QString groups = QStringLiteral("audio,video,input,render,seat,netdev");
-        if (isAdmin) {
-            groups += QStringLiteral(",sudo");
-        }
+        const QString groups = resolveValidUserGroups(isAdmin);
+        QByteArray pwPayload = (uname + QLatin1Char(':') + password + QLatin1Char('\n')).toUtf8();
         QString err;
-        bool okAdd = runPrivileged(
-            {QStringLiteral("/usr/sbin/useradd"), QStringLiteral("-m"),
-             QStringLiteral("-G"), groups,
-             QStringLiteral("-s"), QStringLiteral("/bin/bash"),
-             QStringLiteral("-c"), safeReal, uname},
-            {}, err, 5000);
-        if (!okAdd) {
-            if (self) {
-                QMetaObject::invokeMethod(self, [self, err]() {
-                    if (self) emit self->toastRequested(err.isEmpty() ? QStringLiteral("Failed to create user") : err, true);
-                }, Qt::QueuedConnection);
+        bool okCreated = false;
+
+        if (std::filesystem::exists("/usr/bin/tinexus-user-admin")) {
+            // Single atomic privileged helper invocation (single Polkit prompt on installed disks)
+            okCreated = runPrivileged(
+                {QStringLiteral("/usr/bin/tinexus-user-admin"),
+                 QStringLiteral("create"),
+                 QStringLiteral("--username"), uname,
+                 QStringLiteral("--gecos"), safeReal,
+                 QStringLiteral("--groups"), groups},
+                pwPayload, err, 15000);
+        } else {
+            bool okAdd = runPrivileged(
+                {QStringLiteral("/usr/sbin/useradd"), QStringLiteral("-m"),
+                 QStringLiteral("-s"), QStringLiteral("/bin/bash"),
+                 QStringLiteral("-G"), groups,
+                 QStringLiteral("-c"), safeReal, uname},
+                {}, err, 5000);
+            if (okAdd) {
+                QString pwErr;
+                const bool okPw = runPrivileged({QStringLiteral("/usr/sbin/chpasswd")}, pwPayload, pwErr, 5000);
+                if (!okPw) {
+                    QString rbErr;
+                    runPrivileged({QStringLiteral("/usr/sbin/userdel"), QStringLiteral("-r"), uname}, {}, rbErr, 5000);
+                    err = pwErr.isEmpty() ? QStringLiteral("Failed to set password for '%1'").arg(uname) : pwErr;
+                } else {
+                    okCreated = true;
+                }
             }
-            return;
         }
 
-        QString pwErr;
-        runPrivileged({QStringLiteral("/usr/sbin/chpasswd")},
-                      (uname + QLatin1Char(':') + password + QLatin1Char('\n')).toUtf8(),
-                      pwErr, 5000);
+        if (!pwPayload.isEmpty()) {
+            ::explicit_bzero(pwPayload.data(), static_cast<size_t>(pwPayload.size()));
+            pwPayload.clear();
+        }
 
         if (self) {
-            QMetaObject::invokeMethod(self, [self, uname]() {
+            QMetaObject::invokeMethod(self, [self, uname, okCreated, err]() {
                 if (!self) return;
                 self->refreshUsers();
-                emit self->toastRequested(QStringLiteral("Account '%1' created").arg(uname), false);
+                const QString failMsg = err.isEmpty()
+                    ? QStringLiteral("Failed to create account '%1'").arg(uname)
+                    : err;
+                emit self->toastRequested(okCreated ? QStringLiteral("Account '%1' created").arg(uname) : failMsg,
+                                          !okCreated);
             }, Qt::QueuedConnection);
         }
     }).detach();
@@ -223,38 +296,59 @@ void UsersController::changePassword(const QString& username,
                                      const QString& currentPassword,
                                      const QString& newPassword) {
     const QString uname = username.trimmed();
-    if (!isValidUnixUsername(uname) || newPassword.size() < 4) {
+    if (!isValidUnixUsername(uname) ||
+        newPassword.size() < 4 ||
+        newPassword.contains(QLatin1Char('\n')) ||
+        newPassword.contains(QLatin1Char('\r')) ||
+        newPassword.contains(QLatin1Char('\0'))) {
         emit toastRequested(QStringLiteral("New password must be at least 4 characters"), true);
         return;
     }
 
-    const QString verifierUser = (uname == m_currentUser) ? uname : m_currentUser;
+    const bool selfChange = (uname == m_currentUser);
     QPointer<UsersController> self(this);
-    std::thread([self, uname, verifierUser, currentPassword, newPassword]() {
+    std::thread([self, uname, selfChange, currentPassword, newPassword]() {
 #if TINEXUS_SETTINGS_HAS_PAM
-        std::string curPass = currentPassword.toStdString();
-        const bool verified = verify_user_pam(verifierUser.toStdString(), curPass);
-        if (!curPass.empty()) {
-            ::explicit_bzero(curPass.data(), curPass.size());
-        }
-        if (!verified) {
-            if (self) {
-                QMetaObject::invokeMethod(self, [self]() {
-                    if (!self) return;
-                    emit self->toastRequested(QStringLiteral("Current password verification failed"), true);
-                }, Qt::QueuedConnection);
+        // Unprivileged UID 1000 can only invoke /sbin/unix_chkpwd for its own UID.
+        // Changing another user's password is authorized by Polkit / sudo via runPrivileged().
+        if (selfChange) {
+            std::string curPass = currentPassword.toStdString();
+            const bool verified = verify_user_pam(uname.toStdString(), curPass);
+            if (!curPass.empty()) {
+                ::explicit_bzero(curPass.data(), curPass.size());
             }
-            return;
+            if (!verified) {
+                if (self) {
+                    QMetaObject::invokeMethod(self, [self]() {
+                        if (!self) return;
+                        emit self->toastRequested(QStringLiteral("Current password verification failed"), true);
+                    }, Qt::QueuedConnection);
+                }
+                return;
+            }
         }
 #else
-        (void)verifierUser;
+        (void)selfChange;
         (void)currentPassword;
 #endif
+        QByteArray pwPayload = (uname + QLatin1Char(':') + newPassword + QLatin1Char('\n')).toUtf8();
         QString err;
-        const bool ok = runPrivileged(
-            {QStringLiteral("/usr/sbin/chpasswd")},
-            (uname + QLatin1Char(':') + newPassword + QLatin1Char('\n')).toUtf8(),
-            err, 5000);
+        bool ok = false;
+        if (std::filesystem::exists("/usr/bin/tinexus-user-admin")) {
+            ok = runPrivileged(
+                {QStringLiteral("/usr/bin/tinexus-user-admin"),
+                 QStringLiteral("passwd"),
+                 QStringLiteral("--username"), uname},
+                pwPayload, err, 15000);
+        } else {
+            ok = runPrivileged(
+                {QStringLiteral("/usr/sbin/chpasswd")},
+                pwPayload, err, 5000);
+        }
+        if (!pwPayload.isEmpty()) {
+            ::explicit_bzero(pwPayload.data(), static_cast<size_t>(pwPayload.size()));
+            pwPayload.clear();
+        }
         if (self) {
             QMetaObject::invokeMethod(self, [self, uname, ok, err]() {
                 if (!self) return;
