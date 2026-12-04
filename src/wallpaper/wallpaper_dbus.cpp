@@ -89,11 +89,11 @@ bool WallpaperDBus::init(SetWallpaperHandler on_set,
     // Also acquire legacy service name
     sd_bus_request_name(m_bus, tinexus::common::dbus::legacy::Wallpaper, 0);
 
-    // Subscribe to Settings signals for automatic theme/config reload
+    // Subscribe to canonical Settings signals on explicit path so one event never triggers duplicates
     r = sd_bus_match_signal(m_bus,
                             &m_match_theme,
                             nullptr,
-                            nullptr,
+                            tinexus::common::dbus::path::Settings,
                             tinexus::common::dbus::interface::Settings,
                             "ThemeChanged",
                             on_settings_signal,
@@ -105,7 +105,7 @@ bool WallpaperDBus::init(SetWallpaperHandler on_set,
     r = sd_bus_match_signal(m_bus,
                             &m_match_config,
                             nullptr,
-                            nullptr,
+                            tinexus::common::dbus::path::Settings,
                             tinexus::common::dbus::interface::Settings,
                             "ConfigChanged",
                             on_settings_signal,
@@ -113,24 +113,6 @@ bool WallpaperDBus::init(SetWallpaperHandler on_set,
     if (r < 0) {
         log::warn("[wallpaper/dbus] Match ConfigChanged failed: {}", std::strerror(-r));
     }
-
-    // Also subscribe to legacy Settings signals
-    sd_bus_match_signal(m_bus,
-                        nullptr,
-                        nullptr,
-                        nullptr,
-                        tinexus::common::dbus::legacy::Settings,
-                        "ThemeChanged",
-                        on_settings_signal,
-                        this);
-    sd_bus_match_signal(m_bus,
-                        nullptr,
-                        nullptr,
-                        nullptr,
-                        tinexus::common::dbus::legacy::Settings,
-                        "ConfigChanged",
-                        on_settings_signal,
-                        this);
 
     r = sd_bus_match_signal(m_bus,
                             &m_match_launcher,
@@ -272,6 +254,25 @@ int WallpaperDBus::get_property(sd_bus* /*bus*/, const char* /*path*/, const cha
 int WallpaperDBus::on_settings_signal(sd_bus_message* m, void* userdata, sd_bus_error* /*ret_error*/) {
     auto* self = static_cast<WallpaperDBus*>(userdata);
     const char* member = sd_bus_message_get_member(m);
+    if (member && std::strcmp(member, "ConfigChanged") == 0) {
+        const char* key = nullptr;
+        if (sd_bus_message_read(m, "s", &key) >= 0 && key) {
+            const bool relevant =
+                std::strcmp(key, "all") == 0 ||
+                std::strcmp(key, "theme") == 0 ||
+                std::strcmp(key, "theme_mode") == 0 ||
+                std::strcmp(key, "currenttheme") == 0 ||
+                std::strcmp(key, "dark_mode") == 0 ||
+                std::strcmp(key, "appearance") == 0 ||
+                std::strcmp(key, "wallpaper") == 0 ||
+                std::strcmp(key, "wallpaper_path") == 0 ||
+                std::strcmp(key, "wallpaper_light_path") == 0 ||
+                std::strcmp(key, "wallpaper_dark_path") == 0;
+            if (!relevant) {
+                return 0;
+            }
+        }
+    }
     log::info("[wallpaper/dbus] Received settings signal: {}", member ? member : "unknown");
 
     if (self && self->m_on_reload) {
