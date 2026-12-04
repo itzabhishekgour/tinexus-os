@@ -37,6 +37,8 @@ public:
             QStringLiteral("/usr/share/icons/Papirus-Dark/16x16/panel"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/apps"),
+            QStringLiteral("/usr/share/icons/Papirus/64x64/mimetypes"),
+            QStringLiteral("/usr/share/icons/Papirus/48x48/mimetypes"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/categories"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/categories"),
             QStringLiteral("/usr/share/icons/Papirus-Dark/64x64/apps"),
