@@ -11,6 +11,7 @@ BIN_DIR="${BIN_DIR:-$BUILD_DIR/bin}"
 LIB_DIR="${LIB_DIR:-$BUILD_DIR/lib}"
 OUT_DEB_DIR="${1:-${OUT_DEB_DIR:-$BUILD_DIR/debs}}"
 VERSION="${VERSION:-1.0.0}"
+STRICT_PACKAGING="${STRICT_PACKAGING:-0}"
 
 info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
@@ -60,16 +61,33 @@ Description: Tinexus Platform Core Supervisor and IPC Broker
  shared libraries.
 EOF
 
-# Copy binaries
-for b in tinexus-serviced tinexus-ipcd tinexus-session tinexus-searchd tinexus-settings tinexus-hardware-probe tinexus-wifi tx-appimage; do
-    if [ -f "$BIN_DIR/$b" ]; then
-        cp -L "$BIN_DIR/$b" "$CORE_DIR/usr/bin/"
-        chmod 0755 "$CORE_DIR/usr/bin/$b"
-    elif [ -f "$BUILD_DIR/$b" ]; then
-        cp -L "$BUILD_DIR/$b" "$CORE_DIR/usr/bin/"
-        chmod 0755 "$CORE_DIR/usr/bin/$b"
+stage_bin() {
+    local bin_name="$1"
+    local dest_dir="$2"
+    if [ -f "$BIN_DIR/$bin_name" ]; then
+        cp -L "$BIN_DIR/$bin_name" "$dest_dir/"
+        chmod 0755 "$dest_dir/$bin_name"
+        return 0
     fi
+    if [ "$STRICT_PACKAGING" -eq 1 ]; then
+        fatal "STRICT_PACKAGING: Required binary '$bin_name' missing from BIN_DIR ($BIN_DIR)"
+    fi
+    if [ -f "$BUILD_DIR/$bin_name" ]; then
+        cp -L "$BUILD_DIR/$bin_name" "$dest_dir/"
+        chmod 0755 "$dest_dir/$bin_name"
+        return 0
+    fi
+    fatal "Required binary '$bin_name' not found in $BIN_DIR or $BUILD_DIR"
+}
+
+# Copy binaries
+for b in tinexus-serviced tinexus-ipcd tinexus-session tinexus-searchd tinexus-settings tinexus-hardware-probe; do
+    stage_bin "$b" "$CORE_DIR/usr/bin"
 done
+if [ -f "$PROJECT_DIR/tools/tinexus-appimage-runner.sh" ]; then
+    cp -L "$PROJECT_DIR/tools/tinexus-appimage-runner.sh" "$CORE_DIR/usr/bin/tx-appimage"
+    chmod 0755 "$CORE_DIR/usr/bin/tx-appimage"
+fi
 if [ -f "$PROJECT_DIR/tools/tinexus-session-prep" ]; then
     cp -L "$PROJECT_DIR/tools/tinexus-session-prep" "$CORE_DIR/usr/bin/tinexus-session-prep"
     chmod 0755 "$CORE_DIR/usr/bin/tinexus-session-prep"
@@ -78,12 +96,22 @@ fi
 
 # Copy shared libraries
 mkdir -p "$CORE_DIR/usr/lib/x86_64-linux-gnu" "$CORE_DIR/usr/lib"
-for search_dir in "$LIB_DIR" "$BUILD_DIR/lib" "$PROJECT_DIR/build/lib"; do
+if [ "$STRICT_PACKAGING" -eq 1 ]; then
+    LIB_SEARCH_DIRS=("$LIB_DIR")
+else
+    LIB_SEARCH_DIRS=("$LIB_DIR" "$BUILD_DIR/lib" "$PROJECT_DIR/build/lib")
+fi
+for search_dir in "${LIB_SEARCH_DIRS[@]}"; do
     if [ -d "$search_dir" ]; then
-        find -L "$search_dir" -maxdepth 1 \( -type f -o -type l \) -name "libtinexus*.so*" | while read -r libfile; do
-            cp -a "$libfile" "$CORE_DIR/usr/lib/x86_64-linux-gnu/" 2>/dev/null || true
-            cp -a "$libfile" "$CORE_DIR/usr/lib/" 2>/dev/null || true
-        done
+        found_libs=$(find -L "$search_dir" -maxdepth 1 \( -type f -o -type l \) -name "libtinexus*.so*" 2>/dev/null || true)
+        if [ -n "$found_libs" ]; then
+            echo "$found_libs" | while read -r libfile; do
+                [ -n "$libfile" ] || continue
+                cp -a "$libfile" "$CORE_DIR/usr/lib/x86_64-linux-gnu/" 2>/dev/null || true
+                cp -a "$libfile" "$CORE_DIR/usr/lib/" 2>/dev/null || true
+            done
+            break
+        fi
     fi
 done
 
@@ -111,6 +139,9 @@ chmod 0755 "$CORE_DIR/DEBIAN/postinst"
 # Strict verification: Ensure libtinexus_common.so.0 is packaged
 if [ ! -e "$CORE_DIR/usr/lib/x86_64-linux-gnu/libtinexus_common.so.0" ] && [ ! -e "$CORE_DIR/usr/lib/libtinexus_common.so.0" ]; then
     fatal "CRITICAL ERROR: libtinexus_common.so.0 was NOT packaged into tinexus-core!"
+fi
+if [ "$STRICT_PACKAGING" -eq 1 ] && [ ! -e "$CORE_DIR/usr/lib/x86_64-linux-gnu/libtinexus-sdk.so" ] && [ ! -e "$CORE_DIR/usr/lib/libtinexus-sdk.so" ]; then
+    fatal "STRICT_PACKAGING: libtinexus-sdk.so missing from LIB_DIR ($LIB_DIR)!"
 fi
 info "Staged shared libraries in tinexus-core: $(ls "$CORE_DIR/usr/lib/x86_64-linux-gnu"/libtinexus*.so* 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"
 
@@ -158,13 +189,7 @@ Description: Tinexus Wayland Compositor (wlroots based)
 EOF
 
 for b in tinexus-comp tinexus-splash tinexus-comp-inspector; do
-    if [ -f "$BIN_DIR/$b" ]; then
-        cp -L "$BIN_DIR/$b" "$COMP_DIR/usr/bin/"
-        chmod 0755 "$COMP_DIR/usr/bin/$b"
-    elif [ -f "$BUILD_DIR/$b" ]; then
-        cp -L "$BUILD_DIR/$b" "$COMP_DIR/usr/bin/"
-        chmod 0755 "$COMP_DIR/usr/bin/$b"
-    fi
+    stage_bin "$b" "$COMP_DIR/usr/bin"
 done
 [ -f "$COMP_DIR/usr/bin/tinexus-comp" ] || fatal "tinexus-comp missing from $BIN_DIR"
 
@@ -217,13 +242,7 @@ EOF
 
 # Copy desktop shell and session binaries
 for b in tinexus-shell tinexus-polkit-agent tinexus-dock tinexus-launcher tinexus-lock tinexus-switch-login tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
-    if [ -f "$BIN_DIR/$b" ]; then
-        cp -L "$BIN_DIR/$b" "$DESK_DIR/usr/bin/"
-        chmod 0755 "$DESK_DIR/usr/bin/$b"
-    elif [ -f "$BUILD_DIR/$b" ]; then
-        cp -L "$BUILD_DIR/$b" "$DESK_DIR/usr/bin/"
-        chmod 0755 "$DESK_DIR/usr/bin/$b"
-    fi
+    stage_bin "$b" "$DESK_DIR/usr/bin"
 done
 if [ -f "$DESK_DIR/usr/bin/tinexus-switch-login" ]; then
     chmod 4755 "$DESK_DIR/usr/bin/tinexus-switch-login"
@@ -381,13 +400,7 @@ Description: Tinexus Core User Applications
 EOF
 
 for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
-    if [ -f "$BIN_DIR/$b" ]; then
-        cp -L "$BIN_DIR/$b" "$APPS_DIR/usr/bin/"
-        chmod 0755 "$APPS_DIR/usr/bin/$b"
-    elif [ -f "$BUILD_DIR/$b" ]; then
-        cp -L "$BUILD_DIR/$b" "$APPS_DIR/usr/bin/"
-        chmod 0755 "$APPS_DIR/usr/bin/$b"
-    fi
+    stage_bin "$b" "$APPS_DIR/usr/bin"
 done
 
 # Copy app QML directories

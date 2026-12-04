@@ -213,8 +213,9 @@ private:
         if (name.startsWith(QLatin1Char('/')) && QFileInfo::exists(name)) {
             return name;
         }
+        const bool isSymbolic = name.endsWith(QStringLiteral("-symbolic"));
         QStringList candidateNames;
-        if (name.endsWith(QStringLiteral("-symbolic"))) {
+        if (isSymbolic) {
             candidateNames << name + QStringLiteral(".svg")
                            << name + QStringLiteral(".png")
                            << name;
@@ -230,6 +231,11 @@ private:
         }
 
         for (const auto& dirPath : m_searchDirs) {
+            // Only search the monochrome status SVG directory for "-symbolic" icon requests
+            // so colored desktop app icons (e.g. "preferences-system") still resolve to Papirus.
+            if (!isSymbolic && dirPath == QStringLiteral("/usr/share/tinexus/icons/status")) {
+                continue;
+            }
             for (const auto& cand : candidateNames) {
                 QString fullPath = dirPath + QLatin1Char('/') + cand;
                 if (QFileInfo::exists(fullPath)) {

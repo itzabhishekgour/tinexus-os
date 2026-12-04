@@ -30,11 +30,17 @@ set -e -u -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-$(dirname "$SCRIPT_DIR")}"
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
+RELEASE_BUILD_DIR="$BUILD_DIR/release_iso"
+RELEASE_BIN_DIR="$RELEASE_BUILD_DIR/bin"
+RELEASE_LIB_DIR="$RELEASE_BUILD_DIR/lib"
+CHROOT_TOOLCHAIN_DIR="${CHROOT_TOOLCHAIN_DIR:-/mnt/rootfs}"
 KERNEL_DIR="$BUILD_DIR/kernel"
 OUTPUT_ISO="$BUILD_DIR/Tinexus-x86_64.iso"
 ROOTFS_DIR="/var/tmp/tinexus_rootfs"
 ISO_TREE="/var/tmp/tinexus_iso_tree"
 WORK_DIR="/var/tmp/tinexus_iso_work"
+SRC_BIND_MNT=""
+CLEANUP_ABORTED=0
 
 SMOKE_TEST=0
 if [[ "${1:-}" == "--smoke-test" ]]; then
@@ -49,10 +55,89 @@ error()   { echo -e "\e[1;31m[ERROR]\e[0m $1"; }
 fatal()   { echo -e "\e[1;31m[FATAL]\e[0m $1"; exit 1; }
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
-cleanup() {
-    rm -rf "$WORK_DIR"
+unmount_src_bind() {
+    if [ -n "${SRC_BIND_MNT:-}" ] && mountpoint -q "$SRC_BIND_MNT"; then
+        if ! umount "$SRC_BIND_MNT"; then
+            error "Failed to unmount $SRC_BIND_MNT — refusing to delete any directory!"
+            CLEANUP_ABORTED=1
+            return 1
+        fi
+        rmdir "$SRC_BIND_MNT" 2>/dev/null || true
+        SRC_BIND_MNT=""
+    fi
+    return 0
 }
+
+cleanup() {
+    unmount_src_bind || return 1
+    if [ "$CLEANUP_ABORTED" -eq 0 ] && [ -n "${WORK_DIR:-}" ]; then
+        rm -rf "$WORK_DIR"
+    fi
+}
+
+on_signal() {
+    cleanup || exit 1
+    trap - EXIT INT TERM
+    exit 1
+}
+
 trap cleanup EXIT
+trap on_signal INT TERM
+
+# ── Chroot Release CMake Build (No Host Fallback) ─────────────────────────────
+build_release_binaries() {
+    info "Building all Tinexus release binaries inside chroot toolchain ($CHROOT_TOOLCHAIN_DIR)..."
+
+    [ -n "${PROJECT_DIR:-}" ] || fatal "PROJECT_DIR is empty!"
+    [ -d "$PROJECT_DIR" ] || fatal "PROJECT_DIR does not exist: $PROJECT_DIR"
+
+    local expected_build_dir="$PROJECT_DIR/build/release_iso"
+    if [ -z "${RELEASE_BUILD_DIR:-}" ] || [ "$RELEASE_BUILD_DIR" != "$expected_build_dir" ]; then
+        fatal "Safety guard failed: RELEASE_BUILD_DIR ('$RELEASE_BUILD_DIR') != '$expected_build_dir'"
+    fi
+
+    rm -rf -- "$RELEASE_BUILD_DIR"
+    mkdir -p "$RELEASE_BUILD_DIR"
+
+    if [ ! -x "$CHROOT_TOOLCHAIN_DIR/usr/bin/cmake" ] || [ ! -x "$CHROOT_TOOLCHAIN_DIR/usr/bin/g++" ]; then
+        if [ -f "$PROJECT_DIR/tools/ensure_mounts.sh" ]; then
+            bash "$PROJECT_DIR/tools/ensure_mounts.sh" || fatal "ensure_mounts.sh failed while preparing chroot toolchain"
+        elif [ -f "/workspace/tools/ensure_mounts.sh" ]; then
+            bash "/workspace/tools/ensure_mounts.sh" || fatal "ensure_mounts.sh failed while preparing chroot toolchain"
+        fi
+    fi
+
+    [ -x "$CHROOT_TOOLCHAIN_DIR/usr/bin/cmake" ] || fatal "Chroot cmake missing at $CHROOT_TOOLCHAIN_DIR/usr/bin/cmake (host fallback disabled)"
+    [ -x "$CHROOT_TOOLCHAIN_DIR/usr/bin/g++" ]   || fatal "Chroot g++ missing at $CHROOT_TOOLCHAIN_DIR/usr/bin/g++ (host fallback disabled)"
+
+    local chroot_src="/mnt/tinexus_release_src"
+    local bind_target="$CHROOT_TOOLCHAIN_DIR$chroot_src"
+    if mountpoint -q "$bind_target"; then
+        fatal "Bind mount target is already mounted: $bind_target (aborting)"
+    fi
+
+    mkdir -p "$bind_target"
+    mount --bind "$PROJECT_DIR" "$bind_target" || fatal "Failed to bind-mount $PROJECT_DIR to $bind_target"
+    SRC_BIND_MNT="$bind_target"
+
+    chroot "$CHROOT_TOOLCHAIN_DIR" /usr/bin/env \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        cmake -S "$chroot_src" -B "$chroot_src/build/release_iso" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DENABLE_LEGACY_IPCD=ON \
+              -DBUILD_TESTING=OFF || fatal "CMake configure failed inside chroot toolchain!"
+
+    chroot "$CHROOT_TOOLCHAIN_DIR" /usr/bin/env \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        cmake --build "$chroot_src/build/release_iso" -j"$(nproc)" || fatal "CMake build failed inside chroot toolchain!"
+
+    unmount_src_bind || fatal "Failed to unmount $bind_target after build — refusing to continue!"
+
+    [ -f "$RELEASE_BIN_DIR/tinexus-shell" ] || fatal "tinexus-shell missing from $RELEASE_BIN_DIR after release build!"
+    [ -f "$RELEASE_BIN_DIR/tinexus-splash" ] || fatal "tinexus-splash missing from $RELEASE_BIN_DIR after release build!"
+    [ -e "$RELEASE_LIB_DIR/libtinexus_common.so.0" ] || fatal "libtinexus_common.so.0 missing from $RELEASE_LIB_DIR after release build!"
+    success "Clean Release CMake build completed into $RELEASE_BUILD_DIR."
+}
 
 # ── Environment Verification ──────────────────────────────────────────────────
 verify_env() {
@@ -391,7 +476,8 @@ EOF_FFDESKTOP
 
     # Build and package Tinexus .deb packages
     info "Generating Tinexus modular Debian packages..."
-    bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
+    STRICT_PACKAGING=1 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
+        bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
     # Stage debs into chroot /tmp/debs and install via dpkg
     info "Installing Tinexus packages inside chroot..."
@@ -575,19 +661,8 @@ EOF_SYSFF
     fi
     success "Verified liblayer-shell.so plugin is present in rootfs."
 
-    # Strict check: Test ldd on all primary Tinexus binaries inside rootfs chroot
-    info "Verifying shared library resolution for all Tinexus binaries inside rootfs chroot..."
-    for chk_bin in tinexus-serviced tinexus-ipcd tinexus-session tinexus-comp tinexus-launcher tinexus-settings tinexus-shell tinexus-dock tinexus-wallpaper tinexus-lock tinexus-notifications tinexus-clipd; do
-        if [ -x "$ROOTFS_DIR/usr/bin/$chk_bin" ]; then
-            local unresolved
-            unresolved=$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ldd "/usr/bin/$chk_bin" 2>&1 | grep "not found" || true)
-            if [ -n "$unresolved" ]; then
-                fatal "CRITICAL ERROR: $chk_bin has unresolved shared libraries:\n$unresolved"
-            fi
-            info "Verified $chk_bin shared libraries resolve cleanly."
-        fi
-    done
-    success "Verified all primary Tinexus binaries resolve shared libraries cleanly inside rootfs chroot!"
+    # Strict check: Test ldd on EVERY Tinexus ELF binary and shared library inside target rootfs chroot
+    verify_rootfs_ldd "$ROOTFS_DIR"
 
     # ── Systematic Automated Rootfs Verification Pass ────────────────────────
     info "Running automated assertion: Verifying EVERY file promised by ANY .deb package exists in rootfs..."
@@ -850,12 +925,9 @@ build_initramfs() {
     local init_staging="$WORK_DIR/initramfs_staging"
     mkdir -p "$init_staging"/{bin,sbin,dev,proc,sys,mnt,newroot,live,tmp}
 
-    # Stage tinexus-splash and logo
-    # The splash binary is built to build/bin/ per its CMakeLists RUNTIME_OUTPUT_DIRECTORY
-    SPLASH_BIN=""
-    for candidate in "$BUILD_DIR/bin/tinexus-splash" "$BUILD_DIR/tinexus-splash" "$BUILD_DIR/src/splash/tinexus-splash"; do
-        if [ -f "$candidate" ]; then SPLASH_BIN="$candidate"; break; fi
-    done
+    # Stage tinexus-splash and logo strictly from RELEASE_BIN_DIR (no stale fallback)
+    SPLASH_BIN="$RELEASE_BIN_DIR/tinexus-splash"
+    [ -f "$SPLASH_BIN" ] || fatal "tinexus-splash missing from $RELEASE_BIN_DIR (no fallback allowed)"
     if [ -n "$SPLASH_BIN" ]; then
         cp -L "$SPLASH_BIN" "$init_staging/bin/tinexus-splash"
         (ldd "$SPLASH_BIN" 2>/dev/null || true) | sed -n 's/.*=> \(.*\) (0x.*/\1/p' | while read -r lib; do
@@ -1696,12 +1768,47 @@ run_smoke_test() {
     wait $qemu_pid || true
 }
 
+verify_rootfs_ldd() {
+    local target_rootfs="${1:-$ROOTFS_DIR}"
+    info "Verifying shared library resolution (ldd) for EVERY binary and lib inside $target_rootfs..."
+    local checked=0
+    local candidates=()
+    while IFS= read -r -d '' f; do
+        candidates+=("$f")
+    done < <(find "$target_rootfs/usr/bin" -maxdepth 1 \( -type f -o -type l \) -name "tinexus-*" -print0 2>/dev/null; \
+             find "$target_rootfs/usr/lib" "$target_rootfs/usr/lib/x86_64-linux-gnu" -maxdepth 1 \( -type f -o -type l \) -name "libtinexus*.so*" -print0 2>/dev/null)
+
+    [ ${#candidates[@]} -gt 0 ] || fatal "CRITICAL ERROR: No tinexus-* binaries or libtinexus* libraries found in $target_rootfs!"
+
+    for host_path in "${candidates[@]}"; do
+        [ -L "$host_path" ] && continue
+        [ -f "$host_path" ] || continue
+        local magic
+        magic="$(od -An -tx1 -N4 "$host_path" 2>/dev/null | tr -d ' \n')"
+        [ "$magic" = "7f454c46" ] || continue
+
+        local chroot_path="${host_path#$target_rootfs}"
+        local ldd_out
+        if ! ldd_out=$(chroot "$target_rootfs" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ldd "$chroot_path" 2>&1); then
+            fatal "CRITICAL ERROR: ldd failed on $chroot_path:\n$ldd_out"
+        fi
+        if echo "$ldd_out" | grep -q "not found"; then
+            fatal "CRITICAL ERROR: Unresolved shared library in $chroot_path:\n$ldd_out"
+        fi
+        checked=$((checked + 1))
+        info "ldd OK: $chroot_path"
+    done
+    [ "$checked" -gt 0 ] || fatal "CRITICAL ERROR: Zero ELF binaries/libs verified in $target_rootfs!"
+    success "Verified ldd cleanly on all $checked ELF binaries and shared libraries inside $target_rootfs!"
+}
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 echo -e "\n\e[1;36m======================================================================\e[0m"
 echo -e "\e[1;36m  Tinexus OS — Production Hybrid ISO Builder\e[0m"
 echo -e "\e[1;36m======================================================================\e[0m\n"
 
 verify_env
+build_release_binaries
 build_rootfs
 build_initramfs
 generate_grub_config
