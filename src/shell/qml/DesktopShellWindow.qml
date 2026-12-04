@@ -12,7 +12,7 @@ Window {
 
     // Dynamically expand window height when a flyout is open or closing, toast arrives, or AuraStatusCapsule expands
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
-        bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
+        bridge.logoMenuOpen || bridge.appMenuOpen || bridge.appGridOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
         bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen ||
@@ -21,6 +21,7 @@ Window {
     readonly property bool anyFlyoutVisible: anyFlyoutOpen ||
         statusPopoverHost.animatingVisible ||
         logoFlyoutHost.animatingVisible || appsFlyoutHost.animatingVisible ||
+        appGridOverlayHost.animatingVisible ||
         calFlyoutHost.animatingVisible || notifFlyoutHost.animatingVisible ||
         volFlyoutHost.animatingVisible || briFlyoutHost.animatingVisible ||
         wifiFlyoutHost.animatingVisible || auraHubFlyoutHost.animatingVisible ||
@@ -28,15 +29,15 @@ Window {
         powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
+    readonly property bool appGridActive: typeof bridge !== "undefined" && (bridge.appGridOpen || appGridOverlayHost.animatingVisible)
 
-    // Keep root layer-shell height fixed at 620px at all times so Qt Wayland RHI
-    // never destroys/reallocates the backing swapchain when flyouts or Aura Hub (544px + shadow) open/close.
-    // Input routing and Dual-Kawase blur still shrink to the 32px TopBar when idle.
-    height: 620
+    // Keep baseline layer-shell height at 620px for popovers/Aura Hub without swapchain churn,
+    // and expand cleanly to full output bounds when the full-screen AppGridOverview opens.
+    height: appGridActive ? (Screen.height > 0 ? Screen.height : 1080) : 620
 
     Shortcut {
         sequence: "Escape"
-        enabled: rootWindow.anyFlyoutOpen
+        enabled: rootWindow.anyFlyoutOpen && !(typeof bridge !== "undefined" && bridge.appGridOpen)
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.closeAllFlyouts();
@@ -46,12 +47,12 @@ Window {
 
     // Auto-dismiss open flyouts when shell window loses focus to an application window
     // (Exempt active APT update dialog so Polkit password prompts do not close it,
-    //  and avoid dismissing clipboardHistoryOpen during its initial activation handoff.)
+    //  and avoid dismissing clipboardHistoryOpen / appGridOpen during initial activation handoff.)
     property bool clipboardFocusArmed: false
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
-            if (bridge.clipboardHistoryOpen) {
+            if (bridge.clipboardHistoryOpen || bridge.appGridOpen) {
                 rootWindow.clipboardFocusArmed = false;
                 clipboardArmTimer.restart();
             } else {
@@ -66,11 +67,11 @@ Window {
         onTriggered: rootWindow.clipboardFocusArmed = true
     }
     onActiveChanged: {
-        if (active && typeof bridge !== "undefined" && bridge.clipboardHistoryOpen) {
+        if (active && typeof bridge !== "undefined" && (bridge.clipboardHistoryOpen || bridge.appGridOpen)) {
             clipboardFocusArmed = true;
         }
         if (!active && anyFlyoutOpen && typeof bridge !== "undefined" && !bridge.aptUpdateOpen) {
-            if (bridge.clipboardHistoryOpen && !clipboardFocusArmed) {
+            if ((bridge.clipboardHistoryOpen || bridge.appGridOpen) && !clipboardFocusArmed) {
                 return;
             }
             bridge.closeAllFlyouts();
@@ -342,13 +343,116 @@ Window {
             }
         }
 
-        // ── Top Bar (32px baseline + AuraStatusCapsule) ─────────────
+        // ── Top Bar (32px baseline, slides smoothly up off-screen when AppGrid opens) ──
         TopBar {
             id: topBar
-            z: 10
-            anchors.top: parent.top
+            z: 20
+            readonly property bool appGridOpenNow: typeof bridge !== "undefined" && bridge.appGridOpen
+            y: appGridOpenNow ? -height : 0
+            opacity: appGridOpenNow ? 0.0 : 1.0
             anchors.left: parent.left
             anchors.right: parent.right
+            Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuint } }
+        }
+
+        // ── Full-Screen Frosted App Grid Overview Host ──────────────
+        Item {
+            id: appGridOverlayHost
+            z: 10
+            anchors.fill: parent
+            property bool open: typeof bridge !== "undefined" && bridge.appGridOpen
+            property real fadeOpacity: 0.0
+            readonly property bool animatingVisible: open || appGridCloseAnim.running || (fadeOpacity > 0.0)
+            visible: animatingVisible
+            opacity: fadeOpacity
+
+            function syncBlurStrength() {
+                if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
+                    bridge.syncAppGridBlurOpacity(animatingVisible ? fadeOpacity : 0.0, animatingVisible);
+                }
+            }
+
+            function scheduleGeometrySync() {
+                Qt.callLater(function() {
+                    if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                        bridge.syncOverlayGeometry();
+                    }
+                });
+            }
+
+            NumberAnimation {
+                id: appGridOpenAnim
+                target: appGridOverlayHost
+                property: "fadeOpacity"
+                to: 1.0
+                duration: 140
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                id: appGridCloseAnim
+                target: appGridOverlayHost
+                property: "fadeOpacity"
+                to: 0.0
+                duration: 220
+                easing.type: Easing.InOutCubic
+                onFinished: {
+                    if (!appGridOverlayHost.open) {
+                        appGridOverlayHost.fadeOpacity = 0.0;
+                        appGridLoader.active = false;
+                        appGridOverlayHost.syncBlurStrength();
+                        appGridOverlayHost.scheduleGeometrySync();
+                    }
+                }
+            }
+
+            onAnimatingVisibleChanged: {
+                syncBlurStrength();
+                scheduleGeometrySync();
+            }
+            onFadeOpacityChanged: {
+                syncBlurStrength();
+                scheduleGeometrySync();
+            }
+            onOpenChanged: {
+                if (open) {
+                    appGridCloseAnim.stop();
+                    appGridLoader.active = true;
+                    Qt.callLater(function() {
+                        if (appGridOverlayHost.open) {
+                            appGridOpenAnim.restart();
+                            appGridOverlayHost.syncBlurStrength();
+                            appGridOverlayHost.scheduleGeometrySync();
+                        }
+                    });
+                } else {
+                    appGridOpenAnim.stop();
+                    if (fadeOpacity > 0.0) {
+                        appGridCloseAnim.restart();
+                    } else {
+                        fadeOpacity = 0.0;
+                        appGridLoader.active = false;
+                        syncBlurStrength();
+                        scheduleGeometrySync();
+                    }
+                }
+            }
+
+            Loader {
+                id: appGridLoader
+                anchors.fill: parent
+                active: false
+                onLoaded: appGridOverlayHost.scheduleGeometrySync()
+                sourceComponent: Component {
+                    AppGridOverview {
+                        id: appGridOverview
+                        objectName: "appGridOverview"
+                        anchors.fill: parent
+                        visible: true
+                        topBarBottomOffset: 0
+                    }
+                }
+            }
         }
 
         // ── AuraStatusPopover Floating Dropdown Card (Spring-animated) ─
