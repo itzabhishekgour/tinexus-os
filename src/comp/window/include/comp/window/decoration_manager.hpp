@@ -108,12 +108,14 @@ struct TinexusWindowFrame {
     bool is_active{false};
     bool is_fullscreen{false};
     bool is_maximized{false};
+    bool is_tiled{false};
     HitTarget hovered_control{HitTarget::None};
 
     void update_geometry(int32_t w, int32_t h);
     void set_active(bool active);
     void set_fullscreen(bool fullscreen);
     void set_maximized(bool maximized);
+    void set_tiled(bool tiled);
     void set_hovered_control(HitTarget hovered);
     void set_visual_transform(double scale, float opacity);
     void refresh_visual_buffers();
@@ -160,9 +162,10 @@ public:
     // Focus state updates
     void set_toplevel_active(struct wlr_xdg_toplevel* toplevel, bool active);
 
-    // Fullscreen / maximized state updates
+    // Fullscreen / maximized / tiled state updates
     void set_toplevel_fullscreen(struct wlr_xdg_toplevel* toplevel, bool fullscreen);
     void set_toplevel_maximized(struct wlr_xdg_toplevel* toplevel, bool maximized);
+    void set_toplevel_tiled(struct wlr_xdg_toplevel* toplevel, bool tiled);
 
     // Geometry updates from commit
     void update_toplevel_geometry(struct wlr_xdg_toplevel* toplevel, int32_t w, int32_t h);

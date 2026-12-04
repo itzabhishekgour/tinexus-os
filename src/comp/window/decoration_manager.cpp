@@ -173,7 +173,7 @@ void TinexusWindowFrame::update_geometry(int32_t w, int32_t h) {
 
     const int32_t total_w = client_width + 2;
     const int32_t total_h = client_height + DecorationAssetCache::kTitlebarHeight + 2;
-    const bool sharp = (is_maximized || is_fullscreen);
+    const bool sharp = (is_maximized || is_fullscreen || is_tiled);
     const int32_t R = sharp ? 0 : DecorationAssetCache::kCornerRadius;
     constexpr int32_t M_X = DecorationAssetCache::kShadowSide;
     constexpr int32_t M_T = DecorationAssetCache::kShadowTop;
@@ -353,8 +353,8 @@ void TinexusWindowFrame::set_fullscreen(bool fullscreen) {
     is_fullscreen = fullscreen;
 
     const bool show_decor = !fullscreen;
-    const bool show_rounded = !fullscreen && !is_maximized;
-    const bool show_shadow = (!fullscreen && !is_maximized);
+    const bool show_rounded = !fullscreen && !is_maximized && !is_tiled;
+    const bool show_shadow = (!fullscreen && !is_maximized && !is_tiled);
 
     if (shadow_tree) wlr_scene_node_set_enabled(&shadow_tree->node, show_shadow);
     if (corner_tl) wlr_scene_node_set_enabled(&corner_tl->node, show_rounded);
@@ -378,7 +378,21 @@ void TinexusWindowFrame::set_fullscreen(bool fullscreen) {
 
 void TinexusWindowFrame::set_maximized(bool maximized) {
     is_maximized = maximized;
-    const bool show_rounded = !is_fullscreen && !is_maximized;
+    const bool show_rounded = !is_fullscreen && !is_maximized && !is_tiled;
+    if (shadow_tree) {
+        wlr_scene_node_set_enabled(&shadow_tree->node, show_rounded);
+    }
+    if (corner_tl) wlr_scene_node_set_enabled(&corner_tl->node, show_rounded);
+    if (corner_tr) wlr_scene_node_set_enabled(&corner_tr->node, show_rounded);
+    if (corner_bl) wlr_scene_node_set_enabled(&corner_bl->node, show_rounded);
+    if (corner_br) wlr_scene_node_set_enabled(&corner_br->node, show_rounded);
+    if (titlebar_top_bg) wlr_scene_node_set_enabled(&titlebar_top_bg->node, show_rounded);
+    update_geometry(client_width, client_height);
+}
+
+void TinexusWindowFrame::set_tiled(bool tiled) {
+    is_tiled = tiled;
+    const bool show_rounded = !is_fullscreen && !is_maximized && !is_tiled;
     if (shadow_tree) {
         wlr_scene_node_set_enabled(&shadow_tree->node, show_rounded);
     }
@@ -409,6 +423,7 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
         if (shadow_b)  wlr_scene_buffer_set_opacity(shadow_b, 1.0f);
         if (shadow_br) wlr_scene_buffer_set_opacity(shadow_br, 1.0f);
         set_active(is_active);
+        set_tiled(is_tiled);
         set_maximized(is_maximized);
         set_fullscreen(is_fullscreen);
         return;
@@ -426,7 +441,7 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
     if (shadow_tree) {
         const float shadow_fade = static_cast<float>(std::clamp((s - 0.72) / 0.28, 0.0, 1.0));
         const float shadow_op = op * shadow_fade;
-        wlr_scene_node_set_enabled(&shadow_tree->node, !is_fullscreen && !is_maximized && shadow_op > 0.01f);
+        wlr_scene_node_set_enabled(&shadow_tree->node, !is_fullscreen && !is_maximized && !is_tiled && shadow_op > 0.01f);
         if (shadow_op > 0.01f) {
             if (shadow_tl) wlr_scene_buffer_set_opacity(shadow_tl, shadow_op);
             if (shadow_t)  wlr_scene_buffer_set_opacity(shadow_t,  shadow_op);
@@ -454,7 +469,7 @@ void TinexusWindowFrame::set_visual_transform(double scale, float opacity) {
     const int32_t tb = is_fullscreen ? 0 : std::max(1, static_cast<int32_t>(std::lround(DecorationAssetCache::kTitlebarHeight * s)));
     const int32_t total_w = sw + (is_fullscreen ? 0 : 2);
     const int32_t total_h = sh + tb + (is_fullscreen ? 0 : 2);
-    const int32_t R = (is_maximized || is_fullscreen)
+    const int32_t R = (is_maximized || is_fullscreen || is_tiled)
         ? 0
         : std::max(1, std::min(tb, static_cast<int32_t>(std::lround(DecorationAssetCache::kCornerRadius * s))));
     const int32_t top_inner_w = std::max(1, total_w - 2 * R);
@@ -1052,6 +1067,13 @@ void TinexusDecorationManager::set_toplevel_maximized(struct wlr_xdg_toplevel* t
     auto* f = get_frame(toplevel);
     if (f) {
         f->set_maximized(maximized);
+    }
+}
+
+void TinexusDecorationManager::set_toplevel_tiled(struct wlr_xdg_toplevel* toplevel, bool tiled) {
+    auto* f = get_frame(toplevel);
+    if (f) {
+        f->set_tiled(tiled);
     }
 }
 

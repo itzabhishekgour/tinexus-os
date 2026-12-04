@@ -6,6 +6,7 @@
 // ============================================================================
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Window
 import QtQuick.Effects
 
 Item {
@@ -20,8 +21,29 @@ Item {
 
     default property alias contentData: contentItem.data
 
-    readonly property real activeRadius: isSharp ? 0 : cornerRadius
-    readonly property bool useGpuMask: !isSharp && activeRadius > 0
+    readonly property var hostWindow: Window.window
+    readonly property bool isTiledGeometry: {
+        if (!hostWindow || hostWindow.visibility !== Window.Windowed) return false
+        var sw = (typeof Screen !== "undefined" && Screen.width > 0) ? Screen.width : 0
+        var sh = (typeof Screen !== "undefined" && Screen.height > 0) ? Screen.height : 0
+        var aw = (typeof Screen !== "undefined" && Screen.desktopAvailableWidth > 0) ? Screen.desktopAvailableWidth : sw
+        var ah = (typeof Screen !== "undefined" && Screen.desktopAvailableHeight > 0) ? Screen.desktopAvailableHeight : sh
+        if (sw <= 0 || sh <= 0) return false
+        var w = hostWindow.width
+        var h = hostWindow.height
+        var halfW = Math.floor(aw / 2)
+        var matchesHalfW = Math.abs(w - halfW) <= 2 || Math.abs(w - (aw - halfW)) <= 2
+        var fullHWork = sh - 32
+        var matchesFullH = (ah > 0 && Math.abs(h - ah) <= 2) || (fullHWork > 0 && Math.abs(h - fullHWork) <= 2)
+        var halfAh = Math.floor((ah > 0 ? ah : fullHWork) / 2)
+        var halfWorkH = Math.floor(fullHWork / 2)
+        var matchesQuarterH = Math.abs(h - halfAh) <= 2 || Math.abs(h - (ah - halfAh)) <= 2 ||
+                              Math.abs(h - halfWorkH) <= 2 || Math.abs(h - (fullHWork - halfWorkH)) <= 2
+        return matchesHalfW && (matchesFullH || matchesQuarterH)
+    }
+    readonly property bool effectiveSharp: isSharp || isTiledGeometry
+    readonly property real activeRadius: effectiveSharp ? 0 : cornerRadius
+    readonly property bool useGpuMask: !effectiveSharp && activeRadius > 0
                                     && GraphicsInfo.api !== GraphicsInfo.Software
                                     && GraphicsInfo.api !== GraphicsInfo.Unknown
 
@@ -68,9 +90,9 @@ Item {
         radius: frameRoot.activeRadius
         color: "transparent"
         border.color: frameRoot.borderColor
-        border.width: frameRoot.isSharp ? 0 : frameRoot.borderWidth
+        border.width: frameRoot.effectiveSharp ? 0 : frameRoot.borderWidth
         antialiasing: true
-        visible: !frameRoot.isSharp && frameRoot.borderWidth > 0
+        visible: !frameRoot.effectiveSharp && frameRoot.borderWidth > 0
         z: 100
     }
 }
