@@ -182,7 +182,6 @@ void SettingsBridge::onDaemonThemeChanged(const QString& themeName) {
     else if (normalized.compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0) normalized = QStringLiteral("Auto");
     if (!normalized.isEmpty()) {
         m_personalization->setThemeModeSilent(normalized);
-        saveConfig();
     }
 }
 
@@ -220,19 +219,19 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         if (!val.toString().isEmpty() && val.toString() != key) {
             onDaemonThemeChanged(val.toString());
         }
+    } else if (lower == QStringLiteral("dark_mode") && val.typeId() == QMetaType::Bool) {
+        onDaemonThemeChanged(val.toBool() ? QStringLiteral("Dark") : QStringLiteral("Light"));
     } else if (lower == QStringLiteral("wallpaper") || lower == QStringLiteral("wallpaper_path") ||
                lower == QStringLiteral("wallpaper_light_path") || lower == QStringLiteral("wallpaper_dark_path")) {
         const QString p = val.toString();
         if (!p.isEmpty()) {
             m_personalization->refreshActiveThemeWallpapers();
-            saveConfig();
         }
     } else if (lower == QStringLiteral("accent_index")) {
         bool ok = false;
         int idx = val.toInt(&ok);
         if (ok && idx != m_personalization->accentIndex()) {
             m_personalization->setAccentIndexSilent(idx);
-            saveConfig();
         }
     } else if (lower == QStringLiteral("display_scale_idx")) {
         bool ok = false;
