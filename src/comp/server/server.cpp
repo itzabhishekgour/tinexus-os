@@ -423,6 +423,17 @@ bool TinexusServer::initialize() {
                 return;
             }
 
+            // ── App Grid & Stage Overview: Single Super tap / Super override ─
+            if (shortcut_name == "app_grid_toggle") {
+                if (m_backend->is_locked()) {
+                    log::warn("[Server] app_grid_toggle blocked — screen is locked.");
+                    return;
+                }
+                log::info("[Server] app_grid_toggle — toggling AppGridOverview");
+                notify_app_grid_requested();
+                return;
+            }
+
             // ── Multimedia Shortcuts ──────────────────────────────────────────
             if (shortcut_name == "volume_up") {
                 int vol = tinexus::hardware::AudioUtils::step_volume(+5);
@@ -609,7 +620,10 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_INHIBIT),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SETTINGS_RELOAD),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_STARTED),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE)
             };
             
             for (uint16_t t : sub_types) {
@@ -706,6 +720,26 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         const auto* p = static_cast<const WorkspaceSwitchPayload*>(payload);
         if (p->workspace_id > 0) {
             WorkspaceManager::instance().switch_workspace(p->workspace_id);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE) &&
+        payload_len >= sizeof(MoveWindowWorkspacePayload)) {
+        const auto* p = static_cast<const MoveWindowWorkspacePayload*>(payload);
+        if (m_backend && p->window_id != 0 && p->target_workspace_id > 0) {
+            m_backend->move_window_to_workspace(p->window_id, p->target_workspace_id);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST)) {
+        notify_workspace_state();
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::SHELL_BLUR_STATE) &&
+        payload_len >= sizeof(ShellBlurStatePayload)) {
+        const auto* p = static_cast<const ShellBlurStatePayload*>(payload);
+        if (m_backend) {
+            m_backend->update_shell_blur_opacity(p->opacity, p->app_grid_active != 0);
         }
         return;
     }
@@ -901,6 +935,28 @@ void TinexusServer::notify_focused_window(const std::string& app_id, const std::
         msg.pld.is_fullscreen = is_fullscreen ? 1 : 0;
         send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
     }
+    notify_workspace_windows_state();
+}
+
+void TinexusServer::notify_workspace_windows_state() {
+    if (!m_backend) return;
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::WorkspaceWindowsPayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE);
+    msg.hdr.payload_len = sizeof(msg.pld);
+
+    m_backend->fill_workspace_windows_payload(msg.pld);
+    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 void TinexusServer::notify_workspace_state() {
@@ -939,6 +995,7 @@ void TinexusServer::notify_workspace_state() {
     }
 
     send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    notify_workspace_windows_state();
 }
 
 void TinexusServer::notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state) {
@@ -959,36 +1016,34 @@ void TinexusServer::notify_alttab_state(const tinexus::ipcd::protocol::AltTabSta
     msg.pld = state;
 
     send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    notify_workspace_windows_state();
+}
+
+void TinexusServer::send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType msg_type) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    tinexus::ipcd::protocol::Header hdr{};
+    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(msg_type);
+    hdr.payload_len = 0;
+
+    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 void TinexusServer::notify_power_dialog_requested() {
-    if (m_ipc_socket < 0) {
-        setup_ipc_connection();
-    }
-    if (m_ipc_socket < 0) return;
-
-    tinexus::ipcd::protocol::Header hdr{};
-    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
-    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
-    hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST);
-    hdr.payload_len = 0;
-
-    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
+    send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST);
 }
 
 void TinexusServer::notify_clipboard_history_requested() {
-    if (m_ipc_socket < 0) {
-        setup_ipc_connection();
-    }
-    if (m_ipc_socket < 0) return;
+    send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE);
+}
 
-    tinexus::ipcd::protocol::Header hdr{};
-    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
-    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
-    hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE);
-    hdr.payload_len = 0;
-
-    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
+void TinexusServer::notify_app_grid_requested() {
+    send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE);
 }
 
 void TinexusServer::query_dock_icon_position(const std::string& app_id) {
