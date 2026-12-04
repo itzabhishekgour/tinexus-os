@@ -36,10 +36,12 @@ protected:
     bool eventFilter(QObject* obj, QEvent* ev) override {
         if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::ActivationChange) {
             if (m_win && !m_win->isActive() && m_bridge) {
-                if (m_bridge->clipboardHistoryOpen() && !m_win->property("allowFocusDismiss").toBool()) {
+                if ((m_bridge->clipboardHistoryOpen() || m_bridge->appGridOpen()) &&
+                    !m_win->property("allowFocusDismiss").toBool()) {
                     return QObject::eventFilter(obj, ev);
                 }
                 bool anyOpen = m_bridge->logoMenuOpen() || m_bridge->appMenuOpen() ||
+                               m_bridge->appGridOpen() ||
                                m_bridge->calendarOpen() || m_bridge->notificationsOpen() ||
                                m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
                                m_bridge->wifiFlyoutOpen() || m_bridge->auraHubOpen() ||
@@ -161,15 +163,31 @@ int main(int argc, char* argv[]) {
 
         constexpr int kBarH = 32; // flat bar height (exclusive zone)
         int lastShellKbMode = 0;
+        int lastExclusiveZone = kBarH;
 
         // Lambda: compute and apply the exact compound mask for current state
-        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode]() {
+        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode, &lastExclusiveZone]() {
             int w  = window->width();
             int cx = w / 2;
             QRegion mask;
 
-            // 1. Always mask the top bar (also covers the 274x28 AuraStatusCapsule at y=2)
-            mask += QRect(0, 0, w, kBarH);
+            bool appGridVisible = bridge.appGridOpen();
+            if (!appGridVisible) {
+                if (auto* gridItem = window->findChild<QQuickItem*>(QStringLiteral("appGridOverview"))) {
+                    QQuickItem* host = (gridItem->parentItem() && gridItem->parentItem()->parentItem())
+                        ? gridItem->parentItem()->parentItem()
+                        : nullptr;
+                    const bool hostAnimating = host && (host->property("animatingVisible").toBool() || host->opacity() > 0.0);
+                    if (gridItem->isVisible() && (host ? hostAnimating : (gridItem->opacity() > 0.0))) {
+                        appGridVisible = true;
+                    }
+                }
+            }
+
+            // 1. Always mask the top bar unless full-screen AppGridOverview has yielded TopBar
+            if (!appGridVisible) {
+                mask += QRect(0, 0, w, kBarH);
+            }
 
             // 2. Dynamic geometry for open or closing-animation flyouts (including AuraStatusPopover)
             auto addFlyoutItemMask = [window, w, &mask](const char* objName, const QRect& fallbackRect, bool isOpen) {
@@ -211,22 +229,33 @@ int main(int argc, char* argv[]) {
                 }
             };
 
-            addFlyoutItemMask("auraStatusPopover", QRect(cx - 210, 36, 420, 84), bridge.notchExpanded());
-            addFlyoutItemMask("logoFlyout",   QRect(8, 36, 224, 274),        bridge.logoMenuOpen());
-            addFlyoutItemMask("appsFlyout",   QRect(48, 36, 248, 360),       bridge.appMenuOpen());
-            addFlyoutItemMask("calFlyout",    QRect(cx - 90, 36, 284, 326),  bridge.calendarOpen());
-            addFlyoutItemMask("notifFlyout",  QRect(w - 376, 36, 360, 182),  bridge.notificationsOpen());
-            addFlyoutItemMask("volFlyout",    QRect(w - 310, 36, 272, 178),  bridge.volumeFlyoutOpen());
-            addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
-            addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
-            addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
-            addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
-            addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
-            addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
-            addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
+            if (appGridVisible) {
+                mask = QRegion(0, 0, w, std::max(1, window->height()));
+            } else {
+                addFlyoutItemMask("auraStatusPopover", QRect(cx - 210, 36, 420, 84), bridge.notchExpanded());
+                addFlyoutItemMask("logoFlyout",   QRect(8, 36, 224, 274),        bridge.logoMenuOpen());
+                addFlyoutItemMask("appsFlyout",   QRect(48, 36, 248, 360),       bridge.appMenuOpen());
+                addFlyoutItemMask("calFlyout",    QRect(cx - 90, 36, 284, 326),  bridge.calendarOpen());
+                addFlyoutItemMask("notifFlyout",  QRect(w - 376, 36, 360, 182),  bridge.notificationsOpen());
+                addFlyoutItemMask("volFlyout",    QRect(w - 310, 36, 272, 178),  bridge.volumeFlyoutOpen());
+                addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
+                addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
+                addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
+                addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
+                addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
+                addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
+                addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
+            }
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
-            const bool wantExclusiveKb = bridge.clipboardHistoryOpen();
+            const int desiredExcl = appGridVisible ? -1 : kBarH;
+            if (desiredExcl != lastExclusiveZone) {
+                lastExclusiveZone = desiredExcl;
+                if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                    lsShell->setExclusiveZone(desiredExcl);
+                }
+            }
+            const bool wantExclusiveKb = bridge.clipboardHistoryOpen() || appGridVisible;
             const bool wantKbInteractive =
                 wantExclusiveKb ||
                 bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
@@ -257,6 +286,7 @@ int main(int argc, char* argv[]) {
             }
 #else
             Q_UNUSED(lastShellKbMode);
+            Q_UNUSED(lastExclusiveZone);
 #endif
 
             window->setMask(mask);
@@ -305,9 +335,11 @@ int main(int argc, char* argv[]) {
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::overlayGeometrySyncRequested,
                          window, scheduleInputMask);
 
-        // Re-apply if window width changes (e.g. dynamic output resize)
+        // Re-apply if window width/height changes (e.g. dynamic output resize or AppGridOverview expansion)
         QObject::connect(window, &QWindow::widthChanged, window,
                          [scheduleInputMask](int /*newW*/) { scheduleInputMask(); });
+        QObject::connect(window, &QWindow::heightChanged, window,
+                         [scheduleInputMask](int /*newH*/) { scheduleInputMask(); });
 
         window->show();
         applyInputMask();
