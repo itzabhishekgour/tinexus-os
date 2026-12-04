@@ -34,6 +34,7 @@ CORE_BINARIES=(
     "tinexus-clipd"
     "tinexus-searchd"
     "tinexus-screenshot"
+    "tinexus-screencast-chooser"
     "tinexus-shell"
     "tinexus-polkit-agent"
     "tinexus-comp"
@@ -80,10 +81,16 @@ if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
     chmod 4755 /mnt/rootfs/usr/bin/tinexus-switch-login
 fi
 
-if [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
-    echo "[INFO] Syncing libtinexus_common.so* -> /mnt/rootfs/usr/lib/"
-    cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
-    cp -av /workspace/build/lib/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
+LIB_SRC_DIR=""
+if [ -f "/workspace/build/clean_cmake/lib/libtinexus_common.so.0.1.0" ]; then
+    LIB_SRC_DIR="/workspace/build/clean_cmake/lib"
+elif [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
+    LIB_SRC_DIR="/workspace/build/lib"
+fi
+if [ -n "$LIB_SRC_DIR" ]; then
+    echo "[INFO] Syncing libtinexus_common.so* from $LIB_SRC_DIR -> /mnt/rootfs/usr/lib/"
+    cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
+    cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
     chroot /mnt/rootfs /sbin/ldconfig 2>/dev/null || true
     if [ -e /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0.0.0 ]; then
         ln -sf libxcb-xfixes.so.0.0.0 /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0
@@ -91,7 +98,7 @@ if [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
 fi
 
 echo "[INFO] Syncing updated QML files into rootfs..."
-QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "calc" "common")
+QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "screencast-chooser" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "calc" "common")
 for m in "${QML_MODULES[@]}"; do
     if [ -d "/workspace/src/$m/qml" ]; then
         mkdir -p "/mnt/rootfs/usr/share/tinexus/$m/qml"
@@ -156,6 +163,25 @@ if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE '
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
 
+# Seed clean boot hardware defaults (Volume 75% unmuted, Brightness 45%) and purge any stale per-user hardware.toml baked into live rootfs
+cat > /mnt/rootfs/etc/tinexus/hardware.toml << 'EOF_HWCFG'
+[audio]
+volume = 75
+muted = false
+
+[display]
+brightness = 45
+EOF_HWCFG
+chmod 0644 /mnt/rootfs/etc/tinexus/hardware.toml
+rm -f /mnt/rootfs/home/tinexus/.config/tinexus/hardware.toml /mnt/rootfs/etc/skel/.config/tinexus/hardware.toml /mnt/rootfs/root/.config/tinexus/hardware.toml 2>/dev/null || true
+
+# Sync system sound chimes (volume + USB device plug/unplug)
+if [ -d /workspace/assets/sounds ]; then
+    mkdir -p /mnt/rootfs/usr/share/sounds/tinexus
+    cp -f /workspace/assets/sounds/*.wav /mnt/rootfs/usr/share/sounds/tinexus/ 2>/dev/null || true
+    chmod 0644 /mnt/rootfs/usr/share/sounds/tinexus/*.wav 2>/dev/null || true
+fi
+
 # Remove broken legacy settings-ui QML paths so ../../common/qml always resolves to /usr/share/tinexus/common/qml
 rm -rf /mnt/rootfs/usr/share/tinexus-settings /mnt/rootfs/usr/share/tinexus-settings-ui 2>/dev/null || true
 
@@ -183,8 +209,13 @@ PRETTY_NAME="Tinexus OS 1.0 (Aura)"
 HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
 EOF_OS
 
-if [ -d /mnt/rootfs/etc/calamares/modules ]; then
-    cp -f /workspace/data/calamares/modules/grubcfg.conf /mnt/rootfs/etc/calamares/modules/grubcfg.conf
+if [ -d /workspace/data/calamares ]; then
+    mkdir -p /mnt/rootfs/etc/calamares
+    cp -rf /workspace/data/calamares/* /mnt/rootfs/etc/calamares/
+fi
+if [ -f /mnt/rootfs/etc/default/grub ]; then
+    sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/;s/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /mnt/rootfs/etc/default/grub 2>/dev/null || true
+    grep -q '^GRUB_DISABLE_OS_PROBER=' /mnt/rootfs/etc/default/grub 2>/dev/null || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /mnt/rootfs/etc/default/grub
 fi
 for svc_u in tinexus-comp.service tinexus-session-prep.service tinexus-hardware-env.service tinexus-splash.service tinexus-serviced.service tinexus-session.target; do
     if [ -f "/workspace/data/systemd/$svc_u" ]; then
@@ -276,12 +307,15 @@ if ! chroot /mnt/rootfs which 7z >/dev/null 2>&1 || ! chroot /mnt/rootfs which u
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends 7zip unzip zip 2>/dev/null || true
 fi
-# Storage, filesystem, OS keyring, and greetd display manager packages
+# Storage, filesystem, MTP phone support (GVfs), OS keyring, and SDDM packages
 if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s gvfs-backends >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s gvfs-fuse >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1; then
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
         udisks2 udiskie exfatprogs ntfs-3g \
+        gvfs gvfs-backends gvfs-fuse mtp-tools \
         gnome-keyring libpam-gnome-keyring \
         2>/dev/null || true
 fi
@@ -380,10 +414,18 @@ if [ -f /workspace/data/polkit/io.tinexus.users.policy ]; then
     chmod 0644 /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
 fi
 if [ -f /workspace/assets/portals/tinexus-portals.conf ]; then
-    mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal
+    mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal /mnt/rootfs/usr/share/xdg-desktop-portal
     cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
-    chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
+    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
+    chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
 fi
+mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
+cat > /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config << 'EOF_PORTAL_WLR'
+[screencast]
+chooser_type=dmenu
+chooser_cmd=/usr/bin/tinexus-screencast-chooser
+EOF_PORTAL_WLR
+chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config
 # Allow Firefox to follow live XDG Portal color-scheme (Dark <-> Light)
 mkdir -p /mnt/rootfs/etc/firefox /mnt/rootfs/usr/lib/firefox/browser/defaults/preferences
 cat > /mnt/rootfs/etc/firefox/firefox.js << 'EOF_SYSFF'

@@ -361,7 +361,7 @@ EOF_POLICY
             qt6-svg-plugins qt6-image-formats-plugins \
             foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fontconfig \
             papirus-icon-theme librsvg2-common gtk-update-icon-cache \
-            libpam-runtime libpam-modules \
+            libpam-runtime libpam-modules sddm \
             isc-dhcp-client procps libcap2-bin \
             parted e2fsprogs dosfstools squashfs-tools grub-efi-amd64-bin grub-pc-bin \
             calamares calamares-settings-ubuntu-common \
@@ -371,6 +371,7 @@ EOF_POLICY
             grim slurp wl-clipboard libnotify-bin xwayland \
             vlc 7zip unzip zip xz-utils zstd \
             udisks2 udiskie exfatprogs ntfs-3g \
+            gvfs gvfs-backends gvfs-fuse mtp-tools \
             gnome-keyring libpam-gnome-keyring \
             firefox || true
 
@@ -531,13 +532,33 @@ mode = "fill"
 EOF_WALLCFG
     cp -f "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
     chmod 0644 "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
+    cat << 'EOF_HWCFG' > "$ROOTFS_DIR/etc/tinexus/hardware.toml"
+[audio]
+volume = 75
+muted = false
 
-    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal"
+[display]
+brightness = 45
+EOF_HWCFG
+    chmod 0644 "$ROOTFS_DIR/etc/tinexus/hardware.toml"
+    if [ -d "$PROJECT_DIR/assets/sounds" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/sounds/tinexus"
+        cp -f "$PROJECT_DIR/assets/sounds/"*.wav "$ROOTFS_DIR/usr/share/sounds/tinexus/" 2>/dev/null || true
+        chmod 0644 "$ROOTFS_DIR/usr/share/sounds/tinexus/"*.wav 2>/dev/null || true
+    fi
+
+    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr"
     if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
         cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
         cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
         chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
     fi
+    cat << 'EOF_PORTAL_WLR' > "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
+[screencast]
+chooser_type=dmenu
+chooser_cmd=/usr/bin/tinexus-screencast-chooser
+EOF_PORTAL_WLR
+    chmod 0644 "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
     mkdir -p "$ROOTFS_DIR/etc/pam.d"
     for pam_file in tinexus-session tinexus-lock; do
         if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
