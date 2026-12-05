@@ -8,15 +8,27 @@
 #include <common/PlatformServices.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <common/logger.hpp>
+#include <QtCore/QAbstractItemModel>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
+#include <QtCore/QEventLoop>
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
+#include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
+#include <QtGui/QKeyEvent>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
+#include <QtQuick/QQuickItem>
+#include <QtQuick/QQuickWindow>
 #include <cassert>
+#include <fstream>
 #include <iostream>
 #include <vector>
 #include <signal.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -155,7 +167,74 @@ int main(int argc, char* argv[]) {
     bridge.toggleSort("memory");
     std::cout << "  [PASS] MonitorBridge safety boundaries, PID-reuse protection, ProcessListModel, sorting, and telemetry verified.\n\n";
 
-    // [4] Verify QML Engine Component Loading with zero QML warnings
+    // [4] Verify all 29 SVG icons via MonitorIconProvider & steady-state model diffing
+    std::cout << "[4] Verifying 29 Monitor SVGs, Model Diffing & Clipboard...\n";
+    auto* iconProvider = new tinexus::monitor::MonitorIconProvider();
+    static constexpr const char* kAllMonitorIcons[] = {
+        "activity", "app-generic", "arrow-down", "arrow-up", "back",
+        "chevron-down", "chevron-right", "chevron-up", "close", "copy",
+        "cpu", "daemon", "disk-io", "force-quit", "forward",
+        "gpu", "inspect", "memory", "network", "pause",
+        "performance", "processes", "quit", "refresh", "resume",
+        "search", "services", "shield-protected", "warning"
+    };
+    static_assert(sizeof(kAllMonitorIcons) / sizeof(kAllMonitorIcons[0]) == 29, "Must verify all 29 SVGs");
+    for (const char* iconName : kAllMonitorIcons) {
+        QSize pixSz;
+        const QPixmap pm = iconProvider->requestPixmap(
+            QStringLiteral("%1?tint=#ffffff").arg(QString::fromLatin1(iconName)),
+            &pixSz,
+            QSize(24, 24));
+        CHECK_TRUE(!pm.isNull() && pm.width() == 24 && pm.height() == 24);
+    }
+    std::cout << "  Verified 29/29 SVGs in tinexus-monitor-icons.\n";
+
+    auto waitMs = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    auto sendKey = [&](QQuickWindow* target, Qt::Key key, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+        QKeyEvent pressEv(QEvent::KeyPress, key, mods);
+        QKeyEvent releaseEv(QEvent::KeyRelease, key, mods);
+        QCoreApplication::sendEvent(target, &pressEv);
+        QCoreApplication::sendEvent(target, &releaseEv);
+        QCoreApplication::processEvents();
+    };
+
+    int resetCount = 0;
+    QObject::connect(pmodel, &QAbstractItemModel::modelReset, [&resetCount]() { ++resetCount; });
+    for (int r = 0; r < 3; ++r) {
+        bridge.refresh();
+        waitMs(40);
+    }
+    CHECK_TRUE(resetCount == 0);
+
+    // Steady-state ProcessListModel update with identical PIDs emits zero row insert/remove/reset
+    ProcessListModel diffModel;
+    std::vector<ProcessRow> sampleRows(2);
+    sampleRows[0].pid = 1001; sampleRows[0].name = QStringLiteral("alpha"); sampleRows[0].cpuStr = QStringLiteral("0.5%");
+    sampleRows[1].pid = 1002; sampleRows[1].name = QStringLiteral("beta");  sampleRows[1].cpuStr = QStringLiteral("1.2%");
+    {
+        auto firstCopy = sampleRows;
+        diffModel.updateRows(std::move(firstCopy));
+    }
+    int dReset = 0, dIns = 0, dRem = 0, dData = 0;
+    QObject::connect(&diffModel, &QAbstractItemModel::modelReset, [&dReset]() { ++dReset; });
+    QObject::connect(&diffModel, &QAbstractItemModel::rowsInserted, [&dIns](const QModelIndex&, int, int) { ++dIns; });
+    QObject::connect(&diffModel, &QAbstractItemModel::rowsRemoved, [&dRem](const QModelIndex&, int, int) { ++dRem; });
+    QObject::connect(&diffModel, &QAbstractItemModel::dataChanged, [&dData](const QModelIndex&, const QModelIndex&, const QList<int>&) { ++dData; });
+    sampleRows[1].cpuStr = QStringLiteral("2.4%");
+    diffModel.updateRows(std::move(sampleRows));
+    CHECK_TRUE(dReset == 0 && dIns == 0 && dRem == 0 && dData == 1);
+
+    bridge.copyText(QStringLiteral("tinexus-copy-check"));
+    if (QGuiApplication::clipboard()) {
+        CHECK_TRUE(QGuiApplication::clipboard()->text() == QStringLiteral("tinexus-copy-check"));
+    }
+    std::cout << "  [PASS] 29 SVGs, zero-reset ProcessListModel diffing, and clipboard verified.\n\n";
+
+    // [5] Verify QML Engine Component Loading, Responsive Bounds, Shortcuts & Idle CPU
     static std::vector<QString> qmlWarnings;
     qmlWarnings.clear();
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
@@ -166,15 +245,18 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    std::cout << "[4] Verifying MonitorWindow.qml Loading...\n";
+    std::cout << "[5] Verifying MonitorWindow.qml Loading, Bounds & Shortcuts...\n";
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
-    engine.addImageProvider(QStringLiteral("monitoricon"), new tinexus::monitor::MonitorIconProvider());
+    engine.addImageProvider(QStringLiteral("monitoricon"), iconProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("monitorBridge"), &bridge);
 
-    const QString qmlPath = QStringLiteral("src/monitor/qml/MonitorWindow.qml");
+    QString qmlPath = QStringLiteral("src/monitor/qml/MonitorWindow.qml");
     if (!QFileInfo::exists(qmlPath)) {
-        std::cerr << "FAIL: MonitorWindow.qml not found at " << qmlPath.toStdString() << "\n";
+        qmlPath = QStringLiteral("/workspace/src/monitor/qml/MonitorWindow.qml");
+    }
+    if (!QFileInfo::exists(qmlPath)) {
+        std::cerr << "FAIL: MonitorWindow.qml not found!\n";
         return 1;
     }
 
@@ -183,11 +265,180 @@ int main(int argc, char* argv[]) {
         std::cerr << "FAIL: QQmlApplicationEngine could not load MonitorWindow.qml!\n";
         return 1;
     }
+
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    CHECK_TRUE(win != nullptr);
+    win->show();
+    waitMs(250);
+
+    auto checkLayoutAt = [&](int w, int h) -> bool {
+        win->resize(w, h);
+        win->setProperty("activeTab", 0);
+        waitMs(80);
+        auto* fq = win->findChild<QQuickItem*>(QStringLiteral("forceQuitBtn"));
+        if (!fq) { std::cerr << "Missing forceQuitBtn\n"; return false; }
+        const QPointF fqBr = fq->mapToScene(QPointF(fq->width(), fq->height()));
+        if (fqBr.x() > win->width() + 0.5) {
+            std::cerr << "Toolbar overflow at " << w << "x" << h << ": right=" << fqBr.x() << "\n";
+            return false;
+        }
+
+        win->setProperty("activeTab", 2);
+        waitMs(80);
+        auto* rh = win->findChild<QQuickItem*>(QStringLiteral("svcRoleHeader"));
+        auto* ph = win->findChild<QQuickItem*>(QStringLiteral("svcPidHeader"));
+        if (!rh || !ph) { std::cerr << "Missing service headers\n"; return false; }
+        const QPointF rhRight = rh->mapToScene(QPointF(rh->width(), 0));
+        const QPointF phLeft = ph->mapToScene(QPointF(0, 0));
+        if (rhRight.x() > phLeft.x() + 1.0) {
+            std::cerr << "Services header overlap at " << w << "x" << h
+                      << ": roleRight=" << rhRight.x() << " pidLeft=" << phLeft.x() << "\n";
+            return false;
+        }
+
+        win->setProperty("activeTab", 0);
+        waitMs(60);
+        if (bridge.selectedPid() > 0) {
+            bridge.inspectProcess(bridge.selectedPid());
+            waitMs(40);
+            auto* inspDlg = win->findChild<QQuickItem*>(QStringLiteral("inspectDialog"));
+            if (!inspDlg || inspDlg->width() > win->width() || inspDlg->height() > win->height()) {
+                std::cerr << "Inspect modal overflows at " << w << "x" << h << "\n";
+                return false;
+            }
+            bridge.closeInspectModal();
+            bridge.openKillDialog(false);
+            waitMs(40);
+            auto* killDlg = win->findChild<QQuickItem*>(QStringLiteral("killDialog"));
+            if (!killDlg || killDlg->width() > win->width() || killDlg->height() > win->height()) {
+                std::cerr << "Kill modal overflows at " << w << "x" << h << "\n";
+                return false;
+            }
+            bridge.closeKillDialog();
+        }
+        return true;
+    };
+
+    CHECK_TRUE(checkLayoutAt(780, 500));
+    CHECK_TRUE(checkLayoutAt(920, 600));
+
+    // Keyboard shortcut verification at 920x600
+    sendKey(win, Qt::Key_2, Qt::ControlModifier);
+    waitMs(50);
+    CHECK_TRUE(win->property("activeTab").toInt() == 1 && bridge.activeTab() == 1);
+    sendKey(win, Qt::Key_3, Qt::ControlModifier);
+    waitMs(50);
+    CHECK_TRUE(win->property("activeTab").toInt() == 2 && bridge.activeTab() == 2);
+    sendKey(win, Qt::Key_1, Qt::ControlModifier);
+    waitMs(50);
+    CHECK_TRUE(win->property("activeTab").toInt() == 0 && bridge.activeTab() == 0);
+
+    auto* searchInput = win->findChild<QQuickItem*>(QStringLiteral("searchInput"));
+    CHECK_TRUE(searchInput != nullptr);
+    sendKey(win, Qt::Key_F, Qt::ControlModifier);
+    waitMs(40);
+    CHECK_TRUE(searchInput->hasActiveFocus());
+    sendKey(win, Qt::Key_Escape);
+    waitMs(40);
+    CHECK_TRUE(!searchInput->hasActiveFocus());
+
+    sendKey(win, Qt::Key_Down);
+    waitMs(40);
+    CHECK_TRUE(bridge.selectedPid() > 0);
+    sendKey(win, Qt::Key_Return);
+    waitMs(40);
+    CHECK_TRUE(bridge.inspectModalOpen());
+    sendKey(win, Qt::Key_Escape);
+    waitMs(40);
+    CHECK_TRUE(!bridge.inspectModalOpen());
+
+    sendKey(win, Qt::Key_Delete);
+    waitMs(40);
+    CHECK_TRUE(bridge.killModalOpen());
+    sendKey(win, Qt::Key_Escape);
+    waitMs(40);
+    CHECK_TRUE(!bridge.killModalOpen());
+
+    // Visibility pause check
+    win->setVisible(false);
+    waitMs(60);
+    CHECK_TRUE(!bridge.isVisible());
+    win->setVisible(true);
+    waitMs(150);
+    CHECK_TRUE(bridge.isVisible());
+
+    // Steady-state idle CPU measurement over 6.0s (4 x 1500ms refresh ticks)
+    struct rusage ruStart{}, ruEnd{};
+    getrusage(RUSAGE_SELF, &ruStart);
+    QElapsedTimer idleWall;
+    idleWall.start();
+    waitMs(6000);
+    const qint64 wallUs = idleWall.nsecsElapsed() / 1000;
+    getrusage(RUSAGE_SELF, &ruEnd);
+
+    auto tvUs = [](const struct timeval& tv) -> double {
+        return static_cast<double>(tv.tv_sec) * 1e6 + static_cast<double>(tv.tv_usec);
+    };
+    const double cpuUs = (tvUs(ruEnd.ru_utime) - tvUs(ruStart.ru_utime)) +
+                         (tvUs(ruEnd.ru_stime) - tvUs(ruStart.ru_stime));
+    const double idleCpuPct = (wallUs > 0) ? (cpuUs / static_cast<double>(wallUs)) * 100.0 : 0.0;
+    long rssPages = 0;
+    {
+        std::ifstream statm("/proc/self/statm");
+        long totalPages = 0;
+        statm >> totalPages >> rssPages;
+    }
+    const double rssMb = (static_cast<double>(rssPages) * static_cast<double>(sysconf(_SC_PAGESIZE))) / (1024.0 * 1024.0);
+    std::cout << "  IDLE_OFFSCREEN_CPU_PCT=" << idleCpuPct << "% (over 6.0s @ 1500ms refresh), RSS=" << rssMb << " MB\n";
+
+    if (argc >= 3 && std::string(argv[1]) == "--wayland-shots") {
+        const QString outDir = QString::fromLocal8Bit(argv[2]);
+        QDir().mkpath(outDir);
+        auto saveShot = [&](const QString& fname, int w, int h, int tab) {
+            win->resize(w, h);
+            win->setProperty("activeTab", tab);
+            waitMs(220);
+            const QImage img = win->grabWindow();
+            const QString fullPath = outDir + QLatin1Char('/') + fname;
+            if (!img.save(fullPath)) {
+                std::cerr << "WARN: failed saving " << fullPath.toStdString() << "\n";
+            } else {
+                std::cout << "  SHOT: " << fullPath.toStdString() << " (" << img.width() << "x" << img.height() << ")\n";
+            }
+        };
+        saveShot(QStringLiteral("v2_780_proc.png"), 780, 500, 0);
+        saveShot(QStringLiteral("v2_920_proc.png"), 920, 600, 0);
+        saveShot(QStringLiteral("v2_max_proc.png"), 1280, 720, 0);
+
+        // Switch to Performance tab and wait 1.6s so charts draw real telemetry points
+        win->setProperty("activeTab", 1);
+        waitMs(1600);
+        saveShot(QStringLiteral("v2_780_perf.png"), 780, 500, 1);
+        saveShot(QStringLiteral("v2_780_svc.png"), 780, 500, 2);
+
+        win->setProperty("activeTab", 0);
+        waitMs(80);
+        if (bridge.selectedPid() > 0) {
+            bridge.inspectProcess(bridge.selectedPid());
+            saveShot(QStringLiteral("v2_780_inspect.png"), 780, 500, 0);
+            bridge.closeInspectModal();
+        }
+        bridge.selectProcess(getpid());
+        bridge.openKillDialog(true);
+        saveShot(QStringLiteral("v2_920_kill_warn.png"), 920, 600, 0);
+        bridge.closeKillDialog();
+
+        bridge.selectProcess(1);
+        bridge.openKillDialog(false);
+        saveShot(QStringLiteral("v2_920_blocked.png"), 920, 600, 0);
+        bridge.closeKillDialog();
+    }
+
     if (!qmlWarnings.empty()) {
         for (const auto& w : qmlWarnings) std::cerr << "QML_WARN: " << w.toStdString() << "\n";
         return 1;
     }
-    std::cout << "  [PASS] MonitorWindow.qml loaded cleanly without errors (QML_WARNINGS=0).\n\n";
+    std::cout << "  [PASS] MonitorWindow.qml responsive layout, shortcuts, pause & zero QML warnings verified.\n\n";
 
     std::cout << "=== All Tinexus Activity Monitor verification tests PASSED (100%) ===\n";
     return 0;

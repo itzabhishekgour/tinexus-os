@@ -26,6 +26,7 @@ Item {
         }
 
         Rectangle {
+            objectName: "inspectDialog"
             anchors.centerIn: parent
             width: Math.min(parent.width - 32, 490)
             height: Math.min(parent.height - 32, 370)
@@ -220,6 +221,7 @@ Item {
         MouseArea { anchors.fill: parent; enabled: monitorBridge.killModalOpen }
 
         Rectangle {
+            objectName: "killDialog"
             anchors.centerIn: parent
             width: Math.min(parent.width - 32, 460)
             height: Math.min(parent.height - 32, killModalCol.implicitHeight + 38)

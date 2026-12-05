@@ -37,6 +37,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/MonitorWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/monitor/qml/MonitorWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/monitor/qml/MonitorWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../../src/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("src/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("/usr/share/tinexus/monitor/qml/MonitorWindow.qml"),
         QStringLiteral("/usr/share/tinexus-monitor/qml/MonitorWindow.qml")

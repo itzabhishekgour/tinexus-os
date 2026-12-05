@@ -81,6 +81,7 @@ Item {
 
                     TextInput {
                         id: searchInput
+                        objectName: "searchInput"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         color: appWin.pal.textPrimary
@@ -299,6 +300,7 @@ Item {
 
             // Force Quit Button
             Rectangle {
+                objectName: "forceQuitBtn"
                 readonly property bool enabledAction: monitorBridge.selectedPid > 0 && !monitorBridge.selectedIsProtected
                 Layout.preferredWidth: procRoot.compactToolbar ? 30 : 88
                 Layout.preferredHeight: 28
@@ -462,6 +464,7 @@ Item {
                 // Virtualized Table Rows ListView
                 ListView {
                     id: procList
+                    objectName: "procList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true

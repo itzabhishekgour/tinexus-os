@@ -76,6 +76,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
+                            objectName: "svcRoleHeader"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 60
                             text: "Role & Architecture Layer"
@@ -85,6 +86,7 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
+                            objectName: "svcPidHeader"
                             Layout.preferredWidth: svcRoot.colPidW
                             text: "Process ID"
                             color: appWin.pal.textSecondary
@@ -113,6 +115,7 @@ Item {
 
                 ListView {
                     id: svcsList
+                    objectName: "svcsList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true

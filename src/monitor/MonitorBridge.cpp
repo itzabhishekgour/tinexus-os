@@ -404,25 +404,17 @@ void MonitorBridge::updateProcessesList() {
     }
 
     auto cmpProc = [this](const ProcessInfo* a, const ProcessInfo* b) {
-        if (m_sortAscending) {
-            if (m_sortColumn == "name") return a->name < b->name;
-            if (m_sortColumn == "pid") return a->pid < b->pid;
-            if (m_sortColumn == "user") return a->user < b->user;
-            if (m_sortColumn == "cpu") return a->cpu_percent < b->cpu_percent;
-            if (m_sortColumn == "memory") return a->rss_bytes < b->rss_bytes;
-            if (m_sortColumn == "disk") return (a->read_bytes_sec + a->write_bytes_sec) < (b->read_bytes_sec + b->write_bytes_sec);
-            if (m_sortColumn == "state") return a->state_str < b->state_str;
-            return a->cpu_percent < b->cpu_percent;
-        } else {
-            if (m_sortColumn == "name") return a->name > b->name;
-            if (m_sortColumn == "pid") return a->pid > b->pid;
-            if (m_sortColumn == "user") return a->user > b->user;
-            if (m_sortColumn == "cpu") return a->cpu_percent > b->cpu_percent;
-            if (m_sortColumn == "memory") return a->rss_bytes > b->rss_bytes;
-            if (m_sortColumn == "disk") return (a->read_bytes_sec + a->write_bytes_sec) > (b->read_bytes_sec + b->write_bytes_sec);
-            if (m_sortColumn == "state") return a->state_str > b->state_str;
-            return a->cpu_percent > b->cpu_percent;
-        }
+        auto tie = [a, b](auto va, auto vb, bool asc) {
+            if (va != vb) return asc ? (va < vb) : (va > vb);
+            return a->pid < b->pid;
+        };
+        if (m_sortColumn == "name") return tie(a->name, b->name, m_sortAscending);
+        if (m_sortColumn == "pid") return tie(a->pid, b->pid, m_sortAscending);
+        if (m_sortColumn == "user") return tie(a->user, b->user, m_sortAscending);
+        if (m_sortColumn == "memory") return tie(a->rss_bytes, b->rss_bytes, m_sortAscending);
+        if (m_sortColumn == "disk") return tie(a->read_bytes_sec + a->write_bytes_sec, b->read_bytes_sec + b->write_bytes_sec, m_sortAscending);
+        if (m_sortColumn == "state") return tie(a->state_str, b->state_str, m_sortAscending);
+        return tie(a->cpu_percent, b->cpu_percent, m_sortAscending);
     };
     std::sort(filtered.begin(), filtered.end(), cmpProc);
 
