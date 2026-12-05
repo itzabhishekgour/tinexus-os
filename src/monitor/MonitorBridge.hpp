@@ -9,6 +9,7 @@
 #include <atomic>
 #include <memory>
 #include <thread>
+#include "ProcessListModel.hpp"
 #include "monitor/resource_monitor.hpp"
 #include "monitor/process_controller.hpp"
 #include "common/PlatformServices.hpp"
@@ -38,12 +39,16 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(qreal memUsagePct READ memUsagePct NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList memHistory READ memHistory NOTIFY historyChanged)
 
-    // Disk I/O
+    // Disk I/O & Root Filesystem
     Q_PROPERTY(QString diskReadRate READ diskReadRate NOTIFY telemetryChanged)
     Q_PROPERTY(QString diskWriteRate READ diskWriteRate NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong diskReadBytesSec READ diskReadBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong diskWriteBytesSec READ diskWriteBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(uint diskIops READ diskIops NOTIFY telemetryChanged)
+    Q_PROPERTY(QString rootTotalGb READ rootTotalGb NOTIFY telemetryChanged)
+    Q_PROPERTY(QString rootUsedGb READ rootUsedGb NOTIFY telemetryChanged)
+    Q_PROPERTY(QString rootAvailGb READ rootAvailGb NOTIFY telemetryChanged)
+    Q_PROPERTY(qreal rootUsagePct READ rootUsagePct NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList diskHistory READ diskHistory NOTIFY historyChanged)
     Q_PROPERTY(QVariantList diskReadHistory READ diskReadHistory NOTIFY historyChanged)
     Q_PROPERTY(QVariantList diskWriteHistory READ diskWriteHistory NOTIFY historyChanged)
@@ -74,6 +79,7 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(qreal powerWatts READ powerWatts NOTIFY telemetryChanged)
 
     // Processes & Selection
+    Q_PROPERTY(QAbstractItemModel* processModel READ processModel CONSTANT)
     Q_PROPERTY(int processCount READ processCount NOTIFY processesChanged)
     Q_PROPERTY(QVariantList processes READ processes NOTIFY processesChanged)
 
@@ -81,6 +87,7 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(int category READ category WRITE setCategory NOTIFY filterChanged)
     Q_PROPERTY(QString sortColumn READ sortColumn WRITE setSortColumn NOTIFY filterChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending WRITE setSortAscending NOTIFY filterChanged)
+    Q_PROPERTY(bool treeMode READ treeMode WRITE setTreeMode NOTIFY filterChanged)
 
     Q_PROPERTY(int selectedPid READ selectedPid NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedProcessName READ selectedProcessName NOTIFY selectionChanged)
@@ -139,6 +146,10 @@ public:
     qulonglong diskReadBytesSec() const { return m_diskReadBytesSec; }
     qulonglong diskWriteBytesSec() const { return m_diskWriteBytesSec; }
     uint diskIops() const { return m_diskIops; }
+    QString rootTotalGb() const { return m_rootTotalGb; }
+    QString rootUsedGb() const { return m_rootUsedGb; }
+    QString rootAvailGb() const { return m_rootAvailGb; }
+    qreal rootUsagePct() const { return m_rootUsagePct; }
     QVariantList diskHistory() const { return m_diskHistory; }
     QVariantList diskReadHistory() const { return m_diskReadHistory; }
     QVariantList diskWriteHistory() const { return m_diskWriteHistory; }
@@ -165,8 +176,9 @@ public:
     QString powerStatus() const { return m_powerStatus; }
     qreal powerWatts() const { return m_powerWatts; }
 
-    int processCount() const { return static_cast<int>(m_cachedProcesses.size()); }
-    QVariantList processes() const { return m_displayProcesses; }
+    QAbstractItemModel* processModel() { return &m_processModel; }
+    int processCount() const { return m_processModel.rowCount(); }
+    QVariantList processes() const;
 
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString& q);
@@ -179,6 +191,9 @@ public:
 
     bool sortAscending() const { return m_sortAscending; }
     void setSortAscending(bool asc);
+
+    bool treeMode() const { return m_treeMode; }
+    void setTreeMode(bool enabled);
 
     int selectedPid() const { return m_selectedPid; }
     QString selectedProcessName() const { return m_selectedProcessName; }
@@ -265,6 +280,10 @@ private:
     qulonglong m_diskReadBytesSec{0};
     qulonglong m_diskWriteBytesSec{0};
     uint m_diskIops{0};
+    QString m_rootTotalGb{"0.0 GB"};
+    QString m_rootUsedGb{"0.0 GB"};
+    QString m_rootAvailGb{"0.0 GB"};
+    qreal m_rootUsagePct{0.0};
     QVariantList m_diskHistory;
     QVariantList m_diskReadHistory;
     QVariantList m_diskWriteHistory;
@@ -291,12 +310,13 @@ private:
     qreal m_powerWatts{0.0};
 
     std::vector<ProcessInfo> m_cachedProcesses;
-    QVariantList m_displayProcesses;
+    ProcessListModel m_processModel;
 
     QString m_searchQuery;
     int m_category{0}; // 0: All, 1: My Processes, 2: System
     QString m_sortColumn{"cpu"};
     bool m_sortAscending{false};
+    bool m_treeMode{false};
 
     int m_selectedPid{-1};
     uint64_t m_selectedStartTime{0};

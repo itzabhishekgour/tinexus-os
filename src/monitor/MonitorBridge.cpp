@@ -258,12 +258,20 @@ void MonitorBridge::refresh() {
 }
 
 void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptions& opts) {
+    bool telChanged = false;
+
     // 1. CPU & Thermal
     if (opts.cpu) {
-        m_cpuUsage = snap.cpu_aggregate_usage_percent;
-        m_cpuCoresCount = std::max(1, static_cast<int>(snap.cpu_cores.size()));
+        const qreal nextCpu = snap.cpu_aggregate_usage_percent;
+        const int nextCores = std::max(1, static_cast<int>(snap.cpu_cores.size()));
+        if (std::abs(m_cpuUsage - nextCpu) >= 0.05 || m_cpuCoresCount != nextCores) {
+            m_cpuUsage = nextCpu;
+            m_cpuCoresCount = nextCores;
+            telChanged = true;
+        }
     }
     if (opts.hardware) {
+        telChanged = true;
         m_cpuTemperature = snap.cpu_temperature_c;
         m_cpuTemperatureStr = (snap.cpu_temperature_c > 0.0f)
             ? QString::asprintf("%.0f°C", static_cast<double>(snap.cpu_temperature_c))
@@ -285,7 +293,7 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
         m_memTotalBytes = mem.total_ram_bytes;
         m_memUsedGb = formatBytes(mem.used_ram_bytes);
         m_memTotalGb = formatBytes(mem.total_ram_bytes);
-        m_memCachedGb = formatBytes(mem.cached_bytes + mem.buffers_bytes);
+        m_memCachedGb = formatBytes(mem.cached_bytes + mem.buffers_bytes + mem.sreclaimable_bytes);
         m_memSwapUsedGb = formatBytes(mem.used_swap_bytes);
         m_memSwapTotalGb = formatBytes(mem.total_swap_bytes);
         m_memUsagePct = (mem.total_ram_bytes > 0)
@@ -293,13 +301,19 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
             : 0.0;
         appendRing(m_memHistory, m_memUsagePct);
 
-        // 3. Disk I/O
+        // 3. Disk I/O & Root Filesystem Capacity
         const auto& disk = snap.disk;
         m_diskReadBytesSec = disk.read_bytes_sec;
         m_diskWriteBytesSec = disk.write_bytes_sec;
         m_diskReadRate = formatRate(disk.read_bytes_sec);
         m_diskWriteRate = formatRate(disk.write_bytes_sec);
         m_diskIops = disk.iops;
+        m_rootTotalGb = formatBytes(disk.root_total_bytes);
+        m_rootUsedGb = formatBytes(disk.root_used_bytes);
+        m_rootAvailGb = formatBytes(disk.root_free_bytes);
+        m_rootUsagePct = (disk.root_total_bytes > 0)
+            ? (static_cast<qreal>(disk.root_used_bytes) / static_cast<qreal>(disk.root_total_bytes)) * 100.0
+            : 0.0;
         const qreal readKb = static_cast<qreal>(disk.read_bytes_sec) / 1024.0;
         const qreal writeKb = static_cast<qreal>(disk.write_bytes_sec) / 1024.0;
         appendRing(m_diskReadHistory, readKb);
@@ -337,7 +351,9 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
         m_powerWatts = pwr.power_watts;
     }
 
-    emit telemetryChanged();
+    if (telChanged) {
+        emit telemetryChanged();
+    }
     if (opts.hardware) {
         emit historyChanged();
     }
@@ -349,11 +365,21 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
     }
 }
 
+QVariantList MonitorBridge::processes() const {
+    QVariantList out;
+    const int n = m_processModel.rowCount();
+    out.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        out.append(m_processModel.get(i));
+    }
+    return out;
+}
+
 void MonitorBridge::updateProcessesList() {
-    std::vector<ProcessInfo> filtered;
+    std::vector<const ProcessInfo*> filtered;
     filtered.reserve(m_cachedProcesses.size());
 
-    QString qLower = m_searchQuery.toLower().trimmed();
+    const QString qLower = m_searchQuery.toLower().trimmed();
 
     for (const auto& proc : m_cachedProcesses) {
         if (m_category == 1 && proc.uid != m_currentUid) {
@@ -364,50 +390,78 @@ void MonitorBridge::updateProcessesList() {
         }
 
         if (!qLower.isEmpty()) {
-            QString name = QString::fromStdString(proc.name).toLower();
-            QString cmd = QString::fromStdString(proc.cmdline).toLower();
-            QString pidStr = QString::number(proc.pid);
+            const QString name = QString::fromStdString(proc.name).toLower();
+            const QString cmd = QString::fromStdString(proc.cmdline).toLower();
+            const QString pidStr = QString::number(proc.pid);
             if (!name.contains(qLower) && !cmd.contains(qLower) && !pidStr.contains(qLower)) {
                 continue;
             }
         }
 
-        filtered.push_back(proc);
+        filtered.push_back(&proc);
     }
 
-    std::sort(filtered.begin(), filtered.end(), [this](const ProcessInfo& a, const ProcessInfo& b) {
+    auto cmpProc = [this](const ProcessInfo* a, const ProcessInfo* b) {
         if (m_sortAscending) {
-            if (m_sortColumn == "name") return a.name < b.name;
-            if (m_sortColumn == "pid") return a.pid < b.pid;
-            if (m_sortColumn == "user") return a.user < b.user;
-            if (m_sortColumn == "cpu") return a.cpu_percent < b.cpu_percent;
-            if (m_sortColumn == "memory") return a.rss_bytes < b.rss_bytes;
-            if (m_sortColumn == "disk") return (a.read_bytes_sec + a.write_bytes_sec) < (b.read_bytes_sec + b.write_bytes_sec);
-            if (m_sortColumn == "state") return a.state_str < b.state_str;
-            return a.cpu_percent < b.cpu_percent;
+            if (m_sortColumn == "name") return a->name < b->name;
+            if (m_sortColumn == "pid") return a->pid < b->pid;
+            if (m_sortColumn == "user") return a->user < b->user;
+            if (m_sortColumn == "cpu") return a->cpu_percent < b->cpu_percent;
+            if (m_sortColumn == "memory") return a->rss_bytes < b->rss_bytes;
+            if (m_sortColumn == "disk") return (a->read_bytes_sec + a->write_bytes_sec) < (b->read_bytes_sec + b->write_bytes_sec);
+            if (m_sortColumn == "state") return a->state_str < b->state_str;
+            return a->cpu_percent < b->cpu_percent;
         } else {
-            if (m_sortColumn == "name") return a.name > b.name;
-            if (m_sortColumn == "pid") return a.pid > b.pid;
-            if (m_sortColumn == "user") return a.user > b.user;
-            if (m_sortColumn == "cpu") return a.cpu_percent > b.cpu_percent;
-            if (m_sortColumn == "memory") return a.rss_bytes > b.rss_bytes;
-            if (m_sortColumn == "disk") return (a.read_bytes_sec + a.write_bytes_sec) > (b.read_bytes_sec + b.write_bytes_sec);
-            if (m_sortColumn == "state") return a.state_str > b.state_str;
-            return a.cpu_percent > b.cpu_percent;
+            if (m_sortColumn == "name") return a->name > b->name;
+            if (m_sortColumn == "pid") return a->pid > b->pid;
+            if (m_sortColumn == "user") return a->user > b->user;
+            if (m_sortColumn == "cpu") return a->cpu_percent > b->cpu_percent;
+            if (m_sortColumn == "memory") return a->rss_bytes > b->rss_bytes;
+            if (m_sortColumn == "disk") return (a->read_bytes_sec + a->write_bytes_sec) > (b->read_bytes_sec + b->write_bytes_sec);
+            if (m_sortColumn == "state") return a->state_str > b->state_str;
+            return a->cpu_percent > b->cpu_percent;
         }
-    });
+    };
+    std::sort(filtered.begin(), filtered.end(), cmpProc);
 
-    const int newCount = static_cast<int>(filtered.size());
-    const int oldCount = static_cast<int>(m_displayProcesses.size());
-    bool pids_match = (newCount == oldCount);
+    struct OrderedEntry {
+        const ProcessInfo* proc;
+        int depth{0};
+    };
+    std::vector<OrderedEntry> ordered;
+    ordered.reserve(filtered.size());
 
-    if (pids_match) {
-        for (int i = 0; i < newCount; ++i) {
-            QVariantMap existingMap = m_displayProcesses.at(i).toMap();
-            if (existingMap.value(QStringLiteral("pid")).toInt() != filtered[static_cast<size_t>(i)].pid) {
-                pids_match = false;
-                break;
+    if (m_treeMode) {
+        std::unordered_map<int, std::vector<const ProcessInfo*>> childrenMap;
+        std::unordered_map<int, const ProcessInfo*> pidSet;
+        childrenMap.reserve(filtered.size());
+        pidSet.reserve(filtered.size());
+        for (const ProcessInfo* p : filtered) {
+            pidSet[p->pid] = p;
+        }
+        std::vector<const ProcessInfo*> roots;
+        for (const ProcessInfo* p : filtered) {
+            if (p->ppid > 0 && p->ppid != p->pid && pidSet.find(p->ppid) != pidSet.end()) {
+                childrenMap[p->ppid].push_back(p);
+            } else {
+                roots.push_back(p);
             }
+        }
+        auto dfs = [&](auto& self, const ProcessInfo* node, int depth) -> void {
+            ordered.push_back({node, std::min(depth, 6)});
+            auto it = childrenMap.find(node->pid);
+            if (it != childrenMap.end()) {
+                for (const ProcessInfo* ch : it->second) {
+                    self(self, ch, depth + 1);
+                }
+            }
+        };
+        for (const ProcessInfo* r : roots) {
+            dfs(dfs, r, 0);
+        }
+    } else {
+        for (const ProcessInfo* p : filtered) {
+            ordered.push_back({p, 0});
         }
     }
 
@@ -418,60 +472,57 @@ void MonitorBridge::updateProcessesList() {
         return formatRate(proc.read_bytes_sec + proc.write_bytes_sec);
     };
 
-    if (pids_match) {
-        for (int i = 0; i < newCount; ++i) {
-            const auto& proc = filtered[static_cast<size_t>(i)];
-            QVariantMap map = m_displayProcesses.at(i).toMap();
-            map[QStringLiteral("name")] = QString::fromStdString(proc.name);
-            map[QStringLiteral("iconName")] = QString::fromStdString(proc.icon_name);
-            map[QStringLiteral("hasAppIcon")] = proc.has_app_icon;
-            map[QStringLiteral("threads")] = static_cast<int>(proc.threads);
-            map[QStringLiteral("cpu")] = proc.cpu_percent;
-            map[QStringLiteral("cpuStr")] = QString::asprintf("%.1f%%", static_cast<double>(proc.cpu_percent));
-            map[QStringLiteral("rss")] = static_cast<qulonglong>(proc.rss_bytes);
-            map[QStringLiteral("rssStr")] = formatBytes(proc.rss_bytes);
-            map[QStringLiteral("diskStr")] = formatDiskCol(proc);
-            map[QStringLiteral("state")] = QString::fromStdString(proc.state_str);
-            map[QStringLiteral("energyImpact")] = QString::fromStdString(proc.energy_impact);
-            map[QStringLiteral("isSystem")] = proc.is_system_daemon;
-            map[QStringLiteral("isProtected")] = proc.is_protected;
-            map[QStringLiteral("requiresWarning")] = proc.requires_strong_warning;
-            map[QStringLiteral("killPolicy")] = QString::fromStdString(proc.kill_policy);
-            m_displayProcesses[i] = map;
-        }
-    } else {
-        m_displayProcesses.clear();
-        m_displayProcesses.reserve(newCount);
-        for (const auto& proc : filtered) {
-            QVariantMap map;
-            map[QStringLiteral("pid")] = proc.pid;
-            map[QStringLiteral("ppid")] = proc.ppid;
-            map[QStringLiteral("startTime")] = static_cast<qulonglong>(proc.start_time_ticks);
-            map[QStringLiteral("threads")] = static_cast<int>(proc.threads);
-            map[QStringLiteral("name")] = QString::fromStdString(proc.name);
-            map[QStringLiteral("cmdline")] = QString::fromStdString(proc.cmdline);
-            map[QStringLiteral("iconName")] = QString::fromStdString(proc.icon_name);
-            map[QStringLiteral("hasAppIcon")] = proc.has_app_icon;
-            map[QStringLiteral("user")] = QString::fromStdString(proc.user);
-            map[QStringLiteral("cpu")] = proc.cpu_percent;
-            map[QStringLiteral("cpuStr")] = QString::asprintf("%.1f%%", static_cast<double>(proc.cpu_percent));
-            map[QStringLiteral("rss")] = static_cast<qulonglong>(proc.rss_bytes);
-            map[QStringLiteral("rssStr")] = formatBytes(proc.rss_bytes);
-            map[QStringLiteral("diskStr")] = formatDiskCol(proc);
-            map[QStringLiteral("state")] = QString::fromStdString(proc.state_str);
-            map[QStringLiteral("energyImpact")] = QString::fromStdString(proc.energy_impact);
-            map[QStringLiteral("isSystem")] = proc.is_system_daemon;
-            map[QStringLiteral("isProtected")] = proc.is_protected;
-            map[QStringLiteral("requiresWarning")] = proc.requires_strong_warning;
-            map[QStringLiteral("killPolicy")] = QString::fromStdString(proc.kill_policy);
-            m_displayProcesses.append(map);
-        }
+    const int prevCount = m_processModel.rowCount();
+    std::vector<ProcessRow> rows;
+    rows.reserve(ordered.size());
+    for (const auto& entry : ordered) {
+        const ProcessInfo& proc = *entry.proc;
+        ProcessRow row;
+        row.pid = proc.pid;
+        row.ppid = proc.ppid;
+        row.startTime = static_cast<qulonglong>(proc.start_time_ticks);
+        row.threads = static_cast<int>(proc.threads);
+        row.treeDepth = entry.depth;
+        row.name = QString::fromStdString(proc.name);
+        row.cmdline = QString::fromStdString(proc.cmdline);
+        row.iconName = QString::fromStdString(proc.icon_name);
+        row.hasAppIcon = proc.has_app_icon;
+        row.user = QString::fromStdString(proc.user);
+        row.cpu = static_cast<double>(proc.cpu_percent);
+        row.cpuStr = QString::asprintf("%.1f%%", static_cast<double>(proc.cpu_percent));
+        row.rss = static_cast<qulonglong>(proc.rss_bytes);
+        row.rssStr = formatBytes(proc.rss_bytes);
+        row.diskRate = static_cast<qulonglong>(proc.read_bytes_sec + proc.write_bytes_sec);
+        row.diskStr = formatDiskCol(proc);
+        row.state = QString::fromStdString(proc.state_str);
+        row.energyImpact = QString::fromStdString(proc.energy_impact);
+        row.isSystem = proc.is_system_daemon;
+        row.isProtected = proc.is_protected;
+        row.requiresWarning = proc.requires_strong_warning;
+        row.killPolicy = QString::fromStdString(proc.kill_policy);
+        rows.push_back(std::move(row));
     }
 
-    emit processesChanged();
+    m_processModel.updateRows(std::move(rows));
+    if (prevCount != m_processModel.rowCount()) {
+        emit processesChanged();
+    }
 }
 
 void MonitorBridge::applyServicesList(const std::vector<tinexus::platform::ServiceInfo>& svcs) {
+    bool changed = (svcs.size() != m_cachedServices.size());
+    if (!changed) {
+        for (size_t i = 0; i < svcs.size(); ++i) {
+            if (svcs[i].pid != m_cachedServices[i].pid ||
+                svcs[i].active != m_cachedServices[i].active ||
+                svcs[i].can_restart != m_cachedServices[i].can_restart) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (!changed) return;
+
     m_services.clear();
     m_cachedServices = svcs;
     for (const auto& s : m_cachedServices) {
@@ -517,6 +568,14 @@ void MonitorBridge::setSortColumn(const QString& col) {
 void MonitorBridge::setSortAscending(bool asc) {
     if (m_sortAscending != asc) {
         m_sortAscending = asc;
+        emit filterChanged();
+        updateProcessesList();
+    }
+}
+
+void MonitorBridge::setTreeMode(bool enabled) {
+    if (m_treeMode != enabled) {
+        m_treeMode = enabled;
         emit filterChanged();
         updateProcessesList();
     }

@@ -20,6 +20,7 @@ struct MemoryMetrics {
     uint64_t free_ram_bytes{0};
     uint64_t buffers_bytes{0};
     uint64_t cached_bytes{0};
+    uint64_t sreclaimable_bytes{0};
     uint64_t total_swap_bytes{0};
     uint64_t free_swap_bytes{0};
     uint64_t used_swap_bytes{0};

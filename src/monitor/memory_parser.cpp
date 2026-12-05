@@ -18,6 +18,7 @@ MemoryMetrics MemoryParser::parse_memory() {
     mem.free_ram_bytes = info.free_bytes;
     mem.buffers_bytes = info.buffers_bytes;
     mem.cached_bytes = info.cached_bytes;
+    mem.sreclaimable_bytes = info.sreclaimable_bytes;
     mem.total_swap_bytes = info.swap_total_bytes;
     mem.free_swap_bytes = info.swap_free_bytes;
     mem.used_swap_bytes = info.swap_used_bytes;

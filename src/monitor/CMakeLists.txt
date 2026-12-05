@@ -25,6 +25,8 @@ set(MONITOR_COMMON_SRCS
     process_tree.cpp
     process_controller.cpp
     resource_monitor.cpp
+    ProcessListModel.cpp
+    ProcessListModel.hpp
 )
 
 add_executable(tinexus-monitor

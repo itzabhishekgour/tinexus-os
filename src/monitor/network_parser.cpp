@@ -20,8 +20,11 @@ NetworkMetrics NetworkParser::parse_network() {
 
     uint64_t total_rx_bytes = 0;
     uint64_t total_tx_bytes = 0;
-    uint64_t max_iface_rx = 0;
-    std::string active_iface;
+    uint64_t best_up_traffic = 0;
+    std::string up_iface;
+    uint64_t max_iface_traffic = 0;
+    std::string traffic_iface;
+    std::string first_non_lo;
 
     while (std::getline(file, line)) {
         auto colon = line.find(':');
@@ -42,14 +45,31 @@ NetworkMetrics NetworkParser::parse_network() {
             total_rx_bytes += rx_bytes;
             total_tx_bytes += tx_bytes;
 
-            if (rx_bytes > max_iface_rx) {
-                max_iface_rx = rx_bytes;
-                active_iface = iface;
+            if (first_non_lo.empty()) first_non_lo = iface;
+
+            const uint64_t sum_bytes = rx_bytes + tx_bytes;
+            std::string oper;
+            std::ifstream opf("/sys/class/net/" + iface + "/operstate");
+            if (opf.is_open()) opf >> oper;
+
+            if (oper == "up" && (up_iface.empty() || sum_bytes > best_up_traffic)) {
+                best_up_traffic = sum_bytes;
+                up_iface = iface;
+            }
+            if (sum_bytes > max_iface_traffic) {
+                max_iface_traffic = sum_bytes;
+                traffic_iface = iface;
             }
         }
     }
 
-    net.active_interface = active_iface.empty() ? "eth0" : active_iface;
+    if (!up_iface.empty()) {
+        net.active_interface = up_iface;
+    } else if (!traffic_iface.empty()) {
+        net.active_interface = traffic_iface;
+    } else {
+        net.active_interface = first_non_lo; // Empty ("Offline" in UI) if no NIC exists
+    }
 
     if (m_has_prev) {
         double elapsed_sec = std::chrono::duration<double>(now - m_prev_time).count();

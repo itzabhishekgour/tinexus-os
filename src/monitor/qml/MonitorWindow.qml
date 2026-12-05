@@ -110,7 +110,12 @@ Window {
 
     onVisibleChanged: {
         if (typeof monitorBridge !== "undefined") {
-            monitorBridge.isVisible = visible
+            monitorBridge.isVisible = (rootWindow.visible && rootWindow.visibility !== Window.Minimized)
+        }
+    }
+    onVisibilityChanged: function(visibilityArg) {
+        if (typeof monitorBridge !== "undefined") {
+            monitorBridge.isVisible = (rootWindow.visible && visibilityArg !== Window.Minimized)
         }
     }
 
@@ -531,20 +536,6 @@ Window {
                                             color: rootWindow.pal.success
                                             opacity: 0.92
                                             anchors.verticalCenter: parent.verticalCenter
-
-                                            SequentialAnimation {
-                                                id: livePulseAnim
-                                                NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.45; duration: 140; easing.type: Easing.InCubic }
-                                                NumberAnimation { target: liveStatusDot; property: "opacity"; to: 0.95; duration: 220; easing.type: Easing.OutCubic }
-                                            }
-                                            Connections {
-                                                target: monitorBridge
-                                                function onTelemetryChanged() {
-                                                    if (rootWindow.visible && rootWindow.visibility !== Window.Minimized && !livePulseAnim.running) {
-                                                        livePulseAnim.restart();
-                                                    }
-                                                }
-                                            }
                                         }
 
                                         Text {
@@ -1025,40 +1016,18 @@ Window {
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 clip: true
-                                model: monitorBridge.processes
+                                model: monitorBridge.processModel
                                 boundsBehavior: Flickable.StopAtBounds
-
-                                property real savedContentY: 0
-                                onContentYChanged: {
-                                    if (moving || dragging || flicking) {
-                                        savedContentY = contentY
-                                    }
-                                }
-
-                                Connections {
-                                    target: monitorBridge
-                                    function onProcessesChanged() {
-                                        if (procList.savedContentY > 0 && !(procList.moving || procList.dragging || procList.flicking)) {
-                                            var targetY = procList.savedContentY
-                                            Qt.callLater(function() {
-                                                if (procList.contentHeight > procList.height) {
-                                                    procList.contentY = Math.min(targetY, procList.contentHeight - procList.height)
-                                                }
-                                            })
-                                        }
-                                    }
-                                }
 
                                 delegate: Rectangle {
                                     id: procRow
                                     width: procList.width
                                     height: 30
                                     color: {
-                                        if (modelData.pid === monitorBridge.selectedPid) return rootWindow.accentColor
+                                        if (model.pid === monitorBridge.selectedPid) return rootWindow.accentColor
                                         if (rowMa.containsMouse) return rootWindow.pal.hoverFill
                                         return index % 2 === 0 ? "transparent" : (rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.018) : Qt.rgba(0, 0, 0, 0.02))
                                     }
-                                    Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
                                     MouseArea {
                                         id: rowMa
@@ -1066,13 +1035,13 @@ Window {
                                         hoverEnabled: true
                                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: function(mouse) {
+                                        onPressed: function(mouse) {
                                             procContextMenu.visible = false
-                                            monitorBridge.selectProcess(modelData.pid)
+                                            monitorBridge.selectProcess(model.pid)
                                             if (mouse.button === Qt.RightButton) {
-                                                rootWindow.contextPid = modelData.pid
-                                                rootWindow.contextName = modelData.name
-                                                rootWindow.contextProtected = modelData.isProtected
+                                                rootWindow.contextPid = model.pid
+                                                rootWindow.contextName = model.name
+                                                rootWindow.contextProtected = model.isProtected
                                                 var pt = rowMa.mapToItem(processesView, mouse.x, mouse.y)
                                                 procContextMenu.x = Math.min(pt.x, processesView.width - procContextMenu.width - 10)
                                                 procContextMenu.y = Math.min(pt.y, processesView.height - procContextMenu.height - 10)
@@ -1081,7 +1050,7 @@ Window {
                                         }
                                         onDoubleClicked: function(mouse) {
                                             if (mouse.button === Qt.LeftButton) {
-                                                monitorBridge.inspectProcess(modelData.pid)
+                                                monitorBridge.inspectProcess(model.pid)
                                             }
                                         }
                                     }
@@ -1112,13 +1081,10 @@ Window {
                                                         sourceSize.width: 32
                                                         sourceSize.height: 32
                                                         fillMode: Image.PreserveAspectFit
-                                                        asynchronous: true
+                                                        asynchronous: false
                                                         smooth: true
-                                                        source: {
-                                                            var nm = modelData.iconName || modelData.name
-                                                            return nm ? ("image://tinexus/" + nm.toLowerCase()) : "image://tinexus/application-x-executable"
-                                                        }
-                                                        visible: status === Image.Ready
+                                                        source: model.hasAppIcon ? ("image://tinexus/" + model.iconName.toLowerCase()) : ""
+                                                        visible: model.hasAppIcon && status === Image.Ready
                                                     }
 
                                                     Image {
@@ -1127,9 +1093,9 @@ Window {
                                                         sourceSize.height: 32
                                                         fillMode: Image.PreserveAspectFit
                                                         visible: !procIcon.visible
-                                                        source: modelData.isProtected
+                                                        source: model.isProtected
                                                                 ? "image://tinexus/security-high-symbolic"
-                                                                : (modelData.isSystem
+                                                                : (model.isSystem
                                                                    ? "image://tinexus/preferences-system-services"
                                                                    : "image://tinexus/application-x-executable")
                                                         opacity: 0.85
@@ -1138,11 +1104,11 @@ Window {
 
                                                 Text {
                                                     width: parent.width - 26
-                                                    text: modelData.name
-                                                    color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
+                                                    text: model.name
+                                                    color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                                     font.family: "Inter"
                                                     font.pixelSize: 12
-                                                    font.weight: modelData.pid === monitorBridge.selectedPid ? Font.Medium : Font.Normal
+                                                    font.weight: model.pid === monitorBridge.selectedPid ? Font.Medium : Font.Normal
                                                     elide: Text.ElideRight
                                                     anchors.verticalCenter: parent.verticalCenter
                                                 }
@@ -1151,8 +1117,8 @@ Window {
 
                                         Text {
                                             width: rootWindow.colWidthPid
-                                            text: modelData.pid
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
+                                            text: model.pid
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -1160,8 +1126,8 @@ Window {
 
                                         Text {
                                             width: rootWindow.colWidthUser
-                                            text: modelData.user
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
+                                            text: model.user
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
@@ -1170,18 +1136,18 @@ Window {
 
                                         Text {
                                             width: rootWindow.colWidthCpu
-                                            text: modelData.cpuStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : (modelData.cpu > 10.0 ? rootWindow.pal.error : rootWindow.pal.textPrimary)
+                                            text: model.cpuStr
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : (model.cpu > 50.0 ? rootWindow.pal.error : rootWindow.pal.textPrimary)
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
-                                            font.weight: modelData.cpu > 5.0 ? Font.Medium : Font.Normal
+                                            font.weight: model.cpu > 10.0 ? Font.Medium : Font.Normal
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
 
                                         Text {
                                             width: rootWindow.colWidthMem
-                                            text: modelData.rssStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
+                                            text: model.rssStr
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -1189,8 +1155,8 @@ Window {
 
                                         Text {
                                             width: rootWindow.colWidthDisk
-                                            text: modelData.diskStr
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
+                                            text: model.diskStr
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "JetBrains Mono"
                                             font.pixelSize: 11
                                             anchors.verticalCenter: parent.verticalCenter
@@ -1198,8 +1164,8 @@ Window {
 
                                         Text {
                                             width: rootWindow.colWidthState
-                                            text: modelData.state
-                                            color: modelData.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
+                                            text: model.state
+                                            color: model.pid === monitorBridge.selectedPid ? rootWindow.accentBtnText : rootWindow.pal.textSecondary
                                             font.family: "Inter"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight

@@ -142,10 +142,17 @@ int main(int argc, char* argv[]) {
     int status = 0;
     waitpid(dummyPid, &status, 0);
 
+    // Test ProcessListModel diffing & tree mode
+    auto* pmodel = bridge.processModel();
+    CHECK_TRUE(pmodel != nullptr && pmodel->rowCount() == bridge.processCount());
+    bridge.setTreeMode(true);
+    CHECK_TRUE(bridge.treeMode() && pmodel->rowCount() == bridge.processCount());
+    bridge.setTreeMode(false);
+
     // Test sorting
     bridge.toggleSort("cpu");
     bridge.toggleSort("memory");
-    std::cout << "  [PASS] MonitorBridge safety boundaries, PID-reuse protection, sorting, and telemetry verified.\n\n";
+    std::cout << "  [PASS] MonitorBridge safety boundaries, PID-reuse protection, ProcessListModel, sorting, and telemetry verified.\n\n";
 
     // [4] Verify QML Engine Component Loading with zero QML warnings
     static std::vector<QString> qmlWarnings;

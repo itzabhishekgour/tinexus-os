@@ -16,6 +16,7 @@ struct MemoryInfo {
     uint64_t free_bytes{0};
     uint64_t buffers_bytes{0};
     uint64_t cached_bytes{0};
+    uint64_t sreclaimable_bytes{0};
     uint64_t swap_total_bytes{0};
     uint64_t swap_free_bytes{0};
     uint64_t swap_used_bytes{0};
@@ -105,6 +106,7 @@ inline MemoryInfo read_memory_info(const std::string& meminfo_path = "/proc/memi
     info.free_bytes = mem_free_kb * uint64_t{1024};
     info.buffers_bytes = buffers_kb * uint64_t{1024};
     info.cached_bytes = cached_kb * uint64_t{1024};
+    info.sreclaimable_bytes = sreclaimable_kb * uint64_t{1024};
     info.used_bytes = (info.total_bytes > info.available_bytes)
         ? (info.total_bytes - info.available_bytes)
         : 0;

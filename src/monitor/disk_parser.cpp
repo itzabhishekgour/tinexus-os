@@ -12,17 +12,31 @@ namespace {
 
 bool is_primary_disk(const std::string& name) {
     if (name.empty()) return false;
-    // SCSI / SATA / USB disk: sda, sdb, ...
-    if (name.rfind("sd", 0) == 0 && name.length() == 3 && std::isalpha(name[2])) return true;
+    // SCSI / SATA / USB disk: sda, sdb, ..., sdaa
+    if (name.rfind("sd", 0) == 0 && name.length() >= 3 && name.length() <= 4 &&
+        std::all_of(name.begin() + 2, name.end(), [](unsigned char c) { return std::isalpha(c); })) {
+        return true;
+    }
     // VirtIO disk: vda, vdb, ...
-    if (name.rfind("vd", 0) == 0 && name.length() == 3 && std::isalpha(name[2])) return true;
+    if (name.rfind("vd", 0) == 0 && name.length() >= 3 && name.length() <= 4 &&
+        std::all_of(name.begin() + 2, name.end(), [](unsigned char c) { return std::isalpha(c); })) {
+        return true;
+    }
     // Xen disk: xvda, xvdb, ...
-    if (name.rfind("xvd", 0) == 0 && name.length() == 4 && std::isalpha(name[3])) return true;
-    // NVMe whole disk: nvme0n1, nvme1n1 (no 'p' partition suffix)
+    if (name.rfind("xvd", 0) == 0 && name.length() >= 4 && name.length() <= 5 &&
+        std::all_of(name.begin() + 3, name.end(), [](unsigned char c) { return std::isalpha(c); })) {
+        return true;
+    }
+    // NVMe whole disk: nvme0n1 (no 'p' partition suffix)
     if (name.rfind("nvme", 0) == 0 && name.find('p') == std::string::npos && name.find('n') != std::string::npos) return true;
-    // MMC whole disk: mmcblk0, mmcblk1 (no 'p' partition suffix)
+    // MMC whole disk: mmcblk0 (no 'p' partition suffix)
     if (name.rfind("mmcblk", 0) == 0 && name.find('p') == std::string::npos) return true;
     return false;
+}
+
+bool is_dm_disk(const std::string& name) {
+    return name.rfind("dm-", 0) == 0 && name.length() > 3 &&
+           std::all_of(name.begin() + 3, name.end(), [](unsigned char c) { return std::isdigit(c); });
 }
 
 } // namespace
@@ -31,13 +45,13 @@ DiskMetrics DiskParser::parse_diskstats() {
     DiskMetrics disk;
     auto now = std::chrono::steady_clock::now();
 
-    // 1. Filesystem capacity via statvfs
+    // 1. Filesystem capacity via statvfs matching df (f_bavail for non-root available)
     struct statvfs sv;
     if (statvfs("/", &sv) == 0) {
         disk.root_total_bytes = sv.f_blocks * sv.f_frsize;
-        disk.root_free_bytes = sv.f_bfree * sv.f_frsize;
-        disk.root_used_bytes = (disk.root_total_bytes > disk.root_free_bytes)
-                                   ? (disk.root_total_bytes - disk.root_free_bytes)
+        disk.root_free_bytes = sv.f_bavail * sv.f_frsize;
+        disk.root_used_bytes = (sv.f_blocks > sv.f_bfree)
+                                   ? ((sv.f_blocks - sv.f_bfree) * sv.f_frsize)
                                    : 0;
     }
 
@@ -48,6 +62,11 @@ DiskMetrics DiskParser::parse_diskstats() {
     uint64_t total_sectors_read = 0;
     uint64_t total_sectors_written = 0;
     uint64_t total_io_ops = 0;
+    bool has_primary = false;
+
+    uint64_t dm_sectors_read = 0;
+    uint64_t dm_sectors_written = 0;
+    uint64_t dm_io_ops = 0;
 
     std::string line;
     while (std::getline(file, line)) {
@@ -61,11 +80,22 @@ DiskMetrics DiskParser::parse_diskstats() {
                >> sectors_read >> time_reading >> writes_completed
                >> writes_merged >> sectors_written >> time_writing) {
             if (is_primary_disk(name)) {
+                has_primary = true;
                 total_sectors_read += sectors_read;
                 total_sectors_written += sectors_written;
                 total_io_ops += (reads_completed + writes_completed);
+            } else if (is_dm_disk(name)) {
+                dm_sectors_read += sectors_read;
+                dm_sectors_written += sectors_written;
+                dm_io_ops += (reads_completed + writes_completed);
             }
         }
+    }
+
+    if (!has_primary) {
+        total_sectors_read = dm_sectors_read;
+        total_sectors_written = dm_sectors_written;
+        total_io_ops = dm_io_ops;
     }
 
     if (m_has_prev) {
