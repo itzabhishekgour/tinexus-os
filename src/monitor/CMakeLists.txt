@@ -84,6 +84,7 @@ target_link_libraries(test-monitor-live PRIVATE
     Qt6::Gui
     Qt6::Quick
     Qt6::Qml
+    Qt6::Svg
     Qt6::WaylandClient
 )
 

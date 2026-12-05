@@ -12,6 +12,12 @@
 
 namespace tinexus::monitor {
 
+struct CollectOptions {
+    bool cpu{true};
+    bool hardware{true};
+    bool processes{true};
+};
+
 class ResourceMonitor {
 public:
     static ResourceMonitor& instance() noexcept;
@@ -20,6 +26,7 @@ public:
     ~ResourceMonitor() = default;
 
     SystemSnapshot collect_snapshot(bool include_processes = true);
+    SystemSnapshot collect_snapshot(const CollectOptions& opts);
     [[nodiscard]] std::vector<SystemSnapshot> history() const;
 
 private:

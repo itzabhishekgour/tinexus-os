@@ -1,6 +1,7 @@
 #include "MonitorBridge.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/DBusNames.hpp"
+#include "common/RuntimePaths.hpp"
 #include "common/logger.hpp"
 
 #include <QtCore/QDir>
@@ -12,18 +13,85 @@
 #include <QtDBus/QDBusConnection>
 
 #include <dirent.h>
-#include <unistd.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <fstream>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <sstream>
 #include <thread>
 
 namespace tinexus::monitor {
 
+namespace {
+
+QString resolveRuntimeSocketPath() {
+    std::string dir = tinexus::common::RuntimePaths::get_user_runtime_dir() + "/tinexus";
+    return QString::fromStdString(dir + "/runtime.sock");
+}
+
+// Queries tinexus-serviced runtime.sock (non-blocking 150ms timeout). Returns empty if unreachable.
+std::string queryServicedSocket(const std::string& command) {
+    const std::string sockPath = resolveRuntimeSocketPath().toStdString();
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return {};
+
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (sockPath.size() >= sizeof(addr.sun_path)) {
+        close(fd);
+        return {};
+    }
+    std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
+
+    if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        close(fd);
+        return {};
+    }
+
+    (void)!write(fd, command.data(), command.size());
+
+    std::string resp;
+    struct pollfd pfd{fd, POLLIN, 0};
+    if (poll(&pfd, 1, 180) > 0 && (pfd.revents & POLLIN)) {
+        char buf[1024];
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        if (n > 0) resp.assign(buf, static_cast<size_t>(n));
+    }
+    close(fd);
+    return resp;
+}
+
+std::vector<tinexus::platform::ServiceInfo> collectServicesWithCapabilities() {
+    auto svcs = tinexus::platform::PlatformServices::query_supervised_services();
+    const std::string statusOut = queryServicedSocket("status\n");
+    if (!statusOut.empty()) {
+        std::istringstream iss(statusOut);
+        std::string line;
+        while (std::getline(iss, line)) {
+            std::istringstream ls(line);
+            std::string svcId;
+            if (!(ls >> svcId) || svcId == "SERVICE" || svcId.rfind("---", 0) == 0) continue;
+            for (auto& s : svcs) {
+                if (s.id == svcId && !s.is_protected) {
+                    // Only non-critical units explicitly managed in serviced's DependencyGraph can restart
+                    s.can_restart = (svcId != "session" && svcId != "comp" && svcId != "serviced");
+                }
+            }
+        }
+    }
+    return svcs;
+}
+
+} // namespace
+
 MonitorBridge::MonitorBridge(QObject* parent)
     : QObject(parent)
+    , m_selfPid(getpid())
     , m_currentUid(geteuid())
 {
     std::ifstream cpuinfo("/proc/cpuinfo");
@@ -86,6 +154,15 @@ MonitorBridge::MonitorBridge(QObject* parent)
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(reloadAppearance()));
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
     }
+
+    // Async follow-up sample shortly after startup so initial CPU/Disk/Net deltas aren't stuck at 0%
+    QTimer::singleShot(180, this, &MonitorBridge::refresh);
+}
+
+MonitorBridge::~MonitorBridge() {
+    if (m_workerThread.joinable()) {
+        m_workerThread.join();
+    }
 }
 
 void MonitorBridge::reloadAppearance() {
@@ -130,10 +207,11 @@ void MonitorBridge::appendRing(QVariantList& ring, qreal value, int maxLen) {
 }
 
 void MonitorBridge::refreshSync(bool collectProcs, bool collectServices) {
-    SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(collectProcs);
-    applySnapshot(snap, collectProcs);
+    CollectOptions opts{true, true, collectProcs};
+    SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(opts);
+    applySnapshot(snap, opts);
     if (collectServices) {
-        applyServicesList(tinexus::platform::PlatformServices::query_supervised_services());
+        applyServicesList(collectServicesWithCapabilities());
     }
 }
 
@@ -145,114 +223,129 @@ void MonitorBridge::refresh() {
         return;
     }
 
-    const bool needProcs = (m_activeTab == 0) || m_cachedProcesses.empty();
+    // Tab-aware collection: collect only what the active tab renders
+    const CollectOptions opts{
+        true,
+        (m_activeTab == 1),
+        (m_activeTab == 0) || m_cachedProcesses.empty()
+    };
     const bool needServices = (m_activeTab == 2);
     QPointer<MonitorBridge> self(this);
     auto refreshingFlag = m_refreshing;
 
-    std::thread([self, refreshingFlag, needProcs, needServices]() {
-        SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(needProcs);
+    if (m_workerThread.joinable()) {
+        m_workerThread.join();
+    }
+    m_workerThread = std::jthread([self, refreshingFlag, opts, needServices]() {
+        SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(opts);
         std::vector<tinexus::platform::ServiceInfo> svcs;
         if (needServices) {
-            svcs = tinexus::platform::PlatformServices::query_supervised_services();
+            svcs = collectServicesWithCapabilities();
         }
         if (!self) {
             refreshingFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, refreshingFlag, snap = std::move(snap), svcs = std::move(svcs), needProcs, needServices]() {
+        QMetaObject::invokeMethod(self, [self, refreshingFlag, snap = std::move(snap), svcs = std::move(svcs), opts, needServices]() {
             refreshingFlag->store(false);
             if (!self) return;
-            self->applySnapshot(snap, needProcs);
+            self->applySnapshot(snap, opts);
             if (needServices) {
                 self->applyServicesList(svcs);
             }
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
-void MonitorBridge::applySnapshot(const SystemSnapshot& snap, bool hasProcs) {
+void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptions& opts) {
     // 1. CPU & Thermal
-    m_cpuUsage = snap.cpu_aggregate_usage_percent;
-    m_cpuTemperature = snap.cpu_temperature_c;
-    m_cpuTemperatureStr = (snap.cpu_temperature_c > 0.0f)
-        ? QString::asprintf("%.0f°C", static_cast<double>(snap.cpu_temperature_c))
-        : QStringLiteral("N/A");
-    m_cpuCoresCount = std::max(1, static_cast<int>(snap.cpu_cores.size()));
-    appendRing(m_cpuHistory, m_cpuUsage);
+    if (opts.cpu) {
+        m_cpuUsage = snap.cpu_aggregate_usage_percent;
+        m_cpuCoresCount = std::max(1, static_cast<int>(snap.cpu_cores.size()));
+    }
+    if (opts.hardware) {
+        m_cpuTemperature = snap.cpu_temperature_c;
+        m_cpuTemperatureStr = (snap.cpu_temperature_c > 0.0f)
+            ? QString::asprintf("%.0f°C", static_cast<double>(snap.cpu_temperature_c))
+            : QStringLiteral("N/A");
+        appendRing(m_cpuHistory, m_cpuUsage);
 
-    m_coreUsages.clear();
-    m_coreUsages.reserve(static_cast<int>(snap.cpu_cores.size()));
-    for (const auto& c : snap.cpu_cores) {
-        QVariantMap cm;
-        cm[QStringLiteral("core")] = static_cast<int>(c.core_id);
-        cm[QStringLiteral("usage")] = static_cast<qreal>(c.usage_percent);
-        m_coreUsages.append(cm);
+        m_coreUsages.clear();
+        m_coreUsages.reserve(static_cast<int>(snap.cpu_cores.size()));
+        for (const auto& c : snap.cpu_cores) {
+            QVariantMap cm;
+            cm[QStringLiteral("core")] = static_cast<int>(c.core_id);
+            cm[QStringLiteral("usage")] = static_cast<qreal>(c.usage_percent);
+            m_coreUsages.append(cm);
+        }
+
+        // 2. Memory
+        const auto& mem = snap.memory;
+        m_memUsedBytes = mem.used_ram_bytes;
+        m_memTotalBytes = mem.total_ram_bytes;
+        m_memUsedGb = formatBytes(mem.used_ram_bytes);
+        m_memTotalGb = formatBytes(mem.total_ram_bytes);
+        m_memCachedGb = formatBytes(mem.cached_bytes + mem.buffers_bytes);
+        m_memSwapUsedGb = formatBytes(mem.used_swap_bytes);
+        m_memSwapTotalGb = formatBytes(mem.total_swap_bytes);
+        m_memUsagePct = (mem.total_ram_bytes > 0)
+            ? (static_cast<qreal>(mem.used_ram_bytes) / static_cast<qreal>(mem.total_ram_bytes)) * 100.0
+            : 0.0;
+        appendRing(m_memHistory, m_memUsagePct);
+
+        // 3. Disk I/O
+        const auto& disk = snap.disk;
+        m_diskReadBytesSec = disk.read_bytes_sec;
+        m_diskWriteBytesSec = disk.write_bytes_sec;
+        m_diskReadRate = formatRate(disk.read_bytes_sec);
+        m_diskWriteRate = formatRate(disk.write_bytes_sec);
+        m_diskIops = disk.iops;
+        const qreal readKb = static_cast<qreal>(disk.read_bytes_sec) / 1024.0;
+        const qreal writeKb = static_cast<qreal>(disk.write_bytes_sec) / 1024.0;
+        appendRing(m_diskReadHistory, readKb);
+        appendRing(m_diskWriteHistory, writeKb);
+        appendRing(m_diskHistory, readKb + writeKb);
+
+        // 4. Network I/O
+        const auto& net = snap.network;
+        m_netRxBytesSec = net.rx_bytes_sec;
+        m_netTxBytesSec = net.tx_bytes_sec;
+        m_netRxRate = formatRate(net.rx_bytes_sec);
+        m_netTxRate = formatRate(net.tx_bytes_sec);
+        m_netActiveInterface = net.active_interface.empty()
+            ? QStringLiteral("Offline")
+            : QString::fromStdString(net.active_interface);
+        const qreal rxKb = static_cast<qreal>(net.rx_bytes_sec) / 1024.0;
+        const qreal txKb = static_cast<qreal>(net.tx_bytes_sec) / 1024.0;
+        appendRing(m_netRxHistory, rxKb);
+        appendRing(m_netTxHistory, txKb);
+        appendRing(m_netHistory, rxKb + txKb);
+
+        // 5. GPU & Power
+        const auto& gpu = snap.gpu;
+        m_gpuVendor = QString::fromStdString(gpu.vendor);
+        m_gpuDeviceName = QString::fromStdString(gpu.device_name);
+        m_gpuDriver = QString::fromStdString(gpu.driver);
+        m_gpuTelemetryStatus = QString::fromStdString(gpu.telemetry_status);
+        m_gpuBusyPct = gpu.busy_percent;
+        appendRing(m_gpuHistory, gpu.busy_percent >= 0.0f ? static_cast<qreal>(gpu.busy_percent) : 0.0);
+
+        const auto& pwr = snap.power;
+        m_hasBattery = pwr.has_battery;
+        m_batteryPercent = pwr.battery_percent;
+        m_powerStatus = QString::fromStdString(pwr.power_status);
+        m_powerWatts = pwr.power_watts;
     }
 
-    // 2. Memory
-    const auto& mem = snap.memory;
-    m_memUsedBytes = mem.used_ram_bytes;
-    m_memTotalBytes = mem.total_ram_bytes;
-    m_memUsedGb = formatBytes(mem.used_ram_bytes);
-    m_memTotalGb = formatBytes(mem.total_ram_bytes);
-    m_memCachedGb = formatBytes(mem.cached_bytes + mem.buffers_bytes);
-    m_memSwapUsedGb = formatBytes(mem.used_swap_bytes);
-    m_memSwapTotalGb = formatBytes(mem.total_swap_bytes);
-    m_memUsagePct = (mem.total_ram_bytes > 0)
-        ? (static_cast<qreal>(mem.used_ram_bytes) / static_cast<qreal>(mem.total_ram_bytes)) * 100.0
-        : 0.0;
-    appendRing(m_memHistory, m_memUsagePct);
-
-    // 3. Disk I/O
-    const auto& disk = snap.disk;
-    m_diskReadBytesSec = disk.read_bytes_sec;
-    m_diskWriteBytesSec = disk.write_bytes_sec;
-    m_diskReadRate = formatRate(disk.read_bytes_sec);
-    m_diskWriteRate = formatRate(disk.write_bytes_sec);
-    m_diskIops = disk.iops;
-    const qreal readKb = static_cast<qreal>(disk.read_bytes_sec) / 1024.0;
-    const qreal writeKb = static_cast<qreal>(disk.write_bytes_sec) / 1024.0;
-    appendRing(m_diskReadHistory, readKb);
-    appendRing(m_diskWriteHistory, writeKb);
-    appendRing(m_diskHistory, readKb + writeKb);
-
-    // 4. Network I/O
-    const auto& net = snap.network;
-    m_netRxBytesSec = net.rx_bytes_sec;
-    m_netTxBytesSec = net.tx_bytes_sec;
-    m_netRxRate = formatRate(net.rx_bytes_sec);
-    m_netTxRate = formatRate(net.tx_bytes_sec);
-    m_netActiveInterface = net.active_interface.empty()
-        ? QStringLiteral("Offline")
-        : QString::fromStdString(net.active_interface);
-    const qreal rxKb = static_cast<qreal>(net.rx_bytes_sec) / 1024.0;
-    const qreal txKb = static_cast<qreal>(net.tx_bytes_sec) / 1024.0;
-    appendRing(m_netRxHistory, rxKb);
-    appendRing(m_netTxHistory, txKb);
-    appendRing(m_netHistory, rxKb + txKb);
-
-    // 5. GPU & Power
-    const auto& gpu = snap.gpu;
-    m_gpuVendor = QString::fromStdString(gpu.vendor);
-    m_gpuDeviceName = QString::fromStdString(gpu.device_name);
-    m_gpuDriver = QString::fromStdString(gpu.driver);
-    m_gpuTelemetryStatus = QString::fromStdString(gpu.telemetry_status);
-    m_gpuBusyPct = gpu.busy_percent;
-    appendRing(m_gpuHistory, gpu.busy_percent >= 0.0f ? static_cast<qreal>(gpu.busy_percent) : 0.0);
-
-    const auto& pwr = snap.power;
-    m_hasBattery = pwr.has_battery;
-    m_batteryPercent = pwr.battery_percent;
-    m_powerStatus = QString::fromStdString(pwr.power_status);
-    m_powerWatts = pwr.power_watts;
-
     emit telemetryChanged();
-    emit historyChanged();
+    if (opts.hardware) {
+        emit historyChanged();
+    }
 
-    if (hasProcs) {
+    if (opts.processes) {
         m_cachedProcesses = snap.processes;
         updateProcessesList();
+        refreshSelectionMeta();
     }
 }
 
@@ -305,13 +398,13 @@ void MonitorBridge::updateProcessesList() {
     });
 
     const int newCount = static_cast<int>(filtered.size());
-    const int oldCount = m_displayProcesses.size();
+    const int oldCount = static_cast<int>(m_displayProcesses.size());
     bool pids_match = (newCount == oldCount);
 
     if (pids_match) {
         for (int i = 0; i < newCount; ++i) {
             QVariantMap existingMap = m_displayProcesses.at(i).toMap();
-            if (existingMap.value(QStringLiteral("pid")).toInt() != filtered[i].pid) {
+            if (existingMap.value(QStringLiteral("pid")).toInt() != filtered[static_cast<size_t>(i)].pid) {
                 pids_match = false;
                 break;
             }
@@ -327,10 +420,11 @@ void MonitorBridge::updateProcessesList() {
 
     if (pids_match) {
         for (int i = 0; i < newCount; ++i) {
-            const auto& proc = filtered[i];
+            const auto& proc = filtered[static_cast<size_t>(i)];
             QVariantMap map = m_displayProcesses.at(i).toMap();
             map[QStringLiteral("name")] = QString::fromStdString(proc.name);
             map[QStringLiteral("iconName")] = QString::fromStdString(proc.icon_name);
+            map[QStringLiteral("hasAppIcon")] = proc.has_app_icon;
             map[QStringLiteral("threads")] = static_cast<int>(proc.threads);
             map[QStringLiteral("cpu")] = proc.cpu_percent;
             map[QStringLiteral("cpuStr")] = QString::asprintf("%.1f%%", static_cast<double>(proc.cpu_percent));
@@ -339,6 +433,10 @@ void MonitorBridge::updateProcessesList() {
             map[QStringLiteral("diskStr")] = formatDiskCol(proc);
             map[QStringLiteral("state")] = QString::fromStdString(proc.state_str);
             map[QStringLiteral("energyImpact")] = QString::fromStdString(proc.energy_impact);
+            map[QStringLiteral("isSystem")] = proc.is_system_daemon;
+            map[QStringLiteral("isProtected")] = proc.is_protected;
+            map[QStringLiteral("requiresWarning")] = proc.requires_strong_warning;
+            map[QStringLiteral("killPolicy")] = QString::fromStdString(proc.kill_policy);
             m_displayProcesses[i] = map;
         }
     } else {
@@ -348,10 +446,12 @@ void MonitorBridge::updateProcessesList() {
             QVariantMap map;
             map[QStringLiteral("pid")] = proc.pid;
             map[QStringLiteral("ppid")] = proc.ppid;
+            map[QStringLiteral("startTime")] = static_cast<qulonglong>(proc.start_time_ticks);
             map[QStringLiteral("threads")] = static_cast<int>(proc.threads);
             map[QStringLiteral("name")] = QString::fromStdString(proc.name);
             map[QStringLiteral("cmdline")] = QString::fromStdString(proc.cmdline);
             map[QStringLiteral("iconName")] = QString::fromStdString(proc.icon_name);
+            map[QStringLiteral("hasAppIcon")] = proc.has_app_icon;
             map[QStringLiteral("user")] = QString::fromStdString(proc.user);
             map[QStringLiteral("cpu")] = proc.cpu_percent;
             map[QStringLiteral("cpuStr")] = QString::asprintf("%.1f%%", static_cast<double>(proc.cpu_percent));
@@ -361,7 +461,9 @@ void MonitorBridge::updateProcessesList() {
             map[QStringLiteral("state")] = QString::fromStdString(proc.state_str);
             map[QStringLiteral("energyImpact")] = QString::fromStdString(proc.energy_impact);
             map[QStringLiteral("isSystem")] = proc.is_system_daemon;
-            map[QStringLiteral("isProtected")] = (proc.pid == 1) || tinexus::platform::PlatformServices::is_protected_pid(proc.pid);
+            map[QStringLiteral("isProtected")] = proc.is_protected;
+            map[QStringLiteral("requiresWarning")] = proc.requires_strong_warning;
+            map[QStringLiteral("killPolicy")] = QString::fromStdString(proc.kill_policy);
             m_displayProcesses.append(map);
         }
     }
@@ -374,6 +476,7 @@ void MonitorBridge::applyServicesList(const std::vector<tinexus::platform::Servi
     m_cachedServices = svcs;
     for (const auto& s : m_cachedServices) {
         QVariantMap map;
+        map[QStringLiteral("id")] = QString::fromStdString(s.id);
         map[QStringLiteral("name")] = QString::fromStdString(s.name);
         map[QStringLiteral("role")] = QString::fromStdString(s.role);
         map[QStringLiteral("pid")] = s.pid;
@@ -381,6 +484,7 @@ void MonitorBridge::applyServicesList(const std::vector<tinexus::platform::Servi
         map[QStringLiteral("status")] = s.active ? QStringLiteral("ACTIVE") : QStringLiteral("STANDBY");
         map[QStringLiteral("pidStr")] = s.active ? QStringLiteral("PID %1").arg(s.pid) : QStringLiteral("Supervised");
         map[QStringLiteral("isProtected")] = s.is_protected;
+        map[QStringLiteral("canRestart")] = s.can_restart;
         m_services.append(map);
     }
     emit servicesChanged();
@@ -429,23 +533,86 @@ void MonitorBridge::toggleSort(const QString& col) {
     updateProcessesList();
 }
 
+void MonitorBridge::setActionError(const QString& err) {
+    if (m_actionError != err) {
+        m_actionError = err;
+        emit actionErrorChanged();
+    }
+}
+
+void MonitorBridge::clearActionError() {
+    setActionError(QString());
+}
+
+void MonitorBridge::refreshSelectionMeta() {
+    if (m_selectedPid <= 0) return;
+    for (const auto& proc : m_cachedProcesses) {
+        if (proc.pid == m_selectedPid) {
+            const QString nextName = QString::fromStdString(proc.name);
+            const QString nextPolicy = QString::fromStdString(proc.kill_policy);
+            const QString nextState = QString::fromStdString(proc.state_str);
+            if (m_selectedProcessName != nextName || m_selectedIsProtected != proc.is_protected ||
+                m_selectedRequiresWarning != proc.requires_strong_warning ||
+                m_selectedKillPolicy != nextPolicy || m_selectedStartTime != proc.start_time_ticks ||
+                m_selectedState != nextState) {
+                m_selectedProcessName = nextName;
+                m_selectedIsProtected = proc.is_protected;
+                m_selectedRequiresWarning = proc.requires_strong_warning;
+                m_selectedKillPolicy = nextPolicy;
+                m_selectedStartTime = proc.start_time_ticks;
+                m_selectedState = nextState;
+                emit selectionChanged();
+            }
+            return;
+        }
+    }
+}
+
 void MonitorBridge::selectProcess(int pid) {
     if (m_selectedPid == pid) return;
     m_selectedPid = pid;
+    m_selectedStartTime = 0;
     m_selectedProcessName.clear();
-    m_selectedIsProtected = (pid == 1) || tinexus::platform::PlatformServices::is_protected_pid(pid);
+    m_selectedIsProtected = false;
+    m_selectedRequiresWarning = false;
+    m_selectedKillPolicy = QStringLiteral("allow");
+    m_selectedState.clear();
 
+    bool found = false;
     for (const auto& proc : m_cachedProcesses) {
         if (proc.pid == pid) {
             m_selectedProcessName = QString::fromStdString(proc.name);
+            m_selectedStartTime = proc.start_time_ticks;
+            m_selectedIsProtected = proc.is_protected;
+            m_selectedRequiresWarning = proc.requires_strong_warning;
+            m_selectedKillPolicy = QString::fromStdString(proc.kill_policy);
+            m_selectedState = QString::fromStdString(proc.state_str);
+            found = true;
             break;
         }
+    }
+    if (!found && pid > 0) {
+        ProcessController::read_process_starttime(pid, m_selectedStartTime);
+        std::string exe_base, cmd_base, comm;
+        tinexus::platform::PlatformServices::read_pid_names(pid, exe_base, cmd_base, comm);
+        const auto pol = tinexus::platform::PlatformServices::classify_kill_policy(
+            pid, exe_base, cmd_base, comm, m_selfPid);
+        m_selectedProcessName = QString::fromStdString(!exe_base.empty() ? exe_base : comm);
+        m_selectedIsProtected = (pol == tinexus::platform::KillPolicy::Blocked);
+        m_selectedRequiresWarning = (pol == tinexus::platform::KillPolicy::StrongWarning);
+        m_selectedKillPolicy = (pol == tinexus::platform::KillPolicy::Blocked)
+            ? QStringLiteral("blocked")
+            : (pol == tinexus::platform::KillPolicy::StrongWarning ? QStringLiteral("warn") : QStringLiteral("allow"));
     }
     emit selectionChanged();
 }
 
 void MonitorBridge::openKillDialog(bool force) {
     if (m_selectedPid <= 0) return;
+    clearActionError();
+    if (m_selectedStartTime == 0) {
+        ProcessController::read_process_starttime(m_selectedPid, m_selectedStartTime);
+    }
     m_killModalForce = force;
     m_killModalOpen = true;
     emit killModalChanged();
@@ -459,19 +626,58 @@ void MonitorBridge::closeKillDialog() {
 bool MonitorBridge::confirmKillProcess() {
     if (m_selectedPid <= 0) return false;
 
-    bool is_prot = (m_selectedPid == 1) || tinexus::platform::PlatformServices::is_protected_pid(m_selectedPid);
-    if (is_prot) {
-        log::warn("[ActivityMonitor] Attempt to terminate protected PID %d rejected by safety boundary", m_selectedPid);
+    std::string exe_base, cmd_base, comm;
+    tinexus::platform::PlatformServices::read_pid_names(m_selectedPid, exe_base, cmd_base, comm);
+    const auto livePolicy = tinexus::platform::PlatformServices::classify_kill_policy(
+        m_selectedPid, exe_base, cmd_base, comm, m_selfPid);
+    if (livePolicy == tinexus::platform::KillPolicy::Blocked) {
+        log::warn("[ActivityMonitor] Attempt to terminate protected PID {} rejected by safety boundary", m_selectedPid);
+        setActionError(QStringLiteral("Protected system process (PID %1) cannot be terminated.").arg(m_selectedPid));
         closeKillDialog();
         return false;
     }
 
-    log::info("[ActivityMonitor] Terminating PID %d (%s) force=%d",
-              m_selectedPid, m_selectedProcessName.toStdString().c_str(), m_killModalForce);
+    log::info("[ActivityMonitor] Terminating PID {} ({}) force={}",
+              m_selectedPid, m_selectedProcessName.toStdString(), m_killModalForce);
 
-    bool ok = ProcessController::terminate_process(m_selectedPid, m_killModalForce);
+    std::string errMsg;
+    const bool ok = ProcessController::terminate_process_verified(
+        m_selectedPid, m_selectedStartTime, m_killModalForce, m_selfPid, errMsg);
     closeKillDialog();
+    if (!ok) {
+        setActionError(QString::fromStdString(errMsg));
+    } else {
+        clearActionError();
+    }
     QTimer::singleShot(180, this, &MonitorBridge::refresh);
+    return ok;
+}
+
+bool MonitorBridge::suspendSelectedProcess() {
+    if (m_selectedPid <= 0) return false;
+    std::string errMsg;
+    const bool ok = ProcessController::suspend_process_verified(
+        m_selectedPid, m_selectedStartTime, m_selfPid, errMsg);
+    if (!ok) {
+        setActionError(QString::fromStdString(errMsg));
+    } else {
+        clearActionError();
+    }
+    QTimer::singleShot(150, this, &MonitorBridge::refresh);
+    return ok;
+}
+
+bool MonitorBridge::resumeSelectedProcess() {
+    if (m_selectedPid <= 0) return false;
+    std::string errMsg;
+    const bool ok = ProcessController::resume_process_verified(
+        m_selectedPid, m_selectedStartTime, m_selfPid, errMsg);
+    if (!ok) {
+        setActionError(QString::fromStdString(errMsg));
+    } else {
+        clearActionError();
+    }
+    QTimer::singleShot(150, this, &MonitorBridge::refresh);
     return ok;
 }
 
@@ -484,9 +690,11 @@ QVariantMap MonitorBridge::inspectProcess(int pid) {
         if (proc.pid == pid) {
             detail[QStringLiteral("pid")] = proc.pid;
             detail[QStringLiteral("ppid")] = proc.ppid;
+            detail[QStringLiteral("startTime")] = static_cast<qulonglong>(proc.start_time_ticks);
             detail[QStringLiteral("name")] = QString::fromStdString(proc.name);
             detail[QStringLiteral("cmdline")] = QString::fromStdString(proc.cmdline);
             detail[QStringLiteral("iconName")] = QString::fromStdString(proc.icon_name);
+            detail[QStringLiteral("hasAppIcon")] = proc.has_app_icon;
             detail[QStringLiteral("user")] = QString::fromStdString(proc.user);
             detail[QStringLiteral("threads")] = static_cast<int>(proc.threads);
             detail[QStringLiteral("state")] = QString::fromStdString(proc.state_str);
@@ -497,7 +705,8 @@ QVariantMap MonitorBridge::inspectProcess(int pid) {
                 : QStringLiteral("Restricted (non-owner)");
             detail[QStringLiteral("energyImpact")] = QString::fromStdString(proc.energy_impact);
             detail[QStringLiteral("isSystem")] = proc.is_system_daemon;
-            detail[QStringLiteral("isProtected")] = (proc.pid == 1) || tinexus::platform::PlatformServices::is_protected_pid(proc.pid);
+            detail[QStringLiteral("isProtected")] = proc.is_protected;
+            detail[QStringLiteral("killPolicy")] = QString::fromStdString(proc.kill_policy);
             break;
         }
     }
@@ -528,28 +737,29 @@ void MonitorBridge::closeInspectModal() {
 }
 
 bool MonitorBridge::restartService(const QString& name) {
-    std::string sname = name.toStdString();
-    log::info("[ActivityMonitor] Restart requested for platform service %s", sname.c_str());
+    const std::string sname = name.toStdString();
+    log::info("[ActivityMonitor] Restart requested for platform service {}", sname);
 
     for (const auto& s : m_cachedServices) {
         if (s.name == sname) {
-            if (s.is_protected) {
-                log::warn("[ActivityMonitor] Platform core service %s is protected and cannot be restarted manually", sname.c_str());
+            if (s.is_protected || !s.can_restart || s.id.empty()) {
+                log::warn("[ActivityMonitor] Restart for service {} blocked/unavailable (not supervised as non-critical in serviced)", sname);
+                setActionError(QStringLiteral("Cannot restart %1: not supervised for safe restart by tinexus-serviced.").arg(name));
                 return false;
             }
-            if (s.active && s.pid > 0) {
-                ProcessController::terminate_process(s.pid, false);
-            } else {
-                pid_t pid = fork();
-                if (pid == 0) {
-                    execlp(sname.c_str(), sname.c_str(), nullptr);
-                    _exit(127);
-                }
+            const std::string resp = queryServicedSocket("restart " + s.id + "\n");
+            if (resp.rfind("OK ", 0) == 0) {
+                clearActionError();
+                QTimer::singleShot(250, this, &MonitorBridge::refresh);
+                return true;
             }
-            QTimer::singleShot(250, this, &MonitorBridge::refresh);
-            return true;
+            setActionError(resp.empty()
+                ? QStringLiteral("tinexus-serviced control socket unreachable; cannot restart %1.").arg(name)
+                : QStringLiteral("Service restart refused: %1").arg(QString::fromStdString(resp).trimmed()));
+            return false;
         }
     }
+    setActionError(QStringLiteral("Unknown service: %1").arg(name));
     return false;
 }
 

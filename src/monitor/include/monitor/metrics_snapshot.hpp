@@ -60,9 +60,12 @@ struct ProcessInfo {
     int32_t ppid{0};
     uint32_t uid{0};
     uint32_t threads{1};
+    uint64_t start_time_ticks{0};
     std::string name;
+    std::string exe_base;
     std::string cmdline;
     std::string icon_name;
+    bool has_app_icon{false};
     std::string user;
     uint64_t rss_bytes{0};
     float cpu_percent{0.0f};
@@ -73,6 +76,9 @@ struct ProcessInfo {
     std::string state_str{"Sleeping"};
     std::string energy_impact{"Low"}; // Heuristic
     bool is_system_daemon{false};
+    bool is_protected{false};
+    bool requires_strong_warning{false};
+    std::string kill_policy{"allow"}; // "blocked" | "warn" | "allow"
 };
 
 struct SystemSnapshot {

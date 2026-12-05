@@ -539,7 +539,7 @@ Window {
                                             }
                                             Connections {
                                                 target: monitorBridge
-                                                function onCoreUsagesChanged() {
+                                                function onTelemetryChanged() {
                                                     if (rootWindow.visible && rootWindow.visibility !== Window.Minimized && !livePulseAnim.running) {
                                                         livePulseAnim.restart();
                                                     }
@@ -604,6 +604,57 @@ Window {
                                     isDark: rootWindow.isDark
                                     accentIndex: (typeof monitorBridge !== "undefined") ? monitorBridge.accentIndex : 0
                                     anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // Action Error Banner (EPERM / PID-reuse / safety rejection)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: monitorBridge.actionError !== "" ? 34 : 0
+                        visible: monitorBridge.actionError !== ""
+                        color: Qt.rgba(rootWindow.pal.error.r, rootWindow.pal.error.g, rootWindow.pal.error.b, 0.14)
+                        border.color: rootWindow.pal.error
+                        border.width: 1
+                        clip: true
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 12
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: monitorBridge.actionError
+                                color: rootWindow.pal.error
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 56
+                                Layout.preferredHeight: 22
+                                radius: 5
+                                color: errCloseMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                                border.color: rootWindow.pal.borderHairline
+                                border.width: 1
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Dismiss"
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    id: errCloseMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: monitorBridge.clearActionError()
                                 }
                             }
                         }
@@ -1797,18 +1848,20 @@ Window {
                                         }
 
                                         Rectangle {
+                                            id: restartBtn
                                             Layout.preferredWidth: 82
                                             Layout.preferredHeight: 24
                                             radius: 6
-                                            color: modelData.isProtected ? "transparent" : (rstMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill)
+                                            readonly property bool restartEnabled: !modelData.isProtected && (modelData.canRestart === true)
+                                            color: !restartBtn.restartEnabled ? "transparent" : (rstMa.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill)
                                             border.color: rootWindow.pal.borderHairline
                                             border.width: 1
-                                            opacity: modelData.isProtected ? 0.45 : 1.0
+                                            opacity: restartBtn.restartEnabled ? 1.0 : 0.45
 
                                             Text {
                                                 anchors.centerIn: parent
-                                                text: modelData.isProtected ? "Protected" : "Restart"
-                                                color: modelData.isProtected ? rootWindow.pal.textDisabled : rootWindow.pal.textPrimary
+                                                text: modelData.isProtected ? "Protected" : (modelData.canRestart === true ? "Restart" : "Managed")
+                                                color: restartBtn.restartEnabled ? rootWindow.pal.textPrimary : rootWindow.pal.textDisabled
                                                 font.family: "Inter"
                                                 font.pixelSize: 10
                                                 font.weight: Font.Medium
@@ -1817,9 +1870,9 @@ Window {
                                         MouseArea {
                                             id: rstMa
                                             anchors.fill: parent
-                                            enabled: !modelData.isProtected
+                                            enabled: restartBtn.restartEnabled
                                             hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                             onClicked: monitorBridge.restartService(modelData.name)
                                         }
                                     }
@@ -1989,17 +2042,26 @@ Window {
             opacity: monitorBridge.killModalOpen ? 1.0 : 0.0
             visible: opacity > 0.01
             z: 100
+            property bool strongWarnConfirmed: false
+            Connections {
+                target: monitorBridge
+                function onKillModalChanged() {
+                    if (monitorBridge.killModalOpen) {
+                        killModal.strongWarnConfirmed = false
+                    }
+                }
+            }
             Behavior on opacity { NumberAnimation { duration: monitorBridge.killModalOpen ? 160 : 110; easing.type: monitorBridge.killModalOpen ? Easing.OutCubic : Easing.InCubic } }
 
             MouseArea { anchors.fill: parent; enabled: monitorBridge.killModalOpen }
 
             Rectangle {
                 anchors.centerIn: parent
-                width: 440
-                height: monitorBridge.selectedIsProtected ? 220 : 186
+                width: Math.min(parent.width - 32, 460)
+                height: monitorBridge.selectedIsProtected ? 228 : (monitorBridge.selectedRequiresWarning ? 268 : 186)
                 radius: 12
                 color: rootWindow.cardColor
-                border.color: monitorBridge.selectedIsProtected ? rootWindow.pal.error : rootWindow.pal.borderHairline
+                border.color: (monitorBridge.selectedIsProtected || monitorBridge.selectedRequiresWarning) ? rootWindow.pal.error : rootWindow.pal.borderHairline
                 border.width: 1
                 scale: monitorBridge.killModalOpen ? 1.0 : 0.96
                 Behavior on scale { NumberAnimation { duration: monitorBridge.killModalOpen ? 160 : 110; easing.type: monitorBridge.killModalOpen ? Easing.OutCubic : Easing.InCubic } }
@@ -2066,11 +2128,73 @@ Window {
                                 sourceSize: Qt.size(30, 30)
                             }
                             Text {
-                                text: "Protected system process. Action blocked for stability."
+                                text: "Protected core platform process. Termination is completely blocked."
                                 color: rootWindow.pal.error
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 82
+                        radius: 6
+                        color: Qt.rgba(rootWindow.pal.warning.r, rootWindow.pal.warning.g, rootWindow.pal.warning.b, 0.14)
+                        border.color: rootWindow.pal.warning
+                        border.width: 1
+                        visible: !monitorBridge.selectedIsProtected && monitorBridge.selectedRequiresWarning
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 6
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Critical desktop component (" + monitorBridge.selectedProcessName + "). Ending this process will disrupt your shell UI or close Activity Monitor."
+                                color: rootWindow.pal.warning
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                wrapMode: Text.Wrap
+                            }
+                            RowLayout {
+                                spacing: 8
+                                Rectangle {
+                                    width: 15; height: 15; radius: 3
+                                    color: killModal.strongWarnConfirmed ? rootWindow.pal.warning : "transparent"
+                                    border.color: rootWindow.pal.warning
+                                    border.width: 1.5
+                                    Text {
+                                        anchors.centerIn: parent
+                                        visible: killModal.strongWarnConfirmed
+                                        text: "✓"
+                                        color: "#000000"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
+                                    }
+                                }
+                                Text {
+                                    text: "I understand and confirm terminating this critical component"
+                                    color: rootWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
+                                    }
+                                }
                             }
                         }
                     }
@@ -2109,16 +2233,18 @@ Window {
                         }
 
                         Rectangle {
+                            id: killExecuteBtn
+                            readonly property bool canExecuteKill: !monitorBridge.selectedIsProtected && (!monitorBridge.selectedRequiresWarning || killModal.strongWarnConfirmed)
                             Layout.preferredWidth: monitorBridge.killModalForce ? 102 : 92
                             Layout.preferredHeight: 30
                             radius: 7
-                            color: monitorBridge.selectedIsProtected ? rootWindow.pal.hoverFill : rootWindow.pal.error
-                            opacity: monitorBridge.selectedIsProtected ? 0.45 : (actionMa.containsMouse ? 0.88 : 1.0)
+                            color: killExecuteBtn.canExecuteKill ? rootWindow.pal.error : rootWindow.pal.hoverFill
+                            opacity: killExecuteBtn.canExecuteKill ? (actionMa.containsMouse ? 0.88 : 1.0) : 0.45
 
                             Text {
                                 anchors.centerIn: parent
                                 text: monitorBridge.selectedIsProtected ? "Blocked" : (monitorBridge.killModalForce ? "Force Quit" : "Quit")
-                                color: monitorBridge.selectedIsProtected ? rootWindow.pal.textDisabled : "#FFFFFF"
+                                color: killExecuteBtn.canExecuteKill ? "#FFFFFF" : rootWindow.pal.textDisabled
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
@@ -2127,9 +2253,9 @@ Window {
                             MouseArea {
                                 id: actionMa
                                 anchors.fill: parent
-                                enabled: !monitorBridge.selectedIsProtected
+                                enabled: killExecuteBtn.canExecuteKill
                                 hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: monitorBridge.confirmKillProcess()
                             }
                         }

@@ -8,6 +8,7 @@
 #include <QtCore/QTimer>
 #include <atomic>
 #include <memory>
+#include <thread>
 #include "monitor/resource_monitor.hpp"
 #include "monitor/process_controller.hpp"
 #include "common/PlatformServices.hpp"
@@ -84,9 +85,13 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(int selectedPid READ selectedPid NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedProcessName READ selectedProcessName NOTIFY selectionChanged)
     Q_PROPERTY(bool selectedIsProtected READ selectedIsProtected NOTIFY selectionChanged)
+    Q_PROPERTY(bool selectedRequiresWarning READ selectedRequiresWarning NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectedKillPolicy READ selectedKillPolicy NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectedState READ selectedState NOTIFY selectionChanged)
 
     Q_PROPERTY(bool killModalOpen READ killModalOpen NOTIFY killModalChanged)
     Q_PROPERTY(bool killModalForce READ killModalForce NOTIFY killModalChanged)
+    Q_PROPERTY(QString actionError READ actionError NOTIFY actionErrorChanged)
 
     Q_PROPERTY(bool inspectModalOpen READ inspectModalOpen NOTIFY inspectModalChanged)
     Q_PROPERTY(QVariantMap inspectedProcess READ inspectedProcess NOTIFY inspectModalChanged)
@@ -103,7 +108,7 @@ class MonitorBridge : public QObject {
 
 public:
     explicit MonitorBridge(QObject* parent = nullptr);
-    ~MonitorBridge() override = default;
+    ~MonitorBridge() override;
 
     int activeTab() const { return m_activeTab; }
     void setActiveTab(int tab);
@@ -178,9 +183,13 @@ public:
     int selectedPid() const { return m_selectedPid; }
     QString selectedProcessName() const { return m_selectedProcessName; }
     bool selectedIsProtected() const { return m_selectedIsProtected; }
+    bool selectedRequiresWarning() const { return m_selectedRequiresWarning; }
+    QString selectedKillPolicy() const { return m_selectedKillPolicy; }
+    QString selectedState() const { return m_selectedState; }
 
     bool killModalOpen() const { return m_killModalOpen; }
     bool killModalForce() const { return m_killModalForce; }
+    QString actionError() const { return m_actionError; }
 
     bool inspectModalOpen() const { return m_inspectModalOpen; }
     QVariantMap inspectedProcess() const { return m_inspectedProcess; }
@@ -193,6 +202,9 @@ public:
     Q_INVOKABLE void openKillDialog(bool force);
     Q_INVOKABLE void closeKillDialog();
     Q_INVOKABLE bool confirmKillProcess();
+    Q_INVOKABLE bool suspendSelectedProcess();
+    Q_INVOKABLE bool resumeSelectedProcess();
+    Q_INVOKABLE void clearActionError();
     Q_INVOKABLE QVariantMap inspectProcess(int pid);
     Q_INVOKABLE void closeInspectModal();
     Q_INVOKABLE bool restartService(const QString& name);
@@ -213,6 +225,7 @@ signals:
     void filterChanged();
     void selectionChanged();
     void killModalChanged();
+    void actionErrorChanged();
     void inspectModalChanged();
     void servicesChanged();
     void activeTabChanged();
@@ -220,9 +233,11 @@ signals:
 
 private:
     void refreshSync(bool collectProcs, bool collectServices);
-    void applySnapshot(const SystemSnapshot& snap, bool hasProcs);
+    void applySnapshot(const SystemSnapshot& snap, const CollectOptions& opts);
     void applyServicesList(const std::vector<tinexus::platform::ServiceInfo>& svcs);
     void updateProcessesList();
+    void setActionError(const QString& err);
+    void refreshSelectionMeta();
     static QString formatBytes(uint64_t bytes);
     static QString formatRate(uint64_t bytesSec);
     static void appendRing(QVariantList& ring, qreal value, int maxLen = 60);
@@ -284,11 +299,16 @@ private:
     bool m_sortAscending{false};
 
     int m_selectedPid{-1};
+    uint64_t m_selectedStartTime{0};
     QString m_selectedProcessName;
     bool m_selectedIsProtected{false};
+    bool m_selectedRequiresWarning{false};
+    QString m_selectedKillPolicy{QStringLiteral("allow")};
+    QString m_selectedState;
 
     bool m_killModalOpen{false};
     bool m_killModalForce{false};
+    QString m_actionError;
 
     bool m_inspectModalOpen{false};
     QVariantMap m_inspectedProcess;
@@ -298,9 +318,11 @@ private:
     int m_activeTab{0};
     bool m_isVisible{true};
 
+    pid_t m_selfPid{0};
     uid_t m_currentUid{0};
     std::vector<tinexus::platform::ServiceInfo> m_cachedServices;
     std::shared_ptr<std::atomic<bool>> m_refreshing{std::make_shared<std::atomic<bool>>(false)};
+    std::jthread m_workerThread;
     bool m_darkMode{true};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};

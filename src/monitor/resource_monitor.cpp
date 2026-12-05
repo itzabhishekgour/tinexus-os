@@ -98,22 +98,34 @@ ResourceMonitor& ResourceMonitor::instance() noexcept {
 }
 
 SystemSnapshot ResourceMonitor::collect_snapshot(bool include_processes) {
-    SystemSnapshot snap;
-    snap.cpu_cores = m_cpu_parser.parse_cpu_usage(snap.cpu_aggregate_usage_percent);
-    snap.memory = MemoryParser::parse_memory();
-    snap.disk = m_disk_parser.parse_diskstats();
-    snap.network = m_network_parser.parse_network();
-    snap.power = PowerParser::parse_power();
-    snap.gpu = GpuParser::parse_gpu();
-    if (include_processes) {
-        snap.processes = m_process_tree.discover_processes();
-    }
-    snap.cpu_temperature_c = read_cpu_temperature_c();
+    return collect_snapshot(CollectOptions{true, true, include_processes});
+}
 
+SystemSnapshot ResourceMonitor::collect_snapshot(const CollectOptions& opts) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_history_ring.push_back(snap);
-    if (m_history_ring.size() > m_history_capacity) {
-        m_history_ring.pop_front();
+
+    SystemSnapshot snap;
+    if (opts.cpu) {
+        snap.cpu_cores = m_cpu_parser.parse_cpu_usage(snap.cpu_aggregate_usage_percent);
+    }
+    if (opts.hardware) {
+        snap.memory = MemoryParser::parse_memory();
+        snap.disk = m_disk_parser.parse_diskstats();
+        snap.network = m_network_parser.parse_network();
+        snap.power = PowerParser::parse_power();
+        snap.gpu = GpuParser::parse_gpu();
+        snap.cpu_temperature_c = read_cpu_temperature_c();
+    }
+    if (opts.processes) {
+        const uint32_t coreCount = static_cast<uint32_t>(snap.cpu_cores.size());
+        snap.processes = m_process_tree.discover_processes(coreCount);
+    }
+
+    if (opts.cpu && opts.hardware) {
+        m_history_ring.push_back(snap);
+        if (m_history_ring.size() > m_history_capacity) {
+            m_history_ring.pop_front();
+        }
     }
 
     return snap;

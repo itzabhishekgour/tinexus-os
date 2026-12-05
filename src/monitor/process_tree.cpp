@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <pwd.h>
+#include <climits>
 #include <cstring>
 #include <cstdio>
 #include <cctype>
@@ -21,47 +22,49 @@ std::string to_lower_ascii(std::string s) {
     return s;
 }
 
-std::string resolve_icon_for_process(const std::string& name_lower,
-                                     const std::string& exe_lower,
-                                     bool is_system,
-                                     bool is_kernel_thread) {
-    if (is_kernel_thread) {
-        return "preferences-system-services";
-    }
+std::pair<std::string, bool> resolve_icon_for_process(const std::string& name_lower,
+                                                      const std::string& exe_lower) {
     if (name_lower.find("firefox") != std::string::npos || exe_lower.find("firefox") != std::string::npos) {
-        return "firefox";
+        return {"firefox", true};
     }
     if (name_lower.find("chrom") != std::string::npos || exe_lower.find("chrom") != std::string::npos) {
-        return "chromium";
+        return {"chromium", true};
     }
     if (name_lower == "tinexus-files" || exe_lower == "tinexus-files") {
-        return "system-file-manager";
+        return {"system-file-manager", true};
     }
     if (name_lower.rfind("tinexus-setting", 0) == 0 || exe_lower.rfind("tinexus-setting", 0) == 0) {
-        return "preferences-system";
+        return {"preferences-system", true};
     }
-    if (name_lower == "tinexus-terminal" || exe_lower == "tinexus-terminal" || name_lower == "foot" || name_lower == "bash" || name_lower == "zsh") {
-        return "utilities-terminal";
+    if (name_lower == "tinexus-terminal" || exe_lower == "tinexus-terminal" ||
+        name_lower == "foot" || exe_lower == "foot") {
+        return {"utilities-terminal", true};
     }
     if (name_lower == "tinexus-monitor" || exe_lower == "tinexus-monitor") {
-        return "utilities-system-monitor";
+        return {"utilities-system-monitor", true};
     }
     if (name_lower == "tinexus-store" || exe_lower == "tinexus-store") {
-        return "system-software-install";
+        return {"system-software-install", true};
     }
-    if (name_lower.rfind("tinexus-", 0) == 0 || exe_lower.rfind("tinexus-", 0) == 0) {
-        return "preferences-desktop";
+    if (name_lower == "tinexus-edit" || exe_lower == "tinexus-edit") {
+        return {"accessories-text-editor", true};
     }
-    if (name_lower.find("pipewire") != std::string::npos || name_lower.find("wireplumber") != std::string::npos || name_lower.find("pulse") != std::string::npos) {
-        return "audio-card";
+    if (name_lower == "tinexus-photos" || exe_lower == "tinexus-photos") {
+        return {"image-viewer", true};
     }
-    if (name_lower.find("networkmanager") != std::string::npos || name_lower.find("wpa_supplicant") != std::string::npos) {
-        return "network-wireless";
+    if (name_lower == "tinexus-calc" || exe_lower == "tinexus-calc") {
+        return {"accessories-calculator", true};
     }
-    if (is_system) {
-        return "preferences-system-services";
+    if (name_lower.find("pipewire") != std::string::npos ||
+        name_lower.find("wireplumber") != std::string::npos ||
+        name_lower.find("pulse") != std::string::npos) {
+        return {"audio-card", true};
     }
-    return exe_lower.empty() ? name_lower : exe_lower;
+    if (name_lower.find("networkmanager") != std::string::npos ||
+        name_lower.find("wpa_supplicant") != std::string::npos) {
+        return {"network-wireless", true};
+    }
+    return {{}, false};
 }
 
 } // namespace
@@ -69,6 +72,9 @@ std::string resolve_icon_for_process(const std::string& name_lower,
 ProcessTree::ProcessTree() {
     m_page_size = sysconf(_SC_PAGESIZE);
     if (m_page_size <= 0) m_page_size = 4096;
+    long nprocs = sysconf(_SC_NPROCESSORS_ONLN);
+    m_default_cores = (nprocs > 0) ? static_cast<uint32_t>(nprocs) : 1u;
+    m_self_pid = getpid();
     m_current_uid = getuid();
 }
 
@@ -102,8 +108,10 @@ std::string ProcessTree::resolve_username(uid_t uid) {
     return name;
 }
 
-std::vector<ProcessInfo> ProcessTree::discover_processes() {
+std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count) {
     std::vector<ProcessInfo> list;
+    const uint32_t cores = (cpu_core_count > 0) ? cpu_core_count : m_default_cores;
+
     auto now = std::chrono::steady_clock::now();
     uint64_t curr_total_jiffies = read_total_jiffies();
     double elapsed_sec = m_has_prev_scan
@@ -117,6 +125,13 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
 
     std::unordered_map<pid_t, PrevProcStats> next_proc_stats;
     next_proc_stats.reserve(m_prev_proc_stats.size() + 32);
+
+    std::unordered_map<pid_t, CachedStaticMeta> next_static_cache;
+    next_static_cache.reserve(m_static_cache.size() + 32);
+
+    if (m_uid_cache.size() > 512) {
+        m_uid_cache.clear();
+    }
 
     DIR* dir = opendir("/proc");
     if (!dir) return list;
@@ -132,7 +147,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
         char path_buf[128];
         char read_buf[1024];
 
-        // 1. Single /proc/[pid]/stat read for comm, state, ppid, utime, stime, num_threads, rss
+        // 1. Single /proc/[pid]/stat read for comm, state, ppid, utime, stime, num_threads, starttime, rss
         std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/stat", pid);
         int fd_stat = open(path_buf, O_RDONLY | O_CLOEXEC);
         if (fd_stat < 0) continue;
@@ -147,7 +162,7 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
         if (!lparen || !rparen || rparen <= lparen) continue;
 
         *rparen = '\0';
-        std::string proc_name(lparen + 1);
+        std::string comm_raw(lparen + 1);
         *rparen = ')';
 
         const char* p_after = rparen + 2;
@@ -156,65 +171,108 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
         int ppid = 0;
         unsigned long utime = 0, stime = 0;
         long num_threads = 1;
+        unsigned long long starttime_ull = 0;
         long rss_pages = 0;
-        if (std::sscanf(p_after, "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %ld %*d %*u %*u %ld",
-                        &state_ch, &ppid, &utime, &stime, &num_threads, &rss_pages) < 4) {
+        if (std::sscanf(p_after,
+                        "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %ld %*d %llu %*u %ld",
+                        &state_ch, &ppid, &utime, &stime, &num_threads, &starttime_ull, &rss_pages) < 6) {
             continue;
         }
 
-        uint64_t rss_bytes = (rss_pages > 0) ? (static_cast<uint64_t>(rss_pages) * static_cast<uint64_t>(m_page_size)) : 0;
-
-        // 2. Fast UID lookup via fstatat on dirfd
-        uid_t real_uid = 1000;
-        struct stat st{};
-        if (fstatat(dirfd(dir), ent->d_name, &st, 0) == 0) {
-            real_uid = st.st_uid;
-        }
-
-        // 3. Full cmdline + untruncated basename resolution
-        std::string cmdline;
-        std::string exe_base;
+        const uint64_t start_time_ticks = static_cast<uint64_t>(starttime_ull);
+        const uint64_t rss_bytes = (rss_pages > 0)
+            ? (static_cast<uint64_t>(rss_pages) * static_cast<uint64_t>(m_page_size))
+            : 0;
         const bool is_kthread = (ppid == 2 || pid == 2);
-        if (!is_kthread) {
-            std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/cmdline", pid);
-            int fd_cmd = open(path_buf, O_RDONLY | O_CLOEXEC);
-            if (fd_cmd >= 0) {
-                char cmd_buf[512];
-                ssize_t n_cmd = read(fd_cmd, cmd_buf, sizeof(cmd_buf) - 1);
-                close(fd_cmd);
-                if (n_cmd > 0) {
-                    std::string argv0(cmd_buf, strnlen(cmd_buf, static_cast<size_t>(n_cmd)));
-                    auto slash = argv0.find_last_of('/');
-                    exe_base = (slash != std::string::npos) ? argv0.substr(slash + 1) : argv0;
-                    // Strip trailing arguments embedded in argv[0] if whitespace-separated
-                    auto sp = exe_base.find(' ');
-                    if (sp != std::string::npos) exe_base = exe_base.substr(0, sp);
 
-                    for (ssize_t i = 0; i < n_cmd; ++i) {
-                        cmdline.push_back(cmd_buf[i] == '\0' ? ' ' : cmd_buf[i]);
-                    }
-                    while (!cmdline.empty() && cmdline.back() == ' ') cmdline.pop_back();
-                }
+        // 2. Reuse static per-(PID, starttime) metadata on steady-state refreshes
+        CachedStaticMeta meta;
+        auto cache_it = m_static_cache.find(pid);
+        if (cache_it != m_static_cache.end() && cache_it->second.start_time_ticks == start_time_ticks) {
+            meta = cache_it->second;
+        } else {
+            meta.start_time_ticks = start_time_ticks;
+            meta.uid = 1000;
+            struct stat st{};
+            if (fstatat(dirfd(dir), ent->d_name, &st, 0) == 0) {
+                meta.uid = st.st_uid;
             }
-            if (exe_base.empty()) {
+            meta.user = resolve_username(meta.uid);
+
+            std::string proc_name = comm_raw;
+            std::string cmdline;
+            std::string cmd_base;
+            std::string real_exe_base;
+
+            if (!is_kthread) {
+                // Read untruncated /proc/[pid]/exe first
                 std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/exe", pid);
-                char exe_buf[256];
+                char exe_buf[PATH_MAX];
                 ssize_t n_exe = readlink(path_buf, exe_buf, sizeof(exe_buf) - 1);
                 if (n_exe > 0) {
                     exe_buf[n_exe] = '\0';
-                    std::string exe_str(exe_buf);
+                    std::string exe_str(exe_buf, static_cast<size_t>(n_exe));
                     auto slash = exe_str.find_last_of('/');
-                    exe_base = (slash != std::string::npos) ? exe_str.substr(slash + 1) : exe_str;
+                    real_exe_base = (slash != std::string::npos) ? exe_str.substr(slash + 1) : exe_str;
+                }
+
+                // Read /proc/[pid]/cmdline
+                std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/cmdline", pid);
+                int fd_cmd = open(path_buf, O_RDONLY | O_CLOEXEC);
+                if (fd_cmd >= 0) {
+                    char cmd_buf[512];
+                    ssize_t n_cmd = read(fd_cmd, cmd_buf, sizeof(cmd_buf) - 1);
+                    close(fd_cmd);
+                    if (n_cmd > 0) {
+                        std::string argv0(cmd_buf, strnlen(cmd_buf, static_cast<size_t>(n_cmd)));
+                        auto slash = argv0.find_last_of('/');
+                        cmd_base = (slash != std::string::npos) ? argv0.substr(slash + 1) : argv0;
+                        auto sp = cmd_base.find(' ');
+                        if (sp != std::string::npos) cmd_base = cmd_base.substr(0, sp);
+
+                        for (ssize_t i = 0; i < n_cmd; ++i) {
+                            cmdline.push_back(cmd_buf[i] == '\0' ? ' ' : cmd_buf[i]);
+                        }
+                        while (!cmdline.empty() && cmdline.back() == ' ') cmdline.pop_back();
+                    }
+                }
+
+                const std::string& best_base = !real_exe_base.empty() ? real_exe_base : cmd_base;
+                if (proc_name.size() >= 15 && !best_base.empty() &&
+                    to_lower_ascii(best_base).rfind(to_lower_ascii(proc_name), 0) == 0) {
+                    proc_name = best_base;
+                } else if (!cmd_base.empty() && proc_name.size() >= 15 &&
+                           to_lower_ascii(cmd_base).rfind(to_lower_ascii(proc_name), 0) == 0) {
+                    proc_name = cmd_base;
                 }
             }
-            // Recover kernel 15-char truncated comm when executable basename cleanly extends it
-            if (proc_name.size() >= 15 && !exe_base.empty() &&
-                to_lower_ascii(exe_base).rfind(to_lower_ascii(proc_name), 0) == 0) {
-                proc_name = exe_base;
-            }
-        }
 
-        // 4. Real per-process /proc/[pid]/io throughput parsing (graceful when non-root lacks EACCES)
+            meta.name = proc_name;
+            meta.exe_base = !real_exe_base.empty() ? real_exe_base : cmd_base;
+            meta.cmdline = cmdline.empty() ? proc_name : cmdline;
+
+            if (pid == 1 || is_kthread || (!proc_name.empty() && proc_name.front() == '[') ||
+                proc_name.rfind("tinexus-", 0) == 0 || proc_name.rfind("systemd", 0) == 0 ||
+                meta.uid == 0) {
+                meta.is_system_daemon = true;
+            }
+
+            const auto policy = tinexus::platform::PlatformServices::classify_kill_policy(
+                pid, real_exe_base, cmd_base, comm_raw, m_self_pid);
+            meta.is_protected = (policy == tinexus::platform::KillPolicy::Blocked);
+            meta.requires_strong_warning = (policy == tinexus::platform::KillPolicy::StrongWarning);
+            meta.kill_policy = (policy == tinexus::platform::KillPolicy::Blocked)
+                ? "blocked"
+                : (policy == tinexus::platform::KillPolicy::StrongWarning ? "warn" : "allow");
+
+            auto iconRes = resolve_icon_for_process(
+                to_lower_ascii(meta.name), to_lower_ascii(meta.exe_base));
+            meta.icon_name = std::move(iconRes.first);
+            meta.has_app_icon = iconRes.second;
+        }
+        next_static_cache[pid] = meta;
+
+        // 3. Real per-process /proc/[pid]/io throughput parsing (graceful when EACCES)
         bool has_io = false;
         uint64_t curr_r_bytes = 0;
         uint64_t curr_w_bytes = 0;
@@ -237,19 +295,22 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
             }
         }
 
-        // 5. CPU% and Disk Throughput Delta Calculation
-        uint64_t curr_utime_stime = utime + stime;
+        // 4. top-compatible %CPU (100% = 1 full core) & Disk Throughput Delta Calculation
+        const uint64_t curr_utime_stime = utime + stime;
         float cpu_pct = 0.0f;
         uint64_t read_rate = 0;
         uint64_t write_rate = 0;
 
         auto prev_it = m_prev_proc_stats.find(pid);
-        if (prev_it != m_prev_proc_stats.end() && d_total_jiffies > 0) {
+        if (prev_it != m_prev_proc_stats.end() &&
+            prev_it->second.start_time_ticks == start_time_ticks &&
+            d_total_jiffies > 0) {
             uint64_t d_proc_ticks = (curr_utime_stime >= prev_it->second.utime_stime)
                                         ? (curr_utime_stime - prev_it->second.utime_stime)
                                         : 0;
-            cpu_pct = std::clamp((static_cast<float>(d_proc_ticks) / static_cast<float>(d_total_jiffies)) * 100.0f,
-                                 0.0f, 100.0f);
+            const float raw_pct = (static_cast<float>(d_proc_ticks) / static_cast<float>(d_total_jiffies))
+                                  * 100.0f * static_cast<float>(cores);
+            cpu_pct = std::clamp(raw_pct, 0.0f, static_cast<float>(cores) * 100.0f);
 
             if (has_io && elapsed_sec > 0.05) {
                 uint64_t d_read = (curr_r_bytes >= prev_it->second.read_bytes)
@@ -263,23 +324,31 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
             }
         }
 
-        next_proc_stats[pid] = {curr_utime_stime, curr_r_bytes, curr_w_bytes};
+        next_proc_stats[pid] = {start_time_ticks, curr_utime_stime, curr_r_bytes, curr_w_bytes};
 
-        // 6. Assemble ProcessInfo
+        // 5. Assemble ProcessInfo
         ProcessInfo info;
         info.pid = pid;
         info.ppid = ppid;
-        info.uid = real_uid;
+        info.uid = meta.uid;
         info.threads = static_cast<uint32_t>(std::max<long>(1, num_threads));
-        info.name = proc_name;
-        info.cmdline = cmdline.empty() ? proc_name : cmdline;
-        info.user = resolve_username(real_uid);
+        info.start_time_ticks = start_time_ticks;
+        info.name = meta.name;
+        info.exe_base = meta.exe_base;
+        info.cmdline = meta.cmdline;
+        info.icon_name = meta.icon_name;
+        info.has_app_icon = meta.has_app_icon;
+        info.user = meta.user;
         info.rss_bytes = rss_bytes;
         info.cpu_percent = cpu_pct;
         info.read_bytes_sec = read_rate;
         info.write_bytes_sec = write_rate;
         info.has_io_permission = has_io;
         info.state = state_ch;
+        info.is_system_daemon = meta.is_system_daemon;
+        info.is_protected = meta.is_protected;
+        info.requires_strong_warning = meta.requires_strong_warning;
+        info.kill_policy = meta.kill_policy;
 
         switch (state_ch) {
             case 'R': info.state_str = "Running"; break;
@@ -292,28 +361,20 @@ std::vector<ProcessInfo> ProcessTree::discover_processes() {
         }
 
         uint64_t total_io = read_rate + write_rate;
-        if (cpu_pct >= 20.0f || total_io >= 5 * 1024 * 1024) {
+        if (cpu_pct >= 50.0f || total_io >= 5 * 1024 * 1024) {
             info.energy_impact = "High";
-        } else if (cpu_pct >= 3.0f || total_io >= 500 * 1024) {
+        } else if (cpu_pct >= 10.0f || total_io >= 500 * 1024) {
             info.energy_impact = "Moderate";
         } else {
             info.energy_impact = "Low";
         }
-
-        if (pid == 1 || is_kthread || (!proc_name.empty() && proc_name.front() == '[') ||
-            proc_name.rfind("tinexus-", 0) == 0 || proc_name.rfind("systemd", 0) == 0 ||
-            real_uid == 0) {
-            info.is_system_daemon = true;
-        }
-
-        info.icon_name = resolve_icon_for_process(
-            to_lower_ascii(proc_name), to_lower_ascii(exe_base), info.is_system_daemon, is_kthread);
 
         list.push_back(std::move(info));
     }
     closedir(dir);
 
     m_prev_proc_stats = std::move(next_proc_stats);
+    m_static_cache = std::move(next_static_cache);
     m_prev_total_jiffies = curr_total_jiffies;
     m_prev_scan_time = now;
     m_has_prev_scan = true;
