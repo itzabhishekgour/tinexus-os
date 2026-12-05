@@ -3,6 +3,7 @@
 // ============================================================================
 #include "MonitorBridge.hpp"
 #include "MonitorIconProvider.hpp"
+#include "SparklineItem.hpp"
 #include <common/logger.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
@@ -28,6 +29,7 @@ int main(int argc, char* argv[]) {
     tinexus::monitor::MonitorBridge monitorBridge;
 
     QQmlApplicationEngine engine;
+    qmlRegisterType<tinexus::monitor::SparklineItem>("TinexusMonitor", 1, 0, "SparklineGraph");
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.addImageProvider(QStringLiteral("monitoricon"), new tinexus::monitor::MonitorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("monitorBridge"), &monitorBridge);

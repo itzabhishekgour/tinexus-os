@@ -89,6 +89,50 @@ std::vector<tinexus::platform::ServiceInfo> collectServicesWithCapabilities() {
     return svcs;
 }
 
+QString readCpuFreqStr() {
+    std::ifstream cpufreq("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+    long khz = 0;
+    if (cpufreq >> khz && khz > 0) {
+        return QString::asprintf("%.2f GHz", static_cast<double>(khz) / 1000000.0);
+    }
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpuinfo, line)) {
+        if (line.rfind("cpu MHz", 0) == 0) {
+            auto colon = line.find(':');
+            if (colon != std::string::npos) {
+                try {
+                    const double mhz = std::stod(line.substr(colon + 1));
+                    if (mhz > 0.0) {
+                        return QString::asprintf("%.2f GHz", mhz / 1000.0);
+                    }
+                } catch (...) {}
+            }
+            break;
+        }
+    }
+    return {};
+}
+
+QString readUptimeStr() {
+    std::ifstream upf("/proc/uptime");
+    double upSec = 0.0;
+    if (!(upf >> upSec) || upSec < 0.0) {
+        return {};
+    }
+    const long long totalMins = static_cast<long long>(upSec) / 60;
+    const long long days = totalMins / (24 * 60);
+    const long long hrs = (totalMins / 60) % 24;
+    const long long mins = totalMins % 60;
+    if (days > 0) {
+        return QStringLiteral("%1d %2h").arg(days).arg(hrs);
+    }
+    if (hrs > 0) {
+        return QStringLiteral("%1h %2m").arg(hrs).arg(mins);
+    }
+    return QStringLiteral("%1m").arg(std::max<long long>(1, mins));
+}
+
 } // namespace
 
 MonitorBridge::MonitorBridge(QObject* parent)
@@ -225,10 +269,11 @@ void MonitorBridge::refresh() {
         return;
     }
 
-    // Tab-aware collection: collect only what the active tab renders
+    // Collect lightweight hardware summary for visible sidebar sparklines + detail view,
+    // and collect full process list / serviced list only for the active tab.
     const CollectOptions opts{
         true,
-        (m_activeTab == 1),
+        true,
         (m_activeTab == 0) || m_cachedProcesses.empty()
     };
     const bool needServices = (m_activeTab == 2);
@@ -277,22 +322,39 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
         m_cpuTemperature = snap.cpu_temperature_c;
         m_cpuTemperatureStr = (snap.cpu_temperature_c > 0.0f)
             ? QString::asprintf("%.0f°C", static_cast<double>(snap.cpu_temperature_c))
-            : QStringLiteral("N/A");
+            : QString();
+        m_cpuFreqStr = readCpuFreqStr();
+        m_uptimeStr = readUptimeStr();
         appendRing(m_cpuHistory, m_cpuUsage);
 
-        m_coreUsages.clear();
-        m_coreUsages.reserve(static_cast<int>(snap.cpu_cores.size()));
-        for (const auto& c : snap.cpu_cores) {
-            QVariantMap cm;
-            cm[QStringLiteral("core")] = static_cast<int>(c.core_id);
-            cm[QStringLiteral("usage")] = static_cast<qreal>(c.usage_percent);
-            m_coreUsages.append(cm);
+        const size_t coreCount = snap.cpu_cores.size();
+        if (m_coreHistoryRings.size() != coreCount) {
+            m_coreHistoryRings.resize(coreCount);
+        }
+        for (size_t ci = 0; ci < coreCount; ++ci) {
+            const qreal corePct = static_cast<qreal>(snap.cpu_cores[ci].usage_percent);
+            appendRing(m_coreHistoryRings[ci], corePct);
+        }
+        if (m_activeTab == 1) {
+            m_coreUsages.clear();
+            m_coreUsages.reserve(static_cast<int>(coreCount));
+            m_coreHistories.clear();
+            m_coreHistories.reserve(static_cast<int>(coreCount));
+            for (size_t ci = 0; ci < coreCount; ++ci) {
+                const auto& c = snap.cpu_cores[ci];
+                QVariantMap cm;
+                cm[QStringLiteral("core")] = static_cast<int>(c.core_id);
+                cm[QStringLiteral("usage")] = static_cast<qreal>(c.usage_percent);
+                m_coreUsages.append(cm);
+                m_coreHistories.append(QVariant(m_coreHistoryRings[ci]));
+            }
         }
 
         // 2. Memory
         const auto& mem = snap.memory;
         m_memUsedBytes = mem.used_ram_bytes;
         m_memTotalBytes = mem.total_ram_bytes;
+        m_memSwapTotalBytes = mem.total_swap_bytes;
         m_memUsedGb = formatBytes(mem.used_ram_bytes);
         m_memTotalGb = formatBytes(mem.total_ram_bytes);
         m_memCachedGb = formatBytes(mem.cached_bytes + mem.buffers_bytes + mem.sreclaimable_bytes);
@@ -309,7 +371,9 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
         m_diskWriteBytesSec = disk.write_bytes_sec;
         m_diskReadRate = formatRate(disk.read_bytes_sec);
         m_diskWriteRate = formatRate(disk.write_bytes_sec);
+        m_diskTotalRate = formatRate(disk.read_bytes_sec + disk.write_bytes_sec);
         m_diskIops = disk.iops;
+        m_rootTotalBytes = disk.root_total_bytes;
         m_rootTotalGb = formatBytes(disk.root_total_bytes);
         m_rootUsedGb = formatBytes(disk.root_used_bytes);
         m_rootAvailGb = formatBytes(disk.root_free_bytes);
@@ -328,9 +392,9 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
         m_netTxBytesSec = net.tx_bytes_sec;
         m_netRxRate = formatRate(net.rx_bytes_sec);
         m_netTxRate = formatRate(net.tx_bytes_sec);
-        m_netActiveInterface = net.active_interface.empty()
-            ? QStringLiteral("Offline")
-            : QString::fromStdString(net.active_interface);
+        m_netTotalRate = formatRate(net.rx_bytes_sec + net.tx_bytes_sec);
+        m_netConnected = !net.active_interface.empty();
+        m_netActiveInterface = QString::fromStdString(net.active_interface);
         const qreal rxKb = static_cast<qreal>(net.rx_bytes_sec) / 1024.0;
         const qreal txKb = static_cast<qreal>(net.tx_bytes_sec) / 1024.0;
         appendRing(m_netRxHistory, rxKb);
@@ -361,8 +425,13 @@ void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptio
     }
 
     if (opts.processes) {
+        const int prevTotal = m_totalProcessCount;
         m_cachedProcesses = snap.processes;
+        m_totalProcessCount = static_cast<int>(m_cachedProcesses.size());
         updateProcessesList();
+        if (prevTotal != m_totalProcessCount) {
+            emit processesChanged();
+        }
         refreshSelectionMeta();
     }
 }

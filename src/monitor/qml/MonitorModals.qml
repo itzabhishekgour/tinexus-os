@@ -1,8 +1,8 @@
 // ============================================================================
-// MonitorModals.qml — Responsive Inspect & Safety Confirmation Modals
+// MonitorModals.qml — Inspect Modal & Safety Confirmation / Blocked Dialogs
+// Matches mon_blocked_mockup & mon_warning_mockup with component-specific copy
 // ============================================================================
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
@@ -11,7 +11,48 @@ Item {
     anchors.fill: parent
     z: 90
 
-    // ── 1. Process Inspect Modal ──────────────────────────────────
+    function blockedReasonText(procName, pid) {
+        if (pid <= 1 || procName === "systemd" || procName === "init") {
+            return "The system depends on this process. Ending it would stop the whole computer, so Activity Monitor does not allow it."
+        }
+        if (procName === "tinexus-comp") {
+            return "The graphical session runs inside this Wayland compositor. Ending it would close every open window immediately, so Activity Monitor does not allow it."
+        }
+        if (procName === "tinexus-serviced") {
+            return "Core desktop daemons depend on this supervisor. Ending it would destabilize the platform, so Activity Monitor does not allow it."
+        }
+        if (procName === "tinexus-session") {
+            return "Your active desktop session depends on this manager. Ending it would log you out immediately, so Activity Monitor does not allow it."
+        }
+        if (procName === "tinexus-lock") {
+            return "This lock daemon protects your desktop authentication boundary, so Activity Monitor does not allow ending it."
+        }
+        if (procName.indexOf("dbus") !== -1) {
+            return "System and desktop services communicate over this message bus. Ending it would freeze the desktop, so Activity Monitor does not allow it."
+        }
+        return "The system depends on this core process. Ending it is not allowed by Activity Monitor."
+    }
+
+    function warningReasonText(procName) {
+        if (procName === "tinexus-shell") {
+            return "The top bar and overview will disappear until the shell starts again. Unsaved changes in this process will be lost."
+        }
+        if (procName === "tinexus-dock") {
+            return "The application dock will disappear until it starts again. Any open previews or state in the dock will reset."
+        }
+        if (procName === "tinexus-desktop") {
+            return "Desktop icons and desktop file interactions will disappear until the desktop surface starts again."
+        }
+        if (procName === "tinexus-polkit-agent") {
+            return "System privilege prompts will stop appearing until the Polkit agent restarts."
+        }
+        if (procName === "tinexus-monitor") {
+            return "Activity Monitor will close immediately and discard its live telemetry history."
+        }
+        return "Ending this desktop component may disrupt active desktop UI until it starts again. Unsaved changes in this process will be lost."
+    }
+
+    // ── 1. Inspect Process Details Modal Sheet ─────────────────────
     Rectangle {
         id: inspectModal
         anchors.fill: parent
@@ -44,102 +85,107 @@ Item {
 
                 RowLayout {
                     spacing: 10
-
                     Item {
                         width: 28
                         height: 28
-                        Layout.alignment: Qt.AlignVCenter
-
                         Image {
                             id: inspAppIcon
                             anchors.fill: parent
-                            sourceSize.width: 48
-                            sourceSize.height: 48
-                            fillMode: Image.PreserveAspectFit
-                            source: {
-                                var d = monitorBridge.inspectedProcess
-                                return (d.hasAppIcon && d.iconName) ? ("image://tinexus/" + d.iconName.toLowerCase()) : ""
-                            }
+                            source: monitorBridge.inspectedProcess.hasAppIcon
+                                    ? ("image://tinexus/" + String(monitorBridge.inspectedProcess.iconName || "").toLowerCase())
+                                    : ""
                             visible: Boolean(monitorBridge.inspectedProcess.hasAppIcon) && status === Image.Ready
                         }
-
                         MonitorVectorIcon {
                             anchors.centerIn: parent
-                            size: 24
+                            size: 20
                             visible: !inspAppIcon.visible
-                            name: monitorBridge.inspectedProcess.isProtected
-                                  ? "shield-protected"
-                                  : (monitorBridge.inspectedProcess.isSystem ? "daemon" : "app-generic")
-                            color: monitorBridge.inspectedProcess.isProtected ? appWin.accentColor : appWin.pal.textPrimary
+                            name: monitorBridge.inspectedProcess.isProtected ? "shield-protected" : "inspect"
+                            color: appWin.accentColor
                         }
                     }
 
-                    ColumnLayout {
+                    Column {
                         Layout.fillWidth: true
                         spacing: 2
                         Text {
-                            text: monitorBridge.inspectedProcess.name || "Process"
+                            text: monitorBridge.inspectedProcess.name || "Process Details"
                             color: appWin.pal.textPrimary
                             font.pixelSize: 15
                             font.weight: Font.Bold
                             elide: Text.ElideRight
-                            Layout.fillWidth: true
+                            width: parent.width
                         }
                         Text {
-                            text: "PID " + (monitorBridge.inspectedProcess.pid || 0) + "  ·  Parent " + (monitorBridge.inspectedProcess.ppid || 0) + "  ·  " + (monitorBridge.inspectedProcess.user || "")
+                            text: "PID " + (monitorBridge.inspectedProcess.pid || 0)
+                                  + " · Parent " + (monitorBridge.inspectedProcess.ppid || 0)
+                                  + " · " + (monitorBridge.inspectedProcess.user || "")
                             color: appWin.pal.textSecondary
                             font.pixelSize: 11
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
                         }
                     }
                 }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    height: 1
-                    color: appWin.pal.borderHairline
-                }
+                Rectangle { Layout.fillWidth: true; height: 1; color: appWin.pal.borderSubtle }
 
                 GridLayout {
                     Layout.fillWidth: true
                     columns: 2
-                    rowSpacing: 7
                     columnSpacing: 16
+                    rowSpacing: 6
 
                     Text { text: "CPU Usage"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
-                    Text { text: monitorBridge.inspectedProcess.cpuStr || "0.0%"; color: appWin.accentColor; font.pixelSize: 11 }
+                    Text { text: monitorBridge.inspectedProcess.cpuStr || "0.0%"; color: appWin.accentColor; font.pixelSize: 11; font.weight: Font.DemiBold }
 
                     Text { text: "Resident Memory"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
-                    Text { text: monitorBridge.inspectedProcess.rssStr || "0 KB"; color: appWin.pal.textPrimary; font.pixelSize: 11 }
+                    Text { text: monitorBridge.inspectedProcess.rssStr || "0 MB"; color: appWin.pal.textPrimary; font.pixelSize: 11; font.weight: Font.DemiBold }
 
                     Text { text: "Disk Throughput"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
-                    Text { text: monitorBridge.inspectedProcess.diskStr || "—"; color: appWin.pal.textPrimary; font.pixelSize: 11 }
+                    Text {
+                        text: "R: " + (monitorBridge.inspectedProcess.diskRead || "0 KB/s")
+                              + "  W: " + (monitorBridge.inspectedProcess.diskWrite || "0 KB/s")
+                        color: appWin.pal.textPrimary
+                        font.pixelSize: 11
+                    }
 
                     Text { text: "Threads / Open FDs"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
-                    Text { text: (monitorBridge.inspectedProcess.threads || 1) + " threads  ·  " + (monitorBridge.inspectedProcess.openFds || "0") + " FDs"; color: appWin.pal.textPrimary; font.pixelSize: 11 }
+                    Text {
+                        text: (monitorBridge.inspectedProcess.threads || 1) + " threads · "
+                              + (monitorBridge.inspectedProcess.openFds || 0) + " FDs"
+                        color: appWin.pal.textPrimary
+                        font.pixelSize: 11
+                    }
 
                     Text { text: "State / Energy Impact"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
-                    Text { text: (monitorBridge.inspectedProcess.state || "Sleeping") + "  ·  " + (monitorBridge.inspectedProcess.energyImpact || "Low"); color: appWin.pal.textPrimary; font.pixelSize: 11 }
+                    Text {
+                        text: (monitorBridge.inspectedProcess.state || "") + " · "
+                              + (monitorBridge.inspectedProcess.energyImpact || "Low")
+                        color: appWin.pal.textPrimary
+                        font.pixelSize: 11
+                    }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 7
+                    radius: 8
                     color: appWin.pal.inputBg
                     border.color: appWin.pal.borderHairline
                     border.width: 1
-                    clip: true
 
-                    ScrollView {
+                    Flickable {
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.margins: 10
+                        contentWidth: width
+                        contentHeight: cmdText.implicitHeight
+                        clip: true
+
                         Text {
+                            id: cmdText
                             width: parent.width
                             text: monitorBridge.inspectedProcess.cmdline || ""
                             color: appWin.pal.textSecondary
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                             wrapMode: Text.WrapAnywhere
                         }
                     }
@@ -147,15 +193,16 @@ Item {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 10
 
                     Rectangle {
-                        Layout.preferredWidth: copyCmdRow.implicitWidth + 16
+                        Layout.preferredWidth: copyCmdRow.implicitWidth + 20
                         Layout.preferredHeight: 30
                         radius: 7
                         color: copyCmdMa.containsMouse ? appWin.pal.pressedFill : appWin.pal.hoverFill
                         border.color: appWin.pal.borderHairline
                         border.width: 1
+
                         Row {
                             id: copyCmdRow
                             anchors.centerIn: parent
@@ -163,6 +210,7 @@ Item {
                             MonitorVectorIcon { name: "copy"; size: 12; color: appWin.pal.textPrimary; anchors.verticalCenter: parent.verticalCenter }
                             Text { text: "Copy Command"; color: appWin.pal.textPrimary; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
                         }
+
                         MouseArea {
                             id: copyCmdMa
                             anchors.fill: parent
@@ -175,18 +223,21 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     Rectangle {
-                        Layout.preferredWidth: 88
+                        Layout.preferredWidth: 84
                         Layout.preferredHeight: 30
                         radius: 7
                         color: closeInspMa.containsMouse ? appWin.pal.pressedFill : appWin.pal.hoverFill
                         border.color: appWin.pal.borderHairline
                         border.width: 1
+
                         Text {
                             anchors.centerIn: parent
                             text: "Close"
                             color: appWin.pal.textPrimary
                             font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
+
                         MouseArea {
                             id: closeInspMa
                             anchors.fill: parent
@@ -200,7 +251,7 @@ Item {
         }
     }
 
-    // ── 2. Safety Confirmation Modal Sheet ─────────────────────────
+    // ── 2. Safety Confirmation / Blocked Dialogs ───────────────────
     Rectangle {
         id: killModal
         anchors.fill: parent
@@ -223,11 +274,11 @@ Item {
         Rectangle {
             objectName: "killDialog"
             anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 460)
-            height: Math.min(parent.height - 32, killModalCol.implicitHeight + 38)
+            width: Math.min(parent.width - 32, 430)
+            height: Math.min(parent.height - 32, killModalCol.implicitHeight + 40)
             radius: 12
             color: appWin.pal.bgCard
-            border.color: (monitorBridge.selectedIsProtected || monitorBridge.selectedRequiresWarning) ? appWin.pal.error : appWin.pal.borderHairline
+            border.color: appWin.pal.borderHairline
             border.width: 1
 
             ColumnLayout {
@@ -235,143 +286,142 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: 19
-                spacing: 12
+                anchors.margins: 20
+                spacing: 14
 
+                // Header Row (Shield for Blocked, Warning triangle for Strong Warning / Quit)
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 12
+
                     MonitorVectorIcon {
                         name: monitorBridge.selectedIsProtected ? "shield-protected" : "warning"
-                        size: 26
-                        color: monitorBridge.selectedIsProtected ? appWin.pal.error : appWin.pal.warning
+                        size: 24
+                        color: monitorBridge.selectedIsProtected ? appWin.accentColor : appWin.pal.warning
                         Layout.alignment: Qt.AlignTop
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 4
+                        spacing: 2
 
                         Text {
-                            text: monitorBridge.killModalForce ? "Force Quit Process?" : "Quit Process?"
+                            Layout.fillWidth: true
+                            text: monitorBridge.selectedIsProtected
+                                  ? ("\"" + monitorBridge.selectedProcessName + "\" can't be quit")
+                                  : ((monitorBridge.killModalForce ? "Force quit \"" : "Quit \"") + monitorBridge.selectedProcessName + "\"?")
                             color: appWin.pal.textPrimary
                             font.pixelSize: 15
                             font.weight: Font.Bold
+                            wrapMode: Text.Wrap
                         }
 
                         Text {
-                            text: "Do you want to " + (monitorBridge.killModalForce ? "force quit" : "quit") + " \"" + monitorBridge.selectedProcessName + "\" (PID " + monitorBridge.selectedPid + ")?"
+                            text: "PID " + monitorBridge.selectedPid
                             color: appWin.pal.textSecondary
                             font.pixelSize: 12
-                            wrapMode: Text.Wrap
-                            Layout.fillWidth: true
                         }
                     }
                 }
 
-                Rectangle {
+                // Body Copy
+                Text {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    radius: 6
-                    color: Qt.rgba(appWin.pal.error.r, appWin.pal.error.g, appWin.pal.error.b, 0.14)
-                    border.color: appWin.pal.error
-                    border.width: 1
-                    visible: monitorBridge.selectedIsProtected
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 8
-                        MonitorVectorIcon {
-                            name: "warning"
-                            size: 15
-                            color: appWin.pal.error
-                        }
-                        Text {
-                            text: "Protected core platform process. Termination is completely blocked."
-                            color: appWin.pal.error
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
+                    text: monitorBridge.selectedIsProtected
+                          ? modalsRoot.blockedReasonText(monitorBridge.selectedProcessName, monitorBridge.selectedPid)
+                          : (monitorBridge.selectedRequiresWarning
+                             ? modalsRoot.warningReasonText(monitorBridge.selectedProcessName)
+                             : "Unsaved changes in this process will be lost.")
+                    color: appWin.pal.textSecondary
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.35
                 }
 
-                Rectangle {
+                // Confirmation Checkbox (ONLY shown for StrongWarning targets)
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: warnInnerCol.implicitHeight + 18
-                    radius: 6
-                    color: Qt.rgba(appWin.pal.warning.r, appWin.pal.warning.g, appWin.pal.warning.b, 0.14)
-                    border.color: appWin.pal.warning
-                    border.width: 1
+                    spacing: 9
                     visible: !monitorBridge.selectedIsProtected && monitorBridge.selectedRequiresWarning
 
-                    ColumnLayout {
-                        id: warnInnerCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 9
-                        spacing: 7
+                    Rectangle {
+                        width: 16
+                        height: 16
+                        radius: 4
+                        color: killModal.strongWarnConfirmed ? appWin.pal.warning : "transparent"
+                        border.color: killModal.strongWarnConfirmed ? appWin.pal.warning : appWin.pal.textSecondary
+                        border.width: 1.5
 
                         Text {
-                            Layout.fillWidth: true
-                            text: "Critical desktop component (" + monitorBridge.selectedProcessName + "). Ending this process will disrupt your shell UI or close Activity Monitor."
-                            color: appWin.pal.warning
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            wrapMode: Text.Wrap
+                            anchors.centerIn: parent
+                            visible: killModal.strongWarnConfirmed
+                            text: "✓"
+                            color: appWin.accentBtnText
+                            font.pixelSize: 10
+                            font.bold: true
                         }
 
-                        RowLayout {
-                            spacing: 8
-                            Rectangle {
-                                width: 15
-                                height: 15
-                                radius: 3
-                                color: killModal.strongWarnConfirmed ? appWin.pal.warning : "transparent"
-                                border.color: appWin.pal.warning
-                                border.width: 1.5
-                                Text {
-                                    anchors.centerIn: parent
-                                    visible: killModal.strongWarnConfirmed
-                                    text: "✓"
-                                    color: appWin.accentBtnText
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
-                                }
-                            }
-                            Text {
-                                text: "I understand and confirm terminating this critical component"
-                                color: appWin.pal.textPrimary
-                                font.pixelSize: 11
-                                Layout.fillWidth: true
-                                wrapMode: Text.Wrap
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
-                                }
-                            }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
+                        }
+                    }
+
+                    Text {
+                        text: monitorBridge.killModalForce
+                              ? "I understand, force quit it anyway"
+                              : "I understand, quit it anyway"
+                        color: appWin.pal.textPrimary
+                        font.pixelSize: 12
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: killModal.strongWarnConfirmed = !killModal.strongWarnConfirmed
                         }
                     }
                 }
 
+                // Action Buttons Row: Blocked -> ONLY OK; Warning/Normal -> Cancel + Force Quit / Quit
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
 
                     Item { Layout.fillWidth: true }
 
+                    // Blocked -> single primary OK button
                     Rectangle {
+                        visible: monitorBridge.selectedIsProtected
+                        Layout.preferredWidth: 72
+                        Layout.preferredHeight: 32
+                        radius: 7
+                        color: okMa.pressed ? appWin.acc.pressed : (okMa.containsMouse ? appWin.acc.hover : appWin.accentColor)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "OK"
+                            color: appWin.accentBtnText
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+
+                        MouseArea {
+                            id: okMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: monitorBridge.closeKillDialog()
+                        }
+                    }
+
+                    // Non-blocked -> Cancel button
+                    Rectangle {
+                        visible: !monitorBridge.selectedIsProtected
                         Layout.preferredWidth: 82
-                        Layout.preferredHeight: 30
+                        Layout.preferredHeight: 32
                         radius: 7
                         color: cancelMa.containsMouse ? appWin.pal.pressedFill : appWin.pal.hoverFill
                         border.color: appWin.pal.borderHairline
@@ -382,6 +432,7 @@ Item {
                             text: "Cancel"
                             color: appWin.pal.textPrimary
                             font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
 
                         MouseArea {
@@ -393,19 +444,23 @@ Item {
                         }
                     }
 
+                    // Non-blocked -> Quit / Force Quit button (enabled only after checkbox when StrongWarning)
                     Rectangle {
                         id: killExecuteBtn
-                        readonly property bool canExecuteKill: !monitorBridge.selectedIsProtected && (!monitorBridge.selectedRequiresWarning || killModal.strongWarnConfirmed)
-                        Layout.preferredWidth: monitorBridge.killModalForce ? 102 : 92
-                        Layout.preferredHeight: 30
+                        visible: !monitorBridge.selectedIsProtected
+                        readonly property bool canExecuteKill: !monitorBridge.selectedRequiresWarning || killModal.strongWarnConfirmed
+                        Layout.preferredWidth: monitorBridge.killModalForce ? 100 : 82
+                        Layout.preferredHeight: 32
                         radius: 7
                         color: killExecuteBtn.canExecuteKill ? appWin.pal.error : appWin.pal.hoverFill
+                        border.color: killExecuteBtn.canExecuteKill ? appWin.errorColor : Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.35)
+                        border.width: 1
                         opacity: killExecuteBtn.canExecuteKill ? (actionMa.containsMouse ? 0.88 : 1.0) : 0.45
 
                         Text {
                             anchors.centerIn: parent
-                            text: monitorBridge.selectedIsProtected ? "Blocked" : (monitorBridge.killModalForce ? "Force Quit" : "Quit")
-                            color: killExecuteBtn.canExecuteKill ? "#FFFFFF" : appWin.pal.textDisabled
+                            text: monitorBridge.killModalForce ? "Force Quit" : "Quit"
+                            color: killExecuteBtn.canExecuteKill ? "#FFFFFF" : appWin.pal.error
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                         }

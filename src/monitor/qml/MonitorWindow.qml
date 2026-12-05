@@ -1,6 +1,6 @@
 // ============================================================================
 // MonitorWindow.qml — Modular Qt6 / QML Tinexus Activity Monitor Shell
-// Uses Theme.qml tokens, tinexus-monitor-icons SVGs, StackLayout & shortcuts
+// Matches updated dark/light Theme.qml design, tinexus-monitor-icons & WindowControls
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -11,7 +11,7 @@ import "../../common/qml"
 Window {
     id: rootWindow
     width: 920
-    height: 600
+    height: 640
     minimumWidth: 780
     minimumHeight: 500
     color: "transparent"
@@ -19,10 +19,9 @@ Window {
     visibility: Window.Windowed
     title: "Activity Monitor"
 
-    property int activeTab: 0 // 0: Processes, 1: Performance, 2: Services
-    property var tabHistory: [0]
-    property int historyIndex: 0
-    property bool internalNav: false
+    // 0: Processes, 1: Performance detail (perfSection), 2: Services
+    property int activeTab: 0
+    property string perfSection: "cpu" // "cpu", "memory", "disk", "network", "graphics"
 
     // Context Menu state
     property bool contextMenuVisible: false
@@ -39,16 +38,50 @@ Window {
     readonly property var acc: Theme.accent(isDark, (typeof monitorBridge !== "undefined") ? monitorBridge.accentIndex : 0)
     readonly property color accentColor: acc.primary
     readonly property color accentBtnText: acc.btn_text
+    readonly property color textPrimaryColor: pal.textPrimary
+    readonly property color successColor: pal.success
+    readonly property color warningColor: pal.warning
+    readonly property color errorColor: pal.error
     readonly property color trackBg: pal.bgSidebar
     readonly property color chartBg: pal.inputBg
-    readonly property string chartGrid: Qt.rgba(pal.textPrimary.r, pal.textPrimary.g, pal.textPrimary.b, 0.08).toString()
+    readonly property color cpuSeriesColor: accentColor
+    readonly property color memSeriesColor: Theme.accent(isDark, 4).primary
+    readonly property color diskSeriesColor: successColor
+    readonly property color netSeriesColor: Qt.rgba(
+        Math.min(1.0, accentColor.r * 0.35 + successColor.r * 0.25),
+        Math.min(1.0, successColor.g * 0.78 + accentColor.g * 0.22),
+        Math.min(1.0, accentColor.b * 0.90 + successColor.b * 0.10),
+        1.0
+    )
+    readonly property color gpuSeriesColor: Theme.accent(isDark, 2).primary
+    readonly property string chartGrid: Qt.rgba(textPrimaryColor.r, textPrimaryColor.g, textPrimaryColor.b, 0.08).toString()
 
-    function getTabTitle(tab) {
-        switch (tab) {
-            case 0: return "Processes"
-            case 1: return "Performance"
-            case 2: return "Services"
-            default: return "Processes"
+    function getHeaderTitle() {
+        if (activeTab === 0) return "Processes"
+        if (activeTab === 2) return "Services"
+        switch (perfSection) {
+            case "memory": return "Memory"
+            case "disk": return "Disk"
+            case "network": return "Network"
+            case "graphics": return "Graphics"
+            default: return "CPU"
+        }
+    }
+
+    function getHeaderSubtitle() {
+        if (typeof monitorBridge === "undefined") return ""
+        if (activeTab === 0) {
+            return monitorBridge.processCount + " shown"
+        }
+        if (activeTab === 2) {
+            return "Managed by tinexus-serviced"
+        }
+        switch (perfSection) {
+            case "memory": return monitorBridge.memTotalGb + " System Memory"
+            case "disk": return monitorBridge.rootTotalBytes > 0 ? "Root Filesystem (/)" : "Block I/O"
+            case "network": return monitorBridge.netConnected ? (monitorBridge.netActiveInterface + " · connected") : "Disconnected"
+            case "graphics": return monitorBridge.gpuDeviceName
+            default: return monitorBridge.cpuModel
         }
     }
 
@@ -58,44 +91,17 @@ Window {
         activeTab = tab
     }
 
-    function goBack() {
-        if (historyIndex > 0) {
-            historyIndex--
-            internalNav = true
-            activeTab = tabHistory[historyIndex]
-            internalNav = false
-        }
-    }
-
-    function goForward() {
-        if (historyIndex < tabHistory.length - 1) {
-            historyIndex++
-            internalNav = true
-            activeTab = tabHistory[historyIndex]
-            internalNav = false
-        }
-    }
-
-    onIsDarkChanged: {
-        if (activeTab === 1) {
-            Qt.callLater(performanceView.repaintAllCharts)
+    function selectPerf(section) {
+        contextMenuVisible = false
+        perfSection = section
+        if (activeTab !== 1) {
+            activeTab = 1
         }
     }
 
     onActiveTabChanged: {
         if (typeof monitorBridge !== "undefined") {
             monitorBridge.activeTab = activeTab
-        }
-        if (activeTab === 1) {
-            Qt.callLater(performanceView.repaintAllCharts)
-        }
-        if (!internalNav) {
-            if (tabHistory.length === 0 || tabHistory[historyIndex] !== activeTab) {
-                var nextHist = tabHistory.slice(0, historyIndex + 1)
-                nextHist.push(activeTab)
-                tabHistory = nextHist
-                historyIndex = tabHistory.length - 1
-            }
         }
     }
 
@@ -110,9 +116,9 @@ Window {
         }
     }
 
-    // 1500ms refresh timer; pauses cleanly when window is hidden or minimized
+    // 2000ms refresh timer (at most every 2s); pauses cleanly when hidden or minimized
     Timer {
-        interval: 1500
+        interval: 2000
         running: rootWindow.visible && rootWindow.visibility !== Window.Minimized
         repeat: true
         onTriggered: monitorBridge.refresh()
@@ -194,6 +200,7 @@ Window {
             spacing: 0
 
             MonitorSidebar {
+                id: sidebarView
                 appWin: rootWindow
             }
 
@@ -215,7 +222,7 @@ Window {
                         Layout.fillWidth: true
                         Layout.preferredHeight: monitorBridge.actionError !== "" ? 34 : 0
                         visible: monitorBridge.actionError !== ""
-                        color: Qt.rgba(rootWindow.pal.error.r, rootWindow.pal.error.g, rootWindow.pal.error.b, 0.14)
+                        color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.14)
                         border.color: rootWindow.pal.error
                         border.width: 1
                         clip: true
@@ -265,7 +272,6 @@ Window {
                         }
                     }
 
-                    // Clean StackLayout prevents multi-view height jumps during tab changes
                     StackLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true

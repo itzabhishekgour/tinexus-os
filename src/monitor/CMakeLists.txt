@@ -28,6 +28,8 @@ set(MONITOR_COMMON_SRCS
     ProcessListModel.cpp
     ProcessListModel.hpp
     MonitorIconProvider.hpp
+    SparklineItem.cpp
+    SparklineItem.hpp
 )
 
 add_executable(tinexus-monitor

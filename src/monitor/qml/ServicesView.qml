@@ -1,225 +1,272 @@
 // ============================================================================
-// ServicesView.qml — Supervised Platform Daemons Table (Responsive + Safe)
+// ServicesView.qml — Supervised Platform Daemons Table
+// Matches mon_services_mockup: Running / Not running, Restart only when allowed
 // ============================================================================
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 Item {
     id: svcRoot
     required property var appWin
 
-    readonly property int colNameW: appWin.width < 860 ? 142 : 182
-    readonly property int colPidW: 82
-    readonly property int colStatusW: 78
-    readonly property int colActionW: 76
+    readonly property int colStatusW: 112
+    readonly property int colPidW: 66
+    readonly property int colProtectionW: 94
+
+    readonly property int runningCount: {
+        var svcs = monitorBridge.services
+        var c = 0
+        for (var i = 0; i < svcs.length; ++i) {
+            if (svcs[i].active) ++c
+        }
+        return c
+    }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
+        spacing: 0
 
-        RowLayout {
+        // Services Table Header Row
+        Rectangle {
             Layout.fillWidth: true
-            Text {
-                text: "Supervised Platform Services (tinexus-serviced)"
-                color: appWin.pal.textPrimary
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                Layout.fillWidth: true
-                elide: Text.ElideRight
+            Layout.preferredHeight: 34
+            color: "transparent"
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: appWin.pal.borderHairline
             }
-            Text {
-                text: monitorBridge.services.length + " Daemons"
-                color: appWin.pal.textSecondary
-                font.pixelSize: 12
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                spacing: 12
+
+                Text {
+                    objectName: "svcRoleHeader"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 120
+                    text: "Service"
+                    color: appWin.pal.textSecondary
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.preferredWidth: svcRoot.colStatusW
+                    text: "Status"
+                    color: appWin.pal.textSecondary
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+                Text {
+                    objectName: "svcPidHeader"
+                    Layout.preferredWidth: svcRoot.colPidW
+                    text: "PID"
+                    color: appWin.pal.textSecondary
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.preferredWidth: svcRoot.colProtectionW
+                    text: "Protection"
+                    color: appWin.pal.textSecondary
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    horizontalAlignment: Text.AlignRight
+                    elide: Text.ElideRight
+                }
             }
         }
 
-        Rectangle {
+        ListView {
+            id: svcsList
+            objectName: "svcsList"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 10
-            color: appWin.pal.bgCard
-            border.color: appWin.pal.borderHairline
-            border.width: 1
             clip: true
+            model: monitorBridge.services
+            boundsBehavior: Flickable.StopAtBounds
 
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 0
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                width: 5
+            }
+
+            delegate: Rectangle {
+                width: svcsList.width
+                height: 44
+                color: rowHover.containsMouse ? appWin.pal.hoverFill : "transparent"
 
                 Rectangle {
-                    Layout.fillWidth: true
-                    height: 32
-                    color: appWin.pal.bgSidebar
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: appWin.pal.borderHairline
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 8
-
-                        Text {
-                            Layout.preferredWidth: svcRoot.colNameW
-                            text: "Service Name"
-                            color: appWin.pal.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            objectName: "svcRoleHeader"
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 60
-                            text: "Role & Architecture Layer"
-                            color: appWin.pal.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            objectName: "svcPidHeader"
-                            Layout.preferredWidth: svcRoot.colPidW
-                            text: "Process ID"
-                            color: appWin.pal.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            Layout.preferredWidth: svcRoot.colStatusW
-                            text: "Status"
-                            color: appWin.pal.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Text {
-                            Layout.preferredWidth: svcRoot.colActionW
-                            text: "Action"
-                            color: appWin.pal.textSecondary
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                    }
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: appWin.pal.borderSubtle
                 }
 
-                ListView {
-                    id: svcsList
-                    objectName: "svcsList"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    model: monitorBridge.services
+                MouseArea {
+                    id: rowHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.NoButton
+                }
 
-                    delegate: Rectangle {
-                        width: svcsList.width
-                        height: 36
-                        color: index % 2 === 0 ? "transparent" : (appWin.isDark ? Qt.rgba(1, 1, 1, 0.018) : Qt.rgba(0, 0, 0, 0.02))
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
+                    spacing: 12
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 8
+                    // Icon + Service Name + Role subtitle
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 120
+                        spacing: 10
 
-                            RowLayout {
-                                Layout.preferredWidth: svcRoot.colNameW
-                                spacing: 8
+                        MonitorVectorIcon {
+                            name: modelData.isProtected ? "shield-protected" : "daemon"
+                            size: 16
+                            color: modelData.isProtected ? appWin.accentColor : appWin.pal.textSecondary
+                            Layout.alignment: Qt.AlignVCenter
+                        }
 
-                                MonitorVectorIcon {
-                                    name: modelData.isProtected ? "shield-protected" : "daemon"
-                                    size: 14
-                                    color: modelData.isProtected ? appWin.accentColor : appWin.pal.textSecondary
-                                    Layout.alignment: Qt.AlignVCenter
-                                }
-
-                                Text {
-                                    text: modelData.name
-                                    color: appWin.pal.textPrimary
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-                            }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
 
                             Text {
+                                text: modelData.name
+                                color: appWin.pal.textPrimary
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
                                 Layout.fillWidth: true
-                                Layout.minimumWidth: 60
+                            }
+                            Text {
                                 text: modelData.role
                                 color: appWin.pal.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: 10
                                 elide: Text.ElideRight
-                            }
-
-                            Text {
-                                Layout.preferredWidth: svcRoot.colPidW
-                                text: modelData.pidStr
-                                color: modelData.active ? appWin.accentColor : appWin.pal.textDisabled
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                            }
-
-                            Rectangle {
-                                Layout.preferredWidth: svcRoot.colStatusW
-                                Layout.preferredHeight: 20
-                                radius: 10
-                                color: modelData.active
-                                       ? Qt.rgba(appWin.pal.success.r, appWin.pal.success.g, appWin.pal.success.b, 0.14)
-                                       : Qt.rgba(appWin.pal.warning.r, appWin.pal.warning.g, appWin.pal.warning.b, 0.14)
-                                border.color: modelData.active ? appWin.pal.success : appWin.pal.warning
-                                border.width: 1
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.status
-                                    color: modelData.active ? appWin.pal.success : appWin.pal.warning
-                                    font.pixelSize: 10
-                                    font.weight: Font.Bold
-                                }
-                            }
-
-                            Rectangle {
-                                id: restartBtn
-                                readonly property bool restartEnabled: !modelData.isProtected && (modelData.canRestart === true)
-                                Layout.preferredWidth: svcRoot.colActionW
-                                Layout.preferredHeight: 24
-                                radius: 6
-                                color: !restartBtn.restartEnabled ? "transparent" : (rstMa.containsMouse ? appWin.pal.pressedFill : appWin.pal.hoverFill)
-                                border.color: appWin.pal.borderHairline
-                                border.width: 1
-                                opacity: restartBtn.restartEnabled ? 1.0 : 0.45
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.isProtected ? "Protected" : (modelData.canRestart === true ? "Restart" : "Managed")
-                                    color: restartBtn.restartEnabled ? appWin.pal.textPrimary : appWin.pal.textDisabled
-                                    font.pixelSize: 10
-                                    font.weight: Font.Medium
-                                }
-
-                                MouseArea {
-                                    id: rstMa
-                                    anchors.fill: parent
-                                    enabled: restartBtn.restartEnabled
-                                    hoverEnabled: true
-                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: monitorBridge.restartService(modelData.name)
-                                }
+                                Layout.fillWidth: true
                             }
                         }
                     }
+
+                    // Status dot + Running / Not running
+                    Row {
+                        Layout.preferredWidth: svcRoot.colStatusW
+                        spacing: 6
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Rectangle {
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: modelData.active ? appWin.pal.success : appWin.pal.textDisabled
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: modelData.active ? "Running" : "Not running"
+                            color: modelData.active ? appWin.pal.textPrimary : appWin.pal.textSecondary
+                            font.pixelSize: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    // PID or —
+                    Text {
+                        Layout.preferredWidth: svcRoot.colPidW
+                        text: (modelData.active && modelData.pid > 0) ? String(modelData.pid) : "—"
+                        color: appWin.pal.textSecondary
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignRight
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    // Protection or Restart (only if serviced really allows it)
+                    Item {
+                        Layout.preferredWidth: svcRoot.colProtectionW
+                        Layout.preferredHeight: 24
+                        Layout.alignment: Qt.AlignVCenter
+
+                        readonly property bool restartAllowed: !modelData.isProtected && (modelData.canRestart === true)
+
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: parent.restartAllowed
+                            width: 66
+                            height: 22
+                            radius: 6
+                            color: rstMa.pressed ? appWin.pal.pressedFill : (rstMa.containsMouse ? appWin.pal.hoverFill : "transparent")
+                            border.color: appWin.pal.borderHairline
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Restart"
+                                color: appWin.pal.textPrimary
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+
+                            MouseArea {
+                                id: rstMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: monitorBridge.restartService(modelData.name)
+                            }
+                        }
+
+                        Text {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: !parent.restartAllowed
+                            text: modelData.isProtected ? "Protected" : "—"
+                            color: appWin.pal.textSecondary
+                            font.pixelSize: 11
+                        }
+                    }
                 }
+            }
+        }
+
+        // Bottom Services Summary Strip
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            color: appWin.pal.bgSidebar
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: appWin.pal.borderHairline
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                text: monitorBridge.services.length + " shown · " + svcRoot.runningCount + " running · " + (monitorBridge.services.length - svcRoot.runningCount) + " not running"
+                color: appWin.pal.textSecondary
+                font.pixelSize: 11
+                elide: Text.ElideRight
             }
         }
     }

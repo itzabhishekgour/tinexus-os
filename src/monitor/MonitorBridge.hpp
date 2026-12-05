@@ -25,8 +25,11 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(QString cpuTemperatureStr READ cpuTemperatureStr NOTIFY telemetryChanged)
     Q_PROPERTY(int cpuCoresCount READ cpuCoresCount NOTIFY telemetryChanged)
     Q_PROPERTY(QString cpuModel READ cpuModel NOTIFY telemetryChanged)
+    Q_PROPERTY(QString cpuFreqStr READ cpuFreqStr NOTIFY telemetryChanged)
+    Q_PROPERTY(QString uptimeStr READ uptimeStr NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList cpuHistory READ cpuHistory NOTIFY historyChanged)
     Q_PROPERTY(QVariantList coreUsages READ coreUsages NOTIFY telemetryChanged)
+    Q_PROPERTY(QVariantList coreHistories READ coreHistories NOTIFY historyChanged)
 
     // Memory (RAM + Cached + Swap)
     Q_PROPERTY(qulonglong memUsedBytes READ memUsedBytes NOTIFY telemetryChanged)
@@ -36,18 +39,21 @@ class MonitorBridge : public QObject {
     Q_PROPERTY(QString memCachedGb READ memCachedGb NOTIFY telemetryChanged)
     Q_PROPERTY(QString memSwapUsedGb READ memSwapUsedGb NOTIFY telemetryChanged)
     Q_PROPERTY(QString memSwapTotalGb READ memSwapTotalGb NOTIFY telemetryChanged)
+    Q_PROPERTY(qulonglong memSwapTotalBytes READ memSwapTotalBytes NOTIFY telemetryChanged)
     Q_PROPERTY(qreal memUsagePct READ memUsagePct NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList memHistory READ memHistory NOTIFY historyChanged)
 
     // Disk I/O & Root Filesystem
     Q_PROPERTY(QString diskReadRate READ diskReadRate NOTIFY telemetryChanged)
     Q_PROPERTY(QString diskWriteRate READ diskWriteRate NOTIFY telemetryChanged)
+    Q_PROPERTY(QString diskTotalRate READ diskTotalRate NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong diskReadBytesSec READ diskReadBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong diskWriteBytesSec READ diskWriteBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(uint diskIops READ diskIops NOTIFY telemetryChanged)
     Q_PROPERTY(QString rootTotalGb READ rootTotalGb NOTIFY telemetryChanged)
     Q_PROPERTY(QString rootUsedGb READ rootUsedGb NOTIFY telemetryChanged)
     Q_PROPERTY(QString rootAvailGb READ rootAvailGb NOTIFY telemetryChanged)
+    Q_PROPERTY(qulonglong rootTotalBytes READ rootTotalBytes NOTIFY telemetryChanged)
     Q_PROPERTY(qreal rootUsagePct READ rootUsagePct NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList diskHistory READ diskHistory NOTIFY historyChanged)
     Q_PROPERTY(QVariantList diskReadHistory READ diskReadHistory NOTIFY historyChanged)
@@ -56,7 +62,9 @@ class MonitorBridge : public QObject {
     // Network I/O
     Q_PROPERTY(QString netRxRate READ netRxRate NOTIFY telemetryChanged)
     Q_PROPERTY(QString netTxRate READ netTxRate NOTIFY telemetryChanged)
+    Q_PROPERTY(QString netTotalRate READ netTotalRate NOTIFY telemetryChanged)
     Q_PROPERTY(QString netActiveInterface READ netActiveInterface NOTIFY telemetryChanged)
+    Q_PROPERTY(bool netConnected READ netConnected NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong netRxBytesSec READ netRxBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(qulonglong netTxBytesSec READ netTxBytesSec NOTIFY telemetryChanged)
     Q_PROPERTY(QVariantList netHistory READ netHistory NOTIFY historyChanged)
@@ -81,6 +89,7 @@ class MonitorBridge : public QObject {
     // Processes & Selection
     Q_PROPERTY(QAbstractItemModel* processModel READ processModel CONSTANT)
     Q_PROPERTY(int processCount READ processCount NOTIFY processesChanged)
+    Q_PROPERTY(int totalProcessCount READ totalProcessCount NOTIFY processesChanged)
     Q_PROPERTY(QVariantList processes READ processes NOTIFY processesChanged)
 
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterChanged)
@@ -128,8 +137,11 @@ public:
     QString cpuTemperatureStr() const { return m_cpuTemperatureStr; }
     int cpuCoresCount() const { return m_cpuCoresCount; }
     QString cpuModel() const { return m_cpuModel; }
+    QString cpuFreqStr() const { return m_cpuFreqStr; }
+    QString uptimeStr() const { return m_uptimeStr; }
     QVariantList cpuHistory() const { return m_cpuHistory; }
     QVariantList coreUsages() const { return m_coreUsages; }
+    QVariantList coreHistories() const { return m_coreHistories; }
 
     qulonglong memUsedBytes() const { return m_memUsedBytes; }
     qulonglong memTotalBytes() const { return m_memTotalBytes; }
@@ -138,17 +150,20 @@ public:
     QString memCachedGb() const { return m_memCachedGb; }
     QString memSwapUsedGb() const { return m_memSwapUsedGb; }
     QString memSwapTotalGb() const { return m_memSwapTotalGb; }
+    qulonglong memSwapTotalBytes() const { return m_memSwapTotalBytes; }
     qreal memUsagePct() const { return m_memUsagePct; }
     QVariantList memHistory() const { return m_memHistory; }
 
     QString diskReadRate() const { return m_diskReadRate; }
     QString diskWriteRate() const { return m_diskWriteRate; }
+    QString diskTotalRate() const { return m_diskTotalRate; }
     qulonglong diskReadBytesSec() const { return m_diskReadBytesSec; }
     qulonglong diskWriteBytesSec() const { return m_diskWriteBytesSec; }
     uint diskIops() const { return m_diskIops; }
     QString rootTotalGb() const { return m_rootTotalGb; }
     QString rootUsedGb() const { return m_rootUsedGb; }
     QString rootAvailGb() const { return m_rootAvailGb; }
+    qulonglong rootTotalBytes() const { return m_rootTotalBytes; }
     qreal rootUsagePct() const { return m_rootUsagePct; }
     QVariantList diskHistory() const { return m_diskHistory; }
     QVariantList diskReadHistory() const { return m_diskReadHistory; }
@@ -156,7 +171,9 @@ public:
 
     QString netRxRate() const { return m_netRxRate; }
     QString netTxRate() const { return m_netTxRate; }
+    QString netTotalRate() const { return m_netTotalRate; }
     QString netActiveInterface() const { return m_netActiveInterface; }
+    bool netConnected() const { return m_netConnected; }
     qulonglong netRxBytesSec() const { return m_netRxBytesSec; }
     qulonglong netTxBytesSec() const { return m_netTxBytesSec; }
     QVariantList netHistory() const { return m_netHistory; }
@@ -178,6 +195,7 @@ public:
 
     QAbstractItemModel* processModel() { return &m_processModel; }
     int processCount() const { return m_processModel.rowCount(); }
+    int totalProcessCount() const { return m_totalProcessCount; }
     QVariantList processes() const;
 
     QString searchQuery() const { return m_searchQuery; }
@@ -260,14 +278,19 @@ private:
 
     qreal m_cpuUsage{0.0};
     qreal m_cpuTemperature{-1.0};
-    QString m_cpuTemperatureStr{QStringLiteral("N/A")};
+    QString m_cpuTemperatureStr;
     int m_cpuCoresCount{1};
     QString m_cpuModel;
+    QString m_cpuFreqStr;
+    QString m_uptimeStr;
     QVariantList m_cpuHistory;
     QVariantList m_coreUsages;
+    std::vector<QVariantList> m_coreHistoryRings;
+    QVariantList m_coreHistories;
 
     qulonglong m_memUsedBytes{0};
     qulonglong m_memTotalBytes{0};
+    qulonglong m_memSwapTotalBytes{0};
     QString m_memUsedGb{"0.0 GB"};
     QString m_memTotalGb{"0.0 GB"};
     QString m_memCachedGb{"0.0 GB"};
@@ -278,12 +301,14 @@ private:
 
     QString m_diskReadRate{"0 KB/s"};
     QString m_diskWriteRate{"0 KB/s"};
+    QString m_diskTotalRate{"0 KB/s"};
     qulonglong m_diskReadBytesSec{0};
     qulonglong m_diskWriteBytesSec{0};
     uint m_diskIops{0};
     QString m_rootTotalGb{"0.0 GB"};
     QString m_rootUsedGb{"0.0 GB"};
     QString m_rootAvailGb{"0.0 GB"};
+    qulonglong m_rootTotalBytes{0};
     qreal m_rootUsagePct{0.0};
     QVariantList m_diskHistory;
     QVariantList m_diskReadHistory;
@@ -291,7 +316,9 @@ private:
 
     QString m_netRxRate{"0 KB/s"};
     QString m_netTxRate{"0 KB/s"};
-    QString m_netActiveInterface{"None"};
+    QString m_netTotalRate{"0 KB/s"};
+    QString m_netActiveInterface;
+    bool m_netConnected{false};
     qulonglong m_netRxBytesSec{0};
     qulonglong m_netTxBytesSec{0};
     QVariantList m_netHistory;
@@ -311,6 +338,7 @@ private:
     qreal m_powerWatts{0.0};
 
     std::vector<ProcessInfo> m_cachedProcesses;
+    int m_totalProcessCount{0};
     ProcessListModel m_processModel;
 
     QString m_searchQuery;
