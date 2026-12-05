@@ -1,0 +1,52 @@
+// ============================================================================
+// FilesStatusBar.qml — Bottom Status Bar (item count, selection, free space)
+// ============================================================================
+import QtQuick
+import QtQuick.Layouts
+
+Rectangle {
+    id: statusRoot
+    required property var appWin
+
+    Layout.fillWidth: true
+    height: 26
+    color: appWin.sidebarBg
+
+    Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 1
+        color: appWin.borderSubtle
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        spacing: 12
+
+        Text {
+            text: {
+                if (typeof bridge === "undefined") return "";
+                var total = bridge.itemCount;
+                var sel = bridge.selectedCount;
+                var base = total + (total === 1 ? " item" : " items");
+                return sel > 0 ? (base + "  •  " + sel + " selected") : base;
+            }
+            color: appWin.textSecondary
+            font.family: "Inter"
+            font.pixelSize: 11
+        }
+
+        Item { Layout.fillWidth: true }
+
+        Text {
+            text: typeof bridge !== "undefined" ? bridge.freeSpaceStr : ""
+            color: appWin.textSecondary
+            font.family: "Inter"
+            font.pixelSize: 11
+            visible: text.length > 0
+        }
+    }
+}
