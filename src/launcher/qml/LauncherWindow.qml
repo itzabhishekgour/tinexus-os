@@ -623,6 +623,17 @@ Window {
                             Keys.onPressed: function(event) {
                                 if (typeof bridge === "undefined") return;
 
+                                if (bridge.confirmOpen) {
+                                    if (event.key === Qt.Key_Escape) {
+                                        bridge.cancelPendingAction();
+                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        bridge.confirmPendingAction();
+                                        rootWindow.dismissLauncher();
+                                    }
+                                    event.accepted = true;
+                                    return;
+                                }
+
                                 if (event.key === Qt.Key_Down) {
                                     bridge.selectNext();
                                     event.accepted = true;
@@ -900,7 +911,9 @@ Window {
                             } else {
                                 if (typeof bridge !== "undefined") {
                                     bridge.launchIndex(index);
-                                    rootWindow.dismissLauncher();
+                                    if (!bridge.confirmOpen) {
+                                        rootWindow.dismissLauncher();
+                                    }
                                 }
                             }
                         }
@@ -908,6 +921,134 @@ Window {
                 }
             }
         }
+        }
+    }
+
+    // ── Centered System Power Confirmation Modal ───────────────────────────
+    Item {
+        id: launcherConfirmOverlay
+        anchors.fill: parent
+        z: 100
+        visible: typeof bridge !== "undefined" && bridge.confirmOpen
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                if (typeof bridge !== "undefined") bridge.cancelPendingAction();
+                searchInput.forceActiveFocus();
+            }
+        }
+
+        Item {
+            anchors.centerIn: parent
+            width: 380
+            height: 178
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {}
+            }
+
+            JellyFluid {
+                anchors.fill: parent
+                materialType: "popover"
+                cornerRadius: 16
+                blurAmount: 30
+                fluidOpacity: rootWindow.isDark ? 0.90 : 0.94
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: 22
+                spacing: 10
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: (typeof bridge !== "undefined" && bridge.confirmTitle) ? bridge.confirmTitle : ""
+                    color: rootWindow.pal.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: (typeof bridge !== "undefined" && bridge.confirmMessage) ? bridge.confirmMessage : ""
+                    color: rootWindow.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 12
+                }
+
+                Item { width: 1; height: 6 }
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 14
+
+                    Rectangle {
+                        width: 116
+                        height: 34
+                        radius: 8
+                        color: launcherCancelMouse.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Cancel"
+                            color: rootWindow.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
+
+                        MouseArea {
+                            id: launcherCancelMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") bridge.cancelPendingAction();
+                                searchInput.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 124
+                        height: 34
+                        radius: 8
+                        color: (typeof bridge !== "undefined" && bridge.confirmDanger)
+                               ? (launcherConfirmMouse.containsMouse ? "#B91C1C" : "#DC2626")
+                               : (launcherConfirmMouse.containsMouse ? rootWindow.acc.hover : rootWindow.acc.primary)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: (typeof bridge !== "undefined" && bridge.confirmButtonLabel) ? bridge.confirmButtonLabel : "Confirm"
+                            color: (typeof bridge !== "undefined" && bridge.confirmDanger) ? "#FFFFFF" : rootWindow.acc.btn_text
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            id: launcherConfirmMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.confirmPendingAction();
+                                    rootWindow.dismissLauncher();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

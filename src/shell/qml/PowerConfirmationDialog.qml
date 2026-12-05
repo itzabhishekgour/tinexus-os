@@ -8,37 +8,47 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property bool isDesktopPowerMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.rebootConfirmationOpen && !bridge.shutdownConfirmationOpen
+    readonly property string pendingAct: {
+        if (typeof bridge === "undefined") return "shutdown";
+        if (bridge.pendingPowerAction && bridge.pendingPowerAction.length > 0) return bridge.pendingPowerAction;
+        return bridge.rebootConfirmationOpen ? "reboot" : "shutdown";
+    }
+    readonly property bool isDesktopPowerMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.powerConfirmationOpen
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     width: isDesktopPowerMenu ? 440 : 380
-    height: isDesktopPowerMenu ? 196 : 180
+    height: isDesktopPowerMenu ? 196 : 186
 
-    property bool isReboot: typeof bridge !== "undefined" && bridge.rebootConfirmationOpen
+    property bool isReboot: pendingAct === "reboot"
+    readonly property bool hasCountdown: pendingAct === "shutdown" || pendingAct === "reboot" || pendingAct === "logout"
     property int countdown: 60
+
+    function confirmPending() {
+        if (typeof bridge === "undefined") return;
+        if (pendingAct === "reboot") bridge.powerReboot();
+        else if (pendingAct === "logout") bridge.powerLogout();
+        else if (pendingAct === "sleep") bridge.powerSleep();
+        else bridge.powerShutdown();
+    }
 
     Timer {
         id: countdownTimer
         interval: 1000
         repeat: true
-        running: root.visible && !root.isDesktopPowerMenu
+        running: root.visible && !root.isDesktopPowerMenu && root.hasCountdown
         onTriggered: {
             if (root.countdown > 1) {
                 root.countdown -= 1;
             } else {
                 countdownTimer.stop();
-                if (root.isReboot) {
-                    bridge.powerReboot();
-                } else {
-                    bridge.powerShutdown();
-                }
+                root.confirmPending();
             }
         }
     }
 
     onVisibleChanged: {
-        if (visible && !isDesktopPowerMenu) {
+        if (visible && !isDesktopPowerMenu && hasCountdown) {
             root.countdown = 60;
             countdownTimer.restart();
         } else {
@@ -61,7 +71,13 @@ Item {
 
         // Title
         Text {
-            text: root.isDesktopPowerMenu ? "Power Options" : (root.isReboot ? "Restart Computer" : "Shut Down Computer")
+            text: {
+                if (root.isDesktopPowerMenu) return "Power Options";
+                if (root.pendingAct === "reboot") return "Restart Computer";
+                if (root.pendingAct === "logout") return "Log Out of Tinexus";
+                if (root.pendingAct === "sleep") return "Put Computer to Sleep";
+                return "Shut Down Computer";
+            }
             color: root.pal.textPrimary
             font.pixelSize: 16
             font.bold: true
@@ -70,11 +86,19 @@ Item {
 
         // Message
         Text {
-            text: root.isDesktopPowerMenu
-                ? "Choose an action for your Tinexus session:"
-                : (root.isReboot
-                    ? "Are you sure you want to restart now?\nSystem will automatically restart in " + root.countdown + " seconds."
-                    : "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.")
+            text: {
+                if (root.isDesktopPowerMenu) return "Choose an action for your Tinexus session:";
+                if (root.pendingAct === "reboot") {
+                    return "Are you sure you want to restart now?\nSystem will automatically restart in " + root.countdown + " seconds.";
+                }
+                if (root.pendingAct === "logout") {
+                    return "Unsaved work in open applications may be lost.\nSession will automatically log out in " + root.countdown + " seconds.";
+                }
+                if (root.pendingAct === "sleep") {
+                    return "Are you sure you want to put this computer to sleep now?";
+                }
+                return "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.";
+            }
             color: root.pal.textSecondary
             font.pixelSize: 12
             horizontalAlignment: Text.AlignHCenter
@@ -127,9 +151,9 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (typeof bridge === "undefined") return;
-                            if (modelData.act === "shutdown") bridge.powerShutdown();
-                            else if (modelData.act === "reboot") bridge.powerReboot();
-                            else if (modelData.act === "sleep") bridge.powerSleep();
+                            if (modelData.act === "shutdown") bridge.requestShutdown();
+                            else if (modelData.act === "reboot") bridge.requestReboot();
+                            else if (modelData.act === "sleep") bridge.requestSleep();
                             else if (modelData.act === "lock") bridge.powerLock();
                         }
                     }
@@ -202,16 +226,23 @@ Item {
 
             // Confirm Button
             Rectangle {
-                width: 110
+                width: 118
                 height: 32
                 radius: 8
-                color: confirmMouse.containsMouse ? (root.isReboot ? root.acc.hover : "#B91C1C")
-                                                  : (root.isReboot ? root.acc.primary : "#DC2626")
+                color: {
+                    if (root.pendingAct === "shutdown") return confirmMouse.containsMouse ? "#B91C1C" : "#DC2626";
+                    return confirmMouse.containsMouse ? root.acc.hover : root.acc.primary;
+                }
 
                 Text {
                     anchors.centerIn: parent
-                    text: root.isReboot ? "Restart" : "Shut Down"
-                    color: root.isReboot ? root.acc.btn_text : "#FFFFFF"
+                    text: {
+                        if (root.pendingAct === "reboot") return "Restart";
+                        if (root.pendingAct === "logout") return "Log Out";
+                        if (root.pendingAct === "sleep") return "Sleep";
+                        return "Shut Down";
+                    }
+                    color: (root.pendingAct === "shutdown") ? "#FFFFFF" : root.acc.btn_text
                     font.pixelSize: 13
                     font.bold: true
                 }
@@ -221,15 +252,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (typeof bridge !== "undefined") {
-                            if (root.isReboot) {
-                                bridge.powerReboot();
-                            } else {
-                                bridge.powerShutdown();
-                            }
-                        }
-                    }
+                    onClicked: root.confirmPending()
                 }
             }
         }

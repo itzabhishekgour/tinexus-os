@@ -126,8 +126,7 @@ Item {
                                 } else if (modelData.action === "toggle_dark") {
                                     bridge.toggleDarkMode();
                                 } else if (modelData.action === "sleep") {
-                                    bridge.powerSleep();
-                                    bridge.closeAllFlyouts();
+                                    bridge.requestSleep();
                                 } else if (modelData.action === "logout") {
                                     bridge.requestLogout();
                                 } else if (modelData.action === "reboot") {

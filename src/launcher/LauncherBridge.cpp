@@ -406,6 +406,39 @@ void LauncherBridge::launchIndex(int idx) {
         return;
     }
 
+    if (item.kind == QStringLiteral("System")) {
+        if (item.exec == QStringLiteral("systemctl poweroff") ||
+            item.exec == QStringLiteral("systemctl reboot") ||
+            item.exec == QStringLiteral("systemctl suspend") ||
+            item.exec == QStringLiteral("tinexus-session logout")) {
+            m_confirmExec = item.exec;
+            if (item.exec == QStringLiteral("systemctl poweroff")) {
+                m_confirmTitle = QStringLiteral("Shut Down Computer");
+                m_confirmMessage = QStringLiteral("Are you sure you want to shut down your computer now?");
+                m_confirmButtonLabel = QStringLiteral("Shut Down");
+                m_confirmDanger = true;
+            } else if (item.exec == QStringLiteral("systemctl reboot")) {
+                m_confirmTitle = QStringLiteral("Restart Computer");
+                m_confirmMessage = QStringLiteral("Are you sure you want to restart your computer now?");
+                m_confirmButtonLabel = QStringLiteral("Restart");
+                m_confirmDanger = false;
+            } else if (item.exec == QStringLiteral("systemctl suspend")) {
+                m_confirmTitle = QStringLiteral("Put Computer to Sleep");
+                m_confirmMessage = QStringLiteral("Are you sure you want to suspend the computer to RAM now?");
+                m_confirmButtonLabel = QStringLiteral("Sleep");
+                m_confirmDanger = false;
+            } else {
+                m_confirmTitle = QStringLiteral("Log Out of Tinexus");
+                m_confirmMessage = QStringLiteral("Unsaved work in open applications may be lost. End session now?");
+                m_confirmButtonLabel = QStringLiteral("Log Out");
+                m_confirmDanger = false;
+            }
+            m_confirmOpen = true;
+            emit confirmChanged();
+            return;
+        }
+    }
+
     if (item.kind == QStringLiteral("File") || item.kind == QStringLiteral("Web")) {
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         QProcess proc;
@@ -419,6 +452,23 @@ void LauncherBridge::launchIndex(int idx) {
 
     spawnApp(item.exec, item.isTerminal);
     closeLauncher();
+}
+
+void LauncherBridge::confirmPendingAction() {
+    if (!m_confirmOpen || m_confirmExec.isEmpty()) return;
+    const QString execCmd = m_confirmExec;
+    m_confirmOpen = false;
+    m_confirmExec.clear();
+    emit confirmChanged();
+    spawnApp(execCmd, false);
+    closeLauncher();
+}
+
+void LauncherBridge::cancelPendingAction() {
+    if (!m_confirmOpen && m_confirmExec.isEmpty()) return;
+    m_confirmOpen = false;
+    m_confirmExec.clear();
+    emit confirmChanged();
 }
 
 void LauncherBridge::pinToDock(int idx) {
@@ -481,6 +531,7 @@ static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {
 }
 
 void LauncherBridge::closeLauncher() {
+    cancelPendingAction();
     setQuery(QString());
     notifyVisibilityChanged(false);
     emit closeRequested();

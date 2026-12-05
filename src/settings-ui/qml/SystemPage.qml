@@ -10,6 +10,17 @@ ScrollView {
 
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    property string pendingPowerAct: "" // "" | "sleep" | "reboot" | "shutdown"
+
+    function confirmPowerAct() {
+        var act = pendingPowerAct;
+        pendingPowerAct = "";
+        if (typeof bridge === "undefined") return;
+        if (act === "sleep") bridge.sessionSuspend();
+        else if (act === "reboot") bridge.sessionReboot();
+        else if (act === "shutdown") bridge.sessionShutdown();
+    }
 
     ColumnLayout {
         width: Math.min(parent.width - 48, 680)
@@ -60,16 +71,16 @@ ScrollView {
                 }
                 TinexusButton {
                     text: "Sleep"
-                    onClicked: bridge.sessionSuspend()
+                    onClicked: root.pendingPowerAct = "sleep"
                 }
                 TinexusButton {
                     text: "Restart"
-                    onClicked: bridge.sessionReboot()
+                    onClicked: root.pendingPowerAct = "reboot"
                 }
                 TinexusButton {
                     text: "Shut Down"
                     destructive: true
-                    onClicked: bridge.sessionShutdown()
+                    onClicked: root.pendingPowerAct = "shutdown"
                 }
             }
         }
@@ -346,5 +357,75 @@ ScrollView {
         }
 
         Item { height: 10 }
+    }
+
+    Popup {
+        id: systemPowerConfirmPopup
+        anchors.centerIn: Overlay.overlay
+        width: 380
+        height: 176
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        visible: root.pendingPowerAct.length > 0
+        onClosed: root.pendingPowerAct = ""
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, root.isDark ? 0.52 : 0.30)
+        }
+        background: Rectangle {
+            radius: 14
+            color: root.pal.bgCard
+            border.color: root.pal.borderHairline
+            border.width: 1
+        }
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: root.pendingPowerAct === "shutdown"
+                      ? "Shut Down Computer"
+                      : (root.pendingPowerAct === "reboot" ? "Restart Computer" : "Put Computer to Sleep")
+                color: root.pal.textPrimary
+                font.pixelSize: 16
+                font.bold: true
+            }
+
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: root.pendingPowerAct === "shutdown"
+                      ? "Are you sure you want to shut down your computer now?"
+                      : (root.pendingPowerAct === "reboot"
+                         ? "Are you sure you want to restart your computer now?"
+                         : "Are you sure you want to suspend this computer to RAM now?")
+                color: root.pal.textSecondary
+                font.pixelSize: 12
+            }
+
+            Item { Layout.fillHeight: true }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 12
+
+                TinexusButton {
+                    text: "Cancel"
+                    onClicked: root.pendingPowerAct = ""
+                }
+                TinexusButton {
+                    text: root.pendingPowerAct === "shutdown"
+                          ? "Shut Down"
+                          : (root.pendingPowerAct === "reboot" ? "Restart" : "Sleep")
+                    destructive: root.pendingPowerAct === "shutdown"
+                    primary: root.pendingPowerAct !== "shutdown"
+                    onClicked: root.confirmPowerAct()
+                }
+            }
+        }
     }
 }

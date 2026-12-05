@@ -18,6 +18,16 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     property bool showPassword: false
+    property string confirmAction: "" // "" | "logout" | "reboot" | "shutdown"
+
+    function executeConfirmedPowerAction() {
+        var act = confirmAction;
+        confirmAction = "";
+        if (typeof bridge === "undefined") return;
+        if (act === "logout") bridge.logOut();
+        else if (act === "reboot") bridge.reboot();
+        else if (act === "shutdown") bridge.powerOff();
+    }
 
     Component.onCompleted: {
         passwordField.forceActiveFocus();
@@ -29,7 +39,26 @@ Window {
         anchors.fill: parent
         focus: true
 
+        Keys.onEscapePressed: (event) => {
+            if (rootWindow.confirmAction.length > 0) {
+                rootWindow.confirmAction = "";
+                passwordField.forceActiveFocus();
+            } else if (typeof bridge !== "undefined" && bridge.switchUserMode) {
+                bridge.cancelSwitchUser();
+                passwordField.forceActiveFocus();
+            } else {
+                passwordField.text = "";
+                rootWindow.showPassword = false;
+            }
+            event.accepted = true;
+        }
+
         Keys.onReturnPressed: (event) => {
+            if (rootWindow.confirmAction.length > 0) {
+                rootWindow.executeConfirmedPowerAction();
+                event.accepted = true;
+                return;
+            }
             if (typeof bridge !== "undefined") {
                 bridge.authenticate(passwordField.text);
             }
@@ -37,19 +66,13 @@ Window {
         }
 
         Keys.onEnterPressed: (event) => {
+            if (rootWindow.confirmAction.length > 0) {
+                rootWindow.executeConfirmedPowerAction();
+                event.accepted = true;
+                return;
+            }
             if (typeof bridge !== "undefined") {
                 bridge.authenticate(passwordField.text);
-            }
-            event.accepted = true;
-        }
-
-        Keys.onEscapePressed: (event) => {
-            if (typeof bridge !== "undefined" && bridge.switchUserMode) {
-                bridge.cancelSwitchUser();
-                passwordField.forceActiveFocus();
-            } else {
-                passwordField.text = "";
-                rootWindow.showPassword = false;
             }
             event.accepted = true;
         }
@@ -759,14 +782,14 @@ Window {
                 visible: !(typeof bridge !== "undefined" && bridge.isGreeterMode)
                 label: "Log Out"
                 iconKind: "switch"
-                onTriggered: if (typeof bridge !== "undefined") bridge.logOut()
+                onTriggered: rootWindow.confirmAction = "logout"
             }
 
             LockActionPill {
                 objectName: "lockRestartBtn"
                 label: "Restart"
                 iconKind: "restart"
-                onTriggered: if (typeof bridge !== "undefined") bridge.reboot()
+                onTriggered: rootWindow.confirmAction = "reboot"
             }
 
             LockActionPill {
@@ -774,7 +797,139 @@ Window {
                 label: "Shut Down"
                 iconKind: "power"
                 danger: true
-                onTriggered: if (typeof bridge !== "undefined") bridge.powerOff()
+                onTriggered: rootWindow.confirmAction = "shutdown"
+            }
+        }
+
+        // ── Power Action Confirmation Modal Overlay ─────────────────────
+        Rectangle {
+            id: lockPowerConfirmScrim
+            anchors.fill: parent
+            z: 50
+            visible: rootWindow.confirmAction.length > 0
+            color: Qt.rgba(0, 0, 0, rootWindow.isDark ? 0.48 : 0.30)
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    rootWindow.confirmAction = "";
+                    passwordField.forceActiveFocus();
+                }
+            }
+
+            Item {
+                anchors.centerIn: parent
+                width: 370
+                height: 176
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {} // consume clicks inside modal card
+                }
+
+                JellyFluid {
+                    anchors.fill: parent
+                    materialType: "popover"
+                    darkMode: rootWindow.isDark
+                    cornerRadius: 16
+                    fluidOpacity: rootWindow.isDark ? 0.90 : 0.94
+                }
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 22
+                    spacing: 10
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: rootWindow.confirmAction === "shutdown"
+                              ? "Shut Down Computer"
+                              : (rootWindow.confirmAction === "reboot" ? "Restart Computer" : "Log Out of Session")
+                        color: rootWindow.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 16
+                        font.bold: true
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: rootWindow.confirmAction === "shutdown"
+                              ? "Are you sure you want to shut down your computer now?"
+                              : (rootWindow.confirmAction === "reboot"
+                                 ? "Are you sure you want to restart your computer now?"
+                                 : "Are you sure you want to end your current session?")
+                        color: rootWindow.pal.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                    }
+
+                    Item { width: 1; height: 6 }
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 14
+
+                        Rectangle {
+                            width: 116
+                            height: 34
+                            radius: 8
+                            color: lockCancelMouse.containsMouse ? rootWindow.pal.pressedFill : rootWindow.pal.hoverFill
+                            border.color: rootWindow.pal.borderHairline
+                            border.width: 1
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Cancel"
+                                color: rootWindow.pal.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                                font.weight: Font.Medium
+                            }
+
+                            MouseArea {
+                                id: lockCancelMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    rootWindow.confirmAction = "";
+                                    passwordField.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 124
+                            height: 34
+                            radius: 8
+                            color: rootWindow.confirmAction === "shutdown"
+                                   ? (lockConfirmMouse.containsMouse ? "#B91C1C" : "#DC2626")
+                                   : (lockConfirmMouse.containsMouse ? rootWindow.acc.hover : rootWindow.acc.primary)
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: rootWindow.confirmAction === "shutdown"
+                                      ? "Shut Down"
+                                      : (rootWindow.confirmAction === "reboot" ? "Restart" : "Log Out")
+                                color: rootWindow.confirmAction === "shutdown" ? "#FFFFFF" : rootWindow.acc.btn_text
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                                font.bold: true
+                            }
+
+                            MouseArea {
+                                id: lockConfirmMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: rootWindow.executeConfirmedPowerAction()
+                            }
+                        }
+                    }
+                }
             }
         }
     }

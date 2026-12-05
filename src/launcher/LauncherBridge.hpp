@@ -55,6 +55,11 @@ class LauncherBridge : public QObject {
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
+    Q_PROPERTY(bool confirmOpen READ confirmOpen NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmTitle READ confirmTitle NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmMessage READ confirmMessage NOTIFY confirmChanged)
+    Q_PROPERTY(QString confirmButtonLabel READ confirmButtonLabel NOTIFY confirmChanged)
+    Q_PROPERTY(bool confirmDanger READ confirmDanger NOTIFY confirmChanged)
 
 public:
     explicit LauncherBridge(QObject* parent = nullptr);
@@ -72,6 +77,11 @@ public:
     [[nodiscard]] QString accentColor() const { return m_accentColor; }
     [[nodiscard]] int accentIndex() const { return m_accentIndex; }
     [[nodiscard]] QString accentBtnText() const { return m_accentBtnText; }
+    [[nodiscard]] bool confirmOpen() const { return m_confirmOpen; }
+    [[nodiscard]] QString confirmTitle() const { return m_confirmTitle; }
+    [[nodiscard]] QString confirmMessage() const { return m_confirmMessage; }
+    [[nodiscard]] QString confirmButtonLabel() const { return m_confirmButtonLabel; }
+    [[nodiscard]] bool confirmDanger() const { return m_confirmDanger; }
 
     void setQuery(const QString& q);
     void setSelectedIndex(int idx);
@@ -89,6 +99,8 @@ public:
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
     Q_INVOKABLE void reloadAppsAndIcons();
+    Q_INVOKABLE void confirmPendingAction();
+    Q_INVOKABLE void cancelPendingAction();
 
 public slots:
     void reloadAppearance();
@@ -106,6 +118,7 @@ signals:
     void reducedMotionChanged();
     void appearanceChanged();
     void closeRequested();
+    void confirmChanged();
 
 private:
     void refreshResults();
@@ -126,6 +139,12 @@ private:
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int     m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
+    bool    m_confirmOpen{false};
+    QString m_confirmTitle;
+    QString m_confirmMessage;
+    QString m_confirmButtonLabel;
+    QString m_confirmExec;
+    bool    m_confirmDanger{false};
 
     struct IndexedFileEntry {
         QString name;
