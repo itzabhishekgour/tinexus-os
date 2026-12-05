@@ -5,6 +5,7 @@ import "../../common/qml"
 
 ScrollView {
     id: root
+    objectName: "networkPage"
     clip: true
     contentWidth: availableWidth
 
@@ -12,78 +13,367 @@ ScrollView {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
+    readonly property bool curWifiEnabled: (typeof bridge !== "undefined") ? bridge.wifiEnabled : true
+    readonly property bool curIsScanning: (typeof bridge !== "undefined") ? bridge.isScanning : false
+    readonly property bool curIsConnecting: (typeof bridge !== "undefined") ? bridge.isConnecting : false
+    readonly property string curConnectedSsid: (typeof bridge !== "undefined" && bridge.connectedSsid) ? bridge.connectedSsid : ""
+    readonly property string curConnectingSsid: (typeof bridge !== "undefined" && bridge.connectingSsid) ? bridge.connectingSsid : ""
+    readonly property string curIpAddr: (typeof bridge !== "undefined" && bridge.ipAddress) ? bridge.ipAddress : ""
+    readonly property string curActiveIface: (typeof bridge !== "undefined" && bridge.activeInterface) ? bridge.activeInterface : ""
+    readonly property string curStatusMsg: (typeof bridge !== "undefined" && bridge.statusMessage) ? bridge.statusMessage : ""
+    readonly property int curConnectedBars: (typeof bridge !== "undefined") ? bridge.connectedSignalBars : 0
+    readonly property string curWifiGw: (typeof bridge !== "undefined" && bridge.wifiGateway) ? bridge.wifiGateway : ""
+    readonly property string curWifiDns: (typeof bridge !== "undefined" && bridge.wifiDns) ? bridge.wifiDns : ""
+    readonly property string curWifiMac: (typeof bridge !== "undefined" && bridge.wifiMac) ? bridge.wifiMac : ""
+    readonly property var curWifiDetails: (typeof bridge !== "undefined" && bridge.wifiDetails) ? bridge.wifiDetails : ({})
+    readonly property var curWifiNets: (typeof bridge !== "undefined" && bridge.wifiNetworks) ? bridge.wifiNetworks : []
+    readonly property var curSavedWifiNets: (typeof bridge !== "undefined" && bridge.savedWifiNetworks) ? bridge.savedWifiNetworks : []
+    readonly property var curEthDevices: (typeof bridge !== "undefined" && bridge.ethernetDevices) ? bridge.ethernetDevices : []
+
+    readonly property var primaryEth: {
+        for (var i = 0; i < curEthDevices.length; i++) {
+            if (curEthDevices[i].connected) return curEthDevices[i]
+        }
+        return curEthDevices.length > 0 ? curEthDevices[0] : null
+    }
+    readonly property bool anyEthConnected: primaryEth !== null && Boolean(primaryEth.connected)
+    readonly property bool anyEthReady: primaryEth !== null && Boolean(primaryEth.carrier || primaryEth.isUsb)
+
+    // 0 = Wi-Fi (left slot), 1 = Ethernet (right slot)
+    property int activeSlot: 0
+
+    // Unified Properties / Details modal state
+    property string detailsMode: "wifi" // "wifi" | "ethernet"
+    property string detailsTitle: ""
+    property bool detailsCanForget: false
+    property var detailsRows: []
+
     signal requestWifiPassword(string ssid)
 
+    Component.onCompleted: {
+        if (anyEthConnected && curConnectedSsid.length === 0) {
+            activeSlot = 1
+        } else {
+            activeSlot = 0
+        }
+    }
+
+    function setNetworkSlot(slotIdx) {
+        activeSlot = slotIdx === 1 ? 1 : 0
+    }
+
+    function closeDetailsPopup() {
+        detailsPopup.close()
+    }
+
+    function wifiSignalIcon(bars) {
+        if (!curWifiEnabled) return "network-wireless-offline-symbolic"
+        if (bars >= 4) return "network-wireless-signal-excellent-symbolic"
+        if (bars === 3) return "network-wireless-signal-good-symbolic"
+        if (bars === 2) return "network-wireless-signal-ok-symbolic"
+        if (bars === 1) return "network-wireless-signal-weak-symbolic"
+        return "network-wireless-signal-none-symbolic"
+    }
+
+    function valOrDash(v) {
+        if (v === undefined || v === null) return "—"
+        var s = String(v).trim()
+        return s.length > 0 ? s : "—"
+    }
+
+    function openWifiDetails(ssid, securityStr, bssidHint, canForget, isActiveConn) {
+        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+        var d = root.curWifiDetails || ({})
+        detailsMode = "wifi"
+        detailsTitle = ssid && ssid.length > 0 ? ssid : "Wi-Fi Properties"
+        detailsCanForget = canForget
+
+        if (isActiveConn) {
+            var resolvedIp4 = (d.ip4 && String(d.ip4).length > 0) ? d.ip4 : root.curIpAddr
+            var resolvedDns4 = (d.dns && String(d.dns).length > 0) ? d.dns : root.curWifiDns
+            var resolvedMac = (d.mac && String(d.mac).length > 0) ? d.mac : root.curWifiMac
+            var resolvedSec = (d.security && String(d.security).length > 0) ? d.security : securityStr
+            detailsRows = [
+                { label: "SSID", value: valOrDash(ssid || d.ssid), mono: false },
+                { label: "Protocol", value: valOrDash(d.protocol), mono: false },
+                { label: "Security type", value: valOrDash(resolvedSec), mono: false },
+                { label: "Manufacturer", value: valOrDash(d.manufacturer), mono: false },
+                { label: "Description", value: valOrDash(d.description), mono: false },
+                { label: "Driver version", value: valOrDash(d.driverVersion), mono: true },
+                { label: "Network band (channel)", value: valOrDash(d.bandChannel), mono: false },
+                { label: "Aggregated link speed (Receive/Transmit)", value: valOrDash(d.linkSpeed), mono: true },
+                { label: "IPv6 address", value: valOrDash(d.ipv6), mono: true },
+                { label: "Link-local IPv6 address", value: valOrDash(d.ipv6LinkLocal), mono: true },
+                { label: "IPv6 default gateway", value: valOrDash(d.ipv6Gateway), mono: true },
+                { label: "IPv6 DNS servers", value: valOrDash(d.ipv6Dns), mono: true },
+                { label: "IPv4 address", value: valOrDash(resolvedIp4), mono: true },
+                { label: "IPv4 DNS servers", value: valOrDash(resolvedDns4), mono: true },
+                { label: "Physical address (MAC)", value: valOrDash(resolvedMac), mono: true }
+            ]
+        } else {
+            detailsRows = [
+                { label: "SSID", value: valOrDash(ssid), mono: false },
+                { label: "Security type", value: valOrDash(securityStr), mono: false },
+                { label: "Status", value: "Not connected", mono: false },
+                { label: "Interface", value: valOrDash(root.curActiveIface), mono: true },
+                { label: "BSSID", value: valOrDash(bssidHint), mono: true }
+            ]
+        }
+        detailsPopup.open()
+    }
+
+    function openEthernetDetails(eth) {
+        if (!eth) return
+        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+        detailsMode = "ethernet"
+        detailsTitle = eth.device + (eth.isUsb ? " (USB)" : "")
+        detailsCanForget = false
+        var speedTxt = (eth.speedMbps && eth.speedMbps > 0) ? (eth.speedMbps + " Mbps") : "—"
+        detailsRows = [
+            { label: "Interface", value: valOrDash(eth.device), mono: true },
+            { label: "Status", value: eth.connected ? "Connected" : (eth.carrier || eth.isUsb ? "Disconnected" : "Cable Unplugged"), mono: false },
+            { label: "Manufacturer", value: valOrDash(eth.manufacturer), mono: false },
+            { label: "Description", value: valOrDash(eth.description), mono: false },
+            { label: "Driver version", value: valOrDash(eth.driverVersion), mono: true },
+            { label: "Aggregated link speed", value: speedTxt, mono: true },
+            { label: "IPv6 address", value: valOrDash(eth.ipv6), mono: true },
+            { label: "Link-local IPv6 address", value: valOrDash(eth.ipv6LinkLocal), mono: true },
+            { label: "IPv6 default gateway", value: valOrDash(eth.ipv6Gateway), mono: true },
+            { label: "IPv6 DNS servers", value: valOrDash(eth.ipv6Dns), mono: true },
+            { label: "IPv4 address", value: valOrDash(eth.ip4), mono: true },
+            { label: "IPv4 gateway", value: valOrDash(eth.gateway), mono: true },
+            { label: "IPv4 DNS servers", value: valOrDash(eth.dns), mono: true },
+            { label: "Physical address (MAC)", value: valOrDash(eth.mac), mono: true },
+            { label: "Traffic (RX / TX)", value: (eth.rxMb || 0) + " MB / " + (eth.txMb || 0) + " MB", mono: false }
+        ]
+        detailsPopup.open()
+    }
+
     ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
+        spacing: 10
 
-        Item { height: 4 }
+        Item { height: 2 }
 
-        // ── 1. Master Wi-Fi Banner Card ───────────────────────────────────
-        TinexusCard {
+        // ── Top Connection Slot Selector: Wi-Fi (Left) | Ethernet (Right) ──
+        RowLayout {
             Layout.fillWidth: true
-            implicitHeight: 74
+            spacing: 12
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 14
+            // Slot 0 (Left): Wi-Fi
+            Rectangle {
+                id: wifiSlotCard
+                objectName: "wifiSlotBtn"
+                readonly property bool isSelected: root.activeSlot === 0
+                readonly property bool wifiUp: root.curWifiEnabled && root.curConnectedSsid.length > 0
+                readonly property color iconTint: wifiUp
+                                                  ? root.pal.success
+                                                  : (isSelected ? root.acc.primary : root.pal.textSecondary)
 
-                // Large Wi-Fi Squircle Icon
-                TinexusSquircleIcon {
-                    iconSize: 36
-                    glyphSize: 18
-                    iconColor: root.acc.primary
-                    iconId: "wifi"
-                }
+                Layout.fillWidth: true
+                height: Math.round(62 * Math.max(1.0, Theme.fontScale * 0.94))
+                radius: 12
+                color: isSelected
+                       ? root.acc.selected_tint
+                       : (wifiSlotArea.containsMouse ? root.pal.hoverFill : root.pal.bgCard)
+                border.color: isSelected ? root.acc.primary : root.pal.borderHairline
+                border.width: isSelected ? 2 : 1
 
-                ColumnLayout {
-                    spacing: 1
-                    Layout.fillWidth: true
+                Behavior on color { ColorAnimation { duration: 110 } }
 
-                    Text {
-                        text: "Wi-Fi"
-                        color: root.pal.textPrimary
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 10
+
+                    Rectangle {
+                        width: 34
+                        height: 34
+                        radius: 9
+                        color: Qt.rgba(wifiSlotCard.iconTint.r, wifiSlotCard.iconTint.g, wifiSlotCard.iconTint.b, root.isDark ? 0.18 : 0.12)
+                        border.color: Qt.rgba(wifiSlotCard.iconTint.r, wifiSlotCard.iconTint.g, wifiSlotCard.iconTint.b, 0.35)
+                        border.width: 1
+
+                        Image {
+                            width: 18
+                            height: 18
+                            anchors.centerIn: parent
+                            sourceSize: Qt.size(18, 18)
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://tinexus/"
+                                    + root.wifiSignalIcon(root.curWifiEnabled ? (root.curConnectedBars > 0 ? root.curConnectedBars : 4) : 0)
+                                    + "?color=" + encodeURIComponent(wifiSlotCard.iconTint)
+                        }
                     }
 
-                    Text {
-                        text: "Set up Wi-Fi to wirelessly connect your computer to the internet. Turn on Wi-Fi, then choose a network to join."
-                        color: root.pal.textSecondary
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
+                    ColumnLayout {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 80
+                        spacing: 2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Wi-Fi"
+                                color: root.pal.textPrimary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                visible: wifiSlotCard.wifiUp
+                                width: 7
+                                height: 7
+                                radius: 3.5
+                                color: root.pal.success
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: {
+                                if (!root.curWifiEnabled) return "Turned off"
+                                if (root.curIsConnecting && root.curConnectingSsid.length > 0) return "Connecting · " + root.curConnectingSsid
+                                if (root.curConnectedSsid.length > 0) return root.curConnectedSsid
+                                if (root.curWifiNets.length > 0) return root.curWifiNets.length + " available"
+                                return root.curActiveIface.length > 0 ? "Not connected" : "No Wi-Fi adapter"
+                            }
+                            color: wifiSlotCard.isSelected ? root.pal.textPrimary : root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            elide: Text.ElideRight
+                        }
                     }
                 }
 
-                TinexusSwitch {
-                    checked: bridge.wifiEnabled
-                    onToggled: (val) => bridge.setWifiEnabled(val)
+                MouseArea {
+                    id: wifiSlotArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.setNetworkSlot(0)
+                }
+            }
+
+            // Slot 1 (Right): Ethernet
+            Rectangle {
+                id: ethernetSlotCard
+                objectName: "ethernetSlotBtn"
+                readonly property bool isSelected: root.activeSlot === 1
+                readonly property color iconTint: root.anyEthConnected
+                                                  ? root.pal.success
+                                                  : (isSelected ? root.acc.primary : root.pal.textSecondary)
+
+                Layout.fillWidth: true
+                height: Math.round(62 * Math.max(1.0, Theme.fontScale * 0.94))
+                radius: 12
+                color: isSelected
+                       ? root.acc.selected_tint
+                       : (ethSlotArea.containsMouse ? root.pal.hoverFill : root.pal.bgCard)
+                border.color: isSelected ? root.acc.primary : root.pal.borderHairline
+                border.width: isSelected ? 2 : 1
+
+                Behavior on color { ColorAnimation { duration: 110 } }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 10
+
+                    Rectangle {
+                        width: 34
+                        height: 34
+                        radius: 9
+                        color: Qt.rgba(ethernetSlotCard.iconTint.r, ethernetSlotCard.iconTint.g, ethernetSlotCard.iconTint.b, root.isDark ? 0.18 : 0.12)
+                        border.color: Qt.rgba(ethernetSlotCard.iconTint.r, ethernetSlotCard.iconTint.g, ethernetSlotCard.iconTint.b, 0.35)
+                        border.width: 1
+
+                        Image {
+                            width: 18
+                            height: 18
+                            anchors.centerIn: parent
+                            sourceSize: Qt.size(18, 18)
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://tinexus/"
+                                    + ((root.anyEthConnected || root.anyEthReady) ? "network-wired-symbolic" : "network-wired-offline-symbolic")
+                                    + "?color=" + encodeURIComponent(ethernetSlotCard.iconTint)
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 80
+                        spacing: 2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Ethernet"
+                                color: root.pal.textPrimary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                visible: root.anyEthConnected
+                                width: 7
+                                height: 7
+                                radius: 3.5
+                                color: root.pal.success
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: {
+                                if (root.anyEthConnected) {
+                                    return (root.primaryEth.ip4 && root.primaryEth.ip4.length > 0)
+                                           ? root.primaryEth.ip4
+                                           : (root.primaryEth.device + " connected")
+                                }
+                                if (root.anyEthReady) {
+                                    return root.primaryEth.isUsb ? "USB tether ready" : "Cable plugged in"
+                                }
+                                return root.curEthDevices.length > 0 ? "Not connected" : "No wired adapter"
+                            }
+                            color: ethernetSlotCard.isSelected ? root.pal.textPrimary : root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: ethSlotArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.setNetworkSlot(1)
                 }
             }
         }
 
-        // ── 2. Connected Network ──────────────────────────────────────────
+        // ════════════════════════════════════════════════════════════════════
+        // AREA A (Slot 0): WI-FI VIEW
+        // ════════════════════════════════════════════════════════════════════
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 6
-            visible: bridge.wifiEnabled && bridge.connectedSsid.length > 0
+            spacing: 10
+            visible: root.activeSlot === 0
 
-            Text {
-                text: "CURRENT CONNECTION"
-                color: root.pal.textSecondary
-                font.pixelSize: 11
-                font.weight: Font.Medium
-                Layout.leftMargin: 6
-            }
-
+            // 1. Master Wi-Fi Toggle Card
             TinexusCard {
                 Layout.fillWidth: true
-                implicitHeight: 52
+                implicitHeight: Math.round(62 * Math.max(1.0, Theme.fontScale * 0.94))
 
                 RowLayout {
                     anchors.fill: parent
@@ -91,606 +381,465 @@ ScrollView {
                     anchors.rightMargin: 16
                     spacing: 12
 
-                    // Green status dot
                     Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: root.pal.success
+                        width: 36
+                        height: 36
+                        radius: 10
+                        color: root.acc.selected_tint
+                        border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                        border.width: 1
+
+                        Image {
+                            width: 19
+                            height: 19
+                            anchors.centerIn: parent
+                            sourceSize: Qt.size(19, 19)
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://tinexus/"
+                                    + (root.curWifiEnabled ? "network-wireless-signal-excellent-symbolic" : "network-wireless-offline-symbolic")
+                                    + "?color=" + encodeURIComponent(root.acc.primary)
+                        }
                     }
 
                     ColumnLayout {
-                        spacing: 1
+                        spacing: 2
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 120
 
                         Text {
-                            text: bridge.connectedSsid
+                            text: "Wi-Fi"
                             color: root.pal.textPrimary
-                            font.pixelSize: 13
-                            font.weight: Font.Medium
+                            font.pixelSize: Theme.sp(13)
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
                         }
 
                         Text {
-                            text: "Connected  •  " + (bridge.ipAddress.length > 0 ? bridge.ipAddress : "Active")
+                            text: !root.curWifiEnabled
+                                  ? "Turn on Wi-Fi to view and join wireless networks"
+                                  : (root.curActiveIface.length > 0
+                                     ? ("Wireless adapter: " + root.curActiveIface)
+                                     : (root.curStatusMsg.length > 0 ? root.curStatusMsg : "Scan and connect to wireless networks"))
                             color: root.pal.textSecondary
-                            font.pixelSize: 11
+                            font.pixelSize: Theme.sp(11)
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
                         }
                     }
 
-                    // Lock icon (vector)
-                    Item {
-                        width: 12; height: 14
-                        Rectangle {
-                            x: 2; y: 6; width: 8; height: 8; radius: 1.5
-                            color: root.pal.textSecondary
-                        }
-                        Rectangle {
-                            x: 4; y: 1; width: 4; height: 6; radius: 2
-                            color: "transparent"
-                            border.color: root.pal.textSecondary; border.width: 1.5
-                        }
-                    }
-
-                    // Wi-Fi signal bars (vector)
-                    Canvas {
-                        width: 18; height: 14
-                        property int bars: bridge.connectedSignalBars > 0 ? bridge.connectedSignalBars : 4
-                        property string activeCol: root.pal.textPrimary
-                        property string inactiveCol: root.pal.borderHairline
-                        onActiveColChanged: requestPaint()
-                        onInactiveColChanged: requestPaint()
-                        onBarsChanged: requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            var ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            var cx = width / 2, cy = height - 2
-                            var radii = [4, 6.5, 9, 11.5]
-                            for (var i = 0; i < 4; i++) {
-                                ctx.beginPath()
-                                ctx.strokeStyle = i < bars ? activeCol : inactiveCol
-                                ctx.lineWidth = 1.5
-                                ctx.arc(cx, cy, radii[i], Math.PI * 1.25, Math.PI * 1.75, false)
-                                ctx.stroke()
-                            }
-                            ctx.beginPath()
-                            ctx.fillStyle = activeCol
-                            ctx.arc(cx, cy, 1.5, 0, 2 * Math.PI)
-                            ctx.fill()
-                        }
-                    }
-
-                    TinexusButton {
-                        text: "Details..."
-                        onClicked: detailsPopup.open()
-                    }
-
-                    TinexusButton {
-                        text: "Disconnect"
-                        onClicked: bridge.disconnectWifi()
+                    TinexusSwitch {
+                        checked: root.curWifiEnabled
+                        onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setWifiEnabled(val) }
                     }
                 }
             }
-        }
 
-        // ── 3. Known Networks Section ─────────────────────────────────────
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            visible: bridge.wifiEnabled && bridge.connectedSsid.length > 0
+            // 2. Current Wi-Fi Connection
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: root.curWifiEnabled && root.curConnectedSsid.length > 0
 
-            Text {
-                text: "KNOWN NETWORKS"
-                color: root.pal.textSecondary
-                font.pixelSize: 11
-                font.weight: Font.Medium
-                Layout.leftMargin: 6
+                Text {
+                    text: "Current Connection"
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                    Layout.leftMargin: 4
+                }
+
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: Math.round(54 * Math.max(1.0, Theme.fontScale * 0.94))
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 12
+
+                        Rectangle {
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: root.pal.success
+                        }
+
+                        ColumnLayout {
+                            spacing: 2
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 100
+
+                            Text {
+                                text: root.curConnectedSsid
+                                color: root.pal.textPrimary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+
+                            Text {
+                                text: "Connected · " + (root.curIpAddr.length > 0 ? root.curIpAddr : "Active")
+                                color: root.pal.textSecondary
+                                font.pixelSize: Theme.sp(11)
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        Image {
+                            width: 15
+                            height: 15
+                            sourceSize: Qt.size(15, 15)
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://tinexus/"
+                                    + root.wifiSignalIcon(root.curConnectedBars > 0 ? root.curConnectedBars : 4)
+                                    + "?color=" + encodeURIComponent(root.pal.textPrimary)
+                        }
+
+                        TinexusButton {
+                            text: "Properties"
+                            onClicked: root.openWifiDetails(root.curConnectedSsid, "", "", true, true)
+                        }
+
+                        TinexusButton {
+                            text: "Disconnect"
+                            onClicked: if (typeof bridge !== "undefined") bridge.disconnectWifi()
+                        }
+                    }
+                }
             }
 
-            TinexusCard {
+            // 3. Available Wi-Fi Networks
+            ColumnLayout {
                 Layout.fillWidth: true
-                implicitHeight: 44
+                spacing: 6
+                visible: root.curWifiEnabled
 
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    spacing: 10
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 2
 
                     Text {
-                        text: "✓"
-                        color: root.acc.primary
-                        font.pixelSize: 13
-                        font.bold: true
+                        text: "Available Networks"
+                        color: root.pal.textSecondary
+                        font.pixelSize: Theme.sp(12)
+                        font.weight: Font.DemiBold
                     }
 
-                    Text {
-                        text: bridge.connectedSsid
-                        color: root.pal.textPrimary
-                        font.pixelSize: 13
-                        font.weight: Font.Normal
-                        Layout.fillWidth: true
-                    }
+                    Item { Layout.fillWidth: true }
 
-                    // Lock icon (vector)
-                    Item {
-                        width: 12; height: 14
-                        Rectangle {
-                            x: 2; y: 6; width: 8; height: 8; radius: 1.5
-                            color: root.pal.textSecondary
-                        }
-                        Rectangle {
-                            x: 4; y: 1; width: 4; height: 6; radius: 2
-                            color: "transparent"
-                            border.color: root.pal.textSecondary; border.width: 1.5
-                        }
-                    }
-
-                    // Wi-Fi signal bars (vector)
-                    Canvas {
-                        width: 18; height: 14
-                        property int bars: bridge.connectedSignalBars > 0 ? bridge.connectedSignalBars : 4
-                        property string activeCol: root.pal.textPrimary
-                        property string inactiveCol: root.pal.borderHairline
-                        onActiveColChanged: requestPaint()
-                        onInactiveColChanged: requestPaint()
-                        onBarsChanged: requestPaint()
-                        Component.onCompleted: requestPaint()
-                        onPaint: {
-                            var ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            var cx = width / 2, cy = height - 2
-                            var radii = [4, 6.5, 9, 11.5]
-                            for (var i = 0; i < 4; i++) {
-                                ctx.beginPath()
-                                ctx.strokeStyle = i < bars ? activeCol : inactiveCol
-                                ctx.lineWidth = 1.5
-                                ctx.arc(cx, cy, radii[i], Math.PI * 1.25, Math.PI * 1.75, false)
-                                ctx.stroke()
-                            }
-                            ctx.beginPath()
-                            ctx.fillStyle = activeCol
-                            ctx.arc(cx, cy, 1.5, 0, 2 * Math.PI)
-                            ctx.fill()
-                        }
-                    }
-
-                    Rectangle {
-                        width: 22
-                        height: 22
-                        radius: 11
-                        color: optArea.containsMouse ? root.pal.hoverFill : "transparent"
-                        border.color: root.pal.borderHairline
-                        border.width: 1
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "···"
-                            color: root.pal.textSecondary
-                            font.pixelSize: 12
-                            font.bold: true
-                        }
-
-                        MouseArea {
-                            id: optArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: detailsPopup.open()
-                        }
+                    TinexusButton {
+                        text: root.curIsScanning ? "Scanning..." : "Scan"
+                        iconName: "view-refresh-symbolic"
+                        enabled: !root.curIsScanning
+                        onClicked: if (typeof bridge !== "undefined") bridge.triggerWifiScan()
                     }
                 }
-            }
-        }
 
-        // ── 4. Other Networks Section ─────────────────────────────────────
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            visible: bridge.wifiEnabled
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: networkListCol.implicitHeight + 8
 
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                Layout.rightMargin: 6
-
-                Text {
-                    text: "OTHER NETWORKS"
-                    color: root.pal.textSecondary
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: bridge.isScanning ? "Scanning..." : "Scan"
-                    color: root.acc.primary
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-
-                    MouseArea {
+                    ColumnLayout {
+                        id: networkListCol
                         anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bridge.triggerWifiScan()
-                    }
-                }
-            }
+                        anchors.margins: 4
+                        spacing: 0
 
-            TinexusCard {
-                Layout.fillWidth: true
-                implicitHeight: networkListCol.implicitHeight + 8
+                        Repeater {
+                            model: root.curWifiNets
 
-                ColumnLayout {
-                    id: networkListCol
-                    anchors.fill: parent
-                    anchors.margins: 4
-                    spacing: 0
+                            delegate: ColumnLayout {
+                                required property var modelData
+                                required property int index
+                                readonly property bool isRowConnecting: root.curIsConnecting && root.curConnectingSsid === modelData.ssid
 
-                    Repeater {
-                        model: bridge.wifiNetworks
-
-                        delegate: ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-
-                            Rectangle {
                                 Layout.fillWidth: true
-                                height: 40
-                                radius: 6
-                                color: rowHoverArea.containsMouse ? root.pal.hoverFill : "transparent"
+                                spacing: 0
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 12
-                                    spacing: 10
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: Math.round(44 * Math.max(1.0, Theme.fontScale * 0.94))
+                                    radius: 8
+                                    color: rowHoverArea.containsMouse ? root.pal.hoverFill : "transparent"
 
-                                    Text {
-                                        text: modelData.ssid.length > 0 ? modelData.ssid : "<Hidden Network>"
-                                        color: root.pal.textPrimary
-                                        font.pixelSize: 13
-                                        font.weight: Font.Normal
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
+                                        spacing: 10
+
+                                        Image {
+                                            width: 15
+                                            height: 15
+                                            sourceSize: Qt.size(15, 15)
+                                            fillMode: Image.PreserveAspectFit
+                                            source: "image://tinexus/"
+                                                    + root.wifiSignalIcon(modelData.bars)
+                                                    + "?color=" + encodeURIComponent(modelData.connected ? root.acc.primary : root.pal.textPrimary)
+                                        }
+
+                                        Text {
+                                            text: modelData.ssid.length > 0 ? modelData.ssid : "<Hidden Network>"
+                                            color: root.pal.textPrimary
+                                            font.pixelSize: Theme.sp(13)
+                                            font.weight: modelData.connected ? Font.DemiBold : Font.Normal
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 90
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Rectangle {
+                                            visible: isRowConnecting || (Boolean(modelData.saved) && !modelData.connected)
+                                            height: 20
+                                            width: tagTxt.implicitWidth + 12
+                                            radius: 10
+                                            color: root.acc.selected_tint
+                                            border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                                            border.width: 1
+
+                                            Text {
+                                                id: tagTxt
+                                                anchors.centerIn: parent
+                                                text: isRowConnecting ? "Connecting..." : "Saved"
+                                                color: root.acc.primary
+                                                font.pixelSize: Theme.sp(10)
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+
+                                        Image {
+                                            visible: Boolean(modelData.secured)
+                                            width: 12
+                                            height: 12
+                                            sourceSize: Qt.size(12, 12)
+                                            fillMode: Image.PreserveAspectFit
+                                            opacity: 0.72
+                                            source: "image://tinexus/changes-prevent-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                        }
+
+                                        TinexusButton {
+                                            text: modelData.connected ? "Connected" : "Connect"
+                                            iconName: modelData.connected ? "emblem-ok-symbolic" : ""
+                                            visible: rowHoverArea.containsMouse || modelData.connected
+                                            enabled: !modelData.connected && !isRowConnecting
+                                            onClicked: {
+                                                if (typeof bridge === "undefined") return
+                                                if (modelData.secured && !modelData.saved) {
+                                                    root.requestWifiPassword(modelData.ssid)
+                                                } else {
+                                                    bridge.connectWifi(modelData.ssid, "")
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 24
+                                            height: 24
+                                            radius: 12
+                                            color: rowInfoArea.containsMouse ? root.pal.hoverFill : "transparent"
+                                            border.color: root.pal.borderHairline
+                                            border.width: 1
+
+                                            Image {
+                                                width: 12
+                                                height: 12
+                                                anchors.centerIn: parent
+                                                sourceSize: Qt.size(12, 12)
+                                                fillMode: Image.PreserveAspectFit
+                                                source: "image://tinexus/dialog-information-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                            }
+
+                                            MouseArea {
+                                                id: rowInfoArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.openWifiDetails(
+                                                        modelData.ssid,
+                                                        modelData.securityType || (modelData.secured ? "Secured" : "Open"),
+                                                        modelData.bssid || "",
+                                                        Boolean(modelData.saved || modelData.connected),
+                                                        Boolean(modelData.connected))
+                                                }
+                                            }
+                                        }
                                     }
 
-                                    TinexusButton {
-                                        text: modelData.connected ? "Connected" : "Connect"
-                                        primary: false
-                                        visible: rowHoverArea.containsMouse || modelData.connected
-                                        enabled: !modelData.connected
+                                    MouseArea {
+                                        id: rowHoverArea
+                                        anchors.fill: parent
+                                        anchors.rightMargin: 34
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
                                         onClicked: {
-                                            if (modelData.secured) {
+                                            if (typeof bridge === "undefined" || modelData.connected || isRowConnecting) return
+                                            if (modelData.secured && !modelData.saved) {
                                                 root.requestWifiPassword(modelData.ssid)
                                             } else {
                                                 bridge.connectWifi(modelData.ssid, "")
                                             }
                                         }
                                     }
-
-                                    // Lock icon (vector) — shown for secured networks
-                                    Item {
-                                        width: 11; height: 13
-                                        visible: modelData.secured
-                                        Rectangle {
-                                            x: 2; y: 5; width: 7; height: 7; radius: 1.5
-                                            color: root.pal.textSecondary
-                                        }
-                                        Rectangle {
-                                            x: 3.5; y: 0.5; width: 4; height: 5.5; radius: 2
-                                            color: "transparent"
-                                            border.color: root.pal.textSecondary; border.width: 1.5
-                                        }
-                                    }
-
-                                    Row {
-                                        spacing: 2
-                                        Repeater {
-                                            model: 4
-                                            Rectangle {
-                                                width: 3
-                                                height: 4 + index * 3
-                                                radius: 1
-                                                color: index < modelData.bars ? root.pal.textPrimary : root.pal.borderHairline
-                                                anchors.bottom: parent.bottom
-                                            }
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        width: 20
-                                        height: 20
-                                        radius: 10
-                                        color: "transparent"
-                                        border.color: root.pal.borderHairline
-                                        border.width: 1
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "···"
-                                            color: root.pal.textSecondary
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                        }
-                                    }
                                 }
 
-                                MouseArea {
-                                    id: rowHoverArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        if (modelData.secured) {
-                                            root.requestWifiPassword(modelData.ssid)
-                                        } else {
-                                            bridge.connectWifi(modelData.ssid, "")
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.leftMargin: 12
-                                Layout.rightMargin: 12
-                                height: 1
-                                color: root.pal.borderSubtle
-                                visible: index < bridge.wifiNetworks.length - 1
-                            }
-                        }
-                    }
-
-                    // Empty scan state
-                    Text {
-                        text: "No wireless networks detected nearby."
-                        color: root.pal.textSecondary
-                        font.pixelSize: 12
-                        visible: bridge.wifiNetworks.length === 0
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.margins: 14
-                    }
-
-                    // Bottom "Other..." row
-                    Item {
-                        Layout.fillWidth: true
-                        height: 36
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.rightMargin: 10
-
-                            Item { Layout.fillWidth: true }
-
-                            TinexusButton {
-                                text: "Other..."
-                                onClicked: root.requestWifiPassword("")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── 5. Ask to Join Networks ───────────────────────────────────────
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: askCol.implicitHeight + 20
-
-            ColumnLayout {
-                id: askCol
-                anchors.fill: parent
-                anchors.margins: 14
-                spacing: 6
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    Text {
-                        text: "Ask to join networks"
-                        color: root.pal.textPrimary
-                        font.pixelSize: 13
-                        font.weight: Font.Normal
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    TinexusComboBox {
-                        model: ["Notify", "Ask", "Off"]
-                        currentIndex: typeof bridge !== "undefined" ? bridge.askToJoinMode : 0
-                        onActivated: (index) => bridge.setAskToJoinMode(index)
-                    }
-                }
-
-                Text {
-                    text: "Known networks will be joined automatically. If no known networks are available, you will be notified of available networks."
-                    color: root.pal.textSecondary
-                    font.pixelSize: 11
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-            }
-        }
-
-        // Section Title: Wired Ethernet
-        Text {
-            text: "ETHERNET (WIRED)"
-            color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
-        }
-
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: ethCol.implicitHeight + 16
-
-            ColumnLayout {
-                id: ethCol
-                anchors.fill: parent
-                anchors.margins: 12
-                spacing: 8
-
-                Text {
-                    visible: !bridge.ethernetDevices || bridge.ethernetDevices.length === 0
-                    text: "No wired Ethernet adapters detected."
-                    color: root.pal.textSecondary
-                    font.pixelSize: 12
-                    Layout.margins: 4
-                }
-
-                Repeater {
-                    model: bridge.ethernetDevices
-                    delegate: Rectangle {
-                        Layout.fillWidth: true
-                        height: 46
-                        radius: 6
-                        color: root.pal.bgSidebar
-                        border.color: modelData.connected ? root.pal.success : root.pal.borderSubtle
-                        border.width: 1
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 10
-
-                            Rectangle {
-                                width: 8
-                                height: 8
-                                radius: 4
-                                color: modelData.connected ? root.pal.success : (modelData.carrier ? root.pal.warning : root.pal.textDisabled)
-                            }
-
-                            ColumnLayout {
-                                spacing: 1
-                                Layout.fillWidth: true
-
-                                Text {
-                                    text: modelData.device +
-                                          (modelData.isUsb ? " (USB Tethering)" : "") +
-                                          (modelData.connection && modelData.connection.length > 0 ? ("  •  " + modelData.connection) : "")
-                                    color: root.pal.textPrimary
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                    elide: Text.ElideRight
+                                Rectangle {
                                     Layout.fillWidth: true
-                                }
-
-                                Text {
-                                    text: {
-                                        if (modelData.connected) {
-                                            return "Connected" + (modelData.ip4 && modelData.ip4.length > 0 ? ("  •  " + modelData.ip4) : "")
-                                        }
-                                        if (modelData.carrier || modelData.isUsb) {
-                                            return (modelData.isUsb ? "USB tether ready" : "Cable plugged in") + " • Disconnected"
-                                        }
-                                        return modelData.managed === false ? "Unmanaged interface • Click Connect" : "Cable unplugged"
-                                    }
-                                    color: root.pal.textSecondary
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                    Layout.fillWidth: true
-                                }
-                            }
-
-                            TinexusButton {
-                                text: modelData.connected ? "Disconnect" : "Connect"
-                                primary: !modelData.connected
-                                enabled: modelData.connected || modelData.carrier || modelData.isUsb || modelData.managed === false
-                                onClicked: {
-                                    if (modelData.connected) bridge.disconnectEthernet(modelData.device)
-                                    else bridge.connectEthernet(modelData.device)
+                                    Layout.leftMargin: 12
+                                    Layout.rightMargin: 12
+                                    height: 1
+                                    color: root.pal.borderSubtle
+                                    visible: index < root.curWifiNets.length - 1
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
 
-        // Section Title: Physical Adapters
-        Text {
-            text: "PHYSICAL NETWORK ADAPTERS"
-            color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
-        }
-
-        // ── 6. Physical Network Adapters ──────────────────────────────────
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: adapterCol.implicitHeight + 16
-
-            ColumnLayout {
-                id: adapterCol
-                anchors.fill: parent
-                anchors.margins: 12
-                spacing: 8
-
-                RowLayout {
-                    Layout.fillWidth: true
-
-                    Text {
-                        text: "Hardware Interfaces"
-                        color: root.pal.textPrimary
-                        font.pixelSize: 13
-                        font.weight: Font.Normal
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    TinexusButton {
-                        text: "Refresh"
-                        onClicked: bridge.refreshNetworkInterfaces()
-                    }
-                }
-
-                Repeater {
-                    model: bridge.networkInterfaces
-                    delegate: Rectangle {
-                        Layout.fillWidth: true
-                        height: 36
-                        radius: 6
-                        color: root.pal.bgSidebar
-                        border.color: root.pal.borderSubtle
-                        border.width: 1
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 10
+                        // Empty scan state
+                        ColumnLayout {
+                            visible: root.curWifiNets.length === 0
+                            Layout.fillWidth: true
+                            Layout.margins: 16
+                            spacing: 4
 
                             Text {
-                                text: modelData.name + (modelData.isWireless ? " (Wi-Fi)" : " (Ethernet)")
+                                text: root.curStatusMsg === "No Wi-Fi Hardware Detected"
+                                      ? "No Wi-Fi hardware detected"
+                                      : "No wireless networks found nearby"
                                 color: root.pal.textPrimary
-                                font.pixelSize: 12
+                                font.pixelSize: Theme.sp(12)
                                 font.weight: Font.Medium
-                            }
-
-                            Rectangle {
-                                width: 6
-                                height: 6
-                                radius: 3
-                                color: modelData.state === "up" ? root.pal.success : root.pal.error
+                                Layout.alignment: Qt.AlignHCenter
                             }
 
                             Text {
-                                text: modelData.state.toUpperCase()
-                                color: modelData.state === "up" ? root.pal.success : root.pal.error
-                                font.pixelSize: 10
-                                font.bold: true
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            Text {
-                                text: (modelData.ip4.length > 0 ? ("IPv4: " + modelData.ip4) : "No IPv4") +
-                                      (modelData.mac && modelData.mac.length > 0 ? ("  •  " + modelData.mac) : "")
+                                text: root.curIsScanning
+                                      ? "Searching nearby channels..."
+                                      : "Click Scan to refresh nearby access points or join manually."
                                 color: root.pal.textSecondary
-                                font.pixelSize: 11
-                                font.family: "monospace"
+                                font.pixelSize: Theme.sp(11)
+                                Layout.alignment: Qt.AlignHCenter
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 12
+                            Layout.rightMargin: 12
+                            height: 1
+                            color: root.pal.borderSubtle
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            height: 40
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 8
+
+                                Text {
+                                    text: "Join a hidden or unlisted network"
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                TinexusButton {
+                                    text: "Other Network..."
+                                    onClicked: root.requestWifiPassword("")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Saved Wi-Fi Networks
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: root.curWifiEnabled && root.curSavedWifiNets.length > 0
+
+                Text {
+                    text: "Saved Networks"
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                    Layout.leftMargin: 4
+                }
+
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: savedCol.implicitHeight
+
+                    ColumnLayout {
+                        id: savedCol
+                        anchors.fill: parent
+                        spacing: 0
+
+                        Repeater {
+                            model: root.curSavedWifiNets
+
+                            delegate: Item {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                height: Math.round(44 * Math.max(1.0, Theme.fontScale * 0.94))
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 12
+                                    spacing: 10
+
+                                    Image {
+                                        width: 14
+                                        height: 14
+                                        sourceSize: Qt.size(14, 14)
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://tinexus/"
+                                                + (modelData.connected ? "emblem-ok-symbolic" : "network-wireless-signal-good-symbolic")
+                                                + "?color=" + encodeURIComponent(modelData.connected ? root.pal.success : root.pal.textSecondary)
+                                    }
+
+                                    Text {
+                                        text: modelData.name
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(13)
+                                        font.weight: modelData.connected ? Font.DemiBold : Font.Normal
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    TinexusButton {
+                                        visible: !modelData.connected
+                                        text: "Connect"
+                                        onClicked: if (typeof bridge !== "undefined") bridge.connectWifi(modelData.name, "")
+                                    }
+
+                                    TinexusButton {
+                                        text: "Forget"
+                                        iconName: "window-close-symbolic"
+                                        onClicked: if (typeof bridge !== "undefined") bridge.forgetWifi(modelData.name)
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 16
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: root.pal.borderSubtle
+                                    visible: index < root.curSavedWifiNets.length - 1
+                                }
                             }
                         }
                     }
@@ -698,74 +847,382 @@ ScrollView {
             }
         }
 
-        Item { height: 10 }
+        // ════════════════════════════════════════════════════════════════════
+        // AREA B (Slot 1): ETHERNET VIEW
+        // ════════════════════════════════════════════════════════════════════
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            visible: root.activeSlot === 1
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                Layout.rightMargin: 2
+                Layout.topMargin: 2
+
+                Text {
+                    text: "Wired Connections"
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                }
+
+                Item { Layout.fillWidth: true }
+
+                TinexusButton {
+                    text: "Refresh"
+                    iconName: "view-refresh-symbolic"
+                    onClicked: if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+                }
+            }
+
+            TinexusCard {
+                visible: root.curEthDevices.length === 0
+                Layout.fillWidth: true
+                implicitHeight: emptyEthCol.implicitHeight + 36
+
+                ColumnLayout {
+                    id: emptyEthCol
+                    anchors.centerIn: parent
+                    width: parent.width - 32
+                    spacing: 8
+
+                    Image {
+                        width: 28
+                        height: 28
+                        sourceSize: Qt.size(28, 28)
+                        Layout.alignment: Qt.AlignHCenter
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://tinexus/network-wired-offline-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    }
+
+                    Text {
+                        text: "No Ethernet adapters detected"
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(13)
+                        font.weight: Font.Medium
+                        Layout.alignment: Qt.AlignHCenter
+                    }
+
+                    Text {
+                        text: "Connect an Ethernet cable or USB tethering device to manage wired networking."
+                        color: root.pal.textSecondary
+                        font.pixelSize: Theme.sp(11)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.curEthDevices
+
+                delegate: TinexusCard {
+                    required property var modelData
+                    readonly property bool isUp: Boolean(modelData.connected)
+                    readonly property bool hasLink: Boolean(modelData.carrier || modelData.isUsb)
+                    readonly property color stTint: isUp ? root.pal.success : (hasLink ? root.pal.warning : root.pal.textSecondary)
+
+                    Layout.fillWidth: true
+                    implicitHeight: ethCardCol.implicitHeight
+
+                    ColumnLayout {
+                        id: ethCardCol
+                        anchors.fill: parent
+                        spacing: 0
+
+                        Item {
+                            Layout.fillWidth: true
+                            height: Math.round(62 * Math.max(1.0, Theme.fontScale * 0.94))
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 12
+
+                                Rectangle {
+                                    width: 34
+                                    height: 34
+                                    radius: 9
+                                    color: Qt.rgba(stTint.r, stTint.g, stTint.b, root.isDark ? 0.16 : 0.12)
+                                    border.color: Qt.rgba(stTint.r, stTint.g, stTint.b, 0.35)
+                                    border.width: 1
+
+                                    Image {
+                                        width: 18
+                                        height: 18
+                                        anchors.centerIn: parent
+                                        sourceSize: Qt.size(18, 18)
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://tinexus/"
+                                                + ((isUp || hasLink) ? "network-wired-symbolic" : "network-wired-offline-symbolic")
+                                                + "?color=" + encodeURIComponent(stTint)
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 120
+                                    spacing: 2
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: modelData.device + (modelData.isUsb ? " (USB Tethering)" : "")
+                                        color: root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(13)
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            if (isUp) {
+                                                var spd = (modelData.speedMbps && modelData.speedMbps > 0) ? (" · " + modelData.speedMbps + " Mbps") : ""
+                                                var prof = (modelData.connection && modelData.connection.length > 0) ? (" · " + modelData.connection) : ""
+                                                return "Connected" + spd + prof
+                                            }
+                                            if (hasLink) {
+                                                return (modelData.isUsb ? "USB tether ready" : "Cable plugged in") + " · Disconnected"
+                                            }
+                                            return modelData.managed === false ? "Unmanaged interface" : "Cable unplugged"
+                                        }
+                                        color: isUp ? root.pal.success : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(11)
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                TinexusButton {
+                                    text: "Properties"
+                                    onClicked: root.openEthernetDetails(modelData)
+                                }
+
+                                TinexusButton {
+                                    text: isUp ? "Disconnect" : "Connect"
+                                    primary: !isUp
+                                    enabled: isUp || hasLink || modelData.managed === false
+                                    onClicked: {
+                                        if (typeof bridge === "undefined") return
+                                        if (isUp) bridge.disconnectEthernet(modelData.device)
+                                        else bridge.connectEthernet(modelData.device)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 16
+                            Layout.rightMargin: 16
+                            height: 1
+                            color: root.pal.borderSubtle
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            height: Math.round(38 * Math.max(1.0, Theme.fontScale * 0.92))
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 16
+
+                                Text {
+                                    text: "IPv4: " + ((modelData.ip4 && modelData.ip4.length > 0) ? modelData.ip4 : "—")
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    visible: pageColumn.width >= 500
+                                    text: "MAC: " + ((modelData.mac && modelData.mac.length > 0) ? modelData.mac : "—")
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    elide: Text.ElideRight
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    visible: modelData.gateway && modelData.gateway.length > 0
+                                    text: "Gateway: " + modelData.gateway
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Item { height: 14 }
     }
 
-    // ── Details Dialog Popup ───────────────────────────────────────────────
+    // ── Scrollable Network Properties Popup (All Dynamic Hardware & IP Fields)
     Popup {
         id: detailsPopup
-        anchors.centerIn: parent
-        width: 360
-        height: 240
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(500, Math.max(320, root.width - 36))
+        height: Math.min(440, Math.max(260, root.height - 40))
         modal: true
         focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34)
+        }
 
         background: Rectangle {
             color: root.pal.bgCard
-            radius: 12
+            radius: 14
             border.color: root.pal.borderHairline
             border.width: 1
         }
 
         contentItem: ColumnLayout {
-            anchors.margins: 16
-            spacing: 12
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
 
-            Text {
-                text: "Network Details"
-                color: root.pal.textPrimary
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Image {
+                    width: 17
+                    height: 17
+                    sourceSize: Qt.size(17, 17)
+                    fillMode: Image.PreserveAspectFit
+                    source: "image://tinexus/"
+                            + (root.detailsMode === "ethernet" ? "network-wired-symbolic" : "network-wireless-signal-excellent-symbolic")
+                            + "?color=" + encodeURIComponent(root.acc.primary)
+                }
+
+                Text {
+                    text: root.detailsTitle.length > 0 ? (root.detailsTitle + " — Properties") : "Network Properties"
+                    color: root.pal.textPrimary
+                    font.pixelSize: Theme.sp(14)
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+
+                Rectangle {
+                    width: 24
+                    height: 24
+                    radius: 12
+                    color: detailsCloseArea.containsMouse ? root.pal.hoverFill : "transparent"
+
+                    Image {
+                        width: 11
+                        height: 11
+                        anchors.centerIn: parent
+                        sourceSize: Qt.size(11, 11)
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://tinexus/window-close-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    }
+
+                    MouseArea {
+                        id: detailsCloseArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: detailsPopup.close()
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
+
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 0
+
+                    Repeater {
+                        model: root.detailsRows
+
+                        delegate: Item {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            implicitHeight: Math.max(30, propRowLayout.implicitHeight + 10)
+                            height: implicitHeight
+
+                            RowLayout {
+                                id: propRowLayout
+                                anchors.fill: parent
+                                anchors.topMargin: 5
+                                anchors.bottomMargin: 5
+                                spacing: 12
+
+                                Text {
+                                    text: modelData.label
+                                    color: root.pal.textSecondary
+                                    font.pixelSize: Theme.sp(11)
+                                    Layout.preferredWidth: Math.min(200, Math.round(detailsPopup.width * 0.42))
+                                    wrapMode: Text.WordWrap
+                                    Layout.alignment: Qt.AlignTop
+                                }
+
+                                Text {
+                                    text: modelData.value
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(11)
+                                    font.weight: Font.Medium
+                                    font.family: modelData.mono ? "monospace" : "Inter"
+                                    horizontalAlignment: Text.AlignRight
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 1
+                                color: root.pal.borderSubtle
+                                visible: index < root.detailsRows.length - 1
+                            }
+                        }
+                    }
+                }
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "Network Name (SSID):"; color: root.pal.textSecondary; font.pixelSize: 12 }
-                Item { Layout.fillWidth: true }
-                Text { text: bridge.connectedSsid; color: root.pal.textPrimary; font.pixelSize: 12; font.weight: Font.Medium }
-            }
+                spacing: 8
 
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "IPv4 Address:"; color: root.pal.textSecondary; font.pixelSize: 12 }
-                Item { Layout.fillWidth: true }
-                Text {
-                    text: bridge.ipAddress.length > 0 ? bridge.ipAddress : (bridge.connectedSsid.length > 0 ? "Acquiring IPv4..." : "Not Connected")
-                    color: root.pal.textPrimary
-                    font.pixelSize: 12
-                    font.family: "monospace"
+                TinexusButton {
+                    visible: root.detailsCanForget
+                    text: "Forget Network"
+                    destructive: true
+                    iconName: "window-close-symbolic"
+                    onClicked: {
+                        if (typeof bridge !== "undefined") bridge.forgetWifi(root.detailsTitle)
+                        detailsPopup.close()
+                    }
                 }
-            }
 
-            RowLayout {
-                Layout.fillWidth: true
-                Text { text: "Hardware Interface:"; color: root.pal.textSecondary; font.pixelSize: 12 }
                 Item { Layout.fillWidth: true }
-                Text {
-                    text: (bridge.activeInterface && bridge.activeInterface.length > 0) ? bridge.activeInterface : "Disconnected"
-                    color: root.pal.textPrimary
-                    font.pixelSize: 12
-                    font.family: "monospace"
-                }
-            }
 
-            Item { Layout.fillHeight: true }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Item { Layout.fillWidth: true }
                 TinexusButton {
                     text: "Done"
                     primary: true

@@ -13,7 +13,7 @@ Rectangle {
     opacity: modalOpen ? 1.0 : 0.0
     visible: opacity > 0.01 || modalOpen
     z: 200
-    color: Qt.rgba(0, 0, 0, 0.6) // Semi-transparent overlay scrim
+    color: Qt.rgba(0, 0, 0, isDark ? 0.62 : 0.36)
     Behavior on opacity {
         NumberAnimation {
             duration: root.modalOpen ? 160 : 110
@@ -43,7 +43,7 @@ Rectangle {
 
     Keys.onEscapePressed: if (root.modalOpen) root.closeModal()
 
-    // Full-screen Scrim Blocker (prevents click-through & hover leaks onto rows underneath)
+    // Full-screen Scrim Blocker
     MouseArea {
         anchors.fill: parent
         visible: root.modalOpen
@@ -57,8 +57,8 @@ Rectangle {
     // Modal Card
     Rectangle {
         anchors.centerIn: parent
-        width: 390
-        height: root.isOtherNetwork ? 274 : 230
+        width: Math.min(390, Math.max(300, root.width - 40))
+        height: modalCol.implicitHeight + 40
         radius: 14
         color: root.pal.bgCard
         border.color: root.pal.borderHairline
@@ -71,7 +71,7 @@ Rectangle {
             }
         }
 
-        // Card Blocker (absorbs clicks/hover inside card so nothing leaks to scrim or underlying page)
+        // Card Blocker
         MouseArea {
             anchors.fill: parent
             visible: root.modalOpen
@@ -83,35 +83,79 @@ Rectangle {
         }
 
         ColumnLayout {
+            id: modalCol
             anchors.fill: parent
             anchors.margins: 20
             spacing: 12
 
             RowLayout {
+                Layout.fillWidth: true
                 spacing: 12
-                TinexusSquircleIcon {
-                    iconSize: 34
-                    glyphSize: 18
-                    iconColor: root.acc.primary
-                    iconId: "wifi"
+
+                Rectangle {
+                    width: 36
+                    height: 36
+                    radius: 10
+                    color: root.acc.selected_tint
+                    border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                    border.width: 1
+
+                    Image {
+                        width: 19
+                        height: 19
+                        anchors.centerIn: parent
+                        sourceSize: Qt.size(19, 19)
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://tinexus/network-wireless-signal-excellent-symbolic?color=" + encodeURIComponent(root.acc.primary)
+                    }
                 }
 
                 ColumnLayout {
                     spacing: 2
+                    Layout.fillWidth: true
+
                     Text {
                         text: root.isOtherNetwork ? "Join Other Wi-Fi Network" : "Join Wi-Fi Network"
                         color: root.pal.textPrimary
-                        font.pixelSize: 15
+                        font.pixelSize: Theme.sp(14)
                         font.weight: Font.DemiBold
-                    }
-                    Text {
-                        text: root.isOtherNetwork
-                              ? "Enter network name and password"
-                              : ("Enter password for \"" + root.targetSsid + "\"")
-                        color: root.pal.textSecondary
-                        font.pixelSize: 11
                         elide: Text.ElideRight
                         Layout.fillWidth: true
+                    }
+
+                    Text {
+                        text: root.isOtherNetwork
+                              ? "Enter network name and security key"
+                              : ("Enter password for \"" + root.targetSsid + "\"")
+                        color: root.pal.textSecondary
+                        font.pixelSize: Theme.sp(11)
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+
+                Rectangle {
+                    width: 24
+                    height: 24
+                    radius: 12
+                    color: closeBtnArea.containsMouse ? root.pal.hoverFill : "transparent"
+                    Layout.alignment: Qt.AlignTop
+
+                    Image {
+                        width: 11
+                        height: 11
+                        anchors.centerIn: parent
+                        sourceSize: Qt.size(11, 11)
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://tinexus/window-close-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    }
+
+                    MouseArea {
+                        id: closeBtnArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.closeModal()
                     }
                 }
             }
@@ -119,12 +163,12 @@ Rectangle {
             // Network Name (SSID) Field for Hidden / "Other..." Networks
             Rectangle {
                 Layout.fillWidth: true
-                height: 32
-                radius: 6
+                height: 34
+                radius: 7
                 visible: root.isOtherNetwork
-                color: root.pal.bgCanvas
+                color: root.pal.inputBg
                 border.color: ssidInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
-                border.width: 1
+                border.width: ssidInput.activeFocus ? 2 : 1
 
                 TextInput {
                     id: ssidInput
@@ -132,7 +176,7 @@ Rectangle {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.sp(12)
                     color: root.pal.textPrimary
                     clip: true
                     selectByMouse: true
@@ -143,7 +187,7 @@ Rectangle {
                         verticalAlignment: Text.AlignVCenter
                         text: "Network Name (SSID)"
                         color: root.pal.textSecondary
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.sp(12)
                         visible: !ssidInput.text && !ssidInput.activeFocus
                     }
                 }
@@ -152,11 +196,11 @@ Rectangle {
             // Password Field
             Rectangle {
                 Layout.fillWidth: true
-                height: 32
-                radius: 6
-                color: root.pal.bgCanvas
+                height: 34
+                radius: 7
+                color: root.pal.inputBg
                 border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
-                border.width: 1
+                border.width: passwordInput.activeFocus ? 2 : 1
 
                 TextInput {
                     id: passwordInput
@@ -164,7 +208,7 @@ Rectangle {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     verticalAlignment: TextInput.AlignVCenter
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.sp(12)
                     color: root.pal.textPrimary
                     echoMode: showPasswordCheck.checked ? TextInput.Normal : TextInput.Password
                     clip: true
@@ -172,7 +216,7 @@ Rectangle {
                     onAccepted: {
                         var finalSsid = root.isOtherNetwork ? ssidInput.text.trim() : root.targetSsid
                         if (finalSsid.length > 0 && (root.isOtherNetwork || text.length > 0)) {
-                            bridge.connectWifi(finalSsid, text)
+                            if (typeof bridge !== "undefined") bridge.connectWifi(finalSsid, text)
                             root.closeModal()
                         }
                     }
@@ -182,7 +226,7 @@ Rectangle {
                         verticalAlignment: Text.AlignVCenter
                         text: root.isOtherNetwork ? "Password (leave blank if open)" : "Password"
                         color: root.pal.textSecondary
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.sp(12)
                         visible: !passwordInput.text && !passwordInput.activeFocus
                     }
                 }
@@ -190,21 +234,23 @@ Rectangle {
 
             RowLayout {
                 spacing: 8
+
                 Rectangle {
-                    width: 14
-                    height: 14
-                    radius: 3
+                    width: 16
+                    height: 16
+                    radius: 4
                     color: showPasswordCheck.checked ? root.acc.primary : root.pal.bgSidebar
                     border.color: showPasswordCheck.checked ? root.acc.primary : root.pal.borderHairline
                     border.width: 1
 
-                    Text {
+                    Image {
+                        width: 11
+                        height: 11
                         anchors.centerIn: parent
-                        text: "✓"
-                        color: root.acc.btn_text
-                        font.pixelSize: 10
-                        font.bold: true
+                        sourceSize: Qt.size(11, 11)
+                        fillMode: Image.PreserveAspectFit
                         visible: showPasswordCheck.checked
+                        source: "image://tinexus/emblem-ok-symbolic?color=" + encodeURIComponent(root.acc.btn_text)
                     }
 
                     MouseArea {
@@ -219,14 +265,15 @@ Rectangle {
                 Text {
                     text: "Show password"
                     color: root.pal.textPrimary
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.sp(12)
                 }
             }
 
-            Item { Layout.fillHeight: true }
-
             RowLayout {
                 Layout.fillWidth: true
+                Layout.topMargin: 2
+                spacing: 8
+
                 Item { Layout.fillWidth: true }
 
                 TinexusButton {
@@ -241,7 +288,7 @@ Rectangle {
                              (!root.isOtherNetwork && passwordInput.text.length > 0)
                     onClicked: {
                         var finalSsid = root.isOtherNetwork ? ssidInput.text.trim() : root.targetSsid
-                        bridge.connectWifi(finalSsid, passwordInput.text)
+                        if (typeof bridge !== "undefined") bridge.connectWifi(finalSsid, passwordInput.text)
                         root.closeModal()
                     }
                 }

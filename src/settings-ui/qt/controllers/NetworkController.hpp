@@ -4,6 +4,7 @@
 #include <QString>
 #include <QVariant>
 #include <QVariantList>
+#include <QVariantMap>
 
 namespace tinexus::settings_ui {
 
@@ -22,6 +23,11 @@ class NetworkController : public QObject {
     Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY networkInterfacesChanged)
     Q_PROPERTY(QVariantList ethernetDevices READ ethernetDevices NOTIFY ethernetDevicesChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
+    Q_PROPERTY(QVariantList savedWifiNetworks READ savedWifiNetworks NOTIFY savedWifiNetworksChanged)
+    Q_PROPERTY(QString wifiGateway READ wifiGateway NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QString wifiDns READ wifiDns NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QString wifiMac READ wifiMac NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QVariantMap wifiDetails READ wifiDetails NOTIFY wifiDetailsChanged)
     Q_PROPERTY(int askToJoinMode READ askToJoinMode WRITE setAskToJoinMode NOTIFY askToJoinModeChanged)
 
 public:
@@ -40,6 +46,11 @@ public:
     QVariantList networkInterfaces() const { return m_networkInterfaces; }
     QVariantList ethernetDevices() const { return m_ethernetDevices; }
     QVariantList wifiNetworks() const;
+    QVariantList savedWifiNetworks() const { return m_savedWifiNetworks; }
+    QString wifiGateway() const { return m_wifiGateway; }
+    QString wifiDns() const { return m_wifiDns; }
+    QString wifiMac() const { return m_wifiMac; }
+    QVariantMap wifiDetails() const { return m_wifiDetails; }
     int askToJoinMode() const { return m_askToJoinMode; }
 
 public slots:
@@ -47,6 +58,7 @@ public slots:
     void triggerWifiScan();
     void connectWifi(const QString& ssid, const QString& password);
     void disconnectWifi();
+    void forgetWifi(const QString& ssid);
     void setAskToJoinMode(int mode);
     void setAskToJoinModeSilent(int mode);
     void connectEthernet(const QString& device);
@@ -67,6 +79,8 @@ signals:
     void networkInterfacesChanged();
     void ethernetDevicesChanged();
     void wifiNetworksChanged();
+    void savedWifiNetworksChanged();
+    void wifiDetailsChanged();
     void askToJoinModeChanged();
     void toastRequested(const QString& message, bool isError);
     void settingModified(const QString& key, const QVariant& value);
@@ -74,6 +88,11 @@ signals:
 private:
     QVariantList m_networkInterfaces;
     QVariantList m_ethernetDevices;
+    QVariantList m_savedWifiNetworks;
+    QString m_wifiGateway;
+    QString m_wifiDns;
+    QString m_wifiMac;
+    QVariantMap m_wifiDetails;
     int m_askToJoinMode{0};
     bool m_lastWifiEnabled{false};
     bool m_lastScanning{false};

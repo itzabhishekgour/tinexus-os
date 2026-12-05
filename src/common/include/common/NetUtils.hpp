@@ -63,10 +63,45 @@ struct EthernetDeviceInfo {
     std::string state;       // connected, disconnected, connecting, unavailable, unmanaged
     std::string connection;  // active NM connection profile name or ""
     std::string ip4_addr;
+    std::string gateway;
+    std::string dns;
+    std::string ipv6_addr;
+    std::string ipv6_link_local;
+    std::string ipv6_gateway;
+    std::string ipv6_dns;
     std::string mac_addr;
+    std::string manufacturer;
+    std::string description;
+    std::string driver_version;
+    int speed_mbps{0};
+    uint64_t rx_mb{0};
+    uint64_t tx_mb{0};
     bool carrier{false};
     bool is_usb{false};
     bool managed{true};
+};
+
+struct SavedWifiProfile {
+    std::string name;
+    std::string uuid;
+    bool autoconnect{true};
+};
+
+struct IfaceIpDetails {
+    std::string ip4_addr;
+    std::string gateway;
+    std::string dns;
+    std::string ipv6_addr;
+    std::string ipv6_link_local;
+    std::string ipv6_gateway;
+    std::string ipv6_dns;
+    std::string mac_addr;
+    std::string manufacturer;
+    std::string description;
+    std::string driver_version;
+    std::string protocol;
+    std::string band_channel;
+    std::string link_speed;
 };
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms = 5000, int* exit_code_out = nullptr);
@@ -76,6 +111,9 @@ bool nmcli_connect_wifi(const std::string& ssid,
                         const std::string& preferred_iface,
                         std::string& out_error,
                         int timeout_ms = 25000);
+std::vector<SavedWifiProfile> get_saved_wifi_profiles();
+bool nmcli_forget_wifi(const std::string& ssid, std::string& out_error);
+IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wireless = false);
 std::vector<EthernetDeviceInfo> get_ethernet_devices();
 bool nmcli_set_device_connected(const std::string& device, bool connect, std::string& out_error);
 bool has_internet_connectivity(std::string* active_iface_out = nullptr, bool* is_wired_out = nullptr);

@@ -96,24 +96,18 @@ void SearchController::buildIndex() {
             {"wallpaper", "background", "image", "desktop picture", "matrix", "emerald"}
         },
 
-        // ── 3. Wi-Fi & Network ────────────────────────────────────────────────
+        // ── 3. Network ────────────────────────────────────────────────────────
         {
-            "Wi-Fi & Network",
-            "Wireless networks, IP configuration, physical network adapters",
-            3, "wifi", "#0A84FF",
-            {"wifi", "wi-fi", "wireless", "network", "internet", "ssid", "ip", "address", "connection", "scan", "signal", "ethernet", "interface", "adapter", "wpa"}
+            "Ethernet & Wired",
+            "Wired adapters, link speed, IPv4, gateway, DNS, and MAC details",
+            3, "network-wired", "#0A84FF",
+            {"ethernet", "wired", "cable", "usb tethering", "network", "ip", "mac", "gateway", "dns", "adapter"}
         },
         {
-            "Wi-Fi Networks Scan",
-            "Discover and connect to nearby wireless access points",
-            3, "wifi", "#0A84FF",
-            {"wifi scan", "ssid", "join network", "wireless network", "connect wifi", "password"}
-        },
-        {
-            "Physical Network Adapters",
-            "Ethernet and wireless hardware interface status and IP addresses",
-            3, "wifi", "#0A84FF",
-            {"network adapter", "ethernet", "ip address", "wlan0", "eth0", "hardware interface"}
+            "Wi-Fi & Wireless",
+            "Scan wireless networks, saved profiles, and connection details",
+            3, "network-wireless", "#0A84FF",
+            {"wifi", "wi-fi", "wireless", "network", "internet", "ssid", "scan", "signal", "wpa", "saved networks"}
         },
 
         // ── 4. Battery & Power ────────────────────────────────────────────────
@@ -121,7 +115,7 @@ void SearchController::buildIndex() {
             "Battery & Power",
             "Energy modes, display sleep timeout, computer sleep, lock screen",
             4, "power", "#30D158",
-            {"battery", "power", "energy", "profile", "saver", "balanced", "performance", "sleep", "timeout", "screen timeout", "lock on sleep", "pam", "clipboard"}
+            {"battery", "power", "energy", "profile", "saver", "balanced", "performance", "sleep", "timeout", "screen timeout", "lock on sleep", "clipboard"}
         },
         {
             "Energy Mode Profile",
@@ -136,10 +130,10 @@ void SearchController::buildIndex() {
             {"sleep", "timeout", "turn off display", "inactivity", "idle"}
         },
         {
-            "Lock Screen & PAM",
-            "Require password after screen turn off and local PAM authentication",
+            "Lock Screen on Sleep",
+            "Require password automatically after display turns off or before sleep",
             4, "power", "#30D158",
-            {"lock screen", "pam", "password", "security", "require password"}
+            {"lock screen", "password", "security", "require password"}
         },
         {
             "Clipboard History",
@@ -200,24 +194,24 @@ void SearchController::buildIndex() {
             {"users", "accounts", "password", "admin", "administrator", "create user", "delete user", "profile", "login"}
         },
 
-        // ── 10. Dock ──────────────────────────────────────────────────────────
+        // ── 10. RestInTray ────────────────────────────────────────────────────
         {
-            "Dock",
-            "Dock icon size, hover magnification, auto-hide, and open app indicators",
-            10, "dock", "#38BDF8",
-            {"dock", "taskbar", "panel", "icon size", "magnification", "zoom", "auto-hide", "autohide", "indicators", "running dots"}
+            "RestInTray",
+            "Minimized window tray size, auto-hide, and hover tooltips",
+            10, "user-desktop", "#38BDF8",
+            {"restintray", "tray", "dock", "minimized", "taskbar", "icon size", "auto-hide", "autohide"}
         },
         {
-            "Dock Icon Size & Magnification",
-            "Adjust Dock icon size (36–72px) and hover zoom scale",
-            10, "dock", "#38BDF8",
-            {"dock icon size", "magnify", "hover magnification", "scale", "large", "small"}
+            "Tray Size",
+            "Adjust minimized icon size inside RestInTray (36–72 px)",
+            10, "user-desktop", "#38BDF8",
+            {"tray size", "dock icon size", "icon size", "large", "small", "pill size"}
         },
         {
-            "Dock Auto-Hide & Indicators",
-            "Automatically hide Dock or show running application indicators",
-            10, "dock", "#38BDF8",
-            {"dock auto-hide", "hide dock", "indicators", "running", "open applications"}
+            "Auto-Hide Tray & Hover Titles",
+            "Automatically hide RestInTray when idle or toggle hover window titles",
+            10, "user-desktop", "#38BDF8",
+            {"auto-hide", "hide tray", "hover title", "tooltip", "minimized windows"}
         }
     };
 }

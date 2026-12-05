@@ -56,6 +56,15 @@ QVariantList NetworkController::wifiNetworks() const {
     QVariantList list;
     auto nets = WifiManager::instance().get_networks();
     for (const auto& n : nets) {
+        bool isSaved = n.is_connected;
+        if (!isSaved) {
+            for (const auto& sp : m_savedWifiNetworks) {
+                if (sp.toMap().value(QStringLiteral("name")).toString().toStdString() == n.ssid) {
+                    isSaved = true;
+                    break;
+                }
+            }
+        }
         QVariantMap map;
         map["ssid"] = QString::fromStdString(n.ssid);
         map["bssid"] = QString::fromStdString(n.bssid);
@@ -64,6 +73,7 @@ QVariantList NetworkController::wifiNetworks() const {
         map["secured"] = n.is_secured;
         map["securityType"] = QString::fromStdString(n.security_str);
         map["connected"] = n.is_connected;
+        map["saved"] = isSaved;
         list.append(map);
     }
     return list;
@@ -112,6 +122,26 @@ void NetworkController::disconnectWifi() {
     emit ipAddressChanged();
     emit activeInterfaceChanged();
     emit toastRequested(QStringLiteral("Disconnected from Wi-Fi"), false);
+}
+
+void NetworkController::forgetWifi(const QString& ssid) {
+    if (ssid.trimmed().isEmpty()) return;
+    QPointer<NetworkController> self(this);
+    const std::string target = ssid.toStdString();
+    std::thread([self, target, ssid]() {
+        std::string err;
+        const bool ok = tinexus::net::nmcli_forget_wifi(target, err);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, ssid, ok, err]() {
+            if (!self) return;
+            emit self->toastRequested(
+                ok ? QStringLiteral("Forgot Wi-Fi network \"%1\"").arg(ssid)
+                   : QString::fromStdString(err.empty() ? "Could not remove saved network" : err),
+                !ok);
+            self->refreshNetworkInterfaces();
+            emit self->wifiNetworksChanged();
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void NetworkController::setAskToJoinMode(int mode) {
@@ -189,7 +219,9 @@ void NetworkController::refreshNetworkInterfaces() {
     emit networkInterfacesChanged();
 
     QPointer<NetworkController> self(this);
-    std::thread([self]() {
+    const std::string wifiIface = activeInterface().toStdString();
+    const std::string curSsid = connectedSsid().toStdString();
+    std::thread([self, wifiIface, curSsid]() {
         auto eths = tinexus::net::get_ethernet_devices();
         QVariantList ethList;
         for (const auto& e : eths) {
@@ -198,19 +230,90 @@ void NetworkController::refreshNetworkInterfaces() {
             m[QStringLiteral("state")] = QString::fromStdString(e.state);
             m[QStringLiteral("connection")] = QString::fromStdString(e.connection);
             m[QStringLiteral("ip4")] = QString::fromStdString(e.ip4_addr);
+            m[QStringLiteral("gateway")] = QString::fromStdString(e.gateway);
+            m[QStringLiteral("dns")] = QString::fromStdString(e.dns);
+            m[QStringLiteral("ipv6")] = QString::fromStdString(e.ipv6_addr);
+            m[QStringLiteral("ipv6LinkLocal")] = QString::fromStdString(e.ipv6_link_local);
+            m[QStringLiteral("ipv6Gateway")] = QString::fromStdString(e.ipv6_gateway);
+            m[QStringLiteral("ipv6Dns")] = QString::fromStdString(e.ipv6_dns);
             m[QStringLiteral("mac")] = QString::fromStdString(e.mac_addr);
+            m[QStringLiteral("manufacturer")] = QString::fromStdString(e.manufacturer);
+            m[QStringLiteral("description")] = QString::fromStdString(e.description);
+            m[QStringLiteral("driverVersion")] = QString::fromStdString(e.driver_version);
+            m[QStringLiteral("speedMbps")] = e.speed_mbps;
+            m[QStringLiteral("rxMb")] = static_cast<qulonglong>(e.rx_mb);
+            m[QStringLiteral("txMb")] = static_cast<qulonglong>(e.tx_mb);
             m[QStringLiteral("carrier")] = e.carrier;
             m[QStringLiteral("isUsb")] = e.is_usb;
             m[QStringLiteral("managed")] = e.managed;
             m[QStringLiteral("connected")] = (e.state == "connected" || e.state.rfind("connected (", 0) == 0);
             ethList.append(m);
         }
+
+        auto savedProfs = tinexus::net::get_saved_wifi_profiles();
+        QVariantList savedList;
+        for (const auto& sp : savedProfs) {
+            QVariantMap sm;
+            sm[QStringLiteral("name")] = QString::fromStdString(sp.name);
+            sm[QStringLiteral("autoconnect")] = sp.autoconnect;
+            sm[QStringLiteral("connected")] = (!curSsid.empty() && sp.name == curSsid);
+            savedList.append(sm);
+        }
+
+        std::string curSecurity;
+        if (!curSsid.empty()) {
+            for (const auto& wn : WifiManager::instance().get_networks()) {
+                if (wn.is_connected || wn.ssid == curSsid) {
+                    curSecurity = wn.security_str;
+                    break;
+                }
+            }
+        }
+
+        tinexus::net::IfaceIpDetails wifiDetails;
+        if (!wifiIface.empty()) {
+            wifiDetails = tinexus::net::get_iface_ip_details(wifiIface, true);
+        }
+        const QString gw = QString::fromStdString(wifiDetails.gateway);
+        const QString dns = QString::fromStdString(wifiDetails.dns);
+        const QString mac = QString::fromStdString(wifiDetails.mac_addr);
+        QVariantMap wifiDetMap;
+        wifiDetMap[QStringLiteral("ssid")] = QString::fromStdString(curSsid);
+        wifiDetMap[QStringLiteral("interface")] = QString::fromStdString(wifiIface);
+        wifiDetMap[QStringLiteral("protocol")] = QString::fromStdString(wifiDetails.protocol);
+        wifiDetMap[QStringLiteral("security")] = QString::fromStdString(curSecurity);
+        wifiDetMap[QStringLiteral("manufacturer")] = QString::fromStdString(wifiDetails.manufacturer);
+        wifiDetMap[QStringLiteral("description")] = QString::fromStdString(wifiDetails.description);
+        wifiDetMap[QStringLiteral("driverVersion")] = QString::fromStdString(wifiDetails.driver_version);
+        wifiDetMap[QStringLiteral("bandChannel")] = QString::fromStdString(wifiDetails.band_channel);
+        wifiDetMap[QStringLiteral("linkSpeed")] = QString::fromStdString(wifiDetails.link_speed);
+        wifiDetMap[QStringLiteral("ipv6")] = QString::fromStdString(wifiDetails.ipv6_addr);
+        wifiDetMap[QStringLiteral("ipv6LinkLocal")] = QString::fromStdString(wifiDetails.ipv6_link_local);
+        wifiDetMap[QStringLiteral("ipv6Gateway")] = QString::fromStdString(wifiDetails.ipv6_gateway);
+        wifiDetMap[QStringLiteral("ipv6Dns")] = QString::fromStdString(wifiDetails.ipv6_dns);
+        wifiDetMap[QStringLiteral("ip4")] = QString::fromStdString(wifiDetails.ip4_addr);
+        wifiDetMap[QStringLiteral("gateway")] = gw;
+        wifiDetMap[QStringLiteral("dns")] = dns;
+        wifiDetMap[QStringLiteral("mac")] = mac;
+
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, ethList]() {
+        QMetaObject::invokeMethod(self, [self, ethList, savedList, gw, dns, mac, wifiDetMap]() {
             if (!self) return;
             if (self->m_ethernetDevices != ethList) {
                 self->m_ethernetDevices = ethList;
                 emit self->ethernetDevicesChanged();
+            }
+            if (self->m_savedWifiNetworks != savedList) {
+                self->m_savedWifiNetworks = savedList;
+                emit self->savedWifiNetworksChanged();
+                emit self->wifiNetworksChanged();
+            }
+            if (self->m_wifiGateway != gw || self->m_wifiDns != dns || self->m_wifiMac != mac || self->m_wifiDetails != wifiDetMap) {
+                self->m_wifiGateway = gw;
+                self->m_wifiDns = dns;
+                self->m_wifiMac = mac;
+                self->m_wifiDetails = wifiDetMap;
+                emit self->wifiDetailsChanged();
             }
         }, Qt::QueuedConnection);
     }).detach();
@@ -231,7 +334,11 @@ void NetworkController::pollWifiStatus() {
     if (en != m_lastWifiEnabled) { m_lastWifiEnabled = en; emit wifiEnabledChanged(); }
     if (sc != m_lastScanning)    { m_lastScanning = sc; emit isScanningChanged(); }
     if (co != m_lastConnecting)  { m_lastConnecting = co; emit isConnectingChanged(); }
-    if (ssid != m_lastConnectedSsid) { m_lastConnectedSsid = ssid; emit connectedSsidChanged(); }
+    if (ssid != m_lastConnectedSsid) {
+        m_lastConnectedSsid = ssid;
+        emit connectedSsidChanged();
+        refreshNetworkInterfaces();
+    }
     if (cssid != m_lastConnectingSsid) { m_lastConnectingSsid = cssid; emit connectingSsidChanged(); }
     if (ip != m_lastIp)          { m_lastIp = ip; emit ipAddressChanged(); }
     if (iface != m_lastIface)    { m_lastIface = iface; emit activeInterfaceChanged(); }

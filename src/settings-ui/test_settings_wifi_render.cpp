@@ -3,6 +3,7 @@
 #include <common/logger.hpp>
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -32,6 +33,7 @@ int main(int argc, char* argv[]) {
     tinexus::settings_ui::SettingsBridge bridge;
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
