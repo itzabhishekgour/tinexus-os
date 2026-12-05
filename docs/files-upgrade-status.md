@@ -38,5 +38,11 @@ Branch: `feature/files-upgrade`
   - Created unified `src/files/qml/FolderDropTarget.qml` wired into Grid, List, Column, Gallery views, Sidebar favorites/devices/Trash, Breadcrumb segments, and viewport background (`FilesWindow.qml`) with edge auto-scroll, hover highlight / not-allowed badge, and `750ms` spring-loaded folder navigation.
   - Refactored `src/files/CMakeLists.txt` to compile `tinexus_files_core` once and fixed QML `Row` anchor warning in `FilesModals.qml`.
   - Added `test-phase4-dnd` gate (`13/13` test binaries passing).
+- **4c (Desktop `~/Desktop` Layer `tinexus-desktop`):** Complete & verified (`14/14` tests passing, `QML_WARNINGS=0`)
+  - Created `src/files/desktop_main.cpp` (`tinexus-desktop`) and `src/files/qml/DesktopWindow.qml` binding `~/Desktop` onto `LayerShellQt::Window::LayerBottom` (above wallpaper `LayerBackground`, below normal windows, TopBar, and Dock, with `KeyboardInteractivityOnDemand`).
+  - Added `desktopMode` + `openNewWindow()` + `.desktop` (`gio launch`) support in `FilesBridge.{hpp,cpp}` so opening folders on the Desktop launches a new `tinexus-files` window while keeping `tinexus-desktop` pinned to `~/Desktop`.
+  - Wired bidirectional Wayland DnD (`tinexus-files` <-> `~/Desktop`), folder drop targets, marquee selection, inline rename (`F2`), permanent delete confirmation guard, context menu, and live `inotify` updates.
+  - Added `data/systemd/tinexus-desktop.service`, updated `data/systemd/90-tinexus.preset`, `src/session/main.cpp` (`launch_component("desktop")`), and ISO/release build scripts (`tools/update_system_iso.sh`, `tools/build_release_binaries.sh`).
+  - Added `test-phase4c-desktop` gate (`14/14` test binaries passing).
 
 

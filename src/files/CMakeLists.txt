@@ -10,6 +10,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     WaylandClient
     Test
 )
+find_package(LayerShellQt QUIET)
 
 set(TINEXUS_FILES_COMMON_SOURCES
     FilesBridge.cpp
@@ -57,6 +58,24 @@ target_link_libraries(tinexus-files PRIVATE
 )
 set_target_properties(tinexus-files PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 install(TARGETS tinexus-files RUNTIME DESTINATION bin)
+
+add_executable(tinexus-desktop
+    desktop_main.cpp
+    FileIconProvider.hpp
+)
+target_link_libraries(tinexus-desktop PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::WaylandClient
+)
+if(LayerShellQt_FOUND)
+    target_link_libraries(tinexus-desktop PRIVATE LayerShellQt::Interface)
+    target_compile_definitions(tinexus-desktop PRIVATE TINEXUS_HAS_LAYER_SHELL)
+endif()
+set_target_properties(tinexus-desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+install(TARGETS tinexus-desktop RUNTIME DESTINATION bin)
 
 add_executable(test-files-live
     test_files_live.cpp
@@ -160,6 +179,25 @@ target_link_libraries(test-phase4-dnd PRIVATE
     Qt6::Test
 )
 set_target_properties(test-phase4-dnd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# ── Phase 4C Gate Test: Desktop Icons Layer (~/Desktop) & Bidirectional DnD ─
+add_executable(test-phase4c-desktop
+    test_phase4c_desktop.cpp
+    FileIconProvider.hpp
+)
+target_compile_definitions(test-phase4c-desktop PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_DESKTOP_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/DesktopWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-phase4c-desktop PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-phase4c-desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 
 

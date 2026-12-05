@@ -11,4 +11,5 @@ disable tinexus-comp.service
 disable tinexus-serviced.service
 disable tinexus-shell.service
 disable tinexus-dock.service
+disable tinexus-desktop.service
 disable getty@tty1.service

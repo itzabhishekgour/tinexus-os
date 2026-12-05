@@ -857,6 +857,7 @@ int main(int argc, char* argv[]) {
     log::info("[Session] Spawning desktop components...");
     launch_component("shell");
     launch_component("dock");
+    launch_component("desktop");
     launch_component("notifications");
     launch_component("clipd");
 

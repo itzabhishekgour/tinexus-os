@@ -1272,9 +1272,45 @@ void FilesBridge::goForward() {
     }
 }
 
+void FilesBridge::setDesktopMode(bool enabled) {
+    if (m_desktopMode != enabled) {
+        m_desktopMode = enabled;
+        emit desktopModeChanged();
+    }
+}
+
+bool FilesBridge::openNewWindow(const QString& path) {
+    QString target = path.isEmpty() ? m_currentPath : path;
+    if (target.isEmpty() || !QDir(target).exists()) {
+        target = homePath();
+    }
+    if (qEnvironmentVariableIsSet("TINEXUS_NO_DETACHED_LAUNCH")) {
+        tinexus::log::info("[files] Simulated new window launch at '{}'", target.toStdString());
+        return true;
+    }
+    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/tinexus-files");
+    QString exe = QFileInfo::exists(sibling) ? sibling : QStringLiteral("/usr/bin/tinexus-files");
+    if (!QFileInfo::exists(exe)) {
+        exe = QStringLiteral("tinexus-files");
+    }
+    tinexus::log::info("[files] Launching new window '{}' at '{}'", exe.toStdString(), target.toStdString());
+    return QProcess::startDetached(exe, {target});
+}
+
 void FilesBridge::openItem(const QString& path, bool isDir) {
     if (isDir) {
-        cd(path);
+        if (m_desktopMode) {
+            openNewWindow(path);
+        } else {
+            cd(path);
+        }
+    } else if (path.endsWith(QStringLiteral(".desktop"), Qt::CaseInsensitive)) {
+        tinexus::log::info("[files] Launching desktop entry: {}", path.toStdString());
+        if (!QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("launch"), path})) {
+            if (!QProcess::startDetached(QStringLiteral("xdg-open"), {path})) {
+                QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("open"), path});
+            }
+        }
     } else if (isArchiveFile(path)) {
         tinexus::log::info("[files] Extracting archive on open: {}", path.toStdString());
         extractArchive(path);

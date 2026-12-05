@@ -88,6 +88,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
     Q_PROPERTY(bool isDragging READ isDragging NOTIFY isDraggingChanged)
+    Q_PROPERTY(bool desktopMode READ desktopMode WRITE setDesktopMode NOTIFY desktopModeChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -175,6 +176,9 @@ public:
     Q_INVOKABLE bool closeTab(int index);
     Q_INVOKABLE void switchTab(int index);
     Q_INVOKABLE void duplicateTab(int index);
+    bool desktopMode() const { return m_desktopMode; }
+    void setDesktopMode(bool enabled);
+    Q_INVOKABLE bool openNewWindow(const QString& path = QString());
 
     Q_INVOKABLE void cancelCurrentOperation();
 
@@ -315,6 +319,7 @@ signals:
     void tabsChanged();
     void activeTabIndexChanged();
     void isDraggingChanged();
+    void desktopModeChanged();
 
 private:
     void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
@@ -433,6 +438,7 @@ private:
     int m_activeTabIndex{0};
     int m_nextTabId{0};
     bool m_isDragging{false};
+    bool m_desktopMode{false};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};

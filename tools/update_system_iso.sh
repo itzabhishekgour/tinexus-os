@@ -48,6 +48,7 @@ CORE_BINARIES=(
     "tinexus-serviced"
     "tinexus-ipcd"
     "tinexus-files"
+    "tinexus-desktop"
     "tinexus-monitor"
     "tinexus-about"
     "tinexus-splash"
@@ -593,7 +594,8 @@ ls -lh /mnt/rootfs/usr/bin/tinexus-settings \
        /mnt/rootfs/usr/bin/tinexus-edit \
        /mnt/rootfs/usr/bin/tinexus-photos \
        /mnt/rootfs/usr/bin/tinexus-calc \
-       /mnt/rootfs/usr/bin/tinexus-files
+       /mnt/rootfs/usr/bin/tinexus-files \
+       /mnt/rootfs/usr/bin/tinexus-desktop
 
 echo "[INFO] Unmounting chroot bind mounts before squashfs..."
 umount -l /mnt/rootfs/mnt/rootfs/workspace 2>/dev/null || true

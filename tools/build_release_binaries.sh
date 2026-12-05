@@ -30,13 +30,14 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
         -S . \
         2>&1
     
-    echo '[+] Building tinexus-files in Release mode...'
-    cmake --build build/release --target tinexus-files -j\$(nproc) 2>&1
+    echo '[+] Building tinexus-files & tinexus-desktop in Release mode...'
+    cmake --build build/release --target tinexus-files tinexus-desktop -j\$(nproc) 2>&1
     
-    echo '[+] Copying release tinexus-files to /workspace/build/bin/tinexus-files...'
+    echo '[+] Copying release tinexus-files & tinexus-desktop to /workspace/build/bin/...'
     mkdir -p /workspace/build/bin
     cp -f /workspace/build/release/bin/tinexus-files /workspace/build/bin/tinexus-files
-    ls -lh /workspace/build/bin/tinexus-files
+    cp -f /workspace/build/release/bin/tinexus-desktop /workspace/build/bin/tinexus-desktop
+    ls -lh /workspace/build/bin/tinexus-files /workspace/build/bin/tinexus-desktop
 " 2>&1 | tee -a "${LOG_FILE}"
 
 echo "[SUCCESS] Release binaries built cleanly." | tee -a "${LOG_FILE}"
