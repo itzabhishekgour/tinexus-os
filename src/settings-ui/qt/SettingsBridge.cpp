@@ -61,8 +61,10 @@ void SettingsBridge::initControllers() {
     connect(m_personalization.get(), &PersonalizationController::accentIndexChanged, this, &SettingsBridge::accentIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::accentColorChanged, this, &SettingsBridge::accentColorChanged);
     connect(m_personalization.get(), &PersonalizationController::themeModeChanged, this, &SettingsBridge::themeModeChanged);
+    connect(m_personalization.get(), &PersonalizationController::fontSizeIndexChanged, this, &SettingsBridge::fontSizeIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::selectedWallpaperIndexChanged, this, &SettingsBridge::selectedWallpaperIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpapersChanged, this, &SettingsBridge::wallpapersChanged);
+    connect(m_personalization.get(), &PersonalizationController::wallpaperPickerChanged, this, &SettingsBridge::wallpaperPickerChanged);
     connect(m_personalization.get(), &PersonalizationController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_personalization.get(), &PersonalizationController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 
@@ -233,6 +235,12 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         if (ok && idx != m_personalization->accentIndex()) {
             m_personalization->setAccentIndexSilent(idx);
         }
+    } else if (lower == QStringLiteral("font_size_idx")) {
+        bool ok = false;
+        int idx = val.toInt(&ok);
+        if (ok && idx != m_personalization->fontSizeIndex()) {
+            m_personalization->setFontSizeIndexSilent(idx);
+        }
     } else if (lower == QStringLiteral("display_scale_idx")) {
         bool ok = false;
         int idx = val.toInt(&ok);
@@ -299,6 +307,8 @@ void SettingsBridge::loadConfig() {
 
         if (line.starts_with("accent_index")) {
             try { loadedAccentIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
+        } else if (line.starts_with("font_size_idx")) {
+            try { m_personalization->setFontSizeIndexSilent(std::stoi(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("selected_wallpaper_idx")) {
             try { loadedWallIdx = std::stoi(line.substr(pos + 1)); } catch (...) {}
         } else if (line.starts_with("wallpaper_light_path")) {
@@ -389,6 +399,7 @@ void SettingsBridge::saveConfig() {
         out << "# Tinexus Desktop Settings Configuration (Qt6/QML)\n";
         out << "accent_index = " << m_personalization->accentIndex() << "\n";
         out << "accent_color = \"" << m_personalization->accentColor().toStdString() << "\"\n";
+        out << "font_size_idx = " << m_personalization->fontSizeIndex() << "\n";
         out << "selected_wallpaper_idx = " << m_personalization->selectedWallpaperIndex() << "\n";
         auto walls = m_personalization->wallpapers();
         int wallIdx = m_personalization->selectedWallpaperIndex();

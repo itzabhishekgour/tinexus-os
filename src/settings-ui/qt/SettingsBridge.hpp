@@ -68,9 +68,17 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY accentColorChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
+    Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
+    Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
+    Q_PROPERTY(bool wallpaperPickerOpen READ wallpaperPickerOpen NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QString pickerCurrentDir READ pickerCurrentDir NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QString pickerDirName READ pickerDirName NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(bool pickerCanGoUp READ pickerCanGoUp NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QVariantList pickerPlaces READ pickerPlaces NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QVariantList pickerEntries READ pickerEntries NOTIFY wallpaperPickerChanged)
 
     // ── Network & Wi-Fi ───────────────────────────────────────────────────
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled WRITE setWifiEnabled NOTIFY wifiEnabledChanged)
@@ -201,8 +209,16 @@ public:
     QString accentBtnText() const { return m_personalization->accentBtnText(); }
     QString themeMode() const { return m_personalization->themeMode(); }
     bool darkMode() const { return m_personalization->darkMode(); }
+    int fontSizeIndex() const { return m_personalization->fontSizeIndex(); }
+    double fontScale() const { return m_personalization->fontScale(); }
     int selectedWallpaperIndex() const { return m_personalization->selectedWallpaperIndex(); }
     QVariantList wallpapers() const { return m_personalization->wallpapers(); }
+    bool wallpaperPickerOpen() const { return m_personalization->wallpaperPickerOpen(); }
+    QString pickerCurrentDir() const { return m_personalization->pickerCurrentDir(); }
+    QString pickerDirName() const { return m_personalization->pickerDirName(); }
+    bool pickerCanGoUp() const { return m_personalization->pickerCanGoUp(); }
+    QVariantList pickerPlaces() const { return m_personalization->pickerPlaces(); }
+    QVariantList pickerEntries() const { return m_personalization->pickerEntries(); }
 
     // Network
     bool wifiEnabled() const { return m_network->wifiEnabled(); }
@@ -320,9 +336,14 @@ public slots:
     // Personalization
     void setAccentIndex(int index) { m_personalization->setAccentIndex(index); }
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
+    void setFontSizeIndex(int index) { m_personalization->setFontSizeIndex(index); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
     void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
     void pickWallpaperFile() { m_personalization->pickWallpaperFile(); }
+    void closeWallpaperPicker() { m_personalization->closeWallpaperPicker(); }
+    void openPickerDir(const QString& path) { m_personalization->openPickerDir(path); }
+    void goPickerUp() { m_personalization->goPickerUp(); }
+    void selectPickerFile(const QString& path) { m_personalization->selectPickerFile(path); }
     void scanWallpapers() { m_personalization->scanWallpapers(); }
 
     // Network
@@ -442,8 +463,10 @@ signals:
     void accentIndexChanged();
     void accentColorChanged();
     void themeModeChanged();
+    void fontSizeIndexChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
+    void wallpaperPickerChanged();
 
     void wifiEnabledChanged();
     void isScanningChanged();

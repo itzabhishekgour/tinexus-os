@@ -80,6 +80,7 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "theme" || key == "theme_mode") m_settings.theme = val;
             else if (key == "accent_color") m_settings.accent_color = val;
             else if (key == "accent_index") m_settings.accent_index = std::stoi(val);
+            else if (key == "font_size_idx") m_settings.font_size_idx = std::clamp(std::stoi(val), 0, 3);
             else if (key == "blur_opacity") m_settings.blur_opacity = std::stof(val);
             else if (key == "wallpaper_path" || (key == "path" && (section == "wallpaper" || section == "personalization"))) {
                 m_settings.wallpaper_path = val;
@@ -162,6 +163,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
 
     out << "version = " << m_settings.version << "\n"
         << "accent_index = " << m_settings.accent_index << "\n"
+        << "font_size_idx = " << m_settings.font_size_idx << "\n"
         << "selected_wallpaper_idx = " << m_settings.selected_wallpaper_idx << "\n"
         << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
         << "wallpaper_light_path = \"" << m_settings.wallpaper_light_path << "\"\n"
@@ -186,6 +188,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "[appearance]\n"
         << "theme = \"" << m_settings.theme << "\"\n"
         << "accent_color = \"" << m_settings.accent_color << "\"\n"
+        << "font_size_idx = " << m_settings.font_size_idx << "\n"
         << "blur_opacity = " << m_settings.blur_opacity << "\n\n"
         << "[personalization]\n"
         << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"

@@ -16,10 +16,18 @@ class PersonalizationController : public QObject {
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY accentColorChanged)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
+    Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
+    Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QString wallpaperLightPath READ wallpaperLightPath NOTIFY wallpapersChanged)
     Q_PROPERTY(QString wallpaperDarkPath READ wallpaperDarkPath NOTIFY wallpapersChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
+    Q_PROPERTY(bool wallpaperPickerOpen READ wallpaperPickerOpen NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QString pickerCurrentDir READ pickerCurrentDir NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QString pickerDirName READ pickerDirName NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(bool pickerCanGoUp READ pickerCanGoUp NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QVariantList pickerPlaces READ pickerPlaces NOTIFY wallpaperPickerChanged)
+    Q_PROPERTY(QVariantList pickerEntries READ pickerEntries NOTIFY wallpaperPickerChanged)
 
 public:
     explicit PersonalizationController(QObject* parent = nullptr);
@@ -30,19 +38,33 @@ public:
     QString accentBtnText() const;
     QString themeMode() const { return m_themeMode; }
     bool darkMode() const;
+    int fontSizeIndex() const { return m_fontSizeIndex; }
+    double fontScale() const;
     int selectedWallpaperIndex() const { return m_selectedWallpaperIndex; }
     QString wallpaperLightPath() const { return m_wallpaperLightPath; }
     QString wallpaperDarkPath() const { return m_wallpaperDarkPath; }
     QVariantList wallpapers() const { return m_wallpapers; }
+    bool wallpaperPickerOpen() const { return m_wallpaperPickerOpen; }
+    QString pickerCurrentDir() const { return m_pickerCurrentDir; }
+    QString pickerDirName() const { return m_pickerDirName; }
+    bool pickerCanGoUp() const { return m_pickerCanGoUp; }
+    QVariantList pickerPlaces() const { return m_pickerPlaces; }
+    QVariantList pickerEntries() const { return m_pickerEntries; }
 
 public slots:
     void setAccentIndex(int index);
     void setAccentIndexSilent(int index);
     void setThemeMode(const QString& mode);
     void setThemeModeSilent(const QString& mode);
+    void setFontSizeIndex(int index);
+    void setFontSizeIndexSilent(int index);
     void setSelectedWallpaperIndex(int index);
     void importAndSelectWallpaper(const QUrl& fileUrl);
     void pickWallpaperFile();
+    void closeWallpaperPicker();
+    void openPickerDir(const QString& path);
+    void goPickerUp();
+    void selectPickerFile(const QString& path);
     void applyLoadedConfig(int accentIndex, const QString& themeMode,
                            const QString& wallpaperPath, const QString& wallpaperLightPath,
                            const QString& wallpaperDarkPath, int wallpaperIndex);
@@ -53,18 +75,29 @@ signals:
     void accentIndexChanged();
     void accentColorChanged();
     void themeModeChanged();
+    void fontSizeIndexChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
+    void wallpaperPickerChanged();
     void toastRequested(const QString& message, bool isError);
     void settingModified(const QString& key, const QVariant& value);
 
 private:
+    void populatePickerPlaces();
+
     int m_accentIndex{0};
     QString m_themeMode{"Dark"};
+    int m_fontSizeIndex{1};
     int m_selectedWallpaperIndex{0};
     QString m_wallpaperLightPath;
     QString m_wallpaperDarkPath;
     QVariantList m_wallpapers;
+    bool m_wallpaperPickerOpen{false};
+    QString m_pickerCurrentDir;
+    QString m_pickerDirName;
+    bool m_pickerCanGoUp{false};
+    QVariantList m_pickerPlaces;
+    QVariantList m_pickerEntries;
 };
 
 } // namespace tinexus::settings_ui

@@ -11,208 +11,281 @@ ScrollView {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property string curTheme: (typeof bridge !== "undefined" && bridge.themeMode.length > 0) ? bridge.themeMode : "Dark"
+    readonly property int curAccentIdx: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
+    readonly property int curFontIdx: (typeof bridge !== "undefined") ? bridge.fontSizeIndex : 1
+    readonly property int curWallIdx: (typeof bridge !== "undefined") ? bridge.wallpaperIndex : 0
+    readonly property var activeWallEntry: (typeof bridge !== "undefined" && bridge.wallpapers && root.curWallIdx >= 0 && root.curWallIdx < bridge.wallpapers.length)
+                                           ? bridge.wallpapers[root.curWallIdx] : null
+    readonly property string activeLightWall: (activeWallEntry && (activeWallEntry.lightPath || activeWallEntry.path))
+                                              ? ("file://" + (activeWallEntry.lightPath || activeWallEntry.path)) : ""
+    readonly property string activeDarkWall: (activeWallEntry && (activeWallEntry.darkPath || activeWallEntry.path))
+                                             ? ("file://" + (activeWallEntry.darkPath || activeWallEntry.path)) : ""
+    readonly property color lightAccentPrimary: Theme.accent(false, root.curAccentIdx).primary
+    readonly property color darkAccentPrimary: Theme.accent(true, root.curAccentIdx).primary
 
     ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
+        spacing: 10
 
-        Item { height: 4 }
+        Item { height: 2 }
 
-        // Section Title: Appearance
+        // ── Section 1: Theme ────────────────────────────────────────────
         Text {
-            text: "APPEARANCE"
+            text: "Theme"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
         }
 
-        // ── Grouped Card 1: Theme Mode (Light / Dark / Auto) ─────────────
         TinexusCard {
             Layout.fillWidth: true
-            implicitHeight: themeCol.implicitHeight + 28
+            implicitHeight: themeCol.implicitHeight + 24
 
             ColumnLayout {
                 id: themeCol
                 anchors.fill: parent
-                anchors.margins: 14
-                spacing: 12
-
-                RowLayout {
-                    spacing: 24
-                    Layout.alignment: Qt.AlignHCenter
-
-                    // Light Mode Preview
-                    ColumnLayout {
-                        spacing: 6
-                        Rectangle {
-                            width: 88
-                            height: 56
-                            radius: 8
-                            color: "#F4F3EF"
-                            border.color: bridge.themeMode === "Light" ? root.acc.primary : root.pal.borderHairline
-                            border.width: bridge.themeMode === "Light" ? 2 : 1
-
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: 12
-                                radius: 8
-                                color: "#EAE8E2"
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.setThemeMode("Light")
-                            }
-                        }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Light"
-                            color: bridge.themeMode === "Light" ? root.pal.textPrimary : root.pal.textSecondary
-                            font.pixelSize: 12
-                            font.weight: bridge.themeMode === "Light" ? Font.Medium : Font.Normal
-                        }
-                    }
-
-                    // Dark Mode Preview
-                    ColumnLayout {
-                        spacing: 6
-                        Rectangle {
-                            width: 88
-                            height: 56
-                            radius: 8
-                            color: "#191816"
-                            border.color: bridge.themeMode === "Dark" ? root.acc.primary : root.pal.borderHairline
-                            border.width: bridge.themeMode === "Dark" ? 2 : 1
-
-                            Rectangle {
-                                anchors.top: parent.top
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                height: 12
-                                radius: 8
-                                color: "#22211E"
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.setThemeMode("Dark")
-                            }
-                        }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Dark"
-                            color: bridge.themeMode === "Dark" ? root.pal.textPrimary : root.pal.textSecondary
-                            font.pixelSize: 12
-                            font.weight: bridge.themeMode === "Dark" ? Font.Medium : Font.Normal
-                        }
-                    }
-
-                    // Auto Mode Preview
-                    ColumnLayout {
-                        spacing: 6
-                        Rectangle {
-                            width: 88
-                            height: 56
-                            radius: 8
-                            border.color: bridge.themeMode === "Auto" ? root.acc.primary : root.pal.borderHairline
-                            border.width: bridge.themeMode === "Auto" ? 2 : 1
-                            clip: true
-
-                            Row {
-                                anchors.fill: parent
-                                Rectangle { width: 44; height: 56; color: "#F4F3EF" }
-                                Rectangle { width: 44; height: 56; color: "#191816" }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.setThemeMode("Auto")
-                            }
-                        }
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: "Auto"
-                            color: bridge.themeMode === "Auto" ? root.pal.textPrimary : root.pal.textSecondary
-                            font.pixelSize: 12
-                            font.weight: bridge.themeMode === "Auto" ? Font.Medium : Font.Normal
-                        }
-                    }
-                }
-            }
-        }
-
-        // Section Title: Accent Color
-        Text {
-            text: "ACCENT COLOR"
-            color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
-        }
-
-        // ── Grouped Card 2: Tinexus 6-Swatch Accent Palette ───────────────
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: accentCol.implicitHeight + 28
-
-            ColumnLayout {
-                id: accentCol
-                anchors.fill: parent
-                anchors.margins: 14
+                anchors.margins: 12
                 spacing: 10
 
                 RowLayout {
-                    spacing: 18
-                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    spacing: 12
 
                     Repeater {
-                        model: Theme.swatches
-                        delegate: ColumnLayout {
-                            spacing: 5
-                            readonly property var sw: root.isDark ? modelData.dark : modelData.light
-                            readonly property bool isSelected: bridge.accentIndex === index
+                        model: [
+                            { mode: "Light", label: "Light" },
+                            { mode: "Dark",  label: "Dark"  },
+                            { mode: "Auto",  label: "Auto"  }
+                        ]
 
-                            Rectangle {
-                                Layout.alignment: Qt.AlignHCenter
-                                width: 30
-                                height: 30
-                                radius: 15
-                                color: sw.primary
-                                border.color: isSelected ? root.pal.textPrimary : root.pal.borderHairline
-                                border.width: isSelected ? 2 : 1
+                        delegate: Item {
+                            id: modeOpt
+                            readonly property bool selected: root.curTheme === modelData.mode
+                            Layout.fillWidth: true
+                            implicitHeight: modeCol.implicitHeight
+                            height: implicitHeight
 
+                            ColumnLayout {
+                                id: modeCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 6
+
+                                // Distinct mini-desktop preview frame so Light/Dark never blend into the page canvas
                                 Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 8
-                                    height: 8
-                                    radius: 4
-                                    color: sw.btn_text
-                                    visible: isSelected
+                                    Layout.fillWidth: true
+                                    height: 70
+                                    radius: 9
+                                    color: modelData.mode === "Dark" ? "#101622" : "#C5DDF4"
+                                    border.color: modeOpt.selected ? root.acc.primary : root.pal.borderHairline
+                                    border.width: modeOpt.selected ? 2 : 1
+                                    clip: true
+
+                                    // Wallpaper Gradient + Live Selected Wallpaper Backdrop
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: modeOpt.selected ? 2 : 1
+                                        radius: 7
+                                        clip: true
+
+                                        gradient: Gradient {
+                                            GradientStop {
+                                                position: 0.0
+                                                color: modelData.mode === "Dark" ? "#1D2C44" : "#9EC5EB"
+                                            }
+                                            GradientStop {
+                                                position: 1.0
+                                                color: modelData.mode === "Dark" ? "#0F1520" : "#EAE2D3"
+                                            }
+                                        }
+
+                                        // Live selected wallpaper preview in Light / Dark cards
+                                        Image {
+                                            anchors.fill: parent
+                                            visible: source.toString().length > 0
+                                            source: modelData.mode === "Dark" ? root.activeDarkWall : root.activeLightWall
+                                            sourceSize.width: 240
+                                            sourceSize.height: 140
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: false
+                                            cache: true
+                                        }
+
+                                        // Mini Light Window (Light or Auto left side)
+                                        Rectangle {
+                                            visible: modelData.mode !== "Dark"
+                                            x: 12
+                                            y: 12
+                                            width: parent.width - 24
+                                            height: parent.height - 20
+                                            radius: 5
+                                            color: "#FFFFFF"
+                                            border.color: "#D3D0C7"
+                                            border.width: 1
+
+                                            Rectangle {
+                                                x: 1; y: 1
+                                                width: Math.max(22, Math.round(parent.width * 0.28))
+                                                height: parent.height - 2
+                                                radius: 4
+                                                color: "#EAE8E2"
+                                            }
+
+                                            Rectangle {
+                                                x: Math.max(26, Math.round(parent.width * 0.34))
+                                                y: 8
+                                                width: Math.min(28, Math.round(parent.width * 0.25))
+                                                height: 6
+                                                radius: 3
+                                                color: root.lightAccentPrimary
+                                            }
+                                        }
+
+                                        // Auto Mode: Dynamic split diagonal showing Dark wallpaper + Dark window + Dark accent
+                                        Canvas {
+                                            visible: modelData.mode === "Auto"
+                                            anchors.fill: parent
+                                            readonly property string darkWallUrl: root.activeDarkWall
+                                            readonly property color accentCol: root.darkAccentPrimary
+
+                                            function reloadDark() {
+                                                if (darkWallUrl.length > 0) loadImage(darkWallUrl)
+                                            }
+
+                                            Component.onCompleted: reloadDark()
+                                            onDarkWallUrlChanged: {
+                                                reloadDark()
+                                                requestPaint()
+                                            }
+                                            onAccentColChanged: requestPaint()
+                                            onImageLoaded: requestPaint()
+                                            onWidthChanged: requestPaint()
+                                            onHeightChanged: requestPaint()
+
+                                            onPaint: {
+                                                var ctx = getContext("2d")
+                                                ctx.clearRect(0, 0, width, height)
+                                                ctx.save()
+                                                ctx.beginPath()
+                                                ctx.moveTo(width * 0.62, 0)
+                                                ctx.lineTo(width, 0)
+                                                ctx.lineTo(width, height)
+                                                ctx.lineTo(width * 0.38, height)
+                                                ctx.closePath()
+                                                ctx.clip()
+
+                                                if (darkWallUrl.length > 0 && isImageLoaded(darkWallUrl)) {
+                                                    ctx.drawImage(darkWallUrl, 0, 0, width, height)
+                                                } else {
+                                                    var dg = ctx.createLinearGradient(0, 0, 0, height)
+                                                    dg.addColorStop(0.0, "#1D2C44")
+                                                    dg.addColorStop(1.0, "#0F1520")
+                                                    ctx.fillStyle = dg
+                                                    ctx.fillRect(0, 0, width, height)
+                                                }
+
+                                                // Dark mini window half
+                                                ctx.fillStyle = "#242320"
+                                                ctx.strokeStyle = "#3E3B36"
+                                                ctx.lineWidth = 1
+                                                ctx.beginPath()
+                                                ctx.roundedRect(12, 12, width - 24, height - 20, 5, 5)
+                                                ctx.fill()
+                                                ctx.stroke()
+
+                                                // Dynamic accent pill inside dark half
+                                                ctx.fillStyle = accentCol.toString()
+                                                ctx.beginPath()
+                                                ctx.roundedRect(width * 0.64, 20, 16, 6, 3, 3)
+                                                ctx.fill()
+                                                ctx.restore()
+
+                                                // Crisp diagonal divider line
+                                                ctx.beginPath()
+                                                ctx.moveTo(width * 0.62, 0)
+                                                ctx.lineTo(width * 0.38, height)
+                                                ctx.strokeStyle = "rgba(255,255,255,0.65)"
+                                                ctx.lineWidth = 1.2
+                                                ctx.stroke()
+                                            }
+                                        }
+
+                                        // Pure Dark Window mockup
+                                        Rectangle {
+                                            visible: modelData.mode === "Dark"
+                                            x: 12
+                                            y: 12
+                                            width: parent.width - 24
+                                            height: parent.height - 20
+                                            radius: 5
+                                            color: "#242320"
+                                            border.color: "#44413B"
+                                            border.width: 1
+
+                                            Rectangle {
+                                                x: 1; y: 1
+                                                width: Math.max(22, Math.round(parent.width * 0.28))
+                                                height: parent.height - 2
+                                                radius: 4
+                                                color: "#151412"
+                                            }
+
+                                            Rectangle {
+                                                x: Math.max(26, Math.round(parent.width * 0.34))
+                                                y: 8
+                                                width: Math.min(28, Math.round(parent.width * 0.25))
+                                                height: 6
+                                                radius: 3
+                                                color: root.darkAccentPrimary
+                                            }
+                                        }
+
+                                        // Mini Bottom Dock Pill
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            anchors.bottomMargin: 4
+                                            width: Math.min(54, Math.round(parent.width * 0.44))
+                                            height: 6
+                                            radius: 3
+                                            color: modelData.mode === "Dark"
+                                                   ? Qt.rgba(0.15, 0.14, 0.13, 0.85)
+                                                   : Qt.rgba(1, 1, 1, 0.78)
+                                            border.color: modelData.mode === "Dark"
+                                                          ? Qt.rgba(1, 1, 1, 0.18)
+                                                          : Qt.rgba(0, 0, 0, 0.12)
+                                            border.width: 1
+                                        }
+
+                                        // Hover overlay
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: modeArea.containsMouse && !modeOpt.selected
+                                                   ? Qt.rgba(1, 1, 1, 0.08)
+                                                   : "transparent"
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: modeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: if (typeof bridge !== "undefined") bridge.setThemeMode(modelData.mode)
+                                    }
                                 }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: bridge.setAccentIndex(index)
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: modelData.label
+                                    color: modeOpt.selected ? root.acc.primary : root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(12)
+                                    font.weight: modeOpt.selected ? Font.DemiBold : Font.Normal
                                 }
-                            }
-
-                            Text {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: modelData.name
-                                color: isSelected ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: 10
-                                font.weight: isSelected ? Font.DemiBold : Font.Normal
                             }
                         }
                     }
@@ -220,65 +293,231 @@ ScrollView {
             }
         }
 
-        // Section Title: Wallpaper
+        // ── Section 2: Accent & Typography ──────────────────────────────
+        Text {
+            text: "Accent & Text Size"
+            color: root.pal.textSecondary
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 10
+        }
+
+        TinexusCard {
+            Layout.fillWidth: true
+            implicitHeight: styleCol.implicitHeight
+
+            ColumnLayout {
+                id: styleCol
+                anchors.fill: parent
+                spacing: 0
+
+                // Row 1: Accent Color Swatches
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: accentWrap.implicitHeight + 22
+                    height: implicitHeight
+
+                    RowLayout {
+                        id: accentWrap
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 110
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: 2
+
+                            Text {
+                                text: "Accent Color"
+                                color: root.pal.textPrimary
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+
+                            Text {
+                                text: "Highlight color for buttons and selections"
+                                color: root.pal.textSecondary
+                                font.pixelSize: Theme.sp(11)
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        Row {
+                            spacing: Math.max(8, Math.min(12, Math.round((pageColumn.width - 320) * 0.04)))
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Repeater {
+                                model: Theme.swatches
+
+                                delegate: Column {
+                                    spacing: 3
+                                    readonly property var sw: root.isDark ? modelData.dark : modelData.light
+                                    readonly property bool isSelected: root.curAccentIdx === index
+
+                                    Rectangle {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        width: 24
+                                        height: 24
+                                        radius: 12
+                                        color: sw.primary
+                                        border.color: isSelected ? root.pal.textPrimary : root.pal.borderHairline
+                                        border.width: isSelected ? 2 : 1
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: 7
+                                            height: 7
+                                            radius: 3.5
+                                            color: sw.btn_text
+                                            visible: isSelected
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: if (typeof bridge !== "undefined") bridge.setAccentIndex(index)
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.name
+                                        color: isSelected ? root.pal.textPrimary : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(9)
+                                        font.weight: isSelected ? Font.DemiBold : Font.Normal
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: root.pal.borderSubtle
+                    }
+                }
+
+                // Row 2: Text Size Selector
+                TinexusSettingRow {
+                    title: "Text Size"
+                    subtitle: {
+                        if (root.curFontIdx === 0) return "Compact reading size (90%)"
+                        if (root.curFontIdx === 2) return "Easier reading size (112%)"
+                        if (root.curFontIdx === 3) return "Maximum reading size (125%)"
+                        return "Standard reading size (100%)"
+                    }
+                    showSeparator: false
+
+                    Row {
+                        spacing: 3
+
+                        Repeater {
+                            model: [
+                                { idx: 0, label: "Small"   },
+                                { idx: 1, label: "Default" },
+                                { idx: 2, label: "Large"   },
+                                { idx: 3, label: "Larger"  }
+                            ]
+
+                            delegate: Rectangle {
+                                id: fontPill
+                                readonly property bool active: root.curFontIdx === modelData.idx
+                                width: Math.max(40, fontLbl.implicitWidth + 10)
+                                height: 26
+                                radius: 6
+                                color: active
+                                       ? root.acc.primary
+                                       : (fontArea.pressed ? root.pal.pressedFill : (fontArea.containsMouse ? root.pal.hoverFill : root.pal.inputBg))
+                                border.color: active ? root.acc.primary : root.pal.borderHairline
+                                border.width: 1
+
+                                Text {
+                                    id: fontLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: fontPill.active ? root.acc.btn_text : root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(11)
+                                    font.weight: fontPill.active ? Font.DemiBold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: fontArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof bridge !== "undefined") bridge.setFontSizeIndex(modelData.idx)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Section 3: Wallpaper ────────────────────────────────────────
         RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 6
-            Layout.rightMargin: 6
+            Layout.leftMargin: 4
+            Layout.rightMargin: 2
+            Layout.topMargin: 10
 
             Text {
-                text: "WALLPAPER"
+                text: "Wallpaper"
                 color: root.pal.textSecondary
-                font.pixelSize: 11
-                font.weight: Font.Medium
+                font.pixelSize: Theme.sp(12)
+                font.weight: Font.DemiBold
             }
 
             Item { Layout.fillWidth: true }
 
             TinexusButton {
                 text: "Choose Image..."
-                onClicked: {
-                    if (typeof bridge !== "undefined") {
-                        bridge.pickWallpaperFile()
-                    }
-                }
+                onClicked: if (typeof bridge !== "undefined") bridge.pickWallpaperFile()
             }
         }
 
-        // ── Grouped Card 3: Wallpaper Picker ──────────────────────────────
         TinexusCard {
             Layout.fillWidth: true
-            implicitHeight: wallCol.implicitHeight + 28
+            implicitHeight: wallCol.implicitHeight + 24
 
             ColumnLayout {
                 id: wallCol
                 anchors.fill: parent
-                anchors.margins: 14
+                anchors.margins: 12
                 spacing: 10
 
                 GridLayout {
                     Layout.fillWidth: true
-                    columns: 4
-                    columnSpacing: 12
-                    rowSpacing: 12
+                    columns: pageColumn.width < 490 ? 2 : (pageColumn.width < 590 ? 3 : 4)
+                    columnSpacing: 10
+                    rowSpacing: 10
 
                     Repeater {
-                        model: typeof bridge !== "undefined" ? bridge.wallpapers : []
+                        model: (typeof bridge !== "undefined") ? bridge.wallpapers : []
 
                         delegate: Rectangle {
                             id: wallpaperTile
                             Layout.fillWidth: true
                             Layout.preferredHeight: 82
                             radius: 8
-                            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.wallpaperIndex === index
+                            readonly property bool isSelected: root.curWallIdx === index
                             readonly property bool isDynPair: modelData.isDynamic === true && modelData.lightPath && modelData.darkPath
                             border.color: isSelected ? root.acc.primary : root.pal.borderHairline
                             border.width: isSelected ? 2 : 1
                             color: modelData.previewColor || root.pal.bgSidebar
                             clip: true
 
-                            // Base layer: Dark variant for dynamic pairs (also visible behind Canvas while loading),
-                            // or standalone static image
                             Image {
                                 anchors.fill: parent
                                 source: wallpaperTile.isDynPair
@@ -291,7 +530,6 @@ ScrollView {
                                 cache: true
                             }
 
-                            // Crisp diagonal split preview (Daylight top-left / Dusk bottom-right)
                             Canvas {
                                 id: splitCanvas
                                 anchors.fill: parent
@@ -299,9 +537,7 @@ ScrollView {
                                 readonly property string lightUrl: wallpaperTile.isDynPair ? ("file://" + modelData.lightPath) : ""
 
                                 function reloadLight() {
-                                    if (lightUrl.length > 0) {
-                                        loadImage(lightUrl);
-                                    }
+                                    if (lightUrl.length > 0) loadImage(lightUrl)
                                 }
 
                                 Component.onCompleted: reloadLight()
@@ -311,41 +547,36 @@ ScrollView {
                                 onHeightChanged: if (height > 0) requestPaint()
 
                                 onPaint: {
-                                    var ctx = getContext("2d");
-                                    ctx.clearRect(0, 0, width, height);
-                                    if (lightUrl.length === 0 || !isImageLoaded(lightUrl)) {
-                                        return;
-                                    }
-                                    var w = width;
-                                    var h = height;
-                                    var topCut = w * 0.60;
-                                    var botCut = w * 0.40;
+                                    var ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    if (lightUrl.length === 0 || !isImageLoaded(lightUrl)) return
+                                    var w = width
+                                    var h = height
+                                    var topCut = w * 0.60
+                                    var botCut = w * 0.40
 
-                                    ctx.save();
-                                    ctx.beginPath();
-                                    ctx.moveTo(0, 0);
-                                    ctx.lineTo(topCut, 0);
-                                    ctx.lineTo(botCut, h);
-                                    ctx.lineTo(0, h);
-                                    ctx.closePath();
-                                    ctx.clip();
-                                    // PreserveAspectCrop geometry matching full tile
-                                    ctx.drawImage(lightUrl, 0, 0, w, h);
-                                    ctx.restore();
+                                    ctx.save()
+                                    ctx.beginPath()
+                                    ctx.moveTo(0, 0)
+                                    ctx.lineTo(topCut, 0)
+                                    ctx.lineTo(botCut, h)
+                                    ctx.lineTo(0, h)
+                                    ctx.closePath()
+                                    ctx.clip()
+                                    ctx.drawImage(lightUrl, 0, 0, w, h)
+                                    ctx.restore()
 
-                                    // Crisp diagonal divider hairline between Daylight & Dusk
-                                    ctx.save();
-                                    ctx.beginPath();
-                                    ctx.moveTo(topCut, 0);
-                                    ctx.lineTo(botCut, h);
-                                    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-                                    ctx.lineWidth = 1.5;
-                                    ctx.stroke();
-                                    ctx.restore();
+                                    ctx.save()
+                                    ctx.beginPath()
+                                    ctx.moveTo(topCut, 0)
+                                    ctx.lineTo(botCut, h)
+                                    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)"
+                                    ctx.lineWidth = 1.5
+                                    ctx.stroke()
+                                    ctx.restore()
                                 }
                             }
 
-                            // Dynamic Pair pill badge
                             Rectangle {
                                 visible: wallpaperTile.isDynPair
                                 anchors.top: parent.top
@@ -368,12 +599,11 @@ ScrollView {
                                 }
                             }
 
-                            // Bottom gradient scrim for text readability
                             Rectangle {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
-                                height: 26
+                                height: 24
                                 gradient: Gradient {
                                     GradientStop { position: 0.0; color: "transparent" }
                                     GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.78) }
@@ -386,7 +616,7 @@ ScrollView {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: modelData.name
                                 color: "#ffffff"
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.sp(11)
                                 font.weight: isSelected ? Font.Bold : Font.Medium
                                 elide: Text.ElideRight
                                 width: parent.width - 8
@@ -396,11 +626,7 @@ ScrollView {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (typeof bridge !== "undefined") {
-                                        bridge.setSelectedWallpaperIndex(index);
-                                    }
-                                }
+                                onClicked: if (typeof bridge !== "undefined") bridge.setSelectedWallpaperIndex(index)
                             }
                         }
                     }

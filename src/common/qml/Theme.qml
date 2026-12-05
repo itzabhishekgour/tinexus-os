@@ -11,6 +11,11 @@ QtObject {
 
     // ── Motion & Accessibility ──────────────────────────────────
     property bool reducedMotion: false
+    property real fontScale: 1.0
+
+    function sp(px) {
+        return Math.max(9, Math.round(px * root.fontScale))
+    }
 
     readonly property var motion: ({
         reducedMotion: root.reducedMotion,

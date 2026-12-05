@@ -13,6 +13,7 @@ struct PlatformSettings {
     std::string theme{"dark"};
     std::string accent_color{"#4E88EB"};
     int accent_index{0};
+    int font_size_idx{1};
     float blur_opacity{0.85f};
 
     // Wallpaper

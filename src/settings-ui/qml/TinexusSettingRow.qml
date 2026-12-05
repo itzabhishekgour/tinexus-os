@@ -9,7 +9,7 @@ Item {
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     Layout.fillWidth: true
-    implicitHeight: subtitle.length > 0 ? 42 : 38
+    implicitHeight: Math.round((subtitle.length > 0 ? 42 : 38) * Math.max(1.0, Theme.fontScale))
     height: implicitHeight
 
     property string title: ""
@@ -51,7 +51,7 @@ Item {
             Text {
                 text: root.title
                 color: root.pal.textPrimary
-                font.pixelSize: 13
+                font.pixelSize: Theme.sp(13)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
                 Layout.fillWidth: true
@@ -61,7 +61,7 @@ Item {
                 visible: root.subtitle.length > 0
                 text: root.subtitle
                 color: root.pal.textSecondary
-                font.pixelSize: 11
+                font.pixelSize: Theme.sp(11)
                 font.weight: Font.Normal
                 elide: Text.ElideRight
                 Layout.fillWidth: true

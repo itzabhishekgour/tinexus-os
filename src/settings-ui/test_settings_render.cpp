@@ -128,7 +128,23 @@ int main(int argc, char* argv[]) {
         bridge.setThemeMode(QStringLiteral("dark"));
         if (!settleToastAndCapture("settings_display_dark.png", "setting_display_dark.png")) return 1;
 
+        // 2b. Appearance Variants (Light, Dark, Compact, Wallpaper Picker Modal)
+        bridge.selectPage(2);
+        if (!settleToastAndCapture("settings_appearance_dark.png", "setting_appearance_dark.png")) return 1;
+
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_appearance_light.png", "setting_appearance_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_appearance_compact.png", "setting_appearance_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.pickWallpaperFile();
+        if (!save_page("settings_appearance_picker.png", "setting_appearance_picker.png")) return 1;
+        bridge.closeWallpaperPicker();
+
         bridge.setThemeMode(origDark ? QStringLiteral("dark") : QStringLiteral("light"));
+        bridge.selectPage(0);
     }
 
     // 1b. Sound Page

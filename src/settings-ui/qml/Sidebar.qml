@@ -351,7 +351,7 @@ Rectangle {
                                         text: modelData.name
                                         color: navRowWrap.isSelected ? root.acc.btn_text : root.pal.textPrimary
                                         font.family: "Inter"
-                                        font.pixelSize: 13
+                                        font.pixelSize: Theme.sp(13)
                                         font.weight: navRowWrap.isSelected ? Font.DemiBold : Font.Normal
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight

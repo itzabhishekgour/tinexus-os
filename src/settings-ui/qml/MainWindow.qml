@@ -27,6 +27,12 @@ ApplicationWindow {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
+    Binding {
+        target: Theme
+        property: "fontScale"
+        value: (typeof bridge !== "undefined") ? bridge.fontScale : 1.0
+    }
+
     function getPageTitle(pageIndex) {
         switch (pageIndex) {
             case 0: return "Displays"
@@ -217,7 +223,7 @@ ApplicationWindow {
                             Text {
                                 text: window.getPageTitle(typeof bridge !== "undefined" ? bridge.currentPage : 0)
                                 color: window.pal.textPrimary
-                                font.pixelSize: 15
+                                font.pixelSize: Theme.sp(15)
                                 font.weight: Font.DemiBold
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -281,6 +287,13 @@ ApplicationWindow {
         id: wifiModal
         anchors.fill: parent
         z: 200
+    }
+
+    // ── Native Tinexus Wallpaper Picker Modal ──────────────────────────────
+    WallpaperPickerModal {
+        id: wallpaperPickerModal
+        anchors.fill: parent
+        z: 205
     }
 
     // ── System Report Sheet Modal ──────────────────────────────────────────

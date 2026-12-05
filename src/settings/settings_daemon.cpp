@@ -110,6 +110,8 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         r = sd_bus_message_append(reply, "v", "s", resolved_hex.c_str());
     } else if (k == "accent_index") {
         r = sd_bus_message_append(reply, "v", "i", settings.accent_index);
+    } else if (k == "font_size_idx") {
+        r = sd_bus_message_append(reply, "v", "i", settings.font_size_idx);
     } else if (k == "scale" || k == "display_scale" || k == "displayscale") {
         r = sd_bus_message_append(reply, "v", "d", static_cast<double>(settings.display_scale));
     } else if (k == "dock_icon_size") {
@@ -240,6 +242,7 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
             settings.accent_color = tinexus::common::accent_variant(idx, dm).primary;
         }
         else if (k == "selected_wallpaper_idx") settings.selected_wallpaper_idx = val;
+        else if (k == "font_size_idx") settings.font_size_idx = std::clamp(val, 0, 3);
         else if (k == "display_scale_idx") {
             settings.display_scale_idx = val;
             static constexpr float scales[] = {1.0f, 1.25f, 1.5f, 2.0f};
@@ -520,6 +523,8 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
     auto emit_typed_signal = [&](const char* path, const char* iface) {
         if (category == "accent_index") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.accent_index);
+        } else if (category == "font_size_idx") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.font_size_idx);
         } else if (category == "display_scale_idx") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.display_scale_idx);
         } else if (category == "battery_pct_mode") {

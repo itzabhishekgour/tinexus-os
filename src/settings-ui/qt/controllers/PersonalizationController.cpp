@@ -11,8 +11,6 @@
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 #include <QtGui/QImage>
-#include <QtWidgets/QApplication>
-#include <QtWidgets/QFileDialog>
 #include <algorithm>
 #include <unordered_set>
 
@@ -20,6 +18,13 @@ namespace tinexus::settings_ui {
 
 namespace {
 constexpr int ACCENT_COUNT = static_cast<int>(tinexus::common::kTinexusAccentSwatches.size());
+constexpr double kFontScales[] = {0.90, 1.00, 1.12, 1.25};
+
+QString formatFileSize(qint64 bytes) {
+    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(bytes / 1024);
+    return QStringLiteral("%1 MB").arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1));
+}
 
 QString prettifyWallpaperName(const QString& baseName) {
     QString clean = baseName;
@@ -67,6 +72,29 @@ PersonalizationController::PersonalizationController(QObject* parent)
 
 bool PersonalizationController::darkMode() const {
     return tinexus::common::resolve_dark_mode_for_theme(m_themeMode.toStdString());
+}
+
+double PersonalizationController::fontScale() const {
+    return kFontScales[std::clamp(m_fontSizeIndex, 0, 3)];
+}
+
+void PersonalizationController::setFontSizeIndexSilent(int index) {
+    index = std::clamp(index, 0, 3);
+    if (m_fontSizeIndex != index) {
+        m_fontSizeIndex = index;
+        emit fontSizeIndexChanged();
+    }
+}
+
+void PersonalizationController::setFontSizeIndex(int index) {
+    index = std::clamp(index, 0, 3);
+    if (m_fontSizeIndex != index) {
+        m_fontSizeIndex = index;
+        emit fontSizeIndexChanged();
+        static constexpr const char* kFontLabels[] = {"Small", "Default", "Large", "Larger"};
+        emit toastRequested(QStringLiteral("Text size set to %1").arg(QString::fromLatin1(kFontLabels[index])), false);
+        emit settingModified(QStringLiteral("font_size_idx"), index);
+    }
 }
 
 QString PersonalizationController::accentColor() const {
@@ -326,36 +354,105 @@ void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
     emit toastRequested(QStringLiteral("Added wallpaper to library"), false);
 }
 
+void PersonalizationController::populatePickerPlaces() {
+    m_pickerPlaces.clear();
+    auto addPlace = [&](const QString& label, const QString& icon, const QString& path) {
+        if (!path.isEmpty() && QFileInfo::exists(path) && QFileInfo(path).isDir()) {
+            QVariantMap p;
+            p[QStringLiteral("label")] = label;
+            p[QStringLiteral("icon")] = icon;
+            p[QStringLiteral("path")] = QDir(path).canonicalPath();
+            m_pickerPlaces.append(p);
+        }
+    };
+    const QString homeDir = QDir::homePath();
+    addPlace(QStringLiteral("Pictures"), QStringLiteral("folder-pictures"),
+             QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+    addPlace(QStringLiteral("Downloads"), QStringLiteral("folder-download"),
+             QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+    addPlace(QStringLiteral("Home"), QStringLiteral("user-home"), homeDir);
+    addPlace(QStringLiteral("Wallpapers"), QStringLiteral("preferences-desktop-wallpaper"),
+             QStringLiteral("/usr/share/tinexus/wallpapers"));
+    if (m_pickerPlaces.isEmpty()) {
+        addPlace(QStringLiteral("Wallpapers"), QStringLiteral("preferences-desktop-wallpaper"),
+                 QStringLiteral("assets/wallpaper"));
+    }
+}
+
+void PersonalizationController::openPickerDir(const QString& path) {
+    QDir dir(path);
+    if (!dir.exists() || !dir.isReadable()) {
+        dir = QDir(QDir::homePath());
+    }
+    const QString canonical = dir.canonicalPath().isEmpty() ? dir.absolutePath() : dir.canonicalPath();
+    m_pickerCurrentDir = canonical;
+    m_pickerDirName = dir.dirName().isEmpty() ? QStringLiteral("/") : dir.dirName();
+    m_pickerCanGoUp = (canonical != QStringLiteral("/"));
+
+    m_pickerEntries.clear();
+    const QFileInfoList dirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
+                                                 QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo& fi : dirs) {
+        QVariantMap item;
+        item[QStringLiteral("name")] = fi.fileName();
+        item[QStringLiteral("path")] = fi.absoluteFilePath();
+        item[QStringLiteral("isDir")] = true;
+        item[QStringLiteral("sizeText")] = QStringLiteral("Folder");
+        m_pickerEntries.append(item);
+    }
+
+    const QStringList imgFilters = {
+        QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+        QStringLiteral("*.jpeg"), QStringLiteral("*.webp"),
+        QStringLiteral("*.bmp")
+    };
+    const QFileInfoList files = dir.entryInfoList(imgFilters, QDir::Files | QDir::Readable,
+                                                  QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo& fi : files) {
+        QVariantMap item;
+        item[QStringLiteral("name")] = fi.fileName();
+        item[QStringLiteral("path")] = fi.absoluteFilePath();
+        item[QStringLiteral("isDir")] = false;
+        item[QStringLiteral("sizeText")] = formatFileSize(fi.size());
+        m_pickerEntries.append(item);
+    }
+    emit wallpaperPickerChanged();
+}
+
+void PersonalizationController::goPickerUp() {
+    if (m_pickerCurrentDir.isEmpty()) return;
+    QDir dir(m_pickerCurrentDir);
+    if (dir.cdUp()) {
+        openPickerDir(dir.absolutePath());
+    }
+}
+
+void PersonalizationController::selectPickerFile(const QString& path) {
+    if (path.isEmpty() || !QFileInfo::exists(path)) return;
+    m_wallpaperPickerOpen = false;
+    emit wallpaperPickerChanged();
+    importAndSelectWallpaper(QUrl::fromLocalFile(path));
+}
+
+void PersonalizationController::closeWallpaperPicker() {
+    if (m_wallpaperPickerOpen) {
+        m_wallpaperPickerOpen = false;
+        emit wallpaperPickerChanged();
+    }
+}
+
 void PersonalizationController::pickWallpaperFile() {
+    populatePickerPlaces();
     QString startDir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     if (startDir.isEmpty() || !QFileInfo::exists(startDir)) {
         startDir = QDir::homePath();
     }
-
-    // Use Qt's instant non-native Wayland QFileDialog to bypass slow/missing xdg-desktop-portal hangs
-    QFileDialog dlg(nullptr, QStringLiteral("Choose Desktop Wallpaper"), startDir,
-                    QStringLiteral("Image Files (*.png *.jpg *.jpeg *.webp *.bmp);;All Files (*)"));
-    dlg.setOption(QFileDialog::DontUseNativeDialog, true);
-    dlg.setFileMode(QFileDialog::ExistingFile);
-    const bool isDark = darkMode();
-    const QString bgCol = isDark ? QStringLiteral("#191816") : QStringLiteral("#F4F3EF");
-    const QString cardCol = isDark ? QStringLiteral("#242320") : QStringLiteral("#FFFFFF");
-    const QString textCol = isDark ? QStringLiteral("#F4F2ED") : QStringLiteral("#1A1917");
-    const QString borderCol = isDark ? QStringLiteral("#33312D") : QStringLiteral("#DEDCD5");
-    const QString btnBg = isDark ? QStringLiteral("#2E2C28") : QStringLiteral("#EAE8E2");
-    dlg.setStyleSheet(QStringLiteral(
-        "QDialog, QWidget { background-color: %1; color: %3; }"
-        "QLineEdit, QTreeView, QListView, QComboBox { background-color: %2; color: %3; border: 1px solid %4; border-radius: 6px; padding: 4px; }"
-        "QPushButton { background-color: %5; color: %3; border: 1px solid %4; border-radius: 6px; padding: 6px 14px; }"
-        "QPushButton:hover { background-color: %6; color: %7; }"
-    ).arg(bgCol, cardCol, textCol, borderCol, btnBg, accentColor(), accentBtnText()));
-
-    if (dlg.exec() == QDialog::Accepted) {
-        const QList<QUrl> urls = dlg.selectedUrls();
-        if (!urls.isEmpty()) {
-            importAndSelectWallpaper(urls.first());
-        }
+    if (startDir.isEmpty() || !QFileInfo::exists(startDir)) {
+        startDir = QStringLiteral("/usr/share/tinexus/wallpapers");
     }
+    openPickerDir(startDir);
+    m_wallpaperPickerOpen = true;
+    emit wallpaperPickerChanged();
 }
 
 void PersonalizationController::scanWallpapers() {
