@@ -81,6 +81,8 @@ void SettingsBridge::initControllers() {
     connect(m_network.get(), &NetworkController::networkInterfacesChanged, this, &SettingsBridge::networkInterfacesChanged);
     connect(m_network.get(), &NetworkController::ethernetDevicesChanged, this, &SettingsBridge::ethernetDevicesChanged);
     connect(m_network.get(), &NetworkController::wifiNetworksChanged, this, &SettingsBridge::wifiNetworksChanged);
+    connect(m_network.get(), &NetworkController::savedWifiNetworksChanged, this, &SettingsBridge::savedWifiNetworksChanged);
+    connect(m_network.get(), &NetworkController::wifiDetailsChanged, this, &SettingsBridge::wifiDetailsChanged);
     connect(m_network.get(), &NetworkController::askToJoinModeChanged, this, &SettingsBridge::askToJoinModeChanged);
     connect(m_network.get(), &NetworkController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_network.get(), &NetworkController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
@@ -88,6 +90,7 @@ void SettingsBridge::initControllers() {
     // Bluetooth
     connect(m_bluetooth.get(), &BluetoothController::bluetoothStateChanged, this, &SettingsBridge::bluetoothStateChanged);
     connect(m_bluetooth.get(), &BluetoothController::devicesChanged, this, &SettingsBridge::bluetoothDevicesChanged);
+    connect(m_bluetooth.get(), &BluetoothController::pairPromptChanged, this, &SettingsBridge::bluetoothPairPromptChanged);
     connect(m_bluetooth.get(), &BluetoothController::toastRequested, this, &SettingsBridge::toastNotification);
 
     // System & Power
@@ -116,6 +119,7 @@ void SettingsBridge::initControllers() {
 
     // Users
     connect(m_users.get(), &UsersController::usersChanged, this, &SettingsBridge::systemUsersChanged);
+    connect(m_users.get(), &UsersController::userProfileUpdated, m_about.get(), &AboutController::refreshUserInfo);
     connect(m_users.get(), &UsersController::toastRequested, this, &SettingsBridge::toastNotification);
 
     // About & User

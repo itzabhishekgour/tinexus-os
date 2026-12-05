@@ -144,6 +144,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("tinexus-settings"));
     app.setApplicationDisplayName(QStringLiteral("Tinexus Settings"));
+    app.setApplicationVersion(QString::fromUtf8(tinexus::VERSION_STRING.data(), tinexus::VERSION_STRING.size()));
     app.setDesktopFileName(tinexus::common::dbus::qapp_id::Settings());
 
     tinexus::settings_ui::SettingsBridge bridge;

@@ -143,6 +143,137 @@ int main(int argc, char* argv[]) {
         if (!save_page("settings_appearance_picker.png", "setting_appearance_picker.png")) return 1;
         bridge.closeWallpaperPicker();
 
+        // 2c. Sound Variants (Light, Dark, Compact)
+        bridge.selectPage(1);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_sound_light.png", "setting_sound_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_sound_compact.png", "setting_sound_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_sound_dark.png", "setting_sound_dark.png")) return 1;
+
+        // 2d. RestInTray Variants (Light, Dark, Compact)
+        bridge.selectPage(10);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_restintray_light.png", "setting_restintray_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_restintray_compact.png", "setting_restintray_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_restintray_dark.png", "setting_restintray_dark.png")) return 1;
+
+        // 2e. Battery & Power Variants (Light, Dark, Compact)
+        bridge.selectPage(4);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_power_light.png", "setting_power_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_power_compact.png", "setting_power_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_power_dark.png", "setting_power_dark.png")) return 1;
+
+        // 2f. Keyboard Shortcuts Variants (Light, Dark, Compact)
+        bridge.selectPage(5);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_keyboard_light.png", "setting_keyboard_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_keyboard_compact.png", "setting_keyboard_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_keyboard_dark.png", "setting_keyboard_dark.png")) return 1;
+
+        // 2g. Network Variants (Wi-Fi Slot 0 Left + Ethernet Slot 1 Right in Light, Dark, Compact)
+        bridge.selectPage(3);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (QObject* netPage = window->findChild<QObject*>(QStringLiteral("networkPage"))) {
+            QMetaObject::invokeMethod(netPage, "setNetworkSlot", Q_ARG(QVariant, 0));
+        }
+        if (!settleToastAndCapture("settings_network_wifi_light.png", "setting_network_wifi_light.png")) return 1;
+
+        if (QObject* netPage = window->findChild<QObject*>(QStringLiteral("networkPage"))) {
+            QMetaObject::invokeMethod(netPage, "setNetworkSlot", Q_ARG(QVariant, 1));
+            if (!save_page("settings_network_eth_light.png", "setting_network_eth_light.png")) return 1;
+        }
+
+        window->resize(740, 480);
+        if (!save_page("settings_network_eth_compact.png", "setting_network_eth_compact.png")) return 1;
+        if (QObject* netPage = window->findChild<QObject*>(QStringLiteral("networkPage"))) {
+            QMetaObject::invokeMethod(netPage, "setNetworkSlot", Q_ARG(QVariant, 0));
+            if (!save_page("settings_network_wifi_compact.png", "setting_network_wifi_compact.png")) return 1;
+        }
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_network_wifi_dark.png", "setting_network_wifi_dark.png")) return 1;
+        if (QObject* netPage = window->findChild<QObject*>(QStringLiteral("networkPage"))) {
+            QMetaObject::invokeMethod(netPage, "setNetworkSlot", Q_ARG(QVariant, 1));
+            if (!save_page("settings_network_eth_dark.png", "setting_network_eth_dark.png")) return 1;
+            const auto eths = bridge.ethernetDevices();
+            if (!eths.isEmpty()) {
+                QMetaObject::invokeMethod(netPage, "openEthernetDetails", Q_ARG(QVariant, eths.first()));
+                if (!save_page("settings_network_properties_modal.png", "setting_network_properties_modal.png")) return 1;
+                QMetaObject::invokeMethod(netPage, "closeDetailsPopup");
+            }
+            QMetaObject::invokeMethod(netPage, "setNetworkSlot", Q_ARG(QVariant, 0));
+        }
+
+        // 2h. Bluetooth Variants (Light, Dark, Compact)
+        bridge.selectPage(8);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_bluetooth_light.png", "setting_bluetooth_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_bluetooth_compact.png", "setting_bluetooth_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_bluetooth_dark.png", "setting_bluetooth_dark.png")) return 1;
+
+        // 2i. Users & Accounts Variants (Light, Dark, Compact)
+        bridge.selectPage(9);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_users_light.png", "setting_users_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_users_compact.png", "setting_users_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_users_dark.png", "setting_users_dark.png")) return 1;
+
+        // 2j. Privacy & Security Variants (Light, Dark, Compact)
+        bridge.selectPage(6);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_privacy_light.png", "setting_privacy_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_privacy_compact.png", "setting_privacy_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_privacy_dark.png", "setting_privacy_dark.png")) return 1;
+
+        // 2k. General / About Variants (Light, Dark, Compact)
+        bridge.selectPage(7);
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_general_light.png", "setting_general_light.png")) return 1;
+
+        window->resize(740, 480);
+        if (!save_page("settings_general_compact.png", "setting_general_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_general_dark.png", "setting_general_dark.png")) return 1;
+
         bridge.setThemeMode(origDark ? QStringLiteral("dark") : QStringLiteral("light"));
         bridge.selectPage(0);
     }

@@ -461,9 +461,9 @@ Rectangle {
 
             Text {
                 Layout.alignment: Qt.AlignHCenter
-                text: "Tinexus OS v" + (typeof bridge !== "undefined" && bridge.platformVersion.length > 0 ? bridge.platformVersion : "0.1.0")
+                text: "Tinexus Settings v" + ((typeof bridge !== "undefined" && bridge.appVersion && bridge.appVersion.length > 0) ? bridge.appVersion : "0.1.0")
                 color: root.pal.textSecondary
-                font.pixelSize: 11
+                font.pixelSize: Theme.sp(11)
             }
         }
     }

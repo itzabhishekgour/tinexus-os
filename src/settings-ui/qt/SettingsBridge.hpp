@@ -93,15 +93,25 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY networkInterfacesChanged)
     Q_PROPERTY(QVariantList ethernetDevices READ ethernetDevices NOTIFY ethernetDevicesChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
+    Q_PROPERTY(QVariantList savedWifiNetworks READ savedWifiNetworks NOTIFY savedWifiNetworksChanged)
+    Q_PROPERTY(QString wifiGateway READ wifiGateway NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QString wifiDns READ wifiDns NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QString wifiMac READ wifiMac NOTIFY wifiDetailsChanged)
+    Q_PROPERTY(QVariantMap wifiDetails READ wifiDetails NOTIFY wifiDetailsChanged)
     Q_PROPERTY(int askToJoinMode READ askToJoinMode WRITE setAskToJoinMode NOTIFY askToJoinModeChanged)
 
     // ── Bluetooth ─────────────────────────────────────────────────────────
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothStateChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled WRITE setBluetoothEnabled NOTIFY bluetoothStateChanged)
+    Q_PROPERTY(bool bluetoothDiscoverable READ bluetoothDiscoverable WRITE setBluetoothDiscoverable NOTIFY bluetoothStateChanged)
     Q_PROPERTY(bool bluetoothScanning READ bluetoothScanning NOTIFY bluetoothStateChanged)
     Q_PROPERTY(QString bluetoothAdapterName READ bluetoothAdapterName NOTIFY bluetoothStateChanged)
     Q_PROPERTY(QString bluetoothConnectingAddress READ bluetoothConnectingAddress NOTIFY bluetoothStateChanged)
     Q_PROPERTY(QString bluetoothErrorMessage READ bluetoothErrorMessage NOTIFY bluetoothStateChanged)
+    Q_PROPERTY(bool bluetoothPairPromptOpen READ bluetoothPairPromptOpen NOTIFY bluetoothPairPromptChanged)
+    Q_PROPERTY(QString bluetoothPairDeviceName READ bluetoothPairDeviceName NOTIFY bluetoothPairPromptChanged)
+    Q_PROPERTY(QString bluetoothPairMode READ bluetoothPairMode NOTIFY bluetoothPairPromptChanged)
+    Q_PROPERTY(QString bluetoothPairCode READ bluetoothPairCode NOTIFY bluetoothPairPromptChanged)
     Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothDevicesChanged)
 
     // ── System & Power ────────────────────────────────────────────────────
@@ -125,6 +135,9 @@ class SettingsBridge : public QObject {
     // ── Privacy & Security ────────────────────────────────────────────────
     Q_PROPERTY(QVariantList unverifiedApps READ unverifiedApps NOTIFY unverifiedAppsChanged)
     Q_PROPERTY(int unverifiedAppsCount READ unverifiedAppsCount NOTIFY unverifiedAppsChanged)
+    Q_PROPERTY(int auditedAppsCount READ auditedAppsCount NOTIFY unverifiedAppsChanged)
+    Q_PROPERTY(int trustedOverridesCount READ trustedOverridesCount NOTIFY unverifiedAppsChanged)
+    Q_PROPERTY(bool rootKeyPresent READ rootKeyPresent NOTIFY unverifiedAppsChanged)
     Q_PROPERTY(bool guardEnabled READ guardEnabled WRITE setGuardEnabled NOTIFY securityPolicyChanged)
     Q_PROPERTY(bool sandboxEnabled READ sandboxEnabled WRITE setSandboxEnabled NOTIFY securityPolicyChanged)
 
@@ -139,6 +152,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString displayInfo READ displayInfo NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString graphicsEngine READ graphicsEngine NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString platformVersion READ platformVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString osReleaseVersion READ osReleaseVersion NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString deviceHostname READ deviceHostname NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString systemReportText READ systemReportText NOTIFY systemReportChanged)
@@ -233,15 +247,25 @@ public:
     QVariantList networkInterfaces() const { return m_network->networkInterfaces(); }
     QVariantList ethernetDevices() const { return m_network->ethernetDevices(); }
     QVariantList wifiNetworks() const { return m_network->wifiNetworks(); }
+    QVariantList savedWifiNetworks() const { return m_network->savedWifiNetworks(); }
+    QString wifiGateway() const { return m_network->wifiGateway(); }
+    QString wifiDns() const { return m_network->wifiDns(); }
+    QString wifiMac() const { return m_network->wifiMac(); }
+    QVariantMap wifiDetails() const { return m_network->wifiDetails(); }
     int askToJoinMode() const { return m_network->askToJoinMode(); }
 
     // Bluetooth
     bool bluetoothAvailable() const { return m_bluetooth->bluetoothAvailable(); }
     bool bluetoothEnabled() const { return m_bluetooth->bluetoothEnabled(); }
+    bool bluetoothDiscoverable() const { return m_bluetooth->bluetoothDiscoverable(); }
     bool bluetoothScanning() const { return m_bluetooth->isScanning(); }
     QString bluetoothAdapterName() const { return m_bluetooth->adapterName(); }
     QString bluetoothConnectingAddress() const { return m_bluetooth->connectingAddress(); }
     QString bluetoothErrorMessage() const { return m_bluetooth->errorMessage(); }
+    bool bluetoothPairPromptOpen() const { return m_bluetooth->pairPromptOpen(); }
+    QString bluetoothPairDeviceName() const { return m_bluetooth->pairPromptDeviceName(); }
+    QString bluetoothPairMode() const { return m_bluetooth->pairPromptMode(); }
+    QString bluetoothPairCode() const { return m_bluetooth->pairPromptCode(); }
     QVariantList bluetoothDevices() const { return m_bluetooth->devices(); }
 
     // System
@@ -265,6 +289,9 @@ public:
     // Privacy
     QVariantList unverifiedApps() const { return m_privacy->unverifiedApps(); }
     int unverifiedAppsCount() const { return m_privacy->unverifiedAppsCount(); }
+    int auditedAppsCount() const { return m_privacy->auditedAppsCount(); }
+    int trustedOverridesCount() const { return m_privacy->trustedOverridesCount(); }
+    bool rootKeyPresent() const { return m_privacy->rootKeyPresent(); }
     bool guardEnabled() const { return m_privacy->guardEnabled(); }
     bool sandboxEnabled() const { return m_privacy->sandboxEnabled(); }
 
@@ -279,6 +306,7 @@ public:
     QString displayInfo() const { return m_about->displayInfo(); }
     QString graphicsEngine() const { return m_about->graphicsEngine(); }
     QString platformVersion() const { return m_about->platformVersion(); }
+    QString appVersion() const { return m_about->platformVersion(); }
     QString osReleaseVersion() const { return m_about->osReleaseVersion(); }
     QString deviceHostname() const { return m_about->deviceHostname(); }
     QString systemReportText() const { return m_about->systemReportText(); }
@@ -352,6 +380,7 @@ public slots:
     void triggerWifiScan() { m_network->triggerWifiScan(); }
     void connectWifi(const QString& ssid, const QString& password) { m_network->connectWifi(ssid, password); }
     void disconnectWifi() { m_network->disconnectWifi(); }
+    void forgetWifi(const QString& ssid) { m_network->forgetWifi(ssid); }
     void setAskToJoinMode(int mode) { m_network->setAskToJoinMode(mode); }
     void connectEthernet(const QString& device) { m_network->connectEthernet(device); }
     void disconnectEthernet(const QString& device) { m_network->disconnectEthernet(device); }
@@ -360,12 +389,14 @@ public slots:
 
     // Bluetooth
     void setBluetoothEnabled(bool enabled) { m_bluetooth->setBluetoothEnabled(enabled); }
+    void setBluetoothDiscoverable(bool discoverable) { m_bluetooth->setBluetoothDiscoverable(discoverable); }
     void startBluetoothDiscovery() { m_bluetooth->startDiscovery(); }
     void stopBluetoothDiscovery() { m_bluetooth->stopDiscovery(); }
     void refreshBluetoothDevices() { m_bluetooth->refreshDevices(); }
     void pairBluetoothDevice(const QString& address) { m_bluetooth->pairAndConnect(address); }
     void disconnectBluetoothDevice(const QString& address) { m_bluetooth->disconnectDevice(address); }
     void removeBluetoothDevice(const QString& address) { m_bluetooth->removeDevice(address); }
+    void respondBluetoothPairing(bool accept, const QString& code = QString()) { m_bluetooth->respondToPairing(accept, code); }
 
     // System
     void setScreenTimeoutMin(int min) { m_system->setScreenTimeoutMin(min); }
@@ -394,6 +425,7 @@ public slots:
     void rescanApps() { m_privacy->rescanApps(); }
     void refreshUnverifiedApps() { m_privacy->rescanApps(); }
     void trustApp(const QString& hash) { m_privacy->trustApp(hash); }
+    void clearTrustedOverrides() { m_privacy->clearTrustedOverrides(); }
     void setGuardEnabled(bool enabled) { m_privacy->setGuardEnabled(enabled); }
     void setSandboxEnabled(bool enabled) { m_privacy->setSandboxEnabled(enabled); }
 
@@ -404,6 +436,12 @@ public slots:
     }
     void changeUserPassword(const QString& username, const QString& currentPassword, const QString& newPassword) {
         m_users->changePassword(username, currentPassword, newPassword);
+    }
+    void setUserAdmin(const QString& username, bool isAdmin) {
+        m_users->setUserAdmin(username, isAdmin);
+    }
+    void setUserFullName(const QString& username, const QString& fullName) {
+        m_users->setUserFullName(username, fullName);
     }
     void deleteUser(const QString& username) { m_users->deleteUser(username); }
 
@@ -481,10 +519,13 @@ signals:
     void networkInterfacesChanged();
     void ethernetDevicesChanged();
     void wifiNetworksChanged();
+    void savedWifiNetworksChanged();
+    void wifiDetailsChanged();
     void askToJoinModeChanged();
 
     void bluetoothStateChanged();
     void bluetoothDevicesChanged();
+    void bluetoothPairPromptChanged();
 
     void screenTimeoutMinChanged();
     void sleepAfterMinChanged();
