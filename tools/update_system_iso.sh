@@ -302,6 +302,13 @@ if [ -d /workspace/assets/icons/tinexus-file-icons ]; then
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
 fi
+if [ -d /workspace/assets/icons/tinexus-monitor-icons ]; then
+    rm -rf /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
+    mkdir -p /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
+    cp -rf /workspace/assets/icons/tinexus-monitor-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons/ 2>/dev/null || true
+    find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
+    find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
+fi
 if [ -f /workspace/data/applications/tinexus-settings.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
     cp -f /workspace/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop

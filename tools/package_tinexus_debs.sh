@@ -444,6 +444,10 @@ if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
     mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
     cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true
 fi
+if [ -d "$PROJECT_DIR/assets/icons/tinexus-monitor-icons" ]; then
+    mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-monitor-icons"
+    cp -rf "$PROJECT_DIR/assets/icons/tinexus-monitor-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-monitor-icons/" 2>/dev/null || true
+fi
 
 for dfile in tinexus-edit.desktop tinexus-photos.desktop tinexus-calc.desktop; do
     if [ -f "$PROJECT_DIR/data/applications/$dfile" ]; then

@@ -3,6 +3,7 @@
 // Verifies genuine Linux sysfs/procfs probes, sorting, safety, and QML engine
 // ============================================================================
 #include "MonitorBridge.hpp"
+#include "MonitorIconProvider.hpp"
 #include "monitor/process_controller.hpp"
 #include <common/PlatformServices.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
@@ -168,6 +169,7 @@ int main(int argc, char* argv[]) {
     std::cout << "[4] Verifying MonitorWindow.qml Loading...\n";
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImageProvider(QStringLiteral("monitoricon"), new tinexus::monitor::MonitorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("monitorBridge"), &bridge);
 
     const QString qmlPath = QStringLiteral("src/monitor/qml/MonitorWindow.qml");

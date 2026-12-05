@@ -2,6 +2,7 @@
 // main.cpp — tinexus-monitor (Qt6 / QML)
 // ============================================================================
 #include "MonitorBridge.hpp"
+#include "MonitorIconProvider.hpp"
 #include <common/logger.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
@@ -28,6 +29,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImageProvider(QStringLiteral("monitoricon"), new tinexus::monitor::MonitorIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("monitorBridge"), &monitorBridge);
 
     QString qmlPath;

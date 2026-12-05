@@ -223,6 +223,7 @@ public:
     Q_INVOKABLE QVariantMap inspectProcess(int pid);
     Q_INVOKABLE void closeInspectModal();
     Q_INVOKABLE bool restartService(const QString& name);
+    Q_INVOKABLE void copyText(const QString& text);
 
     bool darkMode() const { return m_darkMode; }
     QString accentColor() const { return m_accentColor; }

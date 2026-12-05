@@ -688,6 +688,11 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/usr/share/tinexus/monitor/qml /mnt/rootfs/usr/share/tinexus-monitor/qml
     cp -rf /workspace/src/monitor/qml/* /mnt/rootfs/usr/share/tinexus/monitor/qml/ 2>/dev/null || true
     cp -rf /workspace/src/monitor/qml/* /mnt/rootfs/usr/share/tinexus-monitor/qml/ 2>/dev/null || true
+    if [ -d /workspace/assets/icons/tinexus-monitor-icons ]; then
+        rm -rf /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
+        mkdir -p /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
+        cp -rf /workspace/assets/icons/tinexus-monitor-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons/ 2>/dev/null || true
+    fi
 
     mkdir -p /mnt/rootfs/etc/udev/rules.d /mnt/rootfs/etc/polkit-1/rules.d
     rm -f /mnt/rootfs/etc/udev/rules.d/99-tinexus-seat.rules

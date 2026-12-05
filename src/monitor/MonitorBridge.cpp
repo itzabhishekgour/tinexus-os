@@ -11,6 +11,8 @@
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtDBus/QDBusConnection>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 
 #include <dirent.h>
 #include <poll.h>
@@ -820,6 +822,12 @@ bool MonitorBridge::restartService(const QString& name) {
     }
     setActionError(QStringLiteral("Unknown service: %1").arg(name));
     return false;
+}
+
+void MonitorBridge::copyText(const QString& text) {
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
 }
 
 QString MonitorBridge::formatBytes(uint64_t bytes) {

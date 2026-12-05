@@ -27,6 +27,7 @@ set(MONITOR_COMMON_SRCS
     resource_monitor.cpp
     ProcessListModel.cpp
     ProcessListModel.hpp
+    MonitorIconProvider.hpp
 )
 
 add_executable(tinexus-monitor
@@ -34,6 +35,10 @@ add_executable(tinexus-monitor
     MonitorBridge.cpp
     MonitorBridge.hpp
     ${MONITOR_COMMON_SRCS}
+)
+
+target_compile_definitions(tinexus-monitor PRIVATE
+    TINEXUS_MONITOR_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-monitor-icons"
 )
 
 target_include_directories(tinexus-monitor PRIVATE
@@ -69,6 +74,10 @@ add_executable(test-monitor-live
     MonitorBridge.cpp
     MonitorBridge.hpp
     ${MONITOR_COMMON_SRCS}
+)
+
+target_compile_definitions(test-monitor-live PRIVATE
+    TINEXUS_MONITOR_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-monitor-icons"
 )
 
 target_include_directories(test-monitor-live PRIVATE
