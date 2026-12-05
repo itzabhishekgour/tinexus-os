@@ -1,5 +1,5 @@
 // ============================================================================
-// WifiQuickFlyout.qml — Inline Topbar Wi-Fi Quick Controls with JellyFluid
+// WifiQuickFlyout.qml — Flagship Control Center Wi-Fi Flyout with JellyFluid
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -8,31 +8,58 @@ import "../../common/qml"
 Item {
     id: root
     readonly property int shadowPad: 18
-    readonly property int cardWidth: 308
+    readonly property int cardWidth: 336
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    readonly property int listAreaHeight: {
-        if (!bridge || !bridge.wifiEnabled) return 76
-        var count = bridge.wifiNetworks ? bridge.wifiNetworks.length : 0
-        if (count === 0) return 76
-        var rowsH = Math.min(220, count * 44)
-        return passwordTargetSsid.length > 0 ? Math.min(276, rowsH + 62) : rowsH
-    }
+
+    readonly property bool wifiOn: typeof bridge !== "undefined" && bridge.wifiEnabled
+    readonly property bool wifiConn: typeof bridge !== "undefined" && bridge.wifiConnected && bridge.connectedSsid.length > 0
     readonly property bool ethConnected: typeof bridge !== "undefined" && bridge.ethernetConnected
-    readonly property int wiredBannerHeight: ethConnected ? 36 : 0
-    readonly property int cardHeight: 112 + wiredBannerHeight + listAreaHeight + ((typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0) ? 34 : 0)
 
     property string passwordTargetSsid: ""
     property string passwordText: ""
     property bool showPassword: false
-    property string statusHint: ""
+    property bool joinOtherOpen: false
+    property string hiddenSsidText: ""
+    property string hiddenPassText: ""
 
-    onPasswordTargetSsidChanged: {
+    readonly property var nearbyNetworks: {
+        if (typeof bridge === "undefined" || !bridge.wifiNetworks) return []
+        var out = []
+        for (var i = 0; i < bridge.wifiNetworks.length; ++i) {
+            var n = bridge.wifiNetworks[i]
+            if (n.connected === true) continue
+            out.push(n)
+        }
+        return out
+    }
+
+    onPasswordTargetSsidChanged: syncInputActive()
+    onJoinOtherOpenChanged: syncInputActive()
+
+    function syncInputActive() {
         if (typeof bridge !== "undefined" && typeof bridge.setWifiInputActive === "function") {
-            bridge.setWifiInputActive(passwordTargetSsid.length > 0)
+            bridge.setWifiInputActive(passwordTargetSsid.length > 0 || joinOtherOpen)
         }
     }
+
+    function iconForBars(b) {
+        if (b >= 4) return "network-wireless-signal-excellent-symbolic"
+        if (b === 3) return "network-wireless-signal-good-symbolic"
+        if (b === 2) return "network-wireless-signal-ok-symbolic"
+        return "network-wireless-signal-weak-symbolic"
+    }
+
+    readonly property int nearbyListHeight: {
+        if (!wifiOn) return 68
+        var cnt = nearbyNetworks.length
+        if (cnt === 0) return wifiConn ? 42 : 76
+        var baseH = Math.min(210, cnt * 42)
+        return passwordTargetSsid.length > 0 ? Math.min(268, baseH + 54) : baseH
+    }
+
+    readonly property int cardHeight: Math.round(mainCol.implicitHeight + 28)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -44,6 +71,9 @@ Item {
                 root.passwordTargetSsid = ""
                 root.passwordText = ""
                 root.showPassword = false
+                root.joinOtherOpen = false
+                root.hiddenSsidText = ""
+                root.hiddenPassText = ""
             }
         }
     }
@@ -58,22 +88,25 @@ Item {
         JellyFluid {
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.82 : 0.84
+            cornerRadius: 16
+            blurAmount: 30
+            fluidOpacity: root.isDark ? 0.86 : 0.90
             shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            topSpecularOpacity: root.isDark ? 0.16 : 0.45
         }
 
         ColumnLayout {
-            anchors.fill: parent
+            id: mainCol
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
             anchors.margins: 14
-            spacing: 8
+            spacing: 10
 
-            // ── Header: Title + Scan + Power Switch ───────────────────
+            // ── Header: Title + Scan Spinner + Power Switch ──────────
             RowLayout {
                 Layout.fillWidth: true
-                height: 26
+                height: 28
                 spacing: 8
 
                 ColumnLayout {
@@ -90,7 +123,9 @@ Item {
 
                     Text {
                         text: typeof bridge !== "undefined"
-                              ? (bridge.wifiScanning ? "Scanning networks..." : bridge.wifiStatusMessage)
+                              ? (bridge.wifiConnecting && bridge.connectingSsid.length > 0
+                                 ? ("Joining " + bridge.connectingSsid + "...")
+                                 : (bridge.wifiScanning ? "Scanning nearby networks..." : bridge.wifiStatusMessage))
                               : "Not connected"
                         color: root.pal.textSecondary
                         font.family: "Inter"
@@ -100,21 +135,35 @@ Item {
                     }
                 }
 
-                // Refresh / Rescan button
+                // Refresh / Rescan button with smooth spin while scanning
                 Rectangle {
-                    width: 24
-                    height: 24
-                    radius: 6
-                    visible: typeof bridge !== "undefined" && bridge.wifiEnabled
+                    width: 26
+                    height: 26
+                    radius: 13
+                    visible: root.wifiOn
                     color: rescanMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                     Image {
+                        id: scanIcon
                         anchors.centerIn: parent
                         width: 14
                         height: 14
+                        sourceSize.width: 28
+                        sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
-                        opacity: (typeof bridge !== "undefined" && bridge.wifiScanning) ? 0.5 : 0.9
+                        opacity: (typeof bridge !== "undefined" && bridge.wifiScanning) ? 0.95 : 0.78
                         source: "image://icon/view-refresh-symbolic?color=" + root.pal.textPrimary
+
+                        RotationAnimation on rotation {
+                            from: 0
+                            to: 360
+                            duration: 900
+                            loops: Animation.Infinite
+                            running: typeof bridge !== "undefined" && bridge.wifiScanning
+                            onRunningChanged: {
+                                if (!running) scanIcon.rotation = 0
+                            }
+                        }
                     }
 
                     MouseArea {
@@ -131,13 +180,11 @@ Item {
                 // Tactile Spring Toggle Switch
                 Rectangle {
                     id: wifiSwitch
-                    readonly property bool checked: typeof bridge !== "undefined" ? bridge.wifiEnabled : false
-                    width: 38
+                    readonly property bool checked: root.wifiOn
+                    width: 40
                     height: 22
                     radius: 11
-                    color: checked ? root.acc.primary : root.pal.borderHairline
-                    border.color: root.pal.borderSubtle
-                    border.width: 1
+                    color: checked ? root.acc.primary : (root.isDark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.16))
                     Behavior on color { ColorAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     Rectangle {
@@ -147,8 +194,6 @@ Item {
                         y: 2
                         x: wifiSwitch.checked ? (parent.width - width - 2) : 2
                         color: wifiSwitch.checked ? root.acc.btn_text : "#FFFFFF"
-                        border.color: Qt.rgba(0, 0, 0, root.isDark ? 0.22 : 0.16)
-                        border.width: 1
                         Behavior on x {
                             SpringAnimation { spring: 6.0; damping: 0.72; epsilon: 0.25 }
                         }
@@ -162,6 +207,7 @@ Item {
                                 root.passwordTargetSsid = ""
                                 root.passwordText = ""
                                 root.showPassword = false
+                                root.joinOtherOpen = false
                                 bridge.setWifiEnabled(!bridge.wifiEnabled)
                             }
                         }
@@ -169,17 +215,13 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
-
-            // ── Wired / USB Tethering Active Banner ───────────────────
+            // ── Active Wired / USB Tethering Pill ────────────────────
             Rectangle {
                 Layout.fillWidth: true
-                height: 30
-                radius: 8
+                height: 32
+                radius: 10
                 visible: root.ethConnected
-                color: root.isDark ? Qt.rgba(74 / 255.0, 222 / 255.0, 128 / 255.0, 0.14) : Qt.rgba(21 / 255.0, 128 / 255.0, 61 / 255.0, 0.10)
-                border.width: 1
-                border.color: root.pal.success
+                color: root.isDark ? Qt.rgba(52 / 255.0, 211 / 255.0, 153 / 255.0, 0.13) : Qt.rgba(21 / 255.0, 128 / 255.0, 61 / 255.0, 0.10)
 
                 RowLayout {
                     anchors.fill: parent
@@ -190,14 +232,15 @@ Item {
                     Image {
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
+                        sourceSize.width: 28
+                        sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/network-wired-symbolic?color=" + root.pal.success
                     }
 
                     Text {
-                        text: typeof bridge !== "undefined" && bridge.ethernetSummary.length > 0
-                              ? bridge.ethernetSummary
-                              : "Wired / USB Tethering Connected"
+                        text: (typeof bridge !== "undefined" && bridge.ethernetSummary.length > 0)
+                              ? bridge.ethernetSummary : "Wired / USB Tethering Active"
                         color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 11
@@ -208,15 +251,146 @@ Item {
                 }
             }
 
-            // ── Inline Connection Error Banner ────────────────────────
+            // ── Connected Network Hero Card ──────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                height: 60
+                radius: 12
+                visible: root.wifiOn && root.wifiConn
+                color: root.isDark ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.14)
+                                   : Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.10)
+                border.width: 1
+                border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 10
+
+                    Rectangle {
+                        width: 34
+                        height: 34
+                        radius: 10
+                        color: root.acc.primary
+
+                        Image {
+                            anchors.centerIn: parent
+                            width: 17
+                            height: 17
+                            sourceSize.width: 34
+                            sourceSize.height: 34
+                            fillMode: Image.PreserveAspectFit
+                            source: "image://icon/" + root.iconForBars(typeof bridge !== "undefined" ? bridge.networkBars : 4) + "?color=" + root.acc.btn_text
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        Text {
+                            text: typeof bridge !== "undefined" ? bridge.connectedSsid : ""
+                            color: root.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            readonly property string band: (typeof bridge !== "undefined" && bridge.wifiBand.length > 0) ? bridge.wifiBand : ""
+                            readonly property string ip: (typeof bridge !== "undefined" && bridge.wifiIpAddress.length > 0) ? bridge.wifiIpAddress : ""
+                            readonly property string sig: (typeof bridge !== "undefined" && bridge.wifiSignalPercent > 0) ? (bridge.wifiSignalPercent + "%") : ""
+                            text: {
+                                var parts = []
+                                if (band.length > 0) parts.push(band)
+                                if (sig.length > 0) parts.push(sig)
+                                if (ip.length > 0) parts.push(ip)
+                                return parts.length > 0 ? parts.join(" • ") : "Connected"
+                            }
+                            color: root.pal.textSecondary
+                            font.family: "Inter"
+                            font.pixelSize: 10
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    // Disconnect + Forget Compact Pills (stable fixed widths, no hover jump)
+                    Row {
+                        spacing: 4
+
+                        Rectangle {
+                            width: 66
+                            height: 24
+                            radius: 7
+                            color: disBtnMouse.containsMouse
+                                   ? (root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10))
+                                   : (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Disconnect"
+                                color: root.pal.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+
+                            MouseArea {
+                                id: disBtnMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (typeof bridge !== "undefined") bridge.disconnectWifi()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 24
+                            height: 24
+                            radius: 7
+                            color: forgetMouse.containsMouse
+                                   ? (root.isDark ? Qt.rgba(248/255.0, 113/255.0, 113/255.0, 0.22) : Qt.rgba(220/255.0, 38/255.0, 38/255.0, 0.14))
+                                   : (root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06))
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 12
+                                height: 12
+                                sourceSize.width: 24
+                                sourceSize.height: 24
+                                fillMode: Image.PreserveAspectFit
+                                source: "image://icon/user-trash-symbolic?color=" + (forgetMouse.containsMouse ? root.pal.error : root.pal.textSecondary)
+                            }
+
+                            MouseArea {
+                                id: forgetMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (typeof bridge !== "undefined" && bridge.connectedSsid.length > 0) {
+                                        bridge.forgetWifi(bridge.connectedSsid)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Inline Connection Error Banner ───────────────────────
             Rectangle {
                 Layout.fillWidth: true
                 height: 28
-                radius: 7
+                radius: 8
                 visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
                 color: root.isDark ? Qt.rgba(248 / 255.0, 113 / 255.0, 113 / 255.0, 0.16) : Qt.rgba(220 / 255.0, 38 / 255.0, 38 / 255.0, 0.10)
-                border.width: 1
-                border.color: root.pal.error
 
                 Text {
                     anchors.fill: parent
@@ -231,76 +405,86 @@ Item {
                 }
             }
 
-            // ── Wi-Fi Off / Empty State ───────────────────────────────
+            // ── Nearby Networks Label ────────────────────────────────
+            Text {
+                visible: root.wifiOn
+                text: "NEARBY NETWORKS"
+                color: root.pal.textDisabled
+                font.family: "Inter"
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.7
+                Layout.leftMargin: 4
+            }
+
+            // ── Wi-Fi Off / Empty Nearby Placeholder ─────────────────
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.listAreaHeight
-                visible: typeof bridge === "undefined" || !bridge.wifiEnabled || !bridge.wifiNetworks || bridge.wifiNetworks.length === 0
+                Layout.preferredHeight: root.nearbyListHeight
+                visible: !root.wifiOn || root.nearbyNetworks.length === 0
 
-                Column {
+                Text {
                     anchors.centerIn: parent
-                    spacing: 4
-
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: (typeof bridge !== "undefined" && !bridge.wifiEnabled)
-                              ? "Wi-Fi is turned off"
-                              : ((typeof bridge !== "undefined" && bridge.wifiScanning) ? "Searching for Wi-Fi networks..." : "No networks in range")
-                        color: root.pal.textSecondary
-                        font.family: "Inter"
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                    }
+                    text: !root.wifiOn
+                          ? "Turn on Wi-Fi to view available networks"
+                          : ((typeof bridge !== "undefined" && bridge.wifiScanning)
+                             ? "Searching for networks..."
+                             : (root.wifiConn ? "No other networks in range" : "No networks found"))
+                    color: root.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
                 }
             }
 
-            // ── Nearby Networks List ──────────────────────────────────
+            // ── Clean Borderless Nearby Networks List ────────────────
             ListView {
                 id: apListView
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.listAreaHeight
+                Layout.preferredHeight: root.nearbyListHeight
                 clip: true
-                spacing: 4
-                visible: typeof bridge !== "undefined" && bridge.wifiEnabled && bridge.wifiNetworks && bridge.wifiNetworks.length > 0
-                model: typeof bridge !== "undefined" ? bridge.wifiNetworks : []
+                spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                visible: root.wifiOn && root.nearbyNetworks.length > 0
+                model: root.nearbyNetworks
 
                 delegate: Column {
                     width: apListView.width
                     spacing: 4
 
-                    readonly property bool isConnected: modelData.connected === true
                     readonly property bool isPrompting: root.passwordTargetSsid === modelData.ssid
-                    readonly property string sigIcon: {
-                        var b = modelData.bars || 1
-                        if (b >= 4) return "network-wireless-signal-excellent-symbolic"
-                        if (b === 3) return "network-wireless-signal-good-symbolic"
-                        if (b === 2) return "network-wireless-signal-ok-symbolic"
-                        return "network-wireless-signal-weak-symbolic"
-                    }
+                    readonly property string sigIcon: root.iconForBars(modelData.bars || 1)
 
                     Rectangle {
                         width: parent.width
                         height: 40
                         radius: 9
-                        color: isConnected
-                               ? root.acc.selected_tint
-                               : (apMouse.containsMouse ? root.pal.hoverFill : root.pal.bgCard)
-                        border.color: isConnected ? root.acc.primary : root.pal.borderSubtle
-                        border.width: 1
+                        color: isPrompting
+                               ? (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06))
+                               : (apMouse.containsMouse ? root.pal.hoverFill : "transparent")
+                        Behavior on color { ColorAnimation { duration: 100 } }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
                             spacing: 9
 
-                            Image {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                sourceSize.width: 16
-                                sourceSize.height: 16
-                                fillMode: Image.PreserveAspectFit
-                                source: "image://icon/" + sigIcon + "?color=" + (isConnected ? root.acc.primary : root.pal.textPrimary)
+                            Rectangle {
+                                width: 28
+                                height: 28
+                                radius: 8
+                                color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.045)
+
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 15
+                                    height: 15
+                                    sourceSize.width: 30
+                                    sourceSize.height: 30
+                                    fillMode: Image.PreserveAspectFit
+                                    source: "image://icon/" + sigIcon + "?color=" + root.pal.textPrimary
+                                }
                             }
 
                             ColumnLayout {
@@ -312,16 +496,16 @@ Item {
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
-                                    font.weight: isConnected ? Font.DemiBold : Font.Medium
+                                    font.weight: Font.Medium
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
 
                                 Text {
-                                    text: isConnected
-                                          ? ((bridge.wifiIpAddress && bridge.wifiIpAddress.length > 0) ? bridge.wifiIpAddress : "Connected")
-                                          : (modelData.security || "Open")
-                                    color: isConnected ? root.acc.primary : root.pal.textSecondary
+                                    readonly property string secStr: modelData.security || "Open"
+                                    readonly property string bandStr: (modelData.band && modelData.band.length > 0) ? (" • " + modelData.band) : ""
+                                    text: secStr + bandStr
+                                    color: root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -329,59 +513,26 @@ Item {
                                 }
                             }
 
-                            // Lock icon for secured networks when not connected
                             Image {
                                 Layout.preferredWidth: 12
                                 Layout.preferredHeight: 12
-                                sourceSize.width: 12
-                                sourceSize.height: 12
-                                visible: !isConnected && modelData.secured === true
-                                opacity: 0.72
+                                sourceSize.width: 24
+                                sourceSize.height: 24
+                                visible: modelData.secured === true
+                                opacity: 0.65
                                 fillMode: Image.PreserveAspectFit
                                 source: "image://icon/changes-prevent-symbolic?color=" + root.pal.textSecondary
-                            }
-
-                            // Connected Checkmark + Disconnect pill
-                            Rectangle {
-                                visible: isConnected
-                                Layout.preferredWidth: disTxt.implicitWidth + 14
-                                Layout.preferredHeight: 22
-                                radius: 6
-                                color: disMouse.containsMouse
-                                       ? (root.isDark ? Qt.rgba(248/255.0, 113/255.0, 113/255.0, 0.22) : Qt.rgba(220/255.0, 38/255.0, 38/255.0, 0.14))
-                                       : root.pal.hoverFill
-
-                                Text {
-                                    id: disTxt
-                                    anchors.centerIn: parent
-                                    text: disMouse.containsMouse ? "Disconnect" : "✓"
-                                    color: disMouse.containsMouse ? root.pal.error : root.acc.primary
-                                    font.family: "Inter"
-                                    font.pixelSize: disMouse.containsMouse ? 10 : 12
-                                    font.bold: true
-                                }
-
-                                MouseArea {
-                                    id: disMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (typeof bridge !== "undefined") bridge.disconnectWifi()
-                                    }
-                                }
                             }
                         }
 
                         MouseArea {
                             id: apMouse
                             anchors.fill: parent
-                            anchors.rightMargin: isConnected ? 80 : 0
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge === "undefined") return
-                                if (isConnected) return
+                                root.joinOtherOpen = false
                                 if (modelData.secured === true) {
                                     if (root.passwordTargetSsid === modelData.ssid) {
                                         root.passwordTargetSsid = ""
@@ -405,13 +556,13 @@ Item {
                         }
                     }
 
-                    // Inline Password Entry Box for Secured AP
+                    // Inline Password Entry Box
                     Rectangle {
                         width: parent.width
-                        height: 46
+                        height: 44
                         radius: 9
                         visible: isPrompting
-                        color: root.pal.bgCard
+                        color: root.isDark ? Qt.rgba(0, 0, 0, 0.28) : root.pal.bgCard
                         border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
                         border.width: 1
 
@@ -463,7 +614,6 @@ Item {
                                 }
                             }
 
-                            // Show / Hide Password Eye Toggle
                             Rectangle {
                                 Layout.preferredWidth: 26
                                 Layout.preferredHeight: 26
@@ -494,9 +644,9 @@ Item {
                             }
 
                             Rectangle {
-                                Layout.preferredWidth: 64
+                                Layout.preferredWidth: 60
                                 Layout.preferredHeight: 28
-                                radius: 6
+                                radius: 7
                                 color: (root.passwordText.length > 0) ? root.acc.primary : root.pal.hoverFill
                                 opacity: (root.passwordText.length > 0) ? 1.0 : 0.65
 
@@ -531,32 +681,159 @@ Item {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
-
-            // ── Inline Connection Error Banner ────────────────────────
-            Rectangle {
+            // ── Expandable Join Hidden / Other Network Drawer ────────
+            ColumnLayout {
                 Layout.fillWidth: true
-                height: 28
-                radius: 7
-                visible: typeof bridge !== "undefined" && bridge.wifiErrorMessage && bridge.wifiErrorMessage.length > 0
-                color: root.isDark ? Qt.rgba(248 / 255.0, 113 / 255.0, 113 / 255.0, 0.16) : Qt.rgba(220 / 255.0, 38 / 255.0, 38 / 255.0, 0.10)
-                border.width: 1
-                border.color: root.pal.error
+                visible: root.wifiOn
+                spacing: 6
 
-                Text {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    verticalAlignment: Text.AlignVCenter
-                    text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
-                    color: root.pal.error
-                    font.family: "Inter"
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 30
+                    radius: 8
+                    color: otherNetMouse.containsMouse ? root.pal.hoverFill : "transparent"
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 8
+
+                        Text {
+                            text: "Other Network..."
+                            color: root.pal.textSecondary
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            text: root.joinOtherOpen ? "⌄" : "›"
+                            color: root.pal.textSecondary
+                            font.pixelSize: 13
+                        }
+                    }
+
+                    MouseArea {
+                        id: otherNetMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.passwordTargetSsid = ""
+                            root.joinOtherOpen = !root.joinOtherOpen
+                            if (root.joinOtherOpen) {
+                                Qt.callLater(function() { hiddenSsidInput.forceActiveFocus() })
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 78
+                    radius: 10
+                    visible: root.joinOtherOpen
+                    color: root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.bgCard
+                    border.color: root.pal.borderHairline
+                    border.width: 1
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 6
+
+                        TextInput {
+                            id: hiddenSsidInput
+                            Layout.fillWidth: true
+                            height: 26
+                            verticalAlignment: TextInput.AlignVCenter
+                            color: root.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            clip: true
+                            onTextChanged: root.hiddenSsidText = text
+
+                            Text {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                text: "Network name (SSID)"
+                                color: root.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                visible: !hiddenSsidInput.text
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            TextInput {
+                                id: hiddenPassInput
+                                Layout.fillWidth: true
+                                height: 26
+                                verticalAlignment: TextInput.AlignVCenter
+                                echoMode: TextInput.Password
+                                color: root.pal.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 12
+                                clip: true
+                                onTextChanged: root.hiddenPassText = text
+
+                                Text {
+                                    anchors.fill: parent
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: "Password (optional for open)"
+                                    color: root.pal.textSecondary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    visible: !hiddenPassInput.text
+                                }
+                            }
+
+                            Rectangle {
+                                width: 54
+                                height: 24
+                                radius: 6
+                                color: root.hiddenSsidText.trim().length > 0 ? root.acc.primary : root.pal.hoverFill
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Join"
+                                    color: root.hiddenSsidText.trim().length > 0 ? root.acc.btn_text : root.pal.textSecondary
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: root.hiddenSsidText.trim().length > 0
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (typeof bridge !== "undefined") {
+                                            var s = root.hiddenSsidText.trim()
+                                            var p = root.hiddenPassText
+                                            hiddenSsidInput.text = ""
+                                            hiddenPassInput.text = ""
+                                            root.joinOtherOpen = false
+                                            bridge.connectWifi(s, p)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // ── Footer: Network Settings... ───────────────────────────
+            Rectangle { Layout.fillWidth: true; height: 1; color: root.pal.borderSubtle }
+
+            // ── Footer: Network Settings... ──────────────────────────
             Rectangle {
                 Layout.fillWidth: true
                 height: 30
@@ -572,8 +849,8 @@ Item {
                     Image {
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
-                        sourceSize.width: 14
-                        sourceSize.height: 14
+                        sourceSize.width: 28
+                        sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/preferences-system-network-symbolic?color=" + root.acc.primary
                     }
