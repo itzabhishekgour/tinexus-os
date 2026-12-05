@@ -75,7 +75,7 @@ Item {
             }
         }
 
-        // 1-Click Tinexus "Apps" Full-Screen Grid Overview Trigger Pill (Ctrl+K remains wired to Tinexus Search)
+        // 1-Click Tinexus "Apps" Full-Screen Grid Overview Trigger Pill (Alt+Space launches Quick Search)
         Rectangle {
             id: appsPill
             readonly property bool gridOpen: typeof bridge !== "undefined" && bridge && bridge.appGridOpen
@@ -128,12 +128,12 @@ Item {
             }
         }
 
-        // Active Space Pill Indicator (Desktop 1 / Desktop 2 / Fullscreen)
+        // Progressive Space Pill (hidden on Desktop 1 for clean bar; visible on Desktop 2+ or Fullscreen)
         Rectangle {
             id: spacePill
-            visible: true
+            visible: typeof bridge !== "undefined" && (bridge.activeSpaceFullscreen || bridge.activeWorkspaceId > 1)
             height: 20
-            width: spaceText.implicitWidth + 16
+            width: visible ? (spaceText.implicitWidth + 16) : 0
             radius: 10
             color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
                    ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.22 : 0.14)
@@ -148,7 +148,7 @@ Item {
                 anchors.centerIn: parent
                 text: (typeof bridge !== "undefined" && bridge)
                       ? (bridge.activeSpaceFullscreen ? "Fullscreen" : bridge.activeSpaceLabel)
-                      : "Desktop 1"
+                      : ""
                 color: root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 11
@@ -165,9 +165,8 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    if (typeof bridge !== "undefined" && bridge) {
-                        var targetWs = (bridge.activeWorkspaceId === 1) ? 2 : 1;
-                        bridge.switchWorkspace(targetWs);
+                    if (typeof bridge !== "undefined") {
+                        bridge.toggleAppGrid();
                     }
                 }
             }
