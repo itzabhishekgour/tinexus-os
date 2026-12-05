@@ -35,6 +35,7 @@ signals:
 private:
     struct Entry {
         QString action;
+        QString category;
         QString description;
         QString defaultCombo;
         QString currentCombo;

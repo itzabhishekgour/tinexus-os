@@ -12,6 +12,7 @@ ScrollView {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property string activeRecordingAction: typeof bridge !== "undefined" ? bridge.recordingShortcutAction : ""
+    readonly property var allShortcuts: (typeof bridge !== "undefined" && bridge.shortcuts) ? bridge.shortcuts : []
 
     onVisibleChanged: {
         if (!visible && activeRecordingAction.length > 0 && typeof bridge !== "undefined") {
@@ -19,174 +20,249 @@ ScrollView {
         }
     }
 
-    ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
-
-        Item { height: 4 }
-
-        // Section Header + Reset Defaults
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 6
-            Layout.rightMargin: 6
-
-            ColumnLayout {
-                spacing: 2
-                Layout.fillWidth: true
-                Text {
-                    text: "SYSTEM KEYBOARD SHORTCUTS"
-                    color: root.pal.textSecondary
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                }
-                Text {
-                    text: root.activeRecordingAction.length > 0
-                          ? "Press the new key combination now (Esc to cancel)..."
-                          : "Click any shortcut row to customize its key binding and save live"
-                    color: root.activeRecordingAction.length > 0 ? root.acc.primary : root.pal.textSecondary
-                    font.pixelSize: 11
-                }
+    function shortcutsForCategory(catName) {
+        var out = []
+        for (var i = 0; i < root.allShortcuts.length; i++) {
+            if (root.allShortcuts[i].category === catName) {
+                out.push(root.allShortcuts[i])
             }
+        }
+        return out
+    }
 
-            TinexusButton {
-                text: "Reset Defaults"
-                onClicked: if (typeof bridge !== "undefined") bridge.resetShortcuts()
+    ColumnLayout {
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: 10
+
+        Item { height: 2 }
+
+        // ── Header Banner Card ─────────────────────────────────────────────
+        TinexusCard {
+            Layout.fillWidth: true
+            implicitHeight: headerRow.implicitHeight + 24
+
+            RowLayout {
+                id: headerRow
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 12
+
+                Rectangle {
+                    width: 38
+                    height: 38
+                    radius: 10
+                    color: root.acc.selected_tint
+                    border.color: root.acc.primary
+                    border.width: 1
+
+                    Image {
+                        width: 20
+                        height: 20
+                        anchors.centerIn: parent
+                        sourceSize: Qt.size(20, 20)
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://tinexus/input-keyboard-symbolic?color=" + encodeURIComponent(root.acc.primary)
+                    }
+                }
+
+                ColumnLayout {
+                    spacing: 2
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 140
+
+                    Text {
+                        text: "Keyboard Shortcuts"
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(14)
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Text {
+                        text: root.activeRecordingAction.length > 0
+                              ? "Press the new key combination now (Esc to cancel)..."
+                              : "Click a row to customize its shortcut"
+                        color: root.activeRecordingAction.length > 0 ? root.acc.primary : root.pal.textSecondary
+                        font.pixelSize: Theme.sp(11)
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+
+                TinexusButton {
+                    text: "Reset Defaults"
+                    iconName: "view-refresh-symbolic"
+                    onClicked: if (typeof bridge !== "undefined") bridge.resetShortcuts()
+                }
             }
         }
 
-        // ── Grouped Card: Keyboard Shortcuts ──────────────────────────────
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: shortCol.implicitHeight
+        // ── Grouped Shortcut Categories ────────────────────────────────────
+        Repeater {
+            model: ["Navigation & System", "Window Management", "Apps & Capture"]
 
-            ColumnLayout {
-                id: shortCol
-                anchors.fill: parent
-                spacing: 0
+            delegate: ColumnLayout {
+                id: categoryBlock
+                required property string modelData
+                readonly property var items: root.shortcutsForCategory(modelData)
 
-                Repeater {
-                    model: typeof bridge !== "undefined" ? bridge.shortcuts : []
-                    delegate: Rectangle {
-                        id: rowItem
-                        Layout.fillWidth: true
-                        height: 46
-                        readonly property bool isRecording: root.activeRecordingAction === modelData.action
-                        color: isRecording
-                               ? root.acc.selected_tint
-                               : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
-                        focus: isRecording
+                Layout.fillWidth: true
+                spacing: 6
+                visible: items.length > 0
 
-                        Keys.onPressed: (event) => {
-                            if (!rowItem.isRecording || typeof bridge === "undefined") return
-                            event.accepted = true
-                            bridge.applyCapturedShortcut(modelData.action, event.key, event.modifiers)
-                        }
+                Text {
+                    text: categoryBlock.modelData
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(12)
+                    font.weight: Font.DemiBold
+                    Layout.leftMargin: 4
+                    Layout.topMargin: 2
+                }
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 16
-                            anchors.rightMargin: 16
-                            spacing: 14
+                TinexusCard {
+                    Layout.fillWidth: true
+                    implicitHeight: shortCol.implicitHeight
 
-                            // Keycaps Pill Container (or Recording Prompt)
-                            Row {
-                                spacing: 4
-                                Layout.alignment: Qt.AlignVCenter
-                                visible: !rowItem.isRecording
+                    ColumnLayout {
+                        id: shortCol
+                        anchors.fill: parent
+                        spacing: 0
 
-                                Repeater {
-                                    model: modelData.keys
-                                    delegate: Rectangle {
-                                        width: Math.max(28, keyText.implicitWidth + 12)
-                                        height: 22
-                                        radius: 4
-                                        color: root.pal.bgSidebar
-                                        border.color: modelData.isCustom ? root.acc.primary : root.pal.borderHairline
+                        Repeater {
+                            model: categoryBlock.items
+
+                            delegate: Rectangle {
+                                id: rowItem
+                                required property var modelData
+                                required property int index
+
+                                readonly property bool isRecording: root.activeRecordingAction === modelData.action
+                                readonly property bool isCustomBinding: Boolean(modelData.isCustom)
+
+                                Layout.fillWidth: true
+                                height: Math.round(44 * Math.max(1.0, Theme.fontScale))
+                                color: isRecording
+                                       ? root.acc.selected_tint
+                                       : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
+                                focus: isRecording
+
+                                Keys.onPressed: (event) => {
+                                    if (!rowItem.isRecording || typeof bridge === "undefined") return
+                                    event.accepted = true
+                                    bridge.applyCapturedShortcut(rowItem.modelData.action, event.key, event.modifiers)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 16
+                                    spacing: 12
+
+                                    // Description on the left for consistent vertical scanning
+                                    Text {
+                                        text: rowItem.modelData.desc
+                                        color: rowItem.isRecording ? root.pal.textPrimary : root.pal.textPrimary
+                                        font.pixelSize: Theme.sp(13)
+                                        font.weight: rowItem.isRecording ? Font.Medium : Font.Normal
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 120
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        visible: rowMouse.containsMouse && !rowItem.isRecording
+                                        text: "Edit"
+                                        color: root.acc.primary
+                                        font.pixelSize: Theme.sp(11)
+                                        font.weight: Font.Medium
+                                    }
+
+                                    // Keycaps Pill Container on the right
+                                    Row {
+                                        spacing: 4
+                                        Layout.alignment: Qt.AlignVCenter
+                                        visible: !rowItem.isRecording
+
+                                        Repeater {
+                                            model: rowItem.modelData.keys
+
+                                            delegate: Rectangle {
+                                                required property string modelData
+                                                width: Math.max(26, keyText.implicitWidth + 12)
+                                                height: Math.round(22 * Math.max(1.0, Theme.fontScale * 0.92))
+                                                radius: 5
+                                                color: rowItem.isCustomBinding ? root.acc.selected_tint : root.pal.bgSidebar
+                                                border.color: rowItem.isCustomBinding ? root.acc.primary : root.pal.borderHairline
+                                                border.width: 1
+
+                                                Text {
+                                                    id: keyText
+                                                    anchors.centerIn: parent
+                                                    text: modelData
+                                                    color: rowItem.isCustomBinding ? root.acc.primary : root.pal.textPrimary
+                                                    font.pixelSize: Theme.sp(11)
+                                                    font.weight: Font.Medium
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Recording prompt badge
+                                    Rectangle {
+                                        visible: rowItem.isRecording
+                                        width: recText.implicitWidth + 20
+                                        height: 24
+                                        radius: 5
+                                        color: root.acc.selected_tint
+                                        border.color: root.acc.primary
                                         border.width: 1
 
                                         Text {
-                                            id: keyText
+                                            id: recText
                                             anchors.centerIn: parent
-                                            text: modelData
-                                            color: root.pal.textPrimary
-                                            font.pixelSize: 11
-                                            font.weight: Font.Medium
+                                            text: "Press keys..."
+                                            color: root.acc.primary
+                                            font.pixelSize: Theme.sp(11)
+                                            font.weight: Font.DemiBold
                                         }
                                     }
                                 }
-                            }
 
-                            Rectangle {
-                                visible: rowItem.isRecording
-                                width: recText.implicitWidth + 20
-                                height: 24
-                                radius: 5
-                                color: root.acc.selected_tint
-                                border.color: root.acc.primary
-                                border.width: 1
+                                MouseArea {
+                                    id: rowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (typeof bridge === "undefined") return
+                                        if (rowItem.isRecording) {
+                                            bridge.cancelShortcutRecording()
+                                        } else {
+                                            bridge.beginShortcutRecording(rowItem.modelData.action)
+                                            rowItem.forceActiveFocus()
+                                        }
+                                    }
+                                }
 
-                                Text {
-                                    id: recText
-                                    anchors.centerIn: parent
-                                    text: "Press keys..."
-                                    color: root.acc.primary
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 16
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: root.pal.borderSubtle
+                                    visible: rowItem.index < categoryBlock.items.length - 1
                                 }
                             }
-
-                            // Description
-                            Text {
-                                text: modelData.desc
-                                color: rowItem.isRecording ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                                Layout.fillWidth: true
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                visible: rowMouse.containsMouse && !rowItem.isRecording
-                                text: "Edit"
-                                color: root.acc.primary
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
-                            }
-                        }
-
-                        MouseArea {
-                            id: rowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (typeof bridge === "undefined") return
-                                if (rowItem.isRecording) {
-                                    bridge.cancelShortcutRecording()
-                                } else {
-                                    bridge.beginShortcutRecording(modelData.action)
-                                    rowItem.forceActiveFocus()
-                                }
-                            }
-                        }
-
-                        // Hairline Separator
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: root.pal.borderSubtle
-                            visible: index < (typeof bridge !== "undefined" ? bridge.shortcuts.length - 1 : 0)
                         }
                     }
                 }
             }
         }
 
-        Item { height: 10 }
+        Item { height: 14 }
     }
 }

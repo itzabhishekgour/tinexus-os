@@ -80,6 +80,15 @@ QString qtKeyToToken(int key) {
         case Qt::Key_SysReq: return QStringLiteral("Print");
         case Qt::Key_Minus: return QStringLiteral("Minus");
         case Qt::Key_Equal: return QStringLiteral("Equal");
+        case Qt::Key_BracketLeft: return QStringLiteral("BracketLeft");
+        case Qt::Key_BracketRight: return QStringLiteral("BracketRight");
+        case Qt::Key_Comma: return QStringLiteral("Comma");
+        case Qt::Key_Period: return QStringLiteral("Period");
+        case Qt::Key_Slash: return QStringLiteral("Slash");
+        case Qt::Key_Semicolon: return QStringLiteral("Semicolon");
+        case Qt::Key_Apostrophe: return QStringLiteral("Apostrophe");
+        case Qt::Key_Backslash: return QStringLiteral("Backslash");
+        case Qt::Key_QuoteLeft: return QStringLiteral("Grave");
         default: return {};
     }
 }
@@ -94,24 +103,26 @@ ShortcutsController::ShortcutsController(QObject* parent)
     : QObject(parent)
 {
     m_entries = {
-        {QStringLiteral("launcher_toggle"),           QStringLiteral("Command Palette & Global Search"),        QStringLiteral("Alt+Space"),    QStringLiteral("Alt+Space")},
-        {QStringLiteral("app_grid_toggle"),           QStringLiteral("Toggle full-screen App Grid & Spaces"),   QStringLiteral("Super"),        QStringLiteral("Super")},
-        {QStringLiteral("close_window"),              QStringLiteral("Close focused window"),                   QStringLiteral("Alt+F4"),       QStringLiteral("Alt+F4")},
-        {QStringLiteral("lock_screen"),               QStringLiteral("Lock desktop session immediately"),       QStringLiteral("Super+L"),      QStringLiteral("Super+L")},
-        {QStringLiteral("alttab_next"),               QStringLiteral("Interactive window switcher"),            QStringLiteral("Alt+Tab"),       QStringLiteral("Alt+Tab")},
-        {QStringLiteral("workspace_overview_toggle"), QStringLiteral("Task View & Desktop Switcher"),           QStringLiteral("Super+Tab"),     QStringLiteral("Super+Tab")},
-        {QStringLiteral("workspace_prev"),            QStringLiteral("Switch to previous virtual desktop"),     QStringLiteral("Super+Ctrl+Left"),  QStringLiteral("Super+Ctrl+Left")},
-        {QStringLiteral("workspace_next"),            QStringLiteral("Switch to next virtual desktop"),         QStringLiteral("Super+Ctrl+Right"), QStringLiteral("Super+Ctrl+Right")},
-        {QStringLiteral("snap_left"),                 QStringLiteral("Snap window to left half"),               QStringLiteral("Super+Left"),   QStringLiteral("Super+Left")},
-        {QStringLiteral("snap_right"),                QStringLiteral("Snap window to right half"),              QStringLiteral("Super+Right"),  QStringLiteral("Super+Right")},
-        {QStringLiteral("maximize"),                  QStringLiteral("Maximize focused window"),                QStringLiteral("Super+Up"),     QStringLiteral("Super+Up")},
-        {QStringLiteral("restore"),                   QStringLiteral("Restore / unmaximize window"),            QStringLiteral("Super+Down"),   QStringLiteral("Super+Down")},
-        {QStringLiteral("fullscreen"),                QStringLiteral("Toggle fullscreen window"),               QStringLiteral("Super+F"),      QStringLiteral("Super+F")},
-        {QStringLiteral("open_terminal"),             QStringLiteral("Launch default terminal emulator"),       QStringLiteral("Super+Return"), QStringLiteral("Super+Return")},
-        {QStringLiteral("open_files"),                QStringLiteral("Launch file manager"),                    QStringLiteral("Super+E"),      QStringLiteral("Super+E")},
-        {QStringLiteral("clipboard_history"),         QStringLiteral("Toggle clipboard history popover"),       QStringLiteral("Super+V"),      QStringLiteral("Super+V")},
-        {QStringLiteral("screenshot_full"),           QStringLiteral("Capture full screen screenshot"),         QStringLiteral("Print"),        QStringLiteral("Print")},
-        {QStringLiteral("screenshot_area"),           QStringLiteral("Capture interactive area screenshot"),    QStringLiteral("Super+Shift+4"),QStringLiteral("Super+Shift+4")},
+        {QStringLiteral("launcher_toggle"),           QStringLiteral("Navigation & System"), QStringLiteral("Command Palette & Global Search"),        QStringLiteral("Alt+Space"),      QStringLiteral("Alt+Space")},
+        {QStringLiteral("app_grid_toggle"),           QStringLiteral("Navigation & System"), QStringLiteral("Toggle full-screen App Grid & Spaces"),   QStringLiteral("Super"),          QStringLiteral("Super")},
+        {QStringLiteral("alttab_next"),               QStringLiteral("Navigation & System"), QStringLiteral("Interactive window switcher"),            QStringLiteral("Alt+Tab"),        QStringLiteral("Alt+Tab")},
+        {QStringLiteral("workspace_overview_toggle"), QStringLiteral("Navigation & System"), QStringLiteral("Task View & Desktop Switcher"),           QStringLiteral("Super+Tab"),      QStringLiteral("Super+Tab")},
+        {QStringLiteral("workspace_prev"),            QStringLiteral("Navigation & System"), QStringLiteral("Switch to previous virtual desktop"),     QStringLiteral("Super+Ctrl+Left"),QStringLiteral("Super+Ctrl+Left")},
+        {QStringLiteral("workspace_next"),            QStringLiteral("Navigation & System"), QStringLiteral("Switch to next virtual desktop"),         QStringLiteral("Super+Ctrl+Right"),QStringLiteral("Super+Ctrl+Right")},
+        {QStringLiteral("lock_screen"),               QStringLiteral("Navigation & System"), QStringLiteral("Lock desktop session immediately"),       QStringLiteral("Super+L"),        QStringLiteral("Super+L")},
+
+        {QStringLiteral("close_window"),              QStringLiteral("Window Management"),   QStringLiteral("Close focused window"),                   QStringLiteral("Alt+F4"),         QStringLiteral("Alt+F4")},
+        {QStringLiteral("snap_left"),                 QStringLiteral("Window Management"),   QStringLiteral("Snap window to left half"),               QStringLiteral("Super+Left"),     QStringLiteral("Super+Left")},
+        {QStringLiteral("snap_right"),                QStringLiteral("Window Management"),   QStringLiteral("Snap window to right half"),              QStringLiteral("Super+Right"),    QStringLiteral("Super+Right")},
+        {QStringLiteral("maximize"),                  QStringLiteral("Window Management"),   QStringLiteral("Maximize focused window"),                QStringLiteral("Super+Up"),       QStringLiteral("Super+Up")},
+        {QStringLiteral("restore"),                   QStringLiteral("Window Management"),   QStringLiteral("Restore / unmaximize window"),            QStringLiteral("Super+Down"),     QStringLiteral("Super+Down")},
+        {QStringLiteral("fullscreen"),                QStringLiteral("Window Management"),   QStringLiteral("Toggle fullscreen window"),               QStringLiteral("Super+F"),        QStringLiteral("Super+F")},
+
+        {QStringLiteral("open_terminal"),             QStringLiteral("Apps & Capture"),      QStringLiteral("Launch default terminal emulator"),       QStringLiteral("Super+Return"),   QStringLiteral("Super+Return")},
+        {QStringLiteral("open_files"),                QStringLiteral("Apps & Capture"),      QStringLiteral("Launch file manager"),                    QStringLiteral("Super+E"),        QStringLiteral("Super+E")},
+        {QStringLiteral("clipboard_history"),         QStringLiteral("Apps & Capture"),      QStringLiteral("Toggle clipboard history popover"),       QStringLiteral("Super+V"),        QStringLiteral("Super+V")},
+        {QStringLiteral("screenshot_full"),           QStringLiteral("Apps & Capture"),      QStringLiteral("Capture full screen screenshot"),         QStringLiteral("Print"),          QStringLiteral("Print")},
+        {QStringLiteral("screenshot_area"),           QStringLiteral("Apps & Capture"),      QStringLiteral("Capture interactive area screenshot"),    QStringLiteral("Super+Shift+4"),  QStringLiteral("Super+Shift+4")},
     };
     loadShortcuts();
 }
@@ -131,6 +142,7 @@ void ShortcutsController::rebuildVariantList() {
     for (const auto& e : m_entries) {
         QVariantMap m;
         m[QStringLiteral("action")] = e.action;
+        m[QStringLiteral("category")] = e.category;
         m[QStringLiteral("desc")] = e.description;
         m[QStringLiteral("combo")] = e.currentCombo;
         m[QStringLiteral("keys")] = splitComboKeys(e.currentCombo);

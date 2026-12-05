@@ -11,119 +11,162 @@ ScrollView {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property bool curAutoHide: (typeof bridge !== "undefined") ? bridge.dockAutoHide : false
+    readonly property bool curHoverTitle: (typeof bridge === "undefined") ? true : bridge.dockShowIndicators
 
     ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
+        spacing: 10
 
-        Item { height: 4 }
+        readonly property int sliderWidth: Math.max(110, Math.min(176, Math.round(width * 0.27)))
+
+        Item { height: 2 }
 
         // ── Live RestInTray Miniature Preview ──────────────────────────────
         Rectangle {
             id: previewContainer
             Layout.fillWidth: true
-            height: 126
+            height: Math.round(134 * Math.max(1.0, Theme.fontScale * 0.92))
             radius: 12
             color: root.pal.bgCard
             border.color: root.pal.borderHairline
             border.width: 1
             clip: true
 
-            // Subtle Tinexus gradient backdrop behind preview tray
+            readonly property real previewScale: Math.max(0.75, Math.min(1.16, iconSizeSlider._liveValue / 48.0))
+
+            // Subtle Tinexus wallpaper-inspired backdrop inside preview frame
             Rectangle {
                 anchors.fill: parent
                 radius: 12
-                opacity: root.isDark ? 0.34 : 0.24
+                opacity: root.isDark ? 0.30 : 0.20
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
-                    GradientStop { position: 0.0; color: Qt.darker(root.acc.primary, 1.4) }
-                    GradientStop { position: 0.5; color: root.acc.primary }
-                    GradientStop { position: 1.0; color: Qt.darker(root.acc.hover, 1.3) }
+                    GradientStop { position: 0.0; color: Qt.darker(root.acc.primary, 1.35) }
+                    GradientStop { position: 0.55; color: root.acc.primary }
+                    GradientStop { position: 1.0; color: Qt.darker(root.acc.hover, 1.25) }
                 }
             }
 
-            readonly property real previewScale: typeof bridge !== "undefined"
-                ? Math.max(0.65, Math.min(1.15, bridge.dockIconSize / 48.0))
-                : 1.0
-
-            // Top-right badge indicating dynamic RestInTray behavior
+            // Status hint chip matching current Auto-Hide setting
             Rectangle {
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: 10
-                height: 20
-                width: hintText.implicitWidth + 14
-                radius: 10
-                color: root.pal.glassTint
+                height: 22
+                width: statusHint.implicitWidth + 16
+                radius: 11
+                color: root.pal.bgCard
                 border.color: root.pal.borderHairline
                 border.width: 1
 
                 Text {
-                    id: hintText
+                    id: statusHint
                     anchors.centerIn: parent
-                    text: "RestInTray · Auto-Shows When Minimized"
-                    color: root.pal.textPrimary
-                    font.pixelSize: 10
+                    text: root.curAutoHide ? "Auto-hides when idle" : "Auto-shows when minimized"
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(10)
                     font.weight: Font.Medium
                 }
             }
 
-            // Miniature RestInTray Glass Capsule
+            // Miniature RestInTray Floating Glass Capsule (matches DockBar.qml)
             Rectangle {
+                id: previewCapsule
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 14
-                width: previewRow.implicitWidth + 20
-                height: Math.round(30 * parent.previewScale + 12)
+                width: previewRow.implicitWidth + 18
+                height: Math.round(32 * previewContainer.previewScale + 12)
                 radius: Math.round(height * 0.34)
-                color: root.pal.glassTint
+                color: root.isDark ? Qt.rgba(0.11, 0.11, 0.13, 0.86) : Qt.rgba(0.98, 0.98, 0.99, 0.92)
                 border.color: root.pal.borderHairline
                 border.width: 1
 
                 Row {
                     id: previewRow
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 7
 
                     Repeater {
                         model: [
-                            { label: "Terminal — bash",   color: "#2ECC6A", active: true },
-                            { label: "Files — Projects",  color: "#38bdf8", active: false },
-                            { label: "Monitor",           color: "#818cf8", active: false }
+                            { iconId: "utilities-terminal",       title: "Terminal — bash", badge: 0, hovered: true },
+                            { iconId: "system-file-manager",      title: "Files",           badge: 2, hovered: false },
+                            { iconId: "utilities-system-monitor", title: "Monitor",         badge: 0, hovered: false }
                         ]
 
-                        delegate: Rectangle {
-                            readonly property real previewScale: previewContainer.previewScale
-                            readonly property bool showLabels: typeof bridge === "undefined" || bridge.dockShowIndicators
-                            readonly property real chipH: Math.round(24 * previewScale)
-                            width: showLabels ? chipRow.implicitWidth + 14 : chipH + 4
-                            height: chipH
-                            radius: Math.round(chipH * 0.30)
-                            color: modelData.active ? root.pal.hoverFill : (root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04))
-                            border.color: modelData.active ? root.acc.primary : root.pal.borderHairline
-                            border.width: 1
+                        delegate: Item {
+                            readonly property real chipDim: Math.round(28 * previewContainer.previewScale)
+                            readonly property real iconDim: Math.max(16, Math.round(chipDim * 0.64))
+                            width: chipDim + 4
+                            height: chipDim
 
-                            Row {
-                                id: chipRow
-                                anchors.centerIn: parent
-                                spacing: 5
-
-                                Rectangle {
-                                    width: Math.round(chipH * 0.58)
-                                    height: width
-                                    radius: Math.round(width * 0.28)
-                                    color: modelData.color
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
+                            // Miniature single-instance hover tooltip (toggled by Show Title on Hover)
+                            Rectangle {
+                                visible: modelData.hovered && root.curHoverTitle
+                                x: Math.round((parent.width - width) * 0.5)
+                                y: -26
+                                width: hoverTitleText.implicitWidth + 14
+                                height: 20
+                                radius: 7
+                                color: root.pal.bgCard
+                                border.color: root.pal.borderHairline
+                                border.width: 1
+                                z: 5
 
                                 Text {
-                                    visible: showLabels
-                                    text: modelData.label
+                                    id: hoverTitleText
+                                    anchors.centerIn: parent
+                                    text: modelData.title
                                     color: root.pal.textPrimary
-                                    font.pixelSize: Math.max(9, Math.round(10 * root.previewScale))
+                                    font.pixelSize: Theme.sp(10)
                                     font.weight: Font.Medium
-                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Math.round(chipDim * 0.30)
+                                color: modelData.hovered
+                                       ? root.pal.hoverFill
+                                       : (root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04))
+                                border.color: modelData.hovered ? root.acc.primary : root.pal.borderHairline
+                                border.width: 1
+
+                                Image {
+                                    width: iconDim
+                                    height: iconDim
+                                    anchors.centerIn: parent
+                                    source: "image://tinexus/" + modelData.iconId
+                                    sourceSize.width: Math.round(iconDim * 2)
+                                    sourceSize.height: Math.round(iconDim * 2)
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                }
+
+                                // Grouped window count badge (matches DockBar.qml)
+                                Rectangle {
+                                    visible: modelData.badge > 1
+                                    anchors.top: parent.top
+                                    anchors.right: parent.right
+                                    anchors.topMargin: -4
+                                    anchors.rightMargin: -4
+                                    width: 15
+                                    height: 15
+                                    radius: 7.5
+                                    color: root.acc.primary
+                                    border.color: root.isDark ? "#191816" : "#FFFFFF"
+                                    border.width: 1.5
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: String(modelData.badge)
+                                        color: root.acc.btn_text
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
+                                    }
                                 }
                             }
                         }
@@ -132,15 +175,16 @@ ScrollView {
             }
         }
 
+        // ── Section 1: Appearance ──────────────────────────────────────────
         Text {
-            text: "RESTINTRAY APPEARANCE"
+            text: "Appearance"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 2
         }
 
-        // ── Card 1: Size & Hover Magnification ────────────────────────────
         TinexusCard {
             Layout.fillWidth: true
             implicitHeight: sizeCol.implicitHeight
@@ -150,10 +194,10 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                // Dock Icon Size (36px - 72px)
+                // Tray Icon Size (36px - 72px)
                 Item {
                     Layout.fillWidth: true
-                    height: 54
+                    height: Math.round(52 * Math.max(1.0, Theme.fontScale))
 
                     RowLayout {
                         anchors.fill: parent
@@ -163,17 +207,23 @@ ScrollView {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 120
                             spacing: 2
 
                             Text {
-                                text: "RestInTray Pill Size"
+                                text: "Tray Size"
                                 color: root.pal.textPrimary
-                                font.pixelSize: 13
+                                font.pixelSize: Theme.sp(13)
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                             Text {
-                                text: "Adjust minimized window pill height (36 px – 72 px scale)"
+                                text: "Minimized icon size (36–72 px)"
                                 color: root.pal.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.sp(11)
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
 
@@ -182,14 +232,16 @@ ScrollView {
                             Layout.alignment: Qt.AlignVCenter
 
                             Text {
+                                visible: pageColumn.width >= 480
                                 text: "Small"
                                 color: root.pal.textSecondary
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.sp(10)
                             }
 
                             TinexusSlider {
                                 id: iconSizeSlider
-                                width: 170
+                                Layout.preferredWidth: pageColumn.sliderWidth
+                                width: pageColumn.sliderWidth
                                 from: 36
                                 to: 72
                                 stepSize: 2
@@ -200,107 +252,19 @@ ScrollView {
                             }
 
                             Text {
+                                visible: pageColumn.width >= 480
                                 text: "Large"
                                 color: root.pal.textSecondary
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.sp(10)
                             }
 
                             Text {
-                                width: 42
+                                Layout.preferredWidth: 40
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(iconSizeSlider._liveValue) + " px"
                                 color: root.pal.textPrimary
-                                font.pixelSize: 11
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 16
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: root.pal.borderSubtle
-                    }
-                }
-
-                // Hover Magnification Toggle
-                TinexusSettingRow {
-                    title: "Hover Pill Lift"
-                    subtitle: "Subtly elevate minimized window pills when hovering with the pointer"
-                    showSeparator: true
-
-                    TinexusSwitch {
-                        checked: typeof bridge !== "undefined" ? bridge.dockMagnification : true
-                        onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockMagnification(val) }
-                    }
-                }
-
-                // Magnification Scale Slider (1.0x - 1.8x)
-                Item {
-                    Layout.fillWidth: true
-                    height: 54
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 16
-                        spacing: 12
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            Text {
-                                text: "Magnification Scale"
-                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: 13
-                            }
-                            Text {
-                                text: "Peak icon zoom factor (1.0x – 1.8x)"
-                                color: root.pal.textSecondary
-                                font.pixelSize: 11
-                            }
-                        }
-
-                        RowLayout {
-                            spacing: 8
-                            Layout.alignment: Qt.AlignVCenter
-
-                            Text {
-                                text: "1.0x"
-                                color: root.pal.textSecondary
-                                font.pixelSize: 10
-                                opacity: (typeof bridge === "undefined" || bridge.dockMagnification) ? 0.9 : 0.45
-                            }
-
-                            TinexusSlider {
-                                id: magnifyScaleSlider
-                                width: 170
-                                from: 1.0
-                                to: 1.8
-                                stepSize: 0.05
-                                enabled: typeof bridge === "undefined" || bridge.dockMagnification
-                                value: typeof bridge !== "undefined" ? bridge.dockMagnifyScale : 1.38
-                                onPressedChanged: if (typeof bridge !== "undefined") bridge.setDockMagnifyScaleDragging(pressed)
-                                onMoved: (val) => { if (typeof bridge !== "undefined") bridge.previewDockMagnifyScale(val) }
-                                onReleased: (val) => { if (typeof bridge !== "undefined") bridge.setDockMagnifyScale(val) }
-                            }
-
-                            Text {
-                                text: "1.8x"
-                                color: root.pal.textSecondary
-                                font.pixelSize: 10
-                                opacity: (typeof bridge === "undefined" || bridge.dockMagnification) ? 0.9 : 0.45
-                            }
-
-                            Text {
-                                width: 42
-                                horizontalAlignment: Text.AlignRight
-                                text: Number(magnifyScaleSlider._liveValue).toFixed(2) + "x"
-                                color: (typeof bridge === "undefined" || bridge.dockMagnification) ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: Theme.sp(11)
+                                font.weight: Font.Medium
                             }
                         }
                     }
@@ -308,15 +272,16 @@ ScrollView {
             }
         }
 
+        // ── Section 2: Behavior ────────────────────────────────────────────
         Text {
-            text: "BEHAVIOR"
+            text: "Behavior"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 2
         }
 
-        // ── Card 2: Dock Behavior Toggles ──────────────────────────────────
         TinexusCard {
             Layout.fillWidth: true
             implicitHeight: behCol.implicitHeight
@@ -327,30 +292,30 @@ ScrollView {
                 spacing: 0
 
                 TinexusSettingRow {
-                    title: "Compact When Idle"
-                    subtitle: "Keep RestInTray completely hidden with zero exclusive zone when empty"
+                    title: "Auto-Hide Tray"
+                    subtitle: "Hide tray after idle and reveal at bottom edge"
                     showSeparator: true
 
                     TinexusSwitch {
-                        checked: typeof bridge !== "undefined" ? bridge.dockAutoHide : false
+                        checked: root.curAutoHide
                         onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockAutoHide(val) }
                     }
                 }
 
                 TinexusSettingRow {
-                    title: "Show Window Titles in RestInTray"
-                    subtitle: "Display window title labels alongside application icons inside each pill"
+                    title: "Show Title on Hover"
+                    subtitle: "Display window title tooltip above hovered icons"
                     showSeparator: false
 
                     TinexusSwitch {
-                        checked: typeof bridge !== "undefined" ? bridge.dockShowIndicators : true
+                        checked: root.curHoverTitle
                         onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockShowIndicators(val) }
                     }
                 }
             }
         }
 
-        // ── Reset to Defaults Button ───────────────────────────────────────
+        // ── Reset to Defaults ──────────────────────────────────────────────
         RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 2
@@ -358,7 +323,7 @@ ScrollView {
             Item { Layout.fillWidth: true }
 
             TinexusButton {
-                text: "Restore RestInTray Defaults"
+                text: "Restore Defaults"
                 onClicked: if (typeof bridge !== "undefined") bridge.resetDockDefaults()
             }
         }

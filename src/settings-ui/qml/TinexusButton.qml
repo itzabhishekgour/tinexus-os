@@ -5,6 +5,7 @@ import "../../common/qml"
 Rectangle {
     id: root
     property string text: ""
+    property string iconName: ""
     property bool primary: false
     property bool destructive: false
     property bool enabled: true
@@ -13,9 +14,15 @@ Rectangle {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property color fgColor: {
+        if (!root.enabled) return root.pal.textDisabled
+        if (root.destructive) return "#ffffff"
+        if (root.primary) return root.acc.btn_text
+        return root.pal.textPrimary
+    }
 
-    implicitWidth: Math.max(72, btnLabel.implicitWidth + 24)
-    implicitHeight: 28
+    implicitWidth: Math.max(72, btnContent.implicitWidth + 24)
+    implicitHeight: Math.round(28 * Math.max(1.0, Theme.fontScale * 0.92))
     radius: 6
 
     opacity: root.enabled ? 1.0 : 0.5
@@ -46,18 +53,31 @@ Rectangle {
         ColorAnimation { duration: 100 }
     }
 
-    Text {
-        id: btnLabel
+    Row {
+        id: btnContent
         anchors.centerIn: parent
-        text: root.text
-        color: {
-            if (!root.enabled) return root.pal.textDisabled
-            if (root.destructive) return "#ffffff"
-            if (root.primary) return root.acc.btn_text
-            return root.pal.textPrimary
+        spacing: 6
+
+        Image {
+            visible: root.iconName.length > 0
+            width: 13
+            height: 13
+            sourceSize: Qt.size(13, 13)
+            anchors.verticalCenter: parent.verticalCenter
+            fillMode: Image.PreserveAspectFit
+            source: root.iconName.length > 0
+                    ? ("image://tinexus/" + root.iconName + "?color=" + encodeURIComponent(root.fgColor))
+                    : ""
         }
-        font.pixelSize: 12
-        font.weight: Font.Medium
+
+        Text {
+            id: btnLabel
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.text
+            color: root.fgColor
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.Medium
+        }
     }
 
     MouseArea {
