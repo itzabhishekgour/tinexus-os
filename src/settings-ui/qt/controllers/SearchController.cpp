@@ -153,9 +153,9 @@ void SearchController::buildIndex() {
         // ── 6. Privacy & Security ─────────────────────────────────────────────
         {
             "Privacy & Security",
-            "Platform Guard, Ed25519 binary verification, application sandbox",
+            "Ed25519 application signature audit and local trust overrides",
             6, "privacy", "#34C759",
-            {"privacy", "security", "guard", "ed25519", "signatures", "sandbox", "confinement", "unverified", "apps", "trust", "allow", "audit", "sha256", "hash"}
+            {"privacy", "security", "ed25519", "signatures", "unverified", "apps", "trust", "allow", "audit", "sha256", "hash"}
         },
 
         // ── 7. General / About ────────────────────────────────────────────────
