@@ -408,7 +408,7 @@ Description: Tinexus Core User Applications
  Terminal Emulator, Text Editor, Photo Viewer, and Calculator.
 EOF
 
-for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
+for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-desktop tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
     stage_bin "$b" "$APPS_DIR/usr/bin"
 done
 
@@ -440,6 +440,10 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         fi
     done
 done
+if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
+    mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
+    cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true
+fi
 
 for dfile in tinexus-edit.desktop tinexus-photos.desktop tinexus-calc.desktop; do
     if [ -f "$PROJECT_DIR/data/applications/$dfile" ]; then

@@ -237,12 +237,17 @@ if [ -f /mnt/rootfs/etc/default/grub ]; then
     sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/;s/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /mnt/rootfs/etc/default/grub 2>/dev/null || true
     grep -q '^GRUB_DISABLE_OS_PROBER=' /mnt/rootfs/etc/default/grub 2>/dev/null || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /mnt/rootfs/etc/default/grub
 fi
-for svc_u in tinexus-comp.service tinexus-session-prep.service tinexus-hardware-env.service tinexus-splash.service tinexus-serviced.service tinexus-session.target; do
+for svc_u in tinexus-comp.service tinexus-session-prep.service tinexus-hardware-env.service tinexus-splash.service tinexus-serviced.service tinexus-desktop.service tinexus-session.target; do
     if [ -f "/workspace/data/systemd/$svc_u" ]; then
         cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/lib/systemd/system/$svc_u" 2>/dev/null || true
         cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/etc/systemd/system/$svc_u" 2>/dev/null || true
     fi
 done
+if [ -f /workspace/data/systemd/90-tinexus.preset ]; then
+    mkdir -p /mnt/rootfs/lib/systemd/system-preset /mnt/rootfs/etc/systemd/system-preset
+    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
+    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
+fi
 if [ -f /workspace/data/systemd/10-tinexus-power.conf ]; then
     mkdir -p /mnt/rootfs/etc/systemd/logind.conf.d
     cp -f /workspace/data/systemd/10-tinexus-power.conf /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
