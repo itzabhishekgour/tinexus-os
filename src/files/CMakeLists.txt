@@ -280,5 +280,31 @@ target_link_libraries(test-phase7-shortcuts PRIVATE
 )
 set_target_properties(test-phase7-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# ── Phase 0.5 Gate Test: Data-Loss Safety Verification ─────────────────────
+add_executable(test-phase05-dataloss
+    test_phase05_dataloss.cpp
+    FilesBridge.cpp
+    FilesBridge.hpp
+    TagManager.cpp
+    trash_manager.cpp
+    file_model.cpp
+    column_view_model.cpp
+    file_operations.cpp
+)
+target_include_directories(test-phase05-dataloss PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_link_libraries(test-phase05-dataloss PRIVATE
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+    Qt6::Gui
+    Qt6::DBus
+)
+set_target_properties(test-phase05-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 
 

@@ -1174,15 +1174,16 @@ bool FilesBridge::createNewFolder(const QString& folderName) {
 }
 
 bool FilesBridge::createNewFile(const QString& fileName) {
-    if (fileName.trimmed().isEmpty()) return false;
-    QString target = m_currentPath + "/" + fileName.trimmed();
-    QFile file(target);
-    if (file.open(QIODevice::WriteOnly)) {
-        file.close();
-        refresh();
-        return true;
+    const QString cleanName = fileName.trimmed();
+    if (cleanName.isEmpty()) return false;
+    auto res = FileOperations::create_file(m_currentPath.toStdString(), cleanName.toStdString());
+    if (!res.success) {
+        tinexus::log::warn("[files] Failed to create file '{}': {}", cleanName.toStdString(), res.error_message);
+        return false;
     }
-    return false;
+    refresh();
+    selectItem(QString::fromStdString(res.resulting_path.string()));
+    return true;
 }
 
 bool FilesBridge::renameItem(const QString& oldPath, const QString& newName) {
@@ -1206,10 +1207,14 @@ bool FilesBridge::renameItem(const QString& oldPath, const QString& newName) {
     return ok;
 }
 
-bool FilesBridge::deleteItem(const QString& path) {
+bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
     if (path.isEmpty()) return false;
     bool ok = false;
     if (isInTrash()) {
+        if (!confirmedPermanent) {
+            tinexus::log::warn("[files] Refusing unconfirmed permanent delete for '{}'", path.toStdString());
+            return false;
+        }
         std::error_code ec;
         std::filesystem::path target(path.toStdString());
         std::filesystem::remove_all(target, ec);
@@ -1238,11 +1243,15 @@ bool FilesBridge::deleteItem(const QString& path) {
     return false;
 }
 
-bool FilesBridge::deleteSelected() {
+bool FilesBridge::deleteSelected(bool confirmedPermanent) {
     if (m_selectedPaths.isEmpty()) return false;
     QStringList toDelete = m_selectedPaths;
     bool allOk = true;
     const bool permanent = isInTrash();
+    if (permanent && !confirmedPermanent) {
+        tinexus::log::warn("[files] Refusing unconfirmed permanent batch delete ({} items)", toDelete.size());
+        return false;
+    }
     for (const auto& p : toDelete) {
         if (permanent) {
             std::error_code ec;
@@ -1275,7 +1284,11 @@ bool FilesBridge::restoreItem(const QString& path) {
     return ok;
 }
 
-bool FilesBridge::emptyTrash() {
+bool FilesBridge::emptyTrash(bool confirmed) {
+    if (!confirmed) {
+        tinexus::log::warn("[files] Refusing unconfirmed emptyTrash call");
+        return false;
+    }
     const auto trashDir = TrashManager::instance().get_trash_dir();
     std::error_code ec;
     for (const char* sub : {"files", "info"}) {

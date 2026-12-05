@@ -67,6 +67,51 @@ Window {
     property bool openWithSetDefault: false
     property string openWithSelectedExec: ""
     property string openWithSelectedDesktop: ""
+    property bool confirmDestroyVisible: false
+    property string confirmDestroyMode: "" // "empty_trash" | "perm_single" | "perm_selected"
+    property string confirmDestroyTarget: ""
+    property string confirmDestroyTitle: ""
+    property string confirmDestroyBody: ""
+    property string confirmDestroyButtonLabel: "Delete Permanently"
+
+    function requestEmptyTrash() {
+        var count = (typeof bridge !== "undefined") ? bridge.itemCount : 0;
+        rootWindow.confirmDestroyMode = "empty_trash";
+        rootWindow.confirmDestroyTarget = "";
+        rootWindow.confirmDestroyTitle = "Empty Trash?";
+        rootWindow.confirmDestroyBody = count > 0
+            ? ("All " + count + " item" + (count === 1 ? "" : "s") + " in the Trash will be permanently deleted. This action cannot be undone.")
+            : "All items in the Trash will be permanently deleted. This action cannot be undone.";
+        rootWindow.confirmDestroyButtonLabel = "Empty Trash";
+        rootWindow.confirmDestroyVisible = true;
+    }
+
+    function requestPermanentDeleteSingle(path) {
+        if (!path || path === "") return;
+        var baseName = path.split("/").pop();
+        rootWindow.confirmDestroyMode = "perm_single";
+        rootWindow.confirmDestroyTarget = path;
+        rootWindow.confirmDestroyTitle = "Delete \"" + baseName + "\" Permanently?";
+        rootWindow.confirmDestroyBody = "This item will be permanently removed from disk. This action cannot be undone.";
+        rootWindow.confirmDestroyButtonLabel = "Delete Permanently";
+        rootWindow.confirmDestroyVisible = true;
+    }
+
+    function requestPermanentDeleteSelected() {
+        if (typeof bridge === "undefined") return;
+        var count = bridge.selectedCount;
+        if (count <= 0) return;
+        if (count === 1 && bridge.selectedPath !== "") {
+            requestPermanentDeleteSingle(bridge.selectedPath);
+            return;
+        }
+        rootWindow.confirmDestroyMode = "perm_selected";
+        rootWindow.confirmDestroyTarget = "";
+        rootWindow.confirmDestroyTitle = "Delete " + count + " Items Permanently?";
+        rootWindow.confirmDestroyBody = "All " + count + " selected items in the Trash will be permanently removed from disk. This action cannot be undone.";
+        rootWindow.confirmDestroyButtonLabel = "Delete Permanently";
+        rootWindow.confirmDestroyVisible = true;
+    }
 
     function escapeHtml(str) {
         if (!str) return "";
@@ -192,9 +237,13 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        enabled: rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
+        enabled: rootWindow.confirmDestroyVisible || rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
                  rootWindow.contextMenuVisible || (typeof bridge !== "undefined" && bridge.isSearching) || rootWindow.addressBarEditMode
         onActivated: {
+            if (rootWindow.confirmDestroyVisible) {
+                rootWindow.confirmDestroyVisible = false;
+                return;
+            }
             if (rootWindow.quickLookVisible) {
                 rootWindow.quickLookVisible = false;
                 return;
@@ -350,9 +399,15 @@ Window {
 
     Shortcut {
         sequence: "Delete"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.confirmDestroyVisible
         onActivated: {
-            if (typeof bridge !== "undefined") bridge.deleteSelected();
+            if (typeof bridge !== "undefined") {
+                if (bridge.isInTrash) {
+                    rootWindow.requestPermanentDeleteSelected();
+                } else {
+                    bridge.deleteSelected();
+                }
+            }
         }
     }
 
@@ -1335,7 +1390,7 @@ Window {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (typeof bridge !== "undefined") bridge.emptyTrash();
+                            rootWindow.requestEmptyTrash();
                         }
                     }
                 }
@@ -2675,7 +2730,12 @@ Window {
                             }
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                onClicked: { if (typeof bridge !== "undefined") bridge.deleteSelected(); }
+                                onClicked: {
+                                    if (typeof bridge !== "undefined") {
+                                        if (bridge.isInTrash) rootWindow.requestPermanentDeleteSelected();
+                                        else bridge.deleteSelected();
+                                    }
+                                }
                             }
                         }
                     }
@@ -2821,7 +2881,8 @@ Window {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (universalInspector.details && typeof bridge !== "undefined") {
-                                        bridge.deleteItem(universalInspector.details.path);
+                                        if (bridge.isInTrash) rootWindow.requestPermanentDeleteSingle(universalInspector.details.path);
+                                        else bridge.deleteItem(universalInspector.details.path);
                                     }
                                 }
                             }
@@ -2966,7 +3027,7 @@ Window {
                 Text { text: "Empty Trash"; color: bgEmptyTrashMouse.containsMouse ? "#FFFFFF" : rootWindow.errorColor; font.pixelSize: 12; font.bold: true; anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10 }
                 MouseArea {
                     id: bgEmptyTrashMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { rootWindow.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.emptyTrash(); }
+                    onClicked: { rootWindow.contextMenuVisible = false; rootWindow.requestEmptyTrash(); }
                 }
             }
             Rectangle {
@@ -3152,10 +3213,18 @@ Window {
                     onClicked: {
                         rootWindow.contextMenuVisible = false;
                         if (typeof bridge !== "undefined") {
-                            if (bridge.selectedCount > 1) {
-                                bridge.deleteSelected();
+                            if (contextMenu.inTrash) {
+                                if (bridge.selectedCount > 1) {
+                                    rootWindow.requestPermanentDeleteSelected();
+                                } else {
+                                    rootWindow.requestPermanentDeleteSingle(rootWindow.contextMenuTarget);
+                                }
                             } else {
-                                bridge.deleteItem(rootWindow.contextMenuTarget);
+                                if (bridge.selectedCount > 1) {
+                                    bridge.deleteSelected();
+                                } else {
+                                    bridge.deleteItem(rootWindow.contextMenuTarget);
+                                }
                             }
                         }
                     }
@@ -3609,6 +3678,122 @@ Window {
                             onClicked: {
                                 if (typeof bridge !== "undefined") bridge.renameItem(rootWindow.renameTarget, renameInput.text);
                                 rootWindow.renameDialogVisible = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 5A. Permanent Delete / Empty Trash Confirmation Modal ────────
+    Rectangle {
+        id: confirmDestroyModal
+        visible: rootWindow.confirmDestroyVisible
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.62)
+        z: 260
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: rootWindow.confirmDestroyVisible
+            acceptedButtons: Qt.AllButtons
+            onClicked: rootWindow.confirmDestroyVisible = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 380
+            height: confirmDestroyCol.implicitHeight + 36
+            radius: 12
+            color: rootWindow.modalBg
+            border.color: rootWindow.borderSubtle
+            border.width: 1
+
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+
+            ColumnLayout {
+                id: confirmDestroyCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 18
+                spacing: 14
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    Rectangle {
+                        width: 34; height: 34; radius: 8
+                        color: Qt.rgba(rootWindow.errorColor.r, rootWindow.errorColor.g, rootWindow.errorColor.b, 0.16)
+                        TinexusVectorIcon {
+                            anchors.centerIn: parent
+                            name: "warning"
+                            size: 18
+                            color: rootWindow.errorColor
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: rootWindow.confirmDestroyTitle
+                        color: rootWindow.textPrimary
+                        font.pixelSize: 14
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: rootWindow.confirmDestroyBody
+                    color: rootWindow.textSecondary
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Item { Layout.fillWidth: true }
+
+                    Rectangle {
+                        width: 80; height: 30; radius: 6
+                        color: cdCancelMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
+                        border.color: rootWindow.borderSubtle; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Cancel"; color: rootWindow.textPrimary; font.pixelSize: 12 }
+                        MouseArea {
+                            id: cdCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: rootWindow.confirmDestroyVisible = false
+                        }
+                    }
+
+                    Rectangle {
+                        width: 136; height: 30; radius: 6
+                        color: rootWindow.errorColor
+                        opacity: cdConfirmMouse.containsMouse ? 0.88 : 1.0
+                        Text {
+                            anchors.centerIn: parent
+                            text: rootWindow.confirmDestroyButtonLabel
+                            color: "#FFFFFF"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        MouseArea {
+                            id: cdConfirmMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                var mode = rootWindow.confirmDestroyMode;
+                                var tgt = rootWindow.confirmDestroyTarget;
+                                rootWindow.confirmDestroyVisible = false;
+                                if (typeof bridge === "undefined") return;
+                                if (mode === "empty_trash") {
+                                    bridge.emptyTrash(true);
+                                } else if (mode === "perm_single") {
+                                    bridge.deleteItem(tgt, true);
+                                } else if (mode === "perm_selected") {
+                                    bridge.deleteSelected(true);
+                                }
                             }
                         }
                     }

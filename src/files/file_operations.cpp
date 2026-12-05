@@ -1,5 +1,9 @@
 #include "files/file_operations.hpp"
 #include "files/trash_manager.hpp"
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 #include <cstdlib>
 #include <system_error>
@@ -48,15 +52,32 @@ OperationResult FileOperations::create_file(const std::filesystem::path& parent_
     if (!std::filesystem::exists(parent_dir, ec) || !std::filesystem::is_directory(parent_dir, ec)) {
         return {false, "Parent directory does not exist or is not a directory.", {}};
     }
-
-    std::filesystem::path target = get_unique_destination_path(parent_dir, base_name);
-    std::ofstream ofs(target);
-    if (!ofs.is_open()) {
-        return {false, "Failed to create file (permission denied or read-only filesystem).", {}};
+    if (base_name.empty() || base_name == "." || base_name == ".." || base_name.find('/') != std::string::npos) {
+        return {false, "Invalid file name.", {}};
     }
-    ofs.close();
 
-    return {true, "", target};
+    const std::filesystem::path base_p(base_name);
+    const std::string stem = base_p.stem().string();
+    const std::string ext = base_p.extension().string();
+
+    // Atomic O_CREAT | O_EXCL loop guarantees an existing file can never be truncated.
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        std::filesystem::path target = (attempt == 0)
+            ? get_unique_destination_path(parent_dir, base_name)
+            : (parent_dir / (stem + " (" + std::to_string(attempt) + ")" + ext));
+
+        const int fd = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            ::close(fd);
+            return {true, "", target};
+        }
+        if (errno == EEXIST) {
+            continue;
+        }
+        return {false, std::string("Failed to create file: ") + std::strerror(errno), {}};
+    }
+
+    return {false, "Failed to find an unused destination file name.", {}};
 }
 
 OperationResult FileOperations::rename_path(const std::filesystem::path& old_path, const std::string& new_name) {

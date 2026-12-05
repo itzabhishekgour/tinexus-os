@@ -188,10 +188,10 @@ public:
     Q_INVOKABLE bool createNewFile(const QString& fileName);
     Q_INVOKABLE bool renameItem(const QString& oldPath, const QString& newName);
     Q_INVOKABLE bool moveItem(const QString& srcPath, const QString& destDir);
-    Q_INVOKABLE bool deleteItem(const QString& path);
-    Q_INVOKABLE bool deleteSelected();
+    Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
+    Q_INVOKABLE bool deleteSelected(bool confirmedPermanent = false);
     Q_INVOKABLE bool restoreItem(const QString& path);
-    Q_INVOKABLE bool emptyTrash();
+    Q_INVOKABLE bool emptyTrash(bool confirmed = false);
     Q_INVOKABLE void copyItem(const QString& path);
     Q_INVOKABLE void copyItems(const QStringList& paths);
     Q_INVOKABLE void cutItem(const QString& path);
