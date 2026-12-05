@@ -73,9 +73,7 @@ for b in "${CORE_BINARIES[@]}"; do
         rm -f "/mnt/rootfs/usr/bin/$b"
         cp -f "$SRC_BIN" "/mnt/rootfs/usr/bin/$b"
         chmod 755 "/mnt/rootfs/usr/bin/$b"
-        if [ "$b" != "tinexus-files" ] && [ "${TINEXUS_STRIP_BINARIES:-1}" = "1" ]; then
-            chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
-        fi
+        chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
     fi
 done
 if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
