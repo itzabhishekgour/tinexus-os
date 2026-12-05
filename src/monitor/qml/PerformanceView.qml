@@ -71,7 +71,10 @@ Item {
                         spacing: 8
 
                         ColumnLayout {
+                            Layout.fillWidth: false
                             Layout.preferredWidth: 32
+                            Layout.minimumWidth: 32
+                            Layout.maximumWidth: 32
                             Layout.fillHeight: true
                             Layout.bottomMargin: 18
 
@@ -299,7 +302,10 @@ Item {
                         spacing: 8
 
                         ColumnLayout {
+                            Layout.fillWidth: false
                             Layout.preferredWidth: 32
+                            Layout.minimumWidth: 32
+                            Layout.maximumWidth: 32
                             Layout.fillHeight: true
                             Layout.bottomMargin: 18
 
