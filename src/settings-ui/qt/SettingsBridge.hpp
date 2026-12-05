@@ -37,10 +37,16 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool vrrEnabled READ vrrEnabled WRITE setVrrEnabled NOTIFY vrrEnabledChanged)
     Q_PROPERTY(bool vrrSupported READ vrrSupported NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString compositorInfo READ compositorInfo NOTIFY compositorInfoChanged)
+    Q_PROPERTY(QString displayTitle READ displayTitle NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString displayResolution READ displayResolution NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString displayRefreshRate READ displayRefreshRate NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString displayConnector READ displayConnector NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString displaySubtitle READ displaySubtitle NOTIFY displayHardwareChanged)
+    Q_PROPERTY(QVariantList displays READ displays NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int selectedDisplayIndex READ selectedDisplayIndex WRITE selectDisplay NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool isExternalSelected READ isExternalSelected NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int projectionMode READ projectionMode WRITE setProjectionMode NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool currentDisplayEnabled READ currentDisplayEnabled NOTIFY displayHardwareChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayHardwareChanged)
     Q_PROPERTY(int currentResolutionIndex READ currentResolutionIndex WRITE setDisplayResolutionIndex NOTIFY displayHardwareChanged)
     Q_PROPERTY(QStringList availableRefreshRates READ availableRefreshRates NOTIFY displayHardwareChanged)
@@ -164,10 +170,16 @@ public:
     bool vrrEnabled() const { return m_display->vrrEnabled(); }
     bool vrrSupported() const { return m_display->vrrSupported(); }
     QString compositorInfo() const { return m_display->compositorInfo(); }
+    QString displayTitle() const { return m_display->displayTitle(); }
     QString displayResolution() const { return m_display->resolution(); }
     QString displayRefreshRate() const { return m_display->refreshRate(); }
     QString displayConnector() const { return m_display->connectorName(); }
     QString displaySubtitle() const { return m_display->displaySubtitle(); }
+    QVariantList displays() const { return m_display->displays(); }
+    int selectedDisplayIndex() const { return m_display->selectedDisplayIndex(); }
+    bool isExternalSelected() const { return m_display->isExternalSelected(); }
+    int projectionMode() const { return m_display->projectionMode(); }
+    bool currentDisplayEnabled() const { return m_display->currentDisplayEnabled(); }
     QStringList availableResolutions() const { return m_display->availableResolutions(); }
     int currentResolutionIndex() const { return m_display->currentResolutionIndex(); }
     QStringList availableRefreshRates() const { return m_display->availableRefreshRates(); }
@@ -281,6 +293,8 @@ public slots:
     void selectPage(int page);
 
     // Display
+    void selectDisplay(int index) { m_display->selectDisplay(index); }
+    void setProjectionMode(int mode) { m_display->setProjectionMode(mode); }
     void setDisplayScaleIndex(int index) { m_display->setDisplayScaleIndex(index); }
     void setDisplayResolutionIndex(int index) { m_display->setResolutionIndex(index); }
     void setDisplayRefreshIndex(int index) { m_display->setRefreshIndex(index); }

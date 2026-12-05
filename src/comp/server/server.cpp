@@ -745,6 +745,16 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         }
         return;
     }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_SET_PROJECTION) &&
+        payload_len >= sizeof(DisplayProjectionPayload)) {
+        const auto* p = static_cast<const DisplayProjectionPayload*>(payload);
+        char safe_ext[65]{};
+        std::memcpy(safe_ext, p->preferred_external, sizeof(p->preferred_external));
+        if (m_backend) {
+            m_backend->apply_display_projection(p->mode, safe_ext);
+        }
+        return;
+    }
     if (msg_type == static_cast<uint16_t>(DisplayMessageType::WORKSPACE_SWITCH_REQUEST) &&
         payload_len >= sizeof(WorkspaceSwitchPayload)) {
         const auto* p = static_cast<const WorkspaceSwitchPayload*>(payload);

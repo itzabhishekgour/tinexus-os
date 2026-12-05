@@ -1807,6 +1807,57 @@ private:
     struct wl_event_source* m_sys_bus_src{nullptr};
     bool m_suppress_workspace_focus_sync{false};
     bool m_pending_wake_restore{false};
+    uint8_t m_projection_mode{0}; // 0=Extend, 1=Mirror, 2=ExternalOnly, 3=BuiltInOnly
+    std::string m_projection_external{};
+
+    static bool is_builtin_connector(const struct wlr_output* o) noexcept {
+        if (!o || !o->name) return false;
+        return std::strncmp(o->name, "eDP", 3) == 0 ||
+               std::strncmp(o->name, "LVDS", 4) == 0 ||
+               std::strncmp(o->name, "DSI", 3) == 0;
+    }
+
+    bool is_output_enabled_by_projection(const struct wlr_output* o) const noexcept {
+        if (!o) return false;
+        if (m_outputs.size() <= 1) return true;
+        if (m_projection_mode == 2) { // ExternalOnly
+            if (!m_projection_external.empty() && o->name) {
+                return m_projection_external == o->name;
+            }
+            return !is_builtin_connector(o);
+        }
+        if (m_projection_mode == 3) { // BuiltInOnly
+            if (is_builtin_connector(o)) return true;
+            // Fallback when no eDP exists (e.g. dual HDMI desktop): treat front output as primary
+            bool any_builtin = false;
+            for (const auto& op : m_outputs) {
+                if (op && is_builtin_connector(op->get_wlr_output())) { any_builtin = true; break; }
+            }
+            if (!any_builtin && !m_outputs.empty() && m_outputs.front()) {
+                return m_outputs.front()->get_wlr_output() == o;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    void layout_attach_output_at(struct wlr_output* o, int32_t x, int32_t y) {
+        if (!o || !m_output_layout) return;
+        const bool already_in = (wlr_output_layout_get(m_output_layout, o) != nullptr);
+        struct wlr_output_layout_output* lo = wlr_output_layout_add(m_output_layout, o, x, y);
+        if (lo && !already_in) {
+            if (m_scene && m_scene_output_layout) {
+                struct wlr_scene_output* so = wlr_scene_get_scene_output(m_scene, o);
+                if (!so) so = wlr_scene_output_create(m_scene, o);
+                if (so) wlr_scene_output_layout_add_output(m_scene_output_layout, lo, so);
+            }
+            if (m_overlay_scene && m_overlay_scene_layout) {
+                struct wlr_scene_output* ov_so = wlr_scene_get_scene_output(m_overlay_scene, o);
+                if (!ov_so) ov_so = wlr_scene_output_create(m_overlay_scene, o);
+                if (ov_so) wlr_scene_output_layout_add_output(m_overlay_scene_layout, lo, ov_so);
+            }
+        }
+    }
 
     void wake_outputs_from_sleep_or_dpms(const char* reason) noexcept {
         clock_gettime(CLOCK_MONOTONIC, &m_last_input_time);
@@ -1824,7 +1875,7 @@ private:
         log::info("[Power] {} — restoring {} output(s), resetting idle timers, scheduling redraws",
                   reason ? reason : "Resume", m_outputs.size());
         for (auto& out : m_outputs) {
-            if (out) {
+            if (out && is_output_enabled_by_projection(out->get_wlr_output())) {
                 out->enable();
                 out->invalidate_backdrop_cache();
                 if (struct wlr_output* wlr_out = out->get_wlr_output()) {
@@ -3851,8 +3902,18 @@ private:
 
     struct wlr_output* get_primary_output() const {
         for (const auto& o : m_outputs) {
-            if (o && o->get_wlr_output() && o->get_wlr_output()->name &&
-                std::strncmp(o->get_wlr_output()->name, "eDP", 3) == 0) {
+            if (o && o->get_wlr_output() && o->get_wlr_output()->enabled &&
+                is_builtin_connector(o->get_wlr_output())) {
+                return o->get_wlr_output();
+            }
+        }
+        for (const auto& o : m_outputs) {
+            if (o && o->get_wlr_output() && o->get_wlr_output()->enabled) {
+                return o->get_wlr_output();
+            }
+        }
+        for (const auto& o : m_outputs) {
+            if (o && o->get_wlr_output() && is_builtin_connector(o->get_wlr_output())) {
                 return o->get_wlr_output();
             }
         }
@@ -4561,8 +4622,10 @@ private:
                         << "|" << (o->adaptive_sync_supported ? 1 : 0)
                         << "|" << (o->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? 1 : 0)
                         << "|" << modes_csv
-                        << "|" << pref_w << "x" << pref_h << "@" << pref_mhz << "\n";
+                        << "|" << pref_w << "x" << pref_h << "@" << pref_mhz
+                        << "|" << (o->enabled ? 1 : 0) << "\n";
                 }
+                out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
             };
             write_outputs(user_path);
             write_outputs("/run/tinexus/outputs");
@@ -4616,6 +4679,28 @@ private:
                 for (auto& out_ptr : m_outputs) {
                     if (out_ptr && out_ptr->get_wlr_output() == target) {
                         out_ptr->invalidate_backdrop_cache();
+                    }
+                }
+
+                if (m_projection_mode == 0 && m_outputs.size() >= 2) {
+                    int32_t next_x = 0;
+                    for (const auto& op : m_outputs) {
+                        struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
+                        if (o && o->enabled && is_builtin_connector(o)) {
+                            int32_t lw = 0, lh = 0;
+                            wlr_output_effective_resolution(o, &lw, &lh);
+                            layout_attach_output_at(o, next_x, 0);
+                            next_x += lw > 0 ? lw : 1920;
+                        }
+                    }
+                    for (const auto& op : m_outputs) {
+                        struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
+                        if (o && o->enabled && !is_builtin_connector(o)) {
+                            int32_t lw = 0, lh = 0;
+                            wlr_output_effective_resolution(o, &lw, &lh);
+                            layout_attach_output_at(o, next_x, 0);
+                            next_x += lw > 0 ? lw : 1920;
+                        }
                     }
                 }
 
@@ -4684,6 +4769,159 @@ private:
                     finish_apply_display_config(target, vrr_enabled, night_light, night_light_temp, ok);
                 },
                 night_light_temp);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    bool apply_display_projection(uint8_t mode,
+                                  const std::string& preferred_external = {}) noexcept override {
+        try {
+            if (!m_output_layout || m_outputs.empty()) return false;
+            if (mode > 3) mode = 0;
+
+            if (m_outputs.size() <= 1) {
+                mode = 0;
+            }
+
+            m_projection_mode = mode;
+            m_projection_external = preferred_external;
+
+            if (mode == 2 && m_projection_external.empty()) {
+                for (const auto& o_ptr : m_outputs) {
+                    if (o_ptr && o_ptr->get_wlr_output() && !is_builtin_connector(o_ptr->get_wlr_output())) {
+                        m_projection_external = o_ptr->get_wlr_output()->name ? o_ptr->get_wlr_output()->name : "";
+                        break;
+                    }
+                }
+                if (m_projection_external.empty() && m_outputs.size() >= 2 && m_outputs.back() &&
+                    m_outputs.back()->get_wlr_output() && m_outputs.back()->get_wlr_output()->name) {
+                    m_projection_external = m_outputs.back()->get_wlr_output()->name;
+                }
+            }
+
+            // Build ordered output list (built-in / primary first, external after)
+            std::vector<TinexusOutput*> ordered;
+            for (const auto& o_ptr : m_outputs) {
+                if (o_ptr && o_ptr->get_wlr_output() && is_builtin_connector(o_ptr->get_wlr_output())) {
+                    ordered.push_back(o_ptr.get());
+                }
+            }
+            for (const auto& o_ptr : m_outputs) {
+                if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+                if (std::find(ordered.begin(), ordered.end(), o_ptr.get()) == ordered.end()) {
+                    ordered.push_back(o_ptr.get());
+                }
+            }
+
+            int32_t next_x = 0;
+            for (TinexusOutput* out_ptr : ordered) {
+                struct wlr_output* o = out_ptr->get_wlr_output();
+                const bool should_enable = is_output_enabled_by_projection(o);
+                if (should_enable) {
+                    if (!o->enabled) {
+                        out_ptr->enable();
+                    }
+                    int32_t eff_w = 0, eff_h = 0;
+                    wlr_output_effective_resolution(o, &eff_w, &eff_h);
+                    if (eff_w <= 0) {
+                        eff_w = o->width > 0 ? static_cast<int32_t>(std::lround(o->width / std::max(1.0f, o->scale))) : 1920;
+                    }
+                    const int32_t pos_x = (mode == 1) ? 0 : next_x;
+                    layout_attach_output_at(o, pos_x, 0);
+                    if (mode != 1) {
+                        next_x += eff_w;
+                    }
+                    out_ptr->invalidate_backdrop_cache();
+                } else {
+                    if (wlr_output_layout_get(m_output_layout, o)) {
+                        wlr_output_layout_remove(m_output_layout, o);
+                    }
+                    if (o->enabled) {
+                        out_ptr->disable();
+                    }
+                }
+            }
+
+            struct wlr_output* primary = get_primary_output();
+            if (primary) {
+                for (auto* layer_w : m_layer_surfaces) {
+                    if (!layer_w || !layer_w->layer_surface) continue;
+                    if (!layer_w->layer_surface->output || !layer_w->layer_surface->output->enabled ||
+                        !wlr_output_layout_get(m_output_layout, layer_w->layer_surface->output)) {
+                        layer_w->layer_surface->output = primary;
+                    }
+                }
+                for (TinexusOutput* out_ptr : ordered) {
+                    if (out_ptr && out_ptr->get_wlr_output() && out_ptr->get_wlr_output()->enabled) {
+                        rearrange_layers(out_ptr->get_wlr_output());
+                    }
+                }
+                WorkArea wa = get_output_work_area(primary);
+                OutputGeometry out_geom = get_output_geometry(primary);
+                for (auto& top : m_toplevels) {
+                    if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
+                    struct wlr_output* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
+                    bool needs_rehome = !assigned || !assigned->enabled || !wlr_output_layout_get(m_output_layout, assigned);
+                    if (mode == 1 && assigned && assigned != primary) {
+                        needs_rehome = true;
+                    }
+                    if (needs_rehome) {
+                        top->state_machine.set_assigned_output(primary);
+                        if (top->is_fullscreen) {
+                            WindowBox fb = out_geom.full_box();
+                            wlr_scene_node_set_position(&top->scene_tree->node, fb.x, fb.y);
+                            if (is_xdg_surface_initialized(top->toplevel->base)) {
+                                wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, fb.width), std::max(0, fb.height));
+                                wlr_xdg_surface_schedule_configure(top->toplevel->base);
+                            }
+                        } else if (top->is_maximized) {
+                            wlr_scene_node_set_position(&top->scene_tree->node, wa.x, wa.y);
+                            if (is_xdg_surface_initialized(top->toplevel->base)) {
+                                wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, wa.width), std::max(0, wa.height));
+                                wlr_xdg_surface_schedule_configure(top->toplevel->base);
+                            }
+                            top->state_machine.update_work_area(wa);
+                        } else if (wa.width > 0 && wa.height > 0) {
+                            int32_t cw = std::max(100, top->toplevel->base->current.geometry.width);
+                            int32_t ch = std::max(100, top->toplevel->base->current.geometry.height);
+                            int32_t nx = std::clamp(top->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
+                            int32_t ny = std::clamp(top->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
+                            wlr_scene_node_set_position(&top->scene_tree->node, nx, ny);
+                            top->state_machine.update_floating_geometry(nx, ny, cw, ch);
+                        }
+                        if (top->toplevel->base->surface) {
+                            wlr_fractional_scale_v1_notify_scale(top->toplevel->base->surface, primary->scale);
+                        }
+                    }
+                }
+                for (auto& xw : m_xwayland_surfaces) {
+                    if (!xw || !xw->xsurface || !xw->scene_tree) continue;
+                    struct wlr_output* assigned = static_cast<struct wlr_output*>(xw->state_machine.geometry().assigned_output);
+                    bool needs_rehome = !assigned || !assigned->enabled || !wlr_output_layout_get(m_output_layout, assigned);
+                    if (needs_rehome && wa.width > 0 && wa.height > 0) {
+                        xw->state_machine.set_assigned_output(primary);
+                        int32_t cw = xw->xsurface->width > 0 ? xw->xsurface->width : 800;
+                        int32_t ch = xw->xsurface->height > 0 ? xw->xsurface->height : 600;
+                        int32_t nx = std::clamp(xw->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
+                        int32_t ny = std::clamp(xw->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
+                        wlr_scene_node_set_position(&xw->scene_tree->node, nx, ny);
+                        wlr_xwayland_surface_configure(xw->xsurface, nx, ny, cw, ch);
+                    }
+                }
+                if (m_cursor) {
+                    wlr_cursor_warp_closest(m_cursor, nullptr, m_cursor->x, m_cursor->y);
+                }
+            }
+
+            update_background_fill();
+            update_workspace_viewport();
+            publish_display_telemetry();
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+            log::info("[DisplayProjection] Applied projection mode={} ({} connected outputs)",
+                      static_cast<int>(m_projection_mode), m_outputs.size());
+            return true;
         } catch (...) {
             return false;
         }
@@ -4815,6 +5053,16 @@ private:
         dead_out = nullptr;
 
         struct wlr_output* fallback = get_primary_output();
+        if (m_outputs.size() == 1 && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
+            struct wlr_output* rem = m_outputs.front()->get_wlr_output();
+            m_projection_mode = 0;
+            m_projection_external.clear();
+            if (!rem->enabled) {
+                m_outputs.front()->enable();
+            }
+            layout_attach_output_at(rem, 0, 0);
+            fallback = rem;
+        }
         for (auto* layer_w : m_layer_surfaces) {
             if (layer_w && layer_w->layer_surface && layer_w->layer_surface->output == dead_wlr) {
                 layer_w->layer_surface->output = fallback;
@@ -8018,6 +8266,10 @@ private:
             output->set_composite_delegate(self);
 
             self->m_outputs.push_back(std::move(output));
+            if (self->m_outputs.size() >= 2 && self->m_projection_mode != 0) {
+                self->apply_display_projection(self->m_projection_mode, self->m_projection_external);
+                return;
+            }
             self->update_background_fill();
             self->update_workspace_viewport();
             self->publish_display_telemetry();

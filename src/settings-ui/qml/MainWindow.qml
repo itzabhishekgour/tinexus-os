@@ -117,11 +117,11 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Left Dual-Layer Sidebar
+            // Left Sidebar
             Sidebar {
                 id: sidebar
                 Layout.fillHeight: true
-                Layout.preferredWidth: 248
+                Layout.preferredWidth: 236
             }
 
             // Right Content Area
@@ -138,7 +138,7 @@ ApplicationWindow {
                     Rectangle {
                         Layout.fillWidth: true
                         height: 48
-                        color: window.pal.bgSidebar
+                        color: window.pal.bgCanvas
 
                         MouseArea {
                             anchors.fill: parent
@@ -155,7 +155,7 @@ ApplicationWindow {
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 20
-                            anchors.rightMargin: 20
+                            anchors.rightMargin: 18
                             spacing: 12
 
                             Row {
@@ -165,18 +165,17 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : "transparent")
+                                    color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : window.pal.hoverFill)
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                                    border.color: window.pal.borderHairline
-                                    border.width: 1
-                                    opacity: window.historyIndex > 0 ? 1.0 : 0.35
+                                    opacity: window.historyIndex > 0 ? 1.0 : 0.45
 
-                                    Text {
+                                    Image {
                                         anchors.centerIn: parent
-                                        text: "‹"
-                                        color: window.pal.textPrimary
-                                        font.pixelSize: 16
-                                        font.bold: true
+                                        width: 12
+                                        height: 12
+                                        sourceSize: Qt.size(12, 12)
+                                        source: "image://tinexus/go-previous-symbolic?color=" + encodeURIComponent(window.pal.textPrimary)
+                                        fillMode: Image.PreserveAspectFit
                                     }
 
                                     MouseArea {
@@ -194,16 +193,15 @@ ApplicationWindow {
                                     radius: 6
                                     color: fwdArea.pressed ? window.pal.pressedFill : (fwdArea.containsMouse ? window.pal.hoverFill : "transparent")
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                                    border.color: window.pal.borderHairline
-                                    border.width: 1
-                                    opacity: window.historyIndex < window.navHistory.length - 1 ? 1.0 : 0.35
+                                    opacity: window.historyIndex < window.navHistory.length - 1 ? 1.0 : 0.38
 
-                                    Text {
+                                    Image {
                                         anchors.centerIn: parent
-                                        text: "›"
-                                        color: window.pal.textPrimary
-                                        font.pixelSize: 16
-                                        font.bold: true
+                                        width: 12
+                                        height: 12
+                                        sourceSize: Qt.size(12, 12)
+                                        source: "image://tinexus/go-next-symbolic?color=" + encodeURIComponent(window.pal.textPrimary)
+                                        fillMode: Image.PreserveAspectFit
                                     }
 
                                     MouseArea {
@@ -216,31 +214,15 @@ ApplicationWindow {
                                 }
                             }
 
-                            Row {
-                                spacing: 4
-                                Text {
-                                    text: "Settings"
-                                    color: window.pal.textSecondary
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                Text {
-                                    text: "›"
-                                    color: window.pal.textDisabled
-                                    font.pixelSize: 14
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                Text {
-                                    text: window.getPageTitle(bridge.currentPage)
-                                    color: window.pal.textPrimary
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
+                            Text {
+                                text: window.getPageTitle(typeof bridge !== "undefined" ? bridge.currentPage : 0)
+                                color: window.pal.textPrimary
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
                             }
-
-                            Item { Layout.fillWidth: true }
 
                             WindowControls {
                                 targetWindow: window
@@ -255,7 +237,7 @@ ApplicationWindow {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                             height: 1
-                            color: window.pal.borderHairline
+                            color: window.pal.borderSubtle
                         }
                     }
 

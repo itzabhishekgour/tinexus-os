@@ -15,6 +15,10 @@ Item {
     property real stepSize: 1
     property real value: 50
     property bool enabled: true
+    property bool gradientTrack: false
+    property color gradientStart: "#F59E0B"
+    property color gradientEnd: "#93C5FD"
+    property bool showThumbWhenDisabled: true
     property real _liveValue: value
     readonly property bool pressed: sliderMouse.pressed
 
@@ -55,7 +59,19 @@ Item {
         anchors.right: parent.right
         height: 6
         radius: 3
-        color: root.pal.borderHairline
+        color: root.gradientTrack ? "transparent" : root.pal.borderHairline
+
+        // Optional full-span horizontal gradient (used for Color Temperature)
+        Rectangle {
+            anchors.fill: parent
+            radius: 3
+            visible: root.gradientTrack
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: root.gradientStart }
+                GradientStop { position: 1.0; color: root.gradientEnd }
+            }
+        }
 
         // Filled progress track
         Rectangle {
@@ -63,6 +79,7 @@ Item {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             radius: 3
+            visible: !root.gradientTrack
             width: {
                 var range = root.to - root.from
                 if (range <= 0) return 0
@@ -76,6 +93,7 @@ Item {
     // Thumb with spring hover/press scale
     Rectangle {
         id: thumb
+        visible: root.enabled || root.showThumbWhenDisabled
         width: 18
         height: 18
         radius: 9

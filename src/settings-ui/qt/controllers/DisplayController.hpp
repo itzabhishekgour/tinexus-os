@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVariant>
+#include <QVariantList>
 #include <cstdint>
 #include <vector>
 
@@ -20,10 +21,16 @@ class DisplayController : public QObject {
     Q_PROPERTY(bool vrrEnabled READ vrrEnabled WRITE setVrrEnabled NOTIFY vrrEnabledChanged)
     Q_PROPERTY(bool vrrSupported READ vrrSupported NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString compositorInfo READ compositorInfo NOTIFY compositorInfoChanged)
+    Q_PROPERTY(QString displayTitle READ displayTitle NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString resolution READ resolution NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString refreshRate READ refreshRate NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString connectorName READ connectorName NOTIFY displayHardwareChanged)
     Q_PROPERTY(QString displaySubtitle READ displaySubtitle NOTIFY displayHardwareChanged)
+    Q_PROPERTY(QVariantList displays READ displays NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int selectedDisplayIndex READ selectedDisplayIndex WRITE selectDisplay NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool isExternalSelected READ isExternalSelected NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int projectionMode READ projectionMode WRITE setProjectionMode NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool currentDisplayEnabled READ currentDisplayEnabled NOTIFY displayHardwareChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayHardwareChanged)
     Q_PROPERTY(int currentResolutionIndex READ currentResolutionIndex WRITE setResolutionIndex NOTIFY displayHardwareChanged)
     Q_PROPERTY(QStringList availableRefreshRates READ availableRefreshRates NOTIFY displayHardwareChanged)
@@ -40,16 +47,24 @@ public:
     bool vrrEnabled() const { return m_vrrEnabled; }
     bool vrrSupported() const { return m_vrrSupported; }
     QString compositorInfo() const { return m_compositorInfo; }
+    QString displayTitle() const { return m_displayTitle; }
     QString resolution() const { return m_resolution; }
     QString refreshRate() const { return m_refreshRate; }
     QString connectorName() const { return m_connectorName; }
     QString displaySubtitle() const { return m_displaySubtitle; }
+    QVariantList displays() const;
+    int selectedDisplayIndex() const { return m_selectedDisplayIndex; }
+    bool isExternalSelected() const { return m_isExternalSelected; }
+    int projectionMode() const { return m_projectionMode; }
+    bool currentDisplayEnabled() const { return m_currentDisplayEnabled; }
     QStringList availableResolutions() const { return m_availableResolutions; }
     int currentResolutionIndex() const { return m_currentResolutionIndex; }
     QStringList availableRefreshRates() const { return m_availableRefreshRates; }
     int currentRefreshIndex() const { return m_currentRefreshIndex; }
 
 public slots:
+    void selectDisplay(int index);
+    void setProjectionMode(int mode);
     void setDisplayScaleIndex(int index);
     void setResolutionIndex(int index);
     void setRefreshIndex(int index);
@@ -81,8 +96,27 @@ private:
         int refresh_mhz{60000};
     };
 
+    struct OutputSnapshot {
+        QString connector;
+        QString title;
+        int width{1920};
+        int height{1080};
+        int refreshMhz{60000};
+        int scaleIndex{0};
+        bool vrrSupported{false};
+        bool vrrEnabled{false};
+        bool isBuiltIn{true};
+        bool enabled{true};
+        int prefWidth{0};
+        int prefHeight{0};
+        int prefRefreshMhz{0};
+        std::vector<ModeInfo> modes;
+    };
+
+    bool sendIpcPacket(const void* data, size_t len);
     void sendDisplayIpc(uint8_t flags);
     void parseOutputsTelemetry();
+    void applySelectedOutput(bool emitSideSignals);
     void rebuildModeLists(int activeW, int activeH, int activeMhz);
 
     int m_displayScaleIndex{0};
@@ -92,11 +126,17 @@ private:
     bool m_vrrEnabled{false};
     bool m_vrrSupported{false};
     QString m_compositorInfo;
+    QString m_displayTitle{"Built-in Display"};
     QString m_resolution{"1920 × 1080"};
     QString m_refreshRate{"60 Hz"};
-    QString m_connectorName{"Primary Display"};
-    QString m_displaySubtitle{"Primary Display  •  60 Hz"};
+    QString m_connectorName{"eDP-1"};
+    QString m_displaySubtitle{"eDP-1 · 1920 × 1080 · 60 Hz"};
 
+    std::vector<OutputSnapshot> m_outputs;
+    int m_selectedDisplayIndex{0};
+    bool m_isExternalSelected{false};
+    int m_projectionMode{0};
+    bool m_currentDisplayEnabled{true};
     std::vector<ModeInfo> m_modes;
     std::vector<std::pair<int, int>> m_uniqueResolutions;
     std::vector<int> m_availableRatesMhz;

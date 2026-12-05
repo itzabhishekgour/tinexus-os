@@ -83,6 +83,7 @@ if(Qt6_FOUND)
         Qt6::Qml
         Qt6::QuickControls2
         Qt6::DBus
+        Qt6::Svg
         tinexus_common
         tinexus_warnings
         tinexus-guard
@@ -110,6 +111,7 @@ if(Qt6_FOUND)
         Qt6::Qml
         Qt6::QuickControls2
         Qt6::DBus
+        Qt6::Svg
         tinexus_common
         tinexus_warnings
         tinexus-guard
@@ -137,6 +139,7 @@ if(Qt6_FOUND)
         Qt6::Qml
         Qt6::QuickControls2
         Qt6::DBus
+        Qt6::Svg
         tinexus_common
         tinexus_warnings
         tinexus-guard

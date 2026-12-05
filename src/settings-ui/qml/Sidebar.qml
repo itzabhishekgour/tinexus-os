@@ -5,7 +5,7 @@ import "../../common/qml"
 
 Rectangle {
     id: root
-    width: 248
+    width: 236
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
@@ -37,30 +37,25 @@ Rectangle {
         { name: "General",            papirusIcon: "preferences-system",          page: 7 }
     ]
 
-    // Layer 2 (Floating Vertical Rounded Card): inset card with crisp border
-    Rectangle {
-        id: floatingCard
+    // Flush integrated sidebar layout (matching modern desktop OS sidebar)
+    Item {
+        id: sidebarContent
         anchors.fill: parent
-        anchors.margins: 10
-        radius: 14
-        color: root.pal.bgCard
-        border.color: root.pal.borderHairline
-        border.width: 1
         clip: true
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.topMargin: 12
-            anchors.bottomMargin: 10
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
+            anchors.topMargin: 14
+            anchors.bottomMargin: 12
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
             spacing: 10
 
             // ── Top Header: Drag Area & App Title ────────────────────────
             Item {
                 Layout.fillWidth: true
                 height: 24
-                Layout.leftMargin: 4
+                Layout.leftMargin: 2
                 Layout.bottomMargin: 2
 
                 MouseArea {
@@ -78,10 +73,10 @@ Rectangle {
                     spacing: 8
 
                     Image {
-                        width: 16
-                        height: 16
-                        source: "image://tinexus/preferences-system"
-                        sourceSize: Qt.size(16, 16)
+                        width: 20
+                        height: 20
+                        source: "image://tinexus/tinexus-settings"
+                        sourceSize: Qt.size(20, 20)
                         fillMode: Image.PreserveAspectFit
                         Layout.alignment: Qt.AlignVCenter
                     }
@@ -90,7 +85,7 @@ Rectangle {
                         text: "Settings"
                         color: root.pal.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                         Layout.alignment: Qt.AlignVCenter
                     }
@@ -104,7 +99,7 @@ Rectangle {
                 Layout.fillWidth: true
                 height: 32
                 radius: 8
-                color: root.pal.bgCanvas
+                color: root.pal.inputBg
                 border.color: searchInput.activeFocus
                               ? root.acc.focus_ring
                               : root.pal.borderHairline
@@ -112,19 +107,19 @@ Rectangle {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: 6
+                    anchors.leftMargin: 9
+                    anchors.rightMargin: 9
+                    spacing: 7
 
                     Image {
-                        Layout.preferredWidth: 14
-                        Layout.preferredHeight: 14
+                        Layout.preferredWidth: 13
+                        Layout.preferredHeight: 13
                         Layout.alignment: Qt.AlignVCenter
-                        sourceSize.width: 14
-                        sourceSize.height: 14
-                        source: "image://tinexus/edit-find"
+                        sourceSize.width: 13
+                        sourceSize.height: 13
+                        source: "image://tinexus/edit-find-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
                         fillMode: Image.PreserveAspectFit
-                        opacity: searchInput.activeFocus ? 1.0 : 0.72
+                        opacity: searchInput.activeFocus ? 1.0 : 0.78
                     }
 
                     TextInput {
@@ -155,7 +150,7 @@ Rectangle {
 
                         Text {
                             anchors.fill: parent
-                            text: "Search Settings..."
+                            text: "Search Settings"
                             color: root.pal.textSecondary
                             font.pixelSize: 12
                             verticalAlignment: Text.AlignVCenter
@@ -219,16 +214,20 @@ Rectangle {
                         Layout.fillWidth: true
 
                         Text {
-                            text: typeof bridge !== "undefined" ? bridge.currentUserRealName : "Tinexus User"
+                            text: typeof bridge !== "undefined"
+                                  ? ((bridge.currentUserRealName.length > 0 && bridge.currentUserRealName !== bridge.currentUserName)
+                                     ? bridge.currentUserRealName
+                                     : bridge.currentUserName)
+                                  : "tinexus"
                             color: root.pal.textPrimary
                             font.pixelSize: 13
-                            font.weight: Font.Medium
+                            font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
 
                         Text {
-                            text: "Local Account (" + (typeof bridge !== "undefined" ? bridge.currentUserName : "tinexus") + ")"
+                            text: "Local Account"
                             color: root.pal.textSecondary
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -258,7 +257,7 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: bridge.selectPage(9) // Users & Accounts
+                    onClicked: if (typeof bridge !== "undefined") bridge.selectPage(9) // Users & Accounts
                 }
             }
 
@@ -278,7 +277,7 @@ Rectangle {
 
                 ColumnLayout {
                     width: parent.width
-                    spacing: 3
+                    spacing: 0
 
                     Text {
                         text: root.searchText.trim() ? "MATCHING CATEGORIES" : ""
@@ -288,10 +287,11 @@ Rectangle {
                         visible: root.searchText.trim().length > 0
                         Layout.leftMargin: 6
                         Layout.topMargin: 2
-                        Layout.bottomMargin: 2
+                        Layout.bottomMargin: 4
                     }
 
                     Repeater {
+                        id: navRepeater
                         model: {
                             if (typeof bridge !== "undefined") {
                                 void(bridge.searchResults)
@@ -309,56 +309,74 @@ Rectangle {
                             return filtered
                         }
 
-                        delegate: Rectangle {
-                            id: itemDelegate
+                        delegate: Item {
+                            id: navRowWrap
                             Layout.fillWidth: true
-                            height: 34
-                            radius: 8
+                            implicitHeight: 31
+                            height: 31
 
-                            property bool isSelected: typeof bridge !== "undefined" && bridge.currentPage === modelData.page
+                            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.currentPage === modelData.page
+                            readonly property int curPage: typeof bridge !== "undefined" ? bridge.currentPage : -1
+                            readonly property bool nextIsSelected: (index + 1 < navRepeater.count) && (navRepeater.model[index + 1].page === curPage)
 
-                            color: isSelected
-                                   ? root.acc.primary
-                                   : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
+                            Rectangle {
+                                id: itemDelegate
+                                anchors.fill: parent
+                                anchors.bottomMargin: 1
+                                radius: 7
 
-                            Behavior on color {
-                                ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                color: navRowWrap.isSelected
+                                       ? root.acc.primary
+                                       : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
+
+                                Behavior on color {
+                                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 9
+
+                                    Image {
+                                        width: 19
+                                        height: 19
+                                        source: "image://tinexus/" + modelData.papirusIcon
+                                        sourceSize: Qt.size(19, 19)
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+
+                                    Text {
+                                        text: modelData.name
+                                        color: navRowWrap.isSelected ? root.acc.btn_text : root.pal.textPrimary
+                                        font.family: "Inter"
+                                        font.pixelSize: 13
+                                        font.weight: navRowWrap.isSelected ? Font.DemiBold : Font.Normal
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: itemArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof bridge !== "undefined") bridge.selectPage(modelData.page)
+                                }
                             }
 
-                            border.color: isSelected ? root.pal.borderSubtle : "transparent"
-                            border.width: 1
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
+                            // Subtle inset hairline divider separating sidebar tabs
+                            Rectangle {
+                                visible: (index < navRepeater.count - 1) && !navRowWrap.isSelected && !navRowWrap.nextIsSelected
+                                anchors.left: parent.left
+                                anchors.leftMargin: 36
+                                anchors.right: parent.right
                                 anchors.rightMargin: 8
-                                spacing: 9
-
-                                Image {
-                                    width: 20
-                                    height: 20
-                                    source: "image://tinexus/" + modelData.papirusIcon
-                                    sourceSize: Qt.size(20, 20)
-                                    fillMode: Image.PreserveAspectFit
-                                }
-
-                                Text {
-                                    text: modelData.name
-                                    color: itemDelegate.isSelected ? root.acc.btn_text : root.pal.textPrimary
-                                    font.family: "Inter"
-                                    font.pixelSize: 13
-                                    font.weight: itemDelegate.isSelected ? Font.DemiBold : Font.Normal
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            MouseArea {
-                                id: itemArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.selectPage(modelData.page)
+                                anchors.bottom: parent.bottom
+                                height: 1
+                                color: root.pal.borderSubtle
                             }
                         }
                     }
@@ -443,7 +461,7 @@ Rectangle {
 
             Text {
                 Layout.alignment: Qt.AlignHCenter
-                text: "Tinexus OS v" + (typeof bridge !== "undefined" ? bridge.platformVersion : "1.0")
+                text: "Tinexus OS v" + (typeof bridge !== "undefined" && bridge.platformVersion.length > 0 ? bridge.platformVersion : "0.1.0")
                 color: root.pal.textSecondary
                 font.pixelSize: 11
             }

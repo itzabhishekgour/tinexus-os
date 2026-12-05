@@ -3,6 +3,7 @@
 #include <common/logger.hpp>
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
+#include <common/ui/TinexusAppIconProvider.hpp>
 
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -33,6 +34,7 @@ int main(int argc, char* argv[]) {
     tinexus::settings_ui::SettingsBridge bridge;
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     // Locate QML
@@ -94,9 +96,40 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    // 1. Display Page
+    // 1. Display Page (Current Theme + Light/Compact checks if requested)
     bridge.selectPage(0);
     if (!save_page("settings_display_page.png", "setting_display_page.png")) return 1;
+
+    if (qEnvironmentVariableIsSet("TINEXUS_RENDER_VARIANTS")) {
+        const bool origDark = bridge.darkMode();
+        auto settleToastAndCapture = [&](const std::string& n1, const std::string& n2) -> bool {
+            for (int i = 0; i < 65; ++i) {
+                app.processEvents();
+                usleep(50000);
+            }
+            return save_page(n1, n2);
+        };
+
+        bridge.setThemeMode(QStringLiteral("light"));
+        if (!settleToastAndCapture("settings_display_light.png", "setting_display_light.png")) return 1;
+
+        if (QObject* combo = window->findChild<QObject*>(QStringLiteral("resolutionComboBox"))) {
+            if (QObject* popupObj = combo->property("popup").value<QObject*>()) {
+                QMetaObject::invokeMethod(popupObj, "open");
+                if (!save_page("settings_display_dropdown.png", "setting_display_dropdown.png")) return 1;
+                QMetaObject::invokeMethod(popupObj, "close");
+            }
+        }
+
+        window->resize(740, 480);
+        if (!save_page("settings_display_compact.png", "setting_display_compact.png")) return 1;
+
+        window->resize(880, 560);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        if (!settleToastAndCapture("settings_display_dark.png", "setting_display_dark.png")) return 1;
+
+        bridge.setThemeMode(origDark ? QStringLiteral("dark") : QStringLiteral("light"));
+    }
 
     // 1b. Sound Page
     bridge.selectPage(1);

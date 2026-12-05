@@ -12,113 +12,346 @@ ScrollView {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
+    readonly property var displayList: (typeof bridge !== "undefined" && bridge.displays && bridge.displays.length > 0)
+                                       ? bridge.displays
+                                       : [{
+                                             connector: "eDP-1",
+                                             title: "Built-in Display",
+                                             subtitle: "eDP-1 · 1920 × 1080 · 60 Hz",
+                                             resolution: "1920 × 1080",
+                                             refreshRate: "60 Hz",
+                                             scalePercent: 100,
+                                             isBuiltIn: true,
+                                             isPrimary: true,
+                                             enabled: true,
+                                             vrrSupported: false,
+                                             vrrEnabled: false
+                                         }]
+    readonly property int activeDisplayIdx: (typeof bridge !== "undefined") ? bridge.selectedDisplayIndex : 0
+    readonly property int curProjectionMode: (typeof bridge !== "undefined") ? bridge.projectionMode : 0
+    readonly property bool curDisplayEnabled: (typeof bridge !== "undefined") ? bridge.currentDisplayEnabled : true
+    readonly property int curBrightness: (typeof bridge !== "undefined") ? bridge.brightness : 45
+    readonly property bool curNightLight: (typeof bridge !== "undefined") ? bridge.nightLight : false
+    readonly property int curNightTemp: (typeof bridge !== "undefined") ? bridge.nightLightTemp : 4000
+    readonly property bool curVrrSupported: (typeof bridge !== "undefined") ? bridge.vrrSupported : false
+    readonly property bool curVrrEnabled: (typeof bridge !== "undefined") ? bridge.vrrEnabled : false
+    readonly property string curConnector: (typeof bridge !== "undefined" && bridge.displayConnector.length > 0)
+                                           ? bridge.displayConnector : "eDP-1"
+    readonly property string curTitle: (typeof bridge !== "undefined" && bridge.displayTitle.length > 0)
+                                       ? bridge.displayTitle : "Built-in Display"
+    readonly property string curSubtitle: (typeof bridge !== "undefined" && bridge.displaySubtitle.length > 0)
+                                          ? bridge.displaySubtitle : "eDP-1 · 1920 × 1080 · 60 Hz"
+
     ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
+        spacing: 8
 
-        Item { height: 4 }
+        readonly property int comboWidth: Math.max(136, Math.min(228, Math.round(width * 0.40)))
 
-        // ── Monitor Graphic Preview ───────────────────────────────────────
-        Rectangle {
+        Item { height: 2 }
+
+        // ── Connected Display Selector / Hero Card ───────────────────────
+        Loader {
             Layout.fillWidth: true
-            height: 124
-            radius: 12
-            color: root.pal.bgCard
-            border.color: root.pal.borderHairline
-            border.width: 1
+            sourceComponent: root.displayList.length > 1 ? multiMonitorComp : singleMonitorComp
+        }
 
-            ColumnLayout {
-                anchors.centerIn: parent
-                spacing: 5
+        Component {
+            id: singleMonitorComp
 
-                Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    width: 110
-                    height: 68
-                    radius: 5
-                    color: "#0a0a0e"
-                    border.color: root.pal.borderHairline
-                    border.width: 2
+            TinexusCard {
+                width: pageColumn.width
+                implicitHeight: 78
 
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 3
-                        radius: 3
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.darker(root.acc.primary, 1.35) }
-                            GradientStop { position: 0.5; color: root.acc.primary }
-                            GradientStop { position: 1.0; color: root.acc.hover }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 14
+
+                    // Adaptive Monitor Graphic (resizes aspect ratio + badge from live resolution)
+                    MonitorGraphic {
+                        Layout.preferredWidth: 96
+                        Layout.preferredHeight: 62
+                        resolutionText: (typeof bridge !== "undefined" && bridge.displayResolution.length > 0)
+                                        ? bridge.displayResolution : "1920 × 1080"
+                        isBuiltIn: typeof bridge !== "undefined" ? !bridge.isExternalSelected : true
+                        selected: true
+                        isDark: root.isDark
+                        accentColor: root.acc.primary
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    // Title & Live Mode Summary
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 3
+
+                        Text {
+                            text: root.curTitle
+                            color: root.pal.textPrimary
+                            font.pixelSize: 15
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
                         }
 
                         Text {
-                            anchors.centerIn: parent
-                            text: typeof bridge !== "undefined" ? bridge.displayResolution : "1920 × 1080"
-                            color: root.acc.btn_text
-                            font.pixelSize: 10
-                            font.bold: true
+                            text: root.curSubtitle
+                            color: root.pal.textSecondary
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
                         }
                     }
-                }
-
-                Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    width: 28
-                    height: 10
-                    radius: 2
-                    color: root.pal.borderHairline
-                }
-
-                Text {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: (typeof bridge !== "undefined" && bridge.displaySubtitle.length > 0) ? bridge.displaySubtitle : "Primary Display"
-                    color: root.pal.textSecondary
-                    font.pixelSize: 11
                 }
             }
         }
 
-        Text {
-            text: "RESOLUTION & COLOR"
-            color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+        Component {
+            id: multiMonitorComp
+
+            TinexusCard {
+                width: pageColumn.width
+                implicitHeight: multiRow.implicitHeight + 20
+
+                ColumnLayout {
+                    id: multiRow
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Repeater {
+                            model: root.displayList
+
+                            delegate: Rectangle {
+                                id: dispTile
+                                readonly property bool selected: index === root.activeDisplayIdx
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 140
+                                height: 74
+                                radius: 8
+                                color: selected
+                                       ? root.acc.selected_tint
+                                       : (tileArea.containsMouse ? root.pal.hoverFill : root.pal.bgCanvas)
+                                border.color: selected ? root.acc.primary : root.pal.borderHairline
+                                border.width: selected ? 2 : 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    MonitorGraphic {
+                                        Layout.preferredWidth: 56
+                                        Layout.preferredHeight: 40
+                                        compact: true
+                                        resolutionText: modelData.resolution
+                                        isBuiltIn: modelData.isBuiltIn
+                                        selected: dispTile.selected
+                                        isDark: root.isDark
+                                        accentColor: root.acc.primary
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 5
+
+                                            Text {
+                                                text: modelData.title
+                                                color: root.pal.textPrimary
+                                                font.pixelSize: 13
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+
+                                            Rectangle {
+                                                visible: modelData.isPrimary
+                                                radius: 4
+                                                color: root.acc.primary
+                                                implicitWidth: primLbl.implicitWidth + 8
+                                                implicitHeight: 15
+
+                                                Text {
+                                                    id: primLbl
+                                                    anchors.centerIn: parent
+                                                    text: "Primary"
+                                                    color: root.acc.btn_text
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.DemiBold
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: (modelData.enabled !== false)
+                                                  ? (modelData.connector + " · " + modelData.resolution + " · " + modelData.refreshRate)
+                                                  : (modelData.connector + " · Turned off")
+                                            color: root.pal.textSecondary
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: tileArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof bridge !== "undefined") bridge.selectDisplay(index)
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: root.pal.borderSubtle
+                    }
+
+                    // Projection / Multiple Displays Mode Switcher
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { mode: 0, label: "Extend",        icon: "projection-extend-symbolic" },
+                                { mode: 1, label: "Mirror",        icon: "projection-mirror-symbolic" },
+                                { mode: 2, label: "Second Only",   icon: "projection-external-only-symbolic" },
+                                { mode: 3, label: "Built-in Only", icon: "video-display-symbolic" }
+                            ]
+
+                            delegate: Rectangle {
+                                id: projBtn
+                                readonly property bool active: root.curProjectionMode === modelData.mode
+                                Layout.fillWidth: true
+                                height: 30
+                                radius: 7
+                                color: active
+                                       ? root.acc.primary
+                                       : (projArea.pressed ? root.pal.pressedFill : (projArea.containsMouse ? root.pal.hoverFill : root.pal.bgCanvas))
+                                border.color: active ? root.acc.primary : root.pal.borderHairline
+                                border.width: 1
+
+                                Behavior on color {
+                                    ColorAnimation { duration: 110; easing.type: Easing.OutCubic }
+                                }
+
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    width: Math.min(implicitWidth, parent.width - 10)
+                                    spacing: 5
+
+                                    Image {
+                                        width: 14
+                                        height: 14
+                                        sourceSize: Qt.size(14, 14)
+                                        source: "image://tinexus/" + modelData.icon + "?color=" +
+                                                encodeURIComponent(projBtn.active ? root.acc.btn_text : root.pal.textPrimary)
+                                        fillMode: Image.PreserveAspectFit
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+
+                                    Text {
+                                        text: modelData.label
+                                        color: projBtn.active ? root.acc.btn_text : root.pal.textPrimary
+                                        font.pixelSize: 11
+                                        font.weight: projBtn.active ? Font.DemiBold : Font.Medium
+                                        elide: Text.ElideRight
+                                        Layout.alignment: Qt.AlignVCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: projArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof bridge !== "undefined") bridge.setProjectionMode(modelData.mode)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        // ── Grouped Card: Display Controls ────────────────────────────────
+        // ── Section 1: Resolution & Scaling ──────────────────────────────
+        Text {
+            text: "Resolution & Scaling"
+            color: root.pal.textSecondary
+            font.pixelSize: 12
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 4
+        }
+
         TinexusCard {
             Layout.fillWidth: true
-            implicitHeight: dispCol.implicitHeight
+            implicitHeight: resCol.implicitHeight
 
             ColumnLayout {
-                id: dispCol
+                id: resCol
                 anchors.fill: parent
                 spacing: 0
 
                 TinexusSettingRow {
                     title: "Resolution"
-                    subtitle: "Live DRM/KMS mode for " + (typeof bridge !== "undefined" ? bridge.displayConnector : "Primary Display")
+                    subtitle: root.displayList.length > 1
+                              ? ("Screen size for " + root.curConnector)
+                              : "Set screen dimensions"
                     showSeparator: true
 
                     TinexusComboBox {
                         id: resolutionBox
-                        model: (typeof bridge !== "undefined" && bridge.availableResolutions.length > 0) ? bridge.availableResolutions : ["1920 × 1080"]
+                        objectName: "resolutionComboBox"
+                        width: pageColumn.comboWidth
+                        enabled: root.curDisplayEnabled
+                        model: (typeof bridge !== "undefined" && bridge.availableResolutions.length > 0)
+                               ? bridge.availableResolutions
+                               : ["1920 × 1080 (Recommended)"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentResolutionIndex : 0
-                        onActivated: (index) => bridge.setDisplayResolutionIndex(index)
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setDisplayResolutionIndex(index)
+                        }
                     }
                 }
 
                 TinexusSettingRow {
                     title: "Refresh Rate"
-                    subtitle: "Output scanout frequency in Hz"
+                    subtitle: "Higher rates make motion look smoother"
                     showSeparator: true
 
                     TinexusComboBox {
                         id: refreshBox
-                        model: (typeof bridge !== "undefined" && bridge.availableRefreshRates.length > 0) ? bridge.availableRefreshRates : ["60 Hz"]
+                        width: pageColumn.comboWidth
+                        enabled: root.curDisplayEnabled
+                        model: (typeof bridge !== "undefined" && bridge.availableRefreshRates.length > 0)
+                               ? bridge.availableRefreshRates
+                               : ["60 Hz"]
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentRefreshIndex : 0
-                        onActivated: (index) => bridge.setDisplayRefreshIndex(index)
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setDisplayRefreshIndex(index)
+                        }
                     }
                 }
 
@@ -136,19 +369,48 @@ ScrollView {
 
                 TinexusSettingRow {
                     title: "Display Scaling"
-                    subtitle: "Fractional HiDPI Wayland output scaling"
-                    showSeparator: true
+                    subtitle: "Make text and interface elements larger"
+                    showSeparator: false
 
                     TinexusComboBox {
+                        width: pageColumn.comboWidth
+                        enabled: root.curDisplayEnabled
                         model: ["100% (Native)", "125% (Balanced)", "150% (Sharp)", "200% (HiDPI)"]
-                        currentIndex: bridge.displayScaleIndex
-                        onActivated: (index) => bridge.setDisplayScaleIndex(index)
+                        currentIndex: typeof bridge !== "undefined" ? bridge.displayScaleIndex : 0
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setDisplayScaleIndex(index)
+                        }
                     }
                 }
+            }
+        }
 
+        // ── Section 2: Brightness & Color ────────────────────────────────
+        Text {
+            text: "Brightness & Color"
+            color: root.pal.textSecondary
+            font.pixelSize: 12
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 4
+        }
+
+        TinexusCard {
+            id: colorCard
+            Layout.fillWidth: true
+            implicitHeight: colorCol.implicitHeight
+
+            readonly property int sliderWidth: Math.max(116, Math.min(188, Math.round(pageColumn.width * 0.30)))
+
+            ColumnLayout {
+                id: colorCol
+                anchors.fill: parent
+                spacing: 0
+
+                // Row 1: Screen Brightness
                 Item {
                     Layout.fillWidth: true
-                    height: 48
+                    height: 38
 
                     RowLayout {
                         anchors.fill: parent
@@ -160,7 +422,10 @@ ScrollView {
                             text: "Screen Brightness"
                             color: root.pal.textPrimary
                             font.pixelSize: 13
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 110
                         }
 
                         RowLayout {
@@ -168,33 +433,41 @@ ScrollView {
                             Layout.alignment: Qt.AlignVCenter
 
                             Image {
-                                width: 14; height: 14
-                                source: "image://tinexus/display-brightness-symbolic"
-                                sourceSize: Qt.size(14, 14)
-                                opacity: 0.55
+                                width: 13
+                                height: 13
+                                sourceSize: Qt.size(13, 13)
+                                source: "image://tinexus/display-brightness-low-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.78
                             }
 
                             TinexusSlider {
                                 id: brightnessSlider
-                                width: 210
+                                width: colorCard.sliderWidth
+                                Layout.preferredWidth: colorCard.sliderWidth
                                 from: 10
                                 to: 100
-                                value: bridge.brightness
-                                onMoved: (val) => bridge.setBrightness(Math.round(val))
+                                value: root.curBrightness
+                                onMoved: (val) => {
+                                    if (typeof bridge !== "undefined") bridge.setBrightness(Math.round(val))
+                                }
                             }
 
                             Image {
-                                width: 16; height: 16
-                                source: "image://tinexus/display-brightness-symbolic"
-                                sourceSize: Qt.size(16, 16)
+                                width: 15
+                                height: 15
+                                sourceSize: Qt.size(15, 15)
+                                source: "image://tinexus/display-brightness-high-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.88
                             }
 
                             Text {
-                                width: 42
+                                Layout.preferredWidth: 38
                                 horizontalAlignment: Text.AlignRight
-                                text: Math.round(brightnessSlider.value) + "%"
+                                text: Math.round(brightnessSlider._liveValue) + "%"
                                 color: root.pal.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                             }
                         }
                     }
@@ -209,22 +482,26 @@ ScrollView {
                     }
                 }
 
+                // Row 2: Night Light
                 TinexusSettingRow {
                     title: "Night Light"
-                    subtitle: bridge.nightLight
-                              ? ("Apply warm " + bridge.nightLightTemp + "K gamma curve to reduce eye strain")
-                              : "Apply warm color curve to reduce eye strain"
+                    subtitle: root.curNightLight
+                              ? ("Warm " + root.curNightTemp + "K tint active to reduce eye strain")
+                              : "Shift screen colors warmer at night"
                     showSeparator: true
 
                     TinexusSwitch {
-                        checked: bridge.nightLight
-                        onToggled: (val) => bridge.setNightLight(val)
+                        checked: root.curNightLight
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.setNightLight(val)
+                        }
                     }
                 }
 
+                // Row 3: Color Temperature
                 Item {
                     Layout.fillWidth: true
-                    height: 54
+                    height: 44
 
                     RowLayout {
                         anchors.fill: parent
@@ -234,18 +511,26 @@ ScrollView {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 120
                             spacing: 2
 
                             Text {
                                 text: "Color Temperature"
-                                color: bridge.nightLight ? root.pal.textPrimary : root.pal.textSecondary
+                                color: root.curNightLight ? root.pal.textPrimary : root.pal.textSecondary
                                 font.pixelSize: 13
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
 
                             Text {
-                                text: "2700K Warm  —  6500K Cool"
+                                text: root.curNightLight
+                                      ? "Adjust warmth from amber to daylight"
+                                      : "Turn on Night Light to adjust"
                                 color: root.pal.textSecondary
                                 font.pixelSize: 11
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
 
@@ -253,41 +538,36 @@ ScrollView {
                             spacing: 8
                             Layout.alignment: Qt.AlignVCenter
 
-                            Text {
-                                text: "Warm"
-                                color: "#f59e0b"
-                                font.pixelSize: 10
-                                font.weight: Font.Medium
-                                opacity: bridge.nightLight ? 0.9 : 0.45
-                            }
-
                             TinexusSlider {
                                 id: nightLightTempSlider
-                                width: 170
+                                width: colorCard.sliderWidth + 40
+                                Layout.preferredWidth: colorCard.sliderWidth + 40
                                 from: 2700
                                 to: 6500
                                 stepSize: 100
-                                enabled: bridge.nightLight
-                                value: bridge.nightLightTemp
-                                onPressedChanged: bridge.setNightLightDragging(pressed)
-                                onMoved: (val) => bridge.previewNightLightTemp(Math.round(val))
-                                onReleased: (val) => bridge.setNightLightTemp(Math.round(val))
+                                gradientTrack: true
+                                gradientStart: "#F2BC79"
+                                gradientEnd: "#DCE8F9"
+                                showThumbWhenDisabled: false
+                                enabled: root.curNightLight
+                                value: root.curNightTemp
+                                onPressedChanged: {
+                                    if (typeof bridge !== "undefined") bridge.setNightLightDragging(pressed)
+                                }
+                                onMoved: (val) => {
+                                    if (typeof bridge !== "undefined") bridge.previewNightLightTemp(Math.round(val))
+                                }
+                                onReleased: (val) => {
+                                    if (typeof bridge !== "undefined") bridge.setNightLightTemp(Math.round(val))
+                                }
                             }
 
                             Text {
-                                text: "Cool"
-                                color: "#38bdf8"
-                                font.pixelSize: 10
-                                font.weight: Font.Medium
-                                opacity: bridge.nightLight ? 0.9 : 0.45
-                            }
-
-                            Text {
-                                width: 48
+                                Layout.preferredWidth: 42
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(nightLightTempSlider._liveValue) + "K"
-                                color: bridge.nightLight ? root.pal.textPrimary : root.pal.textSecondary
-                                font.pixelSize: 11
+                                color: root.curNightLight ? root.pal.textPrimary : root.pal.textSecondary
+                                font.pixelSize: 12
                             }
                         }
                     }
@@ -302,47 +582,20 @@ ScrollView {
                     }
                 }
 
+                // Row 4: Variable Refresh Rate (VRR)
                 TinexusSettingRow {
                     title: "Variable Refresh Rate (VRR)"
-                    subtitle: bridge.vrrSupported ? "Adaptive sync supported by active display" : "Fixed refresh display (hardware VRR unsupported)"
+                    subtitle: root.curVrrSupported
+                              ? "Sync refresh rate dynamically to reduce tearing"
+                              : "Not supported by this display"
                     showSeparator: false
 
                     TinexusSwitch {
-                        checked: bridge.vrrEnabled
-                        enabled: bridge.vrrSupported
-                        onToggled: (val) => bridge.setVrrEnabled(val)
-                    }
-                }
-            }
-        }
-
-        Text {
-            text: "HARDWARE DETAILS"
-            color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
-        }
-
-        TinexusCard {
-            Layout.fillWidth: true
-            implicitHeight: hwCol.implicitHeight
-
-            ColumnLayout {
-                id: hwCol
-                anchors.fill: parent
-                spacing: 0
-
-                TinexusSettingRow {
-                    title: "Compositor Engine"
-                    subtitle: typeof bridge !== "undefined" ? bridge.compositorInfo : "tinexus-comp (wlroots 0.19)"
-                    showSeparator: false
-
-                    Text {
-                        text: "Active"
-                        color: root.pal.success
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
+                        checked: root.curVrrEnabled
+                        enabled: root.curVrrSupported
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.setVrrEnabled(val)
+                        }
                     }
                 }
             }

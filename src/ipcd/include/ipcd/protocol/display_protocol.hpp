@@ -24,6 +24,7 @@ enum class DisplayMessageType : uint16_t {
     APP_GRID_TOGGLE            = 0x0080, // comp -> shell: single Super tap toggles AppGridOverview
     SHELL_BLUR_STATE           = 0x0081, // shell -> comp: AppGrid backdrop blur opacity (0.0..1.0)
     APP_GRID_GESTURE_ACTION    = 0x0082, // comp -> shell: 3-finger gesture open/close/carousel step
+    DISPLAY_SET_PROJECTION     = 0x0083, // settings-ui -> comp: apply Extend/Mirror/External/BuiltIn projection
 };
 
 struct __attribute__((packed)) AltTabSelectPayload {
@@ -162,6 +163,21 @@ struct __attribute__((packed)) DisplayApplyPayload {
 };
 
 static_assert(sizeof(DisplayApplyPayload) == 86, "DisplayApplyPayload size mismatch");
+
+enum class DisplayProjectionMode : uint8_t {
+    Extend       = 0,
+    Mirror       = 1,
+    ExternalOnly = 2,
+    BuiltInOnly  = 3,
+};
+
+struct __attribute__((packed)) DisplayProjectionPayload {
+    uint8_t mode;
+    uint8_t reserved[3];
+    char    preferred_external[64];
+};
+
+static_assert(sizeof(DisplayProjectionPayload) == 68, "DisplayProjectionPayload size mismatch");
 
 struct __attribute__((packed)) ShellBlurStatePayload {
     float   opacity;

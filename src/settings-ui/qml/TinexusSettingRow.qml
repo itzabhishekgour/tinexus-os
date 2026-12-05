@@ -9,7 +9,7 @@ Item {
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     Layout.fillWidth: true
-    implicitHeight: subtitle.length > 0 ? 48 : 42
+    implicitHeight: subtitle.length > 0 ? 42 : 38
     height: implicitHeight
 
     property string title: ""
@@ -23,6 +23,7 @@ Item {
 
     default property alias content: controlSlot.data
     property alias controlItem: controlSlot
+    readonly property int maxControlWidth: Math.max(120, Math.round((root.width - 44) * 0.48))
 
     RowLayout {
         anchors.fill: parent
@@ -42,16 +43,16 @@ Item {
 
         // Title and Subtitle
         ColumnLayout {
-            spacing: 1
+            spacing: 2
             Layout.fillWidth: true
-            Layout.minimumWidth: 110
+            Layout.minimumWidth: 120
             Layout.alignment: Qt.AlignVCenter
 
             Text {
                 text: root.title
                 color: root.pal.textPrimary
                 font.pixelSize: 13
-                font.weight: Font.Normal
+                font.weight: Font.Medium
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
@@ -70,11 +71,12 @@ Item {
         // Right control slot
         Item {
             id: controlSlot
-            implicitWidth: Math.min(childrenRect.width, Math.max(120, Math.round(root.width * 0.56)))
+            implicitWidth: Math.min(childrenRect.width, root.maxControlWidth)
             implicitHeight: childrenRect.height
-            Layout.maximumWidth: Math.max(120, Math.round(root.width * 0.56))
+            Layout.preferredWidth: Math.max(implicitWidth, 1)
+            Layout.preferredHeight: Math.max(implicitHeight, 1)
+            Layout.maximumWidth: root.maxControlWidth
             Layout.alignment: Qt.AlignVCenter
-            clip: true
         }
     }
 

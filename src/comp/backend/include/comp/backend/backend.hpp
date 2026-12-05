@@ -61,6 +61,10 @@ public:
                                       uint16_t night_light_temp = 4000) noexcept {
         return false;
     }
+    virtual bool apply_display_projection(uint8_t /*mode*/,
+                                          const std::string& /*preferred_external*/ = {}) noexcept {
+        return false;
+    }
 
     virtual struct wl_display* display() = 0;
     [[nodiscard]] virtual BackendType type() const noexcept = 0;

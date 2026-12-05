@@ -15,6 +15,9 @@
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QHash>
 #include <QtCore/QStringList>
+#include <QtCore/QUrl>
+#include <QtCore/QUrlQuery>
+#include <QtGui/QColor>
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPixmap>
@@ -35,6 +38,11 @@ public:
         QIcon::setFallbackThemeName(QStringLiteral("Adwaita"));
 
         m_searchDirs = {
+            QStringLiteral("/usr/share/tinexus/icons"),
+            QDir::currentPath() + QStringLiteral("/assets/icons"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/icons"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/icons"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons"),
             QStringLiteral("/usr/share/icons/Papirus/128x128/apps"),
             QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
             QStringLiteral("/usr/share/icons/Papirus/48x48/apps"),
@@ -83,9 +91,18 @@ public:
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/status"),
             QStringLiteral("/usr/share/pixmaps"),
             QStringLiteral("/usr/share/tinexus"),
+            QStringLiteral("/usr/share/tinexus/icons"),
             QStringLiteral("/usr/share/tinexus/logo"),
             QDir::currentPath() + QStringLiteral("/assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
+        };
+
+        m_statusDirs = {
+            QStringLiteral("/usr/share/tinexus/icons/status"),
+            QDir::currentPath() + QStringLiteral("/assets/icons/status"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/icons/status"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/icons/status"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons/status"),
         };
 
         const QString home = QDir::homePath();
@@ -177,11 +194,14 @@ public:
 
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
         QString cleanName = id.trimmed();
-        QString revParam;
+        QString queryPart;
+        QString colorParam;
         const int queryIdx = cleanName.indexOf(QLatin1Char('?'));
         if (queryIdx >= 0) {
-            revParam = cleanName.mid(queryIdx + 1);
+            queryPart = cleanName.mid(queryIdx + 1);
             cleanName = cleanName.left(queryIdx).trimmed();
+            QUrlQuery query(queryPart);
+            colorParam = query.queryItemValue(QStringLiteral("color"), QUrl::FullyDecoded);
         }
         const QSize targetSize = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
                                      ? requestedSize
@@ -191,7 +211,7 @@ public:
         const QString cacheKey = cleanName + QLatin1Char('@') +
                                  QString::number(targetSize.width()) + QLatin1Char('x') +
                                  QString::number(targetSize.height()) +
-                                 (revParam.isEmpty() ? QString() : (QLatin1Char('?') + revParam));
+                                 (queryPart.isEmpty() ? QString() : (QLatin1Char('?') + queryPart));
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             auto it = m_cache.find(cacheKey);
@@ -211,6 +231,21 @@ public:
             pixmap = loadViaQIconThemes(cleanName, targetSize);
         }
 
+        if (!colorParam.isEmpty() && !pixmap.isNull()) {
+            QColor tint(colorParam);
+            if (tint.isValid()) {
+                QPixmap tinted(pixmap.size());
+                tinted.fill(Qt::transparent);
+                QPainter painter(&tinted);
+                painter.setCompositionMode(QPainter::CompositionMode_Source);
+                painter.drawPixmap(0, 0, pixmap);
+                painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                painter.fillRect(tinted.rect(), tint);
+                painter.end();
+                pixmap = tinted;
+            }
+        }
+
         if (size && !pixmap.isNull()) {
             *size = pixmap.size();
         }
@@ -226,6 +261,26 @@ private:
     QString findIconFile(const QString& name) const {
         if (name.startsWith(QLatin1Char('/')) && QFileInfo::exists(name)) {
             return name;
+        }
+
+        const bool isSymbolic = name.endsWith(QStringLiteral("-symbolic"));
+        QStringList symCandidates;
+        if (isSymbolic) {
+            const QString base = name.left(name.length() - 9);
+            symCandidates << name + QStringLiteral(".svg")
+                          << base + QStringLiteral(".svg")
+                          << name + QStringLiteral(".png")
+                          << base + QStringLiteral(".png")
+                          << name
+                          << base;
+            for (const auto& dir : m_statusDirs) {
+                for (const auto& cand : symCandidates) {
+                    const QString full = dir + QLatin1Char('/') + cand;
+                    if (QFileInfo::exists(full)) {
+                        return full;
+                    }
+                }
+            }
         }
 
         QStringList candidates{
@@ -288,6 +343,7 @@ private:
     }
 
     QStringList m_searchDirs;
+    QStringList m_statusDirs;
     QHash<QString, QPixmap> m_cache;
     std::mutex m_mutex;
 };

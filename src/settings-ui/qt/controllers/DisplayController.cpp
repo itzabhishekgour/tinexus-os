@@ -34,6 +34,40 @@ int nearestScaleIndex(float scale) {
     }
     return best;
 }
+
+bool isBuiltInConnector(const QString& connector) {
+    return connector.startsWith(QStringLiteral("eDP"), Qt::CaseInsensitive)
+        || connector.startsWith(QStringLiteral("LVDS"), Qt::CaseInsensitive)
+        || connector.startsWith(QStringLiteral("DSI"), Qt::CaseInsensitive);
+}
+
+QString friendlyDisplayTitle(const QString& connector) {
+    if (isBuiltInConnector(connector)) {
+        return QStringLiteral("Built-in Display");
+    }
+    if (connector.startsWith(QStringLiteral("HDMI"), Qt::CaseInsensitive)) {
+        return QStringLiteral("HDMI Display");
+    }
+    if (connector.startsWith(QStringLiteral("DP-"), Qt::CaseInsensitive)
+        || connector.startsWith(QStringLiteral("DisplayPort"), Qt::CaseInsensitive)) {
+        return QStringLiteral("DisplayPort Display");
+    }
+    if (connector.startsWith(QStringLiteral("VGA"), Qt::CaseInsensitive)) {
+        return QStringLiteral("VGA Display");
+    }
+    if (connector.isEmpty() || connector == QStringLiteral("Primary Display")) {
+        return QStringLiteral("Built-in Display");
+    }
+    return QStringLiteral("External Display");
+}
+
+QString formatRefreshLabel(int mhz) {
+    const double hz = static_cast<double>(mhz > 0 ? mhz : 60000) / 1000.0;
+    const int rounded = static_cast<int>(std::round(hz));
+    return (std::abs(hz - rounded) < 0.08)
+        ? QStringLiteral("%1 Hz").arg(rounded)
+        : QStringLiteral("%1 Hz").arg(QString::number(hz, 'f', 2));
+}
 } // namespace
 
 DisplayController::DisplayController(QObject* parent)
@@ -123,12 +157,7 @@ void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz
     int bestDiff = INT32_MAX;
     for (size_t i = 0; i < m_availableRatesMhz.size(); ++i) {
         const int mhz = m_availableRatesMhz[i];
-        const double hz = static_cast<double>(mhz) / 1000.0;
-        const int rounded = static_cast<int>(std::round(hz));
-        QString label = (std::abs(hz - rounded) < 0.08)
-            ? QStringLiteral("%1 Hz").arg(rounded)
-            : QStringLiteral("%1 Hz").arg(QString::number(hz, 'f', 2));
-        m_availableRefreshRates.append(label);
+        m_availableRefreshRates.append(formatRefreshLabel(mhz));
         int diff = std::abs(mhz - activeMhz);
         if (diff < bestDiff) {
             bestDiff = diff;
@@ -138,20 +167,26 @@ void DisplayController::rebuildModeLists(int activeW, int activeH, int activeMhz
 }
 
 void DisplayController::parseOutputsTelemetry() {
-    m_modes.clear();
-    m_prefWidth = 0;
-    m_prefHeight = 0;
-    m_prefRefreshMhz = 0;
+    const QString prevConnector = m_connectorName;
+    m_outputs.clear();
+    int parsedProjection = -1;
+
     const std::string userOutputs = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
     std::ifstream ifs(userOutputs);
     if (!ifs.is_open()) {
         ifs.open("/run/tinexus/outputs");
     }
 
-    std::vector<std::vector<std::string>> linesCols;
     if (ifs.is_open()) {
         std::string line;
         while (std::getline(ifs, line)) {
+            if (line.starts_with("projection|")) {
+                try {
+                    int pm = std::stoi(line.substr(11));
+                    if (pm >= 0 && pm <= 3) parsedProjection = pm;
+                } catch (...) {}
+                continue;
+            }
             if (!line.starts_with("output|")) continue;
             std::vector<std::string> cols;
             std::stringstream ss(line);
@@ -159,124 +194,332 @@ void DisplayController::parseOutputsTelemetry() {
             while (std::getline(ss, item, '|')) {
                 cols.push_back(item);
             }
-            if (cols.size() >= 8) {
-                linesCols.push_back(std::move(cols));
+            if (cols.size() < 8) continue;
+
+            OutputSnapshot snap;
+            snap.connector = QString::fromStdString(cols[1]);
+            snap.isBuiltIn = isBuiltInConnector(snap.connector);
+            snap.title = friendlyDisplayTitle(snap.connector);
+
+            auto xpos = cols[2].find('x');
+            if (xpos != std::string::npos) {
+                try {
+                    snap.width = std::stoi(cols[2].substr(0, xpos));
+                    snap.height = std::stoi(cols[2].substr(xpos + 1));
+                } catch (...) {}
             }
+            try { snap.refreshMhz = std::stoi(cols[3]); } catch (...) {}
+            try {
+                float sc = std::stof(cols[4]);
+                snap.scaleIndex = nearestScaleIndex(sc);
+            } catch (...) {}
+            snap.vrrSupported = (cols[5] == "1");
+            snap.vrrEnabled = snap.vrrSupported && (cols[6] == "1");
+
+            std::stringstream mss(cols[7]);
+            std::string mtok;
+            while (std::getline(mss, mtok, ',')) {
+                auto mx = mtok.find('x');
+                auto ma = mtok.find('@');
+                if (mx != std::string::npos && ma != std::string::npos && ma > mx) {
+                    try {
+                        ModeInfo mi;
+                        mi.width = std::stoi(mtok.substr(0, mx));
+                        mi.height = std::stoi(mtok.substr(mx + 1, ma - mx - 1));
+                        mi.refresh_mhz = std::stoi(mtok.substr(ma + 1));
+                        snap.modes.push_back(mi);
+                    } catch (...) {}
+                }
+            }
+
+            if (cols.size() >= 9) {
+                const std::string& pt = cols[8];
+                auto mx = pt.find('x');
+                auto ma = pt.find('@');
+                if (mx != std::string::npos && ma != std::string::npos && ma > mx) {
+                    try {
+                        snap.prefWidth = std::stoi(pt.substr(0, mx));
+                        snap.prefHeight = std::stoi(pt.substr(mx + 1, ma - mx - 1));
+                        snap.prefRefreshMhz = std::stoi(pt.substr(ma + 1));
+                    } catch (...) {}
+                }
+            }
+
+            if (cols.size() >= 10) {
+                snap.enabled = (cols[9] != "0");
+            }
+
+            m_outputs.push_back(std::move(snap));
         }
     }
 
-    if (!linesCols.empty()) {
-        const std::vector<std::string>* chosen = &linesCols.front();
-        for (const auto& c : linesCols) {
-            if (c[1].rfind("eDP", 0) == 0 || c[1].rfind("LVDS", 0) == 0) {
-                chosen = &c;
-                break;
-            }
-        }
-        const auto& cols = *chosen;
-        m_connectorName = QString::fromStdString(cols[1]);
-        auto xpos = cols[2].find('x');
-        if (xpos != std::string::npos) {
-            try {
-                m_curWidth = std::stoi(cols[2].substr(0, xpos));
-                m_curHeight = std::stoi(cols[2].substr(xpos + 1));
-            } catch (...) {}
-        }
-        try { m_curRefreshMhz = std::stoi(cols[3]); } catch (...) {}
-        try {
-            float sc = std::stof(cols[4]);
-            m_displayScaleIndex = nearestScaleIndex(sc);
-        } catch (...) {}
-        m_vrrSupported = (cols[5] == "1");
-        if (m_vrrSupported) {
-            m_vrrEnabled = (cols[6] == "1");
-        }
+    auto appendDrmModes = [](OutputSnapshot& snap) {
+        std::error_code ec;
+        if (!std::filesystem::exists("/sys/class/drm", ec)) return;
+        const std::string targetConn = snap.connector.toStdString();
+        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+            const std::string fname = entry.path().filename().string();
+            const auto dash = fname.find('-');
+            if (dash == std::string::npos) continue;
+            const std::string conn = fname.substr(dash + 1);
+            if (!targetConn.empty() && conn != targetConn) continue;
 
-        std::stringstream mss(cols[7]);
-        std::string mtok;
-        while (std::getline(mss, mtok, ',')) {
-            auto mx = mtok.find('x');
-            auto ma = mtok.find('@');
-            if (mx != std::string::npos && ma != std::string::npos && ma > mx) {
+            std::ifstream statusF(entry.path() / "status");
+            std::string st;
+            if (!(statusF >> st) || st != "connected") continue;
+
+            std::ifstream mf(entry.path() / "modes");
+            std::string mline;
+            bool firstLine = true;
+            while (std::getline(mf, mline)) {
+                const auto xp = mline.find('x');
+                if (xp == std::string::npos) continue;
                 try {
                     ModeInfo mi;
-                    mi.width = std::stoi(mtok.substr(0, mx));
-                    mi.height = std::stoi(mtok.substr(mx + 1, ma - mx - 1));
-                    mi.refresh_mhz = std::stoi(mtok.substr(ma + 1));
-                    m_modes.push_back(mi);
+                    mi.width = std::stoi(mline.substr(0, xp));
+                    mi.height = std::stoi(mline.substr(xp + 1));
+                    mi.refresh_mhz = snap.refreshMhz > 0 ? snap.refreshMhz : 60000;
+                    if (firstLine && snap.prefWidth <= 0) {
+                        snap.prefWidth = mi.width;
+                        snap.prefHeight = mi.height;
+                    }
+                    firstLine = false;
+                    if (mi.width > 0 && mi.height > 0) {
+                        bool hasWh = std::any_of(snap.modes.begin(), snap.modes.end(), [&](const ModeInfo& e) {
+                            return e.width == mi.width && e.height == mi.height;
+                        });
+                        if (!hasWh) snap.modes.push_back(mi);
+                    }
                 } catch (...) {}
+            }
+            if (!snap.modes.empty()) break;
+        }
+    };
+
+    for (auto& snap : m_outputs) {
+        std::vector<std::pair<int, int>> uniq;
+        for (const auto& m : snap.modes) {
+            if (std::find_if(uniq.begin(), uniq.end(), [&](const auto& p) { return p.first == m.width && p.second == m.height; }) == uniq.end()) {
+                uniq.emplace_back(m.width, m.height);
             }
         }
-
-        if (cols.size() >= 9) {
-            const std::string& pt = cols[8];
-            auto mx = pt.find('x');
-            auto ma = pt.find('@');
-            if (mx != std::string::npos && ma != std::string::npos && ma > mx) {
-                try {
-                    m_prefWidth = std::stoi(pt.substr(0, mx));
-                    m_prefHeight = std::stoi(pt.substr(mx + 1, ma - mx - 1));
-                    m_prefRefreshMhz = std::stoi(pt.substr(ma + 1));
-                } catch (...) {}
-            }
+        if (uniq.size() <= 1) {
+            appendDrmModes(snap);
         }
     }
 
-    auto uniqueWhCount = [&]() {
-        std::vector<std::pair<int, int>> u;
-        for (const auto& m : m_modes) {
-            if (std::find_if(u.begin(), u.end(), [&](const auto& p) { return p.first == m.width && p.second == m.height; }) == u.end()) {
-                u.emplace_back(m.width, m.height);
-            }
-        }
-        return u.size();
-    };
-
-    // Merge DRM sysfs connector modes whenever fewer than 2 unique resolutions are present
-    if (uniqueWhCount() <= 1) {
+    if (m_outputs.empty()) {
+        // Fallback: enumerate connected DRM connectors or primary fallback
         std::error_code ec;
         if (std::filesystem::exists("/sys/class/drm", ec)) {
-            const std::string targetConn = m_connectorName.toStdString();
             for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
                 const std::string fname = entry.path().filename().string();
                 const auto dash = fname.find('-');
                 if (dash == std::string::npos) continue;
-                const std::string conn = fname.substr(dash + 1);
-                if (!targetConn.empty() && targetConn != "Primary Display" && conn != targetConn) {
-                    continue;
-                }
                 std::ifstream statusF(entry.path() / "status");
                 std::string st;
                 if (!(statusF >> st) || st != "connected") continue;
 
-                std::ifstream mf(entry.path() / "modes");
-                std::string mline;
-                bool firstLine = true;
-                while (std::getline(mf, mline)) {
-                    const auto xp = mline.find('x');
-                    if (xp == std::string::npos) continue;
-                    try {
-                        ModeInfo mi;
-                        mi.width = std::stoi(mline.substr(0, xp));
-                        mi.height = std::stoi(mline.substr(xp + 1));
-                        mi.refresh_mhz = m_curRefreshMhz > 0 ? m_curRefreshMhz : 60000;
-                        if (firstLine && m_prefWidth <= 0) {
-                            m_prefWidth = mi.width;
-                            m_prefHeight = mi.height;
-                        }
-                        firstLine = false;
-                        if (mi.width > 0 && mi.height > 0) {
-                            bool hasWh = std::any_of(m_modes.begin(), m_modes.end(), [&](const ModeInfo& e) {
-                                return e.width == mi.width && e.height == mi.height;
-                            });
-                            if (!hasWh) m_modes.push_back(mi);
-                        }
-                    } catch (...) {}
+                OutputSnapshot snap;
+                snap.connector = QString::fromStdString(fname.substr(dash + 1));
+                snap.isBuiltIn = isBuiltInConnector(snap.connector);
+                snap.title = friendlyDisplayTitle(snap.connector);
+                appendDrmModes(snap);
+                if (!snap.modes.empty()) {
+                    snap.width = snap.modes.front().width;
+                    snap.height = snap.modes.front().height;
+                    snap.refreshMhz = snap.modes.front().refresh_mhz;
                 }
-                if (!m_modes.empty()) break;
+                m_outputs.push_back(std::move(snap));
             }
         }
     }
+
+    if (m_outputs.empty()) {
+        OutputSnapshot fallback;
+        fallback.connector = (m_connectorName.isEmpty() || m_connectorName == QStringLiteral("Primary Display"))
+            ? QStringLiteral("eDP-1")
+            : m_connectorName;
+        fallback.isBuiltIn = isBuiltInConnector(fallback.connector);
+        fallback.title = friendlyDisplayTitle(fallback.connector);
+        fallback.width = m_curWidth > 0 ? m_curWidth : 1920;
+        fallback.height = m_curHeight > 0 ? m_curHeight : 1080;
+        fallback.refreshMhz = m_curRefreshMhz > 0 ? m_curRefreshMhz : 60000;
+        fallback.scaleIndex = m_displayScaleIndex;
+        fallback.vrrSupported = m_vrrSupported;
+        fallback.vrrEnabled = m_vrrEnabled;
+        fallback.prefWidth = fallback.width;
+        fallback.prefHeight = fallback.height;
+        fallback.modes.push_back({fallback.width, fallback.height, fallback.refreshMhz});
+        m_outputs.push_back(std::move(fallback));
+    }
+
+    std::stable_sort(m_outputs.begin(), m_outputs.end(), [](const OutputSnapshot& a, const OutputSnapshot& b) {
+        return a.isBuiltIn && !b.isBuiltIn;
+    });
+
+    int chosenIdx = 0;
+    if (!prevConnector.isEmpty()) {
+        for (size_t i = 0; i < m_outputs.size(); ++i) {
+            if (m_outputs[i].connector == prevConnector) {
+                chosenIdx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    if (m_outputs.size() <= 1) {
+        m_projectionMode = 0;
+    } else if (parsedProjection >= 0) {
+        m_projectionMode = parsedProjection;
+    } else {
+        m_projectionMode = 0;
+    }
+    m_selectedDisplayIndex = chosenIdx;
+    applySelectedOutput(false);
+}
+
+void DisplayController::applySelectedOutput(bool emitSideSignals) {
+    if (m_outputs.empty()) return;
+    m_selectedDisplayIndex = std::clamp(m_selectedDisplayIndex, 0, static_cast<int>(m_outputs.size()) - 1);
+    const auto& out = m_outputs[static_cast<size_t>(m_selectedDisplayIndex)];
+
+    m_connectorName = out.connector;
+    m_displayTitle = out.title;
+    m_isExternalSelected = !out.isBuiltIn;
+    m_currentDisplayEnabled = out.enabled;
+    m_curWidth = out.width > 0 ? out.width : 1920;
+    m_curHeight = out.height > 0 ? out.height : 1080;
+    m_curRefreshMhz = out.refreshMhz > 0 ? out.refreshMhz : 60000;
+    m_displayScaleIndex = std::clamp(out.scaleIndex, 0, 3);
+    m_vrrSupported = out.vrrSupported;
+    m_vrrEnabled = out.vrrEnabled;
+    m_prefWidth = out.prefWidth;
+    m_prefHeight = out.prefHeight;
+    m_prefRefreshMhz = out.prefRefreshMhz;
+    m_modes = out.modes;
+
+    m_resolution = QStringLiteral("%1 × %2").arg(m_curWidth).arg(m_curHeight);
+    m_refreshRate = formatRefreshLabel(m_curRefreshMhz);
+    m_displaySubtitle = out.enabled
+        ? QStringLiteral("%1 · %2 · %3").arg(m_connectorName, m_resolution, m_refreshRate)
+        : QStringLiteral("%1 · Off").arg(m_connectorName);
+
+    rebuildModeLists(m_curWidth, m_curHeight, m_curRefreshMhz);
+
+    if (emitSideSignals) {
+        emit displayScaleIndexChanged();
+        emit vrrEnabledChanged();
+        emit displayHardwareChanged();
+    }
+}
+
+QVariantList DisplayController::displays() const {
+    QVariantList list;
+    list.reserve(static_cast<int>(m_outputs.size()));
+    for (size_t i = 0; i < m_outputs.size(); ++i) {
+        const auto& out = m_outputs[i];
+        const QString res = QStringLiteral("%1 × %2").arg(out.width).arg(out.height);
+        const QString hz = formatRefreshLabel(out.refreshMhz);
+        QVariantMap item;
+        item.insert(QStringLiteral("connector"), out.connector);
+        item.insert(QStringLiteral("title"), out.title);
+        item.insert(QStringLiteral("subtitle"), QStringLiteral("%1 · %2 · %3").arg(out.connector, res, hz));
+        item.insert(QStringLiteral("resolution"), res);
+        item.insert(QStringLiteral("refreshRate"), hz);
+        item.insert(QStringLiteral("scalePercent"), static_cast<int>(kScaleFactors[std::clamp(out.scaleIndex, 0, 3)] * 100));
+        item.insert(QStringLiteral("isBuiltIn"), out.isBuiltIn);
+        item.insert(QStringLiteral("isPrimary"), i == 0);
+        item.insert(QStringLiteral("enabled"), out.enabled);
+        item.insert(QStringLiteral("vrrSupported"), out.vrrSupported);
+        item.insert(QStringLiteral("vrrEnabled"), out.vrrEnabled);
+        list.append(item);
+    }
+    return list;
+}
+
+void DisplayController::selectDisplay(int index) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    if (m_selectedDisplayIndex == index) return;
+    m_selectedDisplayIndex = index;
+    applySelectedOutput(true);
+}
+
+void DisplayController::setProjectionMode(int mode) {
+    if (m_outputs.size() < 2) {
+        if (m_projectionMode != 0) {
+            m_projectionMode = 0;
+            emit displayHardwareChanged();
+        }
+        return;
+    }
+    mode = std::clamp(mode, 0, 3);
+    if (m_projectionMode == mode) return;
+
+    m_projectionMode = mode;
+
+    QString prefExternal;
+    if (m_isExternalSelected && !m_connectorName.isEmpty()) {
+        prefExternal = m_connectorName;
+    } else {
+        for (const auto& o : m_outputs) {
+            if (!o.isBuiltIn) {
+                prefExternal = o.connector;
+                break;
+            }
+        }
+        if (prefExternal.isEmpty() && m_outputs.size() >= 2) {
+            prefExternal = m_outputs[1].connector;
+        }
+    }
+
+    for (size_t i = 0; i < m_outputs.size(); ++i) {
+        auto& o = m_outputs[i];
+        if (mode == 2) {
+            o.enabled = !o.isBuiltIn && (prefExternal.isEmpty() || o.connector == prefExternal);
+        } else if (mode == 3) {
+            o.enabled = o.isBuiltIn || (m_outputs.front().isBuiltIn ? false : i == 0);
+        } else {
+            o.enabled = true;
+        }
+    }
+
+    // Automatically focus an enabled display when switching to single-screen projection
+    if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size()) &&
+        !m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].enabled) {
+        for (size_t i = 0; i < m_outputs.size(); ++i) {
+            if (m_outputs[i].enabled) {
+                m_selectedDisplayIndex = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    applySelectedOutput(true);
+
+    using namespace tinexus::ipcd::protocol;
+    struct {
+        Header hdr;
+        DisplayProjectionPayload pld;
+    } __attribute__((packed)) msg{};
+    msg.hdr.magic = TINEXUS_IPC_MAGIC;
+    msg.hdr.version = TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_SET_PROJECTION);
+    msg.hdr.payload_len = sizeof(DisplayProjectionPayload);
+    msg.pld.mode = static_cast<uint8_t>(mode);
+    if (!prefExternal.isEmpty()) {
+        std::strncpy(msg.pld.preferred_external, prefExternal.toStdString().c_str(),
+                     sizeof(msg.pld.preferred_external) - 1);
+    }
+
+    sendIpcPacket(&msg, sizeof(msg));
+
+    static constexpr const char* kModeToast[] = {
+        "Displays set to Extend",
+        "Displays set to Mirror",
+        "Using second screen only",
+        "Using built-in screen only"
+    };
+    emit toastRequested(QString::fromLatin1(kModeToast[mode]), false);
+    QTimer::singleShot(260, this, &DisplayController::refreshHardware);
 }
 
 void DisplayController::refreshHardware() {
@@ -306,26 +549,12 @@ void DisplayController::refreshHardware() {
             } catch (...) {}
         }
     } else {
-        m_resolution = QStringLiteral("Native Display");
-        m_refreshRate = QStringLiteral("Auto");
-        m_connectorName = QStringLiteral("Primary Display");
+        m_resolution = QStringLiteral("1920 × 1080");
+        m_refreshRate = QStringLiteral("60 Hz");
+        m_connectorName = QStringLiteral("eDP-1");
     }
 
     parseOutputsTelemetry();
-    if (m_curWidth > 0 && m_curHeight > 0) {
-        m_resolution = QStringLiteral("%1 × %2").arg(m_curWidth).arg(m_curHeight);
-        const double hz = static_cast<double>(m_curRefreshMhz) / 1000.0;
-        const int r = static_cast<int>(std::round(hz));
-        m_refreshRate = (std::abs(hz - r) < 0.08)
-            ? QStringLiteral("%1 Hz").arg(r)
-            : QStringLiteral("%1 Hz").arg(QString::number(hz, 'f', 2));
-    }
-
-    if (m_connectorName.contains(QStringLiteral("eDP")) || m_connectorName.contains(QStringLiteral("LVDS"))) {
-        m_displaySubtitle = QStringLiteral("Built-in Display (%1)  •  %2").arg(m_connectorName, m_refreshRate);
-    } else {
-        m_displaySubtitle = QStringLiteral("%1  •  %2").arg(m_connectorName, m_refreshRate);
-    }
 
     if (m_pendingVerifyRefresh) {
         m_pendingVerifyRefresh = false;
@@ -334,12 +563,12 @@ void DisplayController::refreshHardware() {
             (m_requestedHeight <= 0 || m_curHeight == m_requestedHeight) &&
             (m_requestedRefreshMhz <= 0 || std::abs(m_curRefreshMhz - m_requestedRefreshMhz) <= 1500);
         if (modeMatched) {
-            emit toastRequested(QStringLiteral("Display mode active: %1 @ %2").arg(m_resolution, m_refreshRate), false);
+            emit toastRequested(QStringLiteral("Display updated to %1 at %2").arg(m_resolution, m_refreshRate), false);
             emit settingModified(QStringLiteral("resolution"), QStringLiteral("%1x%2").arg(m_curWidth).arg(m_curHeight));
             emit settingModified(QStringLiteral("refresh_mhz"), m_curRefreshMhz);
         } else {
             emit toastRequested(
-                QStringLiteral("Display driver rejected %1×%2 @ %3 Hz (kept %4 @ %5)")
+                QStringLiteral("Couldn't apply %1×%2 at %3 Hz (kept %4 at %5)")
                     .arg(m_requestedWidth)
                     .arg(m_requestedHeight)
                     .arg(std::round(m_requestedRefreshMhz / 1000.0))
@@ -348,17 +577,41 @@ void DisplayController::refreshHardware() {
         }
     }
 
-    rebuildModeLists(m_curWidth, m_curHeight, m_curRefreshMhz);
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
 
     emit displayScaleIndexChanged();
+    emit vrrEnabledChanged();
     emit displayHardwareChanged();
     emit compositorInfoChanged();
 }
 
+bool DisplayController::sendIpcPacket(const void* data, size_t len) {
+    const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (m_ipcFd < 0) {
+            m_ipcFd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (m_ipcFd < 0) break;
+            struct sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
+            if (::connect(m_ipcFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+                ::close(m_ipcFd);
+                m_ipcFd = -1;
+                break;
+            }
+        }
+        ssize_t n = ::send(m_ipcFd, data, len, MSG_NOSIGNAL);
+        if (n == static_cast<ssize_t>(len)) {
+            return true;
+        }
+        ::close(m_ipcFd);
+        m_ipcFd = -1;
+    }
+    return false;
+}
+
 void DisplayController::sendDisplayIpc(uint8_t flags) {
     using namespace tinexus::ipcd::protocol;
-    const std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
 
     struct {
         Header hdr;
@@ -379,26 +632,7 @@ void DisplayController::sendDisplayIpc(uint8_t flags) {
     msg.pld.flags = flags;
     msg.pld.night_light_temp = static_cast<uint16_t>(std::clamp(m_nightLightTemp, 2700, 6500));
 
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        if (m_ipcFd < 0) {
-            m_ipcFd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            if (m_ipcFd < 0) break;
-            struct sockaddr_un addr{};
-            addr.sun_family = AF_UNIX;
-            std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
-            if (::connect(m_ipcFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-                ::close(m_ipcFd);
-                m_ipcFd = -1;
-                break;
-            }
-        }
-        ssize_t n = ::send(m_ipcFd, &msg, sizeof(msg), MSG_NOSIGNAL);
-        if (n == static_cast<ssize_t>(sizeof(msg))) {
-            break;
-        }
-        ::close(m_ipcFd);
-        m_ipcFd = -1;
-    }
+    sendIpcPacket(&msg, sizeof(msg));
 
     if ((flags & (DISPLAY_FLAG_MODE | DISPLAY_FLAG_SCALE | DISPLAY_FLAG_VRR)) != 0) {
         QTimer::singleShot(260, this, &DisplayController::refreshHardware);
@@ -409,8 +643,12 @@ void DisplayController::setDisplayScaleIndex(int index) {
     index = std::clamp(index, 0, 3);
     if (m_displayScaleIndex != index) {
         m_displayScaleIndex = index;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = index;
+        }
         sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_SCALE);
         emit displayScaleIndexChanged();
+        emit displayHardwareChanged();
         emit settingModified(QStringLiteral("display_scale_idx"), index);
         emit toastRequested(QStringLiteral("Display scaling set to %1%").arg(static_cast<int>(kScaleFactors[index] * 100)), false);
     }
@@ -434,6 +672,15 @@ void DisplayController::setResolutionIndex(int index) {
     if (maxMhz > 0) bestMhz = maxMhz;
     m_curRefreshMhz = bestMhz;
     m_currentResolutionIndex = index;
+    m_resolution = QStringLiteral("%1 × %2").arg(m_curWidth).arg(m_curHeight);
+    m_refreshRate = formatRefreshLabel(m_curRefreshMhz);
+    m_displaySubtitle = QStringLiteral("%1 · %2 · %3").arg(m_connectorName, m_resolution, m_refreshRate);
+    if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+        auto& out = m_outputs[static_cast<size_t>(m_selectedDisplayIndex)];
+        out.width = m_curWidth;
+        out.height = m_curHeight;
+        out.refreshMhz = m_curRefreshMhz;
+    }
 
     m_pendingVerifyRefresh = true;
     m_requestedWidth = nw;
@@ -448,11 +695,10 @@ void DisplayController::setRefreshIndex(int index) {
     if (index < 0 || index >= static_cast<int>(m_availableRatesMhz.size())) return;
     m_curRefreshMhz = m_availableRatesMhz[static_cast<size_t>(index)];
     m_currentRefreshIndex = index;
-    m_refreshRate = (index < m_availableRefreshRates.size()) ? m_availableRefreshRates.at(index) : QStringLiteral("60 Hz");
-    if (m_connectorName.contains(QStringLiteral("eDP")) || m_connectorName.contains(QStringLiteral("LVDS"))) {
-        m_displaySubtitle = QStringLiteral("Built-in Display (%1)  •  %2").arg(m_connectorName, m_refreshRate);
-    } else {
-        m_displaySubtitle = QStringLiteral("%1  •  %2").arg(m_connectorName, m_refreshRate);
+    m_refreshRate = (index < m_availableRefreshRates.size()) ? m_availableRefreshRates.at(index) : formatRefreshLabel(m_curRefreshMhz);
+    m_displaySubtitle = QStringLiteral("%1 · %2 · %3").arg(m_connectorName, m_resolution, m_refreshRate);
+    if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+        m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].refreshMhz = m_curRefreshMhz;
     }
     m_pendingVerifyRefresh = true;
     m_requestedWidth = m_curWidth;
@@ -480,6 +726,15 @@ void DisplayController::applyLoadedMode(const QString& resolution, int refreshMh
         m_curWidth = w;
         m_curHeight = h;
         m_curRefreshMhz = refreshMhz;
+        m_resolution = QStringLiteral("%1 × %2").arg(m_curWidth).arg(m_curHeight);
+        m_refreshRate = formatRefreshLabel(m_curRefreshMhz);
+        m_displaySubtitle = QStringLiteral("%1 · %2 · %3").arg(m_connectorName, m_resolution, m_refreshRate);
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            auto& out = m_outputs[static_cast<size_t>(m_selectedDisplayIndex)];
+            out.width = m_curWidth;
+            out.height = m_curHeight;
+            out.refreshMhz = m_curRefreshMhz;
+        }
         rebuildModeLists(m_curWidth, m_curHeight, m_curRefreshMhz);
         emit displayHardwareChanged();
     }
@@ -501,8 +756,8 @@ void DisplayController::setNightLight(bool enabled) {
         sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_NIGHT_LIGHT);
         emit nightLightChanged();
         emit settingModified(QStringLiteral("night_light"), enabled);
-        emit toastRequested(enabled ? QStringLiteral("Night Light enabled (%1K warm curve)").arg(m_nightLightTemp)
-                                    : QStringLiteral("Night Light disabled"), false);
+        emit toastRequested(enabled ? QStringLiteral("Night Light turned on (%1K)").arg(m_nightLightTemp)
+                                    : QStringLiteral("Night Light turned off"), false);
     }
 }
 
@@ -565,8 +820,12 @@ void DisplayController::setNightLightTempSilent(int kelvin) {
 void DisplayController::setVrrEnabled(bool enabled) {
     if (m_vrrEnabled != enabled) {
         m_vrrEnabled = enabled;
+        if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].vrrEnabled = enabled;
+        }
         sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_VRR);
         emit vrrEnabledChanged();
+        emit displayHardwareChanged();
         emit settingModified(QStringLiteral("vrr_enabled"), enabled);
     }
 }
