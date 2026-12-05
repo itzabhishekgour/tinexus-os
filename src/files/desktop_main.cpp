@@ -26,6 +26,7 @@ int main(int argc, char* argv[]) {
     tinexus::log::info("Starting tinexus-desktop (~/Desktop layer)...");
 
     QGuiApplication app(argc, argv);
+    qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     app.setApplicationName(QStringLiteral("tinexus-desktop"));
     app.setDesktopFileName(QStringLiteral("tinexus-desktop"));
 
@@ -92,6 +93,7 @@ int main(int argc, char* argv[]) {
                 lsWin->setExclusiveZone(-1);
                 lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
                 lsWin->setScope(QStringLiteral("tinexus-desktop"));
+                tinexus::log::info("[desktop] LayerShellQt configured: Layer=Bottom, ExclusiveZone=-1, Scope=tinexus-desktop");
             }
         }
 #endif

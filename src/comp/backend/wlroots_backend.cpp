@@ -2193,7 +2193,30 @@ private:
         WlrootsBackend* backend{nullptr};
         uint32_t surface_id{0};
         int32_t last_exclusive_zone{-999};
+        enum zwlr_layer_shell_v1_layer last_layer{ZWLR_LAYER_SHELL_V1_LAYER_TOP};
     };
+
+    struct wlr_scene_tree* scene_tree_for_layer(enum zwlr_layer_shell_v1_layer layer) const noexcept {
+        struct wlr_scene_tree* parent = m_scene_tree_top;
+        switch (layer) {
+            case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
+                parent = m_scene_tree_background;
+                break;
+            case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
+                parent = m_scene_tree_bottom;
+                break;
+            case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
+                parent = m_scene_tree_top;
+                break;
+            case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
+                parent = m_scene_tree_overlay;
+                break;
+        }
+        if (!parent) {
+            parent = m_scene_tree_top ? m_scene_tree_top : &m_scene->tree;
+        }
+        return parent;
+    }
 
     enum class WrapperType : uint8_t { NativeToplevel, Xwayland };
     struct WindowWrapperBase {
@@ -2507,24 +2530,7 @@ private:
             layer_surface->output = self->resolve_output_for_layer_surface();
         }
 
-        struct wlr_scene_tree* parent = self->m_scene_tree_top;
-        switch (layer_surface->pending.layer) {
-            case ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND:
-                parent = self->m_scene_tree_background;
-                break;
-            case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
-                parent = self->m_scene_tree_bottom;
-                break;
-            case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
-                parent = self->m_scene_tree_top;
-                break;
-            case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
-                parent = self->m_scene_tree_overlay;
-                break;
-        }
-        if (!parent) {
-            parent = self->m_scene_tree_top ? self->m_scene_tree_top : &self->m_scene->tree;
-        }
+        struct wlr_scene_tree* parent = self->scene_tree_for_layer(layer_surface->pending.layer);
 
         struct wlr_scene_layer_surface_v1* scene_layer =
             wlr_scene_layer_surface_v1_create(parent, layer_surface);
@@ -2539,6 +2545,7 @@ private:
         wrapper->layer_surface = layer_surface;
         wrapper->scene_layer = scene_layer;
         wrapper->backend = self;
+        wrapper->last_layer = layer_surface->pending.layer;
 
         // Register layer surface with SurfaceManager to track lifecycle
         pid_t client_pid = -1;
@@ -2681,6 +2688,16 @@ private:
         wrapper->commit.notify = [](struct wl_listener* l, void* d) {
             LayerSurfaceWrapper* w = wl_container_of(l, w, commit);
             if (!w || !w->layer_surface || !w->scene_layer || !w->backend) return;
+            if (w->layer_surface->current.layer != w->last_layer) {
+                w->last_layer = w->layer_surface->current.layer;
+                struct wlr_scene_tree* target_tree = w->backend->scene_tree_for_layer(w->last_layer);
+                if (target_tree && w->scene_layer->tree) {
+                    wlr_scene_node_reparent(&w->scene_layer->tree->node, target_tree);
+                    log::info("[LayerShell] Reparented namespace='{}' to layer={}",
+                              w->layer_surface->wl_namespace ? w->layer_surface->wl_namespace : "none",
+                              static_cast<int>(w->last_layer));
+                }
+            }
             if (w->layer_surface->initial_commit || w->layer_surface->current.committed != 0) {
                 if (!w->layer_surface->output) {
                     w->layer_surface->output = w->backend->resolve_output_for_layer_surface();

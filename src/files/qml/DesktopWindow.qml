@@ -11,7 +11,6 @@ Window {
     id: desktopWin
     width: Screen.width > 0 ? Screen.width : 1280
     height: Screen.height > 0 ? Screen.height : 720
-    visible: true
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     title: "Tinexus Desktop"
