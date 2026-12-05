@@ -46,7 +46,7 @@ protected:
                                m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
                                m_bridge->wifiFlyoutOpen() || m_bridge->auraHubOpen() ||
                                m_bridge->clipboardHistoryOpen() ||
-                               m_bridge->rebootConfirmationOpen() || m_bridge->shutdownConfirmationOpen() ||
+                               m_bridge->powerConfirmationOpen() ||
                                m_bridge->powerMenuOpen() || m_bridge->notchExpanded();
                 if (anyOpen && !m_bridge->aptUpdateOpen()) {
                     tinexus::log::debug("[shell] Focus lost — auto-dismissing active flyout");
@@ -190,7 +190,7 @@ int main(int argc, char* argv[]) {
                 bridge.volumeFlyoutOpen() || bridge.brightnessFlyoutOpen() ||
                 bridge.wifiFlyoutOpen() || bridge.auraHubOpen() ||
                 bridge.clipboardHistoryOpen() ||
-                bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
+                bridge.powerConfirmationOpen() ||
                 bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
             const bool fsHideTopBar =
                 bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive;
@@ -260,7 +260,7 @@ int main(int argc, char* argv[]) {
                 addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
                 addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
                 addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
-                addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() || bridge.powerMenuOpen());
+                addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.powerConfirmationOpen() || bridge.powerMenuOpen());
                 addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
                 addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
             }
@@ -280,7 +280,7 @@ int main(int argc, char* argv[]) {
                 bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
                 bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
                 bridge.auraHubOpen() ||
-                bridge.rebootConfirmationOpen() || bridge.shutdownConfirmationOpen() ||
+                bridge.powerConfirmationOpen() ||
                 bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
             const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
             if (kbMode != lastShellKbMode) {
@@ -401,8 +401,10 @@ int main(int argc, char* argv[]) {
                             std::max(1, static_cast<int>(std::ceil(r.width()))),
                             std::max(1, static_cast<int>(std::ceil(r.height())))));
                     } else {
-                        const int cw = std::max(260, static_cast<int>(bridge.alttabEntries().size()) * 94 + 22);
-                        const int ch = 146;
+                        const int count = std::min(8, static_cast<int>(bridge.alttabEntries().size()));
+                        const int tw = (count <= 5) ? 136 : 112;
+                        const int cw = std::max(340, count * tw + std::max(0, count - 1) * 12 + 40);
+                        const int ch = 196;
                         mask = QRegion(QRect(
                             std::max(0, (altWin->width() - cw) / 2),
                             std::max(0, (altWin->height() - ch) / 2),
