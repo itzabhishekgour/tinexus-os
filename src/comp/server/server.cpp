@@ -322,6 +322,22 @@ bool TinexusServer::initialize() {
                 return;
             }
 
+            // ── Linear Desktop Stepping: Super+Ctrl+Left / Super+Ctrl+Right ──
+            if (shortcut_name == "workspace_prev" || shortcut_name == "workspace_next") {
+                if (m_backend->is_locked()) {
+                    return;
+                }
+                auto& wm = WorkspaceManager::instance();
+                const uint32_t total = static_cast<uint32_t>(wm.get_all_workspaces().size());
+                const uint32_t cur_slot = wm.active_slot_1based();
+                if (shortcut_name == "workspace_prev" && cur_slot > 1) {
+                    wm.switch_to_slot(cur_slot - 1);
+                } else if (shortcut_name == "workspace_next" && cur_slot < total) {
+                    wm.switch_to_slot(cur_slot + 1);
+                }
+                return;
+            }
+
             // ── Workspace switching: Super+1–9 ────────────────────────────────
             if (shortcut_name.rfind("workspace_switch_", 0) == 0) {
                 uint32_t ws_num = static_cast<uint32_t>(
@@ -417,10 +433,15 @@ bool TinexusServer::initialize() {
                 return;
             }
 
-            // ── Workspace overview (Mission Control): Super+Tab ───────────────
+            // ── Task View / Desktop Switcher (Windows Win+Tab style): Super+Tab ──
             if (shortcut_name == "workspace_overview_toggle") {
-                log::info("[Server] Toggling workspace overview (Mission Control)");
+                if (m_backend->is_locked()) {
+                    log::warn("[Server] workspace_overview_toggle blocked — screen is locked.");
+                    return;
+                }
+                log::info("[Server] Super+Tab — toggling Task View / Desktop Switcher");
                 WorkspaceManager::instance().toggle_overview();
+                notify_app_grid_requested();
                 return;
             }
 
@@ -1053,6 +1074,24 @@ void TinexusServer::notify_clipboard_history_requested() {
 
 void TinexusServer::notify_app_grid_requested() {
     send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE);
+}
+
+void TinexusServer::notify_app_grid_gesture(uint8_t action) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::AppGridGesturePayload pld;
+    } __attribute__((packed)) msg{};
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld.action = action;
+    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 void TinexusServer::query_dock_icon_position(const std::string& app_id) {

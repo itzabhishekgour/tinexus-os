@@ -15,7 +15,7 @@ Window {
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.appGridOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
-        bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )
     readonly property bool anyFlyoutVisible: anyFlyoutOpen ||
@@ -44,9 +44,9 @@ Window {
         }
     }
 
-    // Keep baseline layer-shell height at 620px for popovers/Aura Hub without swapchain churn,
-    // and expand cleanly to full output bounds when the full-screen AppGridOverview opens.
-    height: appGridActive ? (Screen.height > 0 ? Screen.height : 1080) : 620
+    // Keep fixed full-output layer height so Wayland swapchains never reallocate or flicker on AppGrid open/close;
+    // main.cpp masks wl_surface input_region & blur strictly to the 32px TopBar + active flyouts.
+    height: Screen.height > 0 ? Screen.height : 1080
 
     Shortcut {
         sequence: "Escape"
@@ -395,7 +395,7 @@ Window {
         TopBar {
             id: topBar
             z: 20
-            readonly property bool appGridOpenNow: typeof bridge !== "undefined" && bridge.appGridOpen
+            readonly property bool appGridOpenNow: rootWindow.appGridActive
             y: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? -height : 0
             opacity: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? 0.0 : 1.0
             anchors.left: parent.left
@@ -422,16 +422,10 @@ Window {
             z: 10
             anchors.fill: parent
             property bool open: typeof bridge !== "undefined" && bridge.appGridOpen
-            property real fadeOpacity: 0.0
-            readonly property bool animatingVisible: open || appGridCloseAnim.running || (fadeOpacity > 0.0)
+            property bool exitAnimating: false
+            readonly property bool animatingVisible: open || exitAnimating
             visible: animatingVisible
-            opacity: fadeOpacity
-
-            function syncBlurStrength() {
-                if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
-                    bridge.syncAppGridBlurOpacity(animatingVisible ? fadeOpacity : 0.0, animatingVisible);
-                }
-            }
+            opacity: 1.0
 
             function scheduleGeometrySync() {
                 Qt.callLater(function() {
@@ -441,58 +435,38 @@ Window {
                 });
             }
 
-            NumberAnimation {
-                id: appGridOpenAnim
-                target: appGridOverlayHost
-                property: "fadeOpacity"
-                to: 1.0
-                duration: 140
-                easing.type: Easing.OutCubic
-            }
-            NumberAnimation {
-                id: appGridCloseAnim
-                target: appGridOverlayHost
-                property: "fadeOpacity"
-                to: 0.0
-                duration: 220
-                easing.type: Easing.InOutCubic
-                onFinished: {
-                    if (!appGridOverlayHost.open) {
-                        appGridOverlayHost.fadeOpacity = 0.0;
-                        appGridLoader.active = false;
-                        appGridOverlayHost.syncBlurStrength();
-                        appGridOverlayHost.scheduleGeometrySync();
+            // Pre-warm AppGridOverview after shell settles so first open has zero QML load hitch
+            Timer {
+                id: appGridPreheatTimer
+                interval: 450
+                repeat: false
+                running: true
+                onTriggered: {
+                    if (!appGridLoader.active) {
+                        appGridLoader.active = true;
                     }
                 }
             }
 
-            onAnimatingVisibleChanged: {
-                syncBlurStrength();
-                scheduleGeometrySync();
-            }
-            onFadeOpacityChanged: {
-                syncBlurStrength();
-                scheduleGeometrySync();
-            }
+            onAnimatingVisibleChanged: scheduleGeometrySync()
+
             onOpenChanged: {
                 if (open) {
-                    appGridCloseAnim.stop();
+                    exitAnimating = false;
+                    appGridPreheatTimer.stop();
                     appGridLoader.active = true;
-                    Qt.callLater(function() {
-                        if (appGridOverlayHost.open) {
-                            appGridOpenAnim.restart();
-                            appGridOverlayHost.syncBlurStrength();
-                            appGridOverlayHost.scheduleGeometrySync();
-                        }
-                    });
+                    if (appGridLoader.item) {
+                        appGridLoader.item.resetAndFocus();
+                    }
+                    scheduleGeometrySync();
                 } else {
-                    appGridOpenAnim.stop();
-                    if (fadeOpacity > 0.0) {
-                        appGridCloseAnim.restart();
+                    if (appGridLoader.item) {
+                        exitAnimating = true;
                     } else {
-                        fadeOpacity = 0.0;
-                        appGridLoader.active = false;
-                        syncBlurStrength();
+                        exitAnimating = false;
+                        if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
+                            bridge.syncAppGridBlurOpacity(0.0, false);
+                        }
                         scheduleGeometrySync();
                     }
                 }
@@ -502,14 +476,23 @@ Window {
                 id: appGridLoader
                 anchors.fill: parent
                 active: false
-                onLoaded: appGridOverlayHost.scheduleGeometrySync()
+                onLoaded: {
+                    if (appGridOverlayHost.open && item) {
+                        item.resetAndFocus();
+                    }
+                    appGridOverlayHost.scheduleGeometrySync();
+                }
                 sourceComponent: Component {
                     AppGridOverview {
                         id: appGridOverview
                         objectName: "appGridOverview"
                         anchors.fill: parent
-                        visible: true
+                        visible: appGridOverlayHost.animatingVisible
                         topBarBottomOffset: 0
+                        onExitCompleted: {
+                            appGridOverlayHost.exitAnimating = false;
+                            appGridOverlayHost.scheduleGeometrySync();
+                        }
                     }
                 }
             }
@@ -695,7 +678,7 @@ Window {
             id: powerDialogHost
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60
-            open: typeof bridge !== "undefined" && (bridge.rebootConfirmationOpen || bridge.shutdownConfirmationOpen || bridge.powerMenuOpen)
+            open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
             sourceComponent: Component {
                 PowerConfirmationDialog {
                     id: powerDialog

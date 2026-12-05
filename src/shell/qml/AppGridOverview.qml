@@ -1,7 +1,8 @@
 // ============================================================================
 // AppGridOverview.qml — Full-Screen Stage-Zoom Cylindrical Workspace Carousel
 //                       & 2-Row Horizontal JellyFluid App Strip
-// Triggered from TopBar "Apps" pill or Single Super Key Tap (keeps Ctrl+K launcher)
+// Triggered from TopBar "Apps" pill, 3-finger Swipe Up, or Single Super Tap
+// (Alt+Space remains wired to Tinexus Command Palette Launcher)
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -24,6 +25,8 @@ Item {
     property real bgEnterOpacity: 1.0
     property bool dragMorphActive: false
     property bool exiting: false
+    property bool stageNavActive: false
+    signal exitCompleted()
     readonly property real dockSlideProgress: Math.max(0.0, Math.min(1.0, (enterProgress - 0.08) / 0.92))
 
     readonly property bool isSearchActive: searchText.trim().length > 0
@@ -155,13 +158,24 @@ Item {
         stageIndex = idx;
     }
 
-    function selectCarouselWorkspace(index) {
+    function selectCarouselWorkspace(index, viaKeyboard) {
         var clamped = Math.max(0, Math.min(workspaceCards.length - 1, index));
         stageIndex = clamped;
-        var card = workspaceCards[clamped];
-        if (card && typeof bridge !== "undefined" && bridge) {
-            bridge.switchWorkspace(card.wsId || (clamped + 1));
+        if (viaKeyboard === true) {
+            stageNavActive = true;
         }
+    }
+
+    function activateSelectedStageWorkspace() {
+        if (stageIndex >= 0 && stageIndex < workspaceCards.length && typeof bridge !== "undefined" && bridge) {
+            var card = workspaceCards[stageIndex];
+            if (card && card.wsId > 0) {
+                bridge.switchWorkspace(card.wsId);
+                bridge.closeAllFlyouts();
+                return true;
+            }
+        }
+        return false;
     }
 
     function stepStripHorizontal(deltaCols) {
@@ -174,12 +188,14 @@ Item {
     }
 
     function resetAndFocus() {
+        if (stageEnterAnim.running && !exiting) return;
         searchText = "";
         activeFolder = null;
         cancelDrag();
         syncStageToWorkspace();
         appsFlickable.contentX = 0;
         exiting = false;
+        stageNavActive = false;
         stageExitAnim.stop();
         enterProgress = 0.0;
         bgEnterOpacity = 0.0;
@@ -193,8 +209,11 @@ Item {
 
     onSearchTextChanged: {
         appsFlickable.contentX = 0;
-        if (searchText.trim().length > 0 && activeFolder !== null) {
-            activeFolder = null;
+        if (searchText.trim().length > 0) {
+            stageNavActive = false;
+            if (activeFolder !== null) {
+                activeFolder = null;
+            }
         }
     }
 
@@ -209,17 +228,28 @@ Item {
         });
     }
 
+    onBgEnterOpacityChanged: {
+        if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
+            var active = (bridge.appGridOpen || exiting || bgEnterOpacity > 0.01);
+            bridge.syncAppGridBlurOpacity(active ? bgEnterOpacity : 0.0, active);
+        }
+    }
+
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
-            if (bridge.appGridOpen) {
-                root.resetAndFocus();
-            } else if (!root.exiting) {
+            if (!bridge.appGridOpen && !root.exiting &&
+                (root.enterProgress > 0.005 || stageEnterAnim.running)) {
                 root.exiting = true;
                 stageEnterAnim.stop();
                 root.activeFolder = null;
                 root.cancelDrag();
                 stageExitAnim.restart();
+            }
+        }
+        function onAppGridGestureStep(delta) {
+            if (bridge.appGridOpen && !root.exiting) {
+                root.selectCarouselWorkspace(root.stageIndex + delta);
             }
         }
     }
@@ -235,8 +265,7 @@ Item {
         }
     }
 
-    // 260ms Choreographed Stage-Zoom Entrance Animation
-    // Primary desktop shrinks smoothly from full-screen (1.0x, radius 0) into the 16:10 stage card
+    // 240ms Synchronized Stage-Zoom Entrance Animation (single smooth curve)
     ParallelAnimation {
         id: stageEnterAnim
         NumberAnimation {
@@ -244,35 +273,47 @@ Item {
             property: "enterProgress"
             from: 0.0
             to: 1.0
-            duration: 260
-            easing.type: Easing.OutQuint
+            duration: 240
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: root
             property: "bgEnterOpacity"
             from: 0.0
             to: 1.0
-            duration: 220
+            duration: 200
             easing.type: Easing.OutCubic
         }
     }
 
-    // 220ms Synchronized Stage-Zoom Exit Animation (no aggressive OutQuint backdrop drop)
+    // 200ms Unified Smooth Exit Animation (dissolves backdrop + cards cleanly with zero wallpaper flash)
     ParallelAnimation {
         id: stageExitAnim
         NumberAnimation {
             target: root
             property: "enterProgress"
             to: 0.0
-            duration: 220
+            duration: 200
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: root
             property: "bgEnterOpacity"
             to: 0.0
-            duration: 220
-            easing.type: Easing.InOutCubic
+            duration: 200
+            easing.type: Easing.OutCubic
+        }
+        onFinished: {
+            if (root.exiting) {
+                // Keep root.exiting = true until exitCompleted() hides the host so
+                // cards never snap back to the 1.75x fullscreen entrance branch for 1 frame.
+                root.bgEnterOpacity = 0.0;
+                root.enterProgress = 0.0;
+                if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
+                    bridge.syncAppGridBlurOpacity(0.0, false);
+                }
+                root.exitCompleted();
+            }
         }
     }
 
@@ -321,10 +362,19 @@ Item {
             }
             event.accepted = true;
         } else if (event.key === Qt.Key_Left && (!searchInput.activeFocus || root.searchText.length === 0)) {
-            if (root.stageIndex > 0) root.selectCarouselWorkspace(root.stageIndex - 1);
+            if (root.stageIndex > 0) root.selectCarouselWorkspace(root.stageIndex - 1, true);
             event.accepted = true;
         } else if (event.key === Qt.Key_Right && (!searchInput.activeFocus || root.searchText.length === 0)) {
-            if (root.stageIndex < root.workspaceCards.length - 1) root.selectCarouselWorkspace(root.stageIndex + 1);
+            if (root.stageIndex < root.workspaceCards.length - 1) root.selectCarouselWorkspace(root.stageIndex + 1, true);
+            event.accepted = true;
+        } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && root.searchText.length === 0) {
+            var step = (event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)) ? -1 : 1;
+            var nextIdx = (root.stageIndex + step + root.workspaceCards.length) % Math.max(1, root.workspaceCards.length);
+            root.selectCarouselWorkspace(nextIdx, true);
+            event.accepted = true;
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.searchText.trim().length === 0 &&
+                   (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
+            root.activateSelectedStageWorkspace();
             event.accepted = true;
         }
     }
@@ -411,16 +461,19 @@ Item {
                     readonly property real delta: index - stageHost.animStageIndex
                     readonly property real absDelta: Math.abs(delta)
                     readonly property real cylindricalScale: Math.max(0.76, 1.0 - absDelta * 0.14)
-                    readonly property real enterPrimaryScale: isCentered
-                        ? (1.0 + (1.0 - root.enterProgress) * (stageHost.fullScreenCardScale - 1.0))
-                        : cylindricalScale
-                    readonly property real sideEnterOpacity: isCentered
-                        ? 1.0 : Math.max(0.0, (root.enterProgress - 0.18) / 0.82)
-                    readonly property real sideEnterShiftX: isCentered
+                    readonly property real enterPrimaryScale: root.exiting
+                        ? (isCentered ? (0.94 + 0.06 * root.enterProgress) : cylindricalScale * (0.94 + 0.06 * root.enterProgress))
+                        : (isCentered
+                           ? (1.0 + (1.0 - root.enterProgress) * (stageHost.fullScreenCardScale - 1.0))
+                           : cylindricalScale)
+                    readonly property real sideEnterOpacity: root.exiting
+                        ? root.enterProgress
+                        : (isCentered ? 1.0 : Math.max(0.0, (root.enterProgress - 0.18) / 0.82))
+                    readonly property real sideEnterShiftX: (isCentered || root.exiting)
                         ? 0.0 : ((1.0 - root.enterProgress) * (delta > 0 ? 110 : -110))
                     readonly property real baseY: Math.round((stageHost.height - height) / 2 + Math.min(2.0, absDelta) * absDelta * 12)
                     readonly property real thumbCenterInRootY: contentArea.y + stageHost.y + baseY + stageHost.headerBandH + 6 + stageHost.cardH / 2
-                    readonly property real primaryEnterShiftY: isCentered
+                    readonly property real primaryEnterShiftY: (isCentered && !root.exiting)
                         ? ((1.0 - root.enterProgress) * ((root.height / 2) - thumbCenterInRootY))
                         : 0.0
                     readonly property string stageTitle: {
@@ -521,21 +574,25 @@ Item {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         height: stageHost.cardH
-                        radius: spaceCard.isCentered ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35)) : 16
+                        radius: (spaceCard.isCentered && !root.exiting)
+                                ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35))
+                                : 16
                         color: root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92)
                         border.color: spaceCard.dropValid
                                       ? root.acc.primary
                                       : (spaceCard.isCurrent
                                          ? root.acc.primary
                                          : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
-                        border.width: (spaceCard.isCentered && root.enterProgress < 0.25) ? 0
+                        border.width: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
                                       : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
 
                         // Theme-aware Live Wallpaper Backdrop (5px inset stays strictly inside 16px arc once settled)
                         Image {
                             id: thumbBgImg
                             anchors.fill: parent
-                            anchors.margins: spaceCard.isCentered ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35)) : 5
+                            anchors.margins: (spaceCard.isCentered && !root.exiting)
+                                             ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35))
+                                             : 5
                             source: root.wallpaperSource
                             sourceSize.width: 1280
                             sourceSize.height: 800
@@ -878,7 +935,9 @@ Item {
                         onTextChanged: root.searchText = text
 
                         Keys.onReturnPressed: (event) => {
-                            if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
+                            if (!root.isSearchActive && (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
+                                root.activateSelectedStageWorkspace();
+                            } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
                                 bridge.launchApp(root.filteredApps[0].exec);
                                 bridge.closeAllFlyouts();
                             } else if (!root.isSearchActive && root.activeSourceList.length > 0 &&
@@ -890,7 +949,9 @@ Item {
                             event.accepted = true;
                         }
                         Keys.onEnterPressed: (event) => {
-                            if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
+                            if (!root.isSearchActive && (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
+                                root.activateSelectedStageWorkspace();
+                            } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
                                 bridge.launchApp(root.filteredApps[0].exec);
                                 bridge.closeAllFlyouts();
                             }
@@ -908,13 +969,28 @@ Item {
                         }
                         Keys.onLeftPressed: (event) => {
                             if (text.length === 0 && root.stageIndex > 0) {
-                                root.selectCarouselWorkspace(root.stageIndex - 1);
+                                root.selectCarouselWorkspace(root.stageIndex - 1, true);
                                 event.accepted = true;
                             }
                         }
                         Keys.onRightPressed: (event) => {
                             if (text.length === 0 && root.stageIndex < root.workspaceCards.length - 1) {
-                                root.selectCarouselWorkspace(root.stageIndex + 1);
+                                root.selectCarouselWorkspace(root.stageIndex + 1, true);
+                                event.accepted = true;
+                            }
+                        }
+                        Keys.onTabPressed: (event) => {
+                            if (text.length === 0 && root.workspaceCards.length > 0) {
+                                var dir = (event.modifiers & Qt.ShiftModifier) ? -1 : 1;
+                                var nxt = (root.stageIndex + dir + root.workspaceCards.length) % root.workspaceCards.length;
+                                root.selectCarouselWorkspace(nxt, true);
+                                event.accepted = true;
+                            }
+                        }
+                        Keys.onBacktabPressed: (event) => {
+                            if (text.length === 0 && root.workspaceCards.length > 0) {
+                                var prv = (root.stageIndex - 1 + root.workspaceCards.length) % root.workspaceCards.length;
+                                root.selectCarouselWorkspace(prv, true);
                                 event.accepted = true;
                             }
                         }

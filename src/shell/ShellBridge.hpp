@@ -50,6 +50,9 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString connectedSsid READ connectedSsid NOTIFY wifiChanged)
     Q_PROPERTY(QString connectingSsid READ connectingSsid NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiIpAddress READ wifiIpAddress NOTIFY wifiChanged)
+    Q_PROPERTY(int wifiSignalPercent READ wifiSignalPercent NOTIFY wifiChanged)
+    Q_PROPERTY(QString wifiBand READ wifiBand NOTIFY wifiChanged)
+    Q_PROPERTY(QString wifiLinkSpeed READ wifiLinkSpeed NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiStatusMessage READ wifiStatusMessage NOTIFY wifiChanged)
     Q_PROPERTY(QString wifiErrorMessage READ wifiErrorMessage NOTIFY wifiChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY wifiNetworksChanged)
@@ -86,6 +89,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool energySaverEnabled READ energySaverEnabled NOTIFY energySaverChanged)
     Q_PROPERTY(bool rebootConfirmationOpen READ rebootConfirmationOpen WRITE setRebootConfirmationOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool shutdownConfirmationOpen READ shutdownConfirmationOpen WRITE setShutdownConfirmationOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(bool powerConfirmationOpen READ powerConfirmationOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(QString pendingPowerAction READ pendingPowerAction NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool powerMenuOpen READ powerMenuOpen WRITE setPowerMenuOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool aptUpdateOpen READ aptUpdateOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool aptUpdateRunning READ aptUpdateRunning NOTIFY aptUpdateChanged)
@@ -146,6 +151,9 @@ public:
     QString connectedSsid() const { return m_connectedSsid; }
     QString connectingSsid() const { return m_connectingSsid; }
     QString wifiIpAddress() const { return m_wifiIpAddress; }
+    int wifiSignalPercent() const { return m_wifiSignalPercent; }
+    QString wifiBand() const { return m_wifiBand; }
+    QString wifiLinkSpeed() const { return m_wifiLinkSpeed; }
     QString wifiStatusMessage() const { return m_wifiStatusMessage; }
     QString wifiErrorMessage() const { return m_wifiErrorMessage; }
     QVariantList wifiNetworks() const { return m_wifiNetworks; }
@@ -182,6 +190,8 @@ public:
     bool energySaverEnabled() const { return m_energySaverEnabled; }
     bool rebootConfirmationOpen() const { return m_rebootConfirmationOpen; }
     bool shutdownConfirmationOpen() const { return m_shutdownConfirmationOpen; }
+    bool powerConfirmationOpen() const { return m_rebootConfirmationOpen || m_shutdownConfirmationOpen || !m_pendingPowerAction.isEmpty(); }
+    QString pendingPowerAction() const { return m_pendingPowerAction; }
     bool powerMenuOpen() const { return m_powerMenuOpen; }
     bool aptUpdateOpen() const { return m_aptUpdateOpen; }
     bool aptUpdateRunning() const { return m_aptUpdateRunning; }
@@ -232,11 +242,13 @@ public:
     // Power & System Actions
     Q_INVOKABLE void requestReboot();
     Q_INVOKABLE void requestShutdown();
+    Q_INVOKABLE void requestLogout();
+    Q_INVOKABLE void requestSleep();
     Q_INVOKABLE void powerReboot();
     Q_INVOKABLE void powerShutdown();
     Q_INVOKABLE void powerSleep();
+    Q_INVOKABLE void powerLogout();
     Q_INVOKABLE void powerLock();
-    Q_INVOKABLE void requestLogout();
     Q_INVOKABLE void requestAptUpdate();
     Q_INVOKABLE void closeAptUpdate();
 
@@ -262,6 +274,7 @@ public:
     Q_INVOKABLE void scanWifiNetworks();
     Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
     Q_INVOKABLE void disconnectWifi();
+    Q_INVOKABLE void forgetWifi(const QString& ssid);
     Q_INVOKABLE void setWifiInputActive(bool active);
     Q_INVOKABLE void beginVolumeDrag();
     Q_INVOKABLE void endVolumeDrag();
@@ -323,6 +336,7 @@ signals:
     void workspaceStateChanged();
     void fullscreenBarPeekingChanged();
     void workspaceCardsChanged();
+    void appGridGestureStep(int delta);
     void flyoutStateChanged();
     void clipboardHistoryChanged();
     void bluetoothChanged();
@@ -377,6 +391,9 @@ private:
     QString m_connectedSsid;
     QString m_connectingSsid;
     QString m_wifiIpAddress;
+    int     m_wifiSignalPercent{0};
+    QString m_wifiBand;
+    QString m_wifiLinkSpeed;
     QString m_wifiStatusMessage{"Checking Wi-Fi..."};
     QString m_wifiErrorMessage;
     QVariantList m_wifiNetworks;
@@ -433,6 +450,7 @@ private:
     int     m_preEnergySaverBrightness{-1};
     bool    m_rebootConfirmationOpen{false};
     bool    m_shutdownConfirmationOpen{false};
+    QString m_pendingPowerAction;
     bool    m_powerMenuOpen{false};
     bool    m_aptUpdateOpen{false};
     bool    m_aptUpdateRunning{false};

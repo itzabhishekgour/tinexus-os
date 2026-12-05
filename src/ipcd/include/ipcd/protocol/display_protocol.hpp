@@ -23,6 +23,7 @@ enum class DisplayMessageType : uint16_t {
     WORKSPACE_SNAPSHOT_REQUEST = 0x007F, // shell -> comp: request fresh workspace/window telemetry
     APP_GRID_TOGGLE            = 0x0080, // comp -> shell: single Super tap toggles AppGridOverview
     SHELL_BLUR_STATE           = 0x0081, // shell -> comp: AppGrid backdrop blur opacity (0.0..1.0)
+    APP_GRID_GESTURE_ACTION    = 0x0082, // comp -> shell: 3-finger gesture open/close/carousel step
 };
 
 struct __attribute__((packed)) AltTabSelectPayload {
@@ -169,5 +170,19 @@ struct __attribute__((packed)) ShellBlurStatePayload {
 };
 
 static_assert(sizeof(ShellBlurStatePayload) == 8, "ShellBlurStatePayload size mismatch");
+
+enum class AppGridGestureAction : uint8_t {
+    Open     = 1,
+    Close    = 2,
+    PrevCard = 3,
+    NextCard = 4,
+};
+
+struct __attribute__((packed)) AppGridGesturePayload {
+    uint8_t action;
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(AppGridGesturePayload) == 4, "AppGridGesturePayload size mismatch");
 
 } // namespace tinexus::ipcd::protocol

@@ -1324,6 +1324,7 @@ void ShellBridge::closeAllFlyouts() {
                    m_volumeFlyoutOpen || m_brightnessFlyoutOpen || m_wifiFlyoutOpen ||
                    m_auraHubOpen || m_clipboardHistoryOpen ||
                    m_rebootConfirmationOpen || m_shutdownConfirmationOpen ||
+                   !m_pendingPowerAction.isEmpty() ||
                    m_powerMenuOpen || (m_aptUpdateOpen && !m_aptUpdateRunning);
     bool notchChanged = m_notchExpanded;
 
@@ -1346,6 +1347,7 @@ void ShellBridge::closeAllFlyouts() {
     m_clipboardHistoryOpen     = false;
     m_rebootConfirmationOpen   = false;
     m_shutdownConfirmationOpen = false;
+    m_pendingPowerAction.clear();
     m_powerMenuOpen            = false;
     m_notchExpanded            = false;
     if (!m_aptUpdateRunning) {
@@ -1462,12 +1464,14 @@ void ShellBridge::setClipboardHistoryOpen(bool open) {
 void ShellBridge::setRebootConfirmationOpen(bool open) {
     if (open) closeAllFlyouts();
     m_rebootConfirmationOpen = open;
+    m_pendingPowerAction = open ? QStringLiteral("reboot") : QString();
     emit flyoutStateChanged();
 }
 
 void ShellBridge::setShutdownConfirmationOpen(bool open) {
     if (open) closeAllFlyouts();
     m_shutdownConfirmationOpen = open;
+    m_pendingPowerAction = open ? QStringLiteral("shutdown") : QString();
     emit flyoutStateChanged();
 }
 
@@ -2085,6 +2089,11 @@ void ShellBridge::syncWifiState(bool activeRescan) {
         bool wifiConnected = false;
         bool ethConnected = false;
         int wifiBars = 0;
+        int wifiSigPct = 0;
+        QString wifiBand;
+        QString wifiLinkSpeed;
+        std::string activeWifiIface;
+        std::string activeWifiConn;
         QString ethSummary;
         static std::unordered_set<std::string> autoTriedUsb;
 
@@ -2098,6 +2107,7 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                 const std::string& devName = cols[0];
                 const std::string& devType = cols[1];
                 const std::string& devState = cols[2];
+                const std::string& devConn = cols[3];
                 const bool isConn = (devState == "connected" || devState.rfind("connected (", 0) == 0);
                 if (isConn) {
                     anyConnected = true;
@@ -2114,7 +2124,11 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                             ethSummary += QStringLiteral(" • ") + QString::fromStdString(ip_raw);
                         }
                     }
-                    if (devType == "wifi") wifiConnected = true;
+                    if (devType == "wifi") {
+                        wifiConnected = true;
+                        if (activeWifiIface.empty()) activeWifiIface = devName;
+                        if (activeWifiConn.empty() && !devConn.empty() && devConn != "--") activeWifiConn = devConn;
+                    }
                 } else if (devType == "ethernet") {
                     std::error_code uec;
                     const bool isUsb = (devName.rfind("usb", 0) == 0 || devName.rfind("enx", 0) == 0 ||
@@ -2146,10 +2160,26 @@ void ShellBridge::syncWifiState(bool activeRescan) {
         QString ipAddr;
         QString statusMsg;
 
+        auto sigToBars = [](int sig) -> int {
+            if (sig >= 75) return 4;
+            if (sig >= 50) return 3;
+            if (sig >= 25) return 2;
+            return 1;
+        };
+        auto parseFreqBand = [](const std::string& rawFreq) -> QString {
+            try {
+                int mhz = std::stoi(rawFreq);
+                if (mhz >= 5925) return QStringLiteral("6 GHz");
+                if (mhz >= 4900) return QStringLiteral("5 GHz");
+                if (mhz >= 2400) return QStringLiteral("2.4 GHz");
+            } catch (...) {}
+            return QString();
+        };
+
         if (!enabled) {
             statusMsg = QStringLiteral("Wi-Fi is turned off");
         } else {
-            std::vector<std::string> listArgs = {"-t", "-f", "ACTIVE,SSID,BSSID,SIGNAL,SECURITY", "dev", "wifi", "list"};
+            std::vector<std::string> listArgs = {"-t", "-f", "ACTIVE,SSID,BSSID,SIGNAL,SECURITY,FREQ,RATE", "dev", "wifi", "list"};
             if (activeRescan) {
                 listArgs.push_back("--rescan");
                 listArgs.push_back("yes");
@@ -2163,6 +2193,8 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     int bars{1};
                     bool secured{false};
                     QString security;
+                    QString band;
+                    QString rate;
                     bool connected{false};
                 };
                 std::vector<NetTmp> parsed;
@@ -2177,9 +2209,11 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     if (ssid.empty()) continue;
                     int sig = 50;
                     try { sig = std::clamp(std::stoi(cols[3]), 0, 100); } catch (...) {}
-                    int bars = (sig >= 75) ? 4 : (sig >= 50) ? 3 : (sig >= 25) ? 2 : 1;
+                    int bars = sigToBars(sig);
                     QString sec = QString::fromStdString((cols[4].empty() || cols[4] == "--") ? "Open" : cols[4]);
                     bool isSec = (sec != QStringLiteral("Open"));
+                    QString band = (cols.size() >= 6) ? parseFreqBand(cols[5]) : QString();
+                    QString rate = (cols.size() >= 7 && cols[6] != "--") ? QString::fromStdString(trim_shell_str(cols[6])) : QString();
                     QString qSsid = QString::fromStdString(ssid);
 
                     if (isAct) {
@@ -2187,17 +2221,22 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                         anyConnected = true;
                         wifiConnected = true;
                         wifiBars = std::max(wifiBars, bars);
+                        wifiSigPct = std::max(wifiSigPct, sig);
+                        if (!band.isEmpty()) wifiBand = band;
+                        if (!rate.isEmpty()) wifiLinkSpeed = rate;
                     }
 
                     auto it = std::find_if(parsed.begin(), parsed.end(), [&](const NetTmp& n) { return n.ssid == qSsid; });
                     if (it == parsed.end()) {
-                        parsed.push_back({qSsid, QString::fromStdString(cols[2]), sig, bars, isSec, sec, isAct});
+                        parsed.push_back({qSsid, QString::fromStdString(cols[2]), sig, bars, isSec, sec, band, rate, isAct});
                     } else if (isAct || (!it->connected && sig > it->signal)) {
                         it->bssid = QString::fromStdString(cols[2]);
                         it->signal = sig;
                         it->bars = bars;
                         it->secured = isSec;
                         it->security = sec;
+                        if (!band.isEmpty()) it->band = band;
+                        if (!rate.isEmpty()) it->rate = rate;
                         it->connected = it->connected || isAct;
                     }
                 }
@@ -2213,29 +2252,55 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     m[QStringLiteral("bars")] = n.bars;
                     m[QStringLiteral("secured")] = n.secured;
                     m[QStringLiteral("security")] = n.security;
+                    m[QStringLiteral("band")] = n.band;
+                    m[QStringLiteral("rate")] = n.rate;
                     m[QStringLiteral("connected")] = n.connected;
                     nets.append(m);
                 }
             }
 
-            if (!activeSsid.isEmpty()) {
-                int drc = 1;
-                std::string ifaces = run_shell_nmcli({"-t", "-f", "DEVICE,TYPE,STATE", "dev"}, 1200, &drc);
-                std::istringstream iss(ifaces);
-                std::string line;
-                while (std::getline(iss, line)) {
-                    auto cols = split_nmcli_line(line);
-                    if (cols.size() >= 3 && cols[1] == "wifi" && cols[2] == "connected") {
-                        std::string ip_raw = run_shell_nmcli({"-t", "-f", "IP4.ADDRESS", "dev", "show", cols[0]}, 1200, &drc);
-                        auto col = ip_raw.find(':');
-                        if (col != std::string::npos) {
-                            std::string ip = trim_shell_str(ip_raw.substr(col + 1));
-                            auto slash = ip.find('/');
-                            if (slash != std::string::npos) ip = ip.substr(0, slash);
-                            ipAddr = QString::fromStdString(ip);
+            // Fallback when connected to Wi-Fi but scan list omitted ACTIVE=yes (roaming, cached miss, or rescan lag)
+            if (wifiConnected && activeSsid.isEmpty() && !activeWifiConn.empty()) {
+                activeSsid = QString::fromStdString(activeWifiConn);
+            }
+            if (wifiConnected && wifiBars <= 0) {
+                std::ifstream wfile("/proc/net/wireless");
+                std::string wline;
+                while (std::getline(wfile, wline)) {
+                    auto colon = wline.find(':');
+                    if (colon == std::string::npos) continue;
+                    std::string iface = trim_shell_str(wline.substr(0, colon));
+                    if (!activeWifiIface.empty() && iface != activeWifiIface) continue;
+                    std::istringstream wss(wline.substr(colon + 1));
+                    double status = 0, link = 0, level = 0;
+                    if (wss >> status >> link >> level) {
+                        int computed = 0;
+                        if (link > 0.0) {
+                            computed = std::clamp(static_cast<int>(std::round((link / 70.0) * 100.0)), 1, 100);
+                        } else if (level < 0.0) {
+                            computed = std::clamp(static_cast<int>(std::round((level + 100.0) * 2.0)), 1, 100);
                         }
-                        break;
+                        if (computed > 0) {
+                            wifiSigPct = computed;
+                            wifiBars = sigToBars(computed);
+                            break;
+                        }
                     }
+                }
+                if (wifiBars <= 0) {
+                    wifiBars = 3; // Safe non-zero floor while actively associated
+                    if (wifiSigPct <= 0) wifiSigPct = 65;
+                }
+            }
+
+            if (!activeSsid.isEmpty() || wifiConnected) {
+                if (!activeWifiIface.empty()) {
+                    int drc = 1;
+                    std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS[1]", "dev", "show", activeWifiIface}, 1200, &drc);
+                    std::string ip = trim_shell_str(ip_raw);
+                    auto slash = ip.find('/');
+                    if (slash != std::string::npos) ip = ip.substr(0, slash);
+                    if (!ip.empty() && ip != "--") ipAddr = QString::fromStdString(ip);
                 }
                 statusMsg = ipAddr.isEmpty() ? QStringLiteral("Connected") : (QStringLiteral("Connected • ") + ipAddr);
             } else {
@@ -2246,12 +2311,12 @@ void ShellBridge::syncWifiState(bool activeRescan) {
         const QString netType = ethConnected
             ? QStringLiteral("wired")
             : (wifiConnected ? QStringLiteral("wifi") : QStringLiteral("none"));
-        const int finalBars = wifiConnected ? wifiBars : (ethConnected ? 4 : 0);
+        const int finalBars = wifiConnected ? std::max(1, wifiBars) : (ethConnected ? 4 : 0);
         if (!self) {
             pollingFlag->store(false);
             return;
         }
-        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, wifiConnected, ethConnected, netType, ethSummary, finalBars, activeSsid, ipAddr, statusMsg, nets]() {
+        QMetaObject::invokeMethod(self, [self, pollingFlag, enabled, anyConnected, wifiConnected, ethConnected, netType, ethSummary, finalBars, wifiSigPct, wifiBand, wifiLinkSpeed, activeSsid, ipAddr, statusMsg, nets]() {
             pollingFlag->store(false);
             if (!self) return;
             self->m_wifiScanning = false;
@@ -2272,9 +2337,15 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             }
             const bool metaChanged = (self->m_connectedSsid != activeSsid ||
                                       self->m_wifiIpAddress != ipAddr ||
+                                      self->m_wifiSignalPercent != wifiSigPct ||
+                                      self->m_wifiBand != wifiBand ||
+                                      self->m_wifiLinkSpeed != wifiLinkSpeed ||
                                       (!self->m_wifiConnecting && self->m_wifiErrorMessage.isEmpty() && self->m_wifiStatusMessage != statusMsg));
             self->m_connectedSsid = activeSsid;
             self->m_wifiIpAddress = ipAddr;
+            self->m_wifiSignalPercent = wifiSigPct;
+            self->m_wifiBand = wifiBand;
+            self->m_wifiLinkSpeed = wifiLinkSpeed;
             if (!self->m_wifiConnecting && self->m_wifiErrorMessage.isEmpty()) {
                 self->m_wifiStatusMessage = statusMsg;
             }
@@ -2426,12 +2497,44 @@ void ShellBridge::disconnectWifi() {
             if (!self) return;
             self->m_connectedSsid.clear();
             self->m_wifiIpAddress.clear();
+            self->m_wifiSignalPercent = 0;
+            self->m_wifiBand.clear();
+            self->m_wifiLinkSpeed.clear();
             self->m_wifiConnected = false;
             self->m_networkConnected = self->m_ethernetConnected;
             self->m_networkBars = self->m_ethernetConnected ? 4 : 0;
             self->m_wifiStatusMessage = QStringLiteral("Not connected");
             emit self->networkChanged();
             emit self->wifiChanged();
+            self->syncWifiState(false);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void ShellBridge::forgetWifi(const QString& ssid) {
+    if (ssid.isEmpty()) return;
+    m_wifiErrorMessage.clear();
+    QPointer<ShellBridge> self(this);
+    std::string target = ssid.toStdString();
+    std::thread([self, ssid, target]() {
+        int rc = 1;
+        run_shell_nmcli({"connection", "delete", "id", target}, 3000, &rc);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, ssid, rc]() {
+            if (!self) return;
+            if (rc == 0 && self->m_connectedSsid == ssid) {
+                self->m_connectedSsid.clear();
+                self->m_wifiIpAddress.clear();
+                self->m_wifiSignalPercent = 0;
+                self->m_wifiBand.clear();
+                self->m_wifiLinkSpeed.clear();
+                self->m_wifiConnected = false;
+                self->m_networkConnected = self->m_ethernetConnected;
+                self->m_networkBars = self->m_ethernetConnected ? 4 : 0;
+                self->m_wifiStatusMessage = QStringLiteral("Not connected");
+                emit self->networkChanged();
+                emit self->wifiChanged();
+            }
             self->syncWifiState(false);
         }, Qt::QueuedConnection);
     }).detach();
@@ -2549,12 +2652,26 @@ void ShellBridge::onNotchCenterClicked() {
 void ShellBridge::requestReboot() {
     closeAllFlyouts();
     m_rebootConfirmationOpen = true;
+    m_pendingPowerAction = QStringLiteral("reboot");
     emit flyoutStateChanged();
 }
 
 void ShellBridge::requestShutdown() {
     closeAllFlyouts();
     m_shutdownConfirmationOpen = true;
+    m_pendingPowerAction = QStringLiteral("shutdown");
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::requestLogout() {
+    closeAllFlyouts();
+    m_pendingPowerAction = QStringLiteral("logout");
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::requestSleep() {
+    closeAllFlyouts();
+    m_pendingPowerAction = QStringLiteral("sleep");
     emit flyoutStateChanged();
 }
 
@@ -2651,7 +2768,7 @@ void ShellBridge::powerLock() {
     }
 }
 
-void ShellBridge::requestLogout() {
+void ShellBridge::powerLogout() {
     tinexus::log::info("[Shell] Executing session Log Out");
     closeAllFlyouts();
     QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
@@ -3106,7 +3223,8 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
@@ -3273,6 +3391,20 @@ void ShellBridge::onIpcdReadyRead() {
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE)) {
             tinexus::log::info("[Shell] Received APP_GRID_TOGGLE (Single Super tap)");
             toggleAppGrid();
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AppGridGesturePayload)) {
+            tinexus::ipcd::protocol::AppGridGesturePayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            using Act = tinexus::ipcd::protocol::AppGridGestureAction;
+            if (pld.action == static_cast<uint8_t>(Act::Open)) {
+                if (!m_appGridOpen) toggleAppGrid();
+            } else if (pld.action == static_cast<uint8_t>(Act::Close)) {
+                if (m_appGridOpen) closeAllFlyouts();
+            } else if (pld.action == static_cast<uint8_t>(Act::PrevCard)) {
+                if (m_appGridOpen) emit appGridGestureStep(-1);
+            } else if (pld.action == static_cast<uint8_t>(Act::NextCard)) {
+                if (m_appGridOpen) emit appGridGestureStep(1);
+            }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::FocusedWindowPayload)) {
             tinexus::ipcd::protocol::FocusedWindowPayload pld{};

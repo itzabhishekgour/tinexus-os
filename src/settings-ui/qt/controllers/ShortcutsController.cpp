@@ -94,12 +94,14 @@ ShortcutsController::ShortcutsController(QObject* parent)
     : QObject(parent)
 {
     m_entries = {
-        {QStringLiteral("launcher_toggle"),           QStringLiteral("Command Palette & Global Search"),        QStringLiteral("Ctrl+K"),       QStringLiteral("Ctrl+K")},
+        {QStringLiteral("launcher_toggle"),           QStringLiteral("Command Palette & Global Search"),        QStringLiteral("Alt+Space"),    QStringLiteral("Alt+Space")},
         {QStringLiteral("app_grid_toggle"),           QStringLiteral("Toggle full-screen App Grid & Spaces"),   QStringLiteral("Super"),        QStringLiteral("Super")},
         {QStringLiteral("close_window"),              QStringLiteral("Close focused window"),                   QStringLiteral("Alt+F4"),       QStringLiteral("Alt+F4")},
         {QStringLiteral("lock_screen"),               QStringLiteral("Lock desktop session immediately"),       QStringLiteral("Super+L"),      QStringLiteral("Super+L")},
-        {QStringLiteral("alttab_next"),               QStringLiteral("Interactive window switcher"),            QStringLiteral("Alt+Tab"),      QStringLiteral("Alt+Tab")},
-        {QStringLiteral("workspace_overview_toggle"), QStringLiteral("Workspace overview (Mission Control)"),   QStringLiteral("Super+Tab"),    QStringLiteral("Super+Tab")},
+        {QStringLiteral("alttab_next"),               QStringLiteral("Interactive window switcher"),            QStringLiteral("Alt+Tab"),       QStringLiteral("Alt+Tab")},
+        {QStringLiteral("workspace_overview_toggle"), QStringLiteral("Task View & Desktop Switcher"),           QStringLiteral("Super+Tab"),     QStringLiteral("Super+Tab")},
+        {QStringLiteral("workspace_prev"),            QStringLiteral("Switch to previous virtual desktop"),     QStringLiteral("Super+Ctrl+Left"),  QStringLiteral("Super+Ctrl+Left")},
+        {QStringLiteral("workspace_next"),            QStringLiteral("Switch to next virtual desktop"),         QStringLiteral("Super+Ctrl+Right"), QStringLiteral("Super+Ctrl+Right")},
         {QStringLiteral("snap_left"),                 QStringLiteral("Snap window to left half"),               QStringLiteral("Super+Left"),   QStringLiteral("Super+Left")},
         {QStringLiteral("snap_right"),                QStringLiteral("Snap window to right half"),              QStringLiteral("Super+Right"),  QStringLiteral("Super+Right")},
         {QStringLiteral("maximize"),                  QStringLiteral("Maximize focused window"),                QStringLiteral("Super+Up"),     QStringLiteral("Super+Up")},

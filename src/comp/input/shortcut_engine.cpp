@@ -234,9 +234,7 @@ void ShortcutEngine::reset_defaults() {
         m_bindings.push_back(std::move(b));
     };
 
-    // Launcher: Ctrl+K, Ctrl+Space, Alt+Space
-    add("launcher_toggle", MOD_CTRL, KEY_K, SYM_k, SYM_K);
-    add("launcher_toggle", MOD_CTRL, KEY_SPACE, SYM_space);
+    // Launcher: Alt+Space primary (avoids browser/editor Ctrl+K & IDE Ctrl+Space conflicts)
     add("launcher_toggle", MOD_ALT, KEY_SPACE, SYM_space);
 
     // Session & Window Management
@@ -266,7 +264,9 @@ void ShortcutEngine::reset_defaults() {
     add("screenshot_full", MOD_LOGO | MOD_SHIFT, KEY_3, SYM_3, SYM_numbersign);
     add("screenshot_area", MOD_LOGO | MOD_SHIFT, KEY_4, SYM_4, SYM_dollar);
 
-    // Workspaces 1–9
+    // Workspaces 1–9 & linear desktop stepping (Win+Ctrl+Left/Right)
+    add("workspace_prev", MOD_LOGO | MOD_CTRL, KEY_LEFT, SYM_Left);
+    add("workspace_next", MOD_LOGO | MOD_CTRL, KEY_RIGHT, SYM_Right);
     for (uint32_t i = 0; i < 9; ++i) {
         add("workspace_switch_" + std::to_string(i + 1),
             MOD_LOGO, KEY_1 + i, static_cast<uint32_t>('1' + i));

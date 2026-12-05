@@ -39,6 +39,7 @@ public:
     void notify_power_dialog_requested();
     void notify_clipboard_history_requested();
     void notify_app_grid_requested();
+    void notify_app_grid_gesture(uint8_t action);
     void query_dock_icon_position(const std::string& app_id);
 
     [[nodiscard]] const std::string& wayland_display() const noexcept;

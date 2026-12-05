@@ -1370,7 +1370,7 @@ public:
             else if (ns && (strcmp(ns, "tinexus-launcher") == 0 || strcmp(ns, "launcher") == 0)) cr = 18.0f;
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 14.0f;
-            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 20.0f;
+            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 22.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const uint32_t tint_hex = st ? st->tint : BlurManager::instance().config().tint;
@@ -1499,6 +1499,10 @@ public:
                         emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
                     }
                 }
+                continue;
+            }
+
+            if (ns && strcmp(ns, "tinexus-alttab") == 0) {
                 continue;
             }
 
@@ -1783,7 +1787,14 @@ private:
     struct wl_listener m_cursor_swipe_update_listener;
     struct wl_listener m_cursor_swipe_end_listener;
     struct wlr_pointer_gestures_v1* m_pointer_gestures{nullptr};
+    enum class SwipeAxis : uint8_t { Undecided = 0, Horizontal = 1, Vertical = 2 };
     bool m_active_swipe_gesture{false};
+    SwipeAxis m_swipe_axis{SwipeAxis::Undecided};
+    bool m_swipe_started_in_appgrid{false};
+    bool m_swipe_vertical_triggered{false};
+    bool m_swipe_ws_engaged{false};
+    double m_swipe_accum_dx{0.0};
+    double m_swipe_accum_dy{0.0};
     struct wl_listener m_new_layer_surface_listener;
     struct wl_listener m_new_xdg_surface_listener;
     struct wl_listener m_new_xdg_popup_listener;
@@ -8166,6 +8177,34 @@ private:
             wrapper->backend->select_alttab_index(commit_idx, true);
         }
 
+        // Interactive Alt+Tab HUD navigation with Left/Right/Up/Down arrows, Enter, and Escape
+        if (!wrapper->backend->m_is_locked && !wrapper->backend->m_alttab_snapshot.empty() && is_pressed) {
+            if (primary_sym == XKB_KEY_Right || primary_sym == XKB_KEY_Down ||
+                event->keycode == 106 /* KEY_RIGHT */ || event->keycode == 108 /* KEY_DOWN */) {
+                wrapper->backend->cycle_focus(false);
+                return;
+            }
+            if (primary_sym == XKB_KEY_Left || primary_sym == XKB_KEY_Up ||
+                event->keycode == 105 /* KEY_LEFT */ || event->keycode == 103 /* KEY_UP */) {
+                wrapper->backend->cycle_focus(true);
+                return;
+            }
+            if (primary_sym == XKB_KEY_Return || primary_sym == XKB_KEY_KP_Enter ||
+                event->keycode == 28 /* KEY_ENTER */) {
+                const uint8_t commit_idx = static_cast<uint8_t>(std::min<size_t>(
+                    wrapper->backend->m_alttab_index,
+                    std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(), 8) - 1));
+                wrapper->backend->select_alttab_index(commit_idx, true);
+                return;
+            }
+            if (primary_sym == XKB_KEY_Escape || event->keycode == 1 /* KEY_ESC */) {
+                wrapper->backend->m_alttab_snapshot.clear();
+                wrapper->backend->m_alttab_index = 0;
+                wrapper->backend->broadcast_alttab_state(false);
+                return;
+            }
+        }
+
         // ── Global shortcut interception (Ctrl+K → launcher, single Super tap → AppGridOverview) ──
         // SECURITY: when locked, ALL shortcuts are suppressed — keys go to lock client only
         if (!wrapper->backend->m_is_locked) {
@@ -9318,10 +9357,15 @@ private:
 
         log::info("[Gesture] Swipe begin: fingers={}", event->fingers);
 
-        // Intercept 3-finger (or 4-finger) horizontal swipe for SpaceOverview navigation
-        if (event->fingers >= 3) {
+        // Intercept 3-finger (or 4-finger) swipes for vertical AppGrid (UP/DOWN) or horizontal Space/Carousel
+        if (event->fingers >= 3 && !self->m_is_locked) {
             self->m_active_swipe_gesture = true;
-            WorkspaceManager::instance().begin_gesture_swipe();
+            self->m_swipe_axis = SwipeAxis::Undecided;
+            self->m_swipe_started_in_appgrid = self->m_shell_appgrid_blur_active;
+            self->m_swipe_vertical_triggered = false;
+            self->m_swipe_ws_engaged = false;
+            self->m_swipe_accum_dx = 0.0;
+            self->m_swipe_accum_dy = 0.0;
         } else {
             self->m_active_swipe_gesture = false;
             if (self->m_pointer_gestures && self->m_seat) {
@@ -9336,7 +9380,45 @@ private:
         auto* event = static_cast<struct wlr_pointer_swipe_update_event*>(data);
 
         if (self->m_active_swipe_gesture) {
-            WorkspaceManager::instance().update_gesture_swipe(event->dx, event->time_msec);
+            self->m_swipe_accum_dx += event->dx;
+            self->m_swipe_accum_dy += event->dy;
+
+            if (self->m_swipe_axis == SwipeAxis::Undecided) {
+                const double abs_x = std::abs(self->m_swipe_accum_dx);
+                const double abs_y = std::abs(self->m_swipe_accum_dy);
+                if (std::max(abs_x, abs_y) >= 10.0) {
+                    if (abs_y > abs_x * 1.1) {
+                        self->m_swipe_axis = SwipeAxis::Vertical;
+                    } else {
+                        self->m_swipe_axis = SwipeAxis::Horizontal;
+                        if (!self->m_swipe_started_in_appgrid && !self->m_shell_appgrid_blur_active) {
+                            self->m_swipe_ws_engaged = true;
+                            WorkspaceManager::instance().begin_gesture_swipe();
+                            WorkspaceManager::instance().update_gesture_swipe(self->m_swipe_accum_dx, event->time_msec);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (self->m_swipe_axis == SwipeAxis::Vertical) {
+                if (!self->m_swipe_vertical_triggered && TinexusServer::instance()) {
+                    if (self->m_swipe_accum_dy <= -18.0 && !self->m_shell_appgrid_blur_active) {
+                        TinexusServer::instance()->notify_app_grid_gesture(
+                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
+                        self->m_swipe_vertical_triggered = true;
+                    } else if (self->m_swipe_accum_dy >= 18.0 && self->m_shell_appgrid_blur_active) {
+                        TinexusServer::instance()->notify_app_grid_gesture(
+                            static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                        self->m_swipe_vertical_triggered = true;
+                    }
+                }
+                return;
+            }
+
+            if (self->m_swipe_axis == SwipeAxis::Horizontal && self->m_swipe_ws_engaged) {
+                WorkspaceManager::instance().update_gesture_swipe(event->dx, event->time_msec);
+            }
         } else {
             if (self->m_pointer_gestures && self->m_seat) {
                 wlr_pointer_gestures_v1_send_swipe_update(self->m_pointer_gestures, self->m_seat,
@@ -9352,8 +9434,32 @@ private:
         log::info("[Gesture] Swipe end: cancelled={}", event->cancelled);
 
         if (self->m_active_swipe_gesture) {
-            WorkspaceManager::instance().end_gesture_swipe(event->cancelled);
+            if (self->m_swipe_axis == SwipeAxis::Horizontal) {
+                if (self->m_swipe_ws_engaged) {
+                    WorkspaceManager::instance().end_gesture_swipe(event->cancelled);
+                } else if (!event->cancelled && (self->m_swipe_started_in_appgrid || self->m_shell_appgrid_blur_active) &&
+                           std::abs(self->m_swipe_accum_dx) >= 24.0 && TinexusServer::instance()) {
+                    const auto act = (self->m_swipe_accum_dx < 0.0)
+                        ? tinexus::ipcd::protocol::AppGridGestureAction::NextCard
+                        : tinexus::ipcd::protocol::AppGridGestureAction::PrevCard;
+                    TinexusServer::instance()->notify_app_grid_gesture(static_cast<uint8_t>(act));
+                }
+            } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered && TinexusServer::instance()) {
+                if (self->m_swipe_accum_dy <= -20.0 && !self->m_shell_appgrid_blur_active) {
+                    TinexusServer::instance()->notify_app_grid_gesture(
+                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
+                } else if (self->m_swipe_accum_dy >= 20.0 && self->m_shell_appgrid_blur_active) {
+                    TinexusServer::instance()->notify_app_grid_gesture(
+                        static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Close));
+                }
+            }
             self->m_active_swipe_gesture = false;
+            self->m_swipe_axis = SwipeAxis::Undecided;
+            self->m_swipe_started_in_appgrid = false;
+            self->m_swipe_vertical_triggered = false;
+            self->m_swipe_ws_engaged = false;
+            self->m_swipe_accum_dx = 0.0;
+            self->m_swipe_accum_dy = 0.0;
         } else {
             if (self->m_pointer_gestures && self->m_seat) {
                 wlr_pointer_gestures_v1_send_swipe_end(self->m_pointer_gestures, self->m_seat,
