@@ -21,6 +21,8 @@
 #include <QtCore/QStorageInfo>
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
@@ -30,77 +32,87 @@
 namespace tinexus::files {
 
 namespace {
-void classify_file_icon(const QFileInfo& info, const QString& home, QString& iconKindOut, QString& iconNameOut) {
+void classify_file_entry(const QFileInfo& info,
+                         const QString& home,
+                         QString& iconKindOut,
+                         QString& iconNameOut,
+                         QString& kindLabelOut) {
     if (info.isDir()) {
         iconKindOut = QStringLiteral("folder");
+        kindLabelOut = QStringLiteral("Folder");
         const QString abs = info.absoluteFilePath();
-        if (abs == home) iconNameOut = QStringLiteral("user-home");
-        else if (abs == home + QStringLiteral("/Desktop")) iconNameOut = QStringLiteral("user-desktop");
-        else if (abs == home + QStringLiteral("/Documents")) iconNameOut = QStringLiteral("folder-documents");
-        else if (abs == home + QStringLiteral("/Downloads")) iconNameOut = QStringLiteral("folder-downloads");
-        else if (abs == home + QStringLiteral("/Pictures")) iconNameOut = QStringLiteral("folder-pictures");
-        else if (abs == home + QStringLiteral("/Videos")) iconNameOut = QStringLiteral("folder-videos");
-        else if (abs == home + QStringLiteral("/.local/share/Trash/files")) iconNameOut = QStringLiteral("user-trash");
-        else iconNameOut = QStringLiteral("inode-directory");
+        if (abs == home) iconNameOut = QStringLiteral("folders/folder-home");
+        else if (abs == home + QStringLiteral("/Desktop")) iconNameOut = QStringLiteral("folders/folder-desktop");
+        else if (abs == home + QStringLiteral("/Documents")) iconNameOut = QStringLiteral("folders/folder-documents");
+        else if (abs == home + QStringLiteral("/Downloads")) iconNameOut = QStringLiteral("folders/folder-downloads");
+        else if (abs == home + QStringLiteral("/Pictures")) iconNameOut = QStringLiteral("folders/folder-pictures");
+        else if (abs == home + QStringLiteral("/Videos")) iconNameOut = QStringLiteral("folders/folder-videos");
+        else if (abs == home + QStringLiteral("/Music")) iconNameOut = QStringLiteral("folders/folder-music");
+        else if (abs == QStringLiteral("/opt/tinexus-apps")) iconNameOut = QStringLiteral("folders/folder-apps");
+        else if (abs == home + QStringLiteral("/.local/share/Trash/files")) {
+            QDir trashDir(abs);
+            const bool hasItems = !trashDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty();
+            iconNameOut = hasItems ? QStringLiteral("folders/folder-trash-full")
+                                   : QStringLiteral("folders/folder-trash");
+        } else {
+            iconNameOut = QStringLiteral("folders/folder");
+        }
         return;
     }
 
     const QString ext = info.suffix().toLower();
     if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif" || ext == "svg") {
         iconKindOut = QStringLiteral("image");
-        iconNameOut = QStringLiteral("image-x-generic");
+        iconNameOut = QStringLiteral("filetypes/image");
+        kindLabelOut = QStringLiteral("Image");
     } else if (ext == "mp4" || ext == "mkv" || ext == "mov" || ext == "avi" || ext == "webm") {
         iconKindOut = QStringLiteral("video");
-        iconNameOut = QStringLiteral("video-x-generic");
+        iconNameOut = QStringLiteral("filetypes/video");
+        kindLabelOut = QStringLiteral("Video");
     } else if (ext == "mp3" || ext == "wav" || ext == "flac" || ext == "ogg" || ext == "m4a") {
         iconKindOut = QStringLiteral("audio");
-        iconNameOut = QStringLiteral("audio-x-generic");
+        iconNameOut = QStringLiteral("filetypes/audio");
+        kindLabelOut = QStringLiteral("Audio");
     } else if (ext == "pdf") {
         iconKindOut = QStringLiteral("pdf");
-        iconNameOut = QStringLiteral("application-pdf");
+        iconNameOut = QStringLiteral("filetypes/pdf");
+        kindLabelOut = QStringLiteral("PDF");
     } else if (ext == "zip" || ext == "tar" || ext == "gz" || ext == "xz" || ext == "7z" || ext == "bz2" || ext == "zst" || ext == "deb") {
         iconKindOut = QStringLiteral("archive");
-        iconNameOut = QStringLiteral("application-x-archive");
-    } else if (ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "c") {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("text-x-c++src");
-    } else if (ext == "hpp" || ext == "h") {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("text-x-c++hdr");
-    } else if (ext == "py") {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("text-x-python");
-    } else if (ext == "json" || ext == "toml" || ext == "yaml" || ext == "yml" || ext == "xml") {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("application-json");
-    } else if (ext == "md") {
-        iconKindOut = QStringLiteral("file");
-        iconNameOut = QStringLiteral("text-markdown");
-    } else if (ext == "sh" || ext == "bash" || ext == "qml" || ext == "js" || ext == "ts" ||
-               ext == "conf" || ext == "cfg" || ext == "ini" || ext == "service" || ext == "rules" || ext == "list" || ext == "sources") {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("text-x-script");
+        iconNameOut = QStringLiteral("filetypes/archive");
+        kindLabelOut = QStringLiteral("Archive");
     } else if (ext == "iso" || ext == "img") {
         iconKindOut = QStringLiteral("archive");
-        iconNameOut = QStringLiteral("application-x-cd-image");
-    } else if (ext == "doc" || ext == "docx" || ext == "odt" || ext == "rtf") {
-        iconKindOut = QStringLiteral("file");
-        iconNameOut = QStringLiteral("x-office-document");
+        iconNameOut = QStringLiteral("filetypes/disk-image");
+        kindLabelOut = QStringLiteral("Disk image");
     } else if (ext == "xls" || ext == "xlsx" || ext == "ods" || ext == "csv") {
-        iconKindOut = QStringLiteral("file");
-        iconNameOut = QStringLiteral("x-office-spreadsheet");
-    } else if (ext == "desktop") {
+        iconKindOut = QStringLiteral("spreadsheet");
+        iconNameOut = QStringLiteral("filetypes/spreadsheet");
+        kindLabelOut = QStringLiteral("Spreadsheet");
+    } else if (ext == "ppt" || ext == "pptx" || ext == "odp") {
+        iconKindOut = QStringLiteral("presentation");
+        iconNameOut = QStringLiteral("filetypes/presentation");
+        kindLabelOut = QStringLiteral("Presentation");
+    } else if (ext == "txt" || ext == "log" || ext == "md" || ext == "doc" || ext == "docx" || ext == "odt" || ext == "rtf") {
+        iconKindOut = QStringLiteral("text");
+        iconNameOut = QStringLiteral("filetypes/text");
+        kindLabelOut = QStringLiteral("Text");
+    } else if (ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "c" || ext == "hpp" || ext == "h" ||
+               ext == "py" || ext == "json" || ext == "toml" || ext == "yaml" || ext == "yml" || ext == "xml" ||
+               ext == "sh" || ext == "bash" || ext == "qml" || ext == "js" || ext == "ts" ||
+               ext == "conf" || ext == "cfg" || ext == "ini" || ext == "service" || ext == "rules" ||
+               ext == "list" || ext == "sources" || ext == "desktop") {
         iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("application-x-desktop");
-    } else if (ext == "txt" || ext == "log") {
-        iconKindOut = QStringLiteral("file");
-        iconNameOut = QStringLiteral("text-x-generic");
+        iconNameOut = QStringLiteral("filetypes/code");
+        kindLabelOut = QStringLiteral("Source code");
     } else if (info.isExecutable()) {
-        iconKindOut = QStringLiteral("code");
-        iconNameOut = QStringLiteral("application-x-executable");
+        iconKindOut = QStringLiteral("executable");
+        iconNameOut = QStringLiteral("filetypes/executable");
+        kindLabelOut = QStringLiteral("Executable");
     } else {
         iconKindOut = QStringLiteral("file");
-        iconNameOut = QStringLiteral("text-x-generic");
+        iconNameOut = QStringLiteral("filetypes/file");
+        kindLabelOut = QStringLiteral("File");
     }
 }
 } // namespace
@@ -330,17 +342,17 @@ QVariantList FilesBridge::sidebarLocations() const {
 
     // FAVORITES
     addLoc(QStringLiteral("FAVORITES"), QString(), QString(), true);
-    addLoc(QStringLiteral("Home"), home, QStringLiteral("folder"), false, QStringLiteral("user-home"));
-    addLoc(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("folder"), false, QStringLiteral("user-desktop"));
-    addLoc(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("folder"), false, QStringLiteral("folder-documents"));
-    addLoc(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("folder"), false, QStringLiteral("folder-downloads"));
-    addLoc(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("image"), false, QStringLiteral("folder-pictures"));
-    addLoc(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("video"), false, QStringLiteral("folder-videos"));
-    addLoc(QStringLiteral("Apps"), QStringLiteral("/opt/tinexus-apps"), QStringLiteral("code"), false, QStringLiteral("system-software-install"));
+    addLoc(QStringLiteral("Home"), home, QStringLiteral("sidebar"), false, QStringLiteral("sidebar/home"));
+    addLoc(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/desktop"));
+    addLoc(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/documents"));
+    addLoc(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/downloads"));
+    addLoc(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/pictures"));
+    addLoc(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/videos"));
+    addLoc(QStringLiteral("Apps"), QStringLiteral("/opt/tinexus-apps"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/apps"));
 
     // LOCATIONS
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
-    addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("folder"), false, QStringLiteral("drive-harddisk"));
+    addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/filesystem"));
 
     // EXTERNAL STORAGE — live QStorageInfo volumes + /media /mnt /run/media fallback
     struct ExternalEntry {
@@ -349,7 +361,7 @@ QVariantList FilesBridge::sidebarLocations() const {
         QString deviceNode;
         QString sizeStr;
         bool canEject{false};
-        QString iconName{QStringLiteral("drive-removable-media")};
+        QString iconName{QStringLiteral("sidebar/usb")};
     };
     QList<ExternalEntry> externalVolumes;
     std::set<QString> seenPaths;
@@ -473,7 +485,7 @@ QVariantList FilesBridge::sidebarLocations() const {
                 rawName,
                 szStr,
                 true,
-                isPhone ? QStringLiteral("smartphone") : QStringLiteral("drive-removable-media")
+                isPhone ? QStringLiteral("sidebar/phone") : QStringLiteral("sidebar/usb")
             });
         }
     }
@@ -483,7 +495,7 @@ QVariantList FilesBridge::sidebarLocations() const {
         for (const auto& ev : externalVolumes) {
             addLoc(ev.label,
                    ev.path,
-                   QStringLiteral("archive"),
+                   QStringLiteral("sidebar"),
                    false,
                    ev.iconName,
                    ev.canEject,
@@ -494,7 +506,7 @@ QVariantList FilesBridge::sidebarLocations() const {
 
     // TRASH
     addLoc(QStringLiteral("TRASH"), QString(), QString(), true);
-    addLoc(QStringLiteral("Trash"), home + QStringLiteral("/.local/share/Trash/files"), QStringLiteral("file"), false, QStringLiteral("user-trash"));
+    addLoc(QStringLiteral("Trash"), home + QStringLiteral("/.local/share/Trash/files"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/trash"));
 
     return locations;
 }
@@ -979,12 +991,14 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
         item[QStringLiteral("modifiedMs")] = lm.toMSecsSinceEpoch();
         item[QStringLiteral("modified")] = lm.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
 
-        // Icon hint based on extension & folder role
+        // Icon & human-readable kind based on extension & folder role
         QString iconKind;
         QString iconName;
-        classify_file_icon(info, homePath(), iconKind, iconName);
+        QString kindLabel;
+        classify_file_entry(info, homePath(), iconKind, iconName, kindLabel);
         item[QStringLiteral("iconKind")] = iconKind;
         item[QStringLiteral("iconName")] = iconName;
+        item[QStringLiteral("kind")] = kindLabel;
 
         // Phase 1: embed current tag name so model is self-contained after restart
         {
@@ -1049,9 +1063,9 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
                     result = ma[QStringLiteral("sizeBytes")].toLongLong() <
                              mb[QStringLiteral("sizeBytes")].toLongLong();
                 } else if (m_sortColumn == QStringLiteral("kind")) {
-                    const QString& ika = ma[QStringLiteral("iconKind")].toString();
-                    const QString& ikb = mb[QStringLiteral("iconKind")].toString();
-                    if (ika != ikb) result = ika < ikb;
+                    const QString& ka = ma[QStringLiteral("kind")].toString();
+                    const QString& kb = mb[QStringLiteral("kind")].toString();
+                    if (ka != kb) result = ka.compare(kb, Qt::CaseInsensitive) < 0;
                     else result = ma[QStringLiteral("name")].toString().compare(
                                       mb[QStringLiteral("name")].toString(),
                                       Qt::CaseInsensitive) < 0;
@@ -1346,6 +1360,23 @@ void FilesBridge::copySelected() {
 void FilesBridge::cutSelected() {
     if (!m_selectedPaths.isEmpty()) {
         cutItems(m_selectedPaths);
+    }
+}
+
+void FilesBridge::copyPath(const QString& path) {
+    QString text;
+    if (m_selectedPaths.size() > 1) {
+        text = m_selectedPaths.join(QLatin1Char('\n'));
+    } else if (!path.isEmpty()) {
+        text = path;
+    } else if (!m_selectedPaths.isEmpty()) {
+        text = m_selectedPaths.first();
+    } else {
+        text = m_currentPath;
+    }
+    if (text.isEmpty()) return;
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
     }
 }
 
@@ -1860,9 +1891,12 @@ QVariantList FilesBridge::getFolderContents(const QString& folderPath) {
         item[QStringLiteral("isDir")] = info.isDir();
         QString iconKind;
         QString iconName;
-        classify_file_icon(info, home, iconKind, iconName);
+        QString kindLabel;
+        classify_file_entry(info, home, iconKind, iconName, kindLabel);
         item[QStringLiteral("iconKind")] = iconKind;
         item[QStringLiteral("iconName")] = iconName;
+        item[QStringLiteral("kind")] = kindLabel;
+        item[QStringLiteral("isSymLink")] = info.isSymLink();
         list.append(item);
     }
     return list;
@@ -1873,49 +1907,38 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
     QFileInfo fi(path);
     if (!fi.exists()) {
         map[QStringLiteral("name")] = QStringLiteral("No selection");
+        map[QStringLiteral("path")] = QString();
         map[QStringLiteral("isDir")] = false;
+        map[QStringLiteral("isSymLink")] = false;
+        map[QStringLiteral("iconKind")] = QStringLiteral("file");
+        map[QStringLiteral("iconName")] = QStringLiteral("filetypes/file");
         map[QStringLiteral("kind")] = QStringLiteral("--");
         map[QStringLiteral("sizeStr")] = QStringLiteral("--");
+        map[QStringLiteral("created")] = QStringLiteral("--");
         map[QStringLiteral("modified")] = QStringLiteral("--");
+        map[QStringLiteral("permissions")] = QStringLiteral("--");
+        map[QStringLiteral("owner")] = QStringLiteral("--");
+        map[QStringLiteral("group")] = QString();
+        map[QStringLiteral("fullPath")] = QStringLiteral("--");
         return map;
     }
 
     map[QStringLiteral("name")] = fi.fileName();
     map[QStringLiteral("path")] = fi.absoluteFilePath();
     map[QStringLiteral("isDir")] = fi.isDir();
+    map[QStringLiteral("isSymLink")] = fi.isSymLink();
     map[QStringLiteral("extension")] = fi.suffix().toUpper();
 
-    QString ext = fi.suffix().toLower();
-    QString kind = QStringLiteral("Document");
-    QString iconKind = QStringLiteral("file");
+    QString kind;
+    QString iconKind;
+    QString iconName;
+    classify_file_entry(fi, homePath(), iconKind, iconName, kind);
 
     if (fi.isDir()) {
-        kind = QStringLiteral("Folder");
-        iconKind = QStringLiteral("folder");
         QDir dir(path);
         int count = static_cast<int>(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
         map[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
     } else {
-        if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg") {
-            kind = QStringLiteral("Image (%1)").arg(ext.toUpper());
-            iconKind = QStringLiteral("image");
-        } else if (ext == "mp4" || ext == "mkv" || ext == "mov") {
-            kind = QStringLiteral("Video");
-            iconKind = QStringLiteral("video");
-        } else if (ext == "mp3" || ext == "wav" || ext == "flac") {
-            kind = QStringLiteral("Audio");
-            iconKind = QStringLiteral("audio");
-        } else if (ext == "pdf") {
-            kind = QStringLiteral("PDF Document");
-            iconKind = QStringLiteral("pdf");
-        } else if (ext == "cpp" || ext == "hpp" || ext == "py" || ext == "sh" || ext == "json") {
-            kind = QStringLiteral("Source Code");
-            iconKind = QStringLiteral("code");
-        } else if (ext == "zip" || ext == "tar" || ext == "gz") {
-            kind = QStringLiteral("Archive");
-            iconKind = QStringLiteral("archive");
-        }
-
         qint64 bytes = fi.size();
         if (bytes < 1024) map[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
         else if (bytes < 1024 * 1024) map[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
@@ -1923,8 +1946,6 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
         else map[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
     }
 
-    QString iconName;
-    classify_file_icon(fi, homePath(), iconKind, iconName);
     map[QStringLiteral("kind")] = kind;
     map[QStringLiteral("iconKind")] = iconKind;
     map[QStringLiteral("iconName")] = iconName;
@@ -2192,29 +2213,17 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                     }
                 }
 
-                // Date modified
+                // Date modified & unified icon/kind classification
                 QFileInfo qfi(QString::fromStdString(entry.path().string()));
                 item[QStringLiteral("modified")] = qfi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
 
-                // Icon kind
-                QString ext = qfi.suffix().toLower();
-                QString iconKind = QStringLiteral("file");
-                if (isDir) {
-                    iconKind = QStringLiteral("folder");
-                } else if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg" || ext == "bmp") {
-                    iconKind = QStringLiteral("image");
-                } else if (ext == "mp4" || ext == "mkv" || ext == "mov" || ext == "avi") {
-                    iconKind = QStringLiteral("video");
-                } else if (ext == "mp3" || ext == "wav" || ext == "flac" || ext == "ogg") {
-                    iconKind = QStringLiteral("audio");
-                } else if (ext == "pdf") {
-                    iconKind = QStringLiteral("pdf");
-                } else if (ext == "txt" || ext == "md" || ext == "log" || ext == "cpp" || ext == "hpp" || ext == "py" || ext == "sh" || ext == "json") {
-                    iconKind = QStringLiteral("code");
-                } else if (ext == "zip" || ext == "tar" || ext == "gz" || ext == "xz" || ext == "7z") {
-                    iconKind = QStringLiteral("archive");
-                }
+                QString iconKind;
+                QString iconName;
+                QString kindLabel;
+                classify_file_entry(qfi, homePath(), iconKind, iconName, kindLabel);
                 item[QStringLiteral("iconKind")] = iconKind;
+                item[QStringLiteral("iconName")] = iconName;
+                item[QStringLiteral("kind")] = kindLabel;
 
                 // Tag
                 try {
@@ -2648,24 +2657,20 @@ void FilesBridge::onInotifyEvent() {
                     QDir subDir(fi.absoluteFilePath());
                     int count = static_cast<int>(subDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
                     item[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
-                    item[QStringLiteral("iconKind")] = QStringLiteral("folder");
                 } else {
                     qint64 bytes = fi.size();
                     if (bytes < 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
                     else if (bytes < 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
                     else if (bytes < 1024 * 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
                     else item[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-
-                    QString ext = fi.suffix().toLower();
-                    QString iconKind = QStringLiteral("file");
-                    if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg") iconKind = QStringLiteral("image");
-                    else if (ext == "mp4" || ext == "mkv" || ext == "mov") iconKind = QStringLiteral("video");
-                    else if (ext == "mp3" || ext == "wav" || ext == "flac") iconKind = QStringLiteral("audio");
-                    else if (ext == "pdf") iconKind = QStringLiteral("pdf");
-                    else if (ext == "txt" || ext == "md" || ext == "cpp" || ext == "hpp" || ext == "py") iconKind = QStringLiteral("code");
-                    else if (ext == "zip" || ext == "tar" || ext == "gz") iconKind = QStringLiteral("archive");
-                    item[QStringLiteral("iconKind")] = iconKind;
                 }
+                QString iconKind;
+                QString iconName;
+                QString kindLabel;
+                classify_file_entry(fi, homePath(), iconKind, iconName, kindLabel);
+                item[QStringLiteral("iconKind")] = iconKind;
+                item[QStringLiteral("iconName")] = iconName;
+                item[QStringLiteral("kind")] = kindLabel;
 
                 item[QStringLiteral("modified")] = fi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
 

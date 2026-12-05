@@ -1,5 +1,5 @@
 // ============================================================================
-// FilesTabBar.qml — Multi-Tab Bar & Notification Banners (Search/Address/Trash)
+// FilesTabBar.qml — Multi-Tab Bar & Single Unified Notification Banners
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -16,11 +16,16 @@ ColumnLayout {
     Rectangle {
         id: tabBarContainer
         Layout.fillWidth: true
-        height: 36
+        Layout.preferredHeight: 34
         color: appWin.sidebarBg
-        border.color: appWin.borderSubtle
-        border.width: 1
-        z: 21
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: appWin.borderSubtle
+        }
 
         RowLayout {
             anchors.fill: parent
@@ -28,11 +33,10 @@ ColumnLayout {
             anchors.rightMargin: 10
             spacing: 6
 
-            // Scrollable Tabs ListView
             ListView {
                 id: tabsListView
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 26
                 Layout.alignment: Qt.AlignVCenter
                 orientation: ListView.Horizontal
                 spacing: 4
@@ -42,17 +46,17 @@ ColumnLayout {
 
                 delegate: Rectangle {
                     id: tabDelegate
-                    height: 28
-                    width: Math.max(130, Math.min(220, (tabBarContainer.width - 60) / Math.max(1, (typeof bridge !== "undefined" ? bridge.tabCount : 1))))
+                    height: 26
+                    width: Math.max(120, Math.min(220, (tabBarContainer.width - 56) / Math.max(1, (typeof bridge !== "undefined" ? bridge.tabCount : 1))))
                     radius: 6
 
                     readonly property bool isTabActive: modelData.isActive === true
 
                     color: isTabActive ? appWin.modalBg : (tabMouse.containsMouse ? appWin.hoverBg : "transparent")
-                    border.color: isTabActive ? Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.5) : (tabMouse.containsMouse ? appWin.borderSubtle : "transparent")
+                    border.color: isTabActive ? Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.45)
+                                              : (tabMouse.containsMouse ? appWin.borderSubtle : "transparent")
                     border.width: 1
 
-                    // Active indicator accent bar at the bottom
                     Rectangle {
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
@@ -74,7 +78,6 @@ ColumnLayout {
                         TinexusVectorIcon {
                             name: "folder"
                             size: 13
-                            color: tabDelegate.isTabActive ? appWin.accentColor : appWin.textMuted
                             Layout.alignment: Qt.AlignVCenter
                         }
 
@@ -88,21 +91,19 @@ ColumnLayout {
                             Layout.alignment: Qt.AlignVCenter
                         }
 
-                        // Close Tab Button
                         Rectangle {
                             width: 16
                             height: 16
                             radius: 8
+                            visible: typeof bridge !== "undefined" && bridge.tabCount > 1
                             color: closeTabMouse.containsMouse ? appWin.pressBg : "transparent"
-                            visible: tabDelegate.isTabActive || tabMouse.containsMouse
                             Layout.alignment: Qt.AlignVCenter
-                            z: 2
 
                             TinexusVectorIcon {
                                 anchors.centerIn: parent
                                 name: "close"
-                                size: 8
-                                color: closeTabMouse.containsMouse ? appWin.errorColor : appWin.textMuted
+                                size: 9
+                                color: closeTabMouse.containsMouse ? appWin.textPrimary : appWin.textMuted
                             }
 
                             MouseArea {
@@ -110,9 +111,10 @@ ColumnLayout {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
+                                onClicked: function(mouse) {
+                                    mouse.accepted = true;
                                     if (typeof bridge !== "undefined") {
-                                        bridge.closeTab(modelData.index);
+                                        bridge.closeTab(index);
                                     }
                                 }
                             }
@@ -122,35 +124,39 @@ ColumnLayout {
                     MouseArea {
                         id: tabMouse
                         anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                        z: -1
                         hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {
                             if (typeof bridge === "undefined") return;
-                            if (mouse.button === Qt.MiddleButton) {
-                                bridge.closeTab(modelData.index);
+                            if (mouse.button === Qt.MiddleButton && bridge.tabCount > 1) {
+                                bridge.closeTab(index);
                             } else {
-                                bridge.switchTab(modelData.index);
+                                bridge.switchTab(index);
                             }
                         }
                     }
                 }
             }
 
-            // New Tab Button (+)
             Rectangle {
+                id: newTabBtn
                 width: 26
                 height: 26
                 radius: 6
-                color: newTabMouse.containsMouse ? appWin.pressBg : appWin.hoverBg
-                border.color: appWin.borderSubtle
+                color: newTabMouse.pressed ? appWin.pressBg : (newTabMouse.containsMouse ? appWin.hoverBg : "transparent")
+                border.color: newTabMouse.containsMouse ? appWin.borderSubtle : "transparent"
                 border.width: 1
                 Layout.alignment: Qt.AlignVCenter
+                ToolTip.visible: newTabMouse.containsMouse
+                ToolTip.text: "New Tab (Ctrl+T)"
+                ToolTip.delay: 400
 
                 TinexusVectorIcon {
                     anchors.centerIn: parent
                     name: "plus"
-                    size: 11
+                    size: 12
                     color: newTabMouse.containsMouse ? appWin.textPrimary : appWin.textSecondary
                 }
 
@@ -169,26 +175,29 @@ ColumnLayout {
         }
     }
 
-    // ── 1B. Search Status Banner (Visible when searching) ────────
+    // ── 1B. Unified Search Status Banner (Single, Non-Overlapping) ─────────
     Rectangle {
+        id: searchBanner
+        readonly property bool active: typeof bridge !== "undefined" && bridge.isSearching
         Layout.fillWidth: true
-        height: (typeof bridge !== "undefined" && bridge.isSearching) ? 32 : 0
-        visible: height > 0
+        Layout.preferredHeight: active ? 32 : 0
+        visible: active
         clip: true
         color: Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.12)
-        border.color: Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.30)
-        border.width: 1
-        z: 19
 
-        Behavior on height {
-            NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.28)
         }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
-            spacing: 10
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 8
 
             TinexusVectorIcon {
                 name: "search"
@@ -198,12 +207,19 @@ ColumnLayout {
             }
 
             Text {
-                text: typeof bridge !== "undefined"
-                      ? ("Searching in \"" + bridge.currentDirName + "\" — " + (bridge.searchResultCount === 0 ? "No items found" : (bridge.searchResultCount + " item" + (bridge.searchResultCount === 1 ? "" : "s") + " found")))
-                      : ""
+                text: {
+                    if (typeof bridge === "undefined") return "";
+                    if (!bridge.isSearchFinished) {
+                        return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " (" + bridge.searchResultCount + " found)...";
+                    }
+                    return "Searching \"" + bridge.searchQuery + "\" in " + bridge.currentDirName + " — " +
+                           (bridge.searchResultCount === 0 ? "No items found"
+                                                           : (bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item found" : " items found")));
+                }
                 color: appWin.textPrimary
                 font.pixelSize: 12
-                font.bold: true
+                font.weight: Font.Medium
+                elide: Text.ElideRight
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
             }
@@ -211,7 +227,7 @@ ColumnLayout {
             Rectangle {
                 width: 82
                 height: 22
-                radius: 4
+                radius: 5
                 color: clearBannerMouse.containsMouse ? appWin.pressBg : appWin.hoverBg
                 border.color: appWin.borderSubtle
                 border.width: 1
@@ -230,7 +246,9 @@ ColumnLayout {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
+                        appWin.toolbarSearchDebounceTimer.stop();
                         appWin.toolbarSearchInput.text = "";
+                        appWin.toolbarSearchInput.focus = false;
                         if (typeof bridge !== "undefined") {
                             bridge.clearSearch();
                         }
@@ -240,21 +258,28 @@ ColumnLayout {
         }
     }
 
-    // ── 1B. Address Error Banner (Visible on invalid path in Ctrl+L) ─
+    // ── 1C. Address Error Banner (Visible on invalid path in Ctrl+L) ───────
     Rectangle {
+        id: addressErrorBanner
+        readonly property bool active: typeof bridge !== "undefined" && bridge.addressError !== ""
         Layout.fillWidth: true
-        height: (typeof bridge !== "undefined" && bridge.addressError !== "") ? 30 : 0
-        visible: height > 0
+        Layout.preferredHeight: active ? 30 : 0
+        visible: active
         clip: true
         color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.14)
-        border.color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.35)
-        border.width: 1
-        z: 20
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.35)
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
             spacing: 8
 
             Text {
@@ -279,26 +304,35 @@ ColumnLayout {
         }
     }
 
-    // ── 1C. Trash Banner (Visible when browsing Trash) ───────────
+    // ── 1D. Trash Banner (Visible when browsing Trash) ─────────────────────
     Rectangle {
+        id: trashBanner
+        readonly property bool active: typeof bridge !== "undefined" && bridge.isInTrash
         Layout.fillWidth: true
-        height: (typeof bridge !== "undefined" && bridge.isInTrash) ? 34 : 0
-        visible: height > 0
+        Layout.preferredHeight: active ? 34 : 0
+        visible: active
         clip: true
         color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.12)
-        border.color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.30)
-        border.width: 1
-        z: 19
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.30)
+        }
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
             spacing: 10
 
             FileVectorIcon {
-                iconKind: "file"
-                iconName: "user-trash"
+                iconKind: "folder"
+                iconName: (typeof bridge !== "undefined" && bridge.itemCount > 0)
+                          ? "folders/folder-trash-full"
+                          : "folders/folder-trash"
                 isDir: true
                 iconSize: 16
                 Layout.alignment: Qt.AlignVCenter
@@ -308,6 +342,7 @@ ColumnLayout {
                 text: "Trash — Right-click an item to restore or delete permanently"
                 color: appWin.textPrimary
                 font.pixelSize: 12
+                elide: Text.ElideRight
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
             }

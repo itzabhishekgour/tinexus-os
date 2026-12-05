@@ -49,15 +49,19 @@ ColumnLayout {
 
             FileVectorIcon {
                 anchors.horizontalCenter: parent.horizontalCenter
-                iconKind: parent.parent.details ? parent.parent.details.iconKind : "file"
+                iconKind: (parent.parent.details && parent.parent.details.iconKind) ? parent.parent.details.iconKind : "file"
                 iconName: (parent.parent.details && parent.parent.details.iconName) ? parent.parent.details.iconName : ""
-                isDir: parent.parent.details ? parent.parent.details.isDir : false
+                isDir: parent.parent.details ? (parent.parent.details.isDir === true) : false
+                isSymLink: parent.parent.details ? (parent.parent.details.isSymLink === true) : false
                 iconSize: 110
             }
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: parent.parent.details ? parent.parent.details.name : "Select an item"
+                width: Math.max(160, galleryRoot.width - 80)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideMiddle
+                text: (parent.parent.details && parent.parent.details.name) ? parent.parent.details.name : "Select an item"
                 color: appWin.textPrimary
                 font.pixelSize: 16
                 font.bold: true
@@ -73,7 +77,7 @@ ColumnLayout {
 
         MouseArea {
             anchors.fill: parent
-            enabled: parent.details && parent.details.path && parent.details.path !== ""
+            enabled: Boolean(parent.details && parent.details.path && parent.details.path !== "")
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: appWin.openQuickLook(parent.details.path)
         }
@@ -126,7 +130,7 @@ ColumnLayout {
                     width: 70
                     height: 70
                     radius: 6
-                    readonly property bool isSelected: typeof bridge !== "undefined" && bridge.isSelected(modelData.path)
+                    readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
                     color: isSelected ? appWin.selectedBg : (gMouse.containsMouse ? appWin.hoverBg : "transparent")
                     border.color: isSelected ? appWin.accentColor : "transparent"
                     border.width: 1.5
@@ -141,6 +145,7 @@ ColumnLayout {
                             iconName: modelData.iconName ? modelData.iconName : ""
                             filePath: modelData.path ? modelData.path : ""
                             isDir: modelData.isDir
+                            isSymLink: modelData.isSymLink === true
                             iconSize: 32
                         }
 

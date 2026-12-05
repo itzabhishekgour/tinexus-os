@@ -16,6 +16,7 @@ set(CMAKE_AUTORCC OFF)
 
 add_executable(tinexus-files
     main.cpp
+    FileIconProvider.hpp
     FilesBridge.cpp
     FilesBridge.hpp
     TagManager.cpp

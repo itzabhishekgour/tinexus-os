@@ -9,6 +9,7 @@ Rectangle {
     required property var appWin
 
     Layout.fillWidth: true
+    Layout.preferredHeight: 26
     height: 26
     color: appWin.sidebarBg
 
@@ -27,6 +28,8 @@ Rectangle {
         spacing: 12
 
         Text {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
             text: {
                 if (typeof bridge === "undefined") return "";
                 var total = bridge.itemCount;
@@ -39,13 +42,12 @@ Rectangle {
             font.pixelSize: 11
         }
 
-        Item { Layout.fillWidth: true }
-
         Text {
             text: typeof bridge !== "undefined" ? bridge.freeSpaceStr : ""
             color: appWin.textSecondary
             font.family: "Inter"
             font.pixelSize: 11
+            elide: Text.ElideRight
             visible: text.length > 0
         }
     }

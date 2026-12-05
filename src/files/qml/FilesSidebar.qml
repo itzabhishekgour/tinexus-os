@@ -1,5 +1,5 @@
 // ============================================================================
-// FilesSidebar.qml — Left Favorites, Locations & External Storage Sidebar
+// FilesSidebar.qml — Scrollable Left Favorites, Locations & Storage Sidebar
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -10,6 +10,8 @@ Rectangle {
     required property var appWin
 
     Layout.preferredWidth: 204
+    Layout.minimumWidth: 204
+    Layout.maximumWidth: 204
     Layout.fillHeight: true
     color: appWin.sidebarBg
 
@@ -21,125 +23,129 @@ Rectangle {
         color: appWin.borderSubtle
     }
 
-    Item {
+    ScrollView {
+        id: sidebarScroll
         anchors.fill: parent
+        anchors.rightMargin: 1
         clip: true
+        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
+        contentWidth: availableWidth
+        contentHeight: sidebarCol.implicitHeight + 16
 
-        ScrollView {
-            id: sidebarScroll
-            anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            anchors.topMargin: 10
-            anchors.bottomMargin: 8
-            clip: true
-            contentWidth: availableWidth
+        Column {
+            id: sidebarCol
+            x: 8
+            y: 8
+            width: Math.max(100, sidebarScroll.availableWidth - 16)
+            spacing: 1
 
-            Column {
-                id: sidebarCol
-                width: sidebarScroll.availableWidth
-                spacing: 2
+            Repeater {
+                model: typeof bridge !== "undefined" ? bridge.sidebarLocations : []
 
-                Repeater {
-                    model: typeof bridge !== "undefined" ? bridge.sidebarLocations : []
+                delegate: Item {
+                    width: sidebarCol.width
+                    height: modelData.isHeader ? 22 : 28
 
-                    delegate: Item {
-                        width: sidebarCol.width
-                        height: modelData.isHeader ? 24 : 32
+                    // Section Header
+                    Text {
+                        visible: modelData.isHeader
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: appWin.textMuted
+                        font.family: "Inter"
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
 
-                        // Section Header
-                        Text {
-                            visible: modelData.isHeader
-                            anchors.left: parent.left
-                            anchors.leftMargin: 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: modelData.label
-                            color: "#86868B"
-                            font.family: "Inter"
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
-                        }
+                    // Interactive Sidebar Item
+                    Rectangle {
+                        id: sidebarItemRect
+                        visible: !modelData.isHeader
+                        anchors.fill: parent
+                        radius: 7
+                        readonly property bool isCurrent: typeof bridge !== "undefined" && bridge.currentPath === modelData.path
+                        color: sidebarItemRect.isCurrent
+                               ? appWin.selectedBg
+                               : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                        Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
-                        // Interactive Sidebar Item
-                        Rectangle {
-                            id: sidebarItemRect
-                            visible: !modelData.isHeader
+                        MouseArea {
+                            id: sbMouse
                             anchors.fill: parent
-                            radius: 8
-                            readonly property bool isCurrent: typeof bridge !== "undefined" && bridge.currentPath === modelData.path
-                            color: sidebarItemRect.isCurrent ? appWin.accentColor : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent"))
-                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
-
-                            MouseArea {
-                                id: sbMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (typeof bridge !== "undefined" && modelData.path) {
-                                        bridge.cd(modelData.path)
-                                    }
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                appWin.closeAllToolbarPopups();
+                                appWin.contextMenuVisible = false;
+                                if (typeof bridge !== "undefined" && modelData.path) {
+                                    bridge.cd(modelData.path);
                                 }
                             }
+                        }
 
-                            Row {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 6
-                                spacing: 8
-                                anchors.verticalCenter: parent.verticalCenter
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 6
+                            spacing: 8
 
-                                FileVectorIcon {
-                                    iconKind: modelData.iconKind
-                                    iconName: modelData.iconName ? modelData.iconName : ""
-                                    isDir: true
-                                    iconSize: 16
-                                    anchors.verticalCenter: parent.verticalCenter
+                            FileVectorIcon {
+                                iconKind: modelData.iconKind || "sidebar"
+                                iconName: modelData.iconName ? modelData.iconName : "sidebar/home"
+                                isDir: false
+                                iconSize: 16
+                                tintColor: sidebarItemRect.isCurrent ? appWin.accentColor : appWin.textSecondary
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Text {
+                                text: modelData.label
+                                color: appWin.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 12
+                                font.weight: sidebarItemRect.isCurrent ? Font.DemiBold : Font.Normal
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            // 1-click safe Eject button for removable external drives
+                            Rectangle {
+                                visible: modelData.canEject === true
+                                width: 20
+                                height: 20
+                                radius: 5
+                                Layout.alignment: Qt.AlignVCenter
+                                color: ejectMouse.pressed
+                                       ? appWin.pressBg
+                                       : (ejectMouse.containsMouse ? appWin.hoverBg : "transparent")
+                                ToolTip.visible: ejectMouse.containsMouse
+                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                              ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
+                                              : ("Eject " + modelData.label)
+                                ToolTip.delay: 350
+
+                                TinexusVectorIcon {
+                                    anchors.centerIn: parent
+                                    name: "eject"
+                                    size: 13
+                                    color: ejectMouse.containsMouse ? appWin.textPrimary : appWin.textSecondary
                                 }
-                                Text {
-                                    text: modelData.label
-                                    color: sidebarItemRect.isCurrent ? appWin.accentBtnText : appWin.textPrimary
-                                    font.family: "Inter"
-                                    font.pixelSize: 13
-                                    font.weight: sidebarItemRect.isCurrent ? Font.Medium : Font.Normal
-                                    elide: Text.ElideRight
-                                    width: modelData.canEject ? (parent.width - 52) : (parent.width - 28)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
 
-                                // 1-click safe Eject button for removable external drives
-                                Rectangle {
-                                    visible: modelData.canEject === true
-                                    width: 22
-                                    height: 22
-                                    radius: 6
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    color: ejectMouse.pressed
-                                           ? appWin.pressBg
-                                           : (ejectMouse.containsMouse ? appWin.hoverBg : "transparent")
-                                    ToolTip.visible: ejectMouse.containsMouse
-                                    ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
-                                                  ? ("Eject " + modelData.label + " (" + modelData.sizeStr + ")")
-                                                  : ("Eject " + modelData.label)
-                                    ToolTip.delay: 350
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "\u23CF"
-                                        color: ejectMouse.containsMouse ? appWin.textPrimary : appWin.textSecondary
-                                        font.pixelSize: 11
-                                    }
-
-                                    MouseArea {
-                                        id: ejectMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: function(mouse) {
-                                            mouse.accepted = true
-                                            if (typeof bridge !== "undefined") {
-                                                bridge.ejectDevice(modelData.path, modelData.deviceNode ? modelData.deviceNode : "")
-                                            }
+                                MouseArea {
+                                    id: ejectMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true;
+                                        if (typeof bridge !== "undefined") {
+                                            bridge.ejectDevice(modelData.path, modelData.deviceNode ? modelData.deviceNode : "");
                                         }
                                     }
                                 }

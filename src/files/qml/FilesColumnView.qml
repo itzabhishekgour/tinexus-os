@@ -1,5 +1,5 @@
 // ============================================================================
-// FilesColumnView.qml — Multi-Column Miller Browser View
+// FilesColumnView.qml — Multi-Column Miller Browser View (Mockup 2 Layout)
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -14,7 +14,11 @@ RowLayout {
     visible: opacity > 0.01
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-    // Horizontal Column Browser
+    readonly property var selDetails: typeof bridge !== "undefined" ? bridge.selectedItemDetails : null
+    readonly property bool showInlineFileSummary: Boolean(columnsRoot.width >= 480 &&
+                                                  (typeof bridge === "undefined" || !bridge.previewVisible) &&
+                                                  selDetails && selDetails.path && selDetails.path !== "" && !selDetails.isDir)
+
     ScrollView {
         id: colScrollView
         Layout.fillWidth: true
@@ -22,17 +26,14 @@ RowLayout {
         clip: true
         contentHeight: availableHeight
 
-        ScrollBar.horizontal: ScrollBar {
-            policy: ScrollBar.AsNeeded
-        }
+        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
             function onColumnsDataChanged() {
                 Qt.callLater(function() {
                     if (colRow.width > colScrollView.width) {
-                        var targetX = colRow.width - colScrollView.width;
-                        colScrollAnim.to = targetX;
+                        colScrollAnim.to = colRow.width - colScrollView.width;
                         colScrollAnim.restart();
                     }
                 });
@@ -55,21 +56,28 @@ RowLayout {
             Repeater {
                 model: typeof bridge !== "undefined" ? bridge.columnsData : []
 
-                delegate: Rectangle {
-                    id: colRect
+                delegate: Item {
+                    id: colWrap
                     readonly property var colData: modelData
                     readonly property int colIdx: colData.columnIndex
-                    width: 220
+                    width: 210
                     height: parent.height
-                    color: appWin.windowBg
-                    border.color: appWin.borderSubtle
-                    border.width: 1
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 1
+                        color: appWin.borderSubtle
+                    }
 
                     ListView {
                         id: colList
                         anchors.fill: parent
-                        anchors.margins: 4
+                        anchors.margins: 6
+                        anchors.rightMargin: 7
                         clip: true
+                        spacing: 2
                         model: colData.items || []
                         boundsBehavior: Flickable.StopAtBounds
 
@@ -79,6 +87,7 @@ RowLayout {
                             z: -1
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
+                                appWin.closeAllToolbarPopups();
                                 if (mouse.button === Qt.RightButton) {
                                     appWin.contextMenuTarget = colData.path ? colData.path : (typeof bridge !== "undefined" ? bridge.currentPath : "");
                                     appWin.contextMenuIsDir = true;
@@ -101,13 +110,15 @@ RowLayout {
                         delegate: Rectangle {
                             id: colItemRect
                             width: colList.width
-                            height: 30
-                            radius: 5
+                            height: 28
+                            radius: 6
                             readonly property bool isColCursor: (typeof bridge !== "undefined" && bridge.getColumnSelectedIndex(colIdx) === index)
-                            readonly property bool isItemSelected: (typeof bridge !== "undefined" && bridge.isSelected(modelData.path))
+                            readonly property bool isItemSelected: (typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path)))
                             readonly property bool isSelected: isColCursor || isItemSelected
-                            color: isSelected ? appWin.accentColor : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent"))
-                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            color: isSelected
+                                   ? appWin.selectedBg
+                                   : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                             DropArea {
                                 anchors.fill: parent
@@ -128,38 +139,40 @@ RowLayout {
                                 Drag.mimeData: { "text/plain": modelData.path }
                             }
 
-                            Row {
+                            RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
-                                anchors.rightMargin: 8
+                                anchors.rightMargin: 6
                                 spacing: 6
-                                anchors.verticalCenter: parent.verticalCenter
 
                                 FileVectorIcon {
                                     iconKind: modelData.iconKind
                                     iconName: modelData.iconName ? modelData.iconName : ""
                                     isDir: modelData.isDir
+                                    isSymLink: modelData.isSymLink === true
                                     iconSize: 16
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    Layout.alignment: Qt.AlignVCenter
                                 }
 
                                 Text {
-                                    textFormat: Text.RichText
-                                    text: appWin.highlightMatch(modelData.name, typeof bridge !== "undefined" ? bridge.searchQuery : "")
-                                    color: isSelected ? appWin.accentBtnText : appWin.textPrimary
+                                    Layout.fillWidth: true
+                                    textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
+                                    text: (typeof bridge !== "undefined" && bridge.isSearching)
+                                          ? appWin.highlightMatch(modelData.name, bridge.searchQuery)
+                                          : modelData.name
+                                    color: appWin.textPrimary
                                     font.pixelSize: 12
-                                    font.bold: isSelected
+                                    font.weight: isSelected ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
-                                    width: parent.width - 44
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    Layout.alignment: Qt.AlignVCenter
                                 }
 
                                 TinexusVectorIcon {
                                     visible: modelData.isDir
                                     name: "chevron-right-small"
-                                    size: 9
-                                    color: isSelected ? appWin.accentBtnText : appWin.textMuted
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    size: 11
+                                    color: isSelected ? appWin.accentColor : appWin.textMuted
+                                    Layout.alignment: Qt.AlignVCenter
                                 }
                             }
 
@@ -173,12 +186,11 @@ RowLayout {
                                 drag.axis: Drag.XAndYAxis
 
                                 onReleased: function() {
-                                    if (dragItem.Drag.active) {
-                                        dragItem.Drag.drop();
-                                    }
+                                    if (dragItem.Drag.active) dragItem.Drag.drop();
                                 }
 
                                 onClicked: function(mouse) {
+                                    appWin.closeAllToolbarPopups();
                                     if (mouse.button === Qt.RightButton) {
                                         var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                                         if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
@@ -211,6 +223,57 @@ RowLayout {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Inline Preview Summary Column when a File is selected (Mockup 2)
+            Item {
+                visible: columnsRoot.showInlineFileSummary
+                width: Math.max(210, colScrollView.width - ((typeof bridge !== "undefined" ? bridge.columnsData.length : 1) * 210))
+                height: parent.height
+
+                Column {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 32, 220)
+                    spacing: 8
+
+                    FileVectorIcon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        iconKind: (columnsRoot.selDetails && columnsRoot.selDetails.iconKind) ? columnsRoot.selDetails.iconKind : "file"
+                        iconName: (columnsRoot.selDetails && columnsRoot.selDetails.iconName) ? columnsRoot.selDetails.iconName : ""
+                        filePath: (columnsRoot.selDetails && columnsRoot.selDetails.path) ? columnsRoot.selDetails.path : ""
+                        isDir: false
+                        isSymLink: Boolean(columnsRoot.selDetails && columnsRoot.selDetails.isSymLink === true)
+                        iconSize: 72
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: columnsRoot.selDetails ? (columnsRoot.selDetails.name || "") : ""
+                        color: appWin.textPrimary
+                        font.pixelSize: 13
+                        font.bold: true
+                        elide: Text.ElideMiddle
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: columnsRoot.selDetails ? ((columnsRoot.selDetails.kind || "File") + " • " + (columnsRoot.selDetails.sizeStr || "")) : ""
+                        color: appWin.textSecondary
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: columnsRoot.selDetails && columnsRoot.selDetails.modified ? ("Modified " + columnsRoot.selDetails.modified) : ""
+                        color: appWin.textMuted
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
                     }
                 }
             }

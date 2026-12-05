@@ -30,7 +30,7 @@ Item {
                                        : null
         readonly property bool isImage: details && details.iconKind === "image"
         readonly property bool isTextLike: details && !details.isDir && !isImage &&
-                                           (details.iconKind === "code" || details.iconKind === "file")
+                                           (details.iconKind === "code" || details.iconKind === "text" || details.iconKind === "file")
         readonly property string textBody: (visible && isTextLike && typeof bridge !== "undefined")
                                            ? bridge.readTextPreview(appWin.quickLookTarget, 16384)
                                            : ""
@@ -188,8 +188,8 @@ Item {
         }
 
         Rectangle {
-            width: 340
-            height: infoModalCol.implicitHeight + 32
+            width: Math.min(parent.width - 32, 360)
+            height: Math.min(parent.height - 32, infoModalCol.implicitHeight + 32)
             anchors.centerIn: parent
             radius: 12
             color: appWin.modalBg
@@ -267,7 +267,7 @@ Item {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 320
+            width: Math.min(parent.width - 32, 320)
             height: 140
             radius: 12
             color: appWin.modalBg
@@ -336,7 +336,7 @@ Item {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 320
+            width: Math.min(parent.width - 32, 320)
             height: 140
             radius: 12
             color: appWin.modalBg
@@ -413,8 +413,8 @@ Item {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 380
-            height: confirmDestroyCol.implicitHeight + 36
+            width: Math.min(parent.width - 32, 380)
+            height: Math.min(parent.height - 32, confirmDestroyCol.implicitHeight + 36)
             radius: 12
             color: appWin.modalBg
             border.color: appWin.borderSubtle
@@ -439,7 +439,7 @@ Item {
                         color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.16)
                         TinexusVectorIcon {
                             anchors.centerIn: parent
-                            name: "warning"
+                            name: "delete-forever"
                             size: 18
                             color: appWin.errorColor
                         }
@@ -528,8 +528,8 @@ Item {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 390
-            height: Math.min(460, openWithCol.implicitHeight + 32)
+            width: Math.min(parent.width - 32, 390)
+            height: Math.min(parent.height - 32, Math.min(460, openWithCol.implicitHeight + 32))
             radius: 12
             color: appWin.modalBg
             border.color: appWin.borderSubtle
@@ -866,8 +866,8 @@ Item {
         // Modal Dialog Card
         Rectangle {
             id: conflictCard
-            width: 480
-            height: cardContent.height + 40
+            width: Math.min(parent.width - 32, 480)
+            height: Math.min(parent.height - 32, cardContent.height + 40)
             radius: 12
             color: appWin.modalBg
             border.color: appWin.borderSubtle
@@ -897,7 +897,7 @@ Item {
 
                         TinexusVectorIcon {
                             anchors.centerIn: parent
-                            name: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? "warning" : "document"
+                            name: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? "actions/info" : "actions/duplicate"
                             size: 18
                             color: (typeof bridge !== "undefined" && bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch) ? appWin.errorColor : appWin.warningColor
                         }

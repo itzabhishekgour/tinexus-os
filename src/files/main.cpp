@@ -2,6 +2,7 @@
 // main.cpp — tinexus-files (Qt6)
 // ============================================================================
 #include "FilesBridge.hpp"
+#include "FileIconProvider.hpp"
 #include <common/logger.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
@@ -78,6 +79,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImageProvider(QStringLiteral("fileicon"), new tinexus::files::FileIconProvider());
     engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 

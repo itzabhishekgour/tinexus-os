@@ -13,7 +13,7 @@ Window {
     id: rootWindow
     width: 860
     height: 540
-    minimumWidth: 720
+    minimumWidth: 680
     minimumHeight: 450
     readonly property bool isDark: (typeof bridge !== "undefined") ? bridge.darkMode : true
     readonly property var pal: Theme.palette(isDark)
@@ -52,6 +52,24 @@ Window {
     property string contextMenuTarget: ""
     property bool contextMenuIsDir: false
     property bool contextMenuIsBg: false
+
+    // Toolbar dropdown popup states (Sort, Overflow, Collapsed Breadcrumb)
+    property bool toolbarSortMenuVisible: false
+    property real toolbarSortMenuX: 0
+    property real toolbarSortMenuY: 0
+    property bool toolbarOverflowVisible: false
+    property real toolbarOverflowX: 0
+    property real toolbarOverflowY: 0
+    property bool breadcrumbPopupVisible: false
+    property var breadcrumbHiddenItems: []
+    property real breadcrumbPopupX: 0
+    property real breadcrumbPopupY: 0
+
+    function closeAllToolbarPopups() {
+        toolbarSortMenuVisible = false;
+        toolbarOverflowVisible = false;
+        breadcrumbPopupVisible = false;
+    }
 
     // Modal dialog states
     property bool newFolderDialogVisible: false
@@ -223,6 +241,10 @@ Window {
     Shortcut {
         sequence: "Ctrl+F"
         onActivated: {
+            rootWindow.closeAllToolbarPopups();
+            if (toolbarBar.compactSearchMode) {
+                toolbarBar.compactSearchOpen = true;
+            }
             toolbarBar.searchInput.forceActiveFocus();
             toolbarBar.searchInput.selectAll();
         }
@@ -241,8 +263,14 @@ Window {
     Shortcut {
         sequence: "Escape"
         enabled: rootWindow.confirmDestroyVisible || rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
-                 rootWindow.contextMenuVisible || (typeof bridge !== "undefined" && bridge.isSearching) || rootWindow.addressBarEditMode
+                 rootWindow.contextMenuVisible || rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible ||
+                 rootWindow.breadcrumbPopupVisible || toolbarBar.compactSearchOpen ||
+                 (typeof bridge !== "undefined" && bridge.isSearching) || rootWindow.addressBarEditMode
         onActivated: {
+            if (rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible || rootWindow.breadcrumbPopupVisible) {
+                rootWindow.closeAllToolbarPopups();
+                return;
+            }
             if (rootWindow.confirmDestroyVisible) {
                 rootWindow.confirmDestroyVisible = false;
                 return;
@@ -264,6 +292,7 @@ Window {
                 return;
             }
             rootWindow.addressBarEditMode = false;
+            toolbarBar.compactSearchOpen = false;
             toolbarBar.searchDebounceTimer.stop();
             toolbarBar.searchInput.text = "";
             toolbarBar.searchInput.focus = false;
@@ -272,6 +301,18 @@ Window {
                 bridge.clearSearch();
             }
         }
+    }
+
+    Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 0 }
+    Shortcut { sequence: "Ctrl+2"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 1 }
+    Shortcut { sequence: "Ctrl+3"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 2 }
+    Shortcut { sequence: "Ctrl+4"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 3 }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: !rootWindow.isInputFocused; onActivated: rootWindow.newFolderDialogVisible = true }
+    Shortcut { sequence: "F5"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
+    Shortcut {
+        sequence: "Alt+Return"
+        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        onActivated: rootWindow.openGetInfo("")
     }
 
     Shortcut {
@@ -511,7 +552,6 @@ Window {
             FilesTabBar {
                 id: tabBannerBar
                 appWin: rootWindow
-                z: 19
             }
 
             // ── 2. Main Body: Sidebar + Dynamic Viewports ───────────────
@@ -555,15 +595,15 @@ Window {
                         var hits = [];
                         if (bridge.currentViewMode === 0) {
                             var origin = gridViewComp.grid.mapToItem(viewportArea, 0, 0);
-                            var cols = Math.max(1, Math.floor(gridViewComp.grid.width / 110));
+                            var cols = Math.max(1, Math.floor(gridViewComp.grid.width / 112));
                             for (var i = 0; i < list.length; ++i) {
                                 var c = i % cols;
                                 var r = Math.floor(i / cols);
-                                var itemX = origin.x + c * 110;
-                                var itemY = origin.y + r * 115 - gridViewComp.grid.contentY;
-                                if (!(rubberBand.x > itemX + 100 ||
+                                var itemX = origin.x + c * 112;
+                                var itemY = origin.y + r * 110 - gridViewComp.grid.contentY;
+                                if (!(rubberBand.x > itemX + 102 ||
                                       rubberBand.x + rubberBand.width < itemX ||
-                                      rubberBand.y > itemY + 105 ||
+                                      rubberBand.y > itemY + 100 ||
                                       rubberBand.y + rubberBand.height < itemY)) {
                                     hits.push(list[i].path);
                                 }
@@ -571,8 +611,8 @@ Window {
                         } else if (bridge.currentViewMode === 1) {
                             var lOrigin = listViewComp.listView.mapToItem(viewportArea, 0, 0);
                             for (var j = 0; j < list.length; ++j) {
-                                var lineY = lOrigin.y + j * 32 - listViewComp.listView.contentY;
-                                if (lineY + 32 >= rubberBand.y && lineY <= rubberBand.y + rubberBand.height &&
+                                var lineY = lOrigin.y + j * 34 - listViewComp.listView.contentY;
+                                if (lineY + 34 >= rubberBand.y && lineY <= rubberBand.y + rubberBand.height &&
                                     rubberBand.x + rubberBand.width >= lOrigin.x && rubberBand.x <= lOrigin.x + listViewComp.listView.width) {
                                     hits.push(list[j].path);
                                 }
@@ -627,68 +667,10 @@ Window {
                             rootWindow.contextMenuY = pt.y;
                             rootWindow.contextMenuVisible = true;
                         } else if (button === Qt.LeftButton) {
+                            rootWindow.closeAllToolbarPopups();
                             rootWindow.contextMenuVisible = false;
                             if (typeof bridge !== "undefined" && !(modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
                                 bridge.clearSelection();
-                            }
-                        }
-                    }
-
-                    // Live Search Summary Header
-                    Rectangle {
-                        id: searchStatusBar
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: (typeof bridge !== "undefined" && bridge.isSearching) ? 30 : 0
-                        visible: height > 0
-                        clip: true
-                        color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.12)
-                        border.color: Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.25)
-                        border.width: 1
-                        z: 30
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
-                            spacing: 8
-
-                            Text {
-                                text: {
-                                    if (typeof bridge === "undefined") return "";
-                                    if (!bridge.isSearchFinished) return "Searching for \"" + bridge.searchQuery + "\" (" + bridge.searchResultCount + " found)...";
-                                    return "Search results for \"" + bridge.searchQuery + "\" — " + bridge.searchResultCount + (bridge.searchResultCount === 1 ? " item" : " items");
-                                }
-                                color: rootWindow.textPrimary
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-
-                            Rectangle {
-                                width: 50; height: 20; radius: 5
-                                color: clrSearchBtnMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
-                                border.color: rootWindow.borderSubtle
-                                border.width: 1
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "Clear"
-                                    color: rootWindow.textPrimary
-                                    font.pixelSize: 10
-                                }
-                                MouseArea {
-                                    id: clrSearchBtnMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        toolbarBar.searchDebounceTimer.stop();
-                                        toolbarBar.searchInput.text = "";
-                                        if (typeof bridge !== "undefined") bridge.clearSearch();
-                                    }
-                                }
                             }
                         }
                     }
@@ -733,10 +715,7 @@ Window {
                         appWin: rootWindow
                         viewportArea: viewportArea
                         rubberBandVisible: rubberBand.visible
-                        anchors.top: searchStatusBar.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
+                        anchors.fill: parent
                     }
 
                     // ── VIEW 1: LIST / TABLE VIEW ───────────────────────
@@ -745,20 +724,14 @@ Window {
                         appWin: rootWindow
                         viewportArea: viewportArea
                         rubberBandVisible: rubberBand.visible
-                        anchors.top: searchStatusBar.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
+                        anchors.fill: parent
                     }
 
                     // ── VIEW 2: MULTI-COLUMN BROWSER ────────────────────
                     FilesColumnView {
                         id: columnViewComp
                         appWin: rootWindow
-                        anchors.top: searchStatusBar.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
+                        anchors.fill: parent
                     }
 
                     // ── VIEW 3: GALLERY VIEW ────────────────────────────
@@ -767,10 +740,7 @@ Window {
                         appWin: rootWindow
                         viewportArea: viewportArea
                         rubberBandVisible: rubberBand.visible
-                        anchors.top: searchStatusBar.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
+                        anchors.fill: parent
                     }
                 }
 
@@ -791,6 +761,251 @@ Window {
         FilesContextMenu {
             id: contextMenuLayer
             appWin: rootWindow
+        }
+
+        // ── Toolbar Dropdown Popups (Sort, Overflow, Collapsed Breadcrumb) ──
+        MouseArea {
+            anchors.fill: parent
+            z: 214
+            visible: rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible || rootWindow.breadcrumbPopupVisible
+            acceptedButtons: Qt.AllButtons
+            onPressed: rootWindow.closeAllToolbarPopups()
+        }
+
+        // Sort By Menu
+        Rectangle {
+            visible: rootWindow.toolbarSortMenuVisible
+            z: 215
+            width: 170
+            height: sortMenuCol.implicitHeight + 10
+            x: Math.max(8, Math.min(rootWindow.width - width - 8, rootWindow.toolbarSortMenuX))
+            y: Math.max(8, Math.min(rootWindow.height - height - 8, rootWindow.toolbarSortMenuY))
+            radius: 9
+            color: rootWindow.menuBg
+            border.color: rootWindow.borderSubtle
+            border.width: 1
+
+            Column {
+                id: sortMenuCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 5
+                spacing: 2
+
+                Repeater {
+                    model: [
+                        { col: "name", label: "Name" },
+                        { col: "modified", label: "Date Modified" },
+                        { col: "size", label: "Size" },
+                        { col: "kind", label: "Kind" }
+                    ]
+
+                    delegate: Rectangle {
+                        width: sortMenuCol.width
+                        height: 28
+                        radius: 6
+                        readonly property bool isActive: typeof bridge !== "undefined" && bridge.sortColumn === modelData.col
+                        color: sortRowMouse.containsMouse ? rootWindow.selectedBg : "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 8
+
+                            TinexusVectorIcon {
+                                visible: isActive
+                                name: "check"
+                                size: 12
+                                color: rootWindow.accentColor
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                            Item { visible: !isActive; width: 12; height: 12 }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                color: rootWindow.textPrimary
+                                font.pixelSize: 12
+                                font.weight: isActive ? Font.DemiBold : Font.Normal
+                            }
+
+                            TinexusVectorIcon {
+                                visible: isActive
+                                name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
+                                size: 10
+                                color: rootWindow.accentColor
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                        }
+
+                        MouseArea {
+                            id: sortRowMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") {
+                                    var asc = bridge.sortColumn !== modelData.col ? true : !bridge.sortAscending;
+                                    bridge.sortBy(modelData.col, asc);
+                                }
+                                rootWindow.closeAllToolbarPopups();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Toolbar Overflow Menu (< 820px)
+        Rectangle {
+            visible: rootWindow.toolbarOverflowVisible
+            z: 215
+            width: 210
+            height: overflowCol.implicitHeight + 10
+            x: Math.max(8, Math.min(rootWindow.width - width - 8, rootWindow.toolbarOverflowX - width + 28))
+            y: Math.max(8, Math.min(rootWindow.height - height - 8, rootWindow.toolbarOverflowY))
+            radius: 9
+            color: rootWindow.menuBg
+            border.color: rootWindow.borderSubtle
+            border.width: 1
+
+            Column {
+                id: overflowCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 5
+                spacing: 2
+
+                Repeater {
+                    model: [
+                        { id: "newfolder", label: "New Folder", icon: "actions/new-folder", sc: "Ctrl+Shift+N" },
+                        { id: "hidden", label: (typeof bridge !== "undefined" && bridge.showHiddenFiles) ? "Hide Hidden Files" : "Show Hidden Files",
+                          icon: (typeof bridge !== "undefined" && bridge.showHiddenFiles) ? "eye" : "eye-off", sc: "Ctrl+H" },
+                        { id: "inspector", label: (typeof bridge !== "undefined" && bridge.previewVisible) ? "Hide Inspector" : "Show Inspector",
+                          icon: "inspector", sc: "Ctrl+I" },
+                        { id: "refresh", label: "Refresh", icon: "refresh", sc: "F5" }
+                    ]
+
+                    delegate: Rectangle {
+                        width: overflowCol.width
+                        height: 28
+                        radius: 6
+                        color: ovMouse.containsMouse ? rootWindow.selectedBg : "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 8
+
+                            TinexusVectorIcon {
+                                name: modelData.icon
+                                size: 14
+                                color: rootWindow.textSecondary
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label
+                                color: rootWindow.textPrimary
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                text: modelData.sc
+                                color: rootWindow.textMuted
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        MouseArea {
+                            id: ovMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                rootWindow.closeAllToolbarPopups();
+                                if (modelData.id === "newfolder") rootWindow.newFolderDialogVisible = true;
+                                else if (modelData.id === "hidden" && typeof bridge !== "undefined") bridge.toggleHiddenFiles();
+                                else if (modelData.id === "inspector" && typeof bridge !== "undefined") bridge.togglePreview();
+                                else if (modelData.id === "refresh" && typeof bridge !== "undefined") bridge.refresh();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsed Breadcrumb Ancestor Menu
+        Rectangle {
+            visible: rootWindow.breadcrumbPopupVisible
+            z: 215
+            width: 190
+            height: crumbPopCol.implicitHeight + 10
+            x: Math.max(8, Math.min(rootWindow.width - width - 8, rootWindow.breadcrumbPopupX))
+            y: Math.max(8, Math.min(rootWindow.height - height - 8, rootWindow.breadcrumbPopupY))
+            radius: 9
+            color: rootWindow.menuBg
+            border.color: rootWindow.borderSubtle
+            border.width: 1
+
+            Column {
+                id: crumbPopCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 5
+                spacing: 2
+
+                Repeater {
+                    model: rootWindow.breadcrumbHiddenItems
+                    delegate: Rectangle {
+                        width: crumbPopCol.width
+                        height: 28
+                        radius: 6
+                        color: cpMouse.containsMouse ? rootWindow.selectedBg : "transparent"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 8
+
+                            TinexusVectorIcon {
+                                name: "folder"
+                                size: 14
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.label || ""
+                                color: rootWindow.textPrimary
+                                font.pixelSize: 12
+                                elide: Text.ElideMiddle
+                            }
+                        }
+
+                        MouseArea {
+                            id: cpMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                rootWindow.closeAllToolbarPopups();
+                                if (typeof bridge !== "undefined" && modelData.path) {
+                                    bridge.cd(modelData.path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         FilesModals {

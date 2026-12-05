@@ -1,5 +1,5 @@
 // ============================================================================
-// FilesGridView.qml — Icons / Grid View
+// FilesGridView.qml — Icons / Grid View (Mockup 1 & 3 Layout)
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -12,7 +12,7 @@ ScrollView {
 
     property alias grid: grid
 
-    anchors.margins: 14
+    anchors.margins: 12
     clip: true
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 0) ? 1.0 : 0.0
     visible: opacity > 0.01
@@ -22,7 +22,7 @@ ScrollView {
         id: grid
         width: parent.width
         cellWidth: 112
-        cellHeight: 108
+        cellHeight: 110
         keyNavigationEnabled: false
         interactive: !gridScrollRoot.rubberBandVisible
         model: typeof bridge !== "undefined" ? bridge.fileList : []
@@ -51,18 +51,17 @@ ScrollView {
 
         delegate: Rectangle {
             width: 102
-            height: 98
+            height: 100
             radius: 10
-            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.isSelected(modelData.path)
+            readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
             color: isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             Column {
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: 6
                 width: 92
 
-                // Icon / Photo Thumbnail + tag dot overlay
                 Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 52
@@ -74,27 +73,28 @@ ScrollView {
                         iconName: modelData.iconName ? modelData.iconName : ""
                         filePath: modelData.path ? modelData.path : ""
                         isDir: modelData.isDir
+                        isSymLink: modelData.isSymLink === true
                         iconSize: 52
                     }
 
-                    // Tag color dot — bottom-right corner
                     Rectangle {
                         visible: {
-                            void(bridge.tagRevision)
-                            return modelData.tag !== undefined && modelData.tag !== ""
+                            if (typeof bridge === "undefined") return false;
+                            void(bridge.tagRevision);
+                            return modelData.tag !== undefined && modelData.tag !== "";
                         }
                         width: 10; height: 10; radius: 5
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         color: {
-                            void(bridge.tagRevision)
+                            if (typeof bridge !== "undefined") void(bridge.tagRevision);
                             var tagColors = {
-                                "Red":    "#FF453A", "Orange": "#FF9F0A",
-                                "Yellow": "#FFD60A", "Green":  "#30D158",
-                                "Blue":   "#0A84FF", "Purple": "#BF5AF2",
-                                "Gray":   "#8E8E93"
-                            }
-                            return tagColors[modelData.tag] || "transparent"
+                                "Red": "#FF453A", "Orange": "#FF9F0A",
+                                "Yellow": "#FFD60A", "Green": "#30D158",
+                                "Blue": "#0A84FF", "Purple": "#BF5AF2",
+                                "Gray": "#8E8E93"
+                            };
+                            return tagColors[modelData.tag] || "transparent";
                         }
                         border.color: appWin.windowBg
                         border.width: 1.5
@@ -111,7 +111,7 @@ ScrollView {
                     color: appWin.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 12
-                    font.weight: modelData.isDir ? Font.Medium : Font.Normal
+                    font.weight: isSelected ? Font.Medium : Font.Normal
                     elide: Text.ElideMiddle
                     maximumLineCount: 2
                     wrapMode: Text.Wrap
@@ -127,6 +127,7 @@ ScrollView {
                 cursorShape: Qt.PointingHandCursor
 
                 onClicked: function(mouse) {
+                    appWin.closeAllToolbarPopups();
                     if (typeof bridge !== "undefined") {
                         if (mouse.modifiers & Qt.ControlModifier) {
                             bridge.toggleSelectItem(modelData.path);
@@ -134,7 +135,7 @@ ScrollView {
                             bridge.selectRange(modelData.path);
                         } else {
                             if (mouse.button === Qt.RightButton && bridge.isSelected(modelData.path)) {
-                                // keep multi-selection intact for right-click context menu
+                                // keep multi-selection intact
                             } else {
                                 bridge.selectItem(modelData.path);
                             }

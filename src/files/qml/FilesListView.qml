@@ -1,5 +1,5 @@
 // ============================================================================
-// FilesListView.qml — Sortable List / Table View
+// FilesListView.qml — Responsive Sortable List / Table View (Mockup 4-7 Layout)
 // ============================================================================
 import QtQuick
 import QtQuick.Controls
@@ -13,11 +13,15 @@ Item {
 
     property alias listView: listView
 
+    // Responsive column visibility (narrow widths hide Kind first, then Modified)
+    readonly property bool showKindCol: listRoot.width >= 520
+    readonly property bool showModCol: listRoot.width >= 400
+
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 1) ? 1.0 : 0.0
     visible: opacity > 0.01
     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
-    // Table Column Headers — Phase 1: clickable sort
+    // ── Table Column Headers ────────────────────────────────────────────────
     Rectangle {
         id: listHeader
         anchors.top: parent.top
@@ -25,11 +29,14 @@ Item {
         anchors.right: parent.right
         height: 28
         color: appWin.toolbarBg
-        border.color: appWin.borderSubtle
-        border.width: 1
 
-        // Helper: tag name list must match TagManager::S_TAGS order
-        readonly property var tagNames: ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"]
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: appWin.borderSubtle
+        }
 
         RowLayout {
             anchors.fill: parent
@@ -37,10 +44,10 @@ Item {
             anchors.rightMargin: 14
             spacing: 10
 
-            // ── Name column header
+            // Name column header
             Item {
                 Layout.fillWidth: true
-                Layout.minimumWidth: 160
+                Layout.minimumWidth: 130
                 height: parent.height
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
@@ -49,12 +56,12 @@ Item {
                         text: "Name"
                         color: (typeof bridge !== "undefined" && bridge.sortColumn === "name") ? appWin.textPrimary : appWin.textMuted
                         font.pixelSize: 11
-                        font.bold: true
+                        font.weight: Font.DemiBold
                     }
                     TinexusVectorIcon {
                         visible: typeof bridge !== "undefined" && bridge.sortColumn === "name"
                         name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
-                        size: 8
+                        size: 10
                         color: appWin.accentColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -65,28 +72,40 @@ Item {
                     hoverEnabled: true
                     onClicked: {
                         if (typeof bridge !== "undefined")
-                            bridge.sortBy("name", bridge.sortColumn !== "name" ? true : !bridge.sortAscending)
+                            bridge.sortBy("name", bridge.sortColumn !== "name" ? true : !bridge.sortAscending);
                     }
                 }
             }
 
-            // ── Date Modified column header
+            // Date Modified column header (hidden when < 400px)
             Item {
-                Layout.preferredWidth: 150
+                visible: listRoot.showModCol
+                Layout.preferredWidth: 132
                 height: parent.height
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    width: 1
+                    color: appWin.borderSubtle
+                }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
                     spacing: 4
                     Text {
-                        text: "Date Modified"
+                        text: "Modified"
                         color: (typeof bridge !== "undefined" && bridge.sortColumn === "modified") ? appWin.textPrimary : appWin.textMuted
                         font.pixelSize: 11
-                        font.bold: true
+                        font.weight: Font.DemiBold
                     }
                     TinexusVectorIcon {
                         visible: typeof bridge !== "undefined" && bridge.sortColumn === "modified"
                         name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
-                        size: 8
+                        size: 10
                         color: appWin.accentColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -97,30 +116,40 @@ Item {
                     hoverEnabled: true
                     onClicked: {
                         if (typeof bridge !== "undefined")
-                            bridge.sortBy("modified", bridge.sortColumn !== "modified" ? true : !bridge.sortAscending)
+                            bridge.sortBy("modified", bridge.sortColumn !== "modified" ? true : !bridge.sortAscending);
                     }
                 }
             }
 
-            // ── Size column header
+            // Size column header (always visible, right-aligned)
             Item {
-                Layout.preferredWidth: 80
+                Layout.preferredWidth: 74
                 height: parent.height
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    width: 1
+                    color: appWin.borderSubtle
+                }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
                     spacing: 4
+                    TinexusVectorIcon {
+                        visible: typeof bridge !== "undefined" && bridge.sortColumn === "size"
+                        name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
+                        size: 10
+                        color: appWin.accentColor
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                     Text {
                         text: "Size"
                         color: (typeof bridge !== "undefined" && bridge.sortColumn === "size") ? appWin.textPrimary : appWin.textMuted
                         font.pixelSize: 11
-                        font.bold: true
-                    }
-                    TinexusVectorIcon {
-                        visible: typeof bridge !== "undefined" && bridge.sortColumn === "size"
-                        name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
-                        size: 8
-                        color: appWin.accentColor
-                        anchors.verticalCenter: parent.verticalCenter
+                        font.weight: Font.DemiBold
                     }
                 }
                 MouseArea {
@@ -129,28 +158,40 @@ Item {
                     hoverEnabled: true
                     onClicked: {
                         if (typeof bridge !== "undefined")
-                            bridge.sortBy("size", bridge.sortColumn !== "size" ? true : !bridge.sortAscending)
+                            bridge.sortBy("size", bridge.sortColumn !== "size" ? true : !bridge.sortAscending);
                     }
                 }
             }
 
-            // ── Kind column header
+            // Kind column header (hidden first when < 520px)
             Item {
-                Layout.preferredWidth: 74
+                visible: listRoot.showKindCol
+                Layout.preferredWidth: 92
                 height: parent.height
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    width: 1
+                    color: appWin.borderSubtle
+                }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
                     spacing: 4
                     Text {
                         text: "Kind"
                         color: (typeof bridge !== "undefined" && bridge.sortColumn === "kind") ? appWin.textPrimary : appWin.textMuted
                         font.pixelSize: 11
-                        font.bold: true
+                        font.weight: Font.DemiBold
                     }
                     TinexusVectorIcon {
                         visible: typeof bridge !== "undefined" && bridge.sortColumn === "kind"
                         name: (typeof bridge !== "undefined" && bridge.sortAscending) ? "sort-asc" : "sort-desc"
-                        size: 8
+                        size: 10
                         color: appWin.accentColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -161,7 +202,7 @@ Item {
                     hoverEnabled: true
                     onClicked: {
                         if (typeof bridge !== "undefined")
-                            bridge.sortBy("kind", bridge.sortColumn !== "kind" ? true : !bridge.sortAscending)
+                            bridge.sortBy("kind", bridge.sortColumn !== "kind" ? true : !bridge.sortAscending);
                     }
                 }
             }
@@ -206,10 +247,24 @@ Item {
 
             delegate: Rectangle {
                 width: listView.width
-                height: 32
-                readonly property bool isSelected: typeof bridge !== "undefined" && bridge.isSelected(modelData.path)
-                color: isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : (index % 2 === 0 ? "transparent" : (appWin.isDark ? Qt.rgba(1, 1, 1, 0.02) : Qt.rgba(0, 0, 0, 0.02)))))
-                Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                height: 34
+                readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
+                color: isSelected
+                       ? appWin.selectedBg
+                       : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    height: 1
+                    color: appWin.borderSubtle
+                    opacity: 0.45
+                    visible: !isSelected
+                }
 
                 RowLayout {
                     anchors.fill: parent
@@ -219,7 +274,7 @@ Item {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 160
+                        Layout.minimumWidth: 130
                         spacing: 8
                         Layout.alignment: Qt.AlignVCenter
 
@@ -227,47 +282,74 @@ Item {
                             iconKind: modelData.iconKind
                             iconName: modelData.iconName ? modelData.iconName : ""
                             isDir: modelData.isDir
+                            isSymLink: modelData.isSymLink === true
                             iconSize: 20
                             Layout.alignment: Qt.AlignVCenter
                         }
 
                         Text {
                             Layout.fillWidth: true
+                            maximumLineCount: 1
                             textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                             text: (typeof bridge !== "undefined" && bridge.isSearching)
                                   ? appWin.highlightMatch(modelData.relativePath ? modelData.relativePath : modelData.name, bridge.searchQuery)
                                   : modelData.name
                             color: appWin.textPrimary
+                            font.family: "Inter"
                             font.pixelSize: 12
+                            font.weight: isSelected ? Font.Medium : Font.Normal
                             elide: Text.ElideRight
                             Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Rectangle {
+                            visible: {
+                                if (typeof bridge === "undefined") return false;
+                                void(bridge.tagRevision);
+                                return modelData.tag !== undefined && modelData.tag !== "";
+                            }
+                            width: 8; height: 8; radius: 4
+                            Layout.alignment: Qt.AlignVCenter
+                            color: {
+                                if (typeof bridge !== "undefined") void(bridge.tagRevision);
+                                var tagColors = {
+                                    "Red": "#FF453A", "Orange": "#FF9F0A", "Yellow": "#FFD60A",
+                                    "Green": "#30D158", "Blue": "#0A84FF", "Purple": "#BF5AF2", "Gray": "#8E8E93"
+                                };
+                                return tagColors[modelData.tag] || "transparent";
+                            }
                         }
                     }
 
                     Text {
+                        visible: listRoot.showModCol
                         text: modelData.modified
                         color: appWin.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideRight
-                        Layout.preferredWidth: 150
+                        leftPadding: 8
+                        Layout.preferredWidth: 132
                         Layout.alignment: Qt.AlignVCenter
                     }
 
                     Text {
-                        text: modelData.sizeStr
+                        text: modelData.isDir ? "—" : modelData.sizeStr
                         color: appWin.textSecondary
                         font.pixelSize: 11
+                        horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
-                        Layout.preferredWidth: 80
+                        Layout.preferredWidth: 74
                         Layout.alignment: Qt.AlignVCenter
                     }
 
                     Text {
-                        text: modelData.isDir ? "Folder" : modelData.iconKind.toUpperCase()
+                        visible: listRoot.showKindCol
+                        text: modelData.kind ? modelData.kind : (modelData.isDir ? "Folder" : "File")
                         color: appWin.textMuted
                         font.pixelSize: 11
                         elide: Text.ElideRight
-                        Layout.preferredWidth: 74
+                        leftPadding: 8
+                        Layout.preferredWidth: 92
                         Layout.alignment: Qt.AlignVCenter
                     }
                 }
@@ -275,12 +357,11 @@ Item {
                 MouseArea {
                     id: rowMouse
                     anchors.fill: parent
-                    z: 5
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
-
                     onClicked: function(mouse) {
+                        appWin.closeAllToolbarPopups();
                         if (typeof bridge !== "undefined") {
                             if (mouse.modifiers & Qt.ControlModifier) {
                                 bridge.toggleSelectItem(modelData.path);
@@ -288,7 +369,7 @@ Item {
                                 bridge.selectRange(modelData.path);
                             } else {
                                 if (mouse.button === Qt.RightButton && bridge.isSelected(modelData.path)) {
-                                    // keep multi-selection intact for right-click context menu
+                                    // keep multi-selection intact
                                 } else {
                                     bridge.selectItem(modelData.path);
                                 }
@@ -306,7 +387,6 @@ Item {
                             appWin.contextMenuVisible = false;
                         }
                     }
-
                     onDoubleClicked: function(mouse) {
                         if (mouse.button === Qt.LeftButton && typeof bridge !== "undefined") {
                             bridge.openItem(modelData.path, modelData.isDir);
