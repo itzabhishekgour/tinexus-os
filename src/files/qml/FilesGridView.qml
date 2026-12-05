@@ -54,8 +54,26 @@ ScrollView {
             height: 100
             radius: 10
             readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
-            color: isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent"))
+            color: gridDropTarget.activeDragHover
+                   ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                   : (isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent")))
+            border.color: gridDropTarget.activeDragHover
+                          ? (gridDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                          : "transparent"
+            border.width: gridDropTarget.activeDragHover ? 2 : 0
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+            FolderDropTarget {
+                id: gridDropTarget
+                anchors.fill: parent
+                z: 4
+                enabled: model.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
+                appWin: gridScrollRoot.appWin
+                viewportArea: gridScrollRoot.viewportArea
+                targetPath: model.path || ""
+                enableSpringLoad: model.isDir === true
+                useSpringOpenItem: true
+            }
 
             Column {
                 anchors.centerIn: parent
@@ -147,6 +165,29 @@ ScrollView {
                 enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
+                property real pressX: 0
+                property real pressY: 0
+                property bool dragArmed: false
+
+                onPressed: function(mouse) {
+                    if (mouse.button === Qt.LeftButton) {
+                        pressX = mouse.x;
+                        pressY = mouse.y;
+                        dragArmed = true;
+                    }
+                }
+
+                onPositionChanged: function(mouse) {
+                    if (dragArmed && (pressedButtons & Qt.LeftButton)) {
+                        if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
+                            dragArmed = false;
+                            appWin.startItemDrag(model.path, mouse.modifiers, itemMouse);
+                        }
+                    }
+                }
+
+                onReleased: dragArmed = false
+                onCanceled: dragArmed = false
 
                 onClicked: function(mouse) {
                     appWin.closeAllToolbarPopups();

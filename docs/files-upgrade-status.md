@@ -31,5 +31,12 @@ Branch: `feature/files-upgrade`
   - Wired `m_seat->events.request_start_drag` (`wlr_seat_validate_pointer_grab_serial` + `wlr_seat_start_pointer_drag`) and `m_seat->events.start_drag` in `src/comp/backend/wlroots_backend.cpp`.
   - Mounted client `wlr_drag_icon` surfaces on top `m_drag_icons_tree` inside `m_overlay_scene->tree`, tracking cursor position in `process_cursor_motion()`.
   - Updated `FocusManager::pick_surface()` and `is_point_blocked_by_overlay()` to ignore `m_drag_icons_tree`, and yielded implicit pointer grab in `FocusManager::update_grabbed_pointer_motion()` while `m_seat->drag != nullptr` so cross-window / desktop drag enter/motion/drop events route accurately.
+- **4b (File Manager `tinexus-files` DnD):** Complete & verified (`13/13` tests passing, `QML_WARNINGS=0`)
+  - Implemented Wayland external/internal drag initiation (`FilesBridge::beginExternalDrag` using `QDrag`, `text/uri-list` + `application/x-tinexus-paths`, custom SVG + multi-item count pill preview) and shared transfer worker (`startTransferWorker`).
+  - Added volume detection (`areSameVolume` via `stat.st_dev` / `QStorageInfo`), self/descendant drop protection (`isPathOrDescendant`), same-parent guard, Ctrl=Copy / Shift=Move overrides, and Trash drop + Undo batching (`resolveDropAction`, `canDropUrls`, `performDrop`).
+  - Aligned `TrashManager::get_trash_dir()` and `FilesBridge::trashFilesPath()` on `XDG_DATA_HOME`.
+  - Created unified `src/files/qml/FolderDropTarget.qml` wired into Grid, List, Column, Gallery views, Sidebar favorites/devices/Trash, Breadcrumb segments, and viewport background (`FilesWindow.qml`) with edge auto-scroll, hover highlight / not-allowed badge, and `750ms` spring-loaded folder navigation.
+  - Refactored `src/files/CMakeLists.txt` to compile `tinexus_files_core` once and fixed QML `Row` anchor warning in `FilesModals.qml`.
+  - Added `test-phase4-dnd` gate (`13/13` test binaries passing).
 
 

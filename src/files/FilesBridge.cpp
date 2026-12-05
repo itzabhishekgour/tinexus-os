@@ -14,6 +14,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
 #include <QtCore/QMimeDatabase>
+#include <QtCore/QMimeData>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
@@ -24,9 +25,15 @@
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QClipboard>
+#include <QtGui/QDrag>
+#include <QtGui/QFont>
+#include <QtGui/QFontMetrics>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPainter>
+#include <QtGui/QPixmap>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
@@ -304,15 +311,19 @@ QString FilesBridge::freeSpaceStr() const {
     return QString::number(std::max<qint64>(1, avail / static_cast<qint64>(kMiB))) + QStringLiteral(" MB available");
 }
 
+QString FilesBridge::trashFilesPath() const {
+    return QDir::cleanPath(QString::fromStdString((TrashManager::instance().get_trash_dir() / "files").string()));
+}
+
 bool FilesBridge::isInTrash() const {
-    const QString trashFiles = homePath() + QStringLiteral("/.local/share/Trash/files");
+    const QString trashFiles = trashFilesPath();
     return m_currentPath == trashFiles || m_currentPath.startsWith(trashFiles + QStringLiteral("/"));
 }
 
 QVariantList FilesBridge::breadcrumbs() const {
     QVariantList list;
     const QString home = homePath();
-    const QString trashFiles = home + QStringLiteral("/.local/share/Trash/files");
+    const QString trashFiles = trashFilesPath();
 
     if (m_currentPath == trashFiles || m_currentPath.startsWith(trashFiles + QStringLiteral("/"))) {
         QVariantMap t;
@@ -558,7 +569,7 @@ QVariantList FilesBridge::sidebarLocations() const {
 
     // TRASH
     addLoc(QStringLiteral("TRASH"), QString(), QString(), true);
-    addLoc(QStringLiteral("Trash"), home + QStringLiteral("/.local/share/Trash/files"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/trash"));
+    addLoc(QStringLiteral("Trash"), trashFilesPath(), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/trash"));
 
     return locations;
 }
@@ -1642,24 +1653,362 @@ bool FilesBridge::emptyTrash(bool confirmed) {
 
 bool FilesBridge::moveItem(const QString& srcPath, const QString& destDir) {
     if (srcPath.isEmpty() || destDir.isEmpty()) return false;
-    const QString origParent = QFileInfo(srcPath).absolutePath();
-    auto res = FileOperations::move_path(srcPath.toStdString(), destDir.toStdString());
-    if (res.success) {
-        if (res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
+    return performDropPaths(QStringList{srcPath}, destDir, 0, 1);
+}
+
+bool FilesBridge::isPathOrDescendant(const QString& candidateChild, const QString& potentialAncestor) const {
+    if (candidateChild.isEmpty() || potentialAncestor.isEmpty()) return false;
+    auto normalize = [](const QString& raw) -> QString {
+        QString cleaned = QDir::cleanPath(raw);
+        while (cleaned.size() > 1 && cleaned.endsWith(QLatin1Char('/'))) {
+            cleaned.chop(1);
+        }
+        QFileInfo fi(cleaned);
+        if (fi.exists()) {
+            const QString canon = fi.canonicalFilePath();
+            if (!canon.isEmpty()) return canon;
+        }
+        return cleaned;
+    };
+    const QString child = normalize(candidateChild);
+    const QString ancestor = normalize(potentialAncestor);
+    if (child == ancestor) return true;
+    if (ancestor == QStringLiteral("/")) return child.startsWith(QLatin1Char('/'));
+    return child.startsWith(ancestor + QLatin1Char('/'));
+}
+
+bool FilesBridge::areSameVolume(const QString& pathA, const QString& pathB) const {
+    auto existingPathFor = [](const QString& p) -> QString {
+        QFileInfo fi(QDir::cleanPath(p));
+        QString cur = fi.absoluteFilePath();
+        while (!cur.isEmpty() && !QFileInfo::exists(cur)) {
+            const QString parent = QFileInfo(cur).absolutePath();
+            if (parent == cur) break;
+            cur = parent;
+        }
+        return cur;
+    };
+    const QString exA = existingPathFor(pathA);
+    const QString exB = existingPathFor(pathB);
+    if (exA.isEmpty() || exB.isEmpty()) return true;
+
+    struct stat stA {};
+    struct stat stB {};
+    if (::stat(exA.toUtf8().constData(), &stA) == 0 &&
+        ::stat(exB.toUtf8().constData(), &stB) == 0) {
+        return stA.st_dev == stB.st_dev;
+    }
+
+    QStorageInfo volA(exA);
+    QStorageInfo volB(exB);
+    if (volA.isValid() && volB.isValid()) {
+        return volA.rootPath() == volB.rootPath() && volA.device() == volB.device();
+    }
+    return true;
+}
+
+QStringList FilesBridge::urlsToLocalPaths(const QList<QUrl>& urls) const {
+    QStringList out;
+    out.reserve(urls.size());
+    for (const QUrl& u : urls) {
+        if (!u.isValid()) continue;
+        QString p = u.isLocalFile() ? u.toLocalFile() : u.toString();
+        if (!p.isEmpty()) {
+            out.append(QDir::cleanPath(p));
+        }
+    }
+    return out;
+}
+
+int FilesBridge::resolveDropAction(const QStringList& sourcePaths, const QString& targetDir, int modifiers) const {
+    if (sourcePaths.isEmpty() || targetDir.isEmpty()) return 0;
+
+    const QString cleanTarget = QDir::cleanPath(targetDir);
+    const QString trashFiles = trashFilesPath();
+    const bool targetIsTrashRoot = (cleanTarget == trashFiles);
+    const bool targetInsideTrashSubdir = !targetIsTrashRoot && cleanTarget.startsWith(trashFiles + QLatin1Char('/'));
+    if (targetInsideTrashSubdir) return 0;
+
+    if (!targetIsTrashRoot) {
+        QFileInfo dstInfo(cleanTarget);
+        if (!dstInfo.exists() || !dstInfo.isDir()) return 0;
+    }
+
+    bool allSameParentAsTarget = true;
+    bool allSameVolume = true;
+    for (const QString& rawSrc : sourcePaths) {
+        if (rawSrc.trimmed().isEmpty()) return 0;
+        const QString cleanSrc = QDir::cleanPath(rawSrc);
+        QFileInfo srcInfo(cleanSrc);
+        if (!srcInfo.exists() && !srcInfo.isSymLink()) return 0;
+
+        if (targetIsTrashRoot) {
+            if (cleanSrc == trashFiles || cleanSrc.startsWith(trashFiles + QLatin1Char('/'))) {
+                return 0;
+            }
+            continue;
+        }
+
+        if (srcInfo.isDir() && isPathOrDescendant(cleanTarget, cleanSrc)) {
+            return 0; // Forbidden: cannot drop folder into itself or its own subfolder
+        }
+
+        const QString srcParent = QDir::cleanPath(srcInfo.absolutePath());
+        if (srcParent != cleanTarget) {
+            allSameParentAsTarget = false;
+        }
+        if (!areSameVolume(srcParent, cleanTarget)) {
+            allSameVolume = false;
+        }
+    }
+
+    if (targetIsTrashRoot) {
+        return 3; // Move to Trash
+    }
+
+    const unsigned int effectiveMods = static_cast<unsigned int>(
+        (modifiers < 0)
+            ? static_cast<int>(QGuiApplication::queryKeyboardModifiers())
+            : modifiers);
+    const bool ctrlHeld = (effectiveMods & static_cast<unsigned int>(Qt::ControlModifier)) != 0;
+    const bool shiftHeld = (effectiveMods & static_cast<unsigned int>(Qt::ShiftModifier)) != 0;
+
+    if (allSameParentAsTarget && !ctrlHeld) {
+        return 0; // Dropping onto own parent without Copy modifier is a no-op
+    }
+
+    if (ctrlHeld) return 2; // Force Copy
+    if (shiftHeld) return 1; // Force Move
+    return allSameVolume ? 1 : 2;
+}
+
+QString FilesBridge::dropActionLabel(const QStringList& sourcePaths, const QString& targetDir, int modifiers) const {
+    const int act = resolveDropAction(sourcePaths, targetDir, modifiers);
+    if (act == 1) return QStringLiteral("Move");
+    if (act == 2) return QStringLiteral("Copy");
+    if (act == 3) return QStringLiteral("Move to Trash");
+    return QStringLiteral("Not allowed");
+}
+
+bool FilesBridge::canDropUrls(const QList<QUrl>& urls, const QString& targetDir, int modifiers) const {
+    return canDropPaths(urlsToLocalPaths(urls), targetDir, modifiers);
+}
+
+bool FilesBridge::canDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers) const {
+    return resolveDropAction(sourcePaths, targetDir, modifiers) != 0;
+}
+
+bool FilesBridge::performDrop(const QList<QUrl>& urls, const QString& targetDir, int modifiers, int explicitAction) {
+    return performDropPaths(urlsToLocalPaths(urls), targetDir, modifiers, explicitAction);
+}
+
+bool FilesBridge::performDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers, int explicitAction) {
+    if (sourcePaths.isEmpty() || targetDir.isEmpty()) return false;
+
+    const QString cleanTarget = QDir::cleanPath(targetDir);
+    const int resolved = resolveDropAction(sourcePaths, cleanTarget, modifiers);
+    if (resolved == 0) {
+        // Explicit safety error if self/descendant drop was attempted
+        for (const QString& s : sourcePaths) {
+            if (QFileInfo(s).isDir() && isPathOrDescendant(cleanTarget, s)) {
+                setOperationError(QStringLiteral("Cannot move or copy a folder into itself or one of its subfolders."));
+                return false;
+            }
+        }
+        return false;
+    }
+
+    int action = resolved;
+    if (explicitAction >= 1 && explicitAction <= 3) {
+        if (resolved == 3) action = 3;
+        else action = (explicitAction == 2) ? 2 : 1;
+    }
+
+    // Check trash drop
+    if (action == 3) {
+        QStringList trashedNames;
+        bool hadError = false;
+        QString firstErr;
+        for (const QString& rawSrc : sourcePaths) {
+            const QString cleanSrc = QDir::cleanPath(rawSrc);
+            auto res = FileOperations::trash_path(cleanSrc.toStdString());
+            if (res.success) {
+                if (!res.resulting_path.empty()) {
+                    trashedNames.append(QFileInfo(QString::fromStdString(res.resulting_path.string())).fileName());
+                }
+            } else {
+                hadError = true;
+                if (firstErr.isEmpty()) {
+                    firstErr = QString::fromStdString(res.error_message);
+                }
+            }
+        }
+        if (!trashedNames.isEmpty()) {
             UndoEntry u;
-            u.kind = UndoEntry::Kind::Move;
-            u.label = QStringLiteral("Move \"%1\"").arg(QFileInfo(srcPath).fileName());
-            u.movedPairs.push_back({QString::fromStdString(res.resulting_path.string()), origParent});
+            u.kind = UndoEntry::Kind::Trash;
+            u.label = trashedNames.size() > 1
+                ? QStringLiteral("Move %1 items to Trash").arg(trashedNames.size())
+                : QStringLiteral("Move \"%1\" to Trash").arg(QFileInfo(sourcePaths.first()).fileName());
+            u.trashNames = trashedNames;
             pushUndo(std::move(u));
         }
-        clearOperationError();
+        if (hadError && !firstErr.isEmpty()) setOperationError(firstErr);
+        else clearOperationError();
         refresh();
-        return true;
+        return !hadError;
     }
-    const QString err = QString::fromStdString(res.error_message);
-    tinexus::log::warn("[files] Failed to move item: {}", res.error_message);
-    setOperationError(err);
-    return false;
+
+    // Fast synchronous path for unconflicted same-volume atomic Move
+    if (action == 1) {
+        bool canFastMove = !m_isOperating;
+        if (canFastMove) {
+            for (const QString& rawSrc : sourcePaths) {
+                const QFileInfo sfi(QDir::cleanPath(rawSrc));
+                if (!areSameVolume(sfi.absolutePath(), cleanTarget) ||
+                    QFileInfo::exists(QDir(cleanTarget).filePath(sfi.fileName()))) {
+                    canFastMove = false;
+                    break;
+                }
+            }
+        }
+        if (canFastMove) {
+            std::vector<std::pair<QString, QString>> movedPairs;
+            bool allOk = true;
+            QString firstErr;
+            for (const QString& rawSrc : sourcePaths) {
+                const QString cleanSrc = QDir::cleanPath(rawSrc);
+                const QString origParent = QFileInfo(cleanSrc).absolutePath();
+                auto res = FileOperations::move_path(cleanSrc.toStdString(), cleanTarget.toStdString());
+                if (res.success && res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
+                    movedPairs.push_back({QString::fromStdString(res.resulting_path.string()), origParent});
+                } else if (!res.success) {
+                    allOk = false;
+                    if (firstErr.isEmpty()) firstErr = QString::fromStdString(res.error_message);
+                }
+            }
+            if (!movedPairs.empty()) {
+                UndoEntry u;
+                u.kind = UndoEntry::Kind::Move;
+                u.label = movedPairs.size() > 1
+                    ? QStringLiteral("Move %1 items").arg(movedPairs.size())
+                    : QStringLiteral("Move \"%1\"").arg(QFileInfo(movedPairs.front().first).fileName());
+                u.movedPairs = std::move(movedPairs);
+                pushUndo(std::move(u));
+            }
+            if (allOk) clearOperationError();
+            else if (!firstErr.isEmpty()) setOperationError(firstErr);
+            refresh();
+            return allOk;
+        }
+    }
+
+    std::vector<std::filesystem::path> srcFs;
+    srcFs.reserve(static_cast<size_t>(sourcePaths.size()));
+    for (const QString& p : sourcePaths) {
+        srcFs.emplace_back(QDir::cleanPath(p).toStdString());
+    }
+    const QString opTitle = (action == 1)
+        ? (srcFs.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcFs.size()) : QStringLiteral("Moving item..."))
+        : (srcFs.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcFs.size()) : QStringLiteral("Copying item..."));
+    return startTransferWorker(srcFs, cleanTarget.toStdString(), action == 1, opTitle);
+}
+
+int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifiers, QObject* sourceObj) {
+    if (paths.isEmpty() || m_isDragging) return Qt::IgnoreAction;
+
+    QList<QUrl> urls;
+    QStringList cleanPaths;
+    for (const QString& raw : paths) {
+        const QString clean = QDir::cleanPath(raw);
+        if (clean.isEmpty() || (!QFileInfo::exists(clean) && !QFileInfo(clean).isSymLink())) continue;
+        cleanPaths.append(clean);
+        urls.append(QUrl::fromLocalFile(clean));
+    }
+    if (cleanPaths.isEmpty()) return Qt::IgnoreAction;
+
+    auto resolveSvgFile = [](const QString& iconRel) -> QString {
+        const QString envRoot = qEnvironmentVariable("TINEXUS_FILE_ICONS_DIR");
+        const QStringList roots = {
+            envRoot,
+            QStringLiteral("/usr/share/tinexus/icons/tinexus-file-icons"),
+            QStringLiteral("/workspace/assets/icons/tinexus-file-icons")
+        };
+        for (const QString& r : roots) {
+            if (r.isEmpty()) continue;
+            const QString cand = r + QLatin1Char('/') + iconRel + QStringLiteral(".svg");
+            if (QFileInfo::exists(cand)) return cand;
+        }
+        return QString();
+    };
+
+    const QFileInfo firstInfo(cleanPaths.first());
+    QString iconKind;
+    QString iconName;
+    QString kindLabel;
+    classify_file_entry(firstInfo, homePath(), iconKind, iconName, kindLabel);
+
+    // Render crisp multi-item drag badge pixmap for Wayland wl_surface drag icon
+    const int count = static_cast<int>(cleanPaths.size());
+    const QString badgeText = count > 1
+        ? QStringLiteral("%1 items").arg(count)
+        : firstInfo.fileName();
+    QFont badgeFont(QStringLiteral("Inter"), 9, QFont::Medium);
+    QFontMetrics fm(badgeFont);
+    const int labelW = std::min(150, fm.horizontalAdvance(badgeText) + 18);
+    const int pixW = std::max(72, labelW + 24);
+    const int pixH = 72;
+    QPixmap dragPix(pixW, pixH);
+    dragPix.fill(Qt::transparent);
+
+    QPainter painter(&dragPix);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const QString svgPath = resolveSvgFile(iconName.isEmpty() ? QStringLiteral("filetypes/file") : iconName);
+    QPixmap iconPix;
+    if (!svgPath.isEmpty()) {
+        iconPix.load(svgPath);
+    }
+    if (!iconPix.isNull()) {
+        const QPixmap scaled = iconPix.scaled(42, 42, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        painter.drawPixmap((pixW - scaled.width()) / 2, 2, scaled);
+    } else {
+        painter.setBrush(QColor(m_accentColor));
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect((pixW - 36) / 2, 6, 36, 36, 8, 8);
+    }
+
+    const QRect pillRect((pixW - labelW) / 2, 46, labelW, 22);
+    painter.setBrush(count > 1 ? QColor(m_accentColor) : QColor(30, 34, 42, 232));
+    painter.setPen(QPen(QColor(255, 255, 255, 65), 1.0));
+    painter.drawRoundedRect(pillRect, 11, 11);
+    painter.setPen(count > 1 ? QColor(m_accentBtnText) : QColor(245, 247, 250));
+    painter.setFont(badgeFont);
+    const QString elided = fm.elidedText(badgeText, Qt::ElideMiddle, labelW - 12);
+    painter.drawText(pillRect, Qt::AlignCenter, elided);
+    painter.end();
+
+    QObject* owner = sourceObj ? sourceObj : static_cast<QObject*>(this);
+    QDrag* drag = new QDrag(owner);
+    QMimeData* mime = new QMimeData();
+    mime->setUrls(urls);
+    mime->setData(QStringLiteral("application/x-tinexus-paths"), cleanPaths.join(QLatin1Char('\n')).toUtf8());
+    mime->setText(cleanPaths.join(QLatin1Char('\n')));
+    drag->setMimeData(mime);
+    drag->setPixmap(dragPix);
+    drag->setHotSpot(QPoint(pixW / 2, 24));
+
+    const unsigned int initModsU = static_cast<unsigned int>(initialModifiers);
+    const Qt::DropAction defaultAct = (initModsU & static_cast<unsigned int>(Qt::ControlModifier))
+        ? Qt::CopyAction
+        : Qt::MoveAction;
+
+    m_isDragging = true;
+    emit isDraggingChanged();
+    const Qt::DropAction result = drag->exec(Qt::CopyAction | Qt::MoveAction, defaultAct);
+    m_isDragging = false;
+    emit isDraggingChanged();
+    return static_cast<int>(result);
 }
 
 bool FilesBridge::duplicateItem(const QString& path) {
@@ -1938,6 +2287,28 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
 
     const std::filesystem::path destDirFs = destDir.toStdString();
     const bool isCut = m_clipboardIsCut;
+    const QString opTitle = isCut
+        ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
+        : (srcPaths.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcPaths.size()) : QStringLiteral("Copying item..."));
+
+    if (isCut) {
+        m_clipboardPaths.clear();
+        m_clipboardIsCut = false;
+        emit clipboardChanged();
+    }
+
+    return startTransferWorker(srcPaths, destDirFs, isCut, opTitle);
+}
+
+bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& srcPaths,
+                                      const std::filesystem::path& destDirFs,
+                                      bool isCut,
+                                      const QString& opTitle) {
+    if (srcPaths.empty() || destDirFs.empty()) return false;
+    if (m_isOperating) {
+        setOperationError(QStringLiteral("Another file transfer is already in progress."));
+        return false;
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_conflictMutex);
@@ -1952,17 +2323,13 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
     m_bytesTransferred = 0;
     m_totalBytes = 0;
     m_operationSpeedStr.clear();
-    m_currentOperationName = isCut
-        ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
-        : (srcPaths.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcPaths.size()) : QStringLiteral("Copying item..."));
+    m_currentOperationName = opTitle.isEmpty()
+        ? (isCut
+            ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
+            : (srcPaths.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcPaths.size()) : QStringLiteral("Copying item...")))
+        : opTitle;
     emit operationStateChanged();
     emit operationProgressChanged();
-
-    if (isCut) {
-        m_clipboardPaths.clear();
-        m_clipboardIsCut = false;
-        emit clipboardChanged();
-    }
 
     if (m_workerThread.joinable()) {
         m_workerThread.join();

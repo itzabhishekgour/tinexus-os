@@ -12,6 +12,7 @@
 #include <QtCore/QSocketNotifier>
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <sys/inotify.h>
 #include <unistd.h>
 #include <vector>
@@ -86,6 +87,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
+    Q_PROPERTY(bool isDragging READ isDragging NOTIFY isDraggingChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -208,6 +210,18 @@ public:
     Q_INVOKABLE bool commitInlineRename(const QString& newName);
     Q_INVOKABLE void cancelInlineRename();
     Q_INVOKABLE bool moveItem(const QString& srcPath, const QString& destDir);
+    // Phase 4B: Drag and Drop (cross-window, Wayland, same/cross-volume, Trash, Undo)
+    bool isDragging() const { return m_isDragging; }
+    Q_INVOKABLE bool isPathOrDescendant(const QString& candidateChild, const QString& potentialAncestor) const;
+    Q_INVOKABLE bool areSameVolume(const QString& pathA, const QString& pathB) const;
+    Q_INVOKABLE QStringList urlsToLocalPaths(const QList<QUrl>& urls) const;
+    Q_INVOKABLE int resolveDropAction(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1) const;
+    Q_INVOKABLE bool canDropUrls(const QList<QUrl>& urls, const QString& targetDir, int modifiers = -1) const;
+    Q_INVOKABLE bool canDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1) const;
+    Q_INVOKABLE bool performDrop(const QList<QUrl>& urls, const QString& targetDir, int modifiers = -1, int explicitAction = -1);
+    Q_INVOKABLE bool performDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1, int explicitAction = -1);
+    Q_INVOKABLE QString dropActionLabel(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1) const;
+    Q_INVOKABLE int beginExternalDrag(const QStringList& paths, int initialModifiers = 0, QObject* sourceObj = nullptr);
     Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
     Q_INVOKABLE bool deleteSelected(bool confirmedPermanent = false);
     Q_INVOKABLE bool restoreItem(const QString& path);
@@ -300,6 +314,7 @@ signals:
     // Phase 4 signals
     void tabsChanged();
     void activeTabIndexChanged();
+    void isDraggingChanged();
 
 private:
     void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
@@ -310,6 +325,11 @@ private:
     void recordCurrentFolderPref();
     void setOperationError(const QString& error);
     bool renameItemInternal(const QString& oldPath, const QString& newName, bool recordUndo);
+    bool startTransferWorker(const std::vector<std::filesystem::path>& srcPaths,
+                             const std::filesystem::path& destDirFs,
+                             bool isMove,
+                             const QString& opTitle = QString());
+    QString trashFilesPath() const;
 
     struct UndoEntry {
         enum class Kind { Rename, Move, CopyCreated, Trash };
@@ -412,6 +432,7 @@ private:
     std::vector<TabInfo> m_tabs;
     int m_activeTabIndex{0};
     int m_nextTabId{0};
+    bool m_isDragging{false};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};

@@ -234,6 +234,100 @@ Window {
     }
 
     property string typeJumpBuffer: ""
+    property string dndHoverTarget: ""
+    property string dndActionHint: ""
+    property bool dndDropAllowed: false
+    property int dndAutoScrollDir: 0
+
+    function extractDropPaths(dragObj) {
+        if (!dragObj || typeof bridge === "undefined") return [];
+        if (dragObj.hasUrls && dragObj.urls && dragObj.urls.length > 0) {
+            var uList = [];
+            for (var i = 0; i < dragObj.urls.length; ++i) uList.push(dragObj.urls[i]);
+            var resolved = bridge.urlsToLocalPaths(uList);
+            if (resolved && resolved.length > 0) return resolved;
+        }
+        var raw = "";
+        if (typeof dragObj.getDataAsString === "function") {
+            raw = dragObj.getDataAsString("application/x-tinexus-paths");
+            if (!raw || raw.length === 0) raw = dragObj.getDataAsString("text/uri-list");
+            if (!raw || raw.length === 0) raw = dragObj.getDataAsString("text/plain");
+        }
+        if ((!raw || raw.length === 0) && dragObj.text) raw = dragObj.text;
+        if (raw && raw.length > 0) {
+            var lines = raw.split(/\r?\n/);
+            var out = [];
+            for (var j = 0; j < lines.length; ++j) {
+                var ln = lines[j].trim();
+                if (!ln || ln.indexOf("#") === 0) continue;
+                if (ln.indexOf("file://") === 0) ln = decodeURIComponent(ln.slice(7));
+                out.push(ln);
+            }
+            if (out.length > 0) return out;
+        }
+        if (dragObj.source && dragObj.source.draggedPaths && dragObj.source.draggedPaths.length > 0) {
+            return dragObj.source.draggedPaths;
+        }
+        if (dragObj.source && dragObj.source.draggedPath && dragObj.source.draggedPath !== "") {
+            return [dragObj.source.draggedPath];
+        }
+        return [];
+    }
+
+    function clearDndHover() {
+        dndHoverTarget = "";
+        dndActionHint = "";
+        dndDropAllowed = false;
+        dndAutoScrollDir = 0;
+    }
+
+    function startItemDrag(pressedPath, modifiers, sourceObj) {
+        if (typeof bridge === "undefined" || !pressedPath || pressedPath === "") return;
+        var dragPaths;
+        if (bridge.isSelected(pressedPath)) {
+            dragPaths = bridge.selectedPaths.slice();
+        } else {
+            bridge.selectItem(pressedPath);
+            dragPaths = [pressedPath];
+        }
+        if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
+        Qt.callLater(function() {
+            if (typeof bridge !== "undefined") {
+                bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
+                rootWindow.clearDndHover();
+            }
+        });
+    }
+
+    function updateDragAutoScroll(localYInViewport) {
+        if (localYInViewport >= 0 && localYInViewport < 34) {
+            dndAutoScrollDir = -1;
+        } else if (localYInViewport > viewportArea.height - 34 && localYInViewport <= viewportArea.height) {
+            dndAutoScrollDir = 1;
+        } else {
+            dndAutoScrollDir = 0;
+        }
+    }
+
+    Timer {
+        id: dndScrollTimer
+        interval: 40
+        repeat: true
+        running: rootWindow.dndAutoScrollDir !== 0
+        onTriggered: {
+            if (typeof bridge === "undefined") {
+                rootWindow.dndAutoScrollDir = 0;
+                return;
+            }
+            var m = bridge.currentViewMode;
+            var flick = null;
+            if (m === 0) flick = gridViewComp.grid;
+            else if (m === 1) flick = listViewComp.listView;
+            if (!flick) return;
+            var maxY = Math.max(0, flick.contentHeight - flick.height);
+            flick.contentY = Math.max(0, Math.min(maxY, flick.contentY + (rootWindow.dndAutoScrollDir * 18)));
+        }
+    }
     Timer {
         id: typeJumpResetTimer
         interval: 900
@@ -796,6 +890,71 @@ Window {
 
                         onReleased: function(mouse) {
                             viewportArea.endRubberBand(bgMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                        }
+                    }
+
+                    DropArea {
+                        id: viewportBgDropArea
+                        anchors.fill: parent
+                        z: 1
+                        function evaluateHover(drag) {
+                            if (typeof bridge === "undefined") {
+                                drag.accepted = false;
+                                return false;
+                            }
+                            rootWindow.updateDragAutoScroll(drag.y);
+                            var paths = rootWindow.extractDropPaths(drag);
+                            if (!paths || paths.length === 0) {
+                                drag.accepted = false;
+                                rootWindow.clearDndHover();
+                                return false;
+                            }
+                            var allowed = bridge.canDropPaths(paths, bridge.currentPath, -1);
+                            rootWindow.dndHoverTarget = bridge.currentPath;
+                            rootWindow.dndDropAllowed = allowed;
+                            rootWindow.dndActionHint = allowed ? bridge.dropActionLabel(paths, bridge.currentPath, -1) : "Cannot drop here";
+                            drag.accepted = allowed;
+                            return allowed;
+                        }
+                        onEntered: function(drag) { evaluateHover(drag); }
+                        onPositionChanged: function(drag) { evaluateHover(drag); }
+                        onExited: {
+                            if (rootWindow.dndHoverTarget === (typeof bridge !== "undefined" ? bridge.currentPath : "")) {
+                                rootWindow.clearDndHover();
+                            } else {
+                                rootWindow.dndAutoScrollDir = 0;
+                            }
+                        }
+                        onDropped: function(drop) {
+                            var paths = rootWindow.extractDropPaths(drop);
+                            rootWindow.clearDndHover();
+                            if (typeof bridge !== "undefined" && paths && paths.length > 0 && bridge.performDropPaths(paths, bridge.currentPath, -1)) {
+                                drop.acceptProposedAction();
+                            }
+                        }
+                    }
+
+                    // Active Drag & Drop feedback pill
+                    Rectangle {
+                        visible: rootWindow.dndActionHint !== ""
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 12
+                        z: 997
+                        radius: 8
+                        height: 26
+                        width: dndPillLbl.implicitWidth + 24
+                        color: rootWindow.dndDropAllowed ? rootWindow.menuBg : "#3D181C"
+                        border.color: rootWindow.dndDropAllowed ? rootWindow.accentColor : "#FF453A"
+                        border.width: 1
+
+                        Text {
+                            id: dndPillLbl
+                            anchors.centerIn: parent
+                            text: rootWindow.dndActionHint
+                            color: rootWindow.dndDropAllowed ? rootWindow.textPrimary : "#FF8A80"
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
                         }
                     }
 

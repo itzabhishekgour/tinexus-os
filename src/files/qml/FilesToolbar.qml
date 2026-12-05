@@ -305,7 +305,24 @@ Rectangle {
                                     height: 22
                                     radius: 5
                                     anchors.verticalCenter: parent.verticalCenter
-                                    color: crumbMouse.containsMouse ? appWin.hoverBg : "transparent"
+                                    color: crumbDropTarget.activeDragHover
+                                           ? (crumbDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                                           : (crumbMouse.containsMouse ? appWin.hoverBg : "transparent")
+                                    border.color: crumbDropTarget.activeDragHover
+                                                  ? (crumbDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                                                  : "transparent"
+                                    border.width: crumbDropTarget.activeDragHover ? 1.5 : 0
+
+                                    FolderDropTarget {
+                                        id: crumbDropTarget
+                                        anchors.fill: parent
+                                        z: 2
+                                        enabled: !modelData.isEllipsis && Boolean(modelData.path && modelData.path.length > 0)
+                                        appWin: toolbarRoot.appWin
+                                        targetPath: modelData.path || ""
+                                        enableSpringLoad: !modelData.isLast && !modelData.isEllipsis
+                                        useSpringOpenItem: false
+                                    }
 
                                     Text {
                                         id: crumbLbl

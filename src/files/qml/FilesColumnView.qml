@@ -115,28 +115,29 @@ RowLayout {
                             readonly property bool isColCursor: (typeof bridge !== "undefined" && bridge.getColumnSelectedIndex(colIdx) === index)
                             readonly property bool isItemSelected: (typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path)))
                             readonly property bool isSelected: isColCursor || isItemSelected
-                            color: isSelected
-                                   ? appWin.selectedBg
-                                   : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                            color: colDropTarget.activeDragHover
+                                   ? (colDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                                   : (isSelected ? appWin.selectedBg : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                            border.color: colDropTarget.activeDragHover
+                                          ? (colDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                                          : "transparent"
+                            border.width: colDropTarget.activeDragHover ? 2 : 0
                             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
-                            DropArea {
+                            FolderDropTarget {
+                                id: colDropTarget
                                 anchors.fill: parent
-                                enabled: modelData.isDir
-                                onDropped: function(drop) {
-                                    var src = drop.getDataAsString("text/plain");
-                                    if (src && src !== modelData.path && typeof bridge !== "undefined") {
-                                        bridge.moveItem(src, modelData.path);
+                                z: 4
+                                enabled: modelData.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
+                                appWin: columnsRoot.appWin
+                                targetPath: modelData.path || ""
+                                enableSpringLoad: modelData.isDir === true
+                                openTargetOnSpring: false
+                                onSpringTriggered: {
+                                    if (typeof bridge !== "undefined") {
+                                        bridge.openColumnItem(colIdx, index);
                                     }
                                 }
-                            }
-
-                            Item {
-                                id: dragItem
-                                property string draggedPath: modelData.path
-                                Drag.active: cMouse.drag.active
-                                Drag.source: dragItem
-                                Drag.mimeData: { "text/plain": modelData.path }
                             }
 
                             RowLayout {
@@ -197,12 +198,29 @@ RowLayout {
                                 enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                drag.target: (pressedButtons & Qt.LeftButton) ? dragItem : null
-                                drag.axis: Drag.XAndYAxis
+                                property real pressX: 0
+                                property real pressY: 0
+                                property bool dragArmed: false
 
-                                onReleased: function() {
-                                    if (dragItem.Drag.active) dragItem.Drag.drop();
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        pressX = mouse.x;
+                                        pressY = mouse.y;
+                                        dragArmed = true;
+                                    }
                                 }
+
+                                onPositionChanged: function(mouse) {
+                                    if (dragArmed && (pressedButtons & Qt.LeftButton)) {
+                                        if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
+                                            dragArmed = false;
+                                            appWin.startItemDrag(modelData.path, mouse.modifiers, cMouse);
+                                        }
+                                    }
+                                }
+
+                                onReleased: dragArmed = false
+                                onCanceled: dragArmed = false
 
                                 onClicked: function(mouse) {
                                     appWin.closeAllToolbarPopups();

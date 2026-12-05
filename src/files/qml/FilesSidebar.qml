@@ -69,10 +69,27 @@ Rectangle {
                         anchors.fill: parent
                         radius: 7
                         readonly property bool isCurrent: typeof bridge !== "undefined" && bridge.currentPath === modelData.path
-                        color: sidebarItemRect.isCurrent
-                               ? appWin.selectedBg
-                               : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                        color: sidebarDropTarget.activeDragHover
+                               ? (sidebarDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                               : (sidebarItemRect.isCurrent
+                                  ? appWin.selectedBg
+                                  : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                        border.color: sidebarDropTarget.activeDragHover
+                                      ? (sidebarDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                                      : "transparent"
+                        border.width: sidebarDropTarget.activeDragHover ? 2 : 0
                         Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                        FolderDropTarget {
+                            id: sidebarDropTarget
+                            anchors.fill: parent
+                            z: 2
+                            enabled: !modelData.isHeader && Boolean(modelData.path && modelData.path.length > 0)
+                            appWin: sidebarRoot.appWin
+                            targetPath: modelData.path || ""
+                            enableSpringLoad: modelData.iconName !== "sidebar/trash"
+                            useSpringOpenItem: false
+                        }
 
                         MouseArea {
                             id: sbMouse

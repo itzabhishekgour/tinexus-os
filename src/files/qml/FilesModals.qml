@@ -829,7 +829,7 @@ Item {
             }
 
             // Telemetry label: % and speed
-            Row {
+            RowLayout {
                 width: parent.width
 
                 Text {
@@ -842,10 +842,9 @@ Item {
                     font.pixelSize: 10
                 }
 
-                Item { Layout.fillWidth: true; width: 10 }
+                Item { Layout.fillWidth: true }
 
                 Text {
-                    anchors.right: parent.right
                     text: typeof bridge !== "undefined" && bridge.operationSpeedStr !== "" ? bridge.operationSpeedStr : ""
                     color: appWin.successColor
                     font.pixelSize: 10

@@ -248,11 +248,28 @@ Item {
             delegate: Rectangle {
                 width: listView.width
                 height: 34
+                radius: 6
                 readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
-                color: isSelected
-                       ? appWin.selectedBg
-                       : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent"))
+                color: listDropTarget.activeDragHover
+                       ? (listDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                       : (isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent")))
+                border.color: listDropTarget.activeDragHover
+                              ? (listDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                              : "transparent"
+                border.width: listDropTarget.activeDragHover ? 2 : 0
                 Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                FolderDropTarget {
+                    id: listDropTarget
+                    anchors.fill: parent
+                    z: 4
+                    enabled: model.isDir === true && typeof bridge !== "undefined" && !bridge.isInTrash
+                    appWin: listRoot.appWin
+                    viewportArea: listRoot.viewportArea
+                    targetPath: model.path || ""
+                    enableSpringLoad: model.isDir === true
+                    useSpringOpenItem: true
+                }
 
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -376,6 +393,26 @@ Item {
                     enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
+                    property real pressX: 0
+                    property real pressY: 0
+                    property bool dragArmed: false
+                    onPressed: function(mouse) {
+                        if (mouse.button === Qt.LeftButton) {
+                            pressX = mouse.x;
+                            pressY = mouse.y;
+                            dragArmed = true;
+                        }
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (dragArmed && (pressedButtons & Qt.LeftButton)) {
+                            if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
+                                dragArmed = false;
+                                appWin.startItemDrag(model.path, mouse.modifiers, rowMouse);
+                            }
+                        }
+                    }
+                    onReleased: dragArmed = false
+                    onCanceled: dragArmed = false
                     onClicked: function(mouse) {
                         appWin.closeAllToolbarPopups();
                         listRoot.viewportArea.forceActiveFocus();

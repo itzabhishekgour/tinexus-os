@@ -11,8 +11,12 @@ TrashManager& TrashManager::instance() noexcept {
 }
 
 std::filesystem::path TrashManager::get_trash_dir() const {
+    const char* xdg_data = std::getenv("XDG_DATA_HOME");
+    if (xdg_data && *xdg_data) {
+        return std::filesystem::path(xdg_data) / "Trash";
+    }
     const char* home = std::getenv("HOME");
-    std::filesystem::path base = home ? std::filesystem::path(home) : std::filesystem::path("/home/user");
+    std::filesystem::path base = (home && *home) ? std::filesystem::path(home) : std::filesystem::path("/home/user");
     return base / ".local/share/Trash";
 }
 
