@@ -126,8 +126,8 @@ public:
     QString selectionLeadPath() const { return m_selectionLeadPath; }
     QStringList selectedPaths() const { return m_selectedPaths; }
     int selectedCount() const { return static_cast<int>(m_selectedPaths.size()); }
-    void selectItem(const QString& path);
-    void setSelectedPaths(const QStringList& paths);
+    Q_INVOKABLE void selectItem(const QString& path);
+    Q_INVOKABLE void setSelectedPaths(const QStringList& paths);
     QVariantMap selectedItemDetails() const;
     bool hasClipboard() const { return !m_clipboardPaths.isEmpty(); }
     int clipboardCount() const { return static_cast<int>(m_clipboardPaths.size()); }
@@ -167,7 +167,7 @@ public:
     QString addressError() const { return m_addressError; }
     Q_INVOKABLE void clearAddressError();
     bool previewVisible() const { return m_previewVisible; }
-    void setPreviewVisible(bool visible);
+    Q_INVOKABLE void setPreviewVisible(bool visible);
     Q_INVOKABLE void togglePreview();
     Q_INVOKABLE QVariantMap getOpenWithApps(const QString& path);
     Q_INVOKABLE bool openWithApp(const QString& path, const QString& execCmd,

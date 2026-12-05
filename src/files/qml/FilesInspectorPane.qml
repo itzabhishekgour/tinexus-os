@@ -10,7 +10,7 @@ Rectangle {
     required property var appWin
 
     readonly property bool active: typeof bridge !== "undefined" && bridge.previewVisible
-    Layout.preferredWidth: active ? Math.min(260, Math.max(210, Math.round(appWin.width * 0.27))) : 0
+    Layout.preferredWidth: active ? Math.min(254, Math.max(212, Math.round(appWin.width * 0.25))) : 0
     Layout.fillHeight: true
     visible: active
     clip: true
@@ -27,6 +27,10 @@ Rectangle {
     readonly property var details: typeof bridge !== "undefined" ? bridge.selectedItemDetails : null
     readonly property int selCount: typeof bridge !== "undefined" ? bridge.selectedCount : 0
     readonly property bool isImage: universalInspector.details && universalInspector.details.iconKind === "image"
+    readonly property bool isMediaThumb: universalInspector.details &&
+                                         (universalInspector.details.iconKind === "image" ||
+                                          universalInspector.details.iconKind === "pdf" ||
+                                          universalInspector.details.iconKind === "video")
     readonly property bool isTextLike: universalInspector.details && !universalInspector.details.isDir && !universalInspector.isImage &&
                                        (universalInspector.details.iconKind === "code" ||
                                         universalInspector.details.iconKind === "text" ||
@@ -57,9 +61,9 @@ Rectangle {
             RowLayout {
                 width: parent.width
                 Text {
-                    text: "PREVIEW INSPECTOR"
-                    color: appWin.textMuted
-                    font.pixelSize: 10
+                    text: "Preview"
+                    color: appWin.textSecondary
+                    font.pixelSize: 11
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
                 }
@@ -150,22 +154,28 @@ Rectangle {
                 spacing: 8
                 visible: universalInspector.selCount <= 1
 
+                // Clean, native preview stage (framed only for real media/text previews)
                 Rectangle {
                     width: parent.width
-                    height: 92
+                    height: (universalInspector.isMediaThumb || universalInspector.hasTextSnippet) ? 124 : 84
                     radius: 8
-                    color: appWin.inputBg
-                    border.color: appWin.borderSubtle
-                    border.width: 1
+                    color: (universalInspector.isMediaThumb || universalInspector.hasTextSnippet)
+                           ? Qt.rgba(appWin.textPrimary.r, appWin.textPrimary.g, appWin.textPrimary.b, appWin.isDark ? 0.05 : 0.035)
+                           : "transparent"
+                    border.color: (universalInspector.isMediaThumb || universalInspector.hasTextSnippet) ? appWin.borderSubtle : "transparent"
+                    border.width: (universalInspector.isMediaThumb || universalInspector.hasTextSnippet) ? 1 : 0
                     clip: true
 
                     Image {
+                        id: inspThumbImg
                         anchors.centerIn: parent
-                        width: Math.min(parent.width - 16, 160)
-                        height: Math.min(parent.height - 12, 80)
+                        width: Math.min(parent.width - 12, 196)
+                        height: parent.height - 12
                         fillMode: Image.PreserveAspectFit
-                        source: universalInspector.isImage ? ("file://" + universalInspector.details.path) : ""
-                        visible: universalInspector.isImage
+                        source: (universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
+                                ? ("image://thumb/" + encodeURIComponent(universalInspector.details.path))
+                                : ""
+                        visible: universalInspector.isMediaThumb && status === Image.Ready
                         asynchronous: true
                         cache: true
                     }
@@ -173,7 +183,7 @@ Rectangle {
                     Text {
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: !universalInspector.isImage && universalInspector.hasTextSnippet
+                        visible: !universalInspector.isMediaThumb && universalInspector.hasTextSnippet
                         text: universalInspector.textSnippet
                         color: appWin.textSecondary
                         font.family: "Monospace"
@@ -187,10 +197,11 @@ Rectangle {
                         anchors.centerIn: parent
                         iconKind: (universalInspector.details && universalInspector.details.iconKind) ? universalInspector.details.iconKind : "file"
                         iconName: (universalInspector.details && universalInspector.details.iconName) ? universalInspector.details.iconName : ""
+                        filePath: (universalInspector.details && universalInspector.details.path) ? universalInspector.details.path : ""
                         isDir: universalInspector.details ? (universalInspector.details.isDir === true) : false
                         isSymLink: universalInspector.details ? (universalInspector.details.isSymLink === true) : false
-                        iconSize: 54
-                        visible: !universalInspector.isImage && !universalInspector.hasTextSnippet
+                        iconSize: 64
+                        visible: (!universalInspector.isMediaThumb || inspThumbImg.status !== Image.Ready) && !universalInspector.hasTextSnippet
                     }
 
                     MouseArea {
@@ -201,14 +212,32 @@ Rectangle {
                     }
                 }
 
-                Text {
-                    text: (universalInspector.details && universalInspector.details.name) ? universalInspector.details.name : "No Selection"
-                    color: appWin.textPrimary
-                    font.pixelSize: 14
-                    font.bold: true
-                    elide: Text.ElideMiddle
+                Column {
                     width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
+                    spacing: 2
+
+                    Text {
+                        text: (universalInspector.details && universalInspector.details.name) ? universalInspector.details.name : "No Selection"
+                        color: appWin.textPrimary
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+
+                    Text {
+                        visible: Boolean(universalInspector.details && universalInspector.details.path)
+                        text: universalInspector.details
+                              ? ((universalInspector.details.kind || "File") +
+                                 (universalInspector.details.sizeStr ? (" · " + universalInspector.details.sizeStr) : ""))
+                              : ""
+                        color: appWin.textSecondary
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                    }
                 }
 
                 Rectangle {
@@ -220,77 +249,96 @@ Rectangle {
                 Grid {
                     columns: 2
                     width: parent.width
-                    rowSpacing: 4
+                    rowSpacing: 5
                     columnSpacing: 8
-                    readonly property real valW: Math.max(80, parent.width - 78)
+                    readonly property real valW: Math.max(80, parent.width - 70)
 
-                    Text { text: "Kind:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
+                    Text { text: "Kind"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
                     Text { text: universalInspector.details ? (universalInspector.details.kind || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
 
-                    Text { text: "Size:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
+                    Text { text: "Size"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
                     Text { text: universalInspector.details ? (universalInspector.details.sizeStr || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
 
-                    Text { text: "Created:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
+                    Text { text: "Created"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
                     Text { text: (universalInspector.details && universalInspector.details.created) ? universalInspector.details.created : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
 
-                    Text { text: "Modified:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
+                    Text { text: "Modified"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
                     Text { text: universalInspector.details ? (universalInspector.details.modified || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
 
-                    Text { text: "Permissions:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
-                    Text { text: (universalInspector.details && universalInspector.details.permissions) ? universalInspector.details.permissions : "--"; color: appWin.textPrimary; font.pixelSize: 11; font.family: "Monospace"; elide: Text.ElideRight; width: parent.valW }
-
-                    Text { text: "Owner:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
-                    Text { text: (universalInspector.details && universalInspector.details.owner) ? (universalInspector.details.owner + (universalInspector.details.group ? " (" + universalInspector.details.group + ")" : "")) : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideRight; width: parent.valW }
-
-                    Text { text: "Where:"; color: appWin.textMuted; font.pixelSize: 11; font.weight: Font.Medium; width: 70 }
-                    Text { text: (universalInspector.details && universalInspector.details.fullPath) ? universalInspector.details.fullPath : "--"; color: appWin.textMuted; font.pixelSize: 10; elide: Text.ElideMiddle; width: parent.valW }
+                    Text { text: "Where"; color: appWin.textMuted; font.pixelSize: 11; width: 62 }
+                    Text { text: (universalInspector.details && universalInspector.details.fullPath) ? universalInspector.details.fullPath : "--"; color: appWin.textSecondary; font.pixelSize: 10; elide: Text.ElideMiddle; width: parent.valW }
                 }
 
-                Rectangle {
-                    width: parent.width; height: 28; radius: 6
-                    color: appWin.accentColor
+                // Compact native secondary action row (replaces oversized full-width CTA button)
+                RowLayout {
+                    width: parent.width
+                    spacing: 6
                     visible: Boolean(universalInspector.details && universalInspector.details.path && universalInspector.details.path !== "")
-                    Text { anchors.centerIn: parent; text: "Open"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
-                    MouseArea {
-                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (universalInspector.details && typeof bridge !== "undefined") {
-                                bridge.openItem(universalInspector.details.path, universalInspector.details.isDir);
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 26; radius: 6
+                        color: inspOpenMouse.pressed ? appWin.pressBg : (inspOpenMouse.containsMouse ? appWin.hoverBg : appWin.inputBg)
+                        border.color: appWin.borderSubtle; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Open"; color: appWin.textPrimary; font.pixelSize: 11; font.weight: Font.Medium }
+                        MouseArea {
+                            id: inspOpenMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (universalInspector.details && typeof bridge !== "undefined") {
+                                    bridge.openItem(universalInspector.details.path, universalInspector.details.isDir);
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 26; radius: 6
+                        color: inspInfoMouse.pressed ? appWin.pressBg : (inspInfoMouse.containsMouse ? appWin.hoverBg : appWin.inputBg)
+                        border.color: appWin.borderSubtle; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Properties"; color: appWin.textPrimary; font.pixelSize: 11; font.weight: Font.Medium }
+                        MouseArea {
+                            id: inspInfoMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (universalInspector.details) appWin.openGetInfo(universalInspector.details.path);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 26; height: 26; radius: 6
+                        color: inspTrashMouse.pressed ? appWin.pressBg : (inspTrashMouse.containsMouse ? Qt.rgba(1, 0.27, 0.23, 0.14) : appWin.inputBg)
+                        border.color: appWin.borderSubtle; border.width: 1
+                        ToolTip.visible: inspTrashMouse.containsMouse
+                        ToolTip.text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
+                        ToolTip.delay: 350
+                        TinexusVectorIcon {
+                            anchors.centerIn: parent
+                            name: (typeof bridge !== "undefined" && bridge.isInTrash) ? "actions/empty-trash" : "actions/delete"
+                            size: 13
+                            color: appWin.errorColor
+                        }
+                        MouseArea {
+                            id: inspTrashMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (universalInspector.details && typeof bridge !== "undefined") {
+                                    if (bridge.isInTrash) appWin.requestPermanentDeleteSingle(universalInspector.details.path);
+                                    else bridge.deleteItem(universalInspector.details.path);
+                                }
                             }
                         }
                     }
                 }
 
                 Rectangle {
-                    width: parent.width; height: 28; radius: 6
-                    color: appWin.hoverBg
+                    width: parent.width; height: 26; radius: 6
+                    color: inspOwMouse.pressed ? appWin.pressBg : (inspOwMouse.containsMouse ? appWin.hoverBg : appWin.inputBg)
                     border.color: appWin.borderSubtle; border.width: 1
                     visible: Boolean(universalInspector.details && universalInspector.details.path && universalInspector.details.path !== "" && !universalInspector.details.isDir)
                     Text { anchors.centerIn: parent; text: "Open With..."; color: appWin.textPrimary; font.pixelSize: 11 }
                     MouseArea {
-                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        id: inspOwMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: appWin.openOpenWithDialog(universalInspector.details.path)
-                    }
-                }
-
-                Rectangle {
-                    width: parent.width; height: 28; radius: 6
-                    color: appWin.hoverBg
-                    border.color: appWin.borderSubtle; border.width: 1
-                    visible: Boolean(universalInspector.details && universalInspector.details.path && universalInspector.details.path !== "")
-                    Text {
-                        anchors.centerIn: parent
-                        text: (typeof bridge !== "undefined" && bridge.isInTrash) ? "Delete Permanently" : "Move to Trash"
-                        color: appWin.errorColor; font.pixelSize: 11
-                    }
-                    MouseArea {
-                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (universalInspector.details && typeof bridge !== "undefined") {
-                                if (bridge.isInTrash) appWin.requestPermanentDeleteSingle(universalInspector.details.path);
-                                else bridge.deleteItem(universalInspector.details.path);
-                            }
-                        }
                     }
                 }
             }

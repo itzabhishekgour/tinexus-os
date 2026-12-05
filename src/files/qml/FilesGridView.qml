@@ -50,17 +50,17 @@ ScrollView {
         }
 
         delegate: Rectangle {
-            width: 102
-            height: 100
-            radius: 10
+            width: 100
+            height: 98
+            radius: 9
             readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
             color: gridDropTarget.activeDragHover
-                   ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                   ? (gridDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.18))
                    : (isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent")))
             border.color: gridDropTarget.activeDragHover
                           ? (gridDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
-                          : "transparent"
-            border.width: gridDropTarget.activeDragHover ? 2 : 0
+                          : (isSelected ? appWin.selectedBorder : "transparent")
+            border.width: gridDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
             FolderDropTarget {
@@ -162,14 +162,18 @@ ScrollView {
                 anchors.fill: parent
                 z: 5
                 hoverEnabled: true
+                preventStealing: true
                 enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                cursorShape: Qt.PointingHandCursor
+                cursorShape: Qt.ArrowCursor
                 property real pressX: 0
                 property real pressY: 0
                 property bool dragArmed: false
+                property bool wasMultiOnPress: false
 
                 onPressed: function(mouse) {
+                    gridScrollRoot.viewportArea.forceActiveFocus();
+                    wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                     if (mouse.button === Qt.LeftButton) {
                         pressX = mouse.x;
                         pressY = mouse.y;
@@ -190,21 +194,8 @@ ScrollView {
                 onCanceled: dragArmed = false
 
                 onClicked: function(mouse) {
-                    appWin.closeAllToolbarPopups();
                     gridScrollRoot.viewportArea.forceActiveFocus();
-                    if (typeof bridge !== "undefined") {
-                        if (mouse.modifiers & Qt.ControlModifier) {
-                            bridge.toggleSelectItem(model.path);
-                        } else if (mouse.modifiers & Qt.ShiftModifier) {
-                            bridge.selectRange(model.path);
-                        } else {
-                            if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
-                                // keep multi-selection intact
-                            } else {
-                                bridge.selectItem(model.path);
-                            }
-                        }
-                    }
+                    appWin.handleItemClick(model.path, mouse.button, mouse.modifiers, wasMultiOnPress);
                     if (mouse.button === Qt.RightButton) {
                         var pt = itemMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                         appWin.contextMenuTarget = model.path;
@@ -213,8 +204,6 @@ ScrollView {
                         appWin.contextMenuX = pt.x;
                         appWin.contextMenuY = pt.y;
                         appWin.contextMenuVisible = true;
-                    } else {
-                        appWin.contextMenuVisible = false;
                     }
                 }
 

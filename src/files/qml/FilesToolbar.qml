@@ -15,7 +15,6 @@ Rectangle {
     property alias searchDebounceTimer: searchDebounceTimer
     property bool compactSearchOpen: false
 
-    readonly property bool compactActions: toolbarRoot.width < 820
     readonly property bool compactSearchMode: toolbarRoot.width < 760
     readonly property bool showExpandedSearch: !compactSearchMode || compactSearchOpen
 
@@ -84,7 +83,7 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 6
 
-        // ── Navigation: Back / Forward / Up ────────────────────────────────
+        // ── Navigation: Back / Forward ───────────────────────────────────────
         Row {
             spacing: 2
             Layout.alignment: Qt.AlignVCenter
@@ -130,24 +129,6 @@ Rectangle {
                     id: fMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     enabled: typeof bridge !== "undefined" && bridge.canGoForward
                     onClicked: { appWin.closeAllToolbarPopups(); bridge.goForward(); }
-                }
-            }
-
-            Rectangle {
-                width: 26; height: 26; radius: 6
-                color: uMouse.pressed ? appWin.pressBg : (uMouse.containsMouse ? appWin.hoverBg : "transparent")
-                ToolTip.visible: uMouse.containsMouse
-                ToolTip.text: "Up (Alt+Up)"
-                ToolTip.delay: 400
-                TinexusVectorIcon {
-                    anchors.centerIn: parent
-                    name: "up"
-                    size: 14
-                    color: appWin.textPrimary
-                }
-                MouseArea {
-                    id: uMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { appWin.closeAllToolbarPopups(); if (typeof bridge !== "undefined") bridge.goUp(); }
                 }
             }
         }
@@ -262,13 +243,43 @@ Rectangle {
                         id: emptyPathClickMouse
                         anchors.fill: parent
                         z: 0
-                        cursorShape: Qt.IBeamCursor
+                        acceptedButtons: Qt.LeftButton
+                        preventStealing: true
+                        cursorShape: Qt.ArrowCursor
+                        property real pressX: 0
+                        property real pressY: 0
+                        property bool dragStarted: false
+                        onPressed: function(mouse) {
+                            pressX = mouse.x;
+                            pressY = mouse.y;
+                            dragStarted = false;
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!dragStarted && (pressedButtons & Qt.LeftButton)) {
+                                if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 5) {
+                                    dragStarted = true;
+                                    appWin.closeAllToolbarPopups();
+                                    appWin.startSystemMove();
+                                }
+                            }
+                        }
                         onClicked: {
-                            appWin.closeAllToolbarPopups();
-                            appWin.addressBarEditMode = true;
-                            addressInput.text = typeof bridge !== "undefined" ? bridge.currentPath : "/";
-                            addressInput.forceActiveFocus();
-                            addressInput.selectAll();
+                            if (!dragStarted) {
+                                appWin.closeAllToolbarPopups();
+                                appWin.addressBarEditMode = true;
+                                addressInput.text = typeof bridge !== "undefined" ? bridge.currentPath : "/";
+                                addressInput.forceActiveFocus();
+                                addressInput.selectAll();
+                            }
+                        }
+                        onDoubleClicked: {
+                            if (!dragStarted) {
+                                if (appWin.visibility === Window.Maximized) {
+                                    appWin.showNormal();
+                                } else {
+                                    appWin.showMaximized();
+                                }
+                            }
                         }
                     }
 
@@ -517,93 +528,32 @@ Rectangle {
             }
         }
 
-        // ── Inline Action Buttons (hidden into Overflow Menu when narrow) ───
-        Row {
-            visible: !toolbarRoot.compactActions && !(toolbarRoot.compactSearchMode && toolbarRoot.compactSearchOpen)
-            spacing: 2
+        // ── Preview Inspector Toggle (kept single clean button) ────────────
+        Rectangle {
+            id: inspectorBtn
+            width: 28; height: 28; radius: 7
+            readonly property bool activePreview: typeof bridge !== "undefined" && bridge.previewVisible
+            color: activePreview ? appWin.selectedBg
+                                 : (prevToggleMouse.pressed ? appWin.pressBg : (prevToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Layout.alignment: Qt.AlignVCenter
-
-            Rectangle {
-                width: 26; height: 26; radius: 6
-                color: newFMouse.pressed ? appWin.pressBg : (newFMouse.containsMouse ? appWin.hoverBg : "transparent")
-                ToolTip.visible: newFMouse.containsMouse
-                ToolTip.text: "New Folder (Ctrl+Shift+N)"
-                ToolTip.delay: 400
-                TinexusVectorIcon {
-                    anchors.centerIn: parent
-                    name: "actions/new-folder"
-                    size: 14
-                    color: appWin.textPrimary
-                }
-                MouseArea {
-                    id: newFMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { appWin.closeAllToolbarPopups(); appWin.newFolderDialogVisible = true; }
-                }
+            ToolTip.visible: prevToggleMouse.containsMouse
+            ToolTip.text: "Toggle Preview Inspector (Ctrl+I)"
+            ToolTip.delay: 400
+            TinexusVectorIcon {
+                anchors.centerIn: parent
+                name: "inspector"
+                size: 14
+                color: parent.activePreview ? appWin.accentColor : appWin.textPrimary
             }
-
-            Rectangle {
-                width: 26; height: 26; radius: 6
-                readonly property bool activeHidden: typeof bridge !== "undefined" && bridge.showHiddenFiles
-                color: activeHidden ? appWin.selectedBg
-                                    : (hidMouse.pressed ? appWin.pressBg : (hidMouse.containsMouse ? appWin.hoverBg : "transparent"))
-                ToolTip.visible: hidMouse.containsMouse
-                ToolTip.text: activeHidden ? "Hide Hidden Files (Ctrl+H)" : "Show Hidden Files (Ctrl+H)"
-                ToolTip.delay: 400
-                TinexusVectorIcon {
-                    anchors.centerIn: parent
-                    name: parent.activeHidden ? "eye" : "eye-off"
-                    size: 14
-                    color: parent.activeHidden ? appWin.accentColor : appWin.textPrimary
-                }
-                MouseArea {
-                    id: hidMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { appWin.closeAllToolbarPopups(); if (typeof bridge !== "undefined") bridge.toggleHiddenFiles(); }
-                }
-            }
-
-            Rectangle {
-                width: 26; height: 26; radius: 6
-                readonly property bool activePreview: typeof bridge !== "undefined" && bridge.previewVisible
-                color: activePreview ? appWin.selectedBg
-                                     : (prevToggleMouse.pressed ? appWin.pressBg : (prevToggleMouse.containsMouse ? appWin.hoverBg : "transparent"))
-                ToolTip.visible: prevToggleMouse.containsMouse
-                ToolTip.text: "Toggle Preview Inspector (Ctrl+I)"
-                ToolTip.delay: 400
-                TinexusVectorIcon {
-                    anchors.centerIn: parent
-                    name: "inspector"
-                    size: 14
-                    color: parent.activePreview ? appWin.accentColor : appWin.textPrimary
-                }
-                MouseArea {
-                    id: prevToggleMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { appWin.closeAllToolbarPopups(); if (typeof bridge !== "undefined") bridge.togglePreview(); }
-                }
-            }
-
-            Rectangle {
-                width: 26; height: 26; radius: 6
-                color: refMouse.pressed ? appWin.pressBg : (refMouse.containsMouse ? appWin.hoverBg : "transparent")
-                ToolTip.visible: refMouse.containsMouse
-                ToolTip.text: "Refresh (F5)"
-                ToolTip.delay: 400
-                TinexusVectorIcon {
-                    anchors.centerIn: parent
-                    name: "refresh"
-                    size: 14
-                    color: appWin.textPrimary
-                }
-                MouseArea {
-                    id: refMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: { appWin.closeAllToolbarPopups(); if (typeof bridge !== "undefined") bridge.refresh(); }
-                }
+            MouseArea {
+                id: prevToggleMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                onClicked: { appWin.closeAllToolbarPopups(); if (typeof bridge !== "undefined") bridge.togglePreview(); }
             }
         }
 
-        // ── Overflow Button (shown when toolbar is narrow < 820px) ──────────
+        // ── More Actions Dropdown (New Folder, Hidden, Up, New Tab, Refresh) ──
         Rectangle {
             id: moreBtn
-            visible: toolbarRoot.compactActions
             width: 28; height: 28; radius: 7
             color: appWin.toolbarOverflowVisible
                    ? appWin.selectedBg

@@ -644,8 +644,7 @@ QVariantList FilesBridge::sidebarLocations() const {
         }
     }
 
-    // TRASH
-    addLoc(QStringLiteral("TRASH"), QString(), QString(), true);
+    // Trash (directly in sidebar list without a duplicate section header)
     addLoc(QStringLiteral("Trash"), trashFilesPath(), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/trash"));
 
     return locations;
@@ -2325,6 +2324,39 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
     painter.drawText(pillRect, Qt::AlignCenter, elided);
     painter.end();
 
+    // Build crisp drag action cursors (not-allowed red cross, copy '+', move arrow)
+    auto makeBadgeCursor = [](const QString& mode) -> QPixmap {
+        QPixmap cur(28, 28);
+        cur.fill(Qt::transparent);
+        QPainter cp(&cur);
+        cp.setRenderHint(QPainter::Antialiasing, true);
+        if (mode == QStringLiteral("ignore")) {
+            cp.setBrush(QColor(220, 38, 38, 240));
+            cp.setPen(QPen(Qt::white, 2.0));
+            cp.drawEllipse(3, 3, 20, 20);
+            cp.setPen(QPen(Qt::white, 2.4, Qt::SolidLine, Qt::RoundCap));
+            cp.drawLine(8, 8, 18, 18);
+            cp.drawLine(18, 8, 8, 18);
+        } else if (mode == QStringLiteral("copy")) {
+            cp.setBrush(QColor(21, 128, 61, 242));
+            cp.setPen(QPen(Qt::white, 1.8));
+            cp.drawEllipse(3, 3, 20, 20);
+            cp.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap));
+            cp.drawLine(13, 8, 13, 18);
+            cp.drawLine(8, 13, 18, 13);
+        } else {
+            cp.setBrush(QColor(24, 96, 220, 242));
+            cp.setPen(QPen(Qt::white, 1.8));
+            cp.drawEllipse(3, 3, 20, 20);
+            cp.setPen(QPen(Qt::white, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            cp.drawLine(8, 13, 18, 13);
+            cp.drawLine(14, 9, 18, 13);
+            cp.drawLine(14, 17, 18, 13);
+        }
+        cp.end();
+        return cur;
+    };
+
     QObject* owner = sourceObj ? sourceObj : static_cast<QObject*>(this);
     QDrag* drag = new QDrag(owner);
     QMimeData* mime = new QMimeData();
@@ -2334,6 +2366,9 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
     drag->setMimeData(mime);
     drag->setPixmap(dragPix);
     drag->setHotSpot(QPoint(pixW / 2, 24));
+    drag->setDragCursor(makeBadgeCursor(QStringLiteral("ignore")), Qt::IgnoreAction);
+    drag->setDragCursor(makeBadgeCursor(QStringLiteral("copy")), Qt::CopyAction);
+    drag->setDragCursor(makeBadgeCursor(QStringLiteral("move")), Qt::MoveAction);
 
     const unsigned int initModsU = static_cast<unsigned int>(initialModifiers);
     const Qt::DropAction defaultAct = (initModsU & static_cast<unsigned int>(Qt::ControlModifier))
@@ -3151,7 +3186,9 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
     if (fi.isDir()) {
         QDir dir(path);
         int count = static_cast<int>(dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
-        map[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
+        map[QStringLiteral("sizeStr")] = (count == 1)
+            ? QStringLiteral("1 item")
+            : QStringLiteral("%1 items").arg(count);
     } else {
         qint64 bytes = fi.size();
         if (bytes < 1024) map[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);

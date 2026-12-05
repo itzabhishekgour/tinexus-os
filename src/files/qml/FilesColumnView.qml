@@ -120,8 +120,8 @@ RowLayout {
                                    : (isSelected ? appWin.selectedBg : (cMouse.pressed ? appWin.pressBg : (cMouse.containsMouse ? appWin.hoverBg : "transparent")))
                             border.color: colDropTarget.activeDragHover
                                           ? (colDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
-                                          : "transparent"
-                            border.width: colDropTarget.activeDragHover ? 2 : 0
+                                          : (isSelected ? appWin.selectedBorder : "transparent")
+                            border.width: colDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
                             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                             FolderDropTarget {
@@ -195,18 +195,33 @@ RowLayout {
                                 id: cMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                preventStealing: true
                                 enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                cursorShape: Qt.PointingHandCursor
+                                cursorShape: Qt.ArrowCursor
                                 property real pressX: 0
                                 property real pressY: 0
                                 property bool dragArmed: false
+                                property bool wasMultiOnPress: false
 
                                 onPressed: function(mouse) {
+                                    appWin.closeAllToolbarPopups();
                                     if (mouse.button === Qt.LeftButton) {
+                                        if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) &&
+                                            typeof bridge !== "undefined") {
+                                            if (bridge.isSelected(modelData.path) && bridge.selectedCount > 1) {
+                                                wasMultiOnPress = true;
+                                            } else {
+                                                wasMultiOnPress = false;
+                                                bridge.selectColumnItem(colIdx, index);
+                                            }
+                                        }
                                         pressX = mouse.x;
                                         pressY = mouse.y;
                                         dragArmed = true;
+                                    } else if (mouse.button === Qt.RightButton &&
+                                               typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
+                                        bridge.selectItem(modelData.path);
                                     }
                                 }
 
@@ -241,7 +256,7 @@ RowLayout {
                                                 bridge.toggleSelectItem(modelData.path);
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
                                                 bridge.selectRange(modelData.path);
-                                            } else {
+                                            } else if (wasMultiOnPress) {
                                                 bridge.selectColumnItem(colIdx, index);
                                             }
                                         }

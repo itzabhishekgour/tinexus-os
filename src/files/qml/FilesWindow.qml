@@ -31,7 +31,8 @@ Window {
     readonly property color borderSubtle: pal.borderHairline
     readonly property color hoverBg: pal.hoverFill
     readonly property color pressBg: pal.pressedFill
-    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.28 : 0.16)
+    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.30 : 0.22)
+    readonly property color selectedBorder: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, isDark ? 0.70 : 0.58)
     readonly property color menuBg: pal.bgCard
     readonly property color modalBg: pal.bgCard
     readonly property color errorColor: pal.error
@@ -291,12 +292,47 @@ Window {
             dragPaths = [pressedPath];
         }
         if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
-        Qt.callLater(function() {
-            if (typeof bridge !== "undefined") {
-                bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
-                rootWindow.clearDndHover();
+        bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
+        rootWindow.clearDndHover();
+    }
+
+    // Immediate press selection preserving multi-selection during drag
+    function handleItemPress(path, button, modifiers) {
+        if (typeof bridge === "undefined" || !path || path === "") return false;
+        closeAllToolbarPopups();
+        if (button === Qt.LeftButton) {
+            contextMenuVisible = false;
+            if (modifiers & Qt.ControlModifier) {
+                return false; // defer Ctrl toggle to onClicked so Ctrl+drag doesn't toggle first
             }
-        });
+            if (modifiers & Qt.ShiftModifier) {
+                bridge.selectRange(path);
+                return false;
+            }
+            if (bridge.isSelected(path) && bridge.selectedCount > 1) {
+                return true; // keep multi-selection intact until clean release without drag
+            }
+            bridge.selectItem(path);
+        } else if (button === Qt.RightButton) {
+            if (!bridge.isSelected(path)) {
+                bridge.selectItem(path);
+            }
+        }
+        return false;
+    }
+
+    function handleItemClick(path, button, modifiers, wasMultiSelectedOnPress) {
+        if (typeof bridge === "undefined" || !path || path === "") return;
+        if (button === Qt.LeftButton) {
+            if (modifiers & Qt.ControlModifier) {
+                bridge.toggleSelectItem(path);
+            } else if (modifiers & Qt.ShiftModifier) {
+                bridge.selectRange(path);
+            } else if (wasMultiSelectedOnPress || !bridge.isSelected(path)) {
+                bridge.selectItem(path);
+            }
+            contextMenuVisible = false;
+        }
     }
 
     function updateDragAutoScroll(localYInViewport) {
@@ -1172,6 +1208,8 @@ Window {
                 Repeater {
                     model: [
                         { id: "newfolder", label: "New Folder", icon: "actions/new-folder", sc: "Ctrl+Shift+N" },
+                        { id: "newtab", label: "New Tab", icon: "plus", sc: "Ctrl+T" },
+                        { id: "up", label: "Go Up", icon: "up", sc: "Alt+Up" },
                         { id: "hidden", label: (typeof bridge !== "undefined" && bridge.showHiddenFiles) ? "Hide Hidden Files" : "Show Hidden Files",
                           icon: (typeof bridge !== "undefined" && bridge.showHiddenFiles) ? "eye" : "eye-off", sc: "Ctrl+H" },
                         { id: "inspector", label: (typeof bridge !== "undefined" && bridge.previewVisible) ? "Hide Inspector" : "Show Inspector",
@@ -1221,6 +1259,8 @@ Window {
                             onClicked: {
                                 rootWindow.closeAllToolbarPopups();
                                 if (modelData.id === "newfolder") rootWindow.newFolderDialogVisible = true;
+                                else if (modelData.id === "newtab" && typeof bridge !== "undefined") bridge.createTab();
+                                else if (modelData.id === "up" && typeof bridge !== "undefined") bridge.goUp();
                                 else if (modelData.id === "hidden" && typeof bridge !== "undefined") bridge.toggleHiddenFiles();
                                 else if (modelData.id === "inspector" && typeof bridge !== "undefined") bridge.togglePreview();
                                 else if (modelData.id === "refresh" && typeof bridge !== "undefined") bridge.refresh();

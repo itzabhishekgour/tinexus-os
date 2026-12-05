@@ -55,4 +55,17 @@ Branch: `feature/files-upgrade`
   - Added async unmounted removable storage scanning (`lsblk -J`) + 1-click `udisksctl mount` in `FilesSidebar.qml`, `Open With` default application persistence into `$XDG_CONFIG_HOME/mimeapps.list` (`openWithApp(..., setAsDefault)`), `Copy Path` (single & multi-select), `Open in New Window` (`Ctrl+N`), `QDir::System` support for dangling symlinks, and `rebuildColumnsData()` gating for fast `10,500`-item directory loads (`~205-278 ms`).
   - Added `test-phase5-features` gate (`15/15` test binaries passing, `QML_WARNINGS=0`).
 
+## Post-Phase 5 UX, Selection, Drag & Drop Cursor & Compositor Fixes
+- **Status:** Complete & verified (`15/15` `tinexus-files` tests passing + `test_window_state_machine` + `test-tier1-gate --headless`, `QML_WARNINGS=0`)
+- **Summary:**
+  - **Root-cause click/selection fix (`FilesBridge.hpp`, `FilesWindow.qml`):** Exposed `selectItem`, `setSelectedPaths`, and `setPreviewVisible` with `Q_INVOKABLE` (preventing runtime `TypeError` when QML invoked `bridge.selectItem()` on press/click). Added `handleItemPress()` / `handleItemClick()` so unselected items highlight immediately on `onPressed`, while clicking an item already inside a multi-selection (`selectedCount > 1`) preserves multi-selection until clean release without drag across Grid, List, Column, Gallery, and Desktop views.
+  - **Compositor DnD cursor & Wayland drag fixes (`src/comp/backend/wlroots_backend.cpp`, `src/files/FilesBridge.cpp`):** Preserved `m_seat->drag->seat_client` cursor surfaces and skipped resize-edge / `"default"` cursor resets inside `process_cursor_motion()` while `m_seat->drag != nullptr`, falling back to `not-allowed` / `copy` / `dnd-move` cursor shapes until drag end (`m_drag_destroy_listener`); removed `Qt.callLater` deferral so `QDrag::exec()` starts synchronously inside Wayland press-drag handling with custom action badge cursors (`Qt::IgnoreAction`, `Qt::CopyAction`, `Qt::MoveAction`).
+  - **UI cleanup & layout polish:**
+    - Replaced giant empty grey block & solid-blue full-width CTA in `FilesInspectorPane.qml` with compact framed preview, key-value metadata, `"1 item"` singular grammar, and compact action buttons (`Open`, `Properties`, `Move to Trash`/`Empty Trash`, `Open With...`), keeping Inspector on the right side.
+    - Decluttered `FilesToolbar.qml` by moving `New Folder`, `New Tab`, `Go Up`, `Show/Hide Hidden Files`, `Inspector`, and `Refresh` into the `...` overflow menu; wired `>= 5px` drags in empty breadcrumb/toolbar area to `startSystemMove()` and clean clicks only to `addressBarEditMode`.
+    - Collapsed single-tab `FilesTabBar.qml` cleanly (`Layout.preferredHeight: 0`, `Layout.fillHeight: false`) when `tabCount <= 1` and removed the duplicate `"TRASH"` sidebar section header above `"Trash"`.
+    - Strengthened tile selection border (`selectedBorder`) and status bar text contrast (`FilesStatusBar.qml`).
+  - **Verification:** Rebuilt `tinexus-comp`, `tinexus-files`, `tinexus-desktop`, and all tests; `15/15` `tinexus-files` tests passed (`QML_WARNINGS=0`), `test_window_state_machine` passed, `test-tier1-gate --headless` passed (`GATE 1` skipped in headless mode, `GATE 2` and `GATE 3` passed), and headless `tinexus-comp` + `tinexus-desktop` + `tinexus-files` startup succeeded.
+
+
 

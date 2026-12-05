@@ -255,8 +255,8 @@ Item {
                        : (isSelected ? appWin.selectedBg : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent")))
                 border.color: listDropTarget.activeDragHover
                               ? (listDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
-                              : "transparent"
-                border.width: listDropTarget.activeDragHover ? 2 : 0
+                              : (isSelected ? appWin.selectedBorder : "transparent")
+                border.width: listDropTarget.activeDragHover ? 2 : (isSelected ? 1 : 0)
                 Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                 FolderDropTarget {
@@ -390,13 +390,17 @@ Item {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    preventStealing: true
                     enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: Qt.ArrowCursor
                     property real pressX: 0
                     property real pressY: 0
                     property bool dragArmed: false
+                    property bool wasMultiOnPress: false
                     onPressed: function(mouse) {
+                        listRoot.viewportArea.forceActiveFocus();
+                        wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                         if (mouse.button === Qt.LeftButton) {
                             pressX = mouse.x;
                             pressY = mouse.y;
@@ -414,21 +418,8 @@ Item {
                     onReleased: dragArmed = false
                     onCanceled: dragArmed = false
                     onClicked: function(mouse) {
-                        appWin.closeAllToolbarPopups();
                         listRoot.viewportArea.forceActiveFocus();
-                        if (typeof bridge !== "undefined") {
-                            if (mouse.modifiers & Qt.ControlModifier) {
-                                bridge.toggleSelectItem(model.path);
-                            } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                bridge.selectRange(model.path);
-                            } else {
-                                if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
-                                    // keep multi-selection intact
-                                } else {
-                                    bridge.selectItem(model.path);
-                                }
-                            }
-                        }
+                        appWin.handleItemClick(model.path, mouse.button, mouse.modifiers, wasMultiOnPress);
                         if (mouse.button === Qt.RightButton) {
                             var pt = rowMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                             appWin.contextMenuTarget = model.path;
@@ -437,8 +428,6 @@ Item {
                             appWin.contextMenuX = pt.x;
                             appWin.contextMenuY = pt.y;
                             appWin.contextMenuVisible = true;
-                        } else {
-                            appWin.contextMenuVisible = false;
                         }
                     }
                     onDoubleClicked: function(mouse) {

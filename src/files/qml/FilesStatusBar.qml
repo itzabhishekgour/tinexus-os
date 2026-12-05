@@ -37,14 +37,16 @@ Rectangle {
                 var base = total + (total === 1 ? " item" : " items");
                 return sel > 0 ? (base + "  •  " + sel + " selected") : base;
             }
-            color: appWin.textSecondary
+            color: appWin.textPrimary
+            opacity: 0.72
             font.family: "Inter"
             font.pixelSize: 11
         }
 
         Text {
             text: typeof bridge !== "undefined" ? bridge.freeSpaceStr : ""
-            color: appWin.textSecondary
+            color: appWin.textPrimary
+            opacity: 0.72
             font.family: "Inter"
             font.pixelSize: 11
             elide: Text.ElideRight

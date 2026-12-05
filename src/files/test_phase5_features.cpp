@@ -17,6 +17,7 @@
 #include <QtGui/QImage>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
+#include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
@@ -56,6 +57,15 @@ bool containsWarningMsg(const QString& msg) {
            msg.contains(QStringLiteral("QML ")) ||
            msg.contains(QStringLiteral("qrc:")) ||
            msg.contains(QStringLiteral(".qml:"));
+}
+
+QQuickItem* findByText(QQuickItem* root, const QString& text) {
+    if (!root || !root->isVisible()) return nullptr;
+    if (root->property("text").toString() == text) return root;
+    for (QQuickItem* ch : root->childItems()) {
+        if (auto* f = findByText(ch, text)) return f;
+    }
+    return nullptr;
 }
 } // namespace
 
@@ -265,8 +275,60 @@ int main(int argc, char* argv[]) {
     QTest::qWait(80);
     win->setProperty("getInfoVisible", false);
     CHECK_TRUE(QMetaObject::invokeMethod(win, "openQuickLook", Q_ARG(QVariant, QVariant(pngPath))));
-    QTest::qWait(80);
+    QTest::qWait(180);
     win->setProperty("quickLookVisible", false);
+    QTest::qWait(180);
+
+    // 11. Real mouse press/release selection (immediate press + multi-select preserve + singular '1 item' + sidebar Trash without header)
+    CHECK_TRUE(writeFile(subFolder + QStringLiteral("/one.txt"), "1"));
+    CHECK_TRUE(bridge.getFileDetails(subFolder).value(QStringLiteral("sizeStr")).toString() == QStringLiteral("1 item"));
+    for (const QVariant& sv : bridge.sidebarLocations()) {
+        const QVariantMap sm = sv.toMap();
+        CHECK_TRUE(!(sm.value(QStringLiteral("isHeader")).toBool() && sm.value(QStringLiteral("label")).toString() == QStringLiteral("TRASH")));
+    }
+
+    bridge.setViewMode(0);
+    QTest::qWait(80);
+    QQuickItem* notesTxtItem = findByText(win->contentItem(), QStringLiteral("notes.txt"));
+    QQuickItem* subDirItem = findByText(win->contentItem(), QStringLiteral("SubDir"));
+    CHECK_TRUE(notesTxtItem != nullptr && subDirItem != nullptr);
+    const QPoint notesPt = notesTxtItem->mapToScene(QPointF(notesTxtItem->width() * 0.5, -10.0)).toPoint();
+    const QPoint subPt = subDirItem->mapToScene(QPointF(subDirItem->width() * 0.5, -10.0)).toPoint();
+
+    // Pressing an unselected item selects it IMMEDIATELY on mousePress (before release!)
+    bridge.setSelectedPaths({txtPath});
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, subPt);
+    QTest::qWait(20);
+    CHECK_TRUE(bridge.selectedCount() == 1);
+    CHECK_TRUE(bridge.selectedPath() == subFolder);
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, subPt);
+    QTest::qWait(20);
+
+    // Pressing an item that is already in a multi-selection MUST NOT collapse on mousePress,
+    // and only collapses on clean click release without drag
+    bridge.setSelectedPaths({txtPath, pngPath});
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, notesPt);
+    QTest::qWait(20);
+    CHECK_TRUE(bridge.selectedCount() == 2);
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, notesPt);
+    QTest::qWait(20);
+    CHECK_TRUE(bridge.selectedCount() == 1);
+    CHECK_TRUE(bridge.selectedPath() == txtPath);
+
+    // Dragging inside empty toolbar/breadcrumb area >= 5px must NOT open addressBarEditMode
+    win->setProperty("addressBarEditMode", false);
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
+    QTest::mouseMove(win, QPoint(350, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(350, 25));
+    QTest::qWait(30);
+    CHECK_TRUE(!win->property("addressBarEditMode").toBool());
+
+    // Clean click (< 5px movement) inside empty breadcrumb area opens addressBarEditMode
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(330, 25));
+    QTest::qWait(30);
+    CHECK_TRUE(win->property("addressBarEditMode").toBool());
+    win->setProperty("addressBarEditMode", false);
 
     if (!qmlWarnings.empty()) {
         for (const auto& w : qmlWarnings) {

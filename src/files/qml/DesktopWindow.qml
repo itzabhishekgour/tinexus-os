@@ -107,12 +107,8 @@ Window {
             dragPaths = [pressedPath];
         }
         if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
-        Qt.callLater(function() {
-            if (typeof bridge !== "undefined") {
-                bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
-                desktopWin.clearDndHover();
-            }
-        });
+        bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
+        desktopWin.clearDndHover();
     }
 
     function requestPermanentDeleteSelected() {
@@ -438,19 +434,34 @@ Window {
                     anchors.fill: parent
                     z: 5
                     hoverEnabled: true
+                    preventStealing: true
                     enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: Qt.ArrowCursor
                     property real pressX: 0
                     property real pressY: 0
                     property bool dragArmed: false
+                    property bool wasMultiOnPress: false
 
                     onPressed: function(mouse) {
                         desktopCanvas.forceActiveFocus();
+                        desktopWin.contextMenuVisible = false;
+                        wasMultiOnPress = false;
                         if (mouse.button === Qt.LeftButton) {
+                            if (typeof bridge !== "undefined" && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                                if (bridge.isSelected(model.path) && bridge.selectedCount > 1) {
+                                    wasMultiOnPress = true;
+                                } else {
+                                    bridge.selectItem(model.path);
+                                }
+                            } else if (typeof bridge !== "undefined" && (mouse.modifiers & Qt.ShiftModifier)) {
+                                bridge.selectRange(model.path);
+                            }
                             pressX = mouse.x;
                             pressY = mouse.y;
                             dragArmed = true;
+                        } else if (mouse.button === Qt.RightButton && typeof bridge !== "undefined" && !bridge.isSelected(model.path)) {
+                            bridge.selectItem(model.path);
                         }
                     }
                     onPositionChanged: function(mouse) {
@@ -468,7 +479,7 @@ Window {
                         if (typeof bridge !== "undefined") {
                             if (mouse.modifiers & Qt.ControlModifier) bridge.toggleSelectItem(model.path);
                             else if (mouse.modifiers & Qt.ShiftModifier) bridge.selectRange(model.path);
-                            else if (!(mouse.button === Qt.RightButton && bridge.isSelected(model.path))) bridge.selectItem(model.path);
+                            else if (wasMultiOnPress) bridge.selectItem(model.path);
                         }
                         if (mouse.button === Qt.RightButton) {
                             var pt = tileMouse.mapToItem(desktopWin.contentItem, mouse.x, mouse.y);

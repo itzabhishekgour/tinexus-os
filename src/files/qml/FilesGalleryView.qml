@@ -194,13 +194,17 @@ ColumnLayout {
                         anchors.fill: parent
                         z: 5
                         hoverEnabled: true
+                        preventStealing: true
                         enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        cursorShape: Qt.PointingHandCursor
+                        cursorShape: Qt.ArrowCursor
                         property real pressX: 0
                         property real pressY: 0
                         property bool dragArmed: false
+                        property bool wasMultiOnPress: false
                         onPressed: function(mouse) {
+                            galleryRoot.viewportArea.forceActiveFocus();
+                            wasMultiOnPress = appWin.handleItemPress(model.path, mouse.button, mouse.modifiers);
                             if (mouse.button === Qt.LeftButton) {
                                 pressX = mouse.x;
                                 pressY = mouse.y;
@@ -219,19 +223,7 @@ ColumnLayout {
                         onCanceled: dragArmed = false
                         onClicked: function(mouse) {
                             galleryRoot.viewportArea.forceActiveFocus();
-                            if (typeof bridge !== "undefined") {
-                                if (mouse.modifiers & Qt.ControlModifier) {
-                                    bridge.toggleSelectItem(model.path);
-                                } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                    bridge.selectRange(model.path);
-                                } else {
-                                    if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
-                                        // preserve multi-selection on right click
-                                    } else {
-                                        bridge.selectItem(model.path);
-                                    }
-                                }
-                            }
+                            appWin.handleItemClick(model.path, mouse.button, mouse.modifiers, wasMultiOnPress);
                             if (mouse.button === Qt.RightButton) {
                                 var pt = gMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                                 appWin.contextMenuTarget = model.path;
@@ -240,8 +232,6 @@ ColumnLayout {
                                 appWin.contextMenuX = pt.x;
                                 appWin.contextMenuY = pt.y;
                                 appWin.contextMenuVisible = true;
-                            } else {
-                                appWin.contextMenuVisible = false;
                             }
                         }
                         onDoubleClicked: function(mouse) {

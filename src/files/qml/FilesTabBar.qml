@@ -10,13 +10,25 @@ ColumnLayout {
     required property var appWin
 
     Layout.fillWidth: true
+    Layout.fillHeight: false
+    Layout.preferredHeight: (tabBarContainer.visible ? 32 : 0)
+        + (searchBanner.visible ? 32 : 0)
+        + (searchFilterBar.visible ? 32 : 0)
+        + (addressErrorBanner.visible ? 30 : 0)
+        + (opErrorBanner.visible ? 32 : 0)
+        + (trashBanner.visible ? 34 : 0)
+    Layout.maximumHeight: Layout.preferredHeight
+    visible: Layout.preferredHeight > 0
     spacing: 0
 
-    // ── 1A. Multi-Tab Bar (Phase 4: Multi-Tab Navigation) ───────
+    // ── 1A. Multi-Tab Bar (collapsed cleanly when only 1 tab is open) ────────
     Rectangle {
         id: tabBarContainer
+        readonly property bool showTabs: typeof bridge !== "undefined" && bridge.tabCount > 1
         Layout.fillWidth: true
-        Layout.preferredHeight: 34
+        Layout.preferredHeight: showTabs ? 32 : 0
+        visible: showTabs
+        clip: true
         color: appWin.sidebarBg
 
         Rectangle {
@@ -53,9 +65,8 @@ ColumnLayout {
                     readonly property bool isTabActive: modelData.isActive === true
 
                     color: isTabActive ? appWin.modalBg : (tabMouse.containsMouse ? appWin.hoverBg : "transparent")
-                    border.color: isTabActive ? Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.45)
-                                              : (tabMouse.containsMouse ? appWin.borderSubtle : "transparent")
-                    border.width: 1
+                    border.color: isTabActive ? appWin.borderSubtle : "transparent"
+                    border.width: isTabActive ? 1 : 0
 
                     Rectangle {
                         anchors.bottom: parent.bottom
