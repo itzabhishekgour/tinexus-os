@@ -22,6 +22,17 @@ bool isValidUnixUsername(const QString& u) {
     return re.match(u).hasMatch();
 }
 
+bool passwdContainsUsername(const std::string& username) {
+    std::ifstream pf("/etc/passwd");
+    if (!pf.is_open()) return false;
+    std::string line;
+    const std::string prefix = username + ":";
+    while (std::getline(pf, line)) {
+        if (line.rfind(prefix, 0) == 0) return true;
+    }
+    return false;
+}
+
 bool userInSudoGroup(const std::string& username) {
     std::ifstream gf("/etc/group");
     if (!gf.is_open()) return false;
@@ -184,10 +195,12 @@ UsersController::UsersController(QObject* parent)
 
 void UsersController::refreshUsers() {
     m_users.clear();
-    if (struct passwd* cur = ::getpwuid(::getuid())) {
+    const uid_t curUid = ::getuid();
+    if (struct passwd* cur = ::getpwuid(curUid)) {
         m_currentUser = QString::fromLatin1(cur->pw_name);
     }
 
+    bool sawCurrent = false;
     std::ifstream pf("/etc/passwd");
     if (pf.is_open()) {
         std::string line;
@@ -199,22 +212,25 @@ void UsersController::refreshUsers() {
             if (fields.size() < 7) continue;
             int uid = -1;
             try { uid = std::stoi(fields[2]); } catch (...) { continue; }
-            if (uid < 1000 || uid >= 60000) continue;
-
             const QString uname = QString::fromStdString(fields[0]);
+            const bool isCurrent = (uname == m_currentUser);
+            if ((uid < 1000 || uid >= 60000) && !isCurrent) continue;
+
             QString gecos = QString::fromStdString(fields[4]).section(QLatin1Char(','), 0, 0).trimmed();
             if (gecos.isEmpty()) gecos = uname;
+            if (isCurrent) sawCurrent = true;
 
             QVariantMap u;
             u[QStringLiteral("username")] = uname;
             u[QStringLiteral("realName")] = gecos;
             u[QStringLiteral("uid")] = uid;
-            u[QStringLiteral("isAdmin")] = userInSudoGroup(fields[0]);
-            u[QStringLiteral("isCurrent")] = (uname == m_currentUser);
+            u[QStringLiteral("isAdmin")] = (uid == 0) || userInSudoGroup(fields[0]);
+            u[QStringLiteral("isCurrent")] = isCurrent;
             u[QStringLiteral("initials")] = initialsFromName(gecos);
             m_users.append(u);
         }
     }
+    (void)sawCurrent;
     emit usersChanged();
 }
 
@@ -222,6 +238,10 @@ void UsersController::createUser(const QString& username, const QString& fullNam
     const QString uname = username.trimmed().toLower();
     if (!isValidUnixUsername(uname)) {
         emit toastRequested(QStringLiteral("Invalid username (use lowercase letters, digits, '-' or '_')"), true);
+        return;
+    }
+    if (passwdContainsUsername(uname.toStdString())) {
+        emit toastRequested(QStringLiteral("Account '@%1' already exists").arg(uname), true);
         return;
     }
     if (password.size() < 4 ||
@@ -234,6 +254,7 @@ void UsersController::createUser(const QString& username, const QString& fullNam
 
     QString safeReal = fullName.trimmed().isEmpty() ? uname : fullName.trimmed();
     safeReal.remove(QLatin1Char(':'));
+    safeReal.remove(QLatin1Char(','));
     safeReal.remove(QLatin1Char('\n'));
     safeReal.remove(QLatin1Char('\r'));
 
@@ -362,9 +383,81 @@ void UsersController::changePassword(const QString& username,
     }).detach();
 }
 
+void UsersController::setUserAdmin(const QString& username, bool isAdmin) {
+    const QString uname = username.trimmed();
+    if (!isValidUnixUsername(uname) || uname == QLatin1String("root")) return;
+    if (uname == m_currentUser && !isAdmin) {
+        emit toastRequested(QStringLiteral("Cannot revoke administrator access for the signed-in account"), true);
+        return;
+    }
+
+    QPointer<UsersController> self(this);
+    std::thread([self, uname, isAdmin]() {
+        QString err;
+        bool ok = false;
+        if (isAdmin) {
+            ok = runPrivileged(
+                {QStringLiteral("/usr/sbin/usermod"), QStringLiteral("-aG"), QStringLiteral("sudo"), uname},
+                {}, err, 6000);
+        } else {
+            ok = runPrivileged(
+                {QStringLiteral("/usr/bin/gpasswd"), QStringLiteral("-d"), uname, QStringLiteral("sudo")},
+                {}, err, 6000);
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self, [self, uname, isAdmin, ok, err]() {
+                if (!self) return;
+                self->refreshUsers();
+                const QString failMsg = err.isEmpty()
+                    ? QStringLiteral("Failed to update role for '@%1'").arg(uname)
+                    : err;
+                emit self->toastRequested(
+                    ok ? QStringLiteral("@%1 is now %2").arg(uname, isAdmin ? QStringLiteral("Administrator") : QStringLiteral("Standard User"))
+                       : failMsg,
+                    !ok);
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+}
+
+void UsersController::setUserFullName(const QString& username, const QString& fullName) {
+    const QString uname = username.trimmed();
+    if (!isValidUnixUsername(uname)) return;
+    QString safeName = fullName.trimmed();
+    safeName.remove(QLatin1Char(':'));
+    safeName.remove(QLatin1Char(','));
+    safeName.remove(QLatin1Char('\n'));
+    safeName.remove(QLatin1Char('\r'));
+    if (safeName.isEmpty()) {
+        emit toastRequested(QStringLiteral("Display name cannot be empty"), true);
+        return;
+    }
+
+    QPointer<UsersController> self(this);
+    std::thread([self, uname, safeName]() {
+        QString err;
+        const bool ok = runPrivileged(
+            {QStringLiteral("/usr/sbin/usermod"), QStringLiteral("-c"), safeName, uname},
+            {}, err, 6000);
+        if (self) {
+            QMetaObject::invokeMethod(self, [self, uname, safeName, ok, err]() {
+                if (!self) return;
+                self->refreshUsers();
+                if (ok && uname == self->m_currentUser) {
+                    emit self->userProfileUpdated();
+                }
+                const QString failMsg = err.isEmpty()
+                    ? QStringLiteral("Failed to update display name for '@%1'").arg(uname)
+                    : err;
+                emit self->toastRequested(ok ? QStringLiteral("Updated display name") : failMsg, !ok);
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+}
+
 void UsersController::deleteUser(const QString& username) {
     const QString uname = username.trimmed();
-    if (!isValidUnixUsername(uname) || uname == m_currentUser) {
+    if (!isValidUnixUsername(uname) || uname == m_currentUser || uname == QLatin1String("root")) {
         emit toastRequested(QStringLiteral("Cannot delete the currently signed-in account"), true);
         return;
     }
@@ -374,13 +467,16 @@ void UsersController::deleteUser(const QString& username) {
         QString err;
         const bool ok = runPrivileged(
             {QStringLiteral("/usr/sbin/userdel"), QStringLiteral("-r"), uname},
-            {}, err, 6000);
+            {}, err, 8000);
         if (self) {
-            QMetaObject::invokeMethod(self, [self, uname, ok]() {
+            QMetaObject::invokeMethod(self, [self, uname, ok, err]() {
                 if (!self) return;
                 self->refreshUsers();
-                emit self->toastRequested(ok ? QStringLiteral("Removed account '%1'").arg(uname)
-                                             : QStringLiteral("Failed to remove account '%1'").arg(uname), !ok);
+                const QString failMsg = err.isEmpty()
+                    ? QStringLiteral("Failed to remove account '@%1'").arg(uname)
+                    : err;
+                emit self->toastRequested(ok ? QStringLiteral("Removed account '@%1'").arg(uname)
+                                             : failMsg, !ok);
             }, Qt::QueuedConnection);
         }
     }).detach();

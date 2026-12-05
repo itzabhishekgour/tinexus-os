@@ -23,10 +23,13 @@ public slots:
     void refreshUsers();
     void createUser(const QString& username, const QString& fullName, const QString& password, bool isAdmin);
     void changePassword(const QString& username, const QString& currentPassword, const QString& newPassword);
+    void setUserAdmin(const QString& username, bool isAdmin);
+    void setUserFullName(const QString& username, const QString& fullName);
     void deleteUser(const QString& username);
 
 signals:
     void usersChanged();
+    void userProfileUpdated();
     void toastRequested(const QString& message, bool isError);
 
 private:
