@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Tinexus Platform — Signed Static APT Repository Generator
+# Produces a CDN / GitHub-Pages-ready APT repository under build/apt-repo/
+# Usage:
+#   VERSION=1.0.1 bash tools/build_apt_repo.sh
+#   Optional GPG signing: TINEXUS_GPG_KEY="team@tinexus.org" bash tools/build_apt_repo.sh
+# ==============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${PROJECT_DIR:-$(dirname "$SCRIPT_DIR")}"
+BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
+BIN_DIR="${BIN_DIR:-$BUILD_DIR/clean_cmake/bin}"
+LIB_DIR="${LIB_DIR:-$BUILD_DIR/clean_cmake/lib}"
+VERSION="${VERSION:-1.0.1}"
+DEB_DIR="$BUILD_DIR/debs"
+REPO_DIR="${1:-$BUILD_DIR/apt-repo}"
+DIST="stable"
+COMP="main"
+ARCH="amd64"
+
+if [ ! -d "$BIN_DIR" ]; then
+    BIN_DIR="$BUILD_DIR/bin"
+    LIB_DIR="$BUILD_DIR/lib"
+fi
+
+echo "[INFO] Building Tinexus v${VERSION} .deb packages..."
+BIN_DIR="$BIN_DIR" LIB_DIR="$LIB_DIR" VERSION="$VERSION" \
+    bash "$SCRIPT_DIR/package_tinexus_debs.sh" "$DEB_DIR"
+
+echo "[INFO] Staging static APT repository layout at $REPO_DIR..."
+rm -rf "$REPO_DIR"
+POOL_DIR="$REPO_DIR/pool/$COMP/t/tinexus"
+DIST_DIR="$REPO_DIR/dists/$DIST"
+BIN_META="$DIST_DIR/$COMP/binary-$ARCH"
+mkdir -p "$POOL_DIR" "$BIN_META"
+
+cp -f "$DEB_DIR"/*.deb "$POOL_DIR/"
+
+(
+    cd "$REPO_DIR"
+    dpkg-scanpackages --multiversion "pool" > "$BIN_META/Packages"
+    gzip -9c "$BIN_META/Packages" > "$BIN_META/Packages.gz"
+    xz -c "$BIN_META/Packages" > "$BIN_META/Packages.xz"
+
+    apt-ftparchive \
+        -o "APT::FTPArchive::Release::Origin=Tinexus" \
+        -o "APT::FTPArchive::Release::Label=Tinexus OS Official" \
+        -o "APT::FTPArchive::Release::Suite=$DIST" \
+        -o "APT::FTPArchive::Release::Codename=$DIST" \
+        -o "APT::FTPArchive::Release::Architectures=$ARCH" \
+        -o "APT::FTPArchive::Release::Components=$COMP" \
+        -o "APT::FTPArchive::Release::Description=Official Tinexus OS OTA Package Repository" \
+        release "$DIST_DIR" > "$DIST_DIR/Release"
+)
+
+if [ -n "${TINEXUS_GPG_KEY:-}" ] && command -v gpg >/dev/null 2>&1; then
+    echo "[INFO] Signing APT Release metadata with GPG key: $TINEXUS_GPG_KEY"
+    gpg --batch --yes --default-key "$TINEXUS_GPG_KEY" -abs -o "$DIST_DIR/Release.gpg" "$DIST_DIR/Release"
+    gpg --batch --yes --default-key "$TINEXUS_GPG_KEY" --clearsign -o "$DIST_DIR/InRelease" "$DIST_DIR/Release"
+    gpg --batch --yes --export "$TINEXUS_GPG_KEY" > "$REPO_DIR/tinexus-archive-keyring.gpg"
+else
+    echo "[WARN] TINEXUS_GPG_KEY not set — generated unsigned repo (for staging/testing only)."
+fi
+
+cat > "$REPO_DIR/tinexus.list.example" << 'EOF_SRC'
+# Place in /etc/apt/sources.list.d/tinexus.list once hosted (e.g. GitHub Pages / Cloudflare R2):
+# deb [signed-by=/etc/apt/trusted.gpg.d/tinexus-archive-keyring.gpg] https://apt.tinexus.org/ stable main
+EOF_SRC
+
+echo "[SUCCESS] Static APT repository ready at: $REPO_DIR"
