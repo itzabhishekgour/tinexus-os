@@ -35,6 +35,7 @@ public:
 
     [[nodiscard]] std::unordered_map<std::string, ManagedServiceState> get_all_states() const;
     [[nodiscard]] std::optional<ManagedServiceState> get_state(const std::string& service_id) const;
+    [[nodiscard]] bool is_restart_allowed(const std::string& service_id) const;
 
 private:
     DependencyGraph m_graph;

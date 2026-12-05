@@ -15,6 +15,7 @@ public:
     void run_accept_loop();
     void stop();
     void process_command(int client_fd, std::string_view cmd);
+    static bool is_caller_authorized(int client_fd, uid_t expected_uid);
 
 private:
     ProcessManager& m_pm;

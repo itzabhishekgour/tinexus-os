@@ -279,4 +279,17 @@ std::optional<ManagedServiceState> ProcessManager::get_state(const std::string& 
     return std::nullopt;
 }
 
+bool ProcessManager::is_restart_allowed(const std::string& service_id) const {
+    if (service_id.empty() || service_id.size() > 48) return false;
+    for (char raw_ch : service_id) {
+        const auto ch = static_cast<unsigned char>(raw_ch);
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+        if (!ok) return false;
+    }
+    auto it = m_states.find(service_id);
+    if (it == m_states.end()) return false;
+    // Never allow remote restart of critical supervisor/compositor/session roots
+    return !it->second.spec.critical;
+}
+
 } // namespace tinexus::serviced

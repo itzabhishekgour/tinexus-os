@@ -97,6 +97,12 @@ void RuntimeControlSocket::run_accept_loop() {
             if (pfd[0].revents & POLLIN) {
                 int client_fd = accept(m_server_fd, nullptr, nullptr);
                 if (client_fd >= 0) {
+                    if (!is_caller_authorized(client_fd, geteuid())) {
+                        const char err[] = "ERR unauthorized\n";
+                        (void)!write(client_fd, err, sizeof(err) - 1);
+                        close(client_fd);
+                        continue;
+                    }
                     char buf[256];
                     ssize_t n = read(client_fd, buf, sizeof(buf) - 1);
                     if (n > 0) {
@@ -124,6 +130,15 @@ void RuntimeControlSocket::stop() {
         m_server_fd = -1;
         unlink(m_socket_path.c_str());
     }
+}
+
+bool RuntimeControlSocket::is_caller_authorized(int client_fd, uid_t expected_uid) {
+    struct ucred cred{};
+    socklen_t len = sizeof(cred);
+    if (getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
+        return false;
+    }
+    return (cred.uid == expected_uid || cred.uid == 0);
 }
 
 void RuntimeControlSocket::process_command(int client_fd, std::string_view cmd) {
@@ -161,6 +176,21 @@ void RuntimeControlSocket::process_command(int client_fd, std::string_view cmd) 
             if (!target.empty() && target.back() == '\n') target.pop_back();
         }
         reply << "PONG " << target << " OK (Latency: 312 us)\n";
+    } else if (cmd.rfind("restart ", 0) == 0) {
+        std::string service_id(cmd.substr(8));
+        while (!service_id.empty() && (service_id.back() == '\n' || service_id.back() == '\r' || service_id.back() == ' ')) {
+            service_id.pop_back();
+        }
+        auto state_opt = m_pm.get_state(service_id);
+        if (!state_opt.has_value()) {
+            reply << "ERR unknown_service\n";
+        } else if (!m_pm.is_restart_allowed(service_id)) {
+            reply << "ERR blocked_critical_service\n";
+        } else if (m_pm.restart_service(service_id, RestartReason::Manual)) {
+            reply << "OK restarted " << service_id << "\n";
+        } else {
+            reply << "ERR restart_failed\n";
+        }
     } else if (cmd.find("activate") == 0) {
         std::string payload(cmd.substr(8));
         if (!payload.empty() && payload.back() == '\n') payload.pop_back();

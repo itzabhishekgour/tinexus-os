@@ -74,6 +74,30 @@ void test_event_journal() {
     std::cout << "[PASS] test_event_journal\n";
 }
 
+void test_restart_allowlist() {
+    tinexus::serviced::DependencyGraph graph;
+    tinexus::serviced::DaemonSpec sess;
+    sess.id = "session";
+    sess.executable = "tinexus-session";
+    sess.critical = true;
+    graph.add_service(sess);
+
+    tinexus::serviced::DaemonSpec searchd;
+    searchd.id = "searchd";
+    searchd.executable = "tinexus-searchd";
+    searchd.critical = false;
+    graph.add_service(searchd);
+
+    tinexus::serviced::ProcessManager pm(graph);
+    assert(!pm.is_restart_allowed("session"));
+    assert(!pm.is_restart_allowed("comp"));
+    assert(!pm.is_restart_allowed("unknown-svc"));
+    assert(!pm.is_restart_allowed("../bad"));
+    assert(!pm.is_restart_allowed(""));
+    assert(pm.is_restart_allowed("searchd"));
+    std::cout << "[PASS] test_restart_allowlist\n";
+}
+
 int main() {
     tinexus::log::set_component_name("unit_test_serviced");
     tinexus::log::info("Running unit test suite for tinexus-serviced...");
@@ -82,6 +106,7 @@ int main() {
     test_dep_graph_topological_sort();
     test_cycle_detection();
     test_event_journal();
+    test_restart_allowlist();
 
     tinexus::log::info("All serviced unit tests passed successfully!");
     return 0;
