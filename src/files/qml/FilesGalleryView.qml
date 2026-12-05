@@ -150,12 +150,26 @@ ColumnLayout {
                         }
 
                         Text {
+                            visible: !galInlineRename.visible
                             text: model.name
                             color: appWin.textPrimary
                             font.pixelSize: 10
                             elide: Text.ElideMiddle
                             width: 60
                             horizontalAlignment: Text.AlignHCenter
+                        }
+
+                        InlineRenameField {
+                            id: galInlineRename
+                            width: 64
+                            height: 20
+                            appWin: galleryRoot.appWin
+                            focusReturnTarget: galleryRoot.viewportArea
+                            viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 3
+                            itemPath: model.path || ""
+                            itemName: model.name || ""
+                            isDir: model.isDir === true
+                            horizontalAlign: Text.AlignHCenter
                         }
                     }
 
@@ -164,6 +178,7 @@ ColumnLayout {
                         anchors.fill: parent
                         z: 5
                         hoverEnabled: true
+                        enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {

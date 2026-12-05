@@ -12,6 +12,30 @@
 
 namespace tinexus::files {
 
+namespace {
+std::string describe_errno(int err, const std::string& fallback_prefix) {
+    if (err == EACCES || err == EPERM) {
+        return "Permission denied: " + std::string(std::strerror(err));
+    }
+    if (err == ENOSPC || err == EDQUOT) {
+        return "Disk full: not enough free space on destination (" + std::string(std::strerror(err)) + ")";
+    }
+    if (err == ENODEV || err == ENXIO || err == EIO) {
+        return "Device removed or I/O error: " + std::string(std::strerror(err));
+    }
+    if (err == EROFS) {
+        return "Destination is read-only: " + std::string(std::strerror(err));
+    }
+    if (err == EEXIST) {
+        return "An item with that name already exists.";
+    }
+    if (err == ENOENT) {
+        return "File or directory no longer exists.";
+    }
+    return fallback_prefix + ": " + std::strerror(err);
+}
+} // namespace
+
 std::filesystem::path FileOperations::get_unique_destination_path(const std::filesystem::path& dest_dir, const std::string& filename) {
     std::filesystem::path candidate = dest_dir / filename;
     if (!std::filesystem::exists(candidate)) {
@@ -41,7 +65,7 @@ OperationResult FileOperations::create_folder(const std::filesystem::path& paren
 
     std::filesystem::path target = get_unique_destination_path(parent_dir, base_name);
     if (!std::filesystem::create_directory(target, ec)) {
-        return {false, ec.message(), {}};
+        return {false, describe_errno(ec.value(), "Cannot create folder"), {}};
     }
 
     return {true, "", target};
@@ -74,7 +98,7 @@ OperationResult FileOperations::create_file(const std::filesystem::path& parent_
         if (errno == EEXIST) {
             continue;
         }
-        return {false, std::string("Failed to create file: ") + std::strerror(errno), {}};
+        return {false, describe_errno(errno, "Failed to create file"), {}};
     }
 
     return {false, "Failed to find an unused destination file name.", {}};
@@ -97,7 +121,7 @@ OperationResult FileOperations::rename_path(const std::filesystem::path& old_pat
 
     std::filesystem::rename(old_path, target, ec);
     if (ec) {
-        return {false, ec.message(), {}};
+        return {false, describe_errno(ec.value(), "Failed to rename"), {}};
     }
 
     return {true, "", target};
@@ -202,12 +226,13 @@ OperationResult FileOperations::copy_path_streaming(
         uint64_t total_bytes = std::filesystem::file_size(src, ec);
         std::ifstream in(src, std::ios::binary);
         if (!in.is_open()) {
-            return {false, "Cannot open source file for reading.", {}};
+            return {false, describe_errno(errno, "Cannot open source file for reading"), {}};
         }
 
+        errno = 0;
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
-            return {false, "Cannot open destination file for writing.", {}};
+            return {false, describe_errno(errno, "Cannot open destination file for writing"), {}};
         }
 
         const size_t CHUNK_SIZE = 256 * 1024; // 256 KB buffer
@@ -235,12 +260,14 @@ OperationResult FileOperations::copy_path_streaming(
             std::streamsize read_bytes = in.gcount();
             if (read_bytes <= 0) break;
 
+            errno = 0;
             out.write(buffer.data(), read_bytes);
             if (!out) {
+                const int write_err = errno != 0 ? errno : EIO;
                 in.close();
                 out.close();
                 std::filesystem::remove(target, ec);
-                return {false, "Write failure during copy.", {}};
+                return {false, describe_errno(write_err, "Write failure during copy"), {}};
             }
 
             bytes_transferred += static_cast<uint64_t>(read_bytes);
@@ -436,13 +463,16 @@ OperationResult FileOperations::trash_path(const std::filesystem::path& path) {
     }
 
     // Strictly move to recoverable trash directory using Freedesktop Trash spec (.trashinfo)
-    bool ok = TrashManager::instance().move_to_trash(path);
+    std::filesystem::path trashed_target;
+    bool ok = TrashManager::instance().move_to_trash(path, &trashed_target);
     if (!ok) {
-        return {false, "Failed to move item to trash using Freedesktop specification.", {}};
+        return {false, "Failed to move item to trash (permission denied or I/O error).", {}};
     }
 
-    std::filesystem::path target = TrashManager::instance().get_trash_dir() / "files" / path.filename();
-    return {true, "", target};
+    if (trashed_target.empty()) {
+        trashed_target = TrashManager::instance().get_trash_dir() / "files" / path.filename();
+    }
+    return {true, "", trashed_target};
 }
 
 } // namespace tinexus::files

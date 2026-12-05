@@ -187,7 +187,9 @@ Item {
                 onHovered: ctxRoot.openSubmenu = ""
                 onTriggered: {
                     appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") bridge.createNewFile("Untitled.txt");
+                    if (typeof bridge !== "undefined" && bridge.createNewFile("Untitled.txt")) {
+                        bridge.beginInlineRename(bridge.selectedPath);
+                    }
                 }
             }
             MenuDivider { visible: appWin.contextMenuIsBg && !contextMenu.inTrash }
@@ -199,6 +201,16 @@ Item {
                 itemEnabled: typeof bridge !== "undefined" && bridge.hasClipboard
                 onHovered: ctxRoot.openSubmenu = ""
                 onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.pasteItem(); }
+            }
+            MenuRowItem {
+                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
+                iconName: "actions/undo"
+                label: (typeof bridge !== "undefined" && bridge.canUndo && bridge.undoLabel !== "")
+                       ? ("Undo " + bridge.undoLabel) : "Undo"
+                shortcutText: "Ctrl+Z"
+                itemEnabled: typeof bridge !== "undefined" && bridge.canUndo
+                onHovered: ctxRoot.openSubmenu = ""
+                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.undoLastAction(); }
             }
             MenuRowItem {
                 visible: appWin.contextMenuIsBg && contextMenu.inTrash
@@ -259,12 +271,18 @@ Item {
 
             // ── TRASH ITEM / MULTI-TRASH ACTIONS ───────────────────────────
             MenuRowItem {
-                visible: !appWin.contextMenuIsBg && contextMenu.inTrash && !contextMenu.isMulti
+                visible: !appWin.contextMenuIsBg && contextMenu.inTrash
                 iconName: "actions/restore"
-                label: "Restore from Trash"
+                label: contextMenu.isMulti ? ("Restore " + contextMenu.selCount + " Items") : "Restore from Trash"
                 positive: true
                 boldLabel: true
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.restoreItem(appWin.contextMenuTarget); }
+                onTriggered: {
+                    appWin.contextMenuVisible = false;
+                    if (typeof bridge !== "undefined") {
+                        if (contextMenu.isMulti) bridge.restoreSelected();
+                        else bridge.restoreItem(appWin.contextMenuTarget);
+                    }
+                }
             }
 
             // ── SINGLE FILE / FOLDER ACTIONS (Mockups 5 & 6) ───────────────
@@ -338,6 +356,19 @@ Item {
             }
             MenuRowItem {
                 visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
+                iconName: "actions/duplicate"
+                label: contextMenu.isMulti ? ("Duplicate (" + contextMenu.selCount + " items)") : "Duplicate"
+                shortcutText: "Ctrl+D"
+                onTriggered: {
+                    appWin.contextMenuVisible = false;
+                    if (typeof bridge !== "undefined") {
+                        if (contextMenu.isMulti) bridge.duplicateSelected();
+                        else bridge.duplicateItem(appWin.contextMenuTarget);
+                    }
+                }
+            }
+            MenuRowItem {
+                visible: !appWin.contextMenuIsBg
                 iconName: "actions/copy-path"
                 label: contextMenu.isMulti ? "Copy Paths" : "Copy Path"
                 onTriggered: {
@@ -359,9 +390,11 @@ Item {
                 label: "Rename"
                 shortcutText: "F2"
                 onTriggered: {
+                    var target = appWin.contextMenuTarget;
                     appWin.contextMenuVisible = false;
-                    appWin.renameTarget = appWin.contextMenuTarget;
-                    appWin.renameDialogVisible = true;
+                    if (typeof bridge !== "undefined") {
+                        bridge.beginInlineRename(target);
+                    }
                 }
             }
             MenuRowItem {
@@ -412,12 +445,12 @@ Item {
             }
 
             // Color Tags Divider & Row
-            MenuDivider { visible: !appWin.contextMenuIsBg }
+            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.inTrash }
 
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 6
-                visible: !appWin.contextMenuIsBg
+                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
                 height: 28
 
                 Repeater {

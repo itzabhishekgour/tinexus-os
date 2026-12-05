@@ -76,6 +76,10 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(bool isSearchFinished READ isSearchFinished NOTIFY searchFinishedChanged)
     Q_PROPERTY(QString addressError READ addressError NOTIFY addressErrorChanged)
+    Q_PROPERTY(QString operationError READ operationError NOTIFY operationErrorChanged)
+    Q_PROPERTY(QString inlineRenamePath READ inlineRenamePath NOTIFY inlineRenamePathChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
+    Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoStateChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
 
     // Phase 4: Multi-Tab Navigation
@@ -200,11 +204,23 @@ public:
     Q_INVOKABLE bool createNewFolder(const QString& folderName);
     Q_INVOKABLE bool createNewFile(const QString& fileName);
     Q_INVOKABLE bool renameItem(const QString& oldPath, const QString& newName);
+    Q_INVOKABLE void beginInlineRename(const QString& path = QString());
+    Q_INVOKABLE bool commitInlineRename(const QString& newName);
+    Q_INVOKABLE void cancelInlineRename();
     Q_INVOKABLE bool moveItem(const QString& srcPath, const QString& destDir);
     Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
     Q_INVOKABLE bool deleteSelected(bool confirmedPermanent = false);
     Q_INVOKABLE bool restoreItem(const QString& path);
+    Q_INVOKABLE bool restoreSelected();
     Q_INVOKABLE bool emptyTrash(bool confirmed = false);
+    Q_INVOKABLE bool duplicateItem(const QString& path);
+    Q_INVOKABLE bool duplicateSelected();
+    Q_INVOKABLE bool undoLastAction();
+    QString operationError() const { return m_operationError; }
+    Q_INVOKABLE void clearOperationError();
+    QString inlineRenamePath() const { return m_inlineRenamePath; }
+    bool canUndo() const { return !m_undoStack.empty(); }
+    QString undoLabel() const;
     Q_INVOKABLE void copyItem(const QString& path);
     Q_INVOKABLE void copyItems(const QStringList& paths);
     Q_INVOKABLE void cutItem(const QString& path);
@@ -276,6 +292,9 @@ signals:
     void searchFinishedChanged();
     void searchFinished(int totalFound);
     void addressErrorChanged();
+    void operationErrorChanged();
+    void inlineRenamePathChanged();
+    void undoStateChanged();
     void previewVisibleChanged();
 
     // Phase 4 signals
@@ -289,6 +308,20 @@ private:
     void loadFolderViewPrefs();
     void saveFolderViewPrefs() const;
     void recordCurrentFolderPref();
+    void setOperationError(const QString& error);
+    bool renameItemInternal(const QString& oldPath, const QString& newName, bool recordUndo);
+
+    struct UndoEntry {
+        enum class Kind { Rename, Move, CopyCreated, Trash };
+        Kind kind{Kind::Rename};
+        QString label;
+        QString oldPath;
+        QString newPath;
+        std::vector<std::pair<QString, QString>> movedPairs; // (currentPath, originalParentDir)
+        QStringList createdPaths;
+        QStringList trashNames;
+    };
+    void pushUndo(UndoEntry entry);
 
     // Phase 6: inotify Live File Watcher
     void watchDirectory(const QString& path);
@@ -358,6 +391,9 @@ private:
     QString m_searchQuery;
     uint64_t m_searchGeneration{0};
     QString m_addressError;
+    QString m_operationError;
+    QString m_inlineRenamePath;
+    std::vector<UndoEntry> m_undoStack;
     bool m_previewVisible{false};
 
     // Phase 4: Multi-Tab State

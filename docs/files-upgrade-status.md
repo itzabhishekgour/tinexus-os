@@ -14,3 +14,15 @@ Branch: `feature/files-upgrade`
   - Implemented persistent per-folder view & sort memory (`$XDG_CONFIG_HOME/tinexus/files_folder_views.json`) using atomic write (`.tmp` + `fsync` + `rename`) while preserving independent per-tab state (`TAB-3`).
   - Added `jumpToPrefix()` type-to-jump with viewport overlay badge, Column View keyboard arrow navigation (`navigateColumnKeyboard`), `Home`/`End`/`PageUp`/`PageDown`, and `Shift+Delete` permanent-delete confirmation shortcut.
   - Added `test-phase2-views-model` gate (`11/11` test binaries passing).
+
+## Phase 3 — Inline Rename, New File/Folder, Duplicate, Undo, Full Context Menus & Clear Errors
+- **Status:** Complete & verified (`12/12` tests passing, `QML_WARNINGS=0`)
+- **Summary:**
+  - Added shared `InlineRenameField.qml` overlay gated by active view (`viewActive`) and deferred focus across List, Grid, Column, and Gallery views (`F2` and Context Menu `Rename`, plus inline rename right after Context Menu `New File`).
+  - Added `duplicateItem()` / `duplicateSelected()` (`Ctrl+D` + context menu `Duplicate`) with non-overwriting sibling naming (`copy`, `copy (2)`).
+  - Implemented `UndoEntry` stack (`canUndo`, `undoLabel`, `undoLastAction()`, `Ctrl+Z`, and Context Menu `Undo`) covering Rename, Move, Copy/Duplicate, and recoverable Trash restore (recording actual collision-resolved trash filename via `TrashManager::move_to_trash(..., out_trashed_path)`).
+  - Added `restoreSelected()` for Trash Multi-Select context menu and updated `FilesContextMenu.qml` across Empty Area (Normal & Trash), Single File/Folder, Multi-Select, and Trash Single/Multi states.
+  - Mapped `errno` / `std::error_code` failures (permission denied, disk full, read-only, device removed/I/O, already exists) to `operationError` with dismissable `Operation Error Banner` in `FilesTabBar.qml`.
+  - Fixed kernel `inotify` stale watch-descriptor filtering (`event->wd != m_watchDescriptor`) in `FilesBridge::onInotifyEvent()`.
+  - Added `test-phase3-ops-undo` gate (`12/12` test binaries passing).
+

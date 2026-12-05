@@ -280,5 +280,31 @@ target_link_libraries(test-phase2-views-model PRIVATE
 )
 set_target_properties(test-phase2-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# ── Phase 3 Upgrade Gate Test: Inline Rename, Duplicate, Undo, Clear Errors ──
+add_executable(test-phase3-ops-undo
+    test_phase3_ops_undo.cpp
+    FileIconProvider.hpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
+)
+target_include_directories(test-phase3-ops-undo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_compile_definitions(test-phase3-ops-undo PRIVATE TINEXUS_DEV_BUILD)
+target_link_libraries(test-phase3-ops-undo PRIVATE
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::DBus
+    Qt6::Test
+)
+set_target_properties(test-phase3-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 
 

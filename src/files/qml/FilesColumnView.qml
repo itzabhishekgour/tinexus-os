@@ -156,6 +156,7 @@ RowLayout {
 
                                 Text {
                                     Layout.fillWidth: true
+                                    visible: !colInlineRename.visible
                                     textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                                     text: (typeof bridge !== "undefined" && bridge.isSearching)
                                           ? appWin.highlightMatch(modelData.name, bridge.searchQuery)
@@ -165,6 +166,19 @@ RowLayout {
                                     font.weight: isSelected ? Font.DemiBold : Font.Normal
                                     elide: Text.ElideRight
                                     Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                InlineRenameField {
+                                    id: colInlineRename
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 22
+                                    Layout.alignment: Qt.AlignVCenter
+                                    appWin: columnsRoot.appWin
+                                    focusReturnTarget: columnsRoot.parent
+                                    viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 2
+                                    itemPath: modelData.path || ""
+                                    itemName: modelData.name || ""
+                                    isDir: modelData.isDir === true
                                 }
 
                                 TinexusVectorIcon {
@@ -180,6 +194,7 @@ RowLayout {
                                 id: cMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === modelData.path)
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
                                 drag.target: (pressedButtons & Qt.LeftButton) ? dragItem : null

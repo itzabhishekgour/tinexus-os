@@ -286,8 +286,13 @@ Window {
         enabled: rootWindow.confirmDestroyVisible || rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
                  rootWindow.contextMenuVisible || rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible ||
                  rootWindow.breadcrumbPopupVisible || toolbarBar.compactSearchOpen || rootWindow.typeJumpBuffer !== "" ||
-                 (typeof bridge !== "undefined" && bridge.isSearching) || rootWindow.addressBarEditMode
+                 (typeof bridge !== "undefined" && (bridge.isSearching || bridge.inlineRenamePath !== "")) || rootWindow.addressBarEditMode
         onActivated: {
+            if (typeof bridge !== "undefined" && bridge.inlineRenamePath !== "") {
+                bridge.cancelInlineRename();
+                viewportArea.forceActiveFocus();
+                return;
+            }
             if (rootWindow.typeJumpBuffer !== "") {
                 rootWindow.typeJumpBuffer = "";
                 typeJumpResetTimer.stop();
@@ -433,7 +438,8 @@ Window {
     readonly property bool isInputFocused: toolbarBar.addressInput.activeFocus ||
                                            toolbarBar.searchInput.activeFocus ||
                                            modalsLayer.renameInput.activeFocus ||
-                                           modalsLayer.newFolderInput.activeFocus
+                                           modalsLayer.newFolderInput.activeFocus ||
+                                           (typeof bridge !== "undefined" && bridge.inlineRenamePath !== "")
 
     Shortcut {
         sequence: "Ctrl+A"
@@ -468,6 +474,22 @@ Window {
     }
 
     Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.canUndo
+        onActivated: {
+            if (typeof bridge !== "undefined") bridge.undoLastAction();
+        }
+    }
+
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount > 0 && !bridge.isInTrash
+        onActivated: {
+            if (typeof bridge !== "undefined") bridge.duplicateSelected();
+        }
+    }
+
+    Shortcut {
         sequence: "Delete"
         enabled: !rootWindow.isInputFocused && !rootWindow.confirmDestroyVisible
         onActivated: {
@@ -491,11 +513,10 @@ Window {
 
     Shortcut {
         sequence: "F2"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1 && !bridge.isInTrash
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.selectedPath !== "") {
-                rootWindow.renameTarget = bridge.selectedPath;
-                rootWindow.renameDialogVisible = true;
+                bridge.beginInlineRename(bridge.selectedPath);
             }
         }
     }

@@ -28,6 +28,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cerrno>
+#include <cstring>
 #include <algorithm>
 #include <filesystem>
 #include <set>
@@ -1316,70 +1318,203 @@ void FilesBridge::openInTerminal(const QString& path) {
     }
 }
 
+void FilesBridge::setOperationError(const QString& error) {
+    if (m_operationError != error) {
+        m_operationError = error;
+        emit operationErrorChanged();
+    }
+}
+
+void FilesBridge::clearOperationError() {
+    setOperationError(QString());
+}
+
+void FilesBridge::pushUndo(UndoEntry entry) {
+    if (m_undoStack.size() >= 64) {
+        m_undoStack.erase(m_undoStack.begin());
+    }
+    m_undoStack.push_back(std::move(entry));
+    emit undoStateChanged();
+}
+
+QString FilesBridge::undoLabel() const {
+    if (m_undoStack.empty()) return {};
+    return m_undoStack.back().label;
+}
+
+void FilesBridge::beginInlineRename(const QString& path) {
+    QString target = path.isEmpty() ? selectedPath() : path;
+    if (target.isEmpty() || isInTrash()) return;
+    if (!QFileInfo::exists(target)) return;
+    if (m_inlineRenamePath != target) {
+        m_inlineRenamePath = target;
+        emit inlineRenamePathChanged();
+    }
+}
+
+void FilesBridge::cancelInlineRename() {
+    if (!m_inlineRenamePath.isEmpty()) {
+        m_inlineRenamePath.clear();
+        emit inlineRenamePathChanged();
+    }
+}
+
+bool FilesBridge::commitInlineRename(const QString& newName) {
+    const QString oldPath = m_inlineRenamePath;
+    cancelInlineRename();
+    if (oldPath.isEmpty()) return false;
+    return renameItemInternal(oldPath, newName, true);
+}
+
 bool FilesBridge::createNewFolder(const QString& folderName) {
-    if (folderName.trimmed().isEmpty()) return false;
+    const QString cleanName = folderName.trimmed();
+    if (cleanName.isEmpty() || cleanName == QStringLiteral(".") ||
+        cleanName == QStringLiteral("..") || cleanName.contains(QLatin1Char('/'))) {
+        setOperationError(QStringLiteral("Invalid folder name."));
+        return false;
+    }
+
     QDir dir(m_currentPath);
-    bool ok = dir.mkdir(folderName.trimmed());
-    if (ok) refresh();
-    return ok;
+    const QString target = dir.filePath(cleanName);
+    if (QFileInfo::exists(target)) {
+        if (cleanName == QStringLiteral("Untitled Folder") || cleanName == QStringLiteral("New Folder")) {
+            auto res = FileOperations::create_folder(m_currentPath.toStdString(), cleanName.toStdString());
+            if (!res.success) {
+                setOperationError(QString::fromStdString(res.error_message));
+                return false;
+            }
+            clearOperationError();
+            refresh();
+            selectItem(QString::fromStdString(res.resulting_path.string()));
+            return true;
+        }
+        setOperationError(QStringLiteral("An item named \"%1\" already exists.").arg(cleanName));
+        return false;
+    }
+
+    if (::mkdir(target.toUtf8().constData(), 0755) != 0) {
+        const int err = errno;
+        if (err == EACCES || err == EPERM) {
+            setOperationError(QStringLiteral("Permission denied creating folder \"%1\".").arg(cleanName));
+        } else if (err == ENOSPC || err == EDQUOT) {
+            setOperationError(QStringLiteral("Disk full: cannot create folder \"%1\".").arg(cleanName));
+        } else if (err == EROFS) {
+            setOperationError(QStringLiteral("Cannot create folder \"%1\": filesystem is read-only.").arg(cleanName));
+        } else {
+            setOperationError(QStringLiteral("Failed to create folder: %1").arg(QString::fromUtf8(std::strerror(err))));
+        }
+        return false;
+    }
+
+    clearOperationError();
+    refresh();
+    selectItem(target);
+    return true;
 }
 
 bool FilesBridge::createNewFile(const QString& fileName) {
     const QString cleanName = fileName.trimmed();
-    if (cleanName.isEmpty()) return false;
-    auto res = FileOperations::create_file(m_currentPath.toStdString(), cleanName.toStdString());
-    if (!res.success) {
-        tinexus::log::warn("[files] Failed to create file '{}': {}", cleanName.toStdString(), res.error_message);
+    if (cleanName.isEmpty()) {
+        setOperationError(QStringLiteral("Invalid file name."));
         return false;
     }
+    auto res = FileOperations::create_file(m_currentPath.toStdString(), cleanName.toStdString());
+    if (!res.success) {
+        const QString err = QString::fromStdString(res.error_message);
+        tinexus::log::warn("[files] Failed to create file '{}': {}", cleanName.toStdString(), res.error_message);
+        setOperationError(err);
+        return false;
+    }
+    clearOperationError();
     refresh();
     selectItem(QString::fromStdString(res.resulting_path.string()));
     return true;
 }
 
-bool FilesBridge::renameItem(const QString& oldPath, const QString& newName) {
-    if (newName.trimmed().isEmpty()) return false;
-    QFileInfo fi(oldPath);
-    if (!fi.exists()) return false;
-    QString target = fi.dir().absoluteFilePath(newName.trimmed());
-    bool ok = QFile::rename(oldPath, target);
-    if (ok) {
-        int idx = m_selectedPaths.indexOf(oldPath);
-        if (idx >= 0) {
-            m_selectedPaths[idx] = target;
-            if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
-                m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
-            }
-            emit selectedPathsChanged();
-            emit selectedPathChanged();
-        }
-        refresh();
+bool FilesBridge::renameItemInternal(const QString& oldPath, const QString& newName, bool recordUndo) {
+    const QString cleanName = newName.trimmed();
+    if (oldPath.isEmpty() || cleanName.isEmpty() || cleanName == QStringLiteral(".") ||
+        cleanName == QStringLiteral("..") || cleanName.contains(QLatin1Char('/'))) {
+        setOperationError(QStringLiteral("Invalid item name."));
+        return false;
     }
-    return ok;
+    const QFileInfo oldInfo(oldPath);
+    if (cleanName == oldInfo.fileName()) {
+        return true;
+    }
+    auto res = FileOperations::rename_path(oldPath.toStdString(), cleanName.toStdString());
+    if (!res.success) {
+        const QString err = QString::fromStdString(res.error_message);
+        setOperationError(err);
+        return false;
+    }
+    const QString target = QString::fromStdString(res.resulting_path.string());
+    if (recordUndo) {
+        UndoEntry u;
+        u.kind = UndoEntry::Kind::Rename;
+        u.label = QStringLiteral("Rename \"%1\"").arg(cleanName);
+        u.oldPath = oldPath;
+        u.newPath = target;
+        pushUndo(std::move(u));
+    }
+    int idx = static_cast<int>(m_selectedPaths.indexOf(oldPath));
+    if (idx >= 0) {
+        m_selectedPaths[idx] = target;
+        if (m_selectionAnchorPath == oldPath) m_selectionAnchorPath = target;
+        if (m_selectionLeadPath == oldPath) m_selectionLeadPath = target;
+        if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+            m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
+        }
+        emit selectedPathsChanged();
+        emit selectedPathChanged();
+    }
+    clearOperationError();
+    refresh();
+    return true;
+}
+
+bool FilesBridge::renameItem(const QString& oldPath, const QString& newName) {
+    return renameItemInternal(oldPath, newName, true);
 }
 
 bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
     if (path.isEmpty()) return false;
     bool ok = false;
+    QString trashedName;
     if (isInTrash()) {
         if (!confirmedPermanent) {
             tinexus::log::warn("[files] Refusing unconfirmed permanent delete for '{}'", path.toStdString());
+            setOperationError(QStringLiteral("Confirmation required to delete permanently."));
             return false;
         }
         std::error_code ec;
         std::filesystem::path target(path.toStdString());
         std::filesystem::remove_all(target, ec);
         ok = !ec;
+        if (!ok) {
+            setOperationError(QStringLiteral("Failed to delete item permanently: %1").arg(QString::fromStdString(ec.message())));
+        }
+        std::error_code infoEc;
         std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
-        std::filesystem::remove(infoFile, ec);
+        std::filesystem::remove(infoFile, infoEc);
     } else {
         auto res = FileOperations::trash_path(path.toStdString());
         ok = res.success;
         if (!ok) {
             tinexus::log::warn("[files] Failed to trash item: {}", res.error_message);
+            setOperationError(QString::fromStdString(res.error_message));
+        } else {
+            trashedName = QFileInfo(QString::fromStdString(res.resulting_path.string())).fileName();
         }
     }
     if (ok) {
+        if (!isInTrash() && !trashedName.isEmpty()) {
+            UndoEntry u;
+            u.kind = UndoEntry::Kind::Trash;
+            u.label = QStringLiteral("Move \"%1\" to Trash").arg(QFileInfo(path).fileName());
+            u.trashNames = QStringList{trashedName};
+            pushUndo(std::move(u));
+        }
         if (m_selectedPaths.contains(path)) {
             m_selectedPaths.removeAll(path);
             if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
@@ -1388,6 +1523,7 @@ bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
             emit selectedPathsChanged();
             emit selectedPathChanged();
         }
+        clearOperationError();
         refresh();
         return true;
     }
@@ -1398,9 +1534,12 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
     if (m_selectedPaths.isEmpty()) return false;
     QStringList toDelete = m_selectedPaths;
     bool allOk = true;
+    QString firstError;
+    QStringList trashedNames;
     const bool permanent = isInTrash();
     if (permanent && !confirmedPermanent) {
         tinexus::log::warn("[files] Refusing unconfirmed permanent batch delete ({} items)", toDelete.size());
+        setOperationError(QStringLiteral("Confirmation required to delete items permanently."));
         return false;
     }
     for (const auto& p : toDelete) {
@@ -1408,17 +1547,35 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
             std::error_code ec;
             std::filesystem::path target(p.toStdString());
             std::filesystem::remove_all(target, ec);
-            if (ec) allOk = false;
+            if (ec) {
+                allOk = false;
+                if (firstError.isEmpty()) firstError = QString::fromStdString(ec.message());
+            }
+            std::error_code infoEc;
             std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
-            std::filesystem::remove(infoFile, ec);
+            std::filesystem::remove(infoFile, infoEc);
         } else {
             auto res = FileOperations::trash_path(p.toStdString());
             if (!res.success) {
                 allOk = false;
+                if (firstError.isEmpty()) firstError = QString::fromStdString(res.error_message);
                 tinexus::log::warn("[files] Failed to trash '{}': {}", p.toStdString(), res.error_message);
+            } else {
+                trashedNames.append(QFileInfo(QString::fromStdString(res.resulting_path.string())).fileName());
             }
         }
     }
+    if (!permanent && !trashedNames.isEmpty()) {
+        UndoEntry u;
+        u.kind = UndoEntry::Kind::Trash;
+        u.label = trashedNames.size() > 1
+            ? QStringLiteral("Trash (%1 items)").arg(trashedNames.size())
+            : QStringLiteral("Move \"%1\" to Trash").arg(QFileInfo(toDelete.first()).fileName());
+        u.trashNames = trashedNames;
+        pushUndo(std::move(u));
+    }
+    if (!allOk && !firstError.isEmpty()) setOperationError(firstError);
+    else clearOperationError();
     clearSelection();
     refresh();
     return allOk;
@@ -1429,41 +1586,230 @@ bool FilesBridge::restoreItem(const QString& path) {
     const QString name = QFileInfo(path).fileName();
     bool ok = TrashManager::instance().restore_from_trash(name.toStdString());
     if (ok) {
+        clearOperationError();
         clearSelection();
         refresh();
+    } else {
+        setOperationError(QStringLiteral("Could not restore \"%1\" from Trash.").arg(name));
     }
     return ok;
+}
+
+bool FilesBridge::restoreSelected() {
+    if (m_selectedPaths.isEmpty()) return false;
+    bool allOk = true;
+    const QStringList toRestore = m_selectedPaths;
+    for (const auto& p : toRestore) {
+        if (!TrashManager::instance().restore_from_trash(QFileInfo(p).fileName().toStdString())) {
+            allOk = false;
+        }
+    }
+    if (!allOk) {
+        setOperationError(QStringLiteral("Some selected items could not be restored from Trash."));
+    } else {
+        clearOperationError();
+    }
+    clearSelection();
+    refresh();
+    return allOk;
 }
 
 bool FilesBridge::emptyTrash(bool confirmed) {
     if (!confirmed) {
         tinexus::log::warn("[files] Refusing unconfirmed emptyTrash call");
+        setOperationError(QStringLiteral("Confirmation required to empty Trash."));
         return false;
     }
     const auto trashDir = TrashManager::instance().get_trash_dir();
     std::error_code ec;
+    bool hadError = false;
     for (const char* sub : {"files", "info"}) {
         const auto dir = trashDir / sub;
         if (std::filesystem::exists(dir, ec)) {
             for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                std::filesystem::remove_all(entry.path(), ec);
+                std::error_code rmEc;
+                std::filesystem::remove_all(entry.path(), rmEc);
+                if (rmEc) hadError = true;
             }
         }
     }
+    if (hadError) setOperationError(QStringLiteral("Some items in Trash could not be deleted."));
+    else clearOperationError();
     clearSelection();
     refresh();
-    return true;
+    return !hadError;
 }
 
 bool FilesBridge::moveItem(const QString& srcPath, const QString& destDir) {
     if (srcPath.isEmpty() || destDir.isEmpty()) return false;
+    const QString origParent = QFileInfo(srcPath).absolutePath();
     auto res = FileOperations::move_path(srcPath.toStdString(), destDir.toStdString());
     if (res.success) {
+        if (res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
+            UndoEntry u;
+            u.kind = UndoEntry::Kind::Move;
+            u.label = QStringLiteral("Move \"%1\"").arg(QFileInfo(srcPath).fileName());
+            u.movedPairs.push_back({QString::fromStdString(res.resulting_path.string()), origParent});
+            pushUndo(std::move(u));
+        }
+        clearOperationError();
         refresh();
         return true;
     }
+    const QString err = QString::fromStdString(res.error_message);
     tinexus::log::warn("[files] Failed to move item: {}", res.error_message);
+    setOperationError(err);
     return false;
+}
+
+bool FilesBridge::duplicateItem(const QString& path) {
+    if (path.isEmpty() || isInTrash()) return false;
+    const QFileInfo fi(path);
+    if (!fi.exists()) {
+        setOperationError(QStringLiteral("Source item no longer exists."));
+        return false;
+    }
+
+    const QString parentDir = fi.absolutePath();
+    const QString baseName = fi.isDir() ? fi.fileName() : fi.completeBaseName();
+    const QString suffix = (!fi.isDir() && !fi.suffix().isEmpty())
+        ? (QStringLiteral(".") + fi.suffix())
+        : QString();
+
+    QString candidate = parentDir + QLatin1Char('/') + baseName + QStringLiteral(" copy") + suffix;
+    int idx = 2;
+    while (QFileInfo::exists(candidate) && idx < 1000) {
+        candidate = parentDir + QLatin1Char('/') + baseName + QStringLiteral(" copy (%1)").arg(idx) + suffix;
+        ++idx;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path srcFs(fi.absoluteFilePath().toStdString());
+    const std::filesystem::path dstFs(candidate.toStdString());
+    if (fi.isDir()) {
+        std::filesystem::copy(srcFs, dstFs, std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks, ec);
+    } else {
+        std::filesystem::copy_file(srcFs, dstFs, std::filesystem::copy_options::none, ec);
+    }
+    if (ec) {
+        const QString msg = QStringLiteral("Failed to duplicate \"%1\": %2").arg(fi.fileName(), QString::fromStdString(ec.message()));
+        setOperationError(msg);
+        return false;
+    }
+
+    UndoEntry u;
+    u.kind = UndoEntry::Kind::CopyCreated;
+    u.label = QStringLiteral("Duplicate \"%1\"").arg(fi.fileName());
+    u.createdPaths = QStringList{candidate};
+    pushUndo(std::move(u));
+
+    clearOperationError();
+    refresh();
+    selectItem(candidate);
+    return true;
+}
+
+bool FilesBridge::duplicateSelected() {
+    if (m_selectedPaths.isEmpty() || isInTrash()) return false;
+    const QStringList targets = m_selectedPaths;
+    if (targets.size() == 1) {
+        return duplicateItem(targets.first());
+    }
+    QStringList created;
+    bool allOk = true;
+    for (const auto& p : targets) {
+        const QFileInfo fi(p);
+        if (!fi.exists()) { allOk = false; continue; }
+        const QString parentDir = fi.absolutePath();
+        const QString baseName = fi.isDir() ? fi.fileName() : fi.completeBaseName();
+        const QString suffix = (!fi.isDir() && !fi.suffix().isEmpty()) ? (QStringLiteral(".") + fi.suffix()) : QString();
+        QString candidate = parentDir + QLatin1Char('/') + baseName + QStringLiteral(" copy") + suffix;
+        int idx = 2;
+        while (QFileInfo::exists(candidate) && idx < 1000) {
+            candidate = parentDir + QLatin1Char('/') + baseName + QStringLiteral(" copy (%1)").arg(idx) + suffix;
+            ++idx;
+        }
+        std::error_code ec;
+        if (fi.isDir()) {
+            std::filesystem::copy(fi.absoluteFilePath().toStdString(), candidate.toStdString(),
+                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks, ec);
+        } else {
+            std::filesystem::copy_file(fi.absoluteFilePath().toStdString(), candidate.toStdString(),
+                                       std::filesystem::copy_options::none, ec);
+        }
+        if (ec) {
+            allOk = false;
+            setOperationError(QStringLiteral("Failed to duplicate \"%1\": %2").arg(fi.fileName(), QString::fromStdString(ec.message())));
+        } else {
+            created.append(candidate);
+        }
+    }
+    if (!created.isEmpty()) {
+        UndoEntry u;
+        u.kind = UndoEntry::Kind::CopyCreated;
+        u.label = QStringLiteral("Duplicate (%1 items)").arg(created.size());
+        u.createdPaths = created;
+        pushUndo(std::move(u));
+    }
+    if (allOk) clearOperationError();
+    refresh();
+    if (!created.isEmpty()) setSelectedPaths(created);
+    return allOk;
+}
+
+bool FilesBridge::undoLastAction() {
+    if (m_undoStack.empty() || m_isOperating) return false;
+    UndoEntry u = std::move(m_undoStack.back());
+    m_undoStack.pop_back();
+    emit undoStateChanged();
+
+    bool ok = true;
+    QString errMsg;
+    switch (u.kind) {
+        case UndoEntry::Kind::Rename: {
+            const QString origName = QFileInfo(u.oldPath).fileName();
+            auto res = FileOperations::rename_path(u.newPath.toStdString(), origName.toStdString());
+            ok = res.success;
+            if (!ok) errMsg = QString::fromStdString(res.error_message);
+            break;
+        }
+        case UndoEntry::Kind::Move: {
+            for (const auto& pair : u.movedPairs) {
+                auto res = FileOperations::move_path(pair.first.toStdString(), pair.second.toStdString());
+                if (!res.success) {
+                    ok = false;
+                    if (errMsg.isEmpty()) errMsg = QString::fromStdString(res.error_message);
+                }
+            }
+            break;
+        }
+        case UndoEntry::Kind::CopyCreated: {
+            for (const QString& created : u.createdPaths) {
+                if (QFileInfo::exists(created)) {
+                    auto res = FileOperations::trash_path(created.toStdString());
+                    if (!res.success) {
+                        ok = false;
+                        if (errMsg.isEmpty()) errMsg = QString::fromStdString(res.error_message);
+                    }
+                }
+            }
+            break;
+        }
+        case UndoEntry::Kind::Trash: {
+            for (const QString& trashName : u.trashNames) {
+                if (!TrashManager::instance().restore_from_trash(trashName.toStdString())) {
+                    ok = false;
+                    if (errMsg.isEmpty()) errMsg = QStringLiteral("Could not restore \"%1\" from Trash.").arg(trashName);
+                }
+            }
+            break;
+        }
+    }
+
+    if (!ok) setOperationError(errMsg);
+    else clearOperationError();
+    refresh();
+    return ok;
 }
 
 void FilesBridge::copyItem(const QString& path) {
@@ -1710,6 +2056,8 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
 
         bool allSucceeded = true;
         std::string lastError;
+        auto undoMoves = std::make_shared<std::vector<std::pair<QString, QString>>>();
+        auto undoCopies = std::make_shared<QStringList>();
 
         for (size_t i = 0; i < srcPaths.size(); ++i) {
             if (st.stop_requested()) {
@@ -1726,20 +2074,48 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
             if (!res.success) {
                 allSucceeded = false;
                 lastError = res.error_message;
+            } else if (res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
+                const QString dstQ = QString::fromStdString(res.resulting_path.string());
+                if (isCut) {
+                    const QString origParent = QFileInfo(QString::fromStdString(srcFs.string())).absolutePath();
+                    undoMoves->push_back({dstQ, origParent});
+                } else {
+                    undoCopies->append(dstQ);
+                }
             }
         }
 
         // Completion dispatched to main UI thread
-        QMetaObject::invokeMethod(this, [this, allSucceeded, lastError]() {
+        QMetaObject::invokeMethod(this, [this, allSucceeded, lastError, isCut, undoMoves, undoCopies]() {
             m_isOperating = false;
             m_conflictDialogVisible = false;
             {
                 std::lock_guard<std::mutex> lock(m_conflictMutex);
                 m_batchConflictPolicy = BatchConflictPolicy::AskEach;
             }
+            if (isCut && !undoMoves->empty()) {
+                UndoEntry u;
+                u.kind = UndoEntry::Kind::Move;
+                u.label = undoMoves->size() > 1
+                    ? QStringLiteral("Move (%1 items)").arg(undoMoves->size())
+                    : QStringLiteral("Move \"%1\"").arg(QFileInfo(undoMoves->front().first).fileName());
+                u.movedPairs = *undoMoves;
+                pushUndo(std::move(u));
+            } else if (!isCut && !undoCopies->isEmpty()) {
+                UndoEntry u;
+                u.kind = UndoEntry::Kind::CopyCreated;
+                u.label = undoCopies->size() > 1
+                    ? QStringLiteral("Copy (%1 items)").arg(undoCopies->size())
+                    : QStringLiteral("Copy \"%1\"").arg(QFileInfo(undoCopies->first()).fileName());
+                u.createdPaths = *undoCopies;
+                pushUndo(std::move(u));
+            }
+            const QString errQ = QString::fromStdString(lastError);
+            if (!allSucceeded && !errQ.isEmpty()) setOperationError(errQ);
+            else if (allSucceeded) clearOperationError();
             emit operationStateChanged();
             emit conflictDialogVisibleChanged();
-            emit operationCompleted(allSucceeded, QString::fromStdString(lastError));
+            emit operationCompleted(allSucceeded, errQ);
             refresh();
         }, Qt::QueuedConnection);
     });
@@ -2691,7 +3067,7 @@ void FilesBridge::onInotifyEvent() {
          ptr += sizeof(struct inotify_event) + event->len) {
         event = reinterpret_cast<const struct inotify_event*>(ptr);
 
-        if (event->len == 0) continue;
+        if (event->wd != m_watchDescriptor || event->len == 0) continue;
         QString name = QString::fromUtf8(event->name);
         if (name.isEmpty() || name == "." || name == ".." || name.endsWith(".tmp")) continue;
 

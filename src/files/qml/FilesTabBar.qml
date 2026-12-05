@@ -304,6 +304,61 @@ ColumnLayout {
         }
     }
 
+    // ── 1C2. Operation Error Banner (Permission denied, disk full, etc.) ───
+    Rectangle {
+        id: opErrorBanner
+        readonly property bool active: typeof bridge !== "undefined" && bridge.operationError !== ""
+        Layout.fillWidth: true
+        Layout.preferredHeight: active ? 32 : 0
+        visible: active
+        clip: true
+        color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.14)
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Qt.rgba(appWin.errorColor.r, appWin.errorColor.g, appWin.errorColor.b, 0.35)
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            spacing: 8
+
+            TinexusVectorIcon {
+                name: "actions/info"
+                size: 14
+                color: appWin.errorColor
+                Layout.alignment: Qt.AlignVCenter
+            }
+
+            Text {
+                text: typeof bridge !== "undefined" ? bridge.operationError : ""
+                color: appWin.errorColor
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+            }
+
+            Text {
+                text: "Dismiss"
+                color: appWin.textSecondary
+                font.pixelSize: 11
+                Layout.alignment: Qt.AlignVCenter
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { if (typeof bridge !== "undefined") bridge.clearOperationError(); }
+                }
+            }
+        }
+    }
+
     // ── 1D. Trash Banner (Visible when browsing Trash) ─────────────────────
     Rectangle {
         id: trashBanner

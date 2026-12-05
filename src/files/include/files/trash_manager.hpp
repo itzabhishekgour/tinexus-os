@@ -13,7 +13,7 @@ public:
     TrashManager() = default;
     ~TrashManager() = default;
 
-    bool move_to_trash(const std::filesystem::path& file_path);
+    bool move_to_trash(const std::filesystem::path& file_path, std::filesystem::path* out_trashed_path = nullptr);
     bool restore_from_trash(const std::string& trash_item_name);
     std::filesystem::path get_trash_dir() const;
 };

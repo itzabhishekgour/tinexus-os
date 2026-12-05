@@ -288,8 +288,10 @@ Item {
                         }
 
                         Text {
+                            id: nameLabel
                             Layout.fillWidth: true
                             maximumLineCount: 1
+                            visible: !listInlineRename.visible
                             textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                             text: (typeof bridge !== "undefined" && bridge.isSearching)
                                   ? appWin.highlightMatch((model.relativePath || "") !== "" ? model.relativePath : model.name, bridge.searchQuery)
@@ -300,6 +302,19 @@ Item {
                             font.weight: isSelected ? Font.Medium : Font.Normal
                             elide: Text.ElideRight
                             Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        InlineRenameField {
+                            id: listInlineRename
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 24
+                            Layout.alignment: Qt.AlignVCenter
+                            appWin: listRoot.appWin
+                            focusReturnTarget: listRoot.viewportArea
+                            viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 1
+                            itemPath: model.path || ""
+                            itemName: model.name || ""
+                            isDir: model.isDir === true
                         }
 
                         Rectangle {
@@ -358,6 +373,7 @@ Item {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
                     onClicked: function(mouse) {

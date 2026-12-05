@@ -16,7 +16,7 @@ std::filesystem::path TrashManager::get_trash_dir() const {
     return base / ".local/share/Trash";
 }
 
-bool TrashManager::move_to_trash(const std::filesystem::path& file_path) {
+bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::filesystem::path* out_trashed_path) {
     std::error_code ec;
     if (!std::filesystem::exists(file_path, ec)) {
         log::error("TrashManager: File '{}' does not exist", file_path.string());
@@ -69,6 +69,7 @@ bool TrashManager::move_to_trash(const std::filesystem::path& file_path) {
         info_file.close();
     }
 
+    if (out_trashed_path) *out_trashed_path = target_files_path;
     log::info("TrashManager: Moved '{}' to trash -> {}", file_path.string(), target_files_path.string());
     return true;
 }

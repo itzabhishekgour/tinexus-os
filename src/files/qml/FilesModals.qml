@@ -298,6 +298,11 @@ Item {
                         focus: appWin.newFolderDialogVisible
                         text: "Untitled Folder"
                         selectByMouse: true
+                        Keys.onReturnPressed: {
+                            if (typeof bridge !== "undefined") bridge.createNewFolder(text);
+                            appWin.newFolderDialogVisible = false;
+                        }
+                        Keys.onEscapePressed: appWin.newFolderDialogVisible = false
                     }
                 }
 
@@ -367,6 +372,11 @@ Item {
                         focus: appWin.renameDialogVisible
                         text: appWin.renameTarget.split("/").pop()
                         selectByMouse: true
+                        Keys.onReturnPressed: {
+                            if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, text);
+                            appWin.renameDialogVisible = false;
+                        }
+                        Keys.onEscapePressed: appWin.renameDialogVisible = false
                     }
                 }
 

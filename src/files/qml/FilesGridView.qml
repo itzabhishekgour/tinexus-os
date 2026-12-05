@@ -101,20 +101,41 @@ ScrollView {
                     }
                 }
 
-                Text {
+                Item {
                     width: 92
-                    horizontalAlignment: Text.AlignHCenter
-                    textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
-                    text: (typeof bridge !== "undefined" && bridge.isSearching)
-                          ? appWin.highlightMatch(model.name, bridge.searchQuery)
-                          : model.name
-                    color: appWin.textPrimary
-                    font.family: "Inter"
-                    font.pixelSize: 12
-                    font.weight: isSelected ? Font.Medium : Font.Normal
-                    elide: Text.ElideMiddle
-                    maximumLineCount: 2
-                    wrapMode: Text.Wrap
+                    height: 32
+
+                    Text {
+                        anchors.fill: parent
+                        horizontalAlignment: Text.AlignHCenter
+                        visible: !gridInlineRename.visible
+                        textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
+                        text: (typeof bridge !== "undefined" && bridge.isSearching)
+                              ? appWin.highlightMatch(model.name, bridge.searchQuery)
+                              : model.name
+                        color: appWin.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                        font.weight: isSelected ? Font.Medium : Font.Normal
+                        elide: Text.ElideMiddle
+                        maximumLineCount: 2
+                        wrapMode: Text.Wrap
+                    }
+
+                    InlineRenameField {
+                        id: gridInlineRename
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 24
+                        appWin: gridScrollRoot.appWin
+                        focusReturnTarget: gridScrollRoot.viewportArea
+                        viewActive: typeof bridge !== "undefined" && bridge.currentViewMode === 0
+                        itemPath: model.path || ""
+                        itemName: model.name || ""
+                        isDir: model.isDir === true
+                        horizontalAlign: Text.AlignHCenter
+                    }
                 }
             }
 
@@ -123,6 +144,7 @@ ScrollView {
                 anchors.fill: parent
                 z: 5
                 hoverEnabled: true
+                enabled: !(typeof bridge !== "undefined" && bridge.inlineRenamePath === model.path)
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
 
