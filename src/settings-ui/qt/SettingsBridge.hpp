@@ -125,8 +125,12 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(QString displayInfo READ displayInfo NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString graphicsEngine READ graphicsEngine NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString platformVersion READ platformVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString osReleaseVersion READ osReleaseVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString deviceHostname READ deviceHostname NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString systemReportText READ systemReportText NOTIFY systemReportChanged)
     Q_PROPERTY(bool updateChecking READ updateChecking NOTIFY updateStateChanged)
+    Q_PROPERTY(bool updateInstalling READ updateInstalling NOTIFY updateStateChanged)
+    Q_PROPERTY(int updatesAvailable READ updatesAvailable NOTIFY updateStateChanged)
     Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateStateChanged)
 
     // ── Real User Information ─────────────────────────────────────────────
@@ -247,8 +251,12 @@ public:
     QString displayInfo() const { return m_about->displayInfo(); }
     QString graphicsEngine() const { return m_about->graphicsEngine(); }
     QString platformVersion() const { return m_about->platformVersion(); }
+    QString osReleaseVersion() const { return m_about->osReleaseVersion(); }
+    QString deviceHostname() const { return m_about->deviceHostname(); }
     QString systemReportText() const { return m_about->systemReportText(); }
     bool updateChecking() const { return m_about->updateChecking(); }
+    bool updateInstalling() const { return m_about->updateInstalling(); }
+    int updatesAvailable() const { return m_about->updatesAvailable(); }
     QString updateStatus() const { return m_about->updateStatus(); }
 
     // User Profile
@@ -368,6 +376,7 @@ public slots:
     void refreshAbout() { m_about->refreshSystemInfo(); m_about->refreshSystemReport(); }
     void copySystemReport() { m_about->copySystemReport(); }
     void checkForUpdates() { m_about->checkForUpdates(); }
+    void installUpdates() { m_about->installUpdates(); }
 
     // Search
     void setSearchQuery(const QString& query) { m_search->setSearchQuery(query); }

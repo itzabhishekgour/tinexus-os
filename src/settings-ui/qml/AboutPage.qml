@@ -40,53 +40,62 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                // Header Banner inside card
+                // Header Banner inside card (Real Tinexus emblem + dynamic OS release + Device name)
                 Item {
                     Layout.fillWidth: true
-                    height: 64
+                    height: 76
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 16
+                        anchors.leftMargin: 18
+                        anchors.rightMargin: 18
                         spacing: 14
 
-                        TinexusSquircleIcon {
-                            iconSize: 42
-                            glyphSize: 22
-                            iconColor: root.acc.primary
-                            iconText: "T"
+                        Rectangle {
+                            width: 48
+                            height: 48
+                            radius: 13
+                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)
+                            border.color: root.pal.borderSubtle
+                            border.width: 1
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 32
+                                height: 32
+                                sourceSize.width: 64
+                                sourceSize.height: 64
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                source: "image://tinexus/tinexus-logo"
+                            }
                         }
 
                         ColumnLayout {
-                            spacing: 1
+                            spacing: 2
                             Layout.fillWidth: true
 
                             Text {
-                                text: "Tinexus OS 1.0 (Aura)"
+                                text: "Tinexus OS"
                                 color: root.pal.textPrimary
-                                font.pixelSize: 14
+                                font.pixelSize: 16
                                 font.weight: Font.DemiBold
                             }
 
                             Text {
-                                text: "Version 1.0 (Aura) • Build " + bridge.platformVersion
+                                text: typeof bridge !== "undefined"
+                                      ? ("Version " + bridge.osReleaseVersion + "  •  " + bridge.deviceHostname)
+                                      : "Version 1.0 (Aura)"
                                 color: root.pal.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
                         }
 
-                        RowLayout {
-                            spacing: 8
-                            TinexusButton {
-                                text: "System Report..."
-                                onClicked: root.requestSystemReport()
-                            }
-                            TinexusButton {
-                                text: "Save Config"
-                                primary: true
-                                onClicked: bridge.saveConfig()
-                            }
+                        TinexusButton {
+                            text: "System Report..."
+                            onClicked: root.requestSystemReport()
                         }
                     }
 
@@ -148,7 +157,7 @@ ScrollView {
 
                 TinexusSettingRow {
                     id: rowStorage
-                    title: "System Storage"
+                    title: "Storage"
                     showSeparator: true
 
                     Text {
@@ -177,23 +186,6 @@ ScrollView {
                 }
 
                 TinexusSettingRow {
-                    id: rowComp
-                    visible: false
-                    Layout.preferredHeight: 0
-                    title: "Wayland Compositor"
-                    showSeparator: true
-
-                    Text {
-                        width: rowComp.controlItem.Layout.maximumWidth
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
-                        text: typeof bridge !== "undefined" ? bridge.compositorInfo : "tinexus-comp"
-                        color: root.pal.textSecondary
-                        font.pixelSize: 12
-                    }
-                }
-
-                TinexusSettingRow {
                     id: rowGfx
                     title: "Graphics"
                     showSeparator: true
@@ -209,21 +201,6 @@ ScrollView {
                 }
 
                 TinexusSettingRow {
-                    id: rowIpc
-                    title: "IPC Architecture"
-                    showSeparator: true
-
-                    Text {
-                        width: rowIpc.controlItem.Layout.maximumWidth
-                        horizontalAlignment: Text.AlignRight
-                        elide: Text.ElideRight
-                        text: "D-Bus Architecture (sd-bus / io.tinexus.shell.*)"
-                        color: root.pal.textSecondary
-                        font.pixelSize: 12
-                    }
-                }
-
-                TinexusSettingRow {
                     id: rowLicense
                     title: "License"
                     showSeparator: false
@@ -232,7 +209,7 @@ ScrollView {
                         width: rowLicense.controlItem.Layout.maximumWidth
                         horizontalAlignment: Text.AlignRight
                         elide: Text.ElideRight
-                        text: "GPL-2.0 / Apache-2.0"
+                        text: "GPL-2.0-or-later / Apache-2.0"
                         color: root.pal.textSecondary
                         font.pixelSize: 12
                     }
@@ -264,10 +241,21 @@ ScrollView {
                     subtitle: typeof bridge !== "undefined" ? bridge.updateStatus : ("Tinexus Platform v" + bridge.platformVersion)
                     showSeparator: false
 
-                    TinexusButton {
-                        text: bridge.updateChecking ? "Checking..." : "Check for Updates"
-                        enabled: !bridge.updateChecking
-                        onClicked: bridge.checkForUpdates()
+                    Row {
+                        spacing: 8
+
+                        TinexusButton {
+                            visible: typeof bridge !== "undefined" && bridge.updatesAvailable > 0
+                            text: bridge.updateInstalling ? "Installing..." : ("Install (" + bridge.updatesAvailable + ")")
+                            enabled: !bridge.updateChecking && !bridge.updateInstalling
+                            onClicked: bridge.installUpdates()
+                        }
+
+                        TinexusButton {
+                            text: bridge.updateChecking ? "Checking..." : "Check for Updates"
+                            enabled: !bridge.updateChecking && !bridge.updateInstalling
+                            onClicked: bridge.checkForUpdates()
+                        }
                     }
                 }
             }

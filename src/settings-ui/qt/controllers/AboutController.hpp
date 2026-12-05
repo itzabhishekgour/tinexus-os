@@ -15,6 +15,8 @@ class AboutController : public QObject {
     Q_PROPERTY(QString displayInfo READ displayInfo NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString graphicsEngine READ graphicsEngine NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString platformVersion READ platformVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString osReleaseVersion READ osReleaseVersion NOTIFY aboutInfoChanged)
+    Q_PROPERTY(QString deviceHostname READ deviceHostname NOTIFY aboutInfoChanged)
     Q_PROPERTY(QString compositorInfo READ compositorInfo NOTIFY aboutInfoChanged)
 
     Q_PROPERTY(QString currentUserName READ currentUserName NOTIFY userInfoChanged)
@@ -23,6 +25,8 @@ class AboutController : public QObject {
 
     Q_PROPERTY(QString systemReportText READ systemReportText NOTIFY systemReportChanged)
     Q_PROPERTY(bool updateChecking READ updateChecking NOTIFY updateStateChanged)
+    Q_PROPERTY(bool updateInstalling READ updateInstalling NOTIFY updateStateChanged)
+    Q_PROPERTY(int updatesAvailable READ updatesAvailable NOTIFY updateStateChanged)
     Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateStateChanged)
 
 public:
@@ -36,6 +40,8 @@ public:
     QString displayInfo() const { return m_displayInfo; }
     QString graphicsEngine() const { return m_graphicsEngine; }
     QString platformVersion() const { return m_platformVersion; }
+    QString osReleaseVersion() const { return m_osReleaseVersion; }
+    QString deviceHostname() const { return m_deviceHostname; }
     QString compositorInfo() const { return m_compositorInfo; }
 
     QString currentUserName() const { return m_currentUserName; }
@@ -44,6 +50,8 @@ public:
 
     QString systemReportText() const { return m_systemReportText; }
     bool updateChecking() const { return m_updateChecking; }
+    bool updateInstalling() const { return m_updateInstalling; }
+    int updatesAvailable() const { return m_updatesAvailable; }
     QString updateStatus() const { return m_updateStatus; }
 
 public slots:
@@ -52,6 +60,7 @@ public slots:
     void refreshSystemReport();
     void copySystemReport();
     void checkForUpdates();
+    void installUpdates();
 
 signals:
     void aboutInfoChanged();
@@ -68,6 +77,8 @@ private:
     QString m_displayInfo;
     QString m_graphicsEngine;
     QString m_platformVersion;
+    QString m_osReleaseVersion{QStringLiteral("1.0 (Aura)")};
+    QString m_deviceHostname{QStringLiteral("tinexus")};
     QString m_compositorInfo;
 
     QString m_currentUserName;
@@ -76,6 +87,8 @@ private:
 
     QString m_systemReportText;
     bool m_updateChecking{false};
+    bool m_updateInstalling{false};
+    int m_updatesAvailable{0};
     QString m_updateStatus{"System software status: Ready to check"};
 };
 
