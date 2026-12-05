@@ -25,7 +25,7 @@ ScrollView {
         cellHeight: 110
         keyNavigationEnabled: false
         interactive: !gridScrollRoot.rubberBandVisible
-        model: typeof bridge !== "undefined" ? bridge.fileList : []
+        model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
         MouseArea {
             id: gridBgMouse
@@ -53,7 +53,7 @@ ScrollView {
             width: 102
             height: 100
             radius: 10
-            readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
+            readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
             color: isSelected ? appWin.selectedBg : (itemMouse.pressed ? appWin.pressBg : (itemMouse.containsMouse ? appWin.hoverBg : "transparent"))
             Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
@@ -69,11 +69,11 @@ ScrollView {
 
                     FileVectorIcon {
                         anchors.centerIn: parent
-                        iconKind: modelData.iconKind
-                        iconName: modelData.iconName ? modelData.iconName : ""
-                        filePath: modelData.path ? modelData.path : ""
-                        isDir: modelData.isDir
-                        isSymLink: modelData.isSymLink === true
+                        iconKind: model.iconKind
+                        iconName: model.iconName ? model.iconName : ""
+                        filePath: model.path ? model.path : ""
+                        isDir: model.isDir
+                        isSymLink: model.isSymLink === true
                         iconSize: 52
                     }
 
@@ -81,7 +81,7 @@ ScrollView {
                         visible: {
                             if (typeof bridge === "undefined") return false;
                             void(bridge.tagRevision);
-                            return modelData.tag !== undefined && modelData.tag !== "";
+                            return (model.tag || "") !== "";
                         }
                         width: 10; height: 10; radius: 5
                         anchors.right: parent.right
@@ -94,7 +94,7 @@ ScrollView {
                                 "Blue": "#0A84FF", "Purple": "#BF5AF2",
                                 "Gray": "#8E8E93"
                             };
-                            return tagColors[modelData.tag] || "transparent";
+                            return tagColors[model.tag] || "transparent";
                         }
                         border.color: appWin.windowBg
                         border.width: 1.5
@@ -106,8 +106,8 @@ ScrollView {
                     horizontalAlignment: Text.AlignHCenter
                     textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                     text: (typeof bridge !== "undefined" && bridge.isSearching)
-                          ? appWin.highlightMatch(modelData.name, bridge.searchQuery)
-                          : modelData.name
+                          ? appWin.highlightMatch(model.name, bridge.searchQuery)
+                          : model.name
                     color: appWin.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 12
@@ -128,23 +128,24 @@ ScrollView {
 
                 onClicked: function(mouse) {
                     appWin.closeAllToolbarPopups();
+                    gridScrollRoot.viewportArea.forceActiveFocus();
                     if (typeof bridge !== "undefined") {
                         if (mouse.modifiers & Qt.ControlModifier) {
-                            bridge.toggleSelectItem(modelData.path);
+                            bridge.toggleSelectItem(model.path);
                         } else if (mouse.modifiers & Qt.ShiftModifier) {
-                            bridge.selectRange(modelData.path);
+                            bridge.selectRange(model.path);
                         } else {
-                            if (mouse.button === Qt.RightButton && bridge.isSelected(modelData.path)) {
+                            if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
                                 // keep multi-selection intact
                             } else {
-                                bridge.selectItem(modelData.path);
+                                bridge.selectItem(model.path);
                             }
                         }
                     }
                     if (mouse.button === Qt.RightButton) {
                         var pt = itemMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
-                        appWin.contextMenuTarget = modelData.path;
-                        appWin.contextMenuIsDir = modelData.isDir;
+                        appWin.contextMenuTarget = model.path;
+                        appWin.contextMenuIsDir = model.isDir;
                         appWin.contextMenuIsBg = false;
                         appWin.contextMenuX = pt.x;
                         appWin.contextMenuY = pt.y;
@@ -156,7 +157,7 @@ ScrollView {
 
                 onDoubleClicked: function(mouse) {
                     if (mouse.button === Qt.LeftButton && typeof bridge !== "undefined") {
-                        bridge.openItem(modelData.path, modelData.isDir);
+                        bridge.openItem(model.path, model.isDir);
                     }
                 }
             }

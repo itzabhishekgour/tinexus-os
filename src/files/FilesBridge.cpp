@@ -17,12 +17,15 @@
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QStorageInfo>
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
@@ -32,6 +35,52 @@
 namespace tinexus::files {
 
 namespace {
+QString format_size_str(qint64 bytes) {
+    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
+    if (bytes < 1024 * 1024 * 1024) return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+QString folder_views_config_path() {
+    QString cfg = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (cfg.isEmpty()) {
+        QString home = qEnvironmentVariable("HOME");
+        if (home.isEmpty()) home = QDir::homePath();
+        cfg = home + QStringLiteral("/.config");
+    }
+    return cfg + QStringLiteral("/tinexus/files_folder_views.json");
+}
+
+void sort_entry_records(std::vector<FileEntryRecord>& items, const QString& col, bool asc) {
+    std::stable_sort(items.begin(), items.end(),
+        [&col, asc](const FileEntryRecord& a, const FileEntryRecord& b) -> bool {
+            if (a.isDir != b.isDir) return a.isDir;
+
+            const int nameCmp = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+            if (col == QStringLiteral("modified")) {
+                if (a.modifiedMs != b.modifiedMs) {
+                    return asc ? (a.modifiedMs < b.modifiedMs) : (a.modifiedMs > b.modifiedMs);
+                }
+                return nameCmp < 0;
+            }
+            if (col == QStringLiteral("size")) {
+                if (a.sizeBytes != b.sizeBytes) {
+                    return asc ? (a.sizeBytes < b.sizeBytes) : (a.sizeBytes > b.sizeBytes);
+                }
+                return nameCmp < 0;
+            }
+            if (col == QStringLiteral("kind")) {
+                const int kindCmp = QString::compare(a.kind, b.kind, Qt::CaseInsensitive);
+                if (kindCmp != 0) {
+                    return asc ? (kindCmp < 0) : (kindCmp > 0);
+                }
+                return nameCmp < 0;
+            }
+            return asc ? (nameCmp < 0) : (nameCmp > 0);
+        });
+}
+
 void classify_file_entry(const QFileInfo& info,
                          const QString& home,
                          QString& iconKindOut,
@@ -118,8 +167,9 @@ void classify_file_entry(const QFileInfo& info,
 } // namespace
 
 FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
-    : QObject(parent)
+    : QObject(parent), m_fileModel(this)
 {
+    loadFolderViewPrefs();
     QString home = homePath();
     for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos"), QStringLiteral("/.local/share/Trash/files")}) {
         QDir().mkpath(home + sub);
@@ -702,8 +752,109 @@ bool FilesBridge::ejectDevice(const QString& mountPath, const QString& deviceNod
     return true;
 }
 
+QVariantList FilesBridge::fileList() const {
+    return m_fileModel.toVariantList();
+}
+
+FileEntryRecord FilesBridge::buildEntryRecord(const QFileInfo& info, const QString& relativePath) const {
+    FileEntryRecord rec;
+    rec.name = info.fileName();
+    rec.path = info.absoluteFilePath();
+    rec.relativePath = relativePath;
+    rec.isDir = info.isDir();
+    rec.isSymLink = info.isSymLink();
+    rec.isHidden = info.isHidden() || rec.name.startsWith(QLatin1Char('.'));
+
+    if (rec.isDir) {
+        rec.sizeBytes = 0;
+        rec.sizeStr = QStringLiteral("—");
+    } else {
+        rec.sizeBytes = info.size();
+        rec.sizeStr = format_size_str(rec.sizeBytes);
+    }
+
+    const QDateTime lm = info.lastModified();
+    rec.modifiedMs = lm.toMSecsSinceEpoch();
+    rec.modified = lm.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
+
+    classify_file_entry(info, homePath(), rec.iconKind, rec.iconName, rec.kind);
+
+    try {
+        auto tag = tinexus::files::TagManager::instance().get_tag(
+            std::filesystem::path(rec.path.toStdString()));
+        rec.tag = tag.has_value() ? QString::fromStdString(tag.value()) : QString();
+    } catch (...) {
+        rec.tag.clear();
+    }
+    return rec;
+}
+
+void FilesBridge::loadFolderViewPrefs() {
+    m_folderViewPrefs.clear();
+    QFile f(folder_views_config_path());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return;
+    const QJsonObject root = doc.object();
+    for (auto it = root.begin(); it != root.end(); ++it) {
+        if (!it.value().isObject()) continue;
+        const QJsonObject obj = it.value().toObject();
+        FolderViewPref pref;
+        pref.viewMode = std::clamp(obj.value(QStringLiteral("viewMode")).toInt(0), 0, 3);
+        pref.sortColumn = obj.value(QStringLiteral("sortColumn")).toString(QStringLiteral("name")).toLower();
+        if (pref.sortColumn != QStringLiteral("name") &&
+            pref.sortColumn != QStringLiteral("modified") &&
+            pref.sortColumn != QStringLiteral("size") &&
+            pref.sortColumn != QStringLiteral("kind")) {
+            pref.sortColumn = QStringLiteral("name");
+        }
+        pref.sortAscending = obj.value(QStringLiteral("sortAscending")).toBool(true);
+        m_folderViewPrefs[it.key().toStdString()] = std::move(pref);
+    }
+}
+
+void FilesBridge::saveFolderViewPrefs() const {
+    const QString path = folder_views_config_path();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QJsonObject root;
+    int saved = 0;
+    for (const auto& kv : m_folderViewPrefs) {
+        if (++saved > 512) break;
+        QJsonObject obj;
+        obj.insert(QStringLiteral("viewMode"), kv.second.viewMode);
+        obj.insert(QStringLiteral("sortColumn"), kv.second.sortColumn);
+        obj.insert(QStringLiteral("sortAscending"), kv.second.sortAscending);
+        root.insert(QString::fromStdString(kv.first), obj);
+    }
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    const QByteArray tmpPath = (path + QStringLiteral(".tmp")).toUtf8();
+    const QByteArray finalPath = path.toUtf8();
+    const int fd = ::open(tmpPath.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    qint64 written = 0;
+    while (written < payload.size()) {
+        const ssize_t n = ::write(fd, payload.constData() + written, static_cast<size_t>(payload.size() - written));
+        if (n <= 0) break;
+        written += n;
+    }
+    ::fsync(fd);
+    ::close(fd);
+    ::rename(tmpPath.constData(), finalPath.constData());
+}
+
+void FilesBridge::recordCurrentFolderPref() {
+    if (m_isSearching || m_currentPath.isEmpty()) return;
+    FolderViewPref pref;
+    pref.viewMode = m_viewMode;
+    pref.sortColumn = m_sortColumn;
+    pref.sortAscending = m_sortAscending;
+    m_folderViewPrefs[m_currentPath.toStdString()] = pref;
+    saveFolderViewPrefs();
+}
+
 void FilesBridge::rebuildColumnsData() {
     m_columnsData.clear();
+    m_activeColumnIndex = 0;
     QVariantMap rootCol;
     rootCol[QStringLiteral("columnIndex")] = 0;
     rootCol[QStringLiteral("path")] = m_currentPath;
@@ -756,8 +907,68 @@ void FilesBridge::selectColumnItem(int colIdx, int itemIdx) {
     }
 
     m_columnsData = newCols;
+    m_activeColumnIndex = colIdx;
     m_columnsVersion++;
     emit columnsDataChanged();
+}
+
+void FilesBridge::navigateColumnKeyboard(int dx, int dy) {
+    if (m_columnsData.isEmpty()) {
+        rebuildColumnsData();
+    }
+    if (m_columnsData.isEmpty()) return;
+
+    int col = std::clamp(m_activeColumnIndex, 0, static_cast<int>(m_columnsData.size()) - 1);
+    if (dx < 0 && col > 0) {
+        col--;
+        const int selIdx = std::max(0, getColumnSelectedIndex(col));
+        selectColumnItem(col, selIdx);
+        return;
+    }
+    if (dx > 0) {
+        if (col + 1 < static_cast<int>(m_columnsData.size())) {
+            const QVariantMap nextCol = m_columnsData[col + 1].toMap();
+            const QVariantList nextItems = nextCol.value(QStringLiteral("items")).toList();
+            if (!nextItems.isEmpty()) {
+                selectColumnItem(col + 1, 0);
+            }
+        }
+        return;
+    }
+    if (dy != 0) {
+        const QVariantMap colMap = m_columnsData[col].toMap();
+        const QVariantList items = colMap.value(QStringLiteral("items")).toList();
+        if (items.isEmpty()) return;
+        const int cur = getColumnSelectedIndex(col);
+        const int next = (cur < 0)
+                             ? (dy > 0 ? 0 : static_cast<int>(items.size()) - 1)
+                             : std::clamp(cur + dy, 0, static_cast<int>(items.size()) - 1);
+        selectColumnItem(col, next);
+    }
+}
+
+int FilesBridge::jumpToPrefix(const QString& prefix, bool cycleSameChar) {
+    if (prefix.isEmpty()) return -1;
+    const auto& entries = m_fileModel.entries();
+    const int n = static_cast<int>(entries.size());
+    if (n <= 0) return -1;
+
+    int startIdx = 0;
+    if (cycleSameChar && prefix.size() == 1 && !m_selectedPaths.isEmpty()) {
+        const int curIdx = m_fileModel.indexOfPath(m_selectedPaths.first());
+        if (curIdx >= 0 && entries[static_cast<size_t>(curIdx)].name.startsWith(prefix, Qt::CaseInsensitive)) {
+            startIdx = (curIdx + 1) % n;
+        }
+    }
+
+    for (int offset = 0; offset < n; ++offset) {
+        const int idx = (startIdx + offset) % n;
+        if (entries[static_cast<size_t>(idx)].name.startsWith(prefix, Qt::CaseInsensitive)) {
+            selectItem(entries[static_cast<size_t>(idx)].path);
+            return idx;
+        }
+    }
+    return -1;
 }
 
 void FilesBridge::openColumnItem(int colIdx, int itemIdx) {
@@ -776,6 +987,7 @@ void FilesBridge::setViewMode(int mode) {
             m_tabs[static_cast<size_t>(m_activeTabIndex)].viewMode = m_viewMode;
             emit tabsChanged();
         }
+        recordCurrentFolderPref();
         if (m_viewMode == 2) {
             rebuildColumnsData();
         }
@@ -844,8 +1056,8 @@ void FilesBridge::toggleSelectItem(const QString& path) {
 
 void FilesBridge::selectRange(const QString& targetPath) {
     if (targetPath.isEmpty()) return;
-    const auto& items = fileList();
-    if (items.isEmpty()) return;
+    const auto& entries = m_fileModel.entries();
+    if (entries.empty()) return;
 
     int targetIdx = -1;
     int anchorIdx = -1;
@@ -853,8 +1065,8 @@ void FilesBridge::selectRange(const QString& targetPath) {
         ? m_selectionAnchorPath
         : (m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first());
 
-    for (int i = 0; i < items.size(); ++i) {
-        QString p = items[i].toMap()[QStringLiteral("path")].toString();
+    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+        const QString& p = entries[static_cast<size_t>(i)].path;
         if (p == targetPath) targetIdx = i;
         if (!anchorPath.isEmpty() && p == anchorPath) anchorIdx = i;
     }
@@ -862,18 +1074,19 @@ void FilesBridge::selectRange(const QString& targetPath) {
     if (targetIdx == -1) return;
     if (anchorIdx == -1) {
         anchorIdx = 0;
-        m_selectionAnchorPath = items[0].toMap()[QStringLiteral("path")].toString();
+        m_selectionAnchorPath = entries[0].path;
     } else if (m_selectionAnchorPath.isEmpty()) {
         m_selectionAnchorPath = anchorPath;
     }
     m_selectionLeadPath = targetPath;
 
-    int start = std::min(anchorIdx, targetIdx);
-    int end = std::max(anchorIdx, targetIdx);
+    const int start = std::min(anchorIdx, targetIdx);
+    const int end = std::max(anchorIdx, targetIdx);
 
     m_selectedPaths.clear();
+    m_selectedPaths.reserve(end - start + 1);
     for (int i = start; i <= end; ++i) {
-        m_selectedPaths.append(items[i].toMap()[QStringLiteral("path")].toString());
+        m_selectedPaths.append(entries[static_cast<size_t>(i)].path);
     }
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
@@ -884,8 +1097,10 @@ void FilesBridge::selectRange(const QString& targetPath) {
 
 void FilesBridge::selectAll() {
     m_selectedPaths.clear();
-    for (const auto& item : fileList()) {
-        m_selectedPaths.append(item.toMap()[QStringLiteral("path")].toString());
+    const auto& entries = m_fileModel.entries();
+    m_selectedPaths.reserve(static_cast<qsizetype>(entries.size()));
+    for (const auto& entry : entries) {
+        m_selectedPaths.append(entry.path);
     }
     m_selectionAnchorPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first();
     m_selectionLeadPath = m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.last();
@@ -924,7 +1139,7 @@ void FilesBridge::setTagOnSelected(const QString& tagName) {
     }
 }
 
-void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
+void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool applyFolderMemory) {
     if (m_isSearching) {
         clearSearch();
     }
@@ -943,6 +1158,28 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
     m_currentPath = canonical;
     clearAddressError();
 
+    if (applyFolderMemory) {
+        const auto prefIt = m_folderViewPrefs.find(canonical.toStdString());
+        const int targetView = (prefIt != m_folderViewPrefs.end()) ? prefIt->second.viewMode : 0;
+        const QString targetCol = (prefIt != m_folderViewPrefs.end()) ? prefIt->second.sortColumn : QStringLiteral("name");
+        const bool targetAsc = (prefIt != m_folderViewPrefs.end()) ? prefIt->second.sortAscending : true;
+        if (m_viewMode != targetView) {
+            m_viewMode = targetView;
+            emit viewModeChanged();
+        }
+        if (m_sortColumn != targetCol || m_sortAscending != targetAsc) {
+            m_sortColumn = targetCol;
+            m_sortAscending = targetAsc;
+            emit sortChanged();
+        }
+        if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+            auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];
+            active.viewMode = m_viewMode;
+            active.sortColumn = m_sortColumn;
+            active.sortAscending = m_sortAscending;
+        }
+    }
+
     if (addToHistory) {
         if (m_historyIndex >= 0 && m_historyIndex + 1 < static_cast<int>(m_history.size())) {
             m_history.erase(m_history.begin() + m_historyIndex + 1, m_history.end());
@@ -952,128 +1189,28 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
         emit navigationChanged();
     }
 
-    m_fileList.clear();
+    m_dirEntries.clear();
 
     QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
     if (m_showHiddenFiles || isInTrash()) {
         filters |= QDir::Hidden;
     }
-    QFileInfoList entries = dir.entryInfoList(filters, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::NoSort);
+    m_dirEntries.reserve(static_cast<size_t>(entries.size()));
 
     for (const auto& info : entries) {
-        QVariantMap item;
-        item[QStringLiteral("name")] = info.fileName();
-        item[QStringLiteral("path")] = info.absoluteFilePath();
-        item[QStringLiteral("isDir")] = info.isDir();
-        item[QStringLiteral("isSymLink")] = info.isSymLink();
-        item[QStringLiteral("isHidden")] = info.isHidden();
-
-        if (info.isDir()) {
-            QDir subDir(info.absoluteFilePath());
-            int count = static_cast<int>(subDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
-            item[QStringLiteral("sizeBytes")] = static_cast<qint64>(count);
-            item[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
-        } else {
-            qint64 bytes = info.size();
-            item[QStringLiteral("sizeBytes")] = bytes;
-            if (bytes < 1024) {
-                item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
-            } else if (bytes < 1024 * 1024) {
-                item[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
-            } else if (bytes < 1024 * 1024 * 1024) {
-                item[QStringLiteral("sizeStr")] = QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-            } else {
-                item[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-            }
-        }
-
-        const QDateTime lm = info.lastModified();
-        item[QStringLiteral("modifiedMs")] = lm.toMSecsSinceEpoch();
-        item[QStringLiteral("modified")] = lm.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
-
-        // Icon & human-readable kind based on extension & folder role
-        QString iconKind;
-        QString iconName;
-        QString kindLabel;
-        classify_file_entry(info, homePath(), iconKind, iconName, kindLabel);
-        item[QStringLiteral("iconKind")] = iconKind;
-        item[QStringLiteral("iconName")] = iconName;
-        item[QStringLiteral("kind")] = kindLabel;
-
-        // Phase 1: embed current tag name so model is self-contained after restart
-        {
-            try {
-                auto tag = tinexus::files::TagManager::instance().get_tag(
-                    std::filesystem::path(info.absoluteFilePath().toStdString()));
-                item[QStringLiteral("tag")] = tag.has_value()
-                    ? QString::fromStdString(tag.value())
-                    : QString();
-            } catch (...) {
-                item[QStringLiteral("tag")] = QString();
-            }
-        }
-
-        m_fileList.append(item);
+        m_dirEntries.push_back(buildEntryRecord(info));
     }
 
-    if (!m_fileList.isEmpty() && m_selectedPaths.isEmpty()) {
-        m_selectedPaths = QStringList{m_fileList.first().toMap()[QStringLiteral("path")].toString()};
+    sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+    m_fileModel.resetEntries(m_dirEntries);
+
+    if (!m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
+        m_selectedPaths = QStringList{m_dirEntries.front().path};
+        m_selectionAnchorPath = m_selectedPaths.first();
+        m_selectionLeadPath = m_selectedPaths.first();
         emit selectedPathsChanged();
         emit selectedPathChanged();
-    }
-
-    // ── Phase 1: Apply current sort state instead of always Name-ASC ──
-    // Convert QVariantList to FileItem vector, sort, convert back
-    {
-        using tinexus::files::FileModel;
-        using tinexus::files::SortCriteria;
-        using tinexus::files::SortDirection;
-        using tinexus::files::FileItem;
-        using tinexus::files::FileType;
-
-        // Build a lightweight key vector for sorting (avoids re-stating files)
-        struct SortKey {
-            int original_index;
-            QString name;
-            qint64 size_bytes;
-            QDateTime modified;
-            QString mime_kind; // iconKind used as Kind column proxy
-        };
-
-        QVariantList sorted = m_fileList;
-        std::stable_sort(sorted.begin(), sorted.end(),
-            [this](const QVariant& a, const QVariant& b) -> bool {
-                const QVariantMap ma = a.toMap();
-                const QVariantMap mb = b.toMap();
-
-                // Dirs always first, regardless of sort column
-                bool aDir = ma[QStringLiteral("isDir")].toBool();
-                bool bDir = mb[QStringLiteral("isDir")].toBool();
-                if (aDir != bDir) return aDir;
-
-                bool result = false;
-                if (m_sortColumn == QStringLiteral("name")) {
-                    result = ma[QStringLiteral("name")].toString().compare(
-                                 mb[QStringLiteral("name")].toString(),
-                                 Qt::CaseInsensitive) < 0;
-                } else if (m_sortColumn == QStringLiteral("modified")) {
-                    result = ma[QStringLiteral("modifiedMs")].toLongLong() <
-                             mb[QStringLiteral("modifiedMs")].toLongLong();
-                } else if (m_sortColumn == QStringLiteral("size")) {
-                    result = ma[QStringLiteral("sizeBytes")].toLongLong() <
-                             mb[QStringLiteral("sizeBytes")].toLongLong();
-                } else if (m_sortColumn == QStringLiteral("kind")) {
-                    const QString& ka = ma[QStringLiteral("kind")].toString();
-                    const QString& kb = mb[QStringLiteral("kind")].toString();
-                    if (ka != kb) result = ka.compare(kb, Qt::CaseInsensitive) < 0;
-                    else result = ma[QStringLiteral("name")].toString().compare(
-                                      mb[QStringLiteral("name")].toString(),
-                                      Qt::CaseInsensitive) < 0;
-                }
-
-                return m_sortAscending ? result : !result;
-            });
-        m_fileList = sorted;
     }
 
     emit currentPathChanged();
@@ -1096,13 +1233,13 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory) {
 }
 
 void FilesBridge::cd(const QString& path) {
-    loadDirectory(path, true);
+    loadDirectory(path, true, true);
 }
 
 void FilesBridge::goUp() {
     QDir dir(m_currentPath);
     if (dir.cdUp()) {
-        loadDirectory(dir.absolutePath(), true);
+        loadDirectory(dir.absolutePath(), true, true);
     }
 }
 
@@ -1110,7 +1247,7 @@ void FilesBridge::goBack() {
     if (canGoBack()) {
         m_historyIndex--;
         emit navigationChanged();
-        loadDirectory(m_history[static_cast<size_t>(m_historyIndex)], false);
+        loadDirectory(m_history[static_cast<size_t>(m_historyIndex)], false, true);
     }
 }
 
@@ -1118,7 +1255,7 @@ void FilesBridge::goForward() {
     if (canGoForward()) {
         m_historyIndex++;
         emit navigationChanged();
-        loadDirectory(m_history[static_cast<size_t>(m_historyIndex)], false);
+        loadDirectory(m_history[static_cast<size_t>(m_historyIndex)], false, true);
     }
 }
 
@@ -1137,7 +1274,7 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
 }
 
 void FilesBridge::refresh() {
-    loadDirectory(m_currentPath, false);
+    loadDirectory(m_currentPath, false, false);
 }
 
 void FilesBridge::setShowHiddenFiles(bool show) {
@@ -1882,22 +2019,18 @@ QVariantList FilesBridge::getFolderContents(const QString& folderPath) {
     QDir dir(folderPath);
     if (!dir.exists()) return list;
 
-    QFileInfoList entries = dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-    const QString home = homePath();
+    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
+    if (m_showHiddenFiles) filters |= QDir::Hidden;
+    const QFileInfoList entries = dir.entryInfoList(filters, QDir::NoSort);
+    std::vector<FileEntryRecord> recs;
+    recs.reserve(static_cast<size_t>(entries.size()));
     for (const auto& info : entries) {
-        QVariantMap item;
-        item[QStringLiteral("name")] = info.fileName();
-        item[QStringLiteral("path")] = info.absoluteFilePath();
-        item[QStringLiteral("isDir")] = info.isDir();
-        QString iconKind;
-        QString iconName;
-        QString kindLabel;
-        classify_file_entry(info, home, iconKind, iconName, kindLabel);
-        item[QStringLiteral("iconKind")] = iconKind;
-        item[QStringLiteral("iconName")] = iconName;
-        item[QStringLiteral("kind")] = kindLabel;
-        item[QStringLiteral("isSymLink")] = info.isSymLink();
-        list.append(item);
+        recs.push_back(buildEntryRecord(info));
+    }
+    sort_entry_records(recs, m_sortColumn, m_sortAscending);
+    list.reserve(static_cast<qsizetype>(recs.size()));
+    for (const auto& rec : recs) {
+        list.append(rec.toVariantMap());
     }
     return list;
 }
@@ -1981,51 +2114,25 @@ namespace tinexus::files {
 
 void FilesBridge::sortBy(const QString& column, bool ascending) {
     const QString col = column.toLower();
-    // QML caller already computes the correct ascending value:
-    //   bridge.sortColumn !== col ? true : !bridge.sortAscending
-    // So we just apply what we're told directly.
-    m_sortColumn    = col;
+    m_sortColumn = col;
     m_sortAscending = ascending;
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];
         active.sortColumn = m_sortColumn;
         active.sortAscending = m_sortAscending;
     }
+    recordCurrentFolderPref();
 
     tinexus::log::info("[files] sortBy column='{}' ascending={}",
                        col.toStdString(), ascending);
 
-    // Re-sort in-place without hitting the filesystem again
-    std::stable_sort(m_fileList.begin(), m_fileList.end(),
-        [this](const QVariant& a, const QVariant& b) -> bool {
-            const QVariantMap ma = a.toMap();
-            const QVariantMap mb = b.toMap();
-
-            bool aDir = ma[QStringLiteral("isDir")].toBool();
-            bool bDir = mb[QStringLiteral("isDir")].toBool();
-            if (aDir != bDir) return aDir;
-
-            bool result = false;
-            if (m_sortColumn == QStringLiteral("name")) {
-                result = ma[QStringLiteral("name")].toString().compare(
-                             mb[QStringLiteral("name")].toString(),
-                             Qt::CaseInsensitive) < 0;
-            } else if (m_sortColumn == QStringLiteral("modified")) {
-                result = ma[QStringLiteral("modified")].toString() <
-                         mb[QStringLiteral("modified")].toString();
-            } else if (m_sortColumn == QStringLiteral("size")) {
-                result = ma[QStringLiteral("sizeStr")].toString() <
-                         mb[QStringLiteral("sizeStr")].toString();
-            } else if (m_sortColumn == QStringLiteral("kind")) {
-                const QString& ika = ma[QStringLiteral("iconKind")].toString();
-                const QString& ikb = mb[QStringLiteral("iconKind")].toString();
-                if (ika != ikb) result = ika < ikb;
-                else result = ma[QStringLiteral("name")].toString().compare(
-                                  mb[QStringLiteral("name")].toString(),
-                                  Qt::CaseInsensitive) < 0;
-            }
-            return m_sortAscending ? result : !result;
-        });
+    if (m_isSearching) {
+        sort_entry_records(m_searchEntries, m_sortColumn, m_sortAscending);
+        m_fileModel.resetEntries(m_searchEntries);
+    } else {
+        sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+        m_fileModel.resetEntries(m_dirEntries);
+    }
 
     emit sortChanged();
     emit fileListChanged();
@@ -2051,32 +2158,24 @@ void FilesBridge::setTagOnItem(const QString& path, const QString& tagName) {
         tinexus::log::error("[files] setTagOnItem exception: {}", e.what());
     }
 
-    // Patch the tag field in-place inside m_fileList so model is consistent
-    // without requiring a full loadDirectory() re-scan.
-    for (int i = 0; i < m_fileList.size(); ++i) {
-        QVariantMap entry = m_fileList[i].toMap();
-        if (entry[QStringLiteral("path")].toString() == path) {
-            entry[QStringLiteral("tag")] = tagName;
-            m_fileList[i] = entry;
+    for (auto& entry : m_dirEntries) {
+        if (entry.path == path) {
+            entry.tag = tagName;
             break;
         }
     }
-
     if (m_isSearching) {
-        for (int i = 0; i < m_searchResults.size(); ++i) {
-            QVariantMap entry = m_searchResults[i].toMap();
-            if (entry[QStringLiteral("path")].toString() == path) {
-                entry[QStringLiteral("tag")] = tagName;
-                m_searchResults[i] = entry;
+        for (auto& entry : m_searchEntries) {
+            if (entry.path == path) {
+                entry.tag = tagName;
                 break;
             }
         }
     }
+    m_fileModel.updateTagForPath(path, tagName);
 
-    // Increment revision BEFORE emitting so QML sees new value in same frame
     ++m_tagRevision;
     emit tagDataChanged();
-    emit fileListChanged();
 }
 
 QString FilesBridge::getTagForItem(const QString& path) const {
@@ -2103,11 +2202,13 @@ void FilesBridge::clearSearch() {
         m_searchThread.request_stop();
         m_searchThread.join();
     }
-    if (m_isSearching || !m_searchResults.isEmpty() || !m_searchQuery.isEmpty()) {
+    if (m_isSearching || !m_searchEntries.empty() || !m_searchQuery.isEmpty()) {
         m_isSearching = false;
         m_searchFinished = true;
         m_searchQuery.clear();
-        m_searchResults.clear();
+        m_searchEntries.clear();
+        sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+        m_fileModel.resetEntries(m_dirEntries);
         emit searchStateChanged();
         emit searchQueryChanged();
         emit searchResultsChanged();
@@ -2118,7 +2219,6 @@ void FilesBridge::clearSearch() {
 }
 
 void FilesBridge::startSearch(const QString& query, bool recursive) {
-    // 1. Cancel and join any ongoing search thread
     m_searchGeneration++;
     if (m_searchThread.joinable()) {
         m_searchThread.request_stop();
@@ -2135,7 +2235,8 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     m_isSearching = true;
     m_searchFinished = false;
     m_searchQuery = query;
-    m_searchResults.clear();
+    m_searchEntries.clear();
+    m_fileModel.resetEntries({});
     emit searchStateChanged();
     emit searchQueryChanged();
     emit searchResultsChanged();
@@ -2144,10 +2245,10 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     rebuildColumnsData();
 
     QString searchDir = m_currentPath;
+    const QString home = homePath();
 
-    // 2. Launch background search worker with cooperative stop_token
     const bool includeHidden = m_showHiddenFiles || isInTrash();
-    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, recursive, includeHidden](std::stop_token st) {
+    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, home, recursive, includeHidden](std::stop_token st) {
         std::filesystem::path searchPath(searchDir.toStdString());
         std::error_code ec;
         if (!std::filesystem::exists(searchPath, ec) || !std::filesystem::is_directory(searchPath, ec)) {
@@ -2160,7 +2261,7 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
             return;
         }
 
-        QVariantList batch;
+        std::vector<FileEntryRecord> batch;
         int totalFound = 0;
 
         auto shouldSkipDir = [includeHidden](const std::string& name) -> bool {
@@ -2188,64 +2289,23 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                            relPathStr.contains(trimmed, Qt::CaseInsensitive);
 
             if (matches) {
-                QVariantMap item;
-                item[QStringLiteral("name")] = fileName;
-                item[QStringLiteral("relativePath")] = relPathStr;
-                item[QStringLiteral("path")] = QString::fromStdString(entry.path().string());
-                const bool isDir = entry.is_directory(ec);
-                item[QStringLiteral("isDir")] = isDir;
-                item[QStringLiteral("isSymLink")] = entry.is_symlink(ec);
-                item[QStringLiteral("isHidden")] = fileName.startsWith('.');
-
-                if (isDir) {
-                    item[QStringLiteral("sizeStr")] = QStringLiteral("Folder");
-                } else {
-                    auto bytes = entry.file_size(ec);
-                    if (ec) bytes = 0;
-                    if (bytes < 1024) {
-                        item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
-                    } else if (bytes < 1024 * 1024) {
-                        item[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
-                    } else if (bytes < 1024 * 1024 * 1024) {
-                        item[QStringLiteral("sizeStr")] = QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-                    } else {
-                        item[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-                    }
-                }
-
-                // Date modified & unified icon/kind classification
                 QFileInfo qfi(QString::fromStdString(entry.path().string()));
-                item[QStringLiteral("modified")] = qfi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
-
-                QString iconKind;
-                QString iconName;
-                QString kindLabel;
-                classify_file_entry(qfi, homePath(), iconKind, iconName, kindLabel);
-                item[QStringLiteral("iconKind")] = iconKind;
-                item[QStringLiteral("iconName")] = iconName;
-                item[QStringLiteral("kind")] = kindLabel;
-
-                // Tag
-                try {
-                    auto tag = TagManager::instance().get_tag(entry.path());
-                    item[QStringLiteral("tag")] = tag.has_value() ? QString::fromStdString(tag.value()) : QString();
-                } catch (...) {
-                    item[QStringLiteral("tag")] = QString();
-                }
-
-                batch.append(item);
+                FileEntryRecord rec = buildEntryRecord(qfi, relPathStr);
+                batch.push_back(std::move(rec));
                 totalFound++;
 
                 const int flushThreshold = (totalFound <= 8) ? 1 : 12;
-                if (batch.size() >= flushThreshold) {
-                    QMetaObject::invokeMethod(this, [this, currentGen, b = std::move(batch)]() {
+                if (static_cast<int>(batch.size()) >= flushThreshold) {
+                    auto chunk = std::make_shared<std::vector<FileEntryRecord>>(std::move(batch));
+                    batch.clear();
+                    QMetaObject::invokeMethod(this, [this, currentGen, chunk]() {
                         if (m_searchGeneration != currentGen || !m_isSearching) return;
-                        m_searchResults.append(b);
+                        m_searchEntries.insert(m_searchEntries.end(), chunk->begin(), chunk->end());
+                        m_fileModel.appendEntries(*chunk);
                         emit searchResultsChanged();
                         emit fileListChanged();
                         rebuildColumnsData();
                     }, Qt::QueuedConnection);
-                    batch.clear();
                 }
             }
             return true;
@@ -2281,11 +2341,12 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
             }
         }
 
-        // Post any remaining items and mark search finished
-        QMetaObject::invokeMethod(this, [this, currentGen, b = std::move(batch), totalFound]() {
+        auto tail = std::make_shared<std::vector<FileEntryRecord>>(std::move(batch));
+        QMetaObject::invokeMethod(this, [this, currentGen, tail, totalFound]() {
             if (m_searchGeneration != currentGen || !m_isSearching) return;
-            if (!b.isEmpty()) {
-                m_searchResults.append(b);
+            if (!tail->empty()) {
+                m_searchEntries.insert(m_searchEntries.end(), tail->begin(), tail->end());
+                m_fileModel.appendEntries(*tail);
             }
             m_searchFinished = true;
             emit searchFinishedChanged();
@@ -2496,7 +2557,7 @@ int FilesBridge::createTab(const QString& path) {
     m_history.clear();
     m_historyIndex = -1;
     m_selectedPaths.clear();
-    loadDirectory(target, true);
+    loadDirectory(target, true, false);
 
     emit tabsChanged();
     emit activeTabIndexChanged();
@@ -2532,7 +2593,7 @@ void FilesBridge::switchTab(int index) {
     m_history = nextTab.history;
     m_historyIndex = nextTab.historyIndex;
 
-    loadDirectory(nextTab.currentPath, false);
+    loadDirectory(nextTab.currentPath, false, false);
 
     emit tabsChanged();
     emit activeTabIndexChanged();
@@ -2549,7 +2610,7 @@ bool FilesBridge::closeTab(int index) {
 
     if (m_tabs.size() == 1) {
         // Single tab left, reset to home
-        loadDirectory(homePath(), true);
+        loadDirectory(homePath(), true, true);
         m_tabs[0].currentPath = m_currentPath;
         m_tabs[0].title = currentDirName();
         m_tabs[0].history = m_history;
@@ -2573,7 +2634,7 @@ bool FilesBridge::closeTab(int index) {
         m_sortAscending = nextTab.sortAscending;
         m_history = nextTab.history;
         m_historyIndex = nextTab.historyIndex;
-        loadDirectory(nextTab.currentPath, false);
+        loadDirectory(nextTab.currentPath, false, false);
         emit viewModeChanged();
         emit sortChanged();
         emit selectedPathsChanged();
@@ -2639,55 +2700,20 @@ void FilesBridge::onInotifyEvent() {
 
         if ((event->mask & IN_CREATE) || (event->mask & IN_MOVED_TO)) {
             bool alreadyExists = false;
-            for (const auto& item : m_fileList) {
-                if (item.toMap()[QStringLiteral("name")].toString() == name) {
+            for (const auto& item : m_dirEntries) {
+                if (item.name == name) {
                     alreadyExists = true;
                     break;
                 }
             }
             if (!alreadyExists && fi.exists()) {
-                QVariantMap item;
-                item[QStringLiteral("name")] = fi.fileName();
-                item[QStringLiteral("path")] = fi.absoluteFilePath();
-                item[QStringLiteral("isDir")] = fi.isDir();
-                item[QStringLiteral("isSymLink")] = fi.isSymLink();
-                item[QStringLiteral("isHidden")] = fi.isHidden();
-
-                if (fi.isDir()) {
-                    QDir subDir(fi.absoluteFilePath());
-                    int count = static_cast<int>(subDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).count());
-                    item[QStringLiteral("sizeStr")] = QStringLiteral("%1 items").arg(count);
-                } else {
-                    qint64 bytes = fi.size();
-                    if (bytes < 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
-                    else if (bytes < 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
-                    else if (bytes < 1024 * 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-                    else item[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-                }
-                QString iconKind;
-                QString iconName;
-                QString kindLabel;
-                classify_file_entry(fi, homePath(), iconKind, iconName, kindLabel);
-                item[QStringLiteral("iconKind")] = iconKind;
-                item[QStringLiteral("iconName")] = iconName;
-                item[QStringLiteral("kind")] = kindLabel;
-
-                item[QStringLiteral("modified")] = fi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
-
-                try {
-                    auto tag = TagManager::instance().get_tag(std::filesystem::path(fi.absoluteFilePath().toStdString()));
-                    item[QStringLiteral("tag")] = tag.has_value() ? QString::fromStdString(tag.value()) : QString();
-                } catch (...) {
-                    item[QStringLiteral("tag")] = QString();
-                }
-
-                m_fileList.append(item);
+                m_dirEntries.push_back(buildEntryRecord(fi));
                 modifiedList = true;
             }
         } else if ((event->mask & IN_DELETE) || (event->mask & IN_MOVED_FROM)) {
-            for (int i = 0; i < m_fileList.size(); ++i) {
-                if (m_fileList[i].toMap()[QStringLiteral("name")].toString() == name) {
-                    m_fileList.removeAt(i);
+            for (size_t i = 0; i < m_dirEntries.size(); ++i) {
+                if (m_dirEntries[i].name == name) {
+                    m_dirEntries.erase(m_dirEntries.begin() + static_cast<ptrdiff_t>(i));
                     modifiedList = true;
                     break;
                 }
@@ -2701,17 +2727,16 @@ void FilesBridge::onInotifyEvent() {
                 emit selectedPathChanged();
             }
         } else if ((event->mask & IN_MODIFY) || (event->mask & IN_ATTRIB)) {
-            for (int i = 0; i < m_fileList.size(); ++i) {
-                QVariantMap item = m_fileList[i].toMap();
-                if (item[QStringLiteral("name")].toString() == name) {
+            for (size_t i = 0; i < m_dirEntries.size(); ++i) {
+                if (m_dirEntries[i].name == name) {
                     if (fi.exists()) {
-                        qint64 bytes = fi.size();
-                        if (bytes < 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 B").arg(bytes);
-                        else if (bytes < 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
-                        else if (bytes < 1024 * 1024 * 1024) item[QStringLiteral("sizeStr")] = QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-                        else item[QStringLiteral("sizeStr")] = QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-                        item[QStringLiteral("modified")] = fi.lastModified().toString(QStringLiteral("MMM d, yyyy h:mm AP"));
-                        m_fileList[i] = item;
+                        m_dirEntries[i] = buildEntryRecord(fi);
+                        if (!m_isSearching) {
+                            const int modelRow = m_fileModel.indexOfPath(m_dirEntries[i].path);
+                            if (modelRow >= 0) {
+                                m_fileModel.updateEntryAt(modelRow, m_dirEntries[i]);
+                            }
+                        }
                         modifiedList = true;
                     }
                     break;
@@ -2721,7 +2746,12 @@ void FilesBridge::onInotifyEvent() {
     }
 
     if (modifiedList) {
-        sortBy(m_sortColumn, m_sortAscending);
+        sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+        if (!m_isSearching) {
+            m_fileModel.resetEntries(m_dirEntries);
+        }
+        emit fileListChanged();
+        if (m_viewMode == 2) rebuildColumnsData();
     }
 }
 

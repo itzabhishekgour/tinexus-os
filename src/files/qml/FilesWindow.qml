@@ -180,13 +180,17 @@ Window {
 
     function moveKeyboardSelection(dx, dy, extend) {
         if (typeof bridge === "undefined") return;
-        var list = bridge.fileList;
-        if (!list || list.length === 0) return;
-
         var mode = bridge.currentViewMode;
+        if (mode === 2) {
+            bridge.navigateColumnKeyboard(dx, dy);
+            return;
+        }
+        var count = bridge.fileModel ? bridge.fileModel.count : 0;
+        if (count <= 0) return;
+
         var step = 0;
         if (mode === 0) {
-            var cols = Math.max(1, Math.floor(gridViewComp.grid.width / 110));
+            var cols = Math.max(1, Math.floor(gridViewComp.grid.width / 112));
             step = dx + dy * cols;
         } else if (mode === 3) {
             step = (dx !== 0) ? dx : dy;
@@ -199,17 +203,10 @@ Window {
         var curPath = (bridge.selectionLeadPath && bridge.selectionLeadPath !== "")
             ? bridge.selectionLeadPath
             : ((sel && sel.length > 0) ? sel[sel.length - 1] : "");
-        var curIdx = -1;
-        if (curPath !== "") {
-            for (var i = 0; i < list.length; ++i) {
-                if (list[i].path === curPath) {
-                    curIdx = i;
-                    break;
-                }
-            }
-        }
-        var nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, curIdx + step));
-        var targetPath = list[nextIdx].path;
+        var curIdx = (curPath !== "") ? bridge.entryIndexOfPath(curPath) : -1;
+        var nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(count - 1, curIdx + step));
+        var targetPath = bridge.entryPathAt(nextIdx);
+        if (targetPath === "") return;
         if (extend) {
             bridge.selectRange(targetPath);
         } else {
@@ -218,6 +215,30 @@ Window {
         if (mode === 0) gridViewComp.grid.positionViewAtIndex(nextIdx, GridView.Contain);
         else if (mode === 1) listViewComp.listView.positionViewAtIndex(nextIdx, ListView.Contain);
         else if (mode === 3) galleryViewComp.galleryStripList.positionViewAtIndex(nextIdx, ListView.Contain);
+    }
+
+    function jumpToBoundary(toEnd, extend) {
+        if (typeof bridge === "undefined") return;
+        var mode = bridge.currentViewMode;
+        if (mode === 2) return;
+        var count = bridge.fileModel ? bridge.fileModel.count : 0;
+        if (count <= 0) return;
+        var idx = toEnd ? (count - 1) : 0;
+        var targetPath = bridge.entryPathAt(idx);
+        if (targetPath === "") return;
+        if (extend) bridge.selectRange(targetPath);
+        else bridge.selectItem(targetPath);
+        if (mode === 0) gridViewComp.grid.positionViewAtIndex(idx, GridView.Contain);
+        else if (mode === 1) listViewComp.listView.positionViewAtIndex(idx, ListView.Contain);
+        else if (mode === 3) galleryViewComp.galleryStripList.positionViewAtIndex(idx, ListView.Contain);
+    }
+
+    property string typeJumpBuffer: ""
+    Timer {
+        id: typeJumpResetTimer
+        interval: 900
+        repeat: false
+        onTriggered: rootWindow.typeJumpBuffer = ""
     }
 
     function openQuickLook(targetPath) {
@@ -264,9 +285,14 @@ Window {
         sequence: "Escape"
         enabled: rootWindow.confirmDestroyVisible || rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
                  rootWindow.contextMenuVisible || rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible ||
-                 rootWindow.breadcrumbPopupVisible || toolbarBar.compactSearchOpen ||
+                 rootWindow.breadcrumbPopupVisible || toolbarBar.compactSearchOpen || rootWindow.typeJumpBuffer !== "" ||
                  (typeof bridge !== "undefined" && bridge.isSearching) || rootWindow.addressBarEditMode
         onActivated: {
+            if (rootWindow.typeJumpBuffer !== "") {
+                rootWindow.typeJumpBuffer = "";
+                typeJumpResetTimer.stop();
+                return;
+            }
             if (rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible || rootWindow.breadcrumbPopupVisible) {
                 rootWindow.closeAllToolbarPopups();
                 return;
@@ -327,7 +353,7 @@ Window {
 
     Shortcut {
         sequence: "Space"
-        enabled: !rootWindow.isInputFocused && !rootWindow.newFolderDialogVisible && !rootWindow.renameDialogVisible && !rootWindow.getInfoVisible
+        enabled: !rootWindow.isInputFocused && !rootWindow.newFolderDialogVisible && !rootWindow.renameDialogVisible && !rootWindow.getInfoVisible && rootWindow.typeJumpBuffer === ""
         onActivated: {
             if (rootWindow.quickLookVisible) {
                 rootWindow.quickLookVisible = false;
@@ -456,6 +482,14 @@ Window {
     }
 
     Shortcut {
+        sequence: "Shift+Delete"
+        enabled: !rootWindow.isInputFocused && !rootWindow.confirmDestroyVisible && typeof bridge !== "undefined" && bridge.selectedCount > 0
+        onActivated: {
+            rootWindow.requestPermanentDeleteSelected();
+        }
+    }
+
+    Shortcut {
         sequence: "F2"
         enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
         onActivated: {
@@ -532,6 +566,12 @@ Window {
     Shortcut { sequence: "Shift+Down"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, 1, true) }
     Shortcut { sequence: "Shift+Left"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(-1, 0, true) }
     Shortcut { sequence: "Shift+Right"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(1, 0, true) }
+    Shortcut { sequence: "Home"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.jumpToBoundary(false, false) }
+    Shortcut { sequence: "End"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.jumpToBoundary(true, false) }
+    Shortcut { sequence: "Shift+Home"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.jumpToBoundary(false, true) }
+    Shortcut { sequence: "Shift+End"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.jumpToBoundary(true, true) }
+    Shortcut { sequence: "PageUp"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, -8, false) }
+    Shortcut { sequence: "PageDown"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, 8, false) }
 
     RoundedWindowFrame {
         cornerRadius: 12
@@ -570,10 +610,39 @@ Window {
                     id: viewportArea
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    focus: true
+
+                    Keys.onPressed: function(event) {
+                        if (rootWindow.isInputFocused || !rootWindow.allowNavArrows) return;
+                        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return;
+                        if (!event.text || event.text.length === 0) return;
+                        var ch = event.text.charCodeAt(0);
+                        if (ch < 32 || ch === 127) return;
+                        if (event.key === Qt.Key_Space && rootWindow.typeJumpBuffer === "") return;
+
+                        rootWindow.typeJumpBuffer += event.text;
+                        typeJumpResetTimer.restart();
+                        if (typeof bridge !== "undefined") {
+                            var idx = bridge.jumpToPrefix(rootWindow.typeJumpBuffer, rootWindow.typeJumpBuffer.length === 1);
+                            if (idx < 0 && rootWindow.typeJumpBuffer.length > 1) {
+                                // Restart prefix on unmatched second char so fast single-char switching always works
+                                rootWindow.typeJumpBuffer = event.text;
+                                idx = bridge.jumpToPrefix(rootWindow.typeJumpBuffer, true);
+                            }
+                            if (idx >= 0) {
+                                var m = bridge.currentViewMode;
+                                if (m === 0) gridViewComp.grid.positionViewAtIndex(idx, GridView.Contain);
+                                else if (m === 1) listViewComp.listView.positionViewAtIndex(idx, ListView.Contain);
+                                else if (m === 3) galleryViewComp.galleryStripList.positionViewAtIndex(idx, ListView.Contain);
+                            }
+                        }
+                        event.accepted = true;
+                    }
 
                     property var baseDragSelection: []
 
                     function beginRubberBand(srcItem, localX, localY, modifiers) {
+                        viewportArea.forceActiveFocus();
                         var pt = srcItem.mapToItem(viewportArea, localX, localY);
                         rubberBand.startX = pt.x;
                         rubberBand.startY = pt.y;
@@ -590,13 +659,13 @@ Window {
                     }
 
                     function computeRubberBandSelection() {
-                        if (typeof bridge === "undefined") return;
-                        var list = bridge.fileList;
+                        if (typeof bridge === "undefined" || !bridge.fileModel) return;
+                        var count = bridge.fileModel.count;
                         var hits = [];
                         if (bridge.currentViewMode === 0) {
                             var origin = gridViewComp.grid.mapToItem(viewportArea, 0, 0);
                             var cols = Math.max(1, Math.floor(gridViewComp.grid.width / 112));
-                            for (var i = 0; i < list.length; ++i) {
+                            for (var i = 0; i < count; ++i) {
                                 var c = i % cols;
                                 var r = Math.floor(i / cols);
                                 var itemX = origin.x + c * 112;
@@ -605,28 +674,28 @@ Window {
                                       rubberBand.x + rubberBand.width < itemX ||
                                       rubberBand.y > itemY + 100 ||
                                       rubberBand.y + rubberBand.height < itemY)) {
-                                    hits.push(list[i].path);
+                                    hits.push(bridge.entryPathAt(i));
                                 }
                             }
                         } else if (bridge.currentViewMode === 1) {
                             var lOrigin = listViewComp.listView.mapToItem(viewportArea, 0, 0);
-                            for (var j = 0; j < list.length; ++j) {
+                            for (var j = 0; j < count; ++j) {
                                 var lineY = lOrigin.y + j * 34 - listViewComp.listView.contentY;
                                 if (lineY + 34 >= rubberBand.y && lineY <= rubberBand.y + rubberBand.height &&
                                     rubberBand.x + rubberBand.width >= lOrigin.x && rubberBand.x <= lOrigin.x + listViewComp.listView.width) {
-                                    hits.push(list[j].path);
+                                    hits.push(bridge.entryPathAt(j));
                                 }
                             }
                         } else if (bridge.currentViewMode === 3) {
                             var gOrigin = galleryViewComp.galleryStripList.mapToItem(viewportArea, 0, 0);
-                            for (var k = 0; k < list.length; ++k) {
+                            for (var k = 0; k < count; ++k) {
                                 var gx = gOrigin.x + k * 80 - galleryViewComp.galleryStripList.contentX;
                                 var gy = gOrigin.y;
                                 if (!(rubberBand.x > gx + 70 ||
                                       rubberBand.x + rubberBand.width < gx ||
                                       rubberBand.y > gy + 70 ||
                                       rubberBand.y + rubberBand.height < gy)) {
-                                    hits.push(list[k].path);
+                                    hits.push(bridge.entryPathAt(k));
                                 }
                             }
                         }
@@ -741,6 +810,32 @@ Window {
                         viewportArea: viewportArea
                         rubberBandVisible: rubberBand.visible
                         anchors.fill: parent
+                    }
+
+                    // Type-to-jump transient pill
+                    Rectangle {
+                        visible: rootWindow.typeJumpBuffer !== ""
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 12
+                        z: 998
+                        radius: 6
+                        height: 24
+                        width: Math.min(220, tjText.implicitWidth + 18)
+                        color: rootWindow.menuBg
+                        border.color: rootWindow.accentColor
+                        border.width: 1
+
+                        Text {
+                            id: tjText
+                            anchors.centerIn: parent
+                            text: rootWindow.typeJumpBuffer
+                            color: rootWindow.textPrimary
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            elide: Text.ElideLeft
+                            width: Math.min(200, implicitWidth)
+                        }
                     }
                 }
 

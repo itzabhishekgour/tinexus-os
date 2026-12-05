@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QFileInfo>
 #include <QtCore/QString>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
@@ -19,6 +20,8 @@
 #include <mutex>
 #include <files/file_model.hpp>
 #include <files/file_operations.hpp>
+#include "FileEntryListModel.hpp"
+#include <unordered_map>
 
 namespace tinexus::files {
 
@@ -32,6 +35,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList fileList READ fileList NOTIFY fileListChanged)
+    Q_PROPERTY(tinexus::files::FileEntryListModel* fileModel READ fileModel CONSTANT)
     Q_PROPERTY(QVariantList columnsData READ columnsData NOTIFY columnsDataChanged)
     Q_PROPERTY(int columnsVersion READ columnsVersion NOTIFY columnsDataChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY navigationChanged)
@@ -93,12 +97,13 @@ public:
     bool isInTrash() const;
     QVariantList breadcrumbs() const;
     QVariantList sidebarLocations() const;
-    QVariantList fileList() const { return m_isSearching ? m_searchResults : m_fileList; }
+    QVariantList fileList() const;
+    FileEntryListModel* fileModel() { return &m_fileModel; }
     QVariantList columnsData() const { return m_columnsData; }
     int columnsVersion() const { return m_columnsVersion; }
     bool canGoBack() const { return m_historyIndex > 0; }
     bool canGoForward() const { return m_historyIndex + 1 < static_cast<int>(m_history.size()); }
-    int itemCount() const { return static_cast<int>((m_isSearching ? m_searchResults : m_fileList).size()); }
+    int itemCount() const { return m_fileModel.count(); }
     QString freeSpaceStr() const;
     int currentViewMode() const { return m_viewMode; }
     void setViewMode(int mode);
@@ -140,7 +145,7 @@ public:
     bool isSearching() const { return m_isSearching; }
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString& q);
-    int searchResultCount() const { return static_cast<int>(m_searchResults.size()); }
+    int searchResultCount() const { return static_cast<int>(m_searchEntries.size()); }
     bool isSearchFinished() const { return m_searchFinished; }
 
     Q_INVOKABLE void startSearch(const QString& query, bool recursive = true);
@@ -182,6 +187,14 @@ public:
     Q_INVOKABLE void selectColumnItem(int colIdx, int itemIdx);
     Q_INVOKABLE void openColumnItem(int colIdx, int itemIdx);
     Q_INVOKABLE int getColumnSelectedIndex(int colIdx) const;
+    Q_INVOKABLE int activeColumnIndex() const { return m_activeColumnIndex; }
+    Q_INVOKABLE void navigateColumnKeyboard(int dx, int dy);
+
+    // Type-to-jump navigation
+    Q_INVOKABLE int jumpToPrefix(const QString& prefix, bool cycleSameChar = false);
+    Q_INVOKABLE QVariantMap entryAt(int row) const { return m_fileModel.get(row); }
+    Q_INVOKABLE int entryIndexOfPath(const QString& path) const { return m_fileModel.indexOfPath(path); }
+    Q_INVOKABLE QString entryPathAt(int row) const { return m_fileModel.pathAt(row); }
 
     // File operations & context actions
     Q_INVOKABLE bool createNewFolder(const QString& folderName);
@@ -270,8 +283,12 @@ signals:
     void activeTabIndexChanged();
 
 private:
-    void loadDirectory(const QString& path, bool addToHistory = true);
+    void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
     void rebuildColumnsData();
+    FileEntryRecord buildEntryRecord(const QFileInfo& info, const QString& relativePath = QString()) const;
+    void loadFolderViewPrefs();
+    void saveFolderViewPrefs() const;
+    void recordCurrentFolderPref();
 
     // Phase 6: inotify Live File Watcher
     void watchDirectory(const QString& path);
@@ -283,8 +300,11 @@ private:
     QSocketNotifier* m_inotifyNotifier{nullptr};
 
     QString m_currentPath;
-    QVariantList m_fileList;
+    FileEntryListModel m_fileModel;
+    std::vector<FileEntryRecord> m_dirEntries;
+    std::vector<FileEntryRecord> m_searchEntries;
     QVariantList m_columnsData;
+    int m_activeColumnIndex{0};
     std::vector<QString> m_history;
     int m_historyIndex{-1};
     int m_viewMode{0}; // 0=Icons, 1=List, 2=Columns, 3=Gallery
@@ -295,12 +315,19 @@ private:
     bool m_clipboardIsCut{false};
     int m_columnsVersion{0};
 
-    // Sort state (Phase 1)
+    // Sort state (Phase 1 & 2)
     QString m_sortColumn{QStringLiteral("name")};
     bool m_sortAscending{true};
     bool m_showHiddenFiles{false};
     SortCriteria m_sortCriteria{SortCriteria::Name};
     SortDirection m_sortDirection{SortDirection::Ascending};
+
+    struct FolderViewPref {
+        int viewMode{0};
+        QString sortColumn{QStringLiteral("name")};
+        bool sortAscending{true};
+    };
+    std::unordered_map<std::string, FolderViewPref> m_folderViewPrefs;
 
     // Tag revision counter (Phase 1) — incremented on every tag mutation
     int m_tagRevision{0};
@@ -329,7 +356,6 @@ private:
     bool m_isSearching{false};
     bool m_searchFinished{true};
     QString m_searchQuery;
-    QVariantList m_searchResults;
     uint64_t m_searchGeneration{0};
     QString m_addressError;
     bool m_previewVisible{false};

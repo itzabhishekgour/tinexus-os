@@ -8,6 +8,19 @@ find_package(Qt6 REQUIRED COMPONENTS
     Svg
     DBus
     WaylandClient
+    Test
+)
+
+set(TINEXUS_FILES_COMMON_SOURCES
+    FilesBridge.cpp
+    FilesBridge.hpp
+    FileEntryListModel.cpp
+    FileEntryListModel.hpp
+    TagManager.cpp
+    trash_manager.cpp
+    file_model.cpp
+    column_view_model.cpp
+    file_operations.cpp
 )
 
 set(CMAKE_AUTOMOC ON)
@@ -17,13 +30,7 @@ set(CMAKE_AUTORCC OFF)
 add_executable(tinexus-files
     main.cpp
     FileIconProvider.hpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 
 target_include_directories(tinexus-files PRIVATE
@@ -50,13 +57,7 @@ install(TARGETS tinexus-files RUNTIME DESTINATION bin)
 
 add_executable(test-files-live
     test_files_live.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-files-live PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -76,13 +77,7 @@ set_target_properties(test-files-live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMA
 # ── Phase 1 Gate Test: Sort-by-column + Tag apply/persist ──────────────────
 add_executable(test-phase1-sort-tag
     test_phase1_sort_tag.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase1-sort-tag PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -102,13 +97,7 @@ set_target_properties(test-phase1-sort-tag PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 # ── Phase 2A Gate Test: Async Streaming File Engine & Non-Blocking GUI ─────
 add_executable(test-phase2-async
     test_phase2_async.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase2-async PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -128,13 +117,7 @@ set_target_properties(test-phase2-async PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${C
 # ── Phase 2B Gate Test: Interactive Conflict Resolution & Modal Dialog ─────
 add_executable(test-phase2b-conflict
     test_phase2b_conflict.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase2b-conflict PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -154,13 +137,7 @@ set_target_properties(test-phase2b-conflict PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 # ── Phase 3 Gate Test: Instant Search & Interactive Address Bar ─────────────
 add_executable(test-phase3-search
     test_phase3_search.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase3-search PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -180,13 +157,7 @@ set_target_properties(test-phase3-search PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${
 # ── Phase 4 Gate Test: Multi-Tab Navigation ─────────────────────────────────
 add_executable(test-phase4-tabs
     test_phase4_tabs.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase4-tabs PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -206,13 +177,7 @@ set_target_properties(test-phase4-tabs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CM
 # ── Phase 5 Gate Test: Multi-Select & Batch Operations ──────────────────────
 add_executable(test-phase5-multiselect
     test_phase5_multiselect.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase5-multiselect PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -232,13 +197,7 @@ set_target_properties(test-phase5-multiselect PROPERTIES RUNTIME_OUTPUT_DIRECTOR
 # ── Phase 6 Gate Test: inotify Live File Watcher ────────────────────────────
 add_executable(test-phase6-watcher
     test_phase6_watcher.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase6-watcher PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -258,13 +217,7 @@ set_target_properties(test-phase6-watcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$
 # ── Phase 7 Gate Test: Keyboard Shortcuts Verification ──────────────────────
 add_executable(test-phase7-shortcuts
     test_phase7_shortcuts.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase7-shortcuts PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -284,13 +237,7 @@ set_target_properties(test-phase7-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 # ── Phase 0.5 Gate Test: Data-Loss Safety Verification ─────────────────────
 add_executable(test-phase05-dataloss
     test_phase05_dataloss.cpp
-    FilesBridge.cpp
-    FilesBridge.hpp
-    TagManager.cpp
-    trash_manager.cpp
-    file_model.cpp
-    column_view_model.cpp
-    file_operations.cpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
 )
 target_include_directories(test-phase05-dataloss PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -306,6 +253,32 @@ target_link_libraries(test-phase05-dataloss PRIVATE
     Qt6::DBus
 )
 set_target_properties(test-phase05-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# ── Phase 2 Upgrade Gate Test: QAbstractListModel, Sorting, View Memory, Shortcuts ──
+add_executable(test-phase2-views-model
+    test_phase2_views_model.cpp
+    FileIconProvider.hpp
+    ${TINEXUS_FILES_COMMON_SOURCES}
+)
+target_include_directories(test-phase2-views-model PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_compile_definitions(test-phase2-views-model PRIVATE TINEXUS_DEV_BUILD)
+target_link_libraries(test-phase2-views-model PRIVATE
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::DBus
+    Qt6::Test
+)
+set_target_properties(test-phase2-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 
 

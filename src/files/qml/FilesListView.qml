@@ -221,7 +221,7 @@ Item {
             width: parent.width
             keyNavigationEnabled: false
             interactive: !listRoot.rubberBandVisible
-            model: typeof bridge !== "undefined" ? bridge.fileList : []
+            model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
             MouseArea {
                 id: listBgMouse
@@ -248,7 +248,7 @@ Item {
             delegate: Rectangle {
                 width: listView.width
                 height: 34
-                readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
+                readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
                 color: isSelected
                        ? appWin.selectedBg
                        : (rowMouse.pressed ? appWin.pressBg : (rowMouse.containsMouse ? appWin.hoverBg : "transparent"))
@@ -279,10 +279,10 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
 
                         FileVectorIcon {
-                            iconKind: modelData.iconKind
-                            iconName: modelData.iconName ? modelData.iconName : ""
-                            isDir: modelData.isDir
-                            isSymLink: modelData.isSymLink === true
+                            iconKind: model.iconKind
+                            iconName: model.iconName ? model.iconName : ""
+                            isDir: model.isDir
+                            isSymLink: model.isSymLink === true
                             iconSize: 20
                             Layout.alignment: Qt.AlignVCenter
                         }
@@ -292,8 +292,8 @@ Item {
                             maximumLineCount: 1
                             textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                             text: (typeof bridge !== "undefined" && bridge.isSearching)
-                                  ? appWin.highlightMatch(modelData.relativePath ? modelData.relativePath : modelData.name, bridge.searchQuery)
-                                  : modelData.name
+                                  ? appWin.highlightMatch((model.relativePath || "") !== "" ? model.relativePath : model.name, bridge.searchQuery)
+                                  : model.name
                             color: appWin.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 12
@@ -306,7 +306,7 @@ Item {
                             visible: {
                                 if (typeof bridge === "undefined") return false;
                                 void(bridge.tagRevision);
-                                return modelData.tag !== undefined && modelData.tag !== "";
+                                return (model.tag || "") !== "";
                             }
                             width: 8; height: 8; radius: 4
                             Layout.alignment: Qt.AlignVCenter
@@ -316,14 +316,14 @@ Item {
                                     "Red": "#FF453A", "Orange": "#FF9F0A", "Yellow": "#FFD60A",
                                     "Green": "#30D158", "Blue": "#0A84FF", "Purple": "#BF5AF2", "Gray": "#8E8E93"
                                 };
-                                return tagColors[modelData.tag] || "transparent";
+                                return tagColors[model.tag] || "transparent";
                             }
                         }
                     }
 
                     Text {
                         visible: listRoot.showModCol
-                        text: modelData.modified
+                        text: model.modified
                         color: appWin.textSecondary
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -333,7 +333,7 @@ Item {
                     }
 
                     Text {
-                        text: modelData.isDir ? "—" : modelData.sizeStr
+                        text: model.isDir ? "—" : model.sizeStr
                         color: appWin.textSecondary
                         font.pixelSize: 11
                         horizontalAlignment: Text.AlignRight
@@ -344,7 +344,7 @@ Item {
 
                     Text {
                         visible: listRoot.showKindCol
-                        text: modelData.kind ? modelData.kind : (modelData.isDir ? "Folder" : "File")
+                        text: model.kind ? model.kind : (model.isDir ? "Folder" : "File")
                         color: appWin.textMuted
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -362,23 +362,24 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: function(mouse) {
                         appWin.closeAllToolbarPopups();
+                        listRoot.viewportArea.forceActiveFocus();
                         if (typeof bridge !== "undefined") {
                             if (mouse.modifiers & Qt.ControlModifier) {
-                                bridge.toggleSelectItem(modelData.path);
+                                bridge.toggleSelectItem(model.path);
                             } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                bridge.selectRange(modelData.path);
+                                bridge.selectRange(model.path);
                             } else {
-                                if (mouse.button === Qt.RightButton && bridge.isSelected(modelData.path)) {
+                                if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
                                     // keep multi-selection intact
                                 } else {
-                                    bridge.selectItem(modelData.path);
+                                    bridge.selectItem(model.path);
                                 }
                             }
                         }
                         if (mouse.button === Qt.RightButton) {
                             var pt = rowMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
-                            appWin.contextMenuTarget = modelData.path;
-                            appWin.contextMenuIsDir = modelData.isDir;
+                            appWin.contextMenuTarget = model.path;
+                            appWin.contextMenuIsDir = model.isDir;
                             appWin.contextMenuIsBg = false;
                             appWin.contextMenuX = pt.x;
                             appWin.contextMenuY = pt.y;
@@ -389,7 +390,7 @@ Item {
                     }
                     onDoubleClicked: function(mouse) {
                         if (mouse.button === Qt.LeftButton && typeof bridge !== "undefined") {
-                            bridge.openItem(modelData.path, modelData.isDir);
+                            bridge.openItem(model.path, model.isDir);
                         }
                     }
                 }

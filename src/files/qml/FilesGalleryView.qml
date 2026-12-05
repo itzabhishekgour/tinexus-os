@@ -102,7 +102,7 @@ ColumnLayout {
                 spacing: 10
                 keyNavigationEnabled: false
                 interactive: !galleryRoot.rubberBandVisible
-                model: typeof bridge !== "undefined" ? bridge.fileList : []
+                model: typeof bridge !== "undefined" ? bridge.fileModel : null
 
                 MouseArea {
                     id: galleryBgMouse
@@ -130,7 +130,7 @@ ColumnLayout {
                     width: 70
                     height: 70
                     radius: 6
-                    readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(modelData.path))
+                    readonly property bool isSelected: typeof bridge !== "undefined" && (void(bridge.selectedPaths), bridge.isSelected(model.path))
                     color: isSelected ? appWin.selectedBg : (gMouse.containsMouse ? appWin.hoverBg : "transparent")
                     border.color: isSelected ? appWin.accentColor : "transparent"
                     border.width: 1.5
@@ -141,16 +141,16 @@ ColumnLayout {
 
                         FileVectorIcon {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            iconKind: modelData.iconKind
-                            iconName: modelData.iconName ? modelData.iconName : ""
-                            filePath: modelData.path ? modelData.path : ""
-                            isDir: modelData.isDir
-                            isSymLink: modelData.isSymLink === true
+                            iconKind: model.iconKind
+                            iconName: model.iconName ? model.iconName : ""
+                            filePath: model.path ? model.path : ""
+                            isDir: model.isDir
+                            isSymLink: model.isSymLink === true
                             iconSize: 32
                         }
 
                         Text {
-                            text: modelData.name
+                            text: model.name
                             color: appWin.textPrimary
                             font.pixelSize: 10
                             elide: Text.ElideMiddle
@@ -167,23 +167,24 @@ ColumnLayout {
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {
+                            galleryRoot.viewportArea.forceActiveFocus();
                             if (typeof bridge !== "undefined") {
                                 if (mouse.modifiers & Qt.ControlModifier) {
-                                    bridge.toggleSelectItem(modelData.path);
+                                    bridge.toggleSelectItem(model.path);
                                 } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                    bridge.selectRange(modelData.path);
+                                    bridge.selectRange(model.path);
                                 } else {
-                                    if (mouse.button === Qt.RightButton && bridge.isSelected(modelData.path)) {
+                                    if (mouse.button === Qt.RightButton && bridge.isSelected(model.path)) {
                                         // preserve multi-selection on right click
                                     } else {
-                                        bridge.selectItem(modelData.path);
+                                        bridge.selectItem(model.path);
                                     }
                                 }
                             }
                             if (mouse.button === Qt.RightButton) {
                                 var pt = gMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
-                                appWin.contextMenuTarget = modelData.path;
-                                appWin.contextMenuIsDir = modelData.isDir;
+                                appWin.contextMenuTarget = model.path;
+                                appWin.contextMenuIsDir = model.isDir;
                                 appWin.contextMenuIsBg = false;
                                 appWin.contextMenuX = pt.x;
                                 appWin.contextMenuY = pt.y;
@@ -194,7 +195,7 @@ ColumnLayout {
                         }
                         onDoubleClicked: function(mouse) {
                             if (mouse.button === Qt.LeftButton && typeof bridge !== "undefined") {
-                                bridge.openItem(modelData.path, modelData.isDir);
+                                bridge.openItem(model.path, model.isDir);
                             }
                         }
                     }
