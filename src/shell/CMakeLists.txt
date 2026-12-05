@@ -57,6 +57,7 @@ endif()
 install(TARGETS tinexus-shell RUNTIME DESTINATION bin)
 install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/ac-adapter.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-headphones.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-input-microphone.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-speakers.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-volume-high.svg"
@@ -72,6 +73,8 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/battery-level-60.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/battery-level-80.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/battery-low.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/bluetooth-disabled.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/bluetooth.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/changes-prevent.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/dialog-information.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/dialog-warning.svg"
@@ -85,6 +88,7 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/go-next.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/go-previous.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/input-keyboard.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/input-mouse.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-optical-audio.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-playback-pause.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-playback-start.svg"
@@ -102,6 +106,7 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/notification-disabled.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/notification-new.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/notification.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/phone.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-balanced.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-performance.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-power-saver.svg"
