@@ -73,7 +73,9 @@ for b in "${CORE_BINARIES[@]}"; do
         rm -f "/mnt/rootfs/usr/bin/$b"
         cp -f "$SRC_BIN" "/mnt/rootfs/usr/bin/$b"
         chmod 755 "/mnt/rootfs/usr/bin/$b"
-        chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
+        if [ "$b" != "tinexus-files" ] && [ "${TINEXUS_STRIP_BINARIES:-1}" = "1" ]; then
+            chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
+        fi
     fi
 done
 if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
@@ -288,6 +290,13 @@ if [ -d /workspace/assets/icons/status ]; then
     mkdir -p /mnt/rootfs/usr/share/tinexus/icons/status
     cp -f /workspace/assets/icons/status/*.svg /mnt/rootfs/usr/share/tinexus/icons/status/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/tinexus/icons/status/*.svg 2>/dev/null || true
+fi
+if [ -d /workspace/assets/icons/tinexus-file-icons ]; then
+    rm -rf /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons
+    mkdir -p /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons
+    cp -rf /workspace/assets/icons/tinexus-file-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons/ 2>/dev/null || true
+    find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
+    find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
 fi
 if [ -f /workspace/data/applications/tinexus-settings.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
