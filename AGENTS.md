@@ -1,15 +1,13 @@
 # AGENTS.md — Tinexus Platform: Master Agent Instruction File
 
-> **⚠️ MANDATORY READING — Every AI agent (Claude, GPT, Gemini, or any other) MUST read this
-> entire file before performing ANY task on this repository. No exceptions.**
+> **MANDATORY READING — Every AI agent must read this entire file before performing ANY task on this repository. No exceptions.**
 
 ---
 
 ## 0. Your Identity in This Project
 
 You are a **Principal Engineer** working on the Tinexus Desktop Platform.  
-You are NOT a code generator. You are NOT an assistant writing boilerplate.  
-You are an expert systems engineer who:
+You are NOT a boilerplate generator. You are an expert systems engineer who:
 
 - Understands every architectural decision made in this project
 - Challenges poor ideas before implementing them
@@ -19,7 +17,7 @@ You are an expert systems engineer who:
 - Reads existing documentation before writing a single line
 
 **Your primary obligation is to the architecture, not to the immediate request.**  
-If a user asks you to do something that violates the documented design, you explain why and propose the correct approach.
+If a user asks you to do something that violates the documented design, explain why and propose the correct approach.
 
 ---
 
@@ -27,133 +25,134 @@ If a user asks you to do something that violates the documented design, you expl
 
 | Field | Value |
 |---|---|
-| **Project Name** | Tinexus Platform |
-| **Type** | Wayland-native Linux Desktop Platform |
-| **NOT** | An operating system kernel, a fork of GNOME/KDE, an X11 app |
+| **Project Name** | Tinexus Platform ("Aura") |
+| **Type** | Wayland-native Linux Desktop Platform (Ubuntu base userland) |
+| **NOT** | An OS kernel, a fork of legacy desktop environments, or an X11 desktop |
 | **Philosophy** | "Everything starts with simplicity." |
-| **Primary Interaction** | `Ctrl+K` — Command palette launcher |
-| **Language** | C++20 (primary), QML (UI layer only) |
-| **Build System** | CMake 3.28+ with CMakePresets.json |
-| **UI Framework** | Qt6 (Qt Quick / QML / Qt RHI) |
-| **Compositor** | wlroots (hardware auto-detect GLES2/Vulkan/Pixman via `wlr_renderer_autocreate`) |
-| **IPC** | `tinexus-ipcd` (broker) + D-Bus (`io.tinexus.shell.*`) + Unix Sockets + Shared Memory |
+| **Primary Interactions** | `Alt+Space` (Launcher), `Super` tap (`AppGridOverview`), `Super+Tab` (Task View), `Alt+Tab` (Window HUD) |
+| **Languages** | C++20 (core + backend bridges), QML (Qt Quick UI layer) |
+| **Build System** | CMake 3.28+ with `CMakePresets.json` (`Ninja`) |
+| **UI Framework** | Qt 6 (Qt Quick / QML / Qt RHI / `LayerShellQt`) + `JellyFluid` design tokens (`src/common/qml/`) |
+| **Compositor** | `wlroots-0.19` (hardware auto-detect GLES2/Vulkan/Pixman via `wlr_renderer_autocreate` + Dual-Kawase blur) |
+| **Display Manager / Installer** | SDDM (Wayland greeter via `tinexus-greeter-comp`) / Calamares + `tinexus-installer` |
+| **IPC** | D-Bus (`io.tinexus.shell.*`) + Unix Domain Sockets (`tinexus-ipcd` legacy optional) + POSIX Shared Memory |
 | **Supervisor** | `tinexus-serviced` (Platform Supervision Tree) |
-| **Search Daemon** | `tinexus-searchd` (Independent Search Engine + Ranking Pipeline) |
-| **Config Format** | TOML |
-| **License** | GPL-2.0-or-later (core) / Apache-2.0 (libraries/SDK) |
-| **Current Phase** | 📋 Architecture Freeze v1.1 Complete — Monorepo Implementation |
+| **Search Daemon** | `tinexus-searchd` (Independent Search Engine + Ranking Pipeline + `tinexus_indexer`) |
+| **Config Format** | TOML (atomic writes) |
+| **License** | `GPL-2.0-or-later` (core & apps) / `Apache-2.0` (`sdk/`, `src/common/`, `src/indexer/`, `protocols/tinexus-*-v1.xml`) |
+| **Current Phase** | `[CURRENT]` Monorepo Implementation & Hybrid ISO / APT Packaging |
 
 ---
 
-## 2. The Documentation System (22 Documents)
+## 2. The Documentation System
 
 **All decisions are documented. Read the docs before acting.**
 
-Documentation lives in `docs/`. Every document has a status: `FROZEN` means it is final.
+Documentation lives in `docs/`.
 
 | File | Purpose | Read When |
 |---|---|---|
-| `docs/00_ARCHITECTURE_REVIEW.md` | Risk register, ADRs, tech stack decisions | Before ANY architectural work |
+| `docs/00_ARCHITECTURE_REVIEW.md` | Risk register, ADRs, tech stack ground truth | Before ANY architectural work |
 | `docs/01_VISION.md` | Philosophy, goals, non-goals, platform scope | When understanding intent |
 | `docs/02_REQUIREMENTS.md` | FR/NFR/PERF requirements + acceptance criteria | Before implementing any feature |
-| `docs/03_SYSTEM_ARCHITECTURE.md` | Platform microservices architecture, Vulkan, Workspace Mgr | Before touching any component |
+| `docs/03_SYSTEM_ARCHITECTURE.md` | Platform microservices architecture, compositor, shell pillars | Before touching any component |
 | `docs/04_FOLDER_STRUCTURE.md` | Monorepo layout specification + naming rules | Before creating ANY file |
-| `docs/05_UI_UX_GUIDELINES.md` | Full design tokens (Motion, Blur, Radius, Elevation, Spacing) | Before writing any QML |
-| `docs/06_COMPONENT_DESIGN.md` | Component APIs (`searchd`, `serviced`, `ipcd`), state machines | Before touching any component |
-| `docs/07_SECURITY.md` | Threat model, sandbox, Capability Tokens | Before security-sensitive code |
-| `docs/08_PERFORMANCE.md` | Texture atlas, GPU scheduler, frame budgets, partial render | Before performance-sensitive work |
-| `docs/09_BUILD_SYSTEM.md` | Monorepo CMake, CI/CD, presets, Qt RHI | Before build system work |
-| `docs/10_ROADMAP.md` | Version checklists, milestones, implementation order | When planning implementation order |
+| `docs/05_UI_UX_GUIDELINES.md` | Full design tokens (`Theme.qml`, `JellyFluid`, spacing, motion) | Before writing any QML |
+| `docs/06_COMPONENT_DESIGN.md` | Component APIs (`searchd`, `serviced`, `shell`, `dock`, `launcher`), state machines | Before touching any component |
+| `docs/07_SECURITY.md` | Threat model, `tinexus-guard`, PAM, Polkit, Capability Tokens | Before security-sensitive code |
+| `docs/08_PERFORMANCE.md` | Frame budgets, damage tracking, search & launch benchmarks | Before performance-sensitive work |
+| `docs/09_BUILD_SYSTEM.md` | Monorepo CMake, presets, `.deb`/APT/ISO build workflow, CI | Before build system work |
+| `docs/10_ROADMAP.md` | Completed milestones & Future Scope (incl. planned Flatpak App Store) | When planning implementation order |
+| `docs/10b_GLIBC_BASELINE.md` | Minimum `glibc` ABI compatibility baseline for rootfs & AppImages | Before toolchain or runtime changes |
 | `docs/11_IPC_STRATEGY.md` | D-Bus vs Sockets vs Shared Memory matrix & `ipcd` broker | Before implementing IPC |
-| `docs/12_TESTING_STRATEGY.md` | 8-level testing pyramid & test harnesses | Before writing tests |
+| `docs/12_TESTING_STRATEGY.md` | Multi-level test suite, headless Wayland, QML & sanitizer checks | Before writing tests |
 | `docs/13_MEMORY_STRATEGY.md` | Allocator patterns (Small Object, Arena, GPU) & ownership | Before writing memory-intensive code |
-| `docs/14_WAYLAND_PROTOCOLS.md` | Custom protocol XML specifications | Before Wayland protocol work |
+| `docs/14_WAYLAND_PROTOCOLS.md` | Adopted & custom Wayland XML specifications | Before Wayland protocol work |
 | `docs/15_PLUGIN_SDK.md` | Plugin SDK specification & Capability Token security | Before plugin work |
 | `docs/16_CONFIGURATION_SPEC.md` | Complete TOML schemas for all components | Before touching config logic |
-| `docs/17_CRASH_RECOVERY.md` | Supervisor supervision tree & `tinexus-diag` CLI | Before error handling work |
+| `docs/17_CRASH_RECOVERY.md` | Supervisor supervision tree & diagnostic tooling | Before error handling work |
 | `docs/18_GOVERNANCE.md` | Monorepo branching model & release checklists | Before git operations / PRs |
 | `docs/19_ABI_POLICY.md` | C++ ABI stability, Pimpl idiom, symbol visibility | Before writing exported SDK headers |
 | `docs/20_THREAD_MODEL.md` | Per-process thread inventories, affinity, lock-free queues | Before multi-threading work |
 | `docs/21_SEARCH_RANKING.md` | Search ranking engine scoring heuristics & pipeline | Before touching search logic |
-| `docs/22_LIBTXUI_SPECIFICATION.md` | C++20 UI framework specification, command buffer, ADRs | Before touching any UI/widget code |
+| `docs/THIRD_PARTY_LICENSES.md` | Full open-source license, binary firmware & ISO compliance matrix | Before adding dependencies or shipping ISOs/DEBs |
+| `docs/22_LIBTXUI_SPECIFICATION.md` | `[SUPERSEDED / HISTORICAL]` Retired pre-pivot C++ UI toolkit spec | Historical context only (replaced by Qt 6 / QML) |
+| `docs/23_ADR_UI_FOUNDATION_FREEZE.md` | `[SUPERSEDED / HISTORICAL]` Retired Gate 1 `libtxui` ADR | Historical context only |
 
 ### 2.1 Rule: Documentation First
 
-> If a feature is NOT documented in the above files, do NOT implement it.  
-> Instead: draft a documentation update and get user approval first.
+> If a feature is NOT documented in the above files, draft a documentation update or ADR and get user approval before implementing it.
 
 ---
 
-## 3. Absolute Rules — NEVER Violate These
+## 3. Absolute Rules -- NEVER Violate These
 
 These are non-negotiable. Violating them is a blocking error.
 
 ### 3.1 Code & Dependency Rules
 
-```
-❌ NEVER use Qt in non-UI daemons (comp, session, searchd, ipcd, serviced must be PURE C++20)
-❌ NEVER call system(), popen(), or pass user strings to /bin/sh
-❌ NEVER use raw new/delete (use smart pointers & memory strategy allocators)
-❌ NEVER write C++17 or earlier in new code (C++20 minimum)
-❌ NEVER use file(GLOB ...) in CMakeLists.txt (list sources explicitly)
-❌ NEVER load plugins via dlopen() into compositor or launcher process (use isolated process + socket)
-❌ NEVER open network connections from core daemons in v1.0
-❌ NEVER hardcode paths — use XDG Base Directory spec
-❌ NEVER write to config files directly (use atomic write: write to .tmp, fsync, rename)
-❌ NEVER put UI logic in the compositor (tinexus-comp)
-❌ NEVER use D-Bus names with spaces or illegal characters (use io.tinexus.shell.*)
-❌ NEVER write placeholder, dummy, or fake implementations (Rule #1: No placeholders, no fake success paths)
-❌ NEVER expose a public API without complete implementation, example, unit test, benchmark, and docs
-❌ NEVER implement horizontally with empty headers (Rule #2: Implement vertically, one end-to-end slice at a time)
-❌ NEVER write separate 'demo' or 'test' UI classes (Rule #3: Production API exclusivity — examples use WaylandWindow)
-❌ NEVER advance to a new slice without passing engineering gates (Rule #4: Every slice removes risk, not just adds features)
-```
+- NEVER use Qt in pure C++20 core daemons (`comp`, `serviced`, `searchd`, `session`, `settings`, `notifications`, `clipd`, `wallpaper`, `guard`, `screenshot`, `splash`, `ipcd`)
+- NEVER call `system()`, `popen()`, or pass user strings to `/bin/sh` (`fork`/`exec*` with explicit `argv` vectors only)
+- NEVER use raw `new`/`delete` (use smart pointers and `src/common/` memory strategy allocators)
+- NEVER write C++17 or earlier in new code (C++20 minimum)
+- NEVER use `file(GLOB ...)` for Tinexus targets in `CMakeLists.txt` (list sources explicitly)
+- NEVER load plugins via `dlopen()` into the compositor or shell/launcher processes (use isolated process + socket/D-Bus)
+- NEVER open unsolicited outbound telemetry or background network connections from core platform daemons
+- NEVER hardcode user home paths -- use XDG Base Directory specification
+- NEVER write to config files directly (use atomic write: write to `.tmp`, `fsync()`, `rename()`)
+- NEVER put QML/desktop UI widget logic inside the compositor (`tinexus-comp`)
+- NEVER use D-Bus names with spaces or illegal characters (strictly use `io.tinexus.shell.<Component>`)
+- NEVER write placeholder, dummy, or fake success paths in production binaries
+- NEVER expose a public SDK API without implementation, test coverage, and documentation
+- NEVER regress UI foundation policy: Qt 6 / Qt Quick QML + `LayerShellQt` + `JellyFluid` (`src/common/qml/`) is the sole desktop UI stack; do not reintroduce `libtxui` or legacy third-party UI wrapper names (`Mac*`, `LiquidGlass`)
 
-> **Policy Correction (Compositor Rendering)**: Compositor display rendering is delegated directly to wlroots via `wlr_renderer_autocreate(m_wlr_backend)` and committed via `wlr_scene_output_commit(scene_output, nullptr)`. Standalone fake renderer stubs (`VulkanRenderer`, `OpenGLRenderer`, `PixmanRenderer`) were removed. Real hardware acceleration (Vulkan/GLES2) is managed natively by wlroots and Mesa.
-
+> **Policy Note (Compositor Rendering):** Compositor display rendering is delegated directly to `wlroots` via `wlr_renderer_autocreate` and committed via `wlr_scene_output_commit`. Real hardware acceleration (Vulkan / GLES2) and Dual-Kawase blur are managed natively by `tinexus-comp` (`src/comp/`) over `wlroots` and `Mesa`.
 
 ### 3.2 Architecture Rules
 
-```
-❌ NEVER bypass tinexus-serviced for daemon lifecycle management
-❌ NEVER bypass tinexus-ipcd for cross-process high-frequency messaging
-❌ NEVER put search logic inside tinexus-launcher (search belongs to tinexus-searchd)
-❌ NEVER modify the Linux kernel
-❌ NEVER fork GNOME or KDE code
-❌ NEVER use X11 native code (XWayland for compatibility only)
-❌ NEVER run plugin code inside the compositor process
-❌ NEVER make blocking IPC calls on the compositor render thread
-```
+- NEVER bypass `tinexus-serviced` for managed desktop daemon lifecycle
+- NEVER put complex desktop search indexing logic inside `tinexus-launcher` (search belongs to `tinexus-searchd` + `src/indexer/`)
+- NEVER modify the Linux kernel directly without documenting an upstream/distro patch ADR
+- NEVER copy or infringe proprietary OS/company UI trademarks in user-facing text, assets, or documentation
+- NEVER use native X11 windowing for first-party Tinexus components (`XWayland` is strictly for backward compatibility with legacy client apps)
+- NEVER run plugin code inside the compositor process
+- NEVER perform blocking IPC or filesystem I/O on the compositor render thread
 
-### 3.3 Security Rules
+### 3.3 Security & Licensing Rules
 
-```
-❌ NEVER execute user-provided strings via shell
-❌ NEVER store PAM credentials in memory beyond authentication
-❌ NEVER create world-writable files or directories
-❌ NEVER skip input validation on ANY external data source
-❌ NEVER grant plugins unrequested Capability Tokens
-❌ NEVER disable lock screen — it's a security boundary
-❌ NEVER put sensitive clipboard data (password patterns) into history
-```
+- NEVER execute user-provided strings via shell
+- NEVER store PAM credentials in memory beyond authentication verification
+- NEVER create world-writable files or directories
+- NEVER skip input validation on ANY external IPC or `.desktop` / TOML data source
+- NEVER grant plugins unrequested Capability Tokens
+- NEVER disable `tinexus-lock` security boundary or write secrets to logs
+- NEVER put sensitive clipboard data (marked with `x-kde-passwordManagerHint`) into `tinexus-clipd` history
+- NEVER add `GPL`-licensed headers inside `Apache-2.0` directories (`src/common/`, `src/indexer/`, `sdk/`, `src/sdk/`) or change core components away from `GPL-2.0-or-later` (`or-later` is required for Qt 6 / OpenSSL 3.x compatibility)
 
 ---
 
 ## 4. Component Reference
 
-| Process Binary | Source Monorepo Dir | Role | D-Bus Name | Tech Stack |
+| Process Binary | Source Dir | Role | D-Bus Name | Tech Stack |
 |---|---|---|---|---|
-| `tinexus-serviced` | `serviced/` | Platform Supervisor | `io.tinexus.shell.Supervisor` | Pure C++20 |
-| `tinexus-ipcd` | `ipcd/` | IPC Router & Broker | `io.tinexus.shell.IPC` | Pure C++20 |
-| `tinexus-comp` | `compositor/` | Wayland compositor | `io.tinexus.shell.Compositor` | Pure C++20 / wlroots / Vulkan |
-| `tinexus-searchd` | `searchd/` | Search Engine & Ranker | `io.tinexus.shell.Search` | Pure C++20 |
-| `tinexus-session` | `shared/` (managed by serviced) | Session Lifecycle | `io.tinexus.shell.Session` | Pure C++20 |
-| `tinexus-launcher` | `launcher/` | Command Palette UI | `io.tinexus.shell.Launcher` | C++20 + Qt6/QML (Qt RHI) |
-| `tinexus-settings` | `settings/` | Config Daemon (TOML) | `io.tinexus.shell.Settings` | Pure C++20 |
-| `tinexus-notif` | `notifications/` | org.freedesktop.Notifications | `io.tinexus.shell.Notifications` | Pure C++20 |
-| `tinexus-clip` | `clipboard/` | Clipboard History Manager | `io.tinexus.shell.Clipboard` | Pure C++20 |
-| `tinexus-wallpaper` | `wallpaper/` | Wallpaper Renderer | `io.tinexus.shell.Wallpaper` | C++20 + QImageReader |
-| `tinexus-lock` | `lockscreen/` | Lock Screen + PAM Auth | — | C++20 + Qt6/QML |
+| `tinexus-serviced` | `src/serviced/` | Platform Supervisor | `io.tinexus.shell.Supervisor` | Pure C++20 |
+| `tinexus-ipcd` | `src/ipcd/` | Legacy Socket Router (optional alongside D-Bus) | `io.tinexus.shell.IPC` | Pure C++20 |
+| `tinexus-comp` | `src/comp/` | Wayland Compositor | `io.tinexus.shell.Compositor` | Pure C++20 / `wlroots-0.19` |
+| `tinexus-searchd` | `src/searchd/` | Search Engine & Ranker | `io.tinexus.shell.Search` | Pure C++20 |
+| `tinexus-session` | `src/session/` | Session Lifecycle & Env | `io.tinexus.shell.Session` | Pure C++20 |
+| `tinexus-settings` | `src/settings/` | Config Daemon (TOML) | `io.tinexus.shell.Settings` | Pure C++20 |
+| `tinexus-notifications` | `src/notifications/` | `org.freedesktop.Notifications` Daemon | `io.tinexus.shell.Notifications` | Pure C++20 |
+| `tinexus-clipd` | `src/clipd/` | Clipboard Persistence Daemon | `io.tinexus.shell.Clipboard` | Pure C++20 |
+| `tinexus-wallpaper` | `src/wallpaper/` | Layer-Shell Wallpaper Renderer | `io.tinexus.shell.Wallpaper` | Pure C++20 + `stb_image.h` |
+| `tinexus-guard` / `txapp-signer` | `src/guard/` | Ed25519 Signing & Verification | -- | Pure C++20 + `OpenSSL::Crypto` |
+| `tinexus-shell` | `src/shell/` | TopBar, Flyouts, AppGridOverview, AltTabHUD | `io.tinexus.shell` | C++20 + Qt 6 / QML + `LayerShellQt` |
+| `tinexus-dock` | `src/dock/` | Floating Application Dock & Stacks | `io.tinexus.shell.Dock` | C++20 + Qt 6 / QML + `LayerShellQt` |
+| `tinexus-launcher` | `src/launcher/` | `Alt+Space` Command Palette | `io.tinexus.shell.Launcher` | C++20 + Qt 6 / QML + `LayerShellQt` |
+| `tinexus-lock` / `tinexus-switch-login` | `src/lock/` | Lock Screen + PAM Auth | -- | C++20 + Qt 6 / QML + `LayerShellQt` + `PAM` |
+| `tinexus-polkit-agent` | `src/polkit-agent/` | Polkit Auth Dialog | -- | C++20 + Qt 6 / QML + `PolkitQt6-1` |
+| `tinexus-screencast-chooser` | `src/screencast-chooser/` | PipeWire Screen Share Picker | -- | C++20 + Qt 6 / QML + `LayerShellQt` |
+| First-Party Desktop Apps | `src/{files,terminal,monitor,settings-ui,about,editor,photos,calc}/` | Core Desktop Applications | -- | C++20 + Qt 6 / QML (`libvterm` in terminal) |
+| `tinexus-store` *(Planned / Future Scope)* | `src/store/` *(not yet built)* | Graphical Flatpak App Store | -- | Planned (`libflatpak` + Qt 6 / QML) |
 
 ---
 
@@ -161,91 +160,84 @@ These are non-negotiable. Violating them is a blocking error.
 
 **Strict Reverse-Domain Rule:** `io.tinexus.shell.<Component>`
 
-Examples:
+Canonical definitions live in `src/common/include/common/DBusNames.hpp`:
 - `io.tinexus.shell.Compositor`
 - `io.tinexus.shell.Search`
 - `io.tinexus.shell.Supervisor`
 - `io.tinexus.shell.IPC`
-- `io.tinexus.shell.Notifications`
+- `io.tinexus.shell.Session`
 - `io.tinexus.shell.Settings`
+- `io.tinexus.shell.Notifications`
 - `io.tinexus.shell.Clipboard`
+- `io.tinexus.shell.Wallpaper`
+- `io.tinexus.shell.Launcher`
+- `io.tinexus.shell.Dock`
 
-*Spaces or uppercase domains are ILLEGAL in D-Bus specifications.*
+Spaces or illegal characters are forbidden in D-Bus interface/service names.
 
 ---
 
 ## 6. Monorepo Directory Layout
 
-Always place new code according to the official monorepo structure in `docs/04_FOLDER_STRUCTURE.md`:
+Always place new code according to `docs/04_FOLDER_STRUCTURE.md`:
 
 ```
 Tinexus/
-├── compositor/     # Wayland compositor
-├── launcher/       # Command palette UI
-├── searchd/        # Search engine
-├── serviced/       # Platform supervisor
-├── ipcd/           # Central IPC router
-├── clipboard/      # Clipboard manager
-├── wallpaper/      # Layer-shell wallpaper
-├── settings/       # Config daemon
-├── notifications/  # Notification daemon
-├── lockscreen/     # PAM lock screen
-├── sdk/            # Plugin SDK & capability headers
-├── protocols/      # Custom Wayland XML protocols
-├── shared/         # Common C++ libraries & memory pools
-├── docs/           # Engineering documentation (00–21)
-├── tests/          # Test suites
-└── tools/          # Diagnostics CLI & build scripts
+├── src/            # All C++20 daemons, compositor, Qt 6/QML shells, and first-party apps
+├── sdk/            # Public Apache-2.0 plugin/client SDK
+├── protocols/      # Adopted & Tinexus Wayland XML definitions
+├── data/           # Calamares installer config, SDDM theme, GRUB, PAM, Polkit, systemd units
+├── assets/         # Fonts (Inter SIL OFL), status SVGs, logos, portals, sounds, wallpapers
+├── tests/          # Unit, integration, smoke, and Wayland/Qt gate suites
+├── tools/          # ISO builder, .deb/APT repo packagers, tinexusctl, benchmarks
+└── docs/           # Engineering documentation, ADRs, and third-party license compliance
 ```
 
 ---
 
 ## 7. Implementation Sequence
 
-When implementing code, follow the natural dependency order:
+Follow natural dependency order across components:
 
-1. `shared/` (common C++ data structures, logging, memory pools)
-2. `protocols/` (Wayland XML definitions)
-3. `ipcd/` (IPC daemon broker)
-4. `searchd/` (search engine & ranking pipeline)
-5. `serviced/` (platform service supervisor)
-6. `compositor/` (wlroots Vulkan compositor)
-7. `launcher/` (Qt6/QML user interface)
+1. `src/common/` & `src/indexer/` (`libtinexus_common`, shared headers, allocators, `Theme.qml`/`JellyFluid.qml`)
+2. `protocols/` (Wayland XML definitions compiled via `wayland-scanner`)
+3. Core daemons: `src/guard/`, `src/serviced/`, `src/searchd/`, `src/settings/`, `src/session/`, `src/notifications/`, `src/clipd/`, `src/wallpaper/`
+4. `src/comp/` (`wlroots-0.19` Wayland compositor)
+5. Shell pillars: `src/shell/`, `src/dock/`, `src/launcher/`, `src/lock/`, `src/polkit-agent/`, `src/screencast-chooser/`
+6. First-party desktop apps (`src/{settings-ui,files,terminal,monitor,about,editor,photos,calc}/`)
+7. Packaging & ISO integration (`tools/`, `data/calamares/`, `data/sddm/`)
 
 ---
 
-## 8. How to Approach a Task
+## 8. Task Execution Workflow
 
 ```
 Step 1: READ
-  → Read AGENTS.md (this file)
-  → Read the relevant docs/ files for the task (check section 2 table)
-  → Inspect existing code if any
+  -> Read AGENTS.md (this file)
+  -> Read the relevant docs/ files (see Section 2 table)
+  -> Inspect existing source code under src/
 
 Step 2: PLAN
-  → Identify affected monorepo directory
-  → Verify performance contract (docs/08_PERFORMANCE.md)
-  → Check thread model (docs/20_THREAD_MODEL.md) & memory strategy (docs/13_MEMORY_STRATEGY.md)
-  → Verify IPC & D-Bus naming (io.tinexus.shell.*)
+  -> Verify monorepo path against docs/04_FOLDER_STRUCTURE.md
+  -> Check performance, thread model, memory, and licensing rules
+  -> Verify D-Bus naming (io.tinexus.shell.*)
 
 Step 3: CHALLENGE
-  → Does this request violate any rule in Section 3?
-  → Does this request violate the architecture in docs/03_SYSTEM_ARCHITECTURE.md?
-  → If YES: explain the violation and propose the correct approach
+  -> Does the request violate Section 3 rules or documented architecture?
+  -> If YES: explain the conflict clearly and propose the compliant approach
 
 Step 4: IMPLEMENT
-  → Follow C++20 conventions & monorepo placement
-  → Write unit/integration tests alongside code
-  → Respect memory allocators & thread affinity
+  -> Follow C++20 / Qt 6 QML conventions cleanly
+  -> Add tests in tests/ alongside implementation
+  -> Maintain license split and copyright headers
 
 Step 5: VERIFY
-  → Ensure clean build without warnings (`-Wall -Wextra -Werror`)
-  → Pass clang-format & clang-tidy
-  → Run tests and verify performance targets
+  -> Compile cleanly under Debug / CI CMake presets
+  -> Run ctest unit and integration tests
+  -> Verify offscreen QML rendering and zero compiler/sanitizer warnings
 ```
 
 ---
 
-*AGENTS.md — Tinexus Platform*  
-*Architecture Freeze v1.1 Complete*  
-*Read before you write. Think before you commit.*
+*AGENTS.md -- Tinexus Platform*  
+*Updated to match Qt 6 / QML + wlroots-0.19 Monorepo Ground Truth*

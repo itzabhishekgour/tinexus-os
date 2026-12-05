@@ -1,6 +1,6 @@
 # ADR 0005: Token-Driven Design System over Hardcoded Styling
 
-- **Status**: Accepted
+- **Status**: `[SUPERSEDED by ADR-0008]` (Historical `libtxui` decision; tokens carried forward in `src/common/qml/Theme.qml`)
 - **Date**: 2026-07-28
 - **Applies to**: `libtxui::theme` (`Theme`, `ColorTokens`, `TypographyTokens`)
 

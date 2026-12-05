@@ -183,16 +183,16 @@ The Wayland protocol itself is the largest attack surface. Every message from ev
 | `zwlr_layer_shell_v1` | Overlay attacks | Only shell components can use this |
 | `wl_clipboard` | Clipboard access | Read-only; compositor controls what app sees |
 
-**Layer-Shell Restriction:** Only processes with the correct D-Bus service name (`io.Tinexus Shell.*`) may request layer-shell surfaces above BOTTOM layer. The compositor verifies this via D-Bus peer credentials before allowing higher layers.
+**Layer-Shell Restriction:** Privileged shell overlays (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, `tinexus-lock`, `tinexus-polkit-agent`, `tinexus-screencast-chooser`) communicate over D-Bus (`io.tinexus.shell.*`) and Wayland layer-shell / session-lock protocols verified against caller credentials (`SO_PEERCRED` in `src/common/peer_credentials.cpp`).
 
 ### 4.2 D-Bus Attack Surface
 
 | Interface | Risk | Mitigation |
 |---|---|---|
-| `io.Tinexus Shell.Session` | Shutdown/restart without auth | polkit policy required for power actions |
-| `io.Tinexus Shell.Clipboard` | Read all clipboard history | Only accessible to same UID |
-| `io.Tinexus Shell.Compositor.Shortcuts` | Register fake shortcuts | Caller UID verified |
-| `org.freedesktop.Notifications` | Notification spam | Rate limit: 10 notifications per app per second |
+| `io.tinexus.shell.Session` / `Supervisor` | Shutdown/restart without auth | Polkit rules + `org.freedesktop.login1` |
+| `io.tinexus.shell.Clipboard` | Read clipboard history | Restricted strictly to matching UID (`tinexus-clipd`) |
+| `io.tinexus.shell.Compositor` | Shortcut/layout calls | UID & peer credential checks (`sd-bus` / `SO_PEERCRED`) |
+| `org.freedesktop.Notifications` | Notification spam | Rate-limited per application in `tinexus-notifications` |
 
 ### 4.3 Config File Attack Surface
 
@@ -202,10 +202,9 @@ Maliciously crafted config files could:
 - Inject shell commands (in Exec field parsing)
 
 **Mitigations:**
-- TOML parser used is `toml++` (well-tested, bounds-checked)
-- All string values are capped at 4096 bytes
-- File paths are canonicalized and validated (no `..` traversal)
-- Exec fields are NEVER passed to `system()` or `popen()` — only to `execv()` family with explicit argument splitting
+- Binary signing & hash validation backed by `tinexus-guard` (`src/guard/`) using Ed25519 + SHA-256 (`OpenSSL::Crypto`)
+- All config paths are canonicalized and validated (no `..` traversal)
+- Exec fields are NEVER passed to `system()` or `popen()` -- only to `execv()`/`execvp()` with explicit argument vectors
 
 ---
 
@@ -243,44 +242,22 @@ Link time:
   -z now                # Bind all symbols at start (no lazy binding)
   -z noexecstack        # Non-executable stack
 
-Runtime (systemd service file):
-  NoNewPrivileges=true
-  ProtectSystem=strict
-  ProtectHome=read-only  # Compositor does not need to write user home
-  RestrictAddressFamilies=AF_UNIX AF_WAYLAND
-  RestrictNamespaces=true
-  CapabilityBoundingSet=CAP_SYS_NICE  # Only for RT priority, optional
+Runtime (`data/systemd/tinexus-comp.service`):
+  # Compositor launches within session with hardware DRM/seat capabilities
+  ExecStart=/usr/bin/tinexus-comp
+  PrivateTmp=false       # Shared X11/Wayland runtime sockets cleanly managed under XDG_RUNTIME_DIR
+  ProtectSystem=no
+  ProtectHome=false
+  NoNewPrivileges=false
 ```
 
 ---
 
 ## 6. Sandbox Architecture
 
-### 6.1 Daemon Sandboxing (systemd)
+### 6.1 Service Isolation & Hardening (`data/systemd/`)
 
-Each Tinexus Shell daemon is sandboxed via its systemd user service file:
-
-```ini
-# Tinexus Shell-notif.service
-[Service]
-Type=dbus
-BusName=io.Tinexus Shell.Notifications
-ExecStart=/usr/lib/Tinexus Shell/tinexus-notif
-
-# Hardening
-NoNewPrivileges=true
-ProtectSystem=strict
-PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictRealtime=true
-RestrictSUIDSGID=true
-MemoryDenyWriteExecute=true
-SystemCallFilter=@system-service
-RestrictAddressFamilies=AF_UNIX
-```
+Core daemons run as isolated per-user or managed processes under `/usr/bin/tinexus-*` (`tinexus-serviced.service`, `tinexus-comp.service`, `tinexus-shell.service`, `tinexus-dock.service`) registering canonical `io.tinexus.shell.*` D-Bus names and restricting socket permissions (`0700` on `$XDG_RUNTIME_DIR/tinexus`).
 
 ### 6.2 Plugin Sandbox (v2.0)
 
@@ -305,43 +282,41 @@ Blocked completely:
 
 | Action | Self (same session) | Other session user | Root |
 |---|---|---|---|
-| Open launcher | ✅ | ❌ | ❌ |
-| Read clipboard history | ✅ | ❌ | ❌ |
-| Change settings | ✅ | ❌ | ❌ |
-| Lock screen | ✅ | ❌ | ✅ |
-| Shutdown system | ✅ (via polkit prompt) | ❌ | ✅ |
-| Restart system | ✅ (via polkit prompt) | ❌ | ✅ |
-| Manage plugins (load/unload) | ✅ | ❌ | ❌ |
+| Open launcher | Yes | No | No |
+| Read clipboard history | Yes | No | No |
+| Change settings | Yes | No | No |
+| Lock screen | Yes | No | Yes |
+| Shutdown system | Yes (via Polkit / `tinexus-polkit-agent`) | No | Yes |
+| Restart system | Yes (via Polkit / `tinexus-polkit-agent`) | No | Yes |
+| Manage plugins (load/unload) | Yes | No | No |
 
-### 7.2 polkit Policy
+### 7.2 Polkit Policies (`data/polkit/` & `tinexus-polkit-agent`)
 
-For system actions (shutdown, restart, hibernate):
+System actions (power, networking, user administration via `data/polkit/50-tinexus-power.rules`, `50-tinexus-network.rules`, `io.tinexus.users.policy`) delegate privilege prompts cleanly to `tinexus-polkit-agent` (`PolkitQt6-1`):
 
 ```xml
-<!-- /usr/share/polkit-1/actions/io.Tinexus Shell.policy -->
-<action id="io.Tinexus Shell.session.shutdown">
-  <description>Shut down the system</description>
-  <message>Authentication is required to shut down the system.</message>
+<!-- data/polkit/io.tinexus.users.policy -->
+<action id="io.tinexus.users.manage">
+  <description>Manage local Tinexus user accounts</description>
+  <message>Authentication is required to modify user accounts.</message>
   <defaults>
     <allow_any>auth_admin</allow_any>
     <allow_inactive>auth_admin</allow_inactive>
-    <allow_active>yes</allow_active>
+    <allow_active>auth_admin_keep</allow_active>
   </defaults>
 </action>
 ```
-
-Active (logged-in) users can shut down without authentication. Inactive users require admin auth. This follows standard Linux desktop practice.
 
 ### 7.3 File System Permissions
 
 | Path | Owner | Permissions | Notes |
 |---|---|---|---|
-| `/usr/lib/Tinexus Shell/` | root:root | 755 | Daemon binaries |
-| `/etc/Tinexus Shell/` | root:Tinexus Shell | 750 | System defaults |
-| `~/.config/Tinexus Shell/` | user:user | 700 | User config |
-| `~/.local/share/Tinexus Shell/` | user:user | 700 | User data |
-| `~/.cache/Tinexus Shell/` | user:user | 700 | Cache (purgeable) |
-| `/run/user/{uid}/Tinexus Shell/` | user:user | 700 | Runtime sockets |
+| `/usr/bin/tinexus-*` | root:root | 755 | First-party binaries (except `4755` setuid helper `tinexus-switch-login`) |
+| `/etc/tinexus/` | root:root | 755 / 644 | System defaults & session metadata |
+| `~/.config/tinexus/` | user:user | 700 | User TOML configuration |
+| `~/.local/share/tinexus/` | user:user | 700 | User data |
+| `~/.cache/tinexus/` | user:user | 700 | Cache (purgeable) |
+| `/run/user/{uid}/tinexus/` | user:user | 700 | Runtime sockets |
 
 **No world-readable sensitive files.**
 
@@ -409,7 +384,7 @@ void launchApp(const std::vector<std::string>& argv) {
 }
 
 // FORBIDDEN:
-system("firefox");          // Shell injection possible
+system("user_app");         // Shell injection possible
 popen("xdg-open " + url);  // Shell injection possible
 execl("/bin/sh", "sh", "-c", user_provided_cmd, nullptr);  // Forbidden
 ```
@@ -431,18 +406,16 @@ Any use of these in non-test code fails CI.
 
 ### 10.1 Process UID Map
 
-| Process | Runs As | Requires Root? |
+| Process | Runs As | Notes |
 |---|---|---|
-| tinexus-comp | User (UID 1000+) | No (uses DRM render group or logind) |
-| tinexus-session | User | No |
-| tinexus-launcher | User | No |
-| tinexus-notif | User | No |
-| tinexus-settings | User | No |
-| tinexus-clip | User | No |
-| tinexus-indexer | User | No |
-| tinexus-wallpaper | User | No |
-| tinexus-lock | User + PAM | PAM plugin (no root required for auth) |
-| Plugin processes | User (same UID, restricted namespaces) | No |
+| `tinexus-comp` | User (UID 1000+) | Uses DRM render group / `systemd-logind` / `libseat` |
+| `tinexus-serviced`, `tinexus-session` | User | No root |
+| `tinexus-searchd`, `tinexus-settings` | User | Pure C++20 daemons |
+| `tinexus-notifications`, `tinexus-clipd`, `tinexus-wallpaper` | User | Pure C++20 daemons |
+| `tinexus-shell`, `tinexus-dock`, `tinexus-launcher` | User | Qt 6 / `LayerShellQt` desktop pillars |
+| `tinexus-polkit-agent` | User | Graphical Polkit authentication agent |
+| `tinexus-lock` | User | Local `pam_unix.so` lock verification |
+| `tinexus-switch-login` | Setuid helper (`4755`) | Scoped PAM multi-user session switch helper |
 
 **Zero root processes.** All privilege escalation happens through polkit and systemd-logind D-Bus APIs.
 
@@ -501,40 +474,31 @@ Future version: Plugin binaries will be signed. The plugin-host will verify sign
 The lock screen uses PAM (Pluggable Authentication Modules) for authentication. This is the standard Linux authentication mechanism.
 
 ```cpp
-// Lock screen authentication flow:
+// Lock screen authentication flow (`data/pam/tinexus-lock`):
 int authenticate(const std::string& username, const std::string& password) {
     pam_handle_t* pamh = nullptr;
-    
-    // Initialize PAM with the "Tinexus Shell-lock" service
-    // Config: /etc/pam.d/Tinexus Shell-lock (references system-auth)
-    pam_start("Tinexus Shell-lock", username.c_str(), &conv, &pamh);
-    
-    // Attempt authentication
+    pam_start("tinexus-lock", username.c_str(), &conv, &pamh);
     int ret = pam_authenticate(pamh, 0);
-    
-    // Cleanup
     pam_end(pamh, ret);
-    
-    return ret;  // PAM_SUCCESS or error code
+    return ret;
 }
 ```
 
 ### 12.2 Lock Screen Security Rules
 
-1. **Bypass is impossible by design** — The lock screen holds a `ext-session-lock-v1` Wayland lock. The compositor refuses to render any other surface until the lock is released via the protocol.
-2. **No emergency bypass** — If PAM fails, the screen stays locked. User must reboot via another TTY.
-3. **Brute force mitigation** — After 5 failed attempts: 30-second lockout. After 10 attempts: 5-minute lockout.
-4. **Secure text entry** — Password input field never has `echo` mode. Characters are immediately replaced with `●`.
-5. **No clipboard paste** — Clipboard paste is disabled in the password field.
-6. **Screen blanking** — After 30 seconds with lock screen active, screen dims. After 60 seconds, screen turns off. (Does not unlock.)
+1. **Bypass is impossible by design** -- The lock screen holds an `ext-session-lock-v1` Wayland lock. The compositor blocks unauthorized surfaces until unlocked cleanly via PAM.
+2. **Secure password entry** -- Password input masks typed characters immediately with zero plaintext secret caching.
+3. **No clipboard paste into lock password field**
 
-### 12.3 /etc/pam.d/Tinexus Shell-lock
+### 12.3 `/etc/pam.d/tinexus-lock` (`data/pam/tinexus-lock`)
 
 ```
-auth    required    pam_unix.so
-auth    optional    pam_faillock.so preauth
-auth    optional    pam_faillock.so authfail
-account required    pam_unix.so
+#%PAM-1.0
+@include common-auth
+auth      optional   pam_gnome_keyring.so
+@include common-account
+@include common-password
+@include common-session
 ```
 
 This delegates to the system's standard auth mechanisms (including fingerprint, smartcard, FIDO2 if configured by the system admin).
@@ -552,54 +516,41 @@ Wayland's clipboard model is inherently more secure than X11:
 
 ### 13.2 Clipboard History Privacy
 
-Rules for `tinexus-clip`:
+Rules for `tinexus-clipd`:
 
 ```
-1. Never store: entries matching sensitive data patterns (see Section 8)
+1. Never store: entries matching sensitive data patterns (Sec 8) or x-kde-passwordManagerHint
 2. Never expose: clipboard history to other users' sessions
-3. Clear on: session logout (configurable)
-4. Encrypt at rest: only if user enables encryption in settings (v1.1)
-5. Access log: log (to journal) every clipboard history read with requestor PID
+3. Clear on: session logout
+4. Access log: audit clipboard reads via UID verification
 ```
 
 ### 13.3 Clipboard Access Control
 
-`tinexus-clip` only responds to D-Bus requests from the same UID as itself. Multi-user scenarios: each user's `tinexus-clip` is separate.
+`tinexus-clipd` only responds to requests from the same UID as itself. Multi-user sessions remain strictly isolated.
 
 ---
 
 ## 14. IPC Security
 
-### 14.1 D-Bus Security
+### 14.1 D-Bus & Peer Credential Security (`src/common/peer_credentials.cpp`)
 
-All Tinexus Shell D-Bus services are on the **session bus** (not system bus), meaning they are automatically scoped to the user's session. No cross-session access.
-
-For each D-Bus method call, the service:
-1. Gets the caller's D-Bus unique name
-2. Calls `GetConnectionCredentials()` to get caller's UID and PID
-3. Verifies UID matches the service's own UID
-4. Proceeds or rejects
+Core pure C++20 daemons verify caller identity over `sd-bus` / Unix `SO_PEERCRED` (`src/common/peer_credentials.cpp`), while Qt 6 bridges verify session-bus UID ownership:
 
 ```cpp
-bool verifyCallerUID(const QDBusMessage& msg) {
-    auto reply = QDBusConnection::sessionBus()
-        .interface()
-        ->serviceUid(msg.service());
-    
-    if (reply.isValid() && reply.value() == getuid()) {
-        return true;
-    }
-    
-    qWarning() << "Unauthorized D-Bus call from UID" << reply.value();
-    return false;
+// Core daemon peer verification via SO_PEERCRED:
+struct ucred creds{};
+socklen_t len = sizeof(creds);
+if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &creds, &len) == 0 && creds.uid == getuid()) {
+    return true;
 }
 ```
 
 ### 14.2 Unix Socket Security
 
-Unix domain sockets use file system permissions:
-- Socket files in `/run/user/{uid}/Tinexus Shell/` are owned by the user (mode 600)
-- Listener verifies `SO_PEERCRED` before accepting any message
+Unix domain sockets use strict filesystem ownership:
+- Socket files in `/run/user/{uid}/tinexus/` are owned by the user (`0700` dir / `0600` socket)
+- Listeners validate `SO_PEERCRED` before accepting payloads
 
 ---
 
@@ -644,11 +595,10 @@ Tinexus Shell does NOT embed a terminal emulator in the compositor. Terminal emu
 
 Tinexus Shell follows **Coordinated Vulnerability Disclosure (CVD)**:
 
-1. Researcher reports vulnerability to `security@Tinexus Shell.io` (PGP-encrypted preferred)
-2. Tinexus Shell security team acknowledges within **72 hours**
-3. Team investigates and develops fix within **90 days** (critical: 7 days)
-4. Fix released before or with public disclosure
-5. Researcher credited in CHANGELOG unless they request anonymity
+1. Researcher reports vulnerability privately to `security@tinexus.org` (see `SECURITY.md`)
+2. Security team acknowledges within **48 hours**
+3. Team investigates, patches, and releases fix cleanly before public advisory
+4. CVE requested via MITRE for CRITICAL and HIGH issues
 
 ### 17.2 Severity Classification
 
@@ -661,9 +611,7 @@ Tinexus Shell follows **Coordinated Vulnerability Disclosure (CVD)**:
 
 ### 17.3 Security Advisories
 
-Published at: `https://Tinexus Shell.io/security/advisories/`  
-Format: GitHub Security Advisory format  
-CVE: Requested via MITRE for CRITICAL and HIGH issues
+Published via repository Security Advisories (`SECURITY.md`); CVE requested via MITRE for CRITICAL and HIGH issues.
 
 ---
 
@@ -672,27 +620,23 @@ CVE: Requested via MITRE for CRITICAL and HIGH issues
 ### 18.1 Compositor Crash Recovery
 
 If the compositor crashes:
-1. The session manager detects the compositor exit (SIGCHLD)
-2. If this is the first crash in 60 seconds: restart compositor
-3. All applications will need to reconnect to the new Wayland socket
-4. If compositor crashes 3 times in 60 seconds: session is abandoned
-
-Session abandonment: Display manager regains control. User is returned to the login screen. Data may be lost from applications that did not save before the crash.
+1. `tinexus-serviced` / `systemd` detects compositor exit
+2. If recoverable within supervision threshold: restart `tinexus-comp`
+3. If repeated failures occur: SDDM Wayland regains VT and returns safely to the greeter
 
 ### 18.2 Config Corruption Recovery
 
 If a config file is corrupted:
-1. Settings daemon fails to parse the file
-2. Logs the error with file path and (if available) line number
-3. Falls back to system defaults (`/etc/Tinexus Shell/defaults/`)
-4. Shows notification: "Settings corrupted. Defaults restored. Check ~/.config/Tinexus Shell/"
-5. Does NOT overwrite the corrupted file (user may want to recover data)
+1. `tinexus-settings` fails to parse the file cleanly
+2. Logs the error with file path and line context
+3. Falls back to system defaults (`/etc/tinexus/settings.toml` or `/etc/tinexus/defaults/`)
+4. Notifies user cleanly while preserving the unreadable file in `~/.config/tinexus/`
 
 ### 18.3 Stuck Lock Screen
 
-If the lock screen process crashes while the screen is locked:
-1. The `ext-session-lock-v1` protocol holds the lock until the process reconnects
-2. Session manager automatically restarts `tinexus-lock` (within 5 seconds)
+If the lock screen process crashes while locked:
+1. `ext-session-lock-v1` holds the session lock boundary
+2. `tinexus-serviced` respawns `tinexus-lock` automatically without exposing desktop windows
 3. If `tinexus-lock` fails to restart after 3 attempts: the compositor kills the session
 
 **There is no bypass.** A stuck lock screen requires TTY access (Ctrl+Alt+F2) or physical reboot.

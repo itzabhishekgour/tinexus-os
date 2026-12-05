@@ -1,6 +1,6 @@
 # ADR 0004: Three-Phase Declarative Layout Pipeline
 
-- **Status**: Accepted
+- **Status**: `[SUPERSEDED by ADR-0008]` (Historical `libtxui` decision)
 - **Date**: 2026-07-29
 - **Applies to**: `libtxui::layout` (`Constraints`, `LayoutEngine`) and `libtxui::widgets` (`Widget`)
 

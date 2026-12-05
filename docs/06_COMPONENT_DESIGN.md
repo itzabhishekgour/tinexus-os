@@ -73,25 +73,21 @@ The Launcher component (`tinexus-launcher`) is the **primary user interface** of
 
 ```
 tinexus-launcher (process)
-├── Main Thread (Qt event loop)
-│   ├── QML engine
-│   ├── D-Bus server (io.Tinexus Shell.Launcher)
-│   └── Wayland surface management (layer-shell)
-├── Search Thread
-│   ├── Query processing
-│   ├── Provider fan-out
-│   └── Result aggregation → Main thread via Qt signal
-└── D-Bus Client Thread
-    ├── Compositor shortcut subscription
-    ├── Indexer client
-    └── Clipboard client
+├── Main Thread (Qt 6 / QML event loop)
+│   ├── QML engine (LauncherWindow.qml + JellyFluid / Theme tokens)
+│   ├── D-Bus service (io.tinexus.shell.Launcher)
+│   └── Wayland surface management (LayerShellQt overlay)
+└── IPC / D-Bus Client Bridge (LauncherBridge)
+    ├── Queries tinexus-searchd (io.tinexus.shell.Search / search.sock)
+    ├── Clipboard integration (io.tinexus.shell.Clipboard)
+    └── Compositor shortcut triggers (Alt+Space)
 ```
 
 ### 2.3 D-Bus Interface
 
 ```xml
-<!-- io.Tinexus Shell.Launcher -->
-<interface name="io.Tinexus Shell.Launcher">
+<!-- io.tinexus.shell.Launcher -->
+<interface name="io.tinexus.shell.Launcher">
 
   <!-- Methods -->
   <method name="Open">
@@ -144,25 +140,18 @@ LauncherController
 #### 2.4.2 Search Flow
 
 ```
-User types "fire"
-    ↓
-[Main Thread] LauncherController::onQueryChanged("fire")
-    ↓
-[Main Thread] SearchManager::searchAsync("fire")
-    ↓
-[Search Thread] Fan out to all providers (parallel):
-    ├── AppProvider::search("fire")          → [Firefox, Firebird, ...]
-    ├── SystemActionsProvider::search("fire") → []
-    ├── CalculatorProvider::canHandle("fire") → false
-    └── ClipboardProvider (only if tab = Clipboard) → skipped
-    ↓
-[Search Thread] All results collected
-    ↓
-[Search Thread] ResultRanker::rank(all_results, "fire", usage_history)
-    ↓
-[Main Thread via signal] QML receives ranked results
-    ↓
-QML renders result list with stagger animation
+User types "term"
+    |
+[Main Thread] LauncherBridge relays query to tinexus-searchd
+    |
+[tinexus-searchd] ProviderManager fan-out:
+    |-- AppProvider (backed by tinexus_indexer snapshot) -> [Tinexus Terminal, ...]
+    |-- SystemProvider -> []
+    |-- CalculatorProvider -> false
+    |
+[tinexus-searchd] RankingPipeline ranks candidates (trigram + prefix + recency)
+    |
+[Main Thread] LauncherBridge updates QML model -> LauncherWindow.qml renders
 ```
 
 #### 2.4.3 Layer-Shell Surface Setup
@@ -185,7 +174,7 @@ surface.setExclusiveZone(-1);  // Does not push other surfaces
 stateDiagram-v2
     [*] --> Initializing : Process start
     Initializing --> Idle : Surface ready, hidden
-    Idle --> Open : Ctrl+K / D-Bus Open()
+    Idle --> Open : Alt+Space / D-Bus Open()
     Open --> Searching : User types query
     Searching --> DisplayingResults : Results received
     DisplayingResults --> Executing : Enter pressed
@@ -199,9 +188,9 @@ stateDiagram-v2
 
 | Dependency | Type | Required? | Fallback |
 |---|---|---|---|
-| `tinexus-comp` | D-Bus (shortcut signal) | Yes | Cannot open without compositor |
-| `tinexus-indexer` | D-Bus (search results) | Yes | App search disabled, show empty |
-| `tinexus-clip` | D-Bus (clipboard data) | No | Clipboard section hidden |
+| `tinexus-comp` | D-Bus / Wayland (`Alt+Space`) | Yes | Cannot open without compositor |
+| `tinexus-searchd` (+ `tinexus_indexer`) | D-Bus / Socket (search results) | Yes | Search disabled, show empty |
+| `tinexus-clipd` | D-Bus (clipboard data) | No | Clipboard section hidden |
 | `tinexus-settings` | D-Bus (theme, config) | No | Use built-in defaults |
 | `org.freedesktop.Notifications` | D-Bus | No | Notification section hidden |
 
@@ -229,22 +218,22 @@ stateDiagram-v2
 ### 3.2 Process Model
 
 ```
-tinexus-wallpaper (process)
+tinexus-wallpaper (pure C++20 process)
 ├── Main Thread
 │   ├── Wayland event loop
-│   ├── Layer-shell surface per monitor
-│   └── D-Bus service (io.Tinexus Shell.Wallpaper)
-├── Loader Thread
-│   ├── Image decode (Qt QImageReader)
-│   └── GPU texture upload
-└── Config Watcher Thread
-    └── inotify on wallpaper.toml
+│   ├── wlr-layer-shell BACKGROUND surface per monitor
+│   └── D-Bus service (io.tinexus.shell.Wallpaper)
+├── Image Decoder & Cache
+│   ├── Decode PNG/JPEG via vendored stb_image.h
+│   └── ARGB8888 / SHM pixel buffer cache + SIMD crossfade_lerp
+└── Schedule / Config Watcher
+    └── TOML config & solar crossfade transitions
 ```
 
 ### 3.3 D-Bus Interface
 
 ```xml
-<interface name="io.Tinexus Shell.Wallpaper">
+<interface name="io.tinexus.shell.Wallpaper">
   <method name="SetWallpaper">
     <arg name="path" type="s" direction="in"/>
     <arg name="output_name" type="s" direction="in"/> <!-- empty = all monitors -->
@@ -266,19 +255,15 @@ tinexus-wallpaper (process)
 ### 3.4 Image Loading Pipeline
 
 ```
-File path received
-    ↓
-[Loader Thread] Validate path (exists, readable, valid image format)
-    ↓
-[Loader Thread] Decode with QImageReader (streaming decode for large files)
-    ↓
-[Loader Thread] Scale to monitor resolution (maintaining aspect ratio)
-    ↓
-[Main Thread] Upload to GPU texture (QSGTexture / OpenGL)
-    ↓
-[Main Thread] Crossfade animation: old_texture → new_texture
-    ↓
-[Main Thread] Release old texture
+File path or solar transition received
+    |
+Validate path (exists, readable, valid image header)
+    |
+Decode image into ARGB8888 buffer via stb_image.h (no Qt dependency)
+    |
+Scale/fit to monitor dimensions and copy into Wayland wl_shm buffer
+    |
+Execute SIMD crossfade_lerp transition and attach/commit wlr-layer-shell surface
 ```
 
 ### 3.5 Performance Optimization
@@ -290,22 +275,20 @@ File path received
 
 ---
 
-## 4. Search Engine Component
+## 4. Search Engine Component (`tinexus-searchd`)
 
 ### 4.1 Responsibility
 
-The Search Engine is an internal component of `tinexus-launcher`. It manages the `ISearchProvider` registry, fans queries out to providers, collects results, and delivers them to the `ResultRanker`.
+`tinexus-searchd` is an independent pure C++20 daemon (`io.tinexus.shell.Search`) separated from `tinexus-launcher` and `tinexus-shell`. It coordinates providers (`AppProvider`, `CalculatorProvider`, `SystemProvider`), queries the `tinexus_indexer` `.desktop` snapshot library, and executes `RankingPipeline`.
 
-### 4.2 ISearchProvider Interface (STABLE API)
-
-This is the most critical interface in Tinexus Shell. It must be stable from v1.0.
+### 4.2 Search Result Model (`tinexus::searchd`)
 
 ```cpp
-namespace Tinexus Shell::launcher {
+namespace tinexus::searchd {
 
 // SearchResult type
 struct SearchResult {
-    std::string id;           // Unique ID (e.g., "app:org.mozilla.firefox")
+    std::string id;           // Unique ID (e.g., "app:tinexus-terminal")
     std::string title;        // Display name
     std::string subtitle;     // Description / hint
     std::string icon_name;    // Icon name (from icon theme)
@@ -315,7 +298,7 @@ struct SearchResult {
     std::map<std::string, std::string> metadata;  // Provider-specific data
 };
 
-// ISearchProvider interface
+// Provider interface
 class ISearchProvider {
 public:
     virtual ~ISearchProvider() = default;
@@ -349,7 +332,7 @@ public:
     ) {}
 };
 
-} // namespace Tinexus Shell::launcher
+} // namespace tinexus::searchd
 ```
 
 ### 4.3 Built-in Providers
@@ -357,39 +340,36 @@ public:
 #### AppProvider
 
 ```
-Data source: tinexus-indexer (D-Bus, cached locally)
-Algorithm: Trigram search + frequency bonus
+Data source: src/indexer/ (tinexus_indexer static library compiled into searchd)
+Algorithm: Trigram search + prefix + recency bonus
 Result type: App launch
-Activation: Calls app's Exec field via GLib app launch API
+Activation: fork/exec via sanitized command argv
 ```
 
-#### SystemActionsProvider
+#### SystemProvider
 
 ```
-Data source: Hardcoded list (translatable)
-Actions: Lock, Sleep, Hibernate, Restart, Shutdown, Log Out
+Data source: Built-in system power & control actions
+Actions: Lock, Sleep, Restart, Shutdown, Log Out
 Algorithm: Fuzzy match on action names
-Activation: D-Bus call to io.Tinexus Shell.Session
+Activation: D-Bus call to io.tinexus.shell.Session / Supervisor / systemd-logind
 ```
 
 #### CalculatorProvider
 
 ```
-Data source: None (in-process evaluation)
-Detection: Query matches arithmetic pattern [0-9+\-*/().%^ ]+
-Algorithm: tinyexpr library (lightweight, no dependencies)
-Result type: Computed value (shown, not launched)
-Activation: Copies result to clipboard
+Data source: In-process pure C++20 expression evaluator
+Detection: Query matches arithmetic expression
+Result type: Computed numeric result
+Activation: Copies computed answer cleanly to clipboard
 ```
 
-#### ClipboardProvider
+#### Clipboard History Integration
 
 ```
-Data source: tinexus-clip (D-Bus)
-Algorithm: Substring search on clipboard text entries
-Result type: Text entry
-Activation: Sets clipboard to selected entry + closes launcher
-Only active: When user has selected "Clipboard" tab in launcher
+Data source: tinexus-clipd (io.tinexus.shell.Clipboard)
+Algorithm: Substring search on recent clipboard entries
+Trigger: Super+V clipboard history popover or launcher filter
 ```
 
 #### RecentFilesProvider
@@ -404,20 +384,17 @@ Only active: When user has selected "Files" tab
 
 ---
 
-## 5. Power/Session Component
+## 5. Supervisor & Session Components (`tinexus-serviced` & `tinexus-session`)
 
 ### 5.1 Responsibility
 
-`tinexus-session` manages the lifecycle of the Tinexus Shell session. Responsibilities:
-- Starting all daemons in dependency order
-- Monitoring daemon health and restarting crashed daemons
-- Handling system power events (shutdown, sleep, hibernate)
-- Integrating with systemd-logind
+- **`tinexus-serviced`** (`io.tinexus.shell.Supervisor`): Platform daemon supervisor managing dependency graph startup (`dep_graph.cpp`), heartbeat watchdog, crash restart backoff, power profile switching, and `logind` integration.
+- **`tinexus-session`** (`io.tinexus.shell.Session`): Session environment lifecycle, XDG runtime provisioning, `udev` listeners, and sleep inhibition.
 
 ### 5.2 D-Bus Interface
 
 ```xml
-<interface name="io.Tinexus Shell.Session">
+<interface name="io.tinexus.shell.Supervisor">
   <!-- System power actions -->
   <method name="RequestShutdown">
     <arg name="delay_seconds" type="u" direction="in"/> <!-- confirmation delay -->
@@ -479,14 +456,15 @@ DaemonSupervisor
 3. CancelPowerAction() can abort during countdown
 4. After countdown: save session state
 5. Stop all daemons (reverse start order):
-   - tinexus-launcher → stop
-   - tinexus-wallpaper → stop
-   - tinexus-notif → stop (flush pending)
-   - tinexus-clip → stop (flush history)
-   - tinexus-indexer → stop
-   - tinexus-settings → stop (flush pending writes)
-   - tinexus-comp → stop
-6. Call org.freedesktop.login1.Manager.PowerOff() via D-Bus
+   - `tinexus-launcher` -> stop
+   - `tinexus-shell` & `tinexus-dock` -> stop
+   - `tinexus-wallpaper` -> stop
+   - `tinexus-notifications` -> stop (flush pending)
+   - `tinexus-clipd` -> stop (flush history)
+   - `tinexus-searchd` -> stop
+   - `tinexus-settings` -> stop (flush pending writes)
+   - `tinexus-comp` -> stop
+6. Call `org.freedesktop.login1.Manager.PowerOff()` via D-Bus
 7. systemd handles actual shutdown
 ```
 
@@ -496,7 +474,7 @@ DaemonSupervisor
 
 ### 6.1 Responsibility
 
-`tinexus-notif` implements `org.freedesktop.Notifications` D-Bus interface. Applications send notifications to this service. It manages the display queue, applies suppression rules, and renders notifications as a Wayland layer-shell surface.
+`tinexus-notifications` implements `org.freedesktop.Notifications` D-Bus interface (`src/notifications/`). Applications send notifications to this service. It manages the display queue, applies suppression rules, and renders notifications across `tinexus-shell`.
 
 ### 6.2 Notification Data Model
 
@@ -550,12 +528,12 @@ schedule_start = "22:00"  # 10 PM
 schedule_end = "08:00"    # 8 AM
 
 [[per_app_rules]]
-app_name = "Signal"
-allowed_in_dnd = true     # Critical + Signal always shown
+app_name = "Messages"
+allowed_in_dnd = true     # Critical + Messages always shown
 
 [[per_app_rules]]
-app_name = "Spotify"
-max_urgency = "low"       # Downgrade all Spotify notifications to Low
+app_name = "Media Player"
+max_urgency = "low"       # Downgrade background media notifications to Low
 ```
 
 ---
@@ -608,64 +586,31 @@ void ConfigStore::writeAtomic(const std::string& path, const std::string& conten
 ### 7.4 First-Run Behavior
 
 On first launch (no config directory exists):
-1. Create `~/.config/Tinexus Shell/`
-2. Copy system defaults from `/etc/Tinexus Shell/defaults/` to user config
+1. Create `~/.config/tinexus/`
+2. Copy system defaults from `/etc/tinexus/settings.toml` (or `/etc/tinexus/defaults/`) to user config
 3. If system defaults don't exist, use compiled-in defaults
-4. Emit `io.Tinexus Shell.Settings.FirstRun` signal
+4. Broadcast `io.tinexus.shell.Settings` readiness signal
 
 ---
 
-## 8. Animation Component
+## 8. Shared UI & Animation System (`src/common/qml/`)
 
 ### 8.1 Responsibility
 
-The Animation Component is **not a separate process** — it is a shared QML animation library used by the Launcher, Notification surface, Lock Screen, and Settings UI.
+Rather than duplicating per-app QML widget helpers, Tinexus centralizes visual tokens and `JellyFluid` frosted-surface shaders inside `src/common/qml/` (shared across `tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, `tinexus-lock`, and first-party desktop apps).
 
-### 8.2 Animation Library Structure
+### 8.2 Shared QML Components & Motion Rules
 
 ```
-src/launcher/qml/animations/
-├── TxAnimation.qml          # Base animation component (wraps QML animations)
-├── TxFadeIn.qml            # Opacity: 0→1 with ease-decelerate
-├── TxFadeOut.qml           # Opacity: 1→0 with ease-accelerate
-├── TxScaleIn.qml           # Scale: 0.97→1.0 with ease-decelerate
-├── TxScaleOut.qml          # Scale: 1.0→0.97 with ease-accelerate
-├── TxSlideInFromTop.qml    # translateY: -20px → 0
-├── TxStagger.qml           # Staggered animation for lists
-├── TxShake.qml             # Horizontal shake for error states
-└── TxCrossfade.qml         # Crossfade between two states
+src/common/qml/
+├── Theme.qml               # Tinexus Daylight/Dusk palettes, 6 accent swatches, motion & radius
+├── JellyFluid.qml          # Specular glass surface presets (>= 22px compositor blur)
+├── RoundedWindowFrame.qml  # Unified framed window shell
+├── TinexusSlider.qml       # Styled control slider
+└── WindowControls.qml      # Unified geometric close/min/max controls
 ```
 
-### 8.3 Animation QML API Example
-
-```qml
-// Usage in Launcher.qml:
-TxFadeIn {
-    id: launcherFadeIn
-    target: launcherContainer
-    duration: Theme.motion.durationSlow  // 400ms
-    easing: "decelerate"
-    onStarted: launcherContainer.visible = true
-}
-
-// Usage in result list:
-TxStagger {
-    id: resultStagger
-    model: resultListView.model
-    itemDelay: 20       // 20ms per item
-    maxDelay: 100       // Max 100ms total delay
-    animation: TxFadeIn {}
-}
-```
-
-### 8.4 Reduced Motion Handling
-
-```qml
-// All animation components check Theme.motion.reducedMotion
-TxFadeIn {
-    duration: Theme.motion.reducedMotion ? 0 : Theme.motion.durationSlow
-}
-```
+Animations respect `Theme.reducedMotion` (`durationInstant: 0` when reduced motion is enabled, `150ms`–`350ms` otherwise).
 
 ---
 
@@ -713,7 +658,7 @@ QtObject {
     // Typography
     readonly property var typography: ({
         fontFamily: "Inter",
-        monoFontFamily: "JetBrains Mono",
+        monoFontFamily: "monospace",
         titleMd: { size: 17, weight: Font.SemiBold, lineHeight: 24 },
         bodyMd: { size: 14, weight: Font.Normal, lineHeight: 20 }
         // ...
@@ -767,74 +712,53 @@ Total propagation time: < 16ms (one frame)
 
 ---
 
-## 10. App Indexer Component
+## 10. App Indexer Library (`src/indexer/`)
 
 ### 10.1 Responsibility
 
-`tinexus-indexer` maintains the searchable index of all installed applications. It:
-- Parses `.desktop` files from XDG application directories
-- Builds a trigram search index
-- Monitors directories for changes via inotify
-- Serves search queries via D-Bus
+`src/indexer/` compiles to `tinexus_indexer`, an `Apache-2.0` shared parser library consumed directly by `tinexus-searchd` and shell resolvers (`DesktopEntryResolver.hpp`). It:
+- Parses `.desktop` files from standard XDG directories and Flatpak export paths (readiness for future App Store)
+- Builds an in-memory application snapshot (`ram_snapshot.cpp`)
+- Tracks launches and desktop filtering rules safely without shelling out
 
 ### 10.2 XDG Application Directories
 
-The indexer watches (in priority order):
 1. `~/.local/share/applications/` (user-installed apps)
 2. `/usr/local/share/applications/` (locally installed apps)
 3. `/usr/share/applications/` (system apps)
-4. `$XDG_DATA_DIRS/applications/` (distro-specified directories)
+4. `~/.local/share/flatpak/exports/share/applications/` & `/var/lib/flatpak/exports/share/applications/` (Flatpak export readiness)
 
-### 10.3 .desktop File Parsing
-
-Tinexus Shell implements its own `.desktop` parser (freedesktop.org specification):
+### 10.3 `.desktop` File Parsing
 
 ```
 Keys parsed:
-  Name            → display name
-  GenericName     → category/generic name (bonus search weight)
-  Comment         → description (subtitle in launcher)
-  Exec            → execution command (sanitized before use)
-  Icon            → icon name or path
-  Categories      → semicolon-separated categories
-  Keywords        → additional search terms
-  NoDisplay       → if true: exclude from launcher
-  Hidden          → if true: exclude
-  OnlyShowIn      → if set and not "Tinexus Shell": exclude
-  NotShowIn       → if "Tinexus Shell": exclude
-  
-Keys ignored (for security):
-  TryExec         → not executed at index time
-  Path            → working directory (handled at launch time)
+  Name            -> display name
+  GenericName     -> category/generic name
+  Comment         -> description
+  Exec            -> execution command (sanitized before fork/exec)
+  Icon            -> icon name or path
+  Categories      -> semicolon-separated categories
+  Keywords        -> additional search terms
+  NoDisplay       -> exclude if true
+  Hidden          -> exclude if true
+  OnlyShowIn      -> show if matches Tinexus
+  NotShowIn       -> exclude if matches Tinexus
 ```
 
-### 10.4 D-Bus Interface
+### 10.4 Search D-Bus Interface (`io.tinexus.shell.Search`)
 
 ```xml
-<interface name="io.Tinexus Shell.Indexer">
+<interface name="io.tinexus.shell.Search">
   <method name="Search">
     <arg name="query" type="s" direction="in"/>
     <arg name="max_results" type="u" direction="in"/>
     <arg name="results" type="aa{sv}" direction="out"/>
-    <!-- results: array of dicts with keys: id, name, description, icon, exec, score -->
   </method>
-  
-  <method name="GetApp">
-    <arg name="app_id" type="s" direction="in"/>
-    <arg name="app_data" type="a{sv}" direction="out"/>
-  </method>
-  
   <method name="RecordLaunch">
     <arg name="app_id" type="s" direction="in"/>
   </method>
-  
-  <method name="GetRecentApps">
-    <arg name="count" type="u" direction="in"/>
-    <arg name="app_ids" type="as" direction="out"/>
-  </method>
-  
   <signal name="IndexUpdated">
-    <arg name="change_type" type="s"/> <!-- "added" | "removed" | "modified" -->
+    <arg name="change_type" type="s"/>
     <arg name="app_id" type="s"/>
   </signal>
 </interface>
@@ -846,27 +770,22 @@ Keys ignored (for security):
 
 ### 11.1 Responsibility
 
-The Shortcut Manager is an internal component of `tinexus-comp`. It handles global keyboard shortcuts — shortcuts that work regardless of which application has focus.
+`ShortcutEngine` (`src/comp/input/shortcut_engine.cpp`) inside `tinexus-comp` intercepts global keybindings consistently across Wayland clients.
 
-### 11.2 Shortcut Registration
+### 11.2 Global Shortcut Registration
 
-Other components register shortcuts via the compositor's D-Bus interface:
+Components subscribe via `tinexus-global-shortcut-v1` and D-Bus `io.tinexus.shell.Compositor`:
 
 ```xml
-<interface name="io.Tinexus Shell.Compositor.Shortcuts">
-  <method name="Register">
-    <arg name="shortcut_id" type="s" direction="in"/>    <!-- "ctrl+k" -->
+<interface name="io.tinexus.shell.Compositor">
+  <method name="RegisterShortcut">
+    <arg name="shortcut_id" type="s" direction="in"/>    <!-- e.g. "launcher_toggle" (Alt+Space) -->
     <arg name="description" type="s" direction="in"/>
-    <arg name="owner_service" type="s" direction="in"/>  <!-- D-Bus service name -->
+    <arg name="owner_service" type="s" direction="in"/>
   </method>
-  
-  <method name="Unregister">
-    <arg name="shortcut_id" type="s" direction="in"/>
-  </method>
-  
   <signal name="ShortcutActivated">
     <arg name="shortcut_id" type="s"/>
-    <arg name="timestamp" type="t"/>  <!-- ms since epoch -->
+    <arg name="timestamp" type="t"/>
   </signal>
 </interface>
 ```
@@ -889,7 +808,7 @@ If no match: forward to focused surface via wlr_seat_keyboard_notify_key()
 ### 11.4 Shortcut Conflict Resolution
 
 - First-registered shortcut wins
-- System shortcuts (Ctrl+K, Super+L) are pre-registered at startup and cannot be overridden by plugins
+- System shortcuts (`Alt+Space`, `Super` tap, `Super+Tab`, `Alt+Tab`, `Super+L`) are built in via `ShortcutEngine` and customizable in `~/.config/tinexus/shortcuts.toml`
 - User configuration can rebind system shortcuts only to other keys, not to no-key (cannot disable)
 
 ---
@@ -920,7 +839,7 @@ struct Window {
     uint32_t workspace_id;      // Which workspace
     bool focused;
     
-    std::string app_id;         // From xdg-toplevel (e.g., "org.mozilla.firefox")
+    std::string app_id;         // From xdg-toplevel (e.g., "tinexus-terminal")
     std::string title;          // Window title
 };
 
@@ -955,46 +874,30 @@ Visual feedback: Ghost overlay shows target position while dragging
 
 ---
 
-## 13. Clipboard Component
+## 13. Clipboard Component (`tinexus-clipd`)
 
 ### 13.1 Responsibility
 
-`tinexus-clip` monitors clipboard state and maintains a searchable history. It:
-- Intercepts Wayland clipboard events
-- Stores the last 50 text entries
-- Detects sensitive data patterns
-- Provides history via D-Bus
+`tinexus-clipd` monitors Wayland clipboard state via `wlr-data-control-unstable-v1` and maintains an isolated in-session history (triggered in UI via `Super+V`).
 
-### 13.2 Wayland Clipboard Integration
+### 13.2 Sensitive Data & Password Manager Filtering
 
-Tinexus Shell uses the `wl_data_device_manager` protocol to monitor clipboard changes. When a client sets clipboard data, the compositor receives `wl_data_source` events, which `tinexus-clip` observes via its compositor D-Bus interface.
-
-### 13.3 Sensitive Data Detection
+`tinexus-clipd` excludes selections marked with password-manager MIME hints (`x-kde-passwordManagerHint`) and common credential/private-key formats before inserting into history:
 
 ```cpp
-// Regex patterns for sensitive data (not stored)
+// Sensitive patterns excluded from history storage
 static const std::vector<std::regex> SENSITIVE_PATTERNS = {
     std::regex(R"((?i)password\s*[:=]\s*\S+)"),
-    std::regex(R"([A-Za-z0-9+/]{40,}={0,2})"),  // Base64 (tokens)
-    std::regex(R"((?i)bearer\s+[A-Za-z0-9._-]+)"),  // Bearer tokens
-    std::regex(R"(\b[A-Z0-9]{20,}\b)"),           // AWS keys (heuristic)
-    std::regex(R"(-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----)"),  // PEM keys
+    std::regex(R"([A-Za-z0-9+/]{40,}={0,2})"),
+    std::regex(R"((?i)bearer\s+[A-Za-z0-9._-]+)"),
+    std::regex(R"(-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----)"),
 };
-
-bool isSensitive(const std::string& text) {
-    for (const auto& pattern : SENSITIVE_PATTERNS) {
-        if (std::regex_search(text, pattern)) {
-            return true;  // Log warning, do not store
-        }
-    }
-    return false;
-}
 ```
 
-### 13.4 D-Bus Interface
+### 13.3 D-Bus Interface
 
 ```xml
-<interface name="io.Tinexus Shell.Clipboard">
+<interface name="io.tinexus.shell.Clipboard">
   <method name="GetHistory">
     <arg name="max_entries" type="u" direction="in"/>
     <arg name="entries" type="aa{sv}" direction="out"/>
@@ -1070,10 +973,10 @@ Plugins receive and send JSON messages over a Unix domain socket:
   "request_id": "abc123",
   "results": [
     {
-      "id": "plugin:io.example.MyPlugin:github-open",
-      "title": "Open GitHub",
-      "subtitle": "Go to github.com",
-      "icon_name": "web-browser",
+      "id": "plugin:io.example.MyPlugin:repo-open",
+      "title": "Open Repository",
+      "subtitle": "Launch local git repository",
+      "icon_name": "folder-code",
       "score": 0.9
     }
   ]
@@ -1084,106 +987,52 @@ Plugins receive and send JSON messages over a Unix domain socket:
 ```json
 {
   "type": "activate",
-  "result_id": "plugin:io.example.MyPlugin:github-open"
+  "result_id": "plugin:io.example.MyPlugin:repo-open"
 }
 ```
 
 ---
 
-## 15. Future AI Component
+## 15. Future AI & App Store Capabilities
 
-### 15.1 Responsibility
+### 15.1 Planned Tinexus App Store (`tinexus-store`) -- Future Scope
 
-The AI Component (v2.0) adds natural language understanding to the launcher. It is implemented as a search provider plugin and a separate `tinexus-ai-service` process.
+Graphical third-party software installation (`src/store/`) is deferred cleanly to post-v1.0 releases and will integrate **Flatpak / `libflatpak`** (`LGPL-2.1-or-later`) with `JellyFluid` Qt 6 / QML interfaces. System updates currently ship as native `.deb` streams (`AptUpdateDialog.qml`).
 
-### 15.2 Architecture Decision: Local-Only AI
+### 15.2 Future Local-Only AI Search Provider (Optional Plugin Slot)
 
-All AI functionality must run on the user's hardware. Requirements:
-- Model size: ≤2GB (quantized GGUF format)
-- RAM usage: ≤2GB loaded, 0MB when not in use (lazy loading)
-- Response time: ≤500ms for intent classification + result generation
-- Privacy: No data leaves the machine
+Any future optional AI search provider runs strictly as an isolated local child plugin (`<= 2 GB` GGUF model, lazy-loaded, zero outbound cloud calls) triggered only on explicit prefix queries (`?`).
 
-**Recommended model:** `Phi-3-mini-4k-instruct-q4.gguf` (1.7GB, ~4B params)
-
-### 15.3 AI Query Prefix
-
-To prevent AI being triggered on every query:
-- Prefix: `?` or natural language detected by fast heuristic
-
-```
-"fire"    → Normal search (no AI)
-"? open my code editor"  → AI search
-"? what time is it in tokyo"  → AI search (system info query)
-```
-
-### 15.4 Intent Classification Pipeline
-
-```
-User query: "? open my Python project from last week"
-    ↓
-[Fast heuristic] Is this a simple app name? No → route to AI
-    ↓
-[tinexus-ai-service] NLP tokenization + intent classification
-    ├── Intent: OPEN_APP
-    ├── Modifiers: {project_type: "Python", recency: "last week"}
-    └── Confidence: 0.87
-    ↓
-[tinexus-ai-service] Query builder
-    └── Build app + file search query: app=vscode OR app=pycharm, 
-        recent_files=*.py modified:>7days_ago
-    ↓
-[ISearchProvider] Execute structured query
-    ↓
-Return ranked results to launcher
-```
-
-### 15.5 v1.0 Preparation
-
-The following must be true in v1.0 for the AI layer to be addable in v2.0 without core changes:
-
-- [ ] `ISearchProvider::searchAsync()` is implemented and tested
-- [ ] Result types support `metadata["ai_generated"] = "true"` 
-- [ ] Launcher search manager handles provider timeouts gracefully
-- [ ] The `?` prefix is reserved (no built-in provider uses it)
-- [ ] `tinexus-indexer` exposes a `GetRecentFiles()` D-Bus method
+- Queries execute asynchronously via `tinexus-searchd` without adding dependencies to `tinexus-comp` or `tinexus-launcher`.
 
 ---
 
-## 16. Terminal Component
+## 16. Terminal Component (`tinexus-terminal`)
 
 ### 16.1 Responsibility
-`tinexus-terminal` is a custom, Wayland-native, zero-overhead C++20 terminal emulator.
-- Fast PTY interaction for executing shell processes.
-- High-performance text rendering with FreeType font caching.
-- Integrated `libvterm` for robust terminal state and ANSI escape parsing.
-
-### 16.2 Process Model
-- Main thread handles Wayland events, `txui` event loop, and polling `master_fd`.
-- PTY process forks and executes the shell (`/bin/bash` or `foot`).
-- Input is handled by `TerminalWidget`, converting keystrokes to unichar or VTERM keys.
+`tinexus-terminal` is a Qt 6 / QML + `libvterm` Wayland terminal emulator.
+- Fast PTY spawning (`pty_process.cpp`) executing the user login shell (`/bin/bash` or configured shell).
+- Full ANSI/VT100 state machine backed by `libvterm` (`TerminalEmulator.cpp`).
+- Hardware-accelerated Qt Quick surface (`TerminalCanvas.cpp` + `TerminalBridge.cpp`).
 
 ---
 
-## 17. File Manager Component
+## 17. File Manager Component (`tinexus-files`)
 
 ### 17.1 Responsibility
-`tinexus-files` provides a native Miller-column file manager optimized for desktop usability and speed.
-- Browsing local file systems with high-speed Miller column sliding layout.
-- Launching files via XDG integration.
-- Smooth transitions built on the `txui` animation engine.
+`tinexus-files` is a Qt 6 / QML file manager (`src/files/`) with:
+- Indexed/tabbed directory navigation, tags (`TagManager.cpp`), trash management (`TrashManager.cpp`), and async copy/conflict dialogs.
+- Unified `Theme.qml` & `JellyFluid` design tokens.
 
 ---
 
-## 18. Dock Component
+## 18. Desktop Shell, Dock & Security UI (`tinexus-shell`, `tinexus-dock`, `tinexus-guard`)
 
-### 18.2 Responsibility
-`tinexus-dock` is a JellyFluid bottom dock with spring physics.
-- Managed by `wlr-layer-shell` (TOP layer with bottom anchor).
-- Magnification and spring animations on hover.
-- Integrates with Compositor to track open application windows and statuses.
+- **`tinexus-shell` (`src/shell/`):** Anchored TopBar (`TopBar.qml`), `AuraStatusCapsule`, quick control flyouts, `AppGridOverview` (`Super` tap & `Super+Tab`), `AltTabHudWindow` (`Alt+Tab`), notification toasts, and `AptUpdateDialog`.
+- **`tinexus-dock` (`src/dock/`):** Layer-shell bottom dock using `wlr-foreign-toplevel-management-unstable-v1`, hover magnification, drag-and-drop pinning, and directory `Stacks`.
+- **`tinexus-guard` (`src/guard/`):** Static C++20 cryptographic validator (`Ed25519` + `SHA-256` over `OpenSSL::Crypto`) and `txapp-signer` CLI.
 
 ---
 
-*Document End: 06_COMPONENT_DESIGN.md*  
-*Next: 07_SECURITY.md*
+*Document End: `06_COMPONENT_DESIGN.md`*  
+*Next: `07_SECURITY.md`*

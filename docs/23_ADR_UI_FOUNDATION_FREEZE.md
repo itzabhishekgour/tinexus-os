@@ -1,7 +1,7 @@
 # Architecture Decision Record (ADR): UI Foundation Freeze (Engineering Gate 1)
 
 ## Status
-**FROZEN** (Gate 1 Validation Passed)
+`[SUPERSEDED / HISTORICAL]` -- Replaced by Qt 6 / QML + `LayerShellQt` (`docs/adr/0008-qt6-qml-layershell-pivot.md`). Preserved solely as historical Gate 1 milestone record for retired `libtxui 0.1/0.2`.
 
 ## Context
 As we transition from the lower-level systems engineering phase (`libtxui 0.1` - Windowing, Pixman Rendering, Wayland integration) into the higher-level interactive UI layer (`libtxui 0.2` - Layout, Hit Testing, Widgets), we need absolute confidence in the foundational architecture. 

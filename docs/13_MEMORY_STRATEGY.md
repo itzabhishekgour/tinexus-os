@@ -90,7 +90,7 @@ public:
 
 ## 7. String Interning Pool
 
-- **Target:** Application IDs (`"org.mozilla.firefox"`), icon names (`"web-browser"`), category labels.
+- **Target:** Application IDs (`"tinexus-terminal"`), icon names (`"web-browser"`), category labels.
 - **Behavior:** Global thread-safe string pool returning `std::string_view` mapped to canonical deduplicated string storage. Saves megabytes of RAM across search indexes.
 
 ---

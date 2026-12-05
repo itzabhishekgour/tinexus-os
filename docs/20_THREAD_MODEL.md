@@ -75,9 +75,9 @@ Nice=-5
 
 ## 4. CPU Core Affinity & Mask Rules
 
-On asymmetric architectures (e.g., Intel Alder Lake Performance/Efficient cores, ARM big.LITTLE):
-- `comp:render` and `comp:input` are pinned to **Performance Cores** via `pthread_setaffinity_np()`.
-- Background indexers (`tinexus-indexer`) are pinned to **Efficient Cores**.
+On asymmetric hybrid CPU topologies (performance cores alongside efficiency cores):
+- `comp:render` and `comp:input` favor **Performance Cores** via thread affinity.
+- Background indexing inside `tinexus-searchd` (`tinexus_indexer`) favors **Efficiency Cores**.
 
 ---
 

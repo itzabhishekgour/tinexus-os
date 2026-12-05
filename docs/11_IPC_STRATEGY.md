@@ -25,8 +25,8 @@
 
 Inter-Process Communication in Tinexus Platform follows two fundamental rules:
 
-1. **Protocol Decoupling via Broker:** Individual platform components do not bake low-level socket or D-Bus transport logic into their core domain logic. They communicate via `tinexus-ipcd` (IPC Broker) or standardized client adapters.
-2. **Right Transport for the Right Job:** High-frequency binary data uses Unix Domain Sockets; bulk pixel/texture transfers use Shared Memory; service discovery and system events use D-Bus.
+1. **Standardized D-Bus Service Mesh:** Primary service discovery, configuration updates, notifications, shell controls, and search queries run over `sd-bus` / `QtDBus` under `io.tinexus.shell.*`.
+2. **Right Transport for the Right Job:** High-frequency local streams and legacy compatibility use Unix Domain Sockets (`tinexus-ipcd`, enabled via `ENABLE_LEGACY_IPCD`); bulk pixel/image transfers use POSIX Shared Memory (`shm_open` / `wl_shm`).
 
 ---
 
@@ -82,14 +82,17 @@ io.tinexus.shell.<ComponentName>
 
 ### 4.2 Standard Interfaces
 
-- `io.tinexus.shell.Supervisor` — Managed by `tinexus-serviced`
-- `io.tinexus.shell.IPC` — Managed by `tinexus-ipcd`
-- `io.tinexus.shell.Compositor` — Managed by `tinexus-comp`
-- `io.tinexus.shell.Search` — Managed by `tinexus-searchd`
-- `io.tinexus.shell.Notifications` — Managed by `tinexus-notif`
-- `io.tinexus.shell.Clipboard` — Managed by `tinexus-clip`
-- `io.tinexus.shell.Settings` — Managed by `tinexus-settings`
-- `io.tinexus.shell.Wallpaper` — Managed by `tinexus-wallpaper`
+- `io.tinexus.shell.Supervisor` -- Managed by `tinexus-serviced`
+- `io.tinexus.shell.IPC` -- Managed by `tinexus-ipcd` (optional legacy broker)
+- `io.tinexus.shell.Compositor` -- Managed by `tinexus-comp`
+- `io.tinexus.shell.Search` -- Managed by `tinexus-searchd`
+- `io.tinexus.shell.Session` -- Managed by `tinexus-session`
+- `io.tinexus.shell.Notifications` -- Managed by `tinexus-notifications`
+- `io.tinexus.shell.Clipboard` -- Managed by `tinexus-clipd`
+- `io.tinexus.shell.Settings` -- Managed by `tinexus-settings`
+- `io.tinexus.shell.Wallpaper` -- Managed by `tinexus-wallpaper`
+- `io.tinexus.shell.Launcher` -- Managed by `tinexus-launcher`
+- `io.tinexus.shell.Dock` -- Managed by `tinexus-dock`
 
 ---
 

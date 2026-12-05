@@ -1,7 +1,7 @@
-# libtxui Comprehensive Architectural Audit & Consumer Inventory Report
+# `libtxui` Architectural Audit & Consumer Inventory Report (Historical)
 **Document ID:** `TXUI_AUDIT_2026-09`  
 **Date:** September 7, 2026  
-**Status:** DRAFT / PENDING REVIEW  
+**Status:** `[HISTORICAL / RESOLVED BY PIVOT]` -- Findings triggered the Qt 6 / QML + `LayerShellQt` migration recorded in `docs/adr/0008-qt6-qml-layershell-pivot.md`. All `src/txui` UI consumers have since been migrated to Qt 6 / QML and `libtxui` has been removed from the codebase.  
 **Scope:** `libtxui` toolkit core, render backends, and all 9 consumer applications (`tinexus-shell`, `tinexus-files`, `tinexus-settings-ui`, `tinexus-lock`, `tinexus-about`, `tinexus-terminal`, `tinexus-dock`, `tinexus-notifications`, `tinexus-installer`).
 
 ---

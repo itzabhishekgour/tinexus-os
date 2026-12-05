@@ -1,10 +1,10 @@
-# Tinexus Shell — Requirements Specification
+# Tinexus Platform -- Requirements Specification
 
-> **Document:** 02_REQUIREMENTS.md  
-> **Version:** 1.0.0  
-> **Status:** FROZEN  
-> **Classification:** Public — Open Source  
-> **Depends on:** 01_VISION.md
+> **Document:** `02_REQUIREMENTS.md`  
+> **Version:** 2.0.0  
+> **Status:** `[CURRENT]`  
+> **Classification:** Public -- Open Source  
+> **Depends on:** `01_VISION.md`, `00_ARCHITECTURE_REVIEW.md`
 
 ---
 
@@ -69,7 +69,7 @@ All requirements are prefixed by their category:
 
 | ID | Priority | Requirement | Verification |
 |---|---|---|---|
-| FR-DS-001 | [M] | The default desktop state MUST display only the wallpaper. No dock, taskbar, icons, or widgets shall be visible by default. | D |
+| FR-DS-001 | [M] | The default desktop session MUST render the wallpaper (`tinexus-wallpaper`), TopBar shell (`tinexus-shell` with `AuraStatusCapsule`), and anchored floating application dock (`tinexus-dock`) cleanly over Wayland layer-shell surfaces (`LayerShellQt`), without desktop clutter icons. | D |
 | FR-DS-002 | [M] | The compositor MUST launch automatically when the user session starts via the session manager. | T |
 | FR-DS-003 | [M] | The desktop MUST render at native resolution with proper HiDPI scaling on all connected displays. | D |
 | FR-DS-004 | [M] | The wallpaper engine MUST support static images (PNG, JPEG, WebP) as wallpaper sources. | T |
@@ -78,18 +78,19 @@ All requirements are prefixed by their category:
 | FR-DS-007 | [M] | The compositor MUST support multiple virtual workspaces (minimum 2, maximum 10). | T |
 | FR-DS-008 | [M] | Switching between workspaces MUST be available via keyboard shortcuts. | T |
 | FR-DS-009 | [S] | The compositor SHOULD support a tiling layout mode as an opt-in setting. | D |
-| FR-DS-010 | [M] | The compositor MUST handle application crashes gracefully — a crashed app must not affect other apps or the compositor. | T |
+| FR-DS-010 | [M] | The compositor MUST handle application crashes gracefully -- a crashed app must not affect other apps or the compositor. | T |
+| FR-DS-011 | [M] | Single `Super` tap MUST toggle `AppGridOverview`, `Super+Tab` MUST toggle Task View, and `Alt+Tab` MUST present the `AltTabHudWindow` MRU switcher. | T |
 
-### 2.2 Launcher (Ctrl+K Interface)
+### 2.2 Launcher (`Alt+Space` Interface)
 
 | ID | Priority | Requirement | Verification |
 |---|---|---|---|
-| FR-LN-001 | [M] | The launcher MUST open when the user presses Ctrl+K from any application or the desktop. | T |
+| FR-LN-001 | [M] | The launcher (`tinexus-launcher`) MUST open when the user presses `Alt+Space` from any application or the desktop (`shortcuts.toml` configurable). | T |
 | FR-LN-002 | [M] | The launcher MUST close when: (a) the user presses Escape, (b) the user clicks outside the launcher, (c) an action is executed. | T |
 | FR-LN-003 | [M] | The launcher MUST search installed applications by name, description, and executable name. | T |
 | FR-LN-004 | [M] | The launcher MUST display at least 5 results by default and support scrolling for more. | T |
 | FR-LN-005 | [M] | Application search results MUST show: app icon, name, description. | T |
-| FR-LN-006 | [M] | The launcher MUST support fuzzy search — results must be returned even with minor typos. | T |
+| FR-LN-006 | [M] | The launcher MUST delegate fuzzy search and intent ranking to `tinexus-searchd` and return relevant results even with minor typos. | T |
 | FR-LN-007 | [M] | The launcher MUST provide system actions: Lock Screen, Sleep, Restart, Shutdown, Log Out. | T |
 | FR-LN-008 | [M] | The launcher MUST provide an inline calculator. Arithmetic expressions typed in the search box MUST display the result instantly. | T |
 | FR-LN-009 | [M] | The launcher MUST display recently launched applications in order of recency. | T |
@@ -131,17 +132,17 @@ All requirements are prefixed by their category:
 | FR-NT-007 | [M] | A Do Not Disturb mode MUST suppress all non-critical notifications. | T |
 | FR-NT-008 | [S] | Notification grouping by application SHOULD be supported. | D |
 | FR-NT-009 | [M] | Notification history MUST persist within a session (cleared on logout). | T |
-| FR-NT-010 | [C] | Persistent notification history across sessions COULD be stored in `~/.local/share/Tinexus Shell/notifications.db`. | D |
+| FR-NT-010 | [C] | Persistent notification history across sessions COULD be stored under `~/.local/share/tinexus/notifications.db`. | D |
 
 ### 2.5 Settings System
 
 | ID | Priority | Requirement | Verification |
 |---|---|---|---|
-| FR-ST-001 | [M] | A settings application MUST be accessible from the launcher (search "settings"). | D |
-| FR-ST-002 | [M] | Settings MUST be stored in TOML files in `~/.config/Tinexus Shell/`. | I |
-| FR-ST-003 | [M] | Settings MUST include: display configuration, wallpaper, keyboard shortcuts, theme, launcher. | D |
-| FR-ST-004 | [M] | Settings changes MUST take effect immediately without requiring a restart. | T |
-| FR-ST-005 | [M] | A default settings profile MUST exist in `/etc/Tinexus Shell/defaults/`. | I |
+| FR-ST-001 | [M] | A settings application (`tinexus-settings-ui`) MUST be accessible from the launcher and dock. | D |
+| FR-ST-002 | [M] | Settings MUST be stored in TOML files under `~/.config/tinexus/`. | I |
+| FR-ST-003 | [M] | Settings MUST include: display configuration, wallpaper, keyboard shortcuts, appearance (`Tinexus Daylight` / `Tinexus Dusk`, 6 accents), dock, and launcher. | D |
+| FR-ST-004 | [M] | Settings changes MUST broadcast over `io.tinexus.shell.Settings` and take effect immediately without requiring a restart. | T |
+| FR-ST-005 | [M] | A default settings profile MUST exist in `/etc/tinexus/` or `/etc/tinexus/defaults/`. | I |
 | FR-ST-006 | [S] | Settings SHOULD validate all user-provided values and display meaningful error messages for invalid input. | T |
 | FR-ST-007 | [C] | A command-line settings tool (`tinexus-settings`) COULD allow scripted configuration. | T |
 
@@ -228,7 +229,7 @@ All requirements are prefixed by their category:
 
 | Metric | Target | Hard Limit | Method |
 |---|---|---|---|
-| Time-to-visible (Ctrl+K to first render) | ≤ 80ms | 100ms | Measured from keypress |
+| Time-to-visible (`Alt+Space` to first render) | <= 80ms | 100ms | Measured from keypress (`tools/bench_launcher_open.cpp`) |
 | Time-to-first-result (after typing) | ≤ 30ms | 50ms | Instrumented search path |
 | Full result refresh (after keystroke) | ≤ 50ms | 80ms | Instrumented search path |
 | Calculator result latency | ≤ 5ms | 10ms | Instrumented eval path |
@@ -249,10 +250,10 @@ All requirements are prefixed by their category:
 |---|---|---|
 | tinexus-comp (compositor) | ≤ 50MB | 80MB |
 | tinexus-launcher | ≤ 40MB (hidden) | 60MB |
-| tinexus-notif (notification daemon) | ≤ 15MB | 25MB |
-| tinexus-session (session manager) | ≤ 10MB | 20MB |
-| tinexus-settings (daemon) | ≤ 15MB | 25MB |
-| tinexus-clip (clipboard manager) | ≤ 10MB | 20MB |
+| `tinexus-notifications` (notification daemon) | <= 15MB | 25MB |
+| `tinexus-session` / `tinexus-serviced` | <= 15MB | 25MB |
+| `tinexus-settings` (daemon) | <= 15MB | 25MB |
+| `tinexus-clipd` (clipboard manager) | <= 10MB | 20MB |
 | **Total system (all daemons)** | **≤ 150MB** | **230MB** |
 
 ---
@@ -320,7 +321,7 @@ All requirements are prefixed by their category:
 | ERR-005 | [M] | GPU driver initialization failure MUST fall back to software rendering (LLVMpipe) and notify the user. | T |
 | ERR-006 | [M] | A plugin that fails to load MUST be disabled automatically with an error notification. It MUST NOT crash the launcher. | T |
 | ERR-007 | [M] | Network errors (future: AI providers) MUST fail gracefully with user notification. | T |
-| ERR-008 | [M] | All C++ exceptions in daemon code MUST be caught at process boundary — no unhandled exception terminates a daemon. | T |
+| ERR-008 | [M] | All C++ exceptions in daemon code MUST be caught at process boundary -- no unhandled exception terminates a daemon. | T |
 | ERR-009 | [M] | Configuration parse errors MUST log the file, line number, and error description. | T |
 
 ---
@@ -333,9 +334,9 @@ All requirements are prefixed by their category:
 |---|---|---|---|---|
 | tinexus-comp | 80MB | 5% | 80% (during animation) | 512 |
 | tinexus-launcher | 60MB | 2% (hidden) | 30% (open+search) | 256 |
-| tinexus-notif | 25MB | 0.5% | 10% | 64 |
-| tinexus-session | 20MB | 0.5% | 5% | 128 |
-| tinexus-clip | 20MB | 0.5% | 5% | 64 |
+| `tinexus-notifications` | 25MB | 0.5% | 10% | 64 |
+| `tinexus-serviced` / `tinexus-session` | 25MB | 0.5% | 5% | 128 |
+| `tinexus-clipd` | 20MB | 0.5% | 5% | 64 |
 | tinexus-settings | 25MB | 0.5% | 10% | 128 |
 | Plugin host | 50MB per plugin | 5% per plugin | 30% per plugin | 128 per plugin |
 
@@ -366,31 +367,27 @@ All requirements are prefixed by their category:
 
 ```mermaid
 sequenceDiagram
-    participant Display Manager as Display Manager (SDDM/GDM)
-    participant Session Manager as tinexus-session
+    participant Display Manager as SDDM (Wayland)
     participant Compositor as tinexus-comp
+    participant Supervisor as tinexus-serviced
+    participant Session as tinexus-session
+    participant Search as tinexus-searchd
     participant Settings as tinexus-settings
-    participant Notif as tinexus-notif
-    participant Clip as tinexus-clip
+    participant Notif as tinexus-notifications
+    participant Clip as tinexus-clipd
+    participant Shell as tinexus-shell & tinexus-dock
     participant Launcher as tinexus-launcher
-    participant AppIndexer as App Indexer
 
-    Display Manager->>Session Manager: Start session (PAM auth complete)
-    Session Manager->>Settings: Start settings daemon
-    Settings-->>Session Manager: Ready (D-Bus signal)
-    Session Manager->>Compositor: Start compositor with settings
-    Compositor-->>Session Manager: Wayland socket ready
-    Session Manager->>Notif: Start notification daemon
-    Session Manager->>Clip: Start clipboard manager
-    Notif-->>Session Manager: Ready (D-Bus signal)
-    Clip-->>Session Manager: Ready (D-Bus signal)
-    Session Manager->>Launcher: Start launcher (hidden)
-    Launcher->>AppIndexer: Begin async app indexing
-    Launcher-->>Session Manager: Ready (D-Bus signal)
-    AppIndexer-->>Launcher: Index complete
-    Session Manager-->>Display Manager: Session ready
+    Display Manager->>Compositor: Launch session via tinexus-session-start (PAM complete)
+    Compositor-->>Session: Wayland socket ready
+    Supervisor->>Settings: Start settings daemon (io.tinexus.shell.Settings)
+    Supervisor->>Search: Start search engine + tinexus_indexer snapshot
+    Supervisor->>Notif: Start notification daemon
+    Supervisor->>Clip: Start clipboard daemon (wlr-data-control)
+    Supervisor->>Shell: Start TopBar shell and floating dock (LayerShellQt)
+    Supervisor->>Launcher: Start launcher (pre-warmed, hidden)
     Note over Compositor: Wallpaper rendered
-    Note over Launcher: Hidden, awaiting Ctrl+K
+    Note over Launcher: Hidden, awaiting Alt+Space
 ```
 
 ### 10.2 Shutdown Sequence
@@ -424,27 +421,27 @@ sequenceDiagram
 ### UC-001: Launch an Application
 
 **Actor:** User  
-**Precondition:** Tinexus Shell session is running. Desktop is showing wallpaper.  
+**Precondition:** Tinexus Wayland session is running with desktop wallpaper, `tinexus-shell`, and `tinexus-dock`.  
 **Main Success Scenario:**
-1. User presses Ctrl+K
-2. Launcher opens with search field focused
-3. User types application name (e.g., "fire" for Firefox)
-4. Launcher displays fuzzy-matched results
+1. User presses `Alt+Space`
+2. Launcher (`tinexus-launcher`) opens with search field focused
+3. User types application name (e.g., `"term"` for Terminal or `"files"` for Files)
+4. Launcher queries `tinexus-searchd` and displays fuzzy-matched results
 5. First result is highlighted
 6. User presses Enter
 7. Launcher closes
 8. Application launches and its window appears
 
 **Alternative Flows:**
-- 3a. Application not installed → Launcher shows "No results found. Press Alt+Enter to search the web for 'fire'."
-- 6a. User presses Down arrow, selects different result → execution continues from step 7
+- 3a. Application not installed -> Launcher displays no local match (future scope: hand off to Flatpak-backed `tinexus-store`)
+- 6a. User presses Down arrow, selects different result -> execution continues from step 7
 
 ### UC-002: Perform System Action
 
 **Actor:** User  
 **Precondition:** Session is running.  
 **Main Success Scenario:**
-1. User presses Ctrl+K
+1. User presses `Alt+Space` (or opens LogoMenu / Power dialog)
 2. Launcher opens
 3. User types "sleep"
 4. "Sleep" system action appears as top result
@@ -457,26 +454,22 @@ sequenceDiagram
 **Actor:** User  
 **Precondition:** User has copied text in the current session.  
 **Main Success Scenario:**
-1. User presses Ctrl+K
-2. Launcher opens
-3. User types "clip" or presses Tab to navigate to Clipboard section
-4. Recent clipboard entries are displayed
-5. User selects an entry with arrow keys
-6. User presses Enter
-7. Selected entry is pasted to the active application (or copied to clipboard)
+1. User presses `Super+V` (or opens Clipboard popover in `tinexus-shell`)
+2. Clipboard overlay opens
+3. Recent clipboard entries captured by `tinexus-clipd` are displayed
+4. User selects an entry with arrow keys or pointer
+5. Selected entry is copied back to active clipboard
 
 ### UC-004: Change Settings
 
 **Actor:** User  
 **Precondition:** Session is running.  
 **Main Success Scenario:**
-1. User presses Ctrl+K
-2. Types "wallpaper"
-3. "Change Wallpaper" appears as a result
-4. User presses Enter
-5. Settings application opens to wallpaper section
-6. User selects a new wallpaper image
-7. Wallpaper updates immediately on desktop
+1. User presses `Alt+Space` (or clicks Settings in `tinexus-dock`)
+2. Types "settings" or opens Settings directly
+3. User adjusts appearance, display, dock, or shortcuts
+4. `tinexus-settings` persists TOML atomically and broadcasts `io.tinexus.shell.Settings` updates immediately
+5. Settings change applies cleanly across active surfaces
 
 ### UC-005: Multi-Monitor Setup
 
@@ -559,19 +552,18 @@ sequenceDiagram
 
 ## 13. Acceptance Criteria
 
-### AC-US01: Developer Focus Mode
+### AC-US01: Three-Pillar Desktop Experience
 
-- [ ] Default session starts with no visible UI elements on the desktop
-- [ ] No taskbar, dock, desktop icons, or widgets visible
-- [ ] Only wallpaper image is rendered on the desktop
-- [ ] System is still fully functional (launcher accessible via Ctrl+K)
+- [ ] Default session starts with wallpaper (`tinexus-wallpaper`), TopBar (`tinexus-shell`), and floating Dock (`tinexus-dock`)
+- [ ] `Alt+Space` opens `tinexus-launcher`, `Super` tap toggles `AppGridOverview`, `Super+Tab` opens Task View
+- [ ] No desktop icon clutter by default
 
 ### AC-US02: Fast App Switching
 
-- [ ] Ctrl+K opens launcher within 100ms
-- [ ] Typing 3 characters returns relevant app results within 50ms
+- [ ] `Alt+Space` opens launcher within 100ms
+- [ ] Typing 3 characters returns ranked app results from `tinexus-searchd` within 50ms
 - [ ] Pressing Enter launches the selected app
-- [ ] App window appears within 400ms for terminal-class apps
+- [ ] `Alt+Tab` displays `AltTabHudWindow` and switches focus cleanly
 
 ### AC-US03: Clipboard Recall
 

@@ -1,10 +1,10 @@
-# Tinexus Shell — System Architecture
+# Tinexus Platform -- System Architecture
 
-> **Document:** 03_SYSTEM_ARCHITECTURE.md  
-> **Version:** 1.0.0  
-> **Status:** FROZEN  
-> **Classification:** Public — Open Source  
-> **Depends on:** 01_VISION.md, 02_REQUIREMENTS.md, ADR-000
+> **Document:** `03_SYSTEM_ARCHITECTURE.md`  
+> **Version:** 2.0.0  
+> **Status:** `[CURRENT]`  
+> **Classification:** Public -- Open Source  
+> **Depends on:** `01_VISION.md`, `02_REQUIREMENTS.md`, `00_ARCHITECTURE_REVIEW.md`
 
 ---
 
@@ -16,20 +16,20 @@
 4. [Module Interaction Map](#4-module-interaction-map)
 5. [Rendering Pipeline](#5-rendering-pipeline)
 6. [Wayland Integration](#6-wayland-integration)
-7. [Launcher Architecture](#7-launcher-architecture)
+7. [Launcher & Search Architecture](#7-launcher-architecture)
 8. [Wallpaper Engine](#8-wallpaper-engine)
 9. [Notification Engine](#9-notification-engine)
 10. [Window Management Architecture](#10-window-management-architecture)
-11. [Search Engine Architecture](#11-search-engine-architecture)
-12. [Session Manager Architecture](#12-session-manager-architecture)
+11. [Search Engine Architecture (`tinexus-searchd`)](#11-search-engine-architecture)
+12. [Supervisor & Session Architecture (`tinexus-serviced` & `tinexus-session`)](#12-session-manager-architecture)
 13. [Settings Architecture](#13-settings-architecture)
-2. [Process Ownership & Technology Stack](#2-process-ownership--technology-stack)
-3. [Layered Architecture Diagram](#3-layered-architecture-diagram)
-4. [Supervisor & IPC Architecture (`serviced` & `ipcd`)](#4-supervisor--ipc-architecture-serviced--ipcd)
-5. [Compositor Subsystem (`tinexus-comp`)](#5-compositor-subsystem-tinexus-comp)
-6. [Search Engine Subsystem (`tinexus-searchd`)](#6-search-engine-subsystem-tinexus-searchd)
-7. [Workspace Manager Architecture](#7-workspace-manager-architecture)
-8. [Rendering Pipeline (Vulkan & Qt RHI)](#8-rendering-pipeline-vulkan--qt-rhi)
+14. [IPC Design](#14-ipc-design)
+15. [Per-Process Thread & Memory Architecture](#15-thread-architecture)
+16. [Memory & GPU Resource Strategy](#16-memory-strategy)
+17. [Caching Strategy](#17-caching-strategy)
+18. [Future Scope (Flatpak App Store & AI Plugins)](#18-future-ai-layer)
+19. [Plugin Boundary Architecture](#19-plugin-architecture)
+20. [Lifecycle Diagram](#20-lifecycle-diagram)
 
 ---
 
@@ -68,49 +68,53 @@ graph TB
     end
 
     subgraph "Layer 2: System Libraries"
-        LIB_WLROOTS["wlroots 0.18+"]
+        LIB_WLROOTS["wlroots 0.19"]
         LIB_LIBINPUT["libinput"]
         LIB_PIXMAN["pixman"]
         LIB_EGL["EGL / OpenGL ES"]
         LIB_VULKAN["Vulkan / SPIR-V"]
-        LIB_DBUS["libdbus / sd-bus"]
+        LIB_DBUS["libsystemd (sd-bus)"]
         LIB_PAM["libpam"]
-        LIB_SYSTEMD["libsystemd (logind)"]
+        LIB_SYSTEMD["libsystemd / libudev"]
     end
 
-    subgraph "Layer 3: Tinexus Shell Core"
-        COMP["tinexus-comp (Compositor)"]
-        SESSION["tinexus-session (Session Manager)"]
+    subgraph "Layer 3: Tinexus Core"
+        COMP["tinexus-comp (Wayland Compositor)"]
+        SERVICED["tinexus-serviced (Supervisor)"]
+        SESSION["tinexus-session (Session Lifecycle)"]
     end
 
-    subgraph "Layer 4: Tinexus Shell Services"
+    subgraph "Layer 4: Pure C++20 Platform Services"
         SETTINGS["tinexus-settings"]
-        NOTIF["tinexus-notif"]
-        CLIP["tinexus-clip"]
-        INDEXER["tinexus-indexer"]
+        NOTIF["tinexus-notifications"]
+        CLIP["tinexus-clipd"]
+        SEARCHD["tinexus-searchd (+ tinexus_indexer)"]
         WALLPAPER["tinexus-wallpaper"]
+        GUARD["tinexus-guard (+ OpenSSL)"]
     end
 
-    subgraph "Layer 5: Tinexus Shell UI"
-        LAUNCHER["tinexus-launcher (Qt6/QML)"]
-        DOCK["tinexus-dock (Dock UI)"]
-        LOCK["tinexus-lock (Lock Screen)"]
-        SETTINGSUI["tinexus-settings-ui (Qt6)"]
+    subgraph "Layer 5: Qt 6 / QML Shell Pillars"
+        SHELL["tinexus-shell (TopBar, Flyouts, Overviews)"]
+        DOCK["tinexus-dock (Dock & Stacks)"]
+        LAUNCHER["tinexus-launcher (Alt+Space Palette)"]
+        LOCK["tinexus-lock / tinexus-polkit-agent"]
+        SETTINGSUI["tinexus-settings-ui"]
     end
 
-    subgraph "Layer 6: Tinexus Shell Native Apps"
-        TERMINAL["tinexus-terminal (Native Terminal)"]
-        FILES["tinexus-files (File Manager)"]
-        INSTALLER["tinexus-app-installer (AppImage)"]
+    subgraph "Layer 6: Native Qt 6 / QML Apps & Calamares Installer"
+        TERMINAL["tinexus-terminal (Qt 6 + libvterm)"]
+        FILES["tinexus-files (Qt 6 / QML)"]
+        APPS_EXTRA["tinexus-{monitor,about,edit,photos,calc}"]
+        INSTALLER["Calamares + tinexus-installer (Live ISO)"]
     end
 
-    subgraph "Layer 7: Plugin Runtime (Future)"
-        PLUGINHOST["tinexus-plugin-host"]
-        PLUGINS["Plugin Processes (sandboxed)"]
+    subgraph "Layer 7: Future Scope (Planned)"
+        STORE["tinexus-store (Flatpak App Store -- Planned)"]
+        PLUGINHOST["tinexus-plugin-host (Sandboxed Plugins)"]
     end
 
-    subgraph "Layer 7: Applications"
-        APPS["User Applications (Wayland/XWayland)"]
+    subgraph "Layer 8: User Applications"
+        APPS["Wayland / XWayland / AppImage Clients"]
     end
 
     HW_GPU --> K_DRM
@@ -122,18 +126,19 @@ graph TB
     LIB_LIBINPUT --> LIB_WLROOTS
 
     LIB_WLROOTS --> COMP
-    LIB_DBUS --> SESSION
+    LIB_DBUS --> SERVICED
     LIB_SYSTEMD --> SESSION
     LIB_PAM --> LOCK
 
-    SESSION --> COMP
-    SESSION --> SETTINGS
-    SESSION --> NOTIF
-    SESSION --> CLIP
-    SESSION --> INDEXER
-    SESSION --> WALLPAPER
-    SESSION --> LAUNCHER
-    SESSION --> PLUGINHOST
+    SERVICED --> COMP
+    SERVICED --> SETTINGS
+    SERVICED --> NOTIF
+    SERVICED --> CLIP
+    SERVICED --> SEARCHD
+    SERVICED --> WALLPAPER
+    SERVICED --> SHELL
+    SERVICED --> DOCK
+    SERVICED --> LAUNCHER
 
     COMP --> LAUNCHER
     COMP --> LOCK
@@ -154,23 +159,27 @@ graph TB
 
 ## 3. Component Inventory
 
-| Component | Process Name | Language | Framework | Role |
+| Component | Process Name | Language | Stack | Role |
 |---|---|---|---|---|
-| Compositor | `tinexus-comp` | C++20 | wlroots | Wayland compositor, window manager, rendering |
-| Session Manager | `tinexus-session` | C++20 | libsystemd | Session lifecycle, daemon supervision |
-| Launcher | `tinexus-launcher` | C++20 + QML | Qt6 | Primary user interface, command palette |
-| Notification Daemon | `tinexus-notif` | C++20 | Qt6 (headless) | org.freedesktop.Notifications implementation |
-| Settings Daemon | `tinexus-settings` | C++20 | — | Configuration read/write, change events |
-| Settings UI | `tinexus-settings-ui` | C++20 + QML | Qt6 | Settings graphical interface |
-| Clipboard Manager | `tinexus-clip` | C++20 | — | Clipboard history, Wayland clipboard protocol |
-| App Indexer | `tinexus-indexer` | C++20 | — | .desktop file parsing, search index build |
-| Wallpaper Engine | `tinexus-wallpaper` | C++20 | Qt6/OpenGL | Wallpaper rendering as wlr-layer-shell surface |
-| Lock Screen | `tinexus-lock` | C++20 + QML | Qt6 + PAM | Screen lock, PAM authentication |
-| Dock | `tinexus-dock` | C++20 | Qt6/QML | JellyFluid bottom dock with spring physics |
-| Terminal | `tinexus-terminal` | C++20 | txui | Custom Wayland-native PTY terminal emulator |
-| File Manager | `tinexus-files` | C++20 | txui | Miller-column native file manager |
-| App Installer | `tinexus-app-installer` | C++20 | txui | ISO / AppImage / package installer GUI |
-| Plugin Host | `tinexus-plugin-host` | C++20 | — | Plugin process supervisor (future) |
+| Compositor | `tinexus-comp` | C++20 | `wlroots-0.19` | Wayland compositor, damage tracking, blur, SSD, workspaces |
+| Supervisor | `tinexus-serviced` | C++20 | `libsystemd` (`sd-bus`) | Service supervision tree, watchdog, power profiles |
+| Session Manager | `tinexus-session` | C++20 | `libsystemd` / `libudev` | Session bootstrap, XDG env, sleep inhibitor |
+| Search Engine | `tinexus-searchd` | C++20 | `tinexus_indexer` (static) | `.desktop` indexing, trigram ranking, calculator/system providers |
+| IPC Broker (Legacy/Opt) | `tinexus-ipcd` | C++20 | POSIX epoll | Optional local Unix socket router (`ENABLE_LEGACY_IPCD`) |
+| Security Guard | `tinexus-guard` / `txapp-signer` | C++20 | `OpenSSL::Crypto` | Ed25519 signature verification & SHA-256 checks |
+| TopBar & Overviews | `tinexus-shell` | C++20 + QML | Qt 6 / `LayerShellQt` | TopBar, `AuraStatusCapsule`, flyouts, `AppGridOverview`, `AltTabHudWindow` |
+| Floating Dock | `tinexus-dock` | C++20 + QML | Qt 6 / `LayerShellQt` | Application dock, `wlr-foreign-toplevel` tracker, Stacks |
+| Command Palette | `tinexus-launcher` | C++20 + QML | Qt 6 / `LayerShellQt` | `Alt+Space` command palette interface |
+| Notification Daemon | `tinexus-notifications` | C++20 | Pure C++20 (`sd-bus`) | `org.freedesktop.Notifications` service |
+| Settings Daemon | `tinexus-settings` | C++20 | Pure C++20 (`sd-bus`) | Atomic TOML storage & `io.tinexus.shell.Settings` signals |
+| Settings UI | `tinexus-settings-ui` | C++20 + QML | Qt 6 / QML | Unified graphical System Settings (`JellyFluid`) |
+| Clipboard Daemon | `tinexus-clipd` | C++20 | Pure C++20 / Wayland | `wlr-data-control` clipboard persistence & hint filtering |
+| Wallpaper Engine | `tinexus-wallpaper` | C++20 | Wayland SHM + `stb_image.h` | `wlr-layer-shell` wallpaper renderer & solar schedule |
+| Lock Screen | `tinexus-lock` / `tinexus-switch-login` | C++20 + QML | Qt 6 + `LayerShellQt` + PAM | `ext-session-lock-v1` PAM lock screen |
+| Polkit & Screen Cast | `tinexus-polkit-agent` / `tinexus-screencast-chooser` | C++20 + QML | Qt 6 / `PolkitQt6-1` | Graphical auth & PipeWire capture dialogs |
+| Native App Suite | `tinexus-{files,terminal,monitor,about,edit,photos,calc}` | C++20 + QML | Qt 6 (`libvterm` in terminal) | First-party desktop productivity & system utilities |
+| OS Installer | Calamares + `tinexus-installer` | C++ / QML / POSIX sh | `calamares` (`GPL-3.0+`) | Live ISO graphical installation & partitioning |
+| App Store *(Planned)* | `tinexus-store` | Planned (`src/store/` TBD) | Qt 6 + `libflatpak` | **Future Scope:** Graphical Flatpak software storefront |
 
 ---
 
@@ -183,12 +192,12 @@ graph LR
     end
 
     COMP["tinexus-comp"]
-    SESSION["tinexus-session"]
+    SERVICED["tinexus-serviced"]
     LAUNCHER["tinexus-launcher"]
-    NOTIF["tinexus-notif"]
+    NOTIF["tinexus-notifications"]
     SETTINGS["tinexus-settings"]
-    CLIP["tinexus-clip"]
-    INDEXER["tinexus-indexer"]
+    CLIP["tinexus-clipd"]
+    SEARCHD["tinexus-searchd"]
     WALLPAPER["tinexus-wallpaper"]
     LOCK["tinexus-lock"]
     SYSTEMD["systemd/logind"]
@@ -199,12 +208,12 @@ graph LR
     COMP <-->|Wayland Protocol| LOCK
     COMP <-->|Wayland Protocol| WALLPAPER
 
-    SESSION <-->|D-Bus| DBUS
+    SERVICED <-->|D-Bus| DBUS
     LAUNCHER <-->|D-Bus| DBUS
     NOTIF <-->|D-Bus| DBUS
     SETTINGS <-->|D-Bus| DBUS
     CLIP <-->|D-Bus| DBUS
-    INDEXER <-->|D-Bus| DBUS
+    SEARCHD <-->|D-Bus| DBUS
     WALLPAPER <-->|D-Bus| DBUS
     COMP <-->|D-Bus| DBUS
     SYSTEMD <-->|D-Bus| DBUS
@@ -212,7 +221,7 @@ graph LR
     APPS -.->|freedesktop Notifications| NOTIF
     SETTINGS -.->|Config Change Events| COMP
     SETTINGS -.->|Config Change Events| LAUNCHER
-    INDEXER -.->|Search Results| LAUNCHER
+    SEARCHD -.->|Search Results| LAUNCHER
     CLIP -.->|Clipboard History| LAUNCHER
     NOTIF -.->|Notification Data| LAUNCHER
 ```
@@ -221,13 +230,13 @@ graph LR
 
 | Interaction | Protocol | Interface Name |
 |---|---|---|
-| Launcher ↔ Compositor (global shortcut) | D-Bus | `io.Tinexus Shell.Compositor.Shortcuts` |
-| App → Notification Daemon | D-Bus | `org.freedesktop.Notifications` |
-| Launcher ↔ App Indexer | D-Bus | `io.Tinexus Shell.Indexer` |
-| Launcher ↔ Clipboard | D-Bus | `io.Tinexus Shell.Clipboard` |
-| Session → Systemd | D-Bus | `org.freedesktop.login1.Manager` |
-| Settings Daemon → All | D-Bus | `io.Tinexus Shell.Settings` |
-| Lock Screen ↔ Session | D-Bus | `io.Tinexus Shell.Session` |
+| Launcher <-> Compositor | Wayland / D-Bus | `io.tinexus.shell.Launcher`, `tinexus-global-shortcut-v1` |
+| App -> Notification Daemon | D-Bus | `org.freedesktop.Notifications` / `io.tinexus.shell.Notifications` |
+| Launcher / Shell <-> Search Engine | D-Bus / Socket | `io.tinexus.shell.Search` (`tinexus-searchd`) |
+| Shell <-> Clipboard | D-Bus | `io.tinexus.shell.Clipboard` (`tinexus-clipd`) |
+| Supervisor -> Systemd | D-Bus | `org.freedesktop.login1.Manager` / `io.tinexus.shell.Supervisor` |
+| Settings Daemon -> All | D-Bus | `io.tinexus.shell.Settings` |
+| Lock Screen <-> Session | D-Bus | `io.tinexus.shell.Session` |
 
 ---
 
@@ -297,19 +306,18 @@ This ensures **tear-free rendering** and **minimal GPU work** (only damaged regi
 
 | Protocol | Status | Notes |
 |---|---|---|
-| `xdg-shell` | ✅ Required | Application windows |
-| `xdg-decoration-unstable-v1` | ✅ Required | Window decorations |
-| `wlr-layer-shell-unstable-v1` | ✅ Required | Launcher, lock screen, wallpaper |
-| `zwp-idle-inhibit-unstable-v1` | ✅ Required | Prevent sleep during fullscreen video |
-| `wlr-output-management-unstable-v1` | ✅ Required | Display configuration |
-| `zwlr-screencopy-v1` | ✅ Required | Screenshot utility support |
-| `xdg-output-unstable-v1` | ✅ Required | Output info for multi-monitor |
-| `zwp-input-method-unstable-v2` | ✅ Required | Input method (IME) support |
-| `wp-cursor-shape-v1` | ✅ Required | Cursor theming |
-| `xdg-foreign-unstable-v2` | [S] Recommended | Cross-process surface parenting |
-| `zwlr-virtual-pointer-unstable-v1` | [C] Optional | Virtual pointer for accessibility |
-| `xwayland` | ✅ Required | Legacy X11 app support |
-| `ext-session-lock-v1` | ✅ Required | Session lock protocol |
+| `xdg-shell` | Required | Application windows |
+| `xdg-decoration-unstable-v1` | Required | Server-side window decorations |
+| `wlr-layer-shell-unstable-v1` | Required | TopBar, dock, launcher, wallpaper, lock overlays |
+| `wlr-foreign-toplevel-management-unstable-v1` | Required | Dock window tracking & `AltTabHudWindow` |
+| `wlr-data-control-unstable-v1` | Required | Background clipboard monitoring (`tinexus-clipd`) |
+| `wlr-screencopy-unstable-v1` | Required | Screenshot utility support (`tinexus-screenshot`) |
+| `org-kde-kwin-blur` | Required | Client-requested Dual-Kawase backdrop blur |
+| `zwp-idle-inhibit-unstable-v1` | Required | Prevent sleep during fullscreen playback |
+| `wlr-output-management-unstable-v1` | Required | Display configuration |
+| `xdg-output-unstable-v1` | Required | Multi-monitor output geometry |
+| `xwayland` | Required | Legacy X11 application compatibility |
+| `ext-session-lock-v1` | Required | Secure Wayland screen lock protocol |
 
 ### 6.2 wlroots Integration Points
 
@@ -364,11 +372,11 @@ graph TD
         RESULT_RANKER["Result Ranker\n(frequency + relevance scoring)"]
         HISTORY["Usage History\n(SQLite, local)"]
 
-        subgraph "Built-in Search Providers"
-            SP_APPS["App Provider\n(reads indexer cache)"]
+        subgraph "Built-in Search Providers (tinexus-searchd)"
+            SP_APPS["App Provider\n(reads tinexus_indexer snapshot)"]
             SP_SYS["System Actions Provider"]
-            SP_CALC["Calculator Provider\n(tinyexpr / custom)"]
-            SP_CLIP["Clipboard Provider\n(D-Bus → tinexus-clip)"]
+            SP_CALC["Calculator Provider"]
+            SP_CLIP["Clipboard Integration\n(D-Bus -> tinexus-clipd)"]
             SP_FILES["Recent Files Provider"]
             SP_NOTIF["Notifications Provider"]
         end
@@ -445,25 +453,22 @@ Results are sorted by `score` descending. The ranking algorithm is:
 ### 7.4 Launcher Open/Close Animation Sequence
 
 ```
-Ctrl+K pressed
-  ↓
-Compositor detects global shortcut
-  ↓
-D-Bus signal: io.Tinexus Shell.Compositor.Shortcuts.Activated("ctrl+k")
-  ↓
+Alt+Space pressed
+  |
+  v
+Compositor detects global shortcut (ShortcutEngine)
+  |
+  v
+D-Bus signal / activation: io.tinexus.shell.Launcher ("launcher_toggle")
+  |
+  v
 tinexus-launcher receives signal (< 5ms)
-  ↓
-QML: opacity: 0 → 1 (80ms, ease-out cubic)
-QML: scale: 0.95 → 1.0 (80ms, ease-out cubic)
-QML: blur: 0 → 40px backdrop-filter (80ms)
-  ↓
-Launcher visible, search field focused
-  ↓
-User types
-  ↓
-Search providers queried (< 50ms)
-  ↓
-Results rendered with stagger animation (20ms per item, max 100ms total)
+  |
+  v
+QML Liquid Drop transition (opacity 0 -> 1, JellyFluid blur >= 22px)
+  |
+  v
+Launcher visible, search field focused; queries tinexus-searchd (< 50ms)
 ```
 
 ---
@@ -474,12 +479,12 @@ Results rendered with stagger animation (20ms per item, max 100ms total)
 
 ```mermaid
 graph TD
-    subgraph "tinexus-wallpaper Process"
-        WP_LOADER["Image Loader\n(Qt QImageReader)"]
-        WP_CACHE["Image Cache\n(decoded, GPU-resident)"]
-        WP_RENDERER["Wallpaper Renderer\n(OpenGL surface)"]
-        WP_ANIM["Animation Engine\n(crossfade transitions)"]
-        WP_CONFIG["Config Watcher\n(TOML, inotify)"]
+    subgraph "tinexus-wallpaper Process (Pure C++20)"
+        WP_LOADER["Image Loader\n(stb_image.h)"]
+        WP_CACHE["Decoded Pixel Cache\n(ARGB8888 / SHM)"]
+        WP_RENDERER["Wayland SHM Surface\n(wlr-layer-shell BACKGROUND)"]
+        WP_ANIM["Solar Crossfade Engine\n(SIMD crossfade_lerp)"]
+        WP_CONFIG["Settings Watcher\n(io.tinexus.shell.Settings / TOML)"]
     end
 
     subgraph "Compositor Interface"
@@ -525,7 +530,7 @@ graph TD
 
     DBUS_IFACE["D-Bus: org.freedesktop.Notifications"]
 
-    subgraph "tinexus-notif Process"
+    subgraph "tinexus-notifications Process"
         NOTIF_SRV["Notification Server\n(D-Bus service)"]
         NOTIF_QUEUE["Notification Queue\n(priority-sorted)"]
         NOTIF_HIST["Notification History\n(session-scoped)"]
@@ -588,12 +593,12 @@ stateDiagram-v2
 Workspace Array (dynamic, 1–10)
 │
 ├── Workspace 1 (default)
-│   ├── Window: Firefox
+│   ├── Window: Web Browser
 │   ├── Window: Terminal
-│   └── Window: VSCode (focused)
+│   └── Window: Code Editor (focused)
 │
 ├── Workspace 2
-│   └── Window: Slack
+│   └── Window: Chat Client
 │
 └── Workspace N (...)
 ```
@@ -676,12 +681,13 @@ Sort candidates by: score DESC, frequency DESC, recency DESC
 
 ```mermaid
 graph TD
-    SM["tinexus-session"]
+    SM["tinexus-serviced"]
     
-    SM -->|"Start (ordered)"| SRV_SETTINGS["tinexus-settings\n(starts first)"]
-    SM -->|"Start (ordered)"| SRV_COMP["tinexus-comp\n(starts second, after settings)"]
-    SM -->|"Start (parallel)"| SRV_NOTIF["tinexus-notif"]
-    SM -->|"Start (parallel)"| SRV_CLIP["tinexus-clip"]
+    SM -->|"Start (ordered)"| SRV_SETTINGS["tinexus-settings"]
+    SM -->|"Start (ordered)"| SRV_SEARCH["tinexus-searchd"]
+    SM -->|"Start (parallel)"| SRV_NOTIF["tinexus-notifications"]
+    SM -->|"Start (parallel)"| SRV_CLIP["tinexus-clipd"]
+    SM -->|"Start (after comp)"| SRV_SHELL["tinexus-shell + tinexus-dock"]
     SM -->|"Start (after comp)"| SRV_LAUNCHER["tinexus-launcher"]
     SM -->|"Start (after comp)"| SRV_WALLPAPER["tinexus-wallpaper"]
     
@@ -690,7 +696,7 @@ graph TD
     SM -->|"Monitor + restart on crash"| SRV_LAUNCHER
     
     SM -->|"logind integration"| SYSTEMD["systemd-logind"]
-    SM -->|"idle detection"| IDLE["Idle Detector\n(swayidle-compatible)"]
+    SM -->|"idle protocol"| IDLE["ext-idle-notify / Session Guard"]
 ```
 
 ### 12.2 Daemon Supervision
@@ -709,13 +715,12 @@ Each daemon registers with the session manager via D-Bus at startup. The session
 ### 13.1 Settings Storage
 
 ```
-~/.config/Tinexus Shell/
-├── compositor.toml     # Display, workspaces, keybindings
-├── launcher.toml       # Launcher behavior, search settings
-├── theme.toml          # Color tokens, font, animation speed
-├── wallpaper.toml      # Wallpaper path, fit, per-monitor
-├── notifications.toml  # Per-app rules, DND schedule
-└── session.toml        # Startup apps, idle timeout
+~/.config/tinexus/
+├── settings.toml       # Unified appearance, accent, dock & desktop preferences
+├── shortcuts.toml      # Global keybinding overrides
+├── compositor.toml     # Display, workspaces, input tuning
+├── launcher.toml       # Launcher behavior
+└── notifications.toml  # Per-app & DND settings
 ```
 
 ### 13.2 Settings Change Flow
@@ -753,23 +758,23 @@ To prevent settings corruption:
 
 | Bus Name | Type | Service |
 |---|---|---|
-| `io.Tinexus Shell.Compositor` | Session | tinexus-comp |
-| `io.Tinexus Shell.Session` | Session | tinexus-session |
-| `io.Tinexus Shell.Launcher` | Session | tinexus-launcher |
-| `io.Tinexus Shell.Settings` | Session | tinexus-settings |
-| `io.Tinexus Shell.Notifications` | Session | tinexus-notif |
-| `io.Tinexus Shell.Clipboard` | Session | tinexus-clip |
-| `io.Tinexus Shell.Indexer` | Session | tinexus-indexer |
-| `org.freedesktop.Notifications` | Session | tinexus-notif (alias) |
+| `io.tinexus.shell.Compositor` | Session | `tinexus-comp` |
+| `io.tinexus.shell.Supervisor` | Session | `tinexus-serviced` |
+| `io.tinexus.shell.Session` | Session | `tinexus-session` |
+| `io.tinexus.shell.Search` | Session | `tinexus-searchd` |
+| `io.tinexus.shell.Launcher` | Session | `tinexus-launcher` |
+| `io.tinexus.shell.Dock` | Session | `tinexus-dock` |
+| `io.tinexus.shell.Settings` | Session | `tinexus-settings` |
+| `io.tinexus.shell.Notifications` | Session | `tinexus-notifications` |
+| `io.tinexus.shell.Clipboard` | Session | `tinexus-clipd` |
+| `io.tinexus.shell.Wallpaper` | Session | `tinexus-wallpaper` |
+| `org.freedesktop.Notifications` | Session | `tinexus-notifications` (standard alias) |
 
 ### 14.2 High-Frequency IPC: Unix Domain Sockets
 
-For interactions that require sub-millisecond latency and high message frequency (e.g., compositor → launcher frame sync, real-time search result streaming), use Unix domain sockets with a custom binary protocol:
-
-**Socket locations:**
-- `/run/user/{uid}/Tinexus Shell/compositor.sock`
-- `/run/user/{uid}/Tinexus Shell/launcher.sock`
-- `/run/user/{uid}/Tinexus Shell/indexer.sock`
+For sub-millisecond transfers and optional legacy broker compatibility, Unix domain sockets reside under `/run/user/{uid}/tinexus/`:
+- `/run/user/{uid}/tinexus/ipc.sock` (`tinexus-ipcd` broker)
+- `/run/user/{uid}/tinexus/search.sock` (`tinexus-searchd` stream endpoint)
 
 **Message format (binary, little-endian):**
 ```
@@ -862,10 +867,10 @@ For interactions that require sub-millisecond latency and high message frequency
 | Cache | Location | Persistence | Eviction |
 |---|---|---|---|
 | App index | RAM (tinexus-indexer) | Rebuilt on start | N/A — full rebuild |
-| Icon cache | `~/.cache/Tinexus Shell/icons/` | Persistent | LRU, max 200MB |
-| Thumbnail cache | `~/.cache/Tinexus Shell/thumbnails/` | Persistent | LRU, max 500MB |
-| Clipboard history | `~/.local/share/Tinexus Shell/clipboard.db` | Session (cleared on logout) | 50 entries FIFO |
-| Usage history | `~/.local/share/Tinexus Shell/usage.db` | Persistent | Never — small by design |
+| Icon cache | `~/.cache/tinexus/icons/` | Persistent | LRU, max 200MB |
+| Thumbnail cache | `~/.cache/tinexus/thumbnails/` | Persistent | LRU, max 500MB |
+| Clipboard history | `~/.local/share/tinexus/clipboard.db` | Session (cleared on logout) | 50 entries FIFO |
+| Usage history | `~/.local/share/tinexus/usage.db` | Persistent | Compact log |
 | Wallpaper texture | GPU VRAM | Session | Replaced on change |
 
 ### 17.2 Cache Invalidation Rules
@@ -902,7 +907,7 @@ graph TD
         CONTEXT["Context Manager\n(recent apps, time, workspace)"]
     end
     
-    RESULT["SearchResult: Open VSCode in ~/projects/python"]
+    RESULT["SearchResult: Open Editor in ~/projects/python"]
     
     USER --> LAUNCHER_SEARCH
     LAUNCHER_SEARCH --> AI_PROVIDER
@@ -975,7 +980,7 @@ name = "My Plugin"
 version = "1.0.0"
 author = "Example Developer"
 description = "Does something useful"
-min_Tinexus Shell_version = "2.0.0"
+min_platform_version = "1.0.0"
 
 [permissions]
 network = false
@@ -1033,7 +1038,7 @@ sequenceDiagram
     SM->>UI: Start compositor + wallpaper + launcher
     UI-->>SM: All ready
     SM-->>Login: Session running
-    User->>UI: Interact (Ctrl+K, apps, etc.)
+    User->>UI: Interact (Alt+Space, Super+Tab, Alt+Tab, apps)
     Note over User,UI: Session active (seconds to days)
     User->>UI: Shutdown action
     UI->>SM: RequestShutdown()

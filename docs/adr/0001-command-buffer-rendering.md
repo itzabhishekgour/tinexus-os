@@ -1,6 +1,6 @@
 # ADR 0001: Command Buffer vs. Immediate Mode Rendering
 
-- **Status**: Accepted
+- **Status**: `[SUPERSEDED by ADR-0008]` (Historical `libtxui` decision)
 - **Date**: 2026-07-28
 - **Applies to**: `libtxui::render` (`CommandBuffer`, `Painter`, `Renderer`)
 

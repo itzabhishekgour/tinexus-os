@@ -29,11 +29,15 @@ Tinexus Compositor (`tinexus-comp`) implements both freedesktop.org standard Way
 | Protocol Name | Purpose | Used By |
 |---|---|---|
 | `wl_compositor` / `wl_subcompositor` | Core rendering surfaces | All Wayland clients |
-| `xdg_shell` | Standard window management | GUI Applications |
-| `zwlr_layer_shell_v1` | Shell surface placement (Overlay, Background) | Launcher, Wallpaper, Notifications |
-| `ext_session_lock_v1` | Secure lock screen protocol | `tinexus-lock` |
-| `zwp_idle_inhibit_v1` | Screen sleep inhibition | Media players |
-| `zwlr_screencopy_v1` | Screen content capture | Compositor backdrop blur snapshot |
+| `xdg-shell` | Standard window management | GUI Applications |
+| `xdg-decoration-unstable-v1` | Server-side window framing | `tinexus-comp` & GUI apps |
+| `wlr-layer-shell-unstable-v1` | Shell surface placement (Overlay, Top, Background) | `tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, `tinexus-wallpaper`, `tinexus-lock`, `tinexus-polkit-agent` |
+| `wlr-foreign-toplevel-management-unstable-v1` | Dock running indicators & `Alt+Tab` task switching | `tinexus-dock`, `tinexus-shell` |
+| `wlr-data-control-unstable-v1` | Background clipboard monitoring | `tinexus-clipd` |
+| `zwlr_screencopy_v1` (via `wlroots` / system protocols) | Screen content capture | `tinexus-comp`, `grim` / `tinexus-screenshot` |
+| `org-kde-kwin-blur` | Dual-Kawase compositor backdrop blur regions | `JellyFluid` shell overlays & panels |
+| `ext-session-lock-v1` | Secure lock screen protocol | `tinexus-lock` |
+| `zwp_idle_inhibit_v1` | Screen sleep inhibition | Media players & fullscreen surfaces |
 
 ---
 
@@ -41,7 +45,7 @@ Tinexus Compositor (`tinexus-comp`) implements both freedesktop.org standard Way
 
 ### 3.1 Description
 
-Allows shell clients (specifically `tinexus-launcher`) to register global shortcuts (e.g., `Ctrl+K`) with `tinexus-comp` without needing X11-style raw keylogging.
+Allows shell clients (`tinexus-launcher`, `tinexus-shell`) to subscribe cleanly to global shortcuts (such as `Alt+Space`, `Super+Tab`, `Super+V`) with `tinexus-comp` without X11-style global keylogging.
 
 ### 3.2 Protocol XML
 
@@ -56,7 +60,7 @@ Allows shell clients (specifically `tinexus-launcher`) to register global shortc
   <interface name="tinexus_global_shortcut_manager_v1" version="1">
     <request name="register_shortcut">
       <arg name="id" type="new_id" interface="tinexus_global_shortcut_v1"/>
-      <arg name="key_combo" type="string" summary="e.g. 'ctrl+k'"/>
+      <arg name="key_combo" type="string" summary="e.g. 'alt+space'"/>
       <arg name="description" type="string"/>
     </request>
   </interface>
@@ -103,15 +107,7 @@ Exposes shell status metadata (active workspace ID, total workspaces, window foc
 
 ## 5. Protocol Header Code Generation (wayland-scanner)
 
-All custom XML files live in `protocols/`. `CMakeLists.txt` automatically invokes `wayland-scanner` during build:
-
-```cmake
-# protocols/CMakeLists.txt
-ecm_add_wayland_server_protocol(COMPOSITOR_PROTOCOLS
-    PROTOCOL tinexus-global-shortcut-v1.xml
-    BASENAME tinexus-global-shortcut-v1
-)
-```
+All XML definitions live in `protocols/`. `protocols/CMakeLists.txt` invokes `wayland-scanner` directly to build `tinexus_protocols` (server glue) and `tinexus_protocols_client` (client glue).
 
 ---
 

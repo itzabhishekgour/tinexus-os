@@ -86,7 +86,7 @@ Conventional Commits 1.0.0 specification:
 - [ ] `CHANGELOG.md` updated with user-facing features & breaking changes.
 - [ ] 72-hour stress test passed on T2 hardware.
 - [ ] Security audit completed.
-- [ ] Debian `.deb`, Arch `PKGBUILD`, and Flatpak packages built.
+- [ ] Modular Debian `.deb` packages (`package_tinexus_debs.sh`) and signed APT repository (`build_apt_repo.sh`) verified (Flatpak App Store `tinexus-store` scoped for Future Releases).
 
 ---
 

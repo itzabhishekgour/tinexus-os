@@ -1,6 +1,6 @@
 # ADR 0002: Backend-Agnostic Renderer Abstraction
 
-- **Status**: Accepted
+- **Status**: `[SUPERSEDED by ADR-0008]` (Historical `libtxui` decision)
 - **Date**: 2026-07-28
 - **Applies to**: `libtxui::render` (`Renderer`, `Backend`, `PixmanBackend`, `VulkanBackend`)
 

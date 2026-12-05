@@ -30,15 +30,15 @@ Zero single-point-of-failure runtime crashes. If a background daemon crashes, th
 
 ```
                        systemd (User Instance)
-                                  │
-                       ┌──────────▼──────────┐
-                       │  tinexus-serviced   │ (Platform Supervisor)
-                       └──────────┬──────────┘
-                                  │
-   ┌──────────────┬───────────────┼───────────────┬──────────────┐
-   │              │               │               │              │
-   ▼              ▼               ▼               ▼              ▼
-tinexus-ipcd  tinexus-comp  tinexus-searchd  tinexus-notif  tinexus-clip ...
+                                  |
+                       +----------v----------+
+                       |  tinexus-serviced   | (Platform Supervisor)
+                       +----------+----------+
+                                  |
+   +--------------+---------------+------------------+--------------+
+   |              |               |                  |              |
+   v              v               v                  v              v
+tinexus-comp  tinexus-searchd  tinexus-notifications tinexus-clipd  tinexus-shell
 ```
 
 ---
@@ -62,7 +62,7 @@ When a child daemon exits non-zero or terminates via signal (`SIGSEGV`, `SIGABRT
 If `tinexus-comp` crashes:
 - `tinexus-serviced` restarts `tinexus-comp` immediately.
 - Wayland applications supporting `wp_single_pixel_buffer_v1` and socket reconnect re-attach to the new Wayland socket automatically.
-- `tinexus-launcher`, `tinexus-wallpaper`, and `tinexus-notif` re-map layer-shell surfaces within < 500ms.
+- `tinexus-launcher`, `tinexus-shell`, `tinexus-dock`, and `tinexus-wallpaper` re-map layer-shell surfaces automatically on compositor restart.
 
 ---
 
@@ -74,20 +74,11 @@ If `tinexus-comp` crashes:
 
 ---
 
-## 6. `tinexus-diag` CLI Diagnostic Tool
+## 6. Runtime Inspection CLI Tools (`tools/`)
 
-Command-line tool included in `tools/tinexus-diag`:
-
-```bash
-# Check platform health status
-tinexus-diag status
-
-# Collect bug report package (logs, config, backtraces)
-tinexus-diag --collect-report --output bug_report.tar.gz
-
-# Monitor D-Bus and socket latency in real-time
-tinexus-diag monitor-ipc
-```
+Runtime control and compositor inspection utilities provided in `tools/`:
+- `tools/tinexusctl/` (`tinexusctl`): service control and status inspection CLI
+- `tools/tinexus-comp-inspector/`: live compositor scene and protocol state inspection CLI
 
 ---
 

@@ -168,7 +168,7 @@ timeout_ms = 4000
 max_visible = 3
 
 [[per_app_rules]]
-app_name = "Signal"
+app_name = "Messages"
 allowed_in_dnd = true
 ```
 
@@ -178,7 +178,7 @@ allowed_in_dnd = true
 
 ```toml
 [global]
-launcher_open = "Ctrl+K"
+launcher_open = "Alt+Space"
 terminal_open = "Super+Return"
 screen_lock = "Super+L"
 workspace_1 = "Super+1"

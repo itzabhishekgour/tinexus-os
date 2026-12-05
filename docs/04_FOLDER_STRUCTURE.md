@@ -1,570 +1,287 @@
-# Tinexus Platform — Monorepo Folder Structure
+# Tinexus Platform -- Monorepo Folder Structure
 
-> **Document:** 04_FOLDER_STRUCTURE.md  
-> **Version:** 1.1.0  
-> **Status:** FROZEN  
-> **Classification:** Public — Open Source  
-> **Depends on:** 03_SYSTEM_ARCHITECTURE.md, 09_BUILD_SYSTEM.md
+> **Document:** `04_FOLDER_STRUCTURE.md`  
+> **Version:** 2.0.0  
+> **Status:** `[CURRENT]`  
+> **Classification:** Public -- Open Source  
+> **Depends on:** `00_ARCHITECTURE_REVIEW.md`, `03_SYSTEM_ARCHITECTURE.md`
 
 ---
 
 ## Table of Contents
 
-**P3: Separation of Interface from Implementation** — Public headers (`.hpp`) live in `include/`. Implementation files (`.cpp`) live in `src/`. This enforces API discipline.
+1. [Repository Principles](#1-repository-principles)
+2. [Repository Root Layout](#2-repository-root-layout)
+3. [Source Directory Breakdown (`src/`)](#3-source-directory-breakdown-src)
+4. [SDK, Protocols, Data, Assets & Tools (`sdk/`, `protocols/`, `data/`, `assets/`, `tools/`)](#4-sdk-protocols-data-assets--tools)
+5. [Documentation Directory (`docs/` & `docs/adr/`)](#5-documentation-directory-docs--docsadr)
+6. [Tests Directory (`tests/`)](#6-tests-directory-tests)
+7. [Configuration & License Files at Root](#7-configuration--license-files-at-root)
+8. [Naming Conventions (C++, QML, D-Bus)](#8-naming-conventions-c-qml-dbus)
+9. [Component Dependency Rules](#9-component-dependency-rules)
 
-**P4: No Circular Dependencies** — The folder structure enforces the dependency hierarchy. `core/` components may not include headers from `ui/`. `comp/` (compositor) may not include headers from `launcher/`.
+---
 
-**P5: Buildability** — Every subdirectory containing source code has its own `CMakeLists.txt`. The top-level `CMakeLists.txt` only calls `add_subdirectory()`.
+## 1. Repository Principles
+
+1. **Single Monorepo:** All core C++20 daemons, the `wlroots-0.19` compositor, Qt 6 / QML desktop shells, first-party applications, SDK headers, Wayland protocols, packaging scripts, and tests live under one repository so ABI and protocol updates commit atomically.
+2. **Explicit CMake Targets:** Every subdirectory maintains an explicit `CMakeLists.txt` listing source files cleanly without `file(GLOB ...)` for Tinexus targets.
+3. **Per-Directory License Separation:**
+   - Core compositor, daemons, shells, apps, tools, and tests (`src/`, `tools/`, `tests/` unless noted): `GPL-2.0-or-later`.
+   - Permissive shared libraries, SDK, indexer parser helpers, and Tinexus XML protocols (`src/common/`, `src/indexer/`, `src/sdk/`, `sdk/`, `protocols/tinexus-*-v1.xml`): `Apache-2.0`.
+   - Complete third-party attribution and obligations: [`docs/THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 
 ---
 
 ## 2. Repository Root Layout
 
 ```
-Tinexus Platform/
+Tinexus/
+├── CMakeLists.txt              # Root build configuration (C++20, warnings/sanitizers, subdirs)
+├── CMakePresets.json           # base, debug, release, ci build presets & unit test preset
+├── VERSION                     # Single source of truth for platform version string (0.1.0)
+├── README.md                   # Project overview, shortcuts, build & packaging guide
+├── AGENTS.md                   # Master engineering constraints and workflow instructions
+├── CONTRIBUTING.md             # Contributor workflow and style gates
+├── SECURITY.md                 # Security policy, contact, and boundary guarantees
+├── LICENSE                     # Per-directory licensing overview
+├── LICENSE-GPL-2.0             # GNU GPL v2 full text (used as GPL-2.0-or-later)
+├── LICENSE-Apache-2.0          # Apache License 2.0 full text
+├── .clang-format               # C++ formatting rules
+├── .clang-tidy                 # Static analysis configuration
+├── .editorconfig               # UTF-8, LF, 4-space indentation defaults
+├── .github/workflows/ci.yml    # Automated build & unit test CI pipeline (ubuntu-24.04)
 │
-├── 📁 src/                     # All source code (see Section 3)
-├── 📁 include/                 # Public headers (exported API)
-├── 📁 docs/                    # Project documentation (see Section 4)
-├── 📁 tests/                   # All tests (see Section 5)
-├── 📁 cmake/                   # CMake modules and helper scripts
-├── 📁 packaging/               # Distribution packaging specs
-├── 📁 assets/                  # Icons, wallpapers, QML resources
-├── 📁 scripts/                 # Developer scripts
-├── 📁 .github/                 # CI/CD workflows
-├── 📁 third_party/             # Vendored dependencies (minimal)
-│
-├── 📄 CMakeLists.txt           # Root CMake entry point
-├── 📄 CMakePresets.json        # Build presets (debug, release, ci)
-├── 📄 .clang-format            # Clang-format style definition
-├── 📄 .clang-tidy              # Clang-tidy check configuration
-├── 📄 .editorconfig            # Editor config (tabs, line endings)
-├── 📄 .gitignore               # Git ignore rules
-├── 📄 CHANGELOG.md             # Version-by-version changelog
-├── 📄 CONTRIBUTING.md          # Contributor guide
-├── 📄 LICENSE                  # Per-component license mapping (GPL-2.0-or-later / Apache-2.0)
-├── 📄 LICENSE-GPL-2.0          # GPL-2.0 full text
-├── 📄 LICENSE-Apache-2.0       # Apache-2.0 full text
-├── 📄 README.md                # Project overview
-├── 📄 SECURITY.md              # Security disclosure policy
-└── 📄 VERSION                  # Current version string (e.g., "0.1.0")
+├── src/                        # All 29 first-party daemons, libs, shell surfaces & apps
+├── sdk/                        # Public Apache-2.0 plugin/IPC client SDK + examples
+├── protocols/                  # Adopted upstream + Tinexus Wayland XML protocols
+├── data/                       # Calamares, SDDM, GRUB, PAM, Polkit, D-Bus, systemd & sysctl configs
+├── assets/                     # Fonts (Inter OFL), status SVGs, logos, portals, sounds, wallpapers
+├── tools/                      # ISO builder, .deb & static APT packagers, CLI & bench tools
+├── tests/                      # Unit, integration, smoke, and Qt 6 / LayerShell gate tests
+└── docs/                       # System specifications, ADRs, audits & license documentation
 ```
 
 ---
 
 ## 3. Source Directory Breakdown (`src/`)
 
-```
-src/
-│
-├── 📁 common/                  # Shared core library (libtinexus-common)
-│   ├── 📁 include/common/      # Public shared headers
-│   │   ├── version.hpp
-│   │   ├── result.hpp
-│   │   ├── logger.hpp
-│   │   ├── lockfree_queue.hpp
-│   │   ├── small_object_pool.hpp
-│   │   ├── arena_allocator.hpp
-│   │   ├── string_interner.hpp
-│   │   └── peer_credentials.hpp
-│   ├── logger.cpp
-│   ├── string_interner.cpp
-│   ├── peer_credentials.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 serviced/                # Platform Supervisor (tinexus-serviced)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 ipcd/                    # Central IPC Router & Broker (tinexus-ipcd)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 searchd/                 # Search Engine Daemon (tinexus-searchd)
-│   ├── 📁 ranking/             # Search Ranking Engine
-│   ├── 📁 providers/           # Built-in Search Providers
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 comp/                    # Wayland Compositor (tinexus-comp)
-│   ├── 📁 backend/             # DRM/KMS, headless backend abstraction
-│   ├── 📁 input/               # libinput event handling, seat management
-│   ├── 📁 output/              # Monitor/output management, HiDPI
-│   ├── 📁 render/              # Vulkan rendering pipeline
-│   ├── 📁 window/              # Workspace manager & window state machine
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 launcher/                # Command Palette UI (tinexus-launcher)
-│   ├── 📁 qml/                 # QML user interface components
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 settings/                # Settings Daemon (tinexus-settings)
-│   ├── config_store.cpp
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 settings-ui/             # Settings Graphical App (tinexus-settings-ui)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 notifications/           # Notification Daemon (tinexus-notif)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 clipboard/               # Clipboard Manager (tinexus-clip)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 indexer/                 # App Indexer (tinexus-indexer)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 wallpaper/               # Wallpaper Engine (tinexus-wallpaper)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 lock/                    # Lock Screen (tinexus-lock)
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-└── 📁 sdk/                     # Plugin SDK Library & Headers
-    ├── 📁 include/sdk/
-    └── CMakeLists.txt
-```dexer/
-│   ├── desktop_parser.cpp      # .desktop file parser (XDG compliant)
-│   ├── app_index.cpp           # In-memory index structure
-│   ├── trigram_index.cpp       # Trigram search index
-│   ├── fs_watcher.cpp          # inotify watcher for app directories
-│   ├── indexer_service.cpp     # D-Bus service
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 wallpaper/               # Wallpaper engine (tinexus-wallpaper)
-│   ├── image_loader.cpp        # Image loading (Qt QImageReader)
-│   ├── wallpaper_surface.cpp   # Layer-shell surface management
-│   ├── crossfade_animator.cpp  # Transition animation
-│   ├── config_watcher.cpp      # TOML config watcher
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 lock/                    # Lock screen (tinexus-lock)
-│   ├── 📁 qml/
-│   │   ├── LockScreen.qml
-│   │   └── PasswordPrompt.qml
-│   ├── pam_authenticator.cpp   # PAM challenge/response
-│   ├── lock_surface.cpp        # ext-session-lock-v1 surface
-│   ├── main.cpp
-│   └── CMakeLists.txt
-│
-└── 📁 common/                  # Shared library used by all components
-    ├── 📁 include/common/
-    │   ├── dbus_utils.hpp      # D-Bus helper functions (STABLE)
-    │   ├── logging.hpp         # Structured logging API (STABLE)
-    │   ├── config_types.hpp    # Shared config type definitions (STABLE)
-    │   ├── result.hpp          # std::expected-like Result<T,E> type (STABLE)
-    │   └── version.hpp         # Version constants (generated by CMake)
-    ├── dbus_utils.cpp
-    ├── logging.cpp             # spdlog-based structured logger → systemd journal
-    └── CMakeLists.txt
-```
+All first-party C++20 and Qt 6 / QML modules reside in `src/` (configured via `src/CMakeLists.txt`):
+
+### 3.1 Core Infrastructure & Pure C++20 Daemons (No Qt Dependency)
+
+| Directory | Built Target(s) | License | Responsibility |
+|---|---|---|---|
+| `src/common/` | `tinexus_common`, `tinexus-hardware-probe` | `Apache-2.0` | Shared utilities (DBus names, logging, memory arenas, lock-free queues, DRM/audio/backlight/net probes, vendored `stb_image.h`/`stb_truetype.h`) and shared QML tokens (`Theme.qml`, `JellyFluid.qml`, `RoundedWindowFrame.qml`, `WindowControls.qml`). |
+| `src/comp/` | `tinexus-comp` | `GPL-2.0-or-later` | Wayland compositor (`wlroots-0.19`, XWayland, damage tracking, Dual-Kawase blur, SSD framing, shortcuts, workspace manager). |
+| `src/serviced/` | `tinexus-serviced` | `GPL-2.0-or-later` | Platform service supervisor, dependency graph, heartbeat watchdog, `logind` mimic/bridge, power profiles. |
+| `src/ipcd/` | `tinexus-ipcd` | `GPL-2.0-or-later` | Legacy/optional high-frequency Unix socket IPC broker (`ENABLE_LEGACY_IPCD`). |
+| `src/searchd/` | `tinexus-searchd` | `GPL-2.0-or-later` | Intent detection, query normalization, trigram/prefix ranking pipeline, app/calc/system search providers. |
+| `src/indexer/` | `tinexus_indexer` (static lib) | `Apache-2.0` | `.desktop` entry parsing & in-memory snapshot builder consumed cleanly by `tinexus-searchd`. |
+| `src/session/` | `tinexus-session` | `GPL-2.0-or-later` | XDG/systemd session environment initialization, autostart ordering, sleep inhibitor. |
+| `src/settings/` | `tinexus-settings` | `GPL-2.0-or-later` | TOML configuration persistence daemon (`atomic_write`) & D-Bus config broker (`io.tinexus.shell.Settings`). |
+| `src/notifications/` | `tinexus-notifications` | `GPL-2.0-or-later` | `org.freedesktop.Notifications` / `io.tinexus.shell.Notifications` daemon. |
+| `src/clipd/` | `tinexus-clipd` | `GPL-2.0-or-later` | Wayland `wlr-data-control` clipboard persistence daemon with sensitive password-hint filtering. |
+| `src/wallpaper/` | `tinexus-wallpaper` | `GPL-2.0-or-later` | Layer-shell wallpaper renderer using pure C++20 Wayland SHM + `stb_image.h` + solar crossfading. |
+| `src/guard/` | `tinexus-guard`, `txapp-signer` | `GPL-2.0-or-later` | Ed25519 signature validation and payload hashing over `OpenSSL::Crypto`. |
+| `src/screenshot/` | `tinexus-screenshot` | `GPL-2.0-or-later` | Headless/Wayland fullscreen and area screen capture helper. |
+| `src/splash/` | `tinexus-splash` | `GPL-2.0-or-later` | Early graphical boot framebuffer/DRM splash screen. |
+| `src/sdk/` | Interface targets | `Apache-2.0` | Internal SDK interface wiring for first-party consumers. |
+
+### 3.2 Desktop Shell Surfaces (Qt 6 / QML + `LayerShellQt`)
+
+| Directory | Built Target(s) | License | Responsibility |
+|---|---|---|---|
+| `src/shell/` | `tinexus-shell` | `GPL-2.0-or-later` | TopBar (`TopBar.qml`), `AuraStatusCapsule`, quick flyouts (Wi-Fi, Volume, Brightness, Notifications, Calendar, Clipboard, AuraHub, LogoMenu, APT Update dialog, Power confirmation), `AppGridOverview`, `AltTabHudWindow`. |
+| `src/dock/` | `tinexus-dock` | `GPL-2.0-or-later` | Anchored bottom application dock, `wlr-foreign-toplevel` tracker, drag-and-drop & directory Stacks. |
+| `src/launcher/` | `tinexus-launcher` | `GPL-2.0-or-later` | `Alt+Space` command palette window communicating with `tinexus-searchd`. |
+| `src/lock/` | `tinexus-lock`, `tinexus-switch-login` | `GPL-2.0-or-later` | `ext-session-lock-v1` PAM lock screen and user-switching login helper. |
+| `src/polkit-agent/` | `tinexus-polkit-agent` | `GPL-2.0-or-later` | Wayland layer-shell authentication agent linked against `PolkitQt6-1`. |
+| `src/screencast-chooser/` | `tinexus-screencast-chooser` | `GPL-2.0-or-later` | Wayland/PipeWire screen and window share selector dialog. |
+
+### 3.3 First-Party Desktop Applications & Planned Future Store
+
+| Directory | Built Target(s) | License | Status / Role |
+|---|---|---|---|
+| `src/settings-ui/` | `tinexus-settings-ui`, `tinexus-user-admin` | `GPL-2.0-or-later` | Multi-page Qt 6 / QML System Settings application & privileged user helper. |
+| `src/about/` | `tinexus-about` | `GPL-2.0-or-later` | System & hardware profiler (`DMI`, CPU, GPU, kernel, OS build details). |
+| `src/files/` | `tinexus-files` | `GPL-2.0-or-later` | Dual-mode file browser with tags, async operations, conflict modal, and trash management. |
+| `src/terminal/` | `tinexus-terminal` | `GPL-2.0-or-later` | Hardware-rendered PTY terminal emulator backed by `libvterm`. |
+| `src/monitor/` | `tinexus-monitor` | `GPL-2.0-or-later` | Live CPU, memory, GPU, network, and process tree monitor. |
+| `src/editor/` | `tinexus-edit` | `GPL-2.0-or-later` | Lightweight native Qt 6 / QML text and code editor. |
+| `src/photos/` | `tinexus-photos` | `GPL-2.0-or-later` | Native image gallery and photo viewer. |
+| `src/calc/` | `tinexus-calc` | `GPL-2.0-or-later` | Scientific & programmer calculator. |
+| `src/store/` *(Planned)* | `tinexus-store` | `GPL-2.0-or-later` | **Future Scope (not yet built):** Flatpak-backed graphical application store. |
 
 ---
 
-## 4. Documentation Directory (`docs/`)
+## 4. SDK, Protocols, Data, Assets & Tools
+
+### `sdk/` (`Apache-2.0`)
+```
+sdk/
+├── CMakeLists.txt
+├── docs/           # API_REFERENCE.md, GETTING_STARTED.md
+├── examples/       # hello_sdk.cpp
+├── include/tinexus/
+│   ├── actions.hpp
+│   ├── client.hpp
+│   ├── result.hpp
+│   ├── search.hpp
+│   └── transport.hpp
+└── src/client.cpp
+```
+
+### `protocols/`
+```
+protocols/
+├── CMakeLists.txt                                      # Builds tinexus_protocols & tinexus_protocols_client
+├── xdg-shell.xml                                       # Upstream standard XDG window management (MIT)
+├── wlr-layer-shell-unstable-v1.xml                     # Anchored desktop overlay layers (MIT/ISC)
+├── wlr-foreign-toplevel-management-unstable-v1.xml     # Window task tracking (HPND/MIT)
+├── wlr-data-control-unstable-v1.xml                    # Clipboard persistence agent protocol (HPND/MIT)
+├── org-kde-kwin-blur.xml                               # Client blur region protocol (MIT/X11)
+├── tinexus-global-shortcut-v1.xml                      # First-party shortcut registration (Apache-2.0)
+└── tinexus-shell-helper-v1.xml                         # First-party workspace/shell event stream (Apache-2.0)
+```
+
+### `data/` & `assets/`
+- `data/calamares/`: Calamares settings, branding (`branding/tinexus/show.qml`), partitioning/bootloader/users/removeuser modules, `postinstall.sh`, and theme-aware `tinexus-installer`.
+- `data/sddm/`: Wayland greeter configuration (`tinexus.conf`) and `Main.qml` login theme.
+- `data/systemd/`: Core system & user unit templates (`tinexus-serviced.service`, `tinexus-comp.service`, `tinexus-shell.service`, `tinexus-dock.service`, `tinexus-splash.service`, `sddm.service.d/`, etc.).
+- `data/pam/`, `data/polkit/`, `data/dbus/`, `data/dbus-1/`, `data/grub/`, `data/udev/`, `data/sysctl/`, `data/wayland-sessions/`, `data/applications/`: OS integration configs.
+- `assets/`: Bundled `Inter` fonts (`SIL OFL 1.1`), status SVG icons, Tinexus logo sizes, `tinexus-portals.conf`, audio feedback `.wav` files, and Daylight/Dusk wallpapers.
+
+### `tools/`
+Key operational binaries and scripts:
+- **CMake CLI Tools:** `tools/tinexusctl/`, `tools/tinexus-comp-inspector/`, `tools/tinexus-search-bench.cpp`, `tools/bench_launcher_open.cpp`
+- **Packaging & ISO Engineering:** `tools/build_release_iso.sh`, `tools/rebuild_desktop_iso.sh`, `tools/package_tinexus_debs.sh`, `tools/build_apt_repo.sh`, `tools/tinexus-bwrap-shim`, `tools/tinexus-appimage-runner.sh`
+- **Session Bootstrap & Verification:** `tools/tinexus-session-start`, `tools/tinexus-session-prep`, `tools/tinexus-greeter-comp`, `tools/tinexus-greeter-start`, plus phase gate & runtime E2E test runners.
+
+---
+
+## 5. Documentation Directory (`docs/` & `docs/adr/`)
 
 ```
 docs/
-│
-├── 📁 adr/                     # Architecture Decision Records
-│   ├── ADR-000-architecture-review.md
-│   ├── ADR-001-wlroots-compositor.md
-│   ├── ADR-002-dbus-ipc.md
-│   ├── ADR-003-qt6-ui.md
-│   ├── ADR-004-toml-config.md
-│   ├── ADR-005-plugin-isolation.md
-│   ├── ADR-006-search-providers.md
-│   ├── ADR-007-optional-dock.md
-│   ├── ADR-008-semver.md
-│   ├── ADR-009-cmake-presets.md
-│   └── ADR-010-local-ai-only.md
-│
-├── 📁 api/                     # Generated API documentation (Doxygen)
-│   └── (generated, not committed)
-│
-├── 📁 protocols/               # Custom Wayland protocol XML files
-│   └── Tinexus Shell-compositor-v1.xml
-│
-├── 00_ARCHITECTURE_REVIEW.md
-├── 01_VISION.md
-├── 02_REQUIREMENTS.md
-├── 03_SYSTEM_ARCHITECTURE.md
-├── 04_FOLDER_STRUCTURE.md      # This document
-├── 05_UI_UX_GUIDELINES.md
-├── 06_COMPONENT_DESIGN.md
-├── 07_SECURITY.md
-├── 08_PERFORMANCE.md
-├── 09_BUILD_SYSTEM.md
-└── 10_ROADMAP.md
-```
-
-### ADR File Template
-
-Every `docs/adr/ADR-NNN-title.md` must follow this template:
-
-```markdown
-# ADR-NNN: [Title]
-
-**Status:** [PROPOSED | ACCEPTED | DEPRECATED | SUPERSEDED by ADR-XXX]
-**Date:** YYYY-MM-DD
-**Author:** [Name / Role]
-
-## Context
-[Why this decision was needed]
-
-## Decision
-[What was decided]
-
-## Consequences
-[What becomes easier / harder as a result]
-
-## Alternatives Considered
-[What else was evaluated and why it was rejected]
+├── 00_ARCHITECTURE_REVIEW.md       # Ground truth architecture & risk register
+├── 01_VISION.md                    # Product vision, goals & non-goals
+├── 02_REQUIREMENTS.md              # Functional & non-functional specifications
+├── 03_SYSTEM_ARCHITECTURE.md       # Layered design, IPC & rendering architecture
+├── 04_FOLDER_STRUCTURE.md          # This document
+├── 05_UI_UX_GUIDELINES.md          # JellyFluid visual system & tokens
+├── 06_COMPONENT_DESIGN.md          # Internal daemon & shell module designs
+├── 07_SECURITY.md                  # Threat model, PAM, Polkit & Guard signing
+├── 08_PERFORMANCE.md               # Frame budgets & benchmarking contracts
+├── 09_BUILD_SYSTEM.md              # CMake, presets, CI, .deb/APT & ISO builds
+├── 10_ROADMAP.md                   # Delivered milestones & Future Scope (Flatpak Store)
+├── 10b_GLIBC_BASELINE.md           # Minimum glibc ABI contract (2.43)
+├── 11_IPC_STRATEGY.md              # D-Bus, Unix Socket & SHM matrix
+├── 12_TESTING_STRATEGY.md          # Unit, integration, smoke & UI QML gates
+├── 13_MEMORY_STRATEGY.md           # Allocators, arenas, pools & RAII
+├── 14_WAYLAND_PROTOCOLS.md         # Protocol adoption & XML specifications
+├── 15_PLUGIN_SDK.md                # Out-of-process plugin sandbox & tokens
+├── 16_CONFIGURATION_SPEC.md        # TOML schemas & atomic writes
+├── 17_CRASH_RECOVERY.md            # Supervision tree & crash recovery
+├── 18_GOVERNANCE.md                # Branching, commits & release checklist
+├── 19_ABI_POLICY.md                # v1.x ABI/IPC struct stability policy
+├── 20_THREAD_MODEL.md              # Thread inventories & RT scheduling
+├── 21_SEARCH_RANKING.md            # Search ranking pipeline & weights
+├── THIRD_PARTY_LICENSES.md         # Third-party software, kernel, Ubuntu & ISO compliance audit
+├── 22_LIBTXUI_SPECIFICATION.md     # [SUPERSEDED / HISTORICAL] Retired C++ UI toolkit spec
+├── 23_ADR_UI_FOUNDATION_FREEZE.md  # [SUPERSEDED / HISTORICAL] Retired Gate 1 ADR
+├── audit/
+│   └── TXUI_AUDIT_2026-09.md       # [HISTORICAL] Pre-pivot toolkit audit motivating Qt 6 pivot
+└── adr/
+    ├── README.md                   # Clean ADR index & numbering guide
+    ├── 0001-service-based-architecture.md
+    ├── 0002-versioned-ipc-protocol.md
+    ├── 0003-wayland-only-compositor.md
+    ├── 0004-no-qt-in-core-daemons-policy.md
+    ├── 0005-action-request-protocol.md
+    ├── 0006-third-party-app-support.md
+    ├── 0007-dock-and-aura-layer-shell-margins.md
+    ├── 0008-qt6-qml-layershell-pivot.md
+    ├── 0009-three-pillar-desktop-and-shortcuts.md
+    ├── 0010-sddm-wayland-and-calamares-installer.md
+    ├── 0011-deb-apt-ota-and-planned-flatpak-store.md
+    └── [Legacy SUPERSEDED libtxui ADRs: 0001..0005-*.md]
 ```
 
 ---
 
-## 5. Tests Directory (`tests/`)
+## 6. Tests Directory (`tests/`)
 
 ```
 tests/
-│
-├── 📁 unit/                    # Unit tests (no hardware, no D-Bus)
-│   ├── 📁 comp/
-│   │   ├── test_window_state_machine.cpp
-│   │   └── test_output_layout.cpp
-│   ├── 📁 launcher/
-│   │   ├── test_search_manager.cpp
-│   │   ├── test_result_ranker.cpp
-│   │   ├── test_calculator_provider.cpp
-│   │   └── test_fuzzy_search.cpp
-│   ├── 📁 indexer/
-│   │   ├── test_desktop_parser.cpp
-│   │   └── test_trigram_index.cpp
-│   ├── 📁 clipboard/
-│   │   ├── test_sensitive_detector.cpp
-│   │   └── test_history_store.cpp
-│   ├── 📁 common/
-│   │   ├── test_result_type.cpp
-│   │   └── test_config_types.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 integration/             # Integration tests (real D-Bus, headless compositor)
-│   ├── 📁 session/
-│   │   ├── test_daemon_start_stop.cpp
-│   │   └── test_crash_recovery.cpp
-│   ├── 📁 launcher/
-│   │   ├── test_launcher_open_close.cpp
-│   │   └── test_search_end_to_end.cpp
-│   ├── 📁 notifications/
-│   │   └── test_notification_flow.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 performance/             # Performance regression tests
-│   ├── bench_search_latency.cpp
-│   ├── bench_launcher_open_time.cpp
-│   └── CMakeLists.txt
-│
-├── 📁 mocks/                   # Shared mock objects
-│   ├── mock_search_provider.hpp
-│   ├── mock_dbus_service.hpp
-│   └── CMakeLists.txt
-│
-└── CMakeLists.txt
-```
-
-### Test Naming Convention
-
-| Type | File Name Pattern | Example |
-|---|---|---|
-| Unit test | `test_{component}_{function}.cpp` | `test_trigram_index_search.cpp` |
-| Integration test | `test_{flow}.cpp` | `test_launcher_open_close.cpp` |
-| Benchmark | `bench_{metric}.cpp` | `bench_search_latency.cpp` |
-
----
-
-## 6. Build Infrastructure (`cmake/`)
-
-```
-cmake/
-│
-├── modules/
-│   ├── FindWlroots.cmake       # Locate wlroots via pkg-config
-│   ├── FindWaylandProtocols.cmake
-│   ├── FindLibinput.cmake
-│   └── WaylandProtocol.cmake  # Helper to generate protocol bindings
-│
-├── options.cmake               # All CMake option() declarations
-├── version.cmake               # Version string generation from VERSION file
-├── sanitizers.cmake            # ASan/UBSan/TSan setup
-├── warnings.cmake              # Compiler warning flags (-Wall, -Wextra, etc.)
-└── install_rules.cmake         # install() targets for all components
+├── CMakeLists.txt
+├── unit/               # Pure C++ assertions (common, searchd, serviced, comp, launcher, clipd, calc, sdk)
+├── integration/        # Runtime & headless Wayland server/client lifecycle tests
+├── smoke/              # Input hotplug, panel exclusive zones, damage tracker, session bootstrap
+├── tier1_gate/         # LayerShellQt + Wayland desktop shell gate harness
+└── qt6_popup_test/     # Qt 6 Wayland popup placement verification
 ```
 
 ---
 
-## 7. Packaging Directory (`packaging/`)
-
-```
-packaging/
-│
-├── 📁 flatpak/
-│   └── io.Tinexus Shell.Launcher.yaml    # Flatpak manifest (launcher only, for non-native install)
-│
-├── 📁 debian/
-│   ├── control
-│   ├── rules
-│   ├── Tinexus Shell-core.install
-│   └── changelog
-│
-├── 📁 rpm/
-│   └── Tinexus Shell.spec
-│
-├── 📁 arch/
-│   └── PKGBUILD
-│
-└── 📁 systemd/
-    ├── Tinexus Shell-session.service       # systemd user service
-    ├── Tinexus Shell-comp.service
-    ├── Tinexus Shell-notif.service
-    ├── Tinexus Shell-settings.service
-    └── Tinexus Shell-clip.service
-```
-
----
-
-## 8. Assets Directory (`assets/`)
-
-```
-assets/
-│
-├── 📁 icons/
-│   ├── 📁 Tinexus Shell/           # App icon theme (hicolor compatible)
-│   │   ├── 16x16/
-│   │   ├── 32x32/
-│   │   ├── 48x48/
-│   │   ├── 128x128/
-│   │   └── scalable/           # SVG icons (preferred)
-│   └── index.theme
-│
-├── 📁 wallpapers/
-│   ├── Tinexus Shell-default.jpg   # Default dark wallpaper
-│   └── Tinexus Shell-light.jpg     # Light variant
-│
-├── 📁 fonts/
-│   └── (bundled fonts, if any; prefer system fonts)
-│
-├── 📁 sounds/
-│   └── (notification sounds, v1.1+)
-│
-└── 📁 themes/
-    ├── dark.toml               # Dark theme token file
-    ├── light.toml              # Light theme token file
-    └── high-contrast.toml      # High contrast theme
-```
-
----
-
-## 9. Scripts Directory (`scripts/`)
-
-```
-scripts/
-│
-├── setup-dev.sh                # One-command dev environment setup
-├── build.sh                    # Build wrapper (calls cmake --preset)
-├── run-tests.sh                # Run all tests with coverage
-├── generate-protocols.sh       # Regenerate Wayland protocol bindings
-├── check-style.sh              # Run clang-format + clang-tidy
-├── generate-docs.sh            # Run Doxygen
-└── create-release.sh           # Tag + generate changelog
-```
-
----
-
-## 10. CI/CD Directory (`.github/`)
-
-```
-.github/
-│
-├── 📁 workflows/
-│   ├── ci.yml                  # Main CI: build + test on push/PR
-│   ├── release.yml             # Release pipeline: tag → packages
-│   ├── docs.yml                # Documentation generation
-│   └── security.yml            # Dependency audit, CodeQL scan
-│
-├── 📁 ISSUE_TEMPLATE/
-│   ├── bug_report.md
-│   ├── feature_request.md
-│   └── security_report.md      # Points to SECURITY.md
-│
-└── PULL_REQUEST_TEMPLATE.md
-```
-
----
-
-## 11. Configuration Files at Root
+## 7. Configuration & License Files at Root
 
 | File | Purpose |
 |---|---|
-| `CMakeLists.txt` | Root build file — calls `add_subdirectory()` only |
-| `CMakePresets.json` | Debug, Release, CI build presets |
-| `.clang-format` | LLVM-based style with project modifications |
-| `.clang-tidy` | Enabled checks: cppcoreguidelines, modernize, performance, readability |
-| `.editorconfig` | Spaces (4), UTF-8, LF line endings |
-| `VERSION` | Single source of truth for version string |
-
-### `.clang-format` Key Settings
-
-```yaml
-BasedOnStyle: LLVM
-IndentWidth: 4
-ColumnLimit: 100
-PointerAlignment: Left
-AllowShortFunctionsOnASingleLine: None
-BraceWrapping:
-  AfterFunction: true
-  AfterClass: true
-```
+| `CMakeLists.txt` | Root CMake 3.28+ project defining C++20, warning/sanitizer targets, `wlroots` detection, and subdirectories (`protocols`, `src`, `sdk`, `tools`, `tests`) |
+| `CMakePresets.json` | Presets: `debug`, `release`, `ci`, and `unit` test preset |
+| `.clang-format` | LLVM style (`IndentWidth: 4`, `ColumnLimit: 100`) |
+| `.clang-tidy` | Static analysis checks (`bugprone`, `modernize`, `performance`, `readability`) |
+| `.editorconfig` | 4-space indentation, UTF-8, LF line endings |
+| `VERSION` | Canonical version file (`0.1.0`) |
+| `LICENSE` / `LICENSE-GPL-2.0` / `LICENSE-Apache-2.0` | Project licensing split and verbatim full license texts |
 
 ---
 
-## 12. Naming Conventions
+## 8. Naming Conventions (C++, QML, D-Bus)
 
-### 12.1 File Naming
+### 8.1 File Naming
 
 | Type | Convention | Example |
 |---|---|---|
-| C++ source file | `snake_case.cpp` | `window_manager.cpp` |
-| C++ header file | `snake_case.hpp` | `window_manager.hpp` |
-| QML file | `PascalCase.qml` | `LauncherWindow.qml` |
-| CMake file | `CMakeLists.txt` or `name.cmake` | `sanitizers.cmake` |
+| C++ core source / header | `snake_case.cpp` / `snake_case.hpp` | `shortcut_engine.cpp`, `blur_manager.hpp` |
+| Qt bridge / model / QML | `PascalCase.{cpp,hpp,qml}` | `LauncherBridge.cpp`, `JellyFluid.qml` |
 | Documentation | `NN_TITLE.md` | `03_SYSTEM_ARCHITECTURE.md` |
-| ADR | `ADR-NNN-slug.md` | `ADR-001-wlroots-compositor.md` |
-| Test file | `test_what_it_tests.cpp` | `test_trigram_search.cpp` |
-| Config file | `component.toml` | `compositor.toml` |
-| Service file | `Tinexus Shell-name.service` | `Tinexus Shell-notif.service` |
+| Decision Record | `NNNN-slug.md` | `0008-qt6-qml-layershell-pivot.md` |
+| Config file | `component.toml` | `settings.toml`, `shortcuts.toml` |
+| Systemd unit | `tinexus-name.service` | `tinexus-serviced.service`, `tinexus-comp.service` |
 
-### 12.2 C++ Naming Conventions
+### 8.2 C++ & QML Naming
 
-| Entity | Convention | Example |
-|---|---|---|
-| Class | `PascalCase` | `SearchManager` |
-| Method | `camelCase` | `searchAsync()` |
-| Member variable | `m_camelCase` | `m_searchResults` |
-| Static variable | `s_camelCase` | `s_instance` |
-| Constant | `UPPER_SNAKE_CASE` | `MAX_RESULTS` |
-| Namespace | `Tinexus Shell::module` | `Tinexus Shell::launcher` |
-| Interface class | `IName` | `ISearchProvider` |
-| Enum class | `PascalCase` | `WindowState::Maximized` |
-| Template parameter | `TName` | `TResult` |
+- **Namespaces:** `tinexus::<module>` (no spaces; never `Tinexus Shell::`)
+- **Classes:** `PascalCase` (`WorkspaceManager`, `DockModel`, `ShellBridge`)
+- **Constants / Macros:** `UPPER_SNAKE_CASE` (`TINEXUS_DBUS_SERVICE_LAUNCHER`)
+- **D-Bus Reverse-Domain Names:** Strictly `io.tinexus.shell.<Component>` (canonical constants in `src/common/include/common/DBusNames.hpp`)
 
-### 12.3 QML Naming Conventions
-
-| Entity | Convention | Example |
-|---|---|---|
-| Component id | `camelCase` | `id: searchBar` |
-| Property | `camelCase` | `property var resultModel` |
-| Signal | `camelCase` | `signal resultSelected(var result)` |
-| JavaScript function | `camelCase` | `function openLauncher()` |
-
-### 12.4 D-Bus Interface Naming
-
-Pattern: `io.Tinexus Shell.ComponentName.InterfaceName`
-
-| Interface | Full Name |
+| Service / Role | Canonical D-Bus Bus Name |
 |---|---|
-| Compositor control | `io.Tinexus Shell.Compositor` |
-| Shortcut events | `io.Tinexus Shell.Compositor.Shortcuts` |
-| Settings management | `io.Tinexus Shell.Settings` |
-| Launcher control | `io.Tinexus Shell.Launcher` |
-| Clipboard service | `io.Tinexus Shell.Clipboard` |
-| Indexer service | `io.Tinexus Shell.Indexer` |
-| Session control | `io.Tinexus Shell.Session` |
+| Supervisor | `io.tinexus.shell.Supervisor` |
+| Compositor | `io.tinexus.shell.Compositor` |
+| Search Engine | `io.tinexus.shell.Search` |
+| Session Lifecycle | `io.tinexus.shell.Session` |
+| Settings Daemon | `io.tinexus.shell.Settings` |
+| Notifications | `io.tinexus.shell.Notifications` |
+| Clipboard Daemon | `io.tinexus.shell.Clipboard` |
+| Wallpaper | `io.tinexus.shell.Wallpaper` |
+| Launcher | `io.tinexus.shell.Launcher` |
+| Dock | `io.tinexus.shell.Dock` |
+| Legacy IPC Broker | `io.tinexus.shell.IPC` |
 
 ---
 
-## 13. Component Ownership Matrix
+## 9. Component Dependency Rules
 
-| Component | Directory | Process Binary | Team Owner |
-|---|---|---|---|
-| Compositor | `src/comp/` | `tinexus-comp` | Core Team |
-| Launcher | `src/launcher/` | `tinexus-launcher` | UI Team |
-| Session Manager | `src/session/` | `tinexus-session` | Core Team |
-| Settings Daemon | `src/settings/` | `tinexus-settings` | Core Team |
-| Settings UI | `src/settings-ui/` | `tinexus-settings-ui` | UI Team |
-| Notification Daemon | `src/notifications/` | `tinexus-notif` | Services Team |
-| Clipboard Manager | `src/clipboard/` | `tinexus-clip` | Services Team |
-| App Indexer | `src/indexer/` | `tinexus-indexer` | Services Team |
-| Wallpaper Engine | `src/wallpaper/` | `tinexus-wallpaper` | UI Team |
-| Lock Screen | `src/lock/` | `tinexus-lock` | Security Team |
-| Common Library | `src/common/` | `libTinexus Shell-common.so` | Core Team |
-
-### Ownership Rules
-
-1. A PR modifying code in a component **must** be reviewed by that component's owner
-2. A PR modifying `src/common/` or `include/` **must** be reviewed by the Core Team
-3. A PR modifying any `include/*/` public header requires **two approvals** (breaking changes)
-4. No component may include headers from a component it does not depend on
+1. `src/common/` has **zero** dependencies on other `src/` module directories (and contains **zero** `GPL` code).
+2. `src/comp/` has **zero** dependencies on Qt 6, `src/launcher/`, `src/shell/`, or `src/dock/`.
+3. Core daemons (`serviced`, `searchd`, `settings`, `notifications`, `clipd`, `wallpaper`, `session`, `guard`) NEVER link Qt 6.
+4. Runtime coordination prefers standardized D-Bus (`io.tinexus.shell.*`) and Wayland protocols over compile-time coupling.
 
 ---
 
-## 14. Dependency Graph
-
-```mermaid
-graph TD
-    COMMON["src/common\n(libTinexus Shell-common)"]
-
-    COMP["src/comp\n(tinexus-comp)"]
-    SESSION["src/session\n(tinexus-session)"]
-    LAUNCHER["src/launcher\n(tinexus-launcher)"]
-    SETTINGS["src/settings\n(tinexus-settings)"]
-    SETTINGS_UI["src/settings-ui\n(tinexus-settings-ui)"]
-    NOTIF["src/notifications\n(tinexus-notif)"]
-    CLIP["src/clipboard\n(tinexus-clip)"]
-    INDEXER["src/indexer\n(tinexus-indexer)"]
-    WALLPAPER["src/wallpaper\n(tinexus-wallpaper)"]
-    LOCK["src/lock\n(tinexus-lock)"]
-
-    COMP --> COMMON
-    SESSION --> COMMON
-    LAUNCHER --> COMMON
-    SETTINGS --> COMMON
-    SETTINGS_UI --> COMMON
-    NOTIF --> COMMON
-    CLIP --> COMMON
-    INDEXER --> COMMON
-    WALLPAPER --> COMMON
-    LOCK --> COMMON
-
-    LAUNCHER -->|"D-Bus client (runtime, not compile-time)"| INDEXER
-    LAUNCHER -->|"D-Bus client"| CLIP
-    LAUNCHER -->|"D-Bus client"| NOTIF
-    SETTINGS_UI -->|"D-Bus client"| SETTINGS
-    LOCK -->|"D-Bus client"| SESSION
-
-    style COMMON fill:#2d5a27,color:#fff
-    style COMP fill:#1a3a5c,color:#fff
-    style SESSION fill:#1a3a5c,color:#fff
-```
-
-**Dependency Rules:**
-- `src/common` has **zero** dependencies on other `src/` directories
-- `src/comp` has **zero** dependencies on `src/launcher` or any UI component
-- Compile-time dependencies are minimal — prefer runtime D-Bus communication
-- No circular dependencies between any source directories
-
----
-
-*Document End: 04_FOLDER_STRUCTURE.md*  
-*Next: 05_UI_UX_GUIDELINES.md*
+*Document End: `04_FOLDER_STRUCTURE.md`*  
+*Next: `05_UI_UX_GUIDELINES.md`*

@@ -24,14 +24,14 @@
 
 The Search Ranking Engine inside `tinexus-searchd` converts raw query strings into an ordered list of high-relevance search items in < 5 milliseconds.
 
-It turns Ctrl+K from a simple app launcher into an **intent-prediction interface**.
+It turns `Alt+Space` (`tinexus-launcher`) from a simple app launcher into an **intent-prediction interface**.
 
 ---
 
 ## 2. Scoring Architecture & Pipeline
 
 ```
-User Query ("fire")
+User Query ("term")
       │
       ▼
 ┌─────────────────────────┐

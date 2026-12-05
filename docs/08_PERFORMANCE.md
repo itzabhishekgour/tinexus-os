@@ -65,10 +65,10 @@ All performance targets are defined relative to these hardware tiers:
 
 | Tier | CPU | GPU | RAM | Disk |
 |---|---|---|---|---|
-| **T1 (High-end)** | AMD Ryzen 7 / Intel i7 (12th gen+) | RX 6600 / RTX 3060 | 16GB+ | NVMe SSD |
-| **T2 (Mid-range)** | AMD Ryzen 5 / Intel i5 (10th gen+) | Integrated: AMD 780M / Intel Iris Xe | 8GB | SATA SSD |
-| **T3 (Low-end)** | Intel Core i3 (8th gen) / ARM Cortex-A72 | Intel UHD 620 | 4GB | SATA SSD |
-| **T4 (Minimum)** | Intel Celeron / Raspberry Pi 4 | VideoCore VI | 2GB | MicroSD |
+| **T1 (High-end)** | 8-core desktop/workstation CPU (x86_64) | Dedicated GPU (Vulkan/GLES2) | 16GB+ | NVMe SSD |
+| **T2 (Mid-range)** | 6-core mobile/desktop CPU | Integrated GPU (Mesa DRM/KMS) | 8GB | SATA SSD |
+| **T3 (Low-end)** | 4-core CPU | Basic integrated GPU | 4GB | SATA SSD |
+| **T4 (Minimum)** | Dual/quad-core low-power CPU | Software fallback / Basic GLES2 | 2GB | eMMC / Flash |
 
 ### 2.2 Performance Target Matrix
 
@@ -127,12 +127,11 @@ All targets below are for **T2 hardware** (mid-range integrated GPU + SSD). T1 h
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.3 VRR (Variable Refresh Rate) Support
+### 3.3 VRR (Variable Refresh Rate) Support (Planned)
 
-Tinexus Shell will support VRR (FreeSync/G-Sync) in v1.1:
-- When VRR is enabled, the compositor renders frames as fast as possible
-- Frame rate adapts to content: idle desktop → lower rate (saves power), animation → 60-120fps
-- Minimum VRR rate: 40Hz (below this, fixed rate is used)
+Adaptive VRR (Variable Refresh Rate via DRM adaptive sync) is scoped as an enhancement for supported displays:
+- Frame rate adapts dynamically to content updates while preserving battery on idle desktops.
+- Minimum VRR threshold remains safely bounded (40 Hz minimum before falling back to fixed mode).
 
 ---
 
@@ -141,60 +140,47 @@ Tinexus Shell will support VRR (FreeSync/G-Sync) in v1.1:
 ### 4.1 Session Start Timeline
 
 ```
-0ms       Display manager hands off session (PAM auth complete)
-0ms       tinexus-session starts
+0ms       SDDM Wayland hands off session via tinexus-session-start (PAM auth complete)
+0ms       tinexus-serviced & tinexus-comp initialize session
 
-    ├── tinexus-settings: start + ready          target: 100ms
-    ├── tinexus-comp: start + Wayland socket up  target: 500ms (from settings ready)
-    ├── tinexus-wallpaper: connected + rendering target: +200ms (wallpaper visible)
-    │
-    │   [User sees wallpaper at ~800ms from login]
-    │
-    ├── tinexus-notif: start + D-Bus registered  target: +100ms (parallel)
-    ├── tinexus-clip: start + D-Bus registered   target: +100ms (parallel)
-    ├── tinexus-launcher: start + ready          target: +300ms (after compositor)
-    └── tinexus-indexer: start + index built     target: +500ms (background, non-blocking)
+    |-- tinexus-settings: start + ready             target: 100ms
+    |-- tinexus-comp: Wayland socket up (wayland-0) target: 500ms
+    |-- tinexus-wallpaper: connected + rendering    target: +200ms (wallpaper visible)
+    |-- tinexus-notifications & tinexus-clipd       target: +100ms (parallel)
+    |-- tinexus-searchd (+ tinexus_indexer)         target: +300ms (background index)
+    |-- tinexus-shell, tinexus-dock, launcher       target: +350ms (LayerShellQt ready)
 
-2000ms    ALL SERVICES READY (total from session handoff)
+~1500ms   ALL CORE SHELL SERVICES READY
 
-[Ctrl+K works at: ~1000ms — launcher ready before index complete]
-[Index available at: ~2000ms — search fully functional]
+[Alt+Space works immediately once launcher surface finishes initialization]
 ```
 
 ### 4.2 Startup Optimization Strategies
 
 **Compositor fast start:**
-- wlroots initializes DRM backend using saved display configuration
-- No display auto-detection delay (saved config is used immediately)
-- Wallpaper starts rendering before launcher is ready
+- `wlroots-0.19` initializes DRM backend using saved configuration cleanly
+- Wallpaper maps directly over Wayland SHM without Qt runtime initialization
 
-**Launcher fast start:**
-- QML precompiled to `.qmlc` bytecode at install time
-- App index loaded from disk cache (rebuilt incrementally on change)
-- Layer-shell surface created hidden (no open/close latency later)
-
-**Parallelization:**
-- tinexus-notif, tinexus-clip, tinexus-indexer all start in parallel after compositor
-- None of these block the compositor or launcher from being ready
+**Shell & Launcher fast start:**
+- QML surfaces (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`) stay pre-warmed as persistent layer-shell surfaces (`LauncherWindow.qml` toggles visibility instantaneously)
+- Search index lives in memory inside `tinexus-searchd` via `tinexus_indexer` (`ram_snapshot.cpp`)
 
 ---
 
 ## 5. Memory Budget
 
-### 5.1 Per-Component Memory Budget
+### 5.1 Per-Component Memory Targets
 
-| Component | Idle Target | Idle Hard Limit | Active Peak |
+| Component | Idle Target | Hard Limit | Active Peak |
 |---|---|---|---|
 | `tinexus-comp` | 45MB | 80MB | 120MB |
-| `tinexus-launcher` (hidden) | 35MB | 60MB | 80MB |
-| `tinexus-launcher` (open, searching) | — | — | 100MB |
-| `tinexus-notif` | 12MB | 25MB | 30MB |
-| `tinexus-settings` | 8MB | 20MB | 25MB |
-| `tinexus-session` | 5MB | 15MB | 20MB |
-| `tinexus-clip` | 8MB | 20MB | 25MB (50 entries loaded) |
-| `tinexus-indexer` | 15MB | 30MB | 40MB (10K apps indexed) |
-| `tinexus-wallpaper` | 20MB | 40MB | 60MB (4K texture in VRAM) |
-| **Total** | **148MB** | **290MB** | — |
+| `tinexus-serviced` / `tinexus-session` | 8MB | 20MB | 25MB |
+| `tinexus-searchd` | 15MB | 30MB | 45MB |
+| `tinexus-settings` / `notifications` / `clipd` | 20MB combined | 50MB | 65MB |
+| `tinexus-wallpaper` | 20MB | 40MB | 60MB |
+| `tinexus-launcher` (hidden) | 35MB | 60MB | 100MB (open+search) |
+| `tinexus-shell` / `tinexus-dock` | 60MB combined | 110MB | 140MB |
+| **Total Core + Shell** | **~203MB** | **~390MB** | -- |
 
 ### 5.2 Qt/QML Memory Footprint
 
@@ -286,51 +272,34 @@ Result: Idle desktop → 0 GPU work (no damage = no render)
         Full-screen animation → full frame damage (max GPU usage)
 ```
 
-wlroots provides built-in damage tracking. Tinexus Shell compositor must never disable it.
+wlroots provides built-in damage tracking (`damage_tracker.cpp`). The Tinexus compositor must never disable it.
 
 ---
 
-## 8. Search Latency Targets
+## 8. Search Latency Targets (`tinexus-searchd`)
 
 ### 8.1 Search Latency Budget
 
 ```
-User keystroke received
-    ↓ 0ms
-Input event to launcher controller
-    ↓ 2ms (event dispatch)
-Search manager receives query
-    ↓ 2ms (fan-out overhead)
-Providers execute in parallel:
-    AppProvider (trigram search):       ≤ 20ms (in-memory, cache-hot)
-    SystemActionsProvider:              ≤  1ms (tiny list, linear scan)
-    CalculatorProvider:                 ≤  2ms (expression parse + eval)
-    ↓ ≤ 20ms (bottleneck = AppProvider)
-Result collection + ranking:           ≤  5ms
-Signal to QML:                         ≤  1ms
-QML render (first 5 results):          ≤  8ms (one frame)
-    ↓ ≤ 36ms total
+User keystroke in tinexus-launcher
+    | 0ms
+LauncherBridge debounces & dispatches query to tinexus-searchd
+    | <= 2ms
+Provider fan-out in tinexus-searchd:
+    AppProvider (tinexus_indexer RAM snapshot):  <= 20ms
+    SystemProvider:                              <=  1ms
+    CalculatorProvider:                          <=  2ms
+    |
+RankingPipeline (trigram + prefix + recency):    <=  5ms
+    |
+QML render update (LauncherWindow.qml):          <=  8ms (one frame)
 
-Target: ≤ 50ms from keystroke to results visible
+Target: <= 50ms from keystroke to ranked results visible
 ```
 
 ### 8.2 Search Cache Strategy
 
-The app search index is maintained in RAM at all times:
-
-```
-tinexus-indexer:
-  Startup: Load .desktop files → build trigram index → store in memory
-  Change: inotify triggers incremental update (< 50ms per file)
-  
-tinexus-launcher (local cache):
-  On first search: Request index snapshot from tinexus-indexer via D-Bus
-  Cache in local memory: ~5MB (full index snapshot)
-  Invalidate: when IndexUpdated D-Bus signal received from indexer
-  
-Benefit: App search does NOT require D-Bus call after first query
-         → AppProvider search is purely in-process after warmup
-```
+`tinexus_indexer` parses `.desktop` files into an in-memory snapshot owned by `tinexus-searchd`, eliminating blocking disk scans during interactive typing.
 
 ### 8.3 Debouncing
 
@@ -367,8 +336,8 @@ Animation frame budget allocation:
 |---|---|---|
 | T1/T2 (dedicated GPU) | Full | All animations, blur, stagger |
 | T2 (integrated GPU) | Full (auto) | Monitor GPU frame time; reduce if needed |
-| T3 (old integrated) | Reduced | Shorter durations, no stagger |
-| T4 (RPi/embedded) | Minimal | No blur, instant transitions |
+| T3 (older integrated GPU) | Reduced | Shorter durations, no stagger |
+| T4 (minimal/software) | Minimal | No blur, instant transitions |
 
 Auto-detection: If any of the last 60 frames exceeded 16ms, step down one tier. If 300 consecutive frames are under 14ms, step up one tier.
 
@@ -402,8 +371,8 @@ From Enter key in launcher to app window visible:
 ~100ms  Compositor maps window
 ~110ms  Window appears on screen
 
-Total: ~110ms for terminal (Alacritty)
-       ~1200ms for browser (Firefox cold start)
+Total: ~110ms for native terminal (`tinexus-terminal`)
+       ~1200ms for full web browser cold start
 ```
 
 ### 10.2 App Launch Optimization
@@ -557,15 +526,9 @@ Icon cache:
 
 ## 14. Rendering Optimization
 
-### 14.1 Launcher Blur Optimization
+### 14.1 Compositor Dual-Kawase Backdrop Blur
 
-Backdrop blur is computationally expensive. Strategy:
-
-1. **Compositor provides snapshot:** When the launcher opens, the compositor takes a screenshot of the area behind the launcher (using `zwlr_screencopy_v1`) and passes it to the launcher.
-2. **Launcher blurs the snapshot:** The launcher applies blur to the static snapshot, not the live compositor output.
-3. **Update on significant change:** If the content behind the launcher changes significantly (e.g., a window moves), request a new snapshot.
-
-This is more efficient than live blur (which requires the compositor to blur every frame).
+`JellyFluid.qml` panels (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`) request hardware-accelerated Dual-Kawase blur (`blurAmount >= 22px`) via `WaylandBlurHelper` and the `org-kde-kwin-blur` Wayland protocol handled inside `src/comp/surface/blur_manager.cpp`. This keeps backdrop blur inside the GPU compositor pass without requiring per-frame screencopy readbacks to clients.
 
 ### 14.2 QML Layer Optimization
 
@@ -599,52 +562,20 @@ Benefits:
 
 ## 15. Performance Measurement Infrastructure
 
-### 15.1 Built-in Metrics
+### 15.1 Compositor & Service Diagnostics
 
-Every Tinexus Shell process exposes metrics via D-Bus:
+`tools/tinexus-comp-inspector/` and structured journal metrics expose frame cadence, damage statistics, and live client tracking.
 
-```xml
-<interface name="io.Tinexus Shell.Metrics">
-  <method name="GetMetrics">
-    <arg name="metrics" type="a{sv}" direction="out"/>
-    <!-- Includes: ram_bytes, cpu_percent_1s, cpu_percent_60s -->
-  </method>
-</interface>
-```
+### 15.2 Active Benchmark Tools (`tools/`)
 
-The compositor exposes additional metrics:
-- `frame_time_ms_avg` — Average frame time
-- `frame_time_ms_p99` — 99th percentile frame time
-- `dropped_frames_total` — Total dropped frames since start
-- `damage_area_percent_avg` — Average percent of screen damaged per frame
-
-### 15.2 Performance Test Suite
-
-Located in `tests/performance/`:
-
-| Benchmark | Measures | Target |
+| Benchmark Binary / Source | Measures | Target |
 |---|---|---|
-| `bench_search_latency` | Time from query to results | ≤50ms at P95 |
-| `bench_launcher_open` | Time from signal to surface visible | ≤100ms at P95 |
-| `bench_index_build` | Time to build full app index | ≤500ms |
-| `bench_compositor_frame` | Frame time under load | ≤16.67ms at P99 |
-| `bench_wallpaper_load` | Time to decode + display wallpaper | ≤800ms |
+| `tools/tinexus-search-bench.cpp` | Ranking pipeline & trigram query throughput | `<= 5ms` ranking / `<= 50ms` P95 |
+| `tools/bench_launcher_open.cpp` | Launcher activation & surface ready latency | `<= 80ms` P95 |
 
-### 15.3 Continuous Performance Monitoring in CI
+### 15.3 Regression Discipline
 
-```yaml
-# .github/workflows/ci.yml (performance step)
-- name: Run Performance Benchmarks
-  run: |
-    ./build/tests/performance/bench_search_latency --benchmark_format=json > perf_results.json
-    
-- name: Check Performance Regression
-  run: |
-    python3 scripts/check_perf_regression.py \
-      --baseline perf_baseline.json \
-      --current perf_results.json \
-      --threshold 10  # Fail if any metric regresses by >10%
-```
+Performance regressions > 10% measured on reference benchmarks must be investigated before merging frame-critical or search-critical changes.
 
 ---
 
@@ -680,29 +611,24 @@ Baselines are updated only when a deliberate performance improvement is made and
 |---|---|---|
 | `perf record` + `hotspot` | CPU profiling, hotspot identification | `perf record -g ./tinexus-comp` |
 | `gpuvis` | GPU frame timeline | Trace GPU events |
-| `sysprof` | System-wide profiling | GUI-based, integrates with GNOME (usable standalone) |
+| `sysprof` | System-wide profiling | Standalone system stack sampler |
 | `heaptrack` | Memory heap profiling | `heaptrack ./tinexus-launcher` |
 | `valgrind --tool=massif` | Memory usage over time | For memory budgeting |
-| `qt-creator profiler` | QML animation frame profiling | Best for QML performance |
-| `weston-debug` (wlroots equivalent) | Compositor frame timing | wlroots debug output |
+| QML Profiler | QML animation frame profiling | Best for QML performance |
+| `tinexus-comp-inspector` | Compositor surface & protocol state | `tools/tinexus-comp-inspector/` |
 
 ### 17.2 Compositor Frame Profiling
 
-Enable compositor frame timing with an environment variable:
+Inspect frame cadence and compositor health with `tinexus-comp-inspector` and journal logs:
 
 ```bash
-Tinexus Shell_FRAME_DEBUG=1 tinexus-comp
-# Outputs per-frame timing to stderr:
-# [FRAME] 16.2ms | damage: 12% | GPU: 8.1ms | queued: 1
+./build/debug/bin/tinexus-comp-inspector
 ```
 
-### 17.3 Search Profiling
+### 17.3 Search Benchmark Profiling
 
 ```bash
-# Launcher search profiling mode
-Tinexus Shell_SEARCH_DEBUG=1 tinexus-launcher
-# Output:
-# [SEARCH] query="fire" total=34ms app=28ms sys=1ms calc=0ms rank=5ms
+./build/debug/bin/tinexus-search-bench
 ```
 
 ---

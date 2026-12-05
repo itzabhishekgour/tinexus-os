@@ -1,125 +1,137 @@
-# Tinexus OS (Aura)
+<p align="center">
+  <img src="assets/logo/tinexus-logo-256.png" alt="Tinexus OS Logo" width="128" height="128" />
+</p>
 
-> **An Ubuntu-based Linux Distribution featuring a custom C++20 / wlroots Wayland Compositor (`tinexus-comp`) and a native Qt 6 / QML Desktop Environment (`JellyFluid`).**
+<h1 align="center">Tinexus OS ("Aura")</h1>
 
-```
-"Everything starts with simplicity."
-```
-
----
-
-## 🌟 Overview
-
-**Tinexus OS ("Aura")** is an Ubuntu-based Linux desktop distribution (`ID_LIKE=ubuntu`) built around a custom-engineered Wayland stack:
-
-- **Base Operating System**: Ubuntu (`resolute` minbase) with `systemd` (PID 1), `udev`, `seatd`, `NetworkManager`, `BlueZ`, `PipeWire` / `WirePlumber`, `UPower`, `Polkit`, `GNOME Keyring`, `udisks2` / `udiskie`, `dpkg` / `apt`, and the `Calamares` system installer.
-- **Custom Wayland Compositor (`tinexus-comp`)**: Written in C++20 on top of `wlroots-0.19` (`wlr_scene`, `xdg_shell`, `wlr_layer_shell_v1`, `wlr_session_lock_v1`, `wlr_screencopy_v1`, `wlr_linux_dmabuf_v1`, `libinput`, and `XWayland`).
-- **Native Qt 6 / QML Desktop Environment (`JellyFluid`)**: Layer-shell top bar & control center (`tinexus-shell`), floating application dock (`tinexus-dock`), `Ctrl+K` command palette (`tinexus-launcher`), PAM lock screen (`tinexus-lock`), Polkit agent (`tinexus-polkit-agent`), and first-party desktop apps.
+<p align="center">
+  <strong>Wayland-native Linux desktop platform built in C++20, <code>wlroots</code>, and Qt 6 / QML on an Ubuntu base.</strong><br/>
+  C++20 Core Daemons (<code>GPL-2.0-or-later</code>) &bull; Apache-2.0 SDK &amp; Protocols &bull; Wayland Desktop Shell (<code>JellyFluid</code> UI)
+</p>
 
 ---
 
-## 🚦 Component Architecture & Status
+## Project Philosophy
 
-| Component | Tech Stack | Role |
-|---|---|---|
-| **Wayland Compositor (`tinexus-comp`)** | C++20 + `wlroots-0.19` + `libinput` | DRM/KMS & Wayland compositor, SSD/CSD framing, workspaces, animations, gestures, single `Super` tap App Grid & XWayland |
-| **Desktop Shell (`tinexus-shell`)** | C++20 + Qt 6 / QML + `LayerShellQt` | Top bar, Aura notch/capsule, calendar, quick settings, cylindrical Stage & 2-row App Grid Overview (`Super`), brightness/audio/Wi-Fi flyouts |
-| **Application Dock (`tinexus-dock`)** | C++20 + Qt 6 / QML + `wlr-foreign-toplevel` | Magnification dock, running window tracking, stacks, drag-and-drop, trash |
-| **Command Palette (`tinexus-launcher`)** | C++20 + Qt 6 / QML + `LayerShellQt` | `Ctrl+K` fuzzy launcher, calculator, settings/file search, web fallback |
-| **Clipboard Daemon (`tinexus-clipd`)** | C++20 + `wlr-data-control-v1` + `sd-bus` | `Super+V` clipboard history popover, persistence across app exit & bounded `io.tinexus.shell.Clipboard` history |
-| **Lock Screen (`tinexus-lock`)** | C++20 + Qt 6 / QML + `libpam` | Layer-shell overlay lock screen using real `pam_unix.so` authentication (`@include common-auth`) |
-| **Polkit Agent (`tinexus-polkit-agent`)** | C++20 + Qt 6 / QML + `PolkitQt6` | Native Wayland PolicyKit authentication prompt |
-| **Session & Watchdog (`tinexus-session`, `tinexus-serviced`)** | C++20 + `sd-bus` | Launches PipeWire/WirePlumber, portals, keyring, desktop components, heartbeat & power-profile shims |
-| **Search & Indexer (`tinexus-searchd`)** | C++20 + SQLite + IPC | `.desktop` indexing, frecency ranking pipeline, calculator & system providers |
-| **Settings (`tinexus-settings`, `tinexus-settings-ui`)** | C++20 + Qt 6 / QML + TOML | Display, audio, NetworkManager Wi-Fi, Bluetooth, personalization, users (`useradd`), power profiles |
-| **File Manager (`tinexus-files`)** | C++20 + Qt 6 / QML | Directory browser, async file operations, conflict resolution, USB eject, trash, tags, thumbnails |
-| **System Monitor (`tinexus-monitor`)** | C++20 + Qt 6 / QML | `/proc` CPU/RAM/disk/network/GPU telemetry, process tree, signal controls |
-| **Terminal (`tinexus-terminal`)** | C++20 + Qt 6 / QML + `libvterm` | Native PTY (`posix_openpt`/`fork`/`execvp`) terminal emulator |
-| **First-Party Utilities** | C++20 + Qt 6 / QML | `tinexus-about`, `tinexus-calc`, `tinexus-edit`, `tinexus-photos`, `tinexus-wallpaper`, `tinexus-notifications`, `tinexus-screenshot`, `tinexus-splash` |
-| **Crypto Guard (`tinexus-guard`)** | C++20 + OpenSSL | Ed25519 signature generation/verification and SHA-256 hashing |
+**"Everything starts with simplicity."**
 
-```
-Tinexus OS ("Aura") Stack
-┌────────────────────────────────────────────────────────────────────────┐
-│              JellyFluid Desktop Environment (Qt 6 / QML)               │
-│  [tinexus-shell] [tinexus-dock] [tinexus-launcher] [tinexus-lock]      │
-│  [tinexus-files] [tinexus-settings-ui] [tinexus-monitor] [terminal]    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ D-Bus (io.tinexus.shell.*) / LayerShellQt
-┌───────────────────────────────────▼────────────────────────────────────┐
-│        Session & Core Daemons (C++20 under systemd user/system)        │
-│  [tinexus-serviced] [tinexus-session] [tinexus-searchd] [settings]     │
-│  [tinexus-clipd] [tinexus-notifications] [PipeWire] [Portals] [Polkit] │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Wayland / wlroots-0.19
-┌───────────────────────────────────▼────────────────────────────────────┐
-│               tinexus-comp (C++20 / wlroots Compositor)                │
-├────────────────────────────────────────────────────────────────────────┤
-│  Ubuntu Linux Base (systemd PID 1, udev, seatd, NetworkManager, Mesa)  │
-│                       Linux Kernel & DRM/KMS                           │
-└────────────────────────────────────────────────────────────────────────┘
-```
+Tinexus OS is an independent desktop operating system distribution centered on a lightweight custom Wayland compositor (`tinexus-comp`), a multi-process supervision tree (`tinexus-serviced`), an intent-driven command palette (`Alt+Space`), and a unified hardware-accelerated QML visual language (`JellyFluid`).
+
+Core principles:
+- **Strict Process Isolation:** The compositor, supervision tree, search engine, clipboard daemon, notifications, settings daemon, and Qt 6 / QML desktop shells run in separate processes with least-privilege boundaries.
+- **Qt-Free Core Daemons:** `tinexus-comp`, `tinexus-serviced`, `tinexus-searchd`, `tinexus-settings`, `tinexus-notifications`, `tinexus-clipd`, `tinexus-wallpaper`, `tinexus-session`, `tinexus-guard`, and `tinexus-screenshot` are written in pure C++20 without Qt dependencies.
+- **Hardware-Accelerated Qt 6 / QML Desktop:** Interactive shell surfaces (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, `tinexus-lock`, `tinexus-polkit-agent`, `tinexus-screencast-chooser`) and core desktop applications leverage Qt Quick (Qt RHI), `LayerShellQt`, and Dual-Kawase compositor backdrop blur.
+- **Zero Telemetry:** No analytics, crash uploaders, or background network telemetry inside core platform binaries.
 
 ---
 
-## 💿 Live & Installable Hybrid ISO
+## Implemented Architecture & Workspace Layout
 
-Tinexus OS ships as a BIOS + UEFI hybrid bootable ISO built on Ubuntu (`resolute`) with an OverlayFS live rootfs, `tinexus-splash` early framebuffer boot screen, and `Calamares` bare-metal installer:
+| Layer | Binary / Directory | Tech Stack | Role |
+|---|---|---|---|
+| **Compositor** | `tinexus-comp` (`src/comp/`) | C++20, `wlroots-0.19`, DRM/GBM/EGL/Vulkan, `xkbcommon`, `libinput`, `XWayland` | Wayland compositor, damage tracking, Dual-Kawase blur, workspace management, server-side decorations (`SSD`), and shortcut routing. |
+| **Platform Core Daemons** | `tinexus-serviced`, `tinexus-session`, `tinexus-searchd`, `tinexus-settings`, `tinexus-notifications`, `tinexus-clipd`, `tinexus-wallpaper`, `tinexus-guard`, `tinexus-screenshot`, `tinexus-splash`, `tinexus-ipcd` | Pure C++20, `sd-bus`, POSIX Sockets/SHM, `OpenSSL::Crypto`, `stb_image.h` | Supervision tree, XDG/systemd session orchestration, local trigram/prefix search ranking, TOML atomic config persistence, notifications, Wayland clipboard persistence (`wlr-data-control`), dynamic wallpapers, and Ed25519 signing/verification. |
+| **Desktop Shell Pillars** | `tinexus-shell` (`src/shell/`), `tinexus-dock` (`src/dock/`), `tinexus-launcher` (`src/launcher/`) | C++20, Qt 6 / QML, `LayerShellQt` | Top bar (`TopBar`, `AuraStatusCapsule`, quick control flyouts, notification center, clipboard popover, `AppGridOverview`, `AltTabHudWindow`), floating application dock (`Stacks`, toplevel tracking), and `Alt+Space` command palette. |
+| **Security & Login UI** | `tinexus-lock`, `tinexus-switch-login` (`src/lock/`), `tinexus-polkit-agent` (`src/polkit-agent/`), `tinexus-screencast-chooser` (`src/screencast-chooser/`), SDDM Greeter (`data/sddm/`) | C++20, Qt 6 / QML, `LayerShellQt`, `Linux-PAM`, `PolkitQt6-1` | Wayland session lock (`ext-session-lock-v1`), SDDM Wayland greeter, privilege escalation agent, and PipeWire screencast selector. |
+| **First-Party Apps** | `tinexus-files`, `tinexus-terminal`, `tinexus-monitor`, `tinexus-settings-ui`, `tinexus-about`, `tinexus-edit`, `tinexus-photos`, `tinexus-calc`, `tinexus-user-admin` | C++20, Qt 6 / QML (`libvterm` for Terminal) | Core file browser, GPU/PTY terminal emulator, system/process monitor, unified system settings, hardware/OS profiler, text editor, image viewer, and calculator. |
+| **Libraries, SDK & Protocols** | `src/common/`, `src/indexer/`, `sdk/`, `protocols/` | C++20 (`Apache-2.0`), Wayland XML | Shared OS/IPC/UI helpers (`libtinexus_common`), `.desktop` parser, developer SDK (`libtinexus-sdk`), and custom Wayland protocols (`tinexus-*-v1.xml`). |
+| **Installer, Packaging & Tools** | `data/calamares/`, `tools/package_tinexus_debs.sh`, `tools/build_apt_repo.sh`, `tools/build_release_iso.sh`, `tools/tinexusctl/`, `tools/tinexus-comp-inspector/` | Calamares (`GPL-3.0+`), `dpkg-deb`, `apt-ftparchive`, GRUB2, Bash | Live/installed hybrid UEFI+BIOS ISO builder, Calamares + theme-aware `tinexus-installer`, modular `.deb` packager, and signed static APT repository generator. |
 
-- **Boot Support**: Dual **UEFI (x86_64)** + **Legacy BIOS (El Torito / Hybrid MBR)**
-- **Live ISO Credentials**: Username `tinexus` / Password `tinexus` (pre-configured for live session & `tinexus-lock`)
-- **Hardware Support**: Intel/AMD/VirtIO DRM/KMS, SOF/HDA audio, MediaTek/Intel/Realtek Wi-Fi firmware, USB/NVMe storage
-- **Build Scripts**:
-  - `tools/build_release_iso.sh` — Full reproducible from-scratch Ubuntu minbase + Tinexus `.deb` ISO builder
-  - `tools/package_tinexus_debs.sh` — Builds `tinexus-core`, `tinexus-compositor`, `tinexus-desktop`, and `tinexus-apps` `.deb` packages
-  - `tools/update_system_iso.sh` — Fast incremental ISO updater for local iteration
+---
+
+## Primary Keyboard & Shell Interactions
+
+Configured via `src/comp/input/shortcut_engine.cpp` and `~/.config/tinexus/shortcuts.toml`:
+
+- `Alt+Space`: Toggle `tinexus-launcher` command palette (apps, system actions, inline calculator)
+- Single `Super` key tap: Toggle `AppGridOverview` launcher grid
+- `Super+Tab`: Toggle Task View / workspace & window overview
+- `Alt+Tab` / `Alt+Shift+Tab`: Interactive MRU window switcher HUD (`AltTabHudWindow`)
+- `Super+V`: Toggle clipboard history popover (`tinexus-clipd`)
+- `Super+L`: Lock Wayland session (`tinexus-lock`)
+- `Super+1..9` / `Super+Ctrl+Left|Right`: Switch virtual workspaces
+- `Super+Left|Right|Up|Down|F`: Snap, maximize, restore, and fullscreen active window
+- `Super+Return` / `Super+E`: Launch `tinexus-terminal` / `tinexus-files`
+- `Print` / `Shift+Print` (`Super+Shift+3|4`): Fullscreen or interactive region screenshot (`tinexus-screenshot`)
+
+---
+
+## Scope & Roadmap Status
+
+### Currently Implemented
+- `wlroots-0.19` Wayland compositor with `XWayland` rootless support and Dual-Kawase blur (`org-kde-kwin-blur`)
+- SDDM Wayland greeter and `tinexus-session-start` startup pipeline
+- Calamares graphical OS installer with Tinexus branding and Light/Dark theme synchronization
+- Three-pillar Qt 6 / QML desktop (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`) built on `JellyFluid` design tokens (`Tinexus Daylight` / `Tinexus Dusk`)
+- First-party desktop app suite (`files`, `terminal`, `monitor`, `settings-ui`, `about`, `editor`, `photos`, `calc`)
+- Modular `.deb` package generation (`tinexus-core`, `tinexus-compositor`, `tinexus-desktop`, `tinexus-apps`) and GPG-signed APT update repository tooling (`tools/build_apt_repo.sh`, `AptUpdateDialog.qml`)
+
+### Future Scope (Planned -- Not Yet Built)
+- **Tinexus App Store (`tinexus-store`) & Flatpak Integration:** Graphical application storefront backed by `Flatpak` / Flathub for sandboxed third-party app discovery and installation. (`src/store/` does not exist yet; current desktop search/launcher resolvers already include readiness hooks for Flatpak `.desktop` exports and AppImage execution via `tx-appimage`.)
+- **Out-of-Process Plugin Runtime Expansion:** Full seccomp-BPF sandboxed plugin gallery consuming `sdk/` (`libtinexus-sdk.so`).
+
+---
+
+## Building From Source (Ubuntu 24.04+ / Resolute)
+
+Configure and compile out-of-tree using CMake (`3.28+`) and `Ninja`:
 
 ```bash
-# Build the hybrid ISO from scratch (on Linux host with debootstrap & xorriso)
+# Configure using strict Debug / CI presets or Release preset (see CMakePresets.json)
+cmake --preset debug
+cmake --build --preset debug -j"$(nproc)"
+
+# Run the unit test suite
+ctest --test-dir build/debug --output-on-failure -R "unit_test_|test_"
+```
+
+Key build options in `CMakeLists.txt`:
+- `TINEXUS_ENABLE_SANITIZERS` (Address + Undefined sanitizers in `ci` preset)
+- `TINEXUS_WARNINGS_AS_ERRORS` (`-Wall -Wextra -Wpedantic` strict gate)
+- `TINEXUS_BUILD_QT_APPS` (toggle Qt 6 UI executables; `ON` by default)
+- `ENABLE_LEGACY_IPCD` (legacy socket broker beside standardized `io.tinexus.shell.*` D-Bus interfaces)
+
+### Packaging & Bootable ISO Generation
+
+```bash
+# Build modular .deb packages (tinexus-core, tinexus-compositor, tinexus-desktop, tinexus-apps)
+bash tools/package_tinexus_debs.sh
+
+# Build a GPG-signed static APT repository under build/apt-repo/
+VERSION=1.0.1 TINEXUS_GPG_KEY="team@tinexus.org" bash tools/build_apt_repo.sh
+
+# Build hybrid UEFI + BIOS bootable ISO (requires root/chroot build host)
 sudo bash tools/build_release_iso.sh
-
-# Boot in QEMU
-qemu-system-x86_64 -enable-kvm -m 4G -cdrom build/Tinexus-x86_64.iso -boot d -vga virtio
 ```
+
+See [docs/09_BUILD_SYSTEM.md](docs/09_BUILD_SYSTEM.md) for complete build dependencies and chroot workflow details.
 
 ---
 
-## 🛠️ Building From Source
+## Documentation Index
 
-### Prerequisites (Ubuntu / Debian)
-```bash
-sudo apt update && sudo apt install -y \
-    build-essential cmake ninja-build pkg-config git \
-    libwlroots-0.19-dev libwayland-dev wayland-protocols \
-    libdrm-dev libvulkan-dev libgbm-dev libegl-dev libgles2-mesa-dev \
-    libpixman-1-dev libxkbcommon-dev libinput-dev libpam0g-dev \
-    libsystemd-dev libsqlite3-dev libssl-dev libvterm-dev \
-    qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-dev \
-    liblayershellqtinterface-dev libpolkit-qt6-1-dev \
-    xorriso squashfs-tools grub-efi-amd64-bin grub-pc-bin dosfstools mtools
-```
-
-### Build & Test
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-ctest --test-dir build --output-on-failure
-```
+Engineering specifications live under [`docs/`](docs/):
+- **Architecture & Vision:** [`00_ARCHITECTURE_REVIEW.md`](docs/00_ARCHITECTURE_REVIEW.md), [`01_VISION.md`](docs/01_VISION.md), [`02_REQUIREMENTS.md`](docs/02_REQUIREMENTS.md), [`03_SYSTEM_ARCHITECTURE.md`](docs/03_SYSTEM_ARCHITECTURE.md), [`04_FOLDER_STRUCTURE.md`](docs/04_FOLDER_STRUCTURE.md)
+- **Design & Subsystems:** [`05_UI_UX_GUIDELINES.md`](docs/05_UI_UX_GUIDELINES.md), [`06_COMPONENT_DESIGN.md`](docs/06_COMPONENT_DESIGN.md), [`07_SECURITY.md`](docs/07_SECURITY.md), [`08_PERFORMANCE.md`](docs/08_PERFORMANCE.md), [`09_BUILD_SYSTEM.md`](docs/09_BUILD_SYSTEM.md), [`10_ROADMAP.md`](docs/10_ROADMAP.md)
+- **Protocols, IPC, SDK & Operations:** [`10b_GLIBC_BASELINE.md`](docs/10b_GLIBC_BASELINE.md), [`11_IPC_STRATEGY.md`](docs/11_IPC_STRATEGY.md), [`12_TESTING_STRATEGY.md`](docs/12_TESTING_STRATEGY.md), [`13_MEMORY_STRATEGY.md`](docs/13_MEMORY_STRATEGY.md), [`14_WAYLAND_PROTOCOLS.md`](docs/14_WAYLAND_PROTOCOLS.md), [`15_PLUGIN_SDK.md`](docs/15_PLUGIN_SDK.md), [`16_CONFIGURATION_SPEC.md`](docs/16_CONFIGURATION_SPEC.md), [`17_CRASH_RECOVERY.md`](docs/17_CRASH_RECOVERY.md), [`18_GOVERNANCE.md`](docs/18_GOVERNANCE.md), [`19_ABI_POLICY.md`](docs/19_ABI_POLICY.md), [`20_THREAD_MODEL.md`](docs/20_THREAD_MODEL.md), [`21_SEARCH_RANKING.md`](docs/21_SEARCH_RANKING.md)
+- **Decision Records & Licensing:** [`docs/adr/`](docs/adr/README.md), [`THIRD_PARTY_LICENSES.md`](docs/THIRD_PARTY_LICENSES.md)
+- **Historical Archive (Superseded):** [`22_LIBTXUI_SPECIFICATION.md`](docs/22_LIBTXUI_SPECIFICATION.md), [`23_ADR_UI_FOUNDATION_FREEZE.md`](docs/23_ADR_UI_FOUNDATION_FREEZE.md), [`docs/audit/TXUI_AUDIT_2026-09.md`](docs/audit/TXUI_AUDIT_2026-09.md)
 
 ---
 
-## 🤝 Contributing & Security
+## Contributing & Security
 
-- Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) before opening a PR at [`https://github.com/itzabhishekgour/TinexusShell`](https://github.com/itzabhishekgour/TinexusShell).
-- Report security issues privately via [`SECURITY.md`](SECURITY.md).
+- Contribution workflow & coding standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Agent engineering rules: [`AGENTS.md`](AGENTS.md)
+- Vulnerability reporting & security boundaries: [`SECURITY.md`](SECURITY.md)
 
 ---
 
-## 📜 License
+## Licensing & Third-Party Attribution
 
-Tinexus OS uses a **per-component license split**:
-- Core platform components, compositor, daemons & applications: **GPL-2.0-or-later** ([LICENSE-GPL-2.0](LICENSE-GPL-2.0))
-- SDK, shared libraries, and Tinexus-authored protocols: **Apache-2.0** ([LICENSE-Apache-2.0](LICENSE-Apache-2.0))
-- Third-party Ubuntu packages, protocol XMLs, and fonts retain their upstream licenses.
+Tinexus Platform uses a per-directory open-source license split documented in [`LICENSE`](LICENSE):
+- **Core platform daemons, compositor, shell, desktop apps, and tooling:** `GPL-2.0-or-later` (see [`LICENSE-GPL-2.0`](LICENSE-GPL-2.0)).
+- **Shared SDKs (`sdk/`, `src/sdk/`, `src/common/`, `src/indexer/`) and Tinexus Wayland protocols (`protocols/tinexus-*-v1.xml`):** `Apache-2.0` (see [`LICENSE-Apache-2.0`](LICENSE-Apache-2.0)).
+- **Third-Party Software, Upstream Base, and ISO Redistribution Compliance:** Complete library, protocol, font, firmware, and base OS licensing matrix in [`docs/THIRD_PARTY_LICENSES.md`](docs/THIRD_PARTY_LICENSES.md).
 
-See [LICENSE](LICENSE) for the exact directory-to-license mapping.
+Tinexus OS is an independent open-source distribution built upon the Linux kernel and Ubuntu base packages. Linux is a registered trademark of Linus Torvalds. Ubuntu is a registered trademark of Canonical Ltd.; Tinexus OS is not affiliated with, sponsored by, or endorsed by Canonical Ltd.

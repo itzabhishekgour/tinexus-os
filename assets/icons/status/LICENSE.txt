@@ -1,0 +1,15 @@
+Tinexus Status Symbolic Icons — Licensing Notice
+===============================================
+
+Copyright (c) 2026 Abhishek Gour.
+
+All 66 symbolic 24x24 SVG icons located in `assets/icons/status/` were authored
+for Tinexus OS ("Aura") using standard freedesktop.org icon naming conventions
+for TopBar, control flyouts, and quick-status indicators.
+
+License: GNU General Public License, version 2 or any later version
+(SPDX: GPL-2.0-or-later), see root `LICENSE` and `LICENSE-GPL-2.0`.
+
+Note: System application and fallback icon themes installed in the OS image
+(such as `papirus-icon-theme` / `hicolor-icon-theme`) retain their own
+upstream licenses documented in `docs/THIRD_PARTY_LICENSES.md`.

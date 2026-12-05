@@ -1,48 +1,36 @@
-# Tinexus Shell — UI/UX Design Guidelines
+# Tinexus Platform -- UI/UX Design Guidelines (`JellyFluid`)
 
-> **Document:** 05_UI_UX_GUIDELINES.md  
-> **Version:** 1.1.0  
-> **Status:** ACTIVE (supersedes v1.0.0 FROZEN)  
-> **Previous Version:** 1.0.0 (FROZEN — archived in git history)  
-> **Classification:** Public — Open Source  
-> **Depends on:** 01_VISION.md, 03_SYSTEM_ARCHITECTURE.md  
-> **Design System:** Tinexus JellyFluid Desktop Design Specification
+> **Document:** `05_UI_UX_GUIDELINES.md`  
+> **Version:** 2.0.0  
+> **Status:** `[CURRENT]` (supersedes v1.0.0 and v1.1.0)  
+> **Classification:** Public -- Open Source  
+> **Depends on:** `01_VISION.md`, `03_SYSTEM_ARCHITECTURE.md`  
+> **Design System:** Tinexus `JellyFluid` Desktop Design Specification (`src/common/qml/Theme.qml`, `JellyFluid.qml`)
 
 ---
 
-## § 0 — CHANGELOG (v1.0.0 → v1.1.0)
+## 0. Design Changelog (`v1.1.0` -> `v2.0.0`)
 
-> **Policy:** The v1.0.0 doc was FROZEN. This version (v1.1.0) is an **additive** update.  
-> No v1.0.0 sections have been removed or silently overwritten. All additions are clearly  
-> marked with `[NEW in v1.1.0]` in their section headings. HIG references cite the  
-> specific section that inspired each change.
+> **Policy:** The v2.0.0 specification aligns UI/UX tokens and desktop surface contracts directly with the Qt 6 / QML + `LayerShellQt` production codebase (`Tinexus Daylight` light mode, `Tinexus Dusk` dark mode, 6-swatch accent system, `JellyFluid` compositor blur materials, TopBar/Dock/Launcher pillars).
 
-### What Changed
+### What Changed in Production UI (`src/common/qml/`)
 
-| § | Change | HIG Justification | Impact |
+| Section | Change | Rationale | Impact |
 |---|---|---|---|
-| §1.2 | Added "Material" to design vocabulary | HIG: named surface presets | Minor vocabulary addition |
-| §2.2 | Added `material.*` tokens to dark theme | HIG: "Materials" page | New token namespace — additive |
-| §2.3 | Added `material.*` tokens to light theme | HIG: "Materials" page | New token namespace — additive |
-| §2.4 | Added `material.*` rows to semantic usage table | Extends §2.2 | Additive |
-| §2.6 | **NEW** Design Token Reconciliation Table | JellyFluid semantic surface mapping | Reference only |
-| §2.7 | **NEW** Semantic Color Audit result | HIG: "Color — avoid purely decorative color" | Confirms existing QML is clean |
-| §6.4 | **NEW** Materials System (5 named materials) | HIG: "Materials" | New `material.*` token namespace |
-| §6.5 | **NEW** Material Fallback Hierarchy | HIG: "Materials — Accessibility" | Clarifies degradation path |
-| §6.6 | **NEW** Sidebar Vibrancy Decision (opaque) | HIG: "Sidebars" | Documents deliberate rejection |
-| §16.2 | Added `[material]` section to theme TOML spec | Extends §6.4 | Additive |
-| §19 | **NEW** JellyFluid UI Pattern Reference section | Cross-surface alignment | Non-binding reference |
+| Sec 1.2 | Standardized `JellyFluid` material vocabulary | Five named surface presets | Core visual token contract |
+| Sec 2 | Aligned themes to `Tinexus Daylight` & `Tinexus Dusk` | Verified in `src/common/qml/Theme.qml` | High contrast warm stone/umber bases |
+| Sec 2.6 | Audited `material.*` semantic tokens | Clean surface hierarchy | Reference & QML compliance |
+| Sec 6.4 | Formalized `JellyFluid` blur (`>= 22px` Dual-Kawase) | Compositor `org-kde-kwin-blur` acceleration | Shell, Dock, Launcher, Popovers |
+| Sec 10 | Updated global shortcuts (`Alt+Space`, `Super`, `Super+Tab`) | Avoid IDE/browser `Ctrl+K` collisions | Canonical desktop navigation |
 
-### What Was NOT Changed (and Why)
+### Key Design Decisions Preserved
 
 | Topic | Decision | Rationale |
 |---|---|---|
-| Accent color `#6B8CEF` | **Kept unchanged** | HIG does not publish fixed hex values — it uses semantic system colors. Our indigo-blue is our brand identity and has no conflict with any HIG rule. |
-| Menu bar conventions | **Not adopted** | Global external menu bars require compositor-to-app coupling. Tinexus Shell uses a command-palette (`Ctrl+K`) model. See §19.2 for full decision. |
-| Sidebar vibrancy (behind-window) | **Rejected for v1.0** | Sampling desktop content behind opaque sidebars requires a compositor backdrop-sampling API not exposed in v1.0. Deferred to v2.0. |
-| Source list sidebar row style | **Already implemented** | List-row architecture already in `Sidebar.qml` from previous sprint. §19.3 formalizes as a reference. |
-| All typography tokens | **Unchanged** | HIG's SF Pro recommendations don't apply to Linux. Inter is our font. Our type scale is correct. |
-| All motion/easing tokens | **Unchanged** | Our easing curves (ease-decelerate, ease-spring) are already aligned with HIG's "fluid animation" principles. |
+| Accent Swatch Palette | 6 adaptive swatches (Cobalt default) | Each swatch (`Cobalt`, `Rose`, `Ember`, `Olive`, `Indigo`, `Graphite`) adapts cleanly across Daylight & Dusk |
+| Global Menu Bar | Not adopted | Tinexus uses `Alt+Space` command palette + LogoMenu / in-window headers without compositor menu coupling |
+| Window Controls | Outlined stroke controls (`WindowControls.qml`) | Consistent geometric controls across compositor SSD and client CSD frames |
+| Typography | `Inter` (UI) + Monospace (`JetBrains Mono` / `DejaVu`) | Clean Linux font rendering shipped cleanly with open licenses |
 
 ---
 
@@ -150,7 +138,7 @@ border.hover            = "#FFFFFF1A" # Hover border (10% white)
 glass.background        = "#13131ACC" # 80% opacity surface
 glass.blur_strength     = "40px"
 
-# Materials (v1.1.0 — see §6.4 for full spec)
+# Materials (see Sec 6.4 for full spec)
 material.sidebar.background  = "#141420CC"  # 80% opacity, slightly cooler
 material.toolbar.background  = "#13131AE6"  # 90% opacity
 material.popover.background  = "#1C1C28F2"  # 95% opacity, elevated
@@ -217,47 +205,30 @@ material.menu.background     = "#FFFFFFFB"  # 98% opacity
 
 ---
 
-### 2.6 Design Token Reconciliation Table [NEW in v1.1.0]
+### 2.6 Design Token Reconciliation Table (`JellyFluid`)
 
-> **Reference:** Tinexus JellyFluid Desktop Design System  
-> **Note:** Tokens use *semantic, adaptive* system color roles — not fixed hex values. This  
-> table maps surface *concepts* to Tinexus token equivalents managed cleanly per theme.
+> **Reference:** Tinexus `JellyFluid` Desktop Design System (`src/common/qml/Theme.qml`)  
+> **Note:** Tokens enforce semantic surface roles cleanly across `Tinexus Daylight` (`#F4F3EF`) and `Tinexus Dusk` (`#191816`).
 
-| HIG Concept | HIG Description | Our Token / Pattern | Conflict? | Recommended Action |
+| Surface Concept | Purpose | Canonical Token / Component | Status | Action / Notes |
 |---|---|---|---|---|
-| **Sidebar material** | Translucent surface showing content behind window | `material.sidebar.background` | ⚠️ Partial | Our sidebar is opaque by design (see §6.6). Use `material.sidebar` token. Behind-window blending deferred to v2.0. |
-| **Titlebar / toolbar material** | Thin strip at top, slightly translucent | `material.toolbar.background` | ✅ Compatible | Already implemented as frosted top bar. Formalize with `material.toolbar` token. |
-| **Popover material** | Elevated floating panel, near-opaque with border | `material.popover.background` + `border.default` | ✅ Compatible | Our flyouts should adopt `material.popover`. |
-| **Menu material** | Dropdown/context menu, slightly opaque | `material.menu.background` | ✅ Compatible | New token added. Enforce in launcher result list and context menus. |
-| **Window background** | Flat opaque window content area | `background.surface` | ✅ Identical | No change needed. |
-| **Vibrancy (general)** | Automatic color adaptation based on background content | `glass.blur_strength` + opacity | ⚠️ Approximate | We approximate with blur + translucency. True content-aware vibrancy requires compositor support not in v1.0. |
-| **Semantic label colors** | `labelColor`, `secondaryLabelColor`, `tertiaryLabelColor` | `text.primary`, `text.secondary`, `text.disabled` | ✅ Compatible | Our 3-tier text system maps exactly to HIG's label hierarchy. |
-| **System Blue accent** | Default system accent for interactive controls | `accent.primary = #6B8CEF` | ✅ Compatible (distinct) | Tinexus uses indigo `#6B8CEF` as its primary semantic accent color. Our brand identity is preserved. |
-| **Destructive action color** | Red for destructive actions (delete, format) | `status.critical = #EF4444` | ✅ Compatible | Already used correctly in power menu. |
-| **Separator lines** | 1px hairline between list rows | `border.default` at `height: 1px` | ✅ Compatible | Already present in sidebar list rows. |
-| **Source list sidebar** | Nav sidebar with monochrome icons, tight rows | `Sidebar.qml` list-row architecture | ✅ Implemented | §19.3 formalizes the pattern spec. |
-| **Menu bar** | Global App/File/Edit/View/Window/Help bar | Not applicable | ➖ N/A | Tinexus uses Ctrl+K command palette. See §19.2. |
-| **Window controls** | Top-right geometric outline controls (`□ ▽ ×`) | `WindowControls.qml` & compositor SSD | ✅ Unified | Crisp `1.5px` stroke controls across compositor SSD and native CSD headers. |
-| **Focus ring** | System focus indicator | `border.focus` (2px, `accent.primary` 50%) | ✅ Compatible | Our spec matches HIG guidance. |
-| **Reduce Motion** | Minimize animation for accessibility | `motion.reduced_motion` token | ✅ Compatible | Already specified in §5.8. |
-| **Dynamic Refraction (v2.0)** | Dynamic animated refraction — GPU pipeline | **Not adopted** | ➖ Deferred | Requires compositor refraction pipeline. Qt6/QML evaluation deferred to v2.0. |
+| **Sidebar material** | Navigation panel surface | `material.sidebar` / `pal.bgSidebar` | `[PARTIAL]` | Opaque/semi-translucent surface by design (Sec 6.6) |
+| **Titlebar / toolbar material** | Top strip (`TopBar`, header) | `material.toolbar` | `[OK]` | Frosted `JellyFluid` toolbar preset |
+| **Popover material** | Elevated floating flyout | `material.popover` + `pal.glassBorder` | `[OK]` | Used by `LogoMenuFlyout`, `VolumeFlyout`, `CalendarFlyout` |
+| **Menu material** | Context & dropdown menus | `material.menu` | `[OK]` | Compact contextual popups and menus |
+| **Window background** | Flat opaque app content area | `pal.bgCanvas` / `pal.bgCard` | `[OK]` | `#191816` Dusk / `#F4F3EF` Daylight |
+| **Backdrop blur & glass** | Translucent layer separation | `JellyFluid.qml` (`blurAmount >= 22`) | `[OK]` | Compositor Dual-Kawase blur (`org-kde-kwin-blur`) |
+| **Semantic text hierarchy** | Three-tier typography contrast | `pal.textPrimary`, `pal.textSecondary`, `pal.textDisabled` | `[OK]` | Clean high-contrast hierarchy |
+| **Accent swatch palette** | Interactive focus & primary fill | `Theme.accent(isDark, accentIndex)` | `[OK]` | Cobalt (`#4E88EB`/`#1860DC`) default + 5 additional swatches |
+| **Destructive action color** | Destructive alerts & power confirm | `pal.error` | `[OK]` | `#F87171` Dusk / `#DC2626` Daylight |
+| **Separator lines** | 1px hairline dividers | `pal.borderHairline` / `pal.borderSubtle` | `[OK]` | Crisp structural separation |
+| **Window controls** | Top-right geometric window actions | `WindowControls.qml` & compositor SSD | `[OK]` | Unified geometric controls |
+| **Focus ring** | Keyboard focus indicator | `acc.focus_ring` | `[OK]` | 2px keyboard accessibility outline |
+| **Reduce Motion** | Motion reduction toggle | `Theme.reducedMotion` / `Theme.motion` | `[OK]` | Zero-duration transition mode |
 
-### 2.7 Semantic Color Audit [NEW in v1.1.0]
+### 2.7 Semantic Color Audit
 
-> **Finding: PASS.** All QML files in `src/settings-ui/qml/` reference `Theme.*` tokens.  
-> No hardcoded hex values found in production QML, with one intentional exception.
-
-| Component | Status | Note |
-|---|---|---|
-| `Sidebar.qml` | ✅ Token-clean | Uses `Theme.colorBg`, `Theme.colorAccent`, `Theme.colorText*` |
-| `TinexusSwitch.qml` | ✅ Token-clean | Uses `Theme.colorSuccess`, `Theme.colorBg*` |
-| `MacCard.qml` | ✅ Token-clean | Uses `Theme.colorBg`, `Theme.colorBorder` |
-| `WindowControls.qml` | ✅ Token-clean | Uses `pal.success`, `pal.warning`, `pal.error` (`1.5px` outline strokes) |
-| `PrivacyPage.qml` | ✅ Token-clean | Uses `Theme.colorText*`, `Theme.colorAccent` |
-
-**Action required for next sprint:** When implementing `material.*` tokens in `Theme.qml`,  
-ensure flyout widgets (`VolumeFlyoutWidget`, `CalendarFlyoutWidget`, `BrightnessFlyoutWidget`)  
-adopt `material.popover.background` instead of raw `glass.background`.
+> **Status: PASS.** QML components under `src/common/qml/`, `src/shell/qml/`, `src/dock/qml/`, `src/launcher/qml/`, and `src/settings-ui/qml/` consume centralized `Theme.qml` tokens and `JellyFluid.qml` presets. Legacy wrapper component names (`MacCard`, `MacButton`, `LiquidGlass`) were removed cleanly from packaging and active views.
 
 ---
 
@@ -411,15 +382,11 @@ Tinexus Shell uses cubic bezier curves, not linear or quadratic:
 
 ```
 Timeline:
-  0ms    Ctrl+K received
-  5ms    Layer-shell surface visible (zero opacity)
-  10ms   Backdrop blur begins computing
-  10ms   Opacity: 0 → 1 [duration: 150ms, ease-decelerate]
-  10ms   Scale: 0.97 → 1.0 [duration: 150ms, ease-decelerate]
-  10ms   Blur: 0 → 40px [duration: 150ms, ease-standard]
-  160ms  Launcher fully visible
-  160ms  Search field focused
-  165ms  Cursor blink begins
+  0ms    Alt+Space received by compositor ShortcutEngine
+  5ms    Launcher layer-shell surface visible (Liquid Drop Stage 1)
+  10ms   Backdrop Dual-Kawase blur active (>= 22px via JellyFluid)
+  150ms  Droplet settles into 620x56 capsule at ~25% screen height
+  150ms  Search field focused and cursor ready
   
 Result list stagger (triggered after first search):
   0ms    First result: opacity 0→1, translateY: 4px→0 [80ms, ease-decelerate]
@@ -583,41 +550,15 @@ Rectangle {
 }
 ```
 
-### 6.5 Material Fallback Hierarchy [NEW in v1.1.0]
+### 6.5 Material Fallback Hierarchy
 
-> **HIG Reference:** "When Reduce Transparency is enabled, the system replaces  
-> translucent materials with opaque equivalents that preserve legibility."
+When `visual.backdrop_blur = false` or Reduced Transparency is enabled (`reduceTransparency: true`), `JellyFluid.qml` falls back cleanly to opaque surface fills (`pal.bgCard`, `pal.bgSidebar`, `pal.bgCanvas`) while retaining crisp hairline borders.
 
-When `visual.backdrop_blur = false` (user preference or hardware limit):
+### 6.6 Sidebar Vibrancy Decision
 
-| Material | Fallback Color (Dark) | Fallback Color (Light) |
-|---|---|---|
-| sidebar | `#141420` (fully opaque) | `#F0F0F5` |
-| toolbar | `#13131A` | `#FFFFFF` |
-| popover | `#1C1C28` | `#FFFFFF` |
-| menu | `#1C1C28` | `#FFFFFF` |
-| overlay | `#0A0A0E99` (alpha kept — it's a scrim) | `#00000040` |
+**Tinexus Decision: Opaque/Tinted Sidebar Material (`material.sidebar`)**
 
-**Rule:** When blur is disabled, border colors become slightly more opaque  
-(`#FFFFFF20` instead of `#FFFFFF0D`) to maintain visual separation between surfaces.
-
-### 6.6 Sidebar Vibrancy Decision [NEW in v1.1.0]
-
-> **HIG Recommendation:** "Sidebars — Consider extending colorful content behind  
-> the sidebar to reinforce the floating, layered feel."
-
-**Tinexus Shell Decision: OPAQUE SIDEBAR — NOT ADOPTED for v1.0**
-
-| Reason | Detail |
-|---|---|
-| Compositor limitation | `tinexus-comp` does not expose a surface content-sampling API |
-| Architecture constraint | Sampling desktop content requires compositor-level support (`NSVisualEffectView` equivalent) |
-| Scope boundary | Adding this would require a new custom Wayland protocol — outside v1.0 scope |
-
-**Alternative adopted:** `material.sidebar` uses 80% opacity + 20px blur — approximates  
-depth without requiring desktop content sampling.
-
-**Future:** Revisit in v2.0 if `tinexus-comp` adds a `tinexus_content_sample_v1` protocol.
+`tinexus-comp` exposes Dual-Kawase backdrop blur over background layers (`org-kde-kwin-blur`) without requiring full per-application behind-window content sampling protocols in v1.0. Sidebar panels use `material.sidebar` / `pal.bgSidebar` for predictable contrast and low power draw.
 
 ---
 
@@ -676,7 +617,7 @@ Icons are loaded from the system icon theme using Qt's `QIcon::fromTheme()`. Fal
 1. App's declared icon name in .desktop file
 2. App's declared icon path in .desktop file (absolute path)
 3. Generic `application-x-executable` icon
-4. First letter of app name on colored background (Google-style avatar)
+4. Initial monogram fallback badge rendered using the active accent palette.
 
 ---
 
@@ -686,17 +627,19 @@ Icons are loaded from the system icon theme using Qt's `QIcon::fromTheme()`. Fal
 
 | Shortcut | Action | Configurable |
 |---|---|---|
-| `Ctrl+K` | Open launcher | ✅ |
-| `Escape` | Close launcher / dismiss | ❌ (system reserved) |
-| `Alt+Tab` | Window switcher | ✅ |
-| `Alt+Shift+Tab` | Window switcher (reverse) | ✅ |
-| `Super+[1-9]` | Switch to workspace N | ✅ |
-| `Super+Shift+[1-9]` | Move window to workspace N | ✅ |
-| `Super+Left/Right` | Snap window to half | ✅ |
-| `Super+Up` | Maximize window | ✅ |
-| `Super+Down` | Restore window | ✅ |
-| `Super+L` | Lock screen | ✅ |
-| `Super+Q` | Close active window | ✅ |
+| `Alt+Space` | Toggle command palette (`tinexus-launcher`) | Yes |
+| `Super` (single tap) | Toggle `AppGridOverview` | Yes |
+| `Super+Tab` | Toggle Task View / workspace overview | Yes |
+| `Alt+Tab` / `Alt+Shift+Tab` | MRU Window Switcher (`AltTabHudWindow`) | Yes |
+| `Escape` | Close active overlay / cancel | Reserved |
+| `Super+1..9` / `Super+Ctrl+Left|Right` | Switch virtual workspace | Yes |
+| `Super+Left/Right` | Snap window to half | Yes |
+| `Super+Up` / `Super+Down` / `Super+F` | Maximize / Restore / Fullscreen | Yes |
+| `Super+V` | Toggle clipboard history popover | Yes |
+| `Super+Return` / `Super+E` | Launch Terminal / Files | Yes |
+| `Super+L` | Lock screen (`tinexus-lock`) | Yes |
+| `Super+Q` / `Alt+F4` | Close active window | Yes |
+| `Print` / `Shift+Print` (`Super+Shift+3|4`) | Fullscreen / area screenshot | Yes |
 
 ### 10.2 Launcher Keyboard Navigation
 
@@ -802,9 +745,9 @@ Display: System actions at top
 ### 12.3 Empty State Design
 
 When launcher has no query and no recent apps:
-- Show Tinexus Shell logo (small, centered)
+- Show Tinexus logo (small, centered)
 - Show placeholder text: "Type to search apps, files, and actions..."
-- Show keyboard hint: `Ctrl+K` to open, `Esc` to close
+- Show keyboard hint: `Alt+Space` to open, `Esc` to close
 
 ### 12.4 Launcher Position Rules
 
@@ -843,15 +786,11 @@ Default mode: `fill`
 Each connected monitor can have an independent wallpaper:
 ```toml
 [wallpaper]
-default = "~/.config/Tinexus Shell/wallpapers/default.jpg"
+default = "~/.config/tinexus/wallpapers/default.png"
 
 [[wallpaper.per_monitor]]
 output = "DP-1"
-path = "~/.config/Tinexus Shell/wallpapers/monitor1.jpg"
-
-[[wallpaper.per_monitor]]
-output = "HDMI-A-1"
-path = "~/.config/Tinexus Shell/wallpapers/monitor2.jpg"
+path = "~/.config/tinexus/wallpapers/monitor1.png"
 ```
 
 ### 13.3 Wallpaper on Launcher Open
@@ -885,14 +824,14 @@ For **Shutdown**, **Restart**, and **Log Out** only:
 
 ```
 Action: Shutdown selected
-┌─────────────────────────────────┐
-│ ⏻  Shut Down?                  │
-│                                 │
-│ Your computer will power off.   │
-│                                 │
-│  [Cancel]  [Shut Down in 5s]   │
-└─────────────────────────────────┘
-Countdown: 5 → 4 → 3 → 2 → 1 → Execute
++---------------------------------+
+| [PWR] Shut Down?                |
+|                                 |
+| Your computer will power off.   |
+|                                 |
+|  [Cancel]  [Shut Down in 5s]    |
++---------------------------------+
+Countdown: 5 -> 4 -> 3 -> 2 -> 1 -> Execute
 User can: Click Cancel, press Escape, or wait
 ```
 
@@ -989,7 +928,7 @@ duration_xslow = 600
 reduced_motion = false   # Override: all durations → 0
 
 [material]
-# See §6.4 for full spec — TOML values here are the computed defaults
+# See Sec 6.4 for full spec -- TOML values here are the computed defaults
 # sidebar, toolbar, popover, menu, overlay sub-tables defined in theme file
 
 [effects]
@@ -1084,96 +1023,55 @@ Pressed:    ┃ [ICON] App Name                  Description
 
 ---
 
-## 19. JellyFluid UI Pattern Reference [NEW in v1.1.0]
+## 19. `JellyFluid` UI Pattern Reference
 
-> **Status:** Reference only. Patterns here document the **Tinexus Shell interaction model**,  
-> alongside rationales where traditional desktop conventions were deliberately excluded.
+> **Status:** Reference specification for `tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, and native Qt 6 apps. Note: The **Tinexus App Store (`tinexus-store`)** (Flatpak-based graphical software catalog) is **Future Scope (not yet built)** and will reuse these same `Theme.qml` & `JellyFluid.qml` tokens.
 
 ---
 
-### 19.1 HIG Core Principles vs. Tinexus Philosophy
+### 19.1 Core Design Principles
 
-| HIG Principle | HIG Meaning | Tinexus Equivalent | Verdict |
+| Principle | Meaning | Tinexus Equivalent | Status |
 |---|---|---|---|
-| **Clarity** | Text legible, icons precise, UI unambiguous | "Precision" pillar — 4px grid, 7:1 contrast targets | ✅ Aligned |
-| **Deference** | UI helps users focus on content, not compete with it | "Restraint" pillar — fewer elements, purposeful color | ✅ Aligned |
-| **Depth** | Layered surfaces with translucency convey hierarchy | "Translucency" pillar — glass + material system | ✅ Aligned |
+| **Clarity** | Legible typography, precise strokes, clear contrast | Warm Daylight & Dusk contrast tokens | `[OK]` |
+| **Deference** | Minimal chrome focused on active tasks | Clean spacing, purposeful accent swatches | `[OK]` |
+| **Depth** | Layered `JellyFluid` translucent surfaces | Dual-Kawase backdrop blur + specular rim | `[OK]` |
 
-### 19.2 Menu Bar — Deliberate Non-Adoption
+### 19.2 Global Menu Bar -- Deliberate Non-Adoption
 
-> **Pattern:** Traditional desktop environments sometimes place a global menu bar across  
-> the top of the screen showing menus for the active window.
-
-**Decision: NOT ADOPTED.**
-
-Tinexus Shell does not implement a traditional global menu bar:
-
-1. **Command palette replaces discoverability** — `Ctrl+K` provides fuzzy-search access  
-   to all system and app actions without requiring users to memorize menu paths.
-2. **Linux/Wayland conventions** — No Wayland desktop environment (GNOME, KDE,  
-   Sway) uses a global menu bar model for compositor-native apps.
-3. **Architecture** — A global menu bar would require `tinexus-comp` to own  
-   app-specific menu state — an IPC coupling we explicitly prohibit (AGENTS.md §3.2).
-
-**What we adopt instead:** All system actions (shutdown, lock, settings) are accessible  
-via the `Ctrl+K` launcher. App-specific actions belong to each app's own window chrome.
+Tinexus OS does not place application menus inside the TopBar:
+1. **Command Palette (`Alt+Space`):** Rapid keyboard discovery complements the TopBar (`AuraStatusCapsule` + `LogoMenuFlyout` + `ApplicationsFlyout`) without compositor-owned menu synchronization.
+2. **Wayland Independence:** Native Wayland windows manage in-window actions cleanly under `xdg-decoration` server-side frames.
 
 ### 19.3 Source List Sidebar Pattern
 
-> **HIG Section:** "Sidebars — use a sidebar to help people navigate your app and  
-> access top-level collections of content."
+- Monochrome freedesktop-named SVG icons tinted via `pal.textSecondary` / `acc.primary`
+- Compact navigation rows with `acc.selected_tint` highlights and 1px `pal.borderHairline` dividers
+- Adopted across `tinexus-settings-ui` and `tinexus-files`
 
-**Status: Already implemented.** Pattern characteristics:
+### 19.4 Keyboard-First Interaction & Power Confirmation Rules
 
-| Pattern | HIG Guideline | Our Implementation |
+| Rule | Tinexus Pattern | Status |
 |---|---|---|
-| Icon style | Monochrome (avoid tinted icons that clash with translucent bg) | Monochrome SVG, `text.secondary` color |
-| Row height | Compact — 22–28pt | 36px rows in Settings sidebar |
-| Selection highlight | Soft rounded rect with accent tint | `accent.primary` 10% bg + 3px left border |
-| Separator lines | 1px hairline between groups | `border.default` 1px between sections |
-| Group header labels | Uppercase, subdued | ALL-CAPS, `text.secondary`, `label-sm` 11px |
-| Hover state | Subtle background | `background.surface_alt` on hover |
+| Focus navigation | `Tab` / `Shift+Tab`, `Enter` activates, `Escape` cancels overlays | `[OK]` |
+| Non-default destructive buttons | `[Cancel]` safe default; `[Shut Down]` / `[Restart]` clearly distinct | `[OK]` |
+| Action verbs | Explicit labels (`"Shut Down"`, `"Restart"`, `"Log Out"`) | `[OK]` |
+| Timed safeguard | 5-second countdown confirmation in `PowerConfirmationDialog.qml` | `[OK]` |
+| Immediate reversible actions | `Sleep` and `Lock Screen` activate cleanly without unnecessary modal friction | `[OK]` |
 
-### 19.4 Keyboard-First Interaction Pattern
+### 19.5 Material Token Mapping (`Theme.qml` & `JellyFluid.qml`)
 
-> **HIG Section:** "Keyboard — people who use the keyboard for most or all  
-> interactions need access to all the functionality your app provides."
-
-**Status: Adopted — already specified in §10.** Additional rules to enforce:
-
-- Every interactive element reachable by `Tab` / `Shift+Tab`
-- `Enter` confirms, `Escape` cancels — no exceptions across all surfaces
-- Destructive actions have keyboard cancellation (`Escape` always available)
-- Modal dialogs must trap focus (implemented in launcher per §10.3)
-
-### 19.5 Destructive Action Pattern
-
-> **HIG Section:** "Alerts — use an alert to give people important information and  
-> sometimes to help them confirm or reverse potentially destructive actions."
-
-**Status: Already adopted per §14.2.** HIG rules verified:
-
-| Rule | HIG Requirement | Our Compliance |
+| Surface Role | Token / Material Preset | Status |
 |---|---|---|
-| Default button | Destructive button is **never** the default | `[Cancel]` is left/default; `[Shut Down]` is right — ✅ |
-| Button label | Use exact action verb, not "OK" or "Yes" | "Shut Down", "Restart", "Log Out" — ✅ |
-| Countdown timer | Confirmation delay for power actions | 5-second countdown implemented — ✅ |
-| Reversible actions | Sleep, Lock require no confirmation | Confirmed in §14.2 — ✅ |
-
-### 19.6 Vibrancy and Materials — Summary of Tinexus Position
-
-| HIG Material | HIG Purpose | Tinexus Decision |
-|---|---|---|
-| `.sidebar` | Source list navigation | `material.sidebar` token (opaque variant — §6.6) |
-| `.titleBar` | Window title area | `material.toolbar` token |
-| `.popover` | Transient popover | `material.popover` token |
-| `.menu` | Context/dropdown menus | `material.menu` token |
-| `.windowBackground` | Content area | `background.surface` (unchanged from v1.0.0) |
-| `.sheet` | Modal sheets | `material.overlay` scrim + `material.popover` panel |
-| Dynamic Refraction | Dynamic shader-based refraction | **Deferred to v2.0** |
+| Sidebar navigation | `material.sidebar` | `[OK]` |
+| Top bar / window header | `material.toolbar` / `material.capsule` | `[OK]` |
+| Floating flyouts & dialogs | `material.popover` | `[OK]` |
+| Contextual menus | `material.menu` | `[OK]` |
+| Window canvas | `pal.bgCanvas` | `[OK]` |
+| `Alt+Space` Command Palette | `material.launcher` | `[OK]` |
 
 ---
 
-*Document End: 05_UI_UX_GUIDELINES.md*  
-*Version: 1.1.0 — supersedes v1.0.0 (FROZEN)*  
-*Previous: 04_FOLDER_STRUCTURE.md | Next: 06_COMPONENT_DESIGN.md*
+*Document End: `05_UI_UX_GUIDELINES.md`*  
+*Version: 2.0.0 -- aligned with Qt 6 / QML `JellyFluid` implementation*  
+*Previous: `04_FOLDER_STRUCTURE.md` | Next: `06_COMPONENT_DESIGN.md`*

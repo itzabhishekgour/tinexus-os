@@ -22,7 +22,7 @@
 
 ## 1. Plugin Architecture Overview
 
-Plugins extend `tinexus-searchd` with third-party search providers, automations, and tools (e.g., Spotify control, Git status, VS Code project launching, Docker container management).
+Plugins extend `tinexus-searchd` (Future Scope) with out-of-process search providers, automations, and local workflows. Note: core `sdk/` (`libtinexus-sdk.so`) is active today, while community sandboxed `tinexus-plugin-host` orchestration is scoped for future releases.
 
 **Core Safety Principle:** Plugins NEVER run inside the compositor or launcher process. They run as isolated, low-privilege child processes managed by the plugin subsystem.
 
@@ -51,7 +51,7 @@ Plugins declare required capabilities in their manifest. The user is prompted du
 |---|---|
 | `CAP_FILESYSTEM_READ` | Read access to user-selected directory paths |
 | `CAP_CLIPBOARD_READ` | Access to active clipboard contents |
-| `CAP_NETWORK_OUTBOUND` | Outbound HTTPS requests (e.g., GitHub, Jira) |
+| `CAP_NETWORK_OUTBOUND` | Outbound HTTPS requests (explicit user permission) |
 | `CAP_NOTIFICATIONS` | Power to trigger desktop notifications |
 | `CAP_SYSTEM_ACTIONS` | Power to trigger system actions (Lock, Suspend) |
 | `CAP_AUDIO_CONTROL` | Power to inspect and alter media playback |
@@ -69,14 +69,14 @@ If a plugin attempts an action without holding the Capability Token, the sandbox
   "jsonrpc": "2.0",
   "method": "search",
   "params": {
-    "query": "spotify play",
+    "query": "media play",
     "max_results": 5
   },
   "id": 42
 }
 ```
 
-### 4.2 Search Response (Plugin → Host)
+### 4.2 Search Response (Plugin -> Host)
 
 ```json
 {
@@ -84,9 +84,9 @@ If a plugin attempts an action without holding the Capability Token, the sandbox
   "result": {
     "items": [
       {
-        "id": "spotify:action:play",
+        "id": "media:action:play",
         "title": "Play / Pause",
-        "subtitle": "Spotify Media Control",
+        "subtitle": "Media Player Control",
         "icon": "media-playback-start",
         "score": 0.95
       }
@@ -102,16 +102,16 @@ If a plugin attempts an action without holding the Capability Token, the sandbox
 
 ```toml
 [plugin]
-id = "io.tinexus.plugins.spotify"
-name = "Spotify Control"
+id = "io.tinexus.plugins.media"
+name = "Media Control"
 version = "1.0.0"
 author = "Tinexus Platform Team"
-description = "Control playback and search tracks via Spotify API"
-executable = "bin/spotify_plugin"
+description = "Control playback via MPRIS D-Bus interface"
+executable = "bin/media_plugin"
 min_platform_version = "1.0.0"
 
 [capabilities]
-network = true
+network = false
 audio = true
 clipboard = false
 filesystem = false
@@ -166,13 +166,9 @@ void tinexus_plugin_push_results(
 
 ---
 
-## 7. First-Party Plugin Reference Implementations
+## 7. SDK Client Examples (`sdk/examples/`)
 
-Located in `sdk/examples/`:
-- `spotify_plugin` (C++)
-- `docker_plugin` (C++)
-- `git_projects_plugin` (Rust)
-- `vscode_recent_plugin` (C++)
+Verified SDK starter located in `sdk/examples/hello_sdk.cpp` demonstrates querying `tinexus-searchd` cleanly over `libtinexus-sdk.so` (`Apache-2.0`). Additional sandboxed community plugins (`media_plugin`, `git_projects_plugin`, `container_plugin`) are planned for future releases.
 
 ---
 

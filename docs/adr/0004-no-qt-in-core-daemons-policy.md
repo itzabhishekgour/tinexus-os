@@ -1,14 +1,14 @@
 # ADR 0004: Strict Pure C++20 Policy for Core Daemons
 
 ## Status
-ACCEPTED (Architecture Freeze v1.1)
+ACCEPTED & ACTIVE
 
 ## Context
-UI frameworks like Qt/QML introduce heavy memory overhead and complex event loop dependencies when linked into background daemons.
+GUI frameworks introduce unnecessary runtime dependencies and memory overhead inside low-level background daemons.
 
 ## Decision
-Qt6/QML is allowed ONLY in UI binaries (`tinexus-launcher`, `tinexus-lock`). All core platform daemons (`serviced`, `ipcd`, `indexerd`, `searchd`, `comp`, `settings`, `notifications`, `clipboard`) MUST be written in Pure C++20 using standard POSIX sockets and epoll/poll event loops.
+Qt 6 / QML (`LayerShellQt`) is confined strictly to interactive UI binaries (`tinexus-shell`, `tinexus-dock`, `tinexus-launcher`, `tinexus-lock`, `tinexus-polkit-agent`, `tinexus-screencast-chooser`, and first-party desktop apps). Core platform daemons (`comp`, `serviced`, `searchd`, `session`, `settings`, `notifications`, `clipd`, `wallpaper`, `guard`, `screenshot`, `splash`, `ipcd`) MUST remain pure C++20 using POSIX/Wayland/systemd (`sd-bus`) primitives with zero Qt headers.
 
 ## Consequences
-- Ultra-low background RSS memory footprint (< 12MB RSS per core daemon).
-- Fast cold boot startup (< 500ms total stack boot).
+- Minimal background memory footprint and zero QML runtime risk in compositor or supervisor paths.
+- Clean separation verified automatically via packaging/CI target checks.

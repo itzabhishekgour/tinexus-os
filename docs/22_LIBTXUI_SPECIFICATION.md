@@ -1,8 +1,8 @@
-# Document 22: libtxui — Tinexus Native C++20 UI Framework Specification
+# Document 22: `libtxui` -- Retired C++20 UI Framework Specification (Historical)
 
-> **STATUS**: `FROZEN (v1.0)`  
-> **APPLIES TO**: `libtxui` (`src/txui/`, `include/txui/`)  
-> **AUTHORITY**: Master Architecture Specification for Phase 4+ (Desktop Experience Engineering)
+> **STATUS:** `[SUPERSEDED / HISTORICAL]` -- Replaced by **Qt 6 / Qt Quick QML + `LayerShellQt`** (`docs/adr/0008-qt6-qml-layershell-pivot.md`)  
+> **HISTORICAL SCOPE:** Early pre-pivot `libtxui` architecture prior to the Qt 6 / QML desktop migration  
+> **NOTE:** Preserved solely as historical context explaining why the project pivoted (`docs/audit/TXUI_AUDIT_2026-09.md`). Do NOT implement new UI work using `libtxui`.
 
 ---
 
@@ -53,9 +53,9 @@
 ```
 
 ### 2.1 Dependency Rules Matrix
-- **✅ ALLOWED**: `Widget` (`widgets/`) including `Painter.hpp` (`render/`) or `Brush.hpp` (`graphics/`).
-- **❌ FORBIDDEN**: `Painter.hpp` (`render/`) referencing `Widget.hpp` (`widgets/`).
-- **❌ FORBIDDEN**: `Brush.hpp` (`graphics/`) referencing `Canvas.hpp` (`render/`).
+- **ALLOWED:** `Widget` (`widgets/`) including `Painter.hpp` (`render/`) or `Brush.hpp` (`graphics/`).
+- **FORBIDDEN:** `Painter.hpp` (`render/`) referencing `Widget.hpp` (`widgets/`).
+- **FORBIDDEN:** `Brush.hpp` (`graphics/`) referencing `Canvas.hpp` (`render/`).
 
 ---
 
@@ -224,17 +224,17 @@ examples/
 3. **PixmanBackend Integrity**: Must execute real Pixman rasterization (`pixman_image_create_bits`, `pixman_fill`, `pixman_composite`), clipping, transforms, and alpha blending.
 4. **5-Point Prerequisite for Public API Exposure**:
    A class or method may ONLY enter public headers if it has:
-   - ✅ Complete implementation
-   - ✅ Working example executable
-   - ✅ Automated unit test verifying pixel/data integrity
-   - ✅ Performance benchmark
-   - ✅ Complete documentation
+   - Complete implementation
+   - Working example executable
+   - Automated unit test verifying pixel/data integrity
+   - Performance benchmark
+   - Complete documentation
 
 ### 8.6 Tinexus Engineering Rule #2 — Vertical Slice Implementation Policy
 > **"Implement Vertically, Not Horizontally"**
 1. **Vertical Slicing**: Features are built one end-to-end working slice at a time. Exposing empty or partially implemented horizontal headers is strictly forbidden.
 2. **Phase 4.2 Sub-Milestones**:
-   - `4.2.1` — **Solid Rectangle** (✓ Completed): Immutable `Color` → `SolidBrush` → `DrawRect` Command (`std::variant`) → `CommandBuffer` → `Painter` → `Canvas` → `PixmanBackend` → `output.png` generated & pixel-verified.
+   - `4.2.1` — **Solid Rectangle** (Completed in historical prototype)
    - `4.2.2` — **Rounded Rectangle**: Anti-aliased corner clipping & pixel correctness.
    - `4.2.3` — **WaylandRenderTarget**: Real Wayland shared memory buffer target (`wl_display`, `wl_compositor`, `wl_shm`, `wl_surface`, `wl_buffer`).
    - `4.2.4` — **Live Window on Tinexus**: First visible milestone running `txui-window-demo` inside `tinexus-comp` on QEMU/ISO.

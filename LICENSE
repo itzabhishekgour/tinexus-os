@@ -35,7 +35,7 @@ everything not listed under sections 2 or 3.
   src/lock/            Lock screen
   src/settings-ui/, src/about/, src/files/, src/terminal/, src/monitor/,
   src/splash/, src/guard/, src/screenshot/,
-  src/polkit-agent/, src/editor/, src/photos/, src/calc/,
+  src/polkit-agent/, src/screencast-chooser/, src/editor/, src/photos/, src/calc/,
   tools/, tests/ (unless a file states otherwise)
 
 
@@ -59,11 +59,14 @@ license stated in its own header:
 
   protocols/xdg-shell.xml
   protocols/wlr-layer-shell-unstable-v1.xml
-  protocols/wlr-screencopy-unstable-v1.xml
   protocols/wlr-foreign-toplevel-management-unstable-v1.xml
   protocols/wlr-data-control-unstable-v1.xml
   protocols/org-kde-kwin-blur.xml
   assets/fonts/            see assets/fonts/LICENSE.txt
+
+See docs/THIRD_PARTY_LICENSES.md for the complete inventory of upstream
+libraries, Qt 6 / Wayland frameworks, fonts, icons, firmware, and Ubuntu
+base OS distribution obligations.
 
 
 Contributions

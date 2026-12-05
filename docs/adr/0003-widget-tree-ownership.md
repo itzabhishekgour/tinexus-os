@@ -1,6 +1,6 @@
 # ADR 0003: Intrusive Ref-Counted Ownership Model for UI Nodes
 
-- **Status**: Accepted
+- **Status**: `[SUPERSEDED by ADR-0008]` (Historical `libtxui` decision)
 - **Date**: 2026-07-28
 - **Applies to**: `libtxui::core` (`Object`, `Ref<T>`) and `libtxui::widgets` (`Widget`, `Container`)
 
