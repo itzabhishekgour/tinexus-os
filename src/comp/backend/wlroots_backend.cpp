@@ -1079,6 +1079,7 @@ public:
             if (m_request_set_primary_selection_listener.link.next) { wl_list_remove(&m_request_set_primary_selection_listener.link); m_request_set_primary_selection_listener.link.next = nullptr; }
             if (m_request_start_drag_listener.link.next) { wl_list_remove(&m_request_start_drag_listener.link); m_request_start_drag_listener.link.next = nullptr; }
             if (m_start_drag_listener.link.next) { wl_list_remove(&m_start_drag_listener.link); m_start_drag_listener.link.next = nullptr; }
+            if (m_drag_destroy_listener.link.next) { wl_list_remove(&m_drag_destroy_listener.link); m_drag_destroy_listener.link.next = nullptr; }
             if (m_baseline_keyboard) {
                 wlr_keyboard_finish(m_baseline_keyboard);
                 free(m_baseline_keyboard);
@@ -1813,6 +1814,8 @@ private:
     struct wl_listener m_request_set_primary_selection_listener;
     struct wl_listener m_request_start_drag_listener{};
     struct wl_listener m_start_drag_listener{};
+    struct wl_listener m_drag_destroy_listener{};
+    bool m_drag_source_set_cursor{false};
     struct wlr_session* m_wlr_session{nullptr};
     struct wl_listener m_session_active_listener{};
     sd_bus* m_sys_bus{nullptr};
@@ -8820,13 +8823,45 @@ private:
         set_cursor_shape_xcursor(m_current_cursor_name.c_str());
     }
 
+    const char* resolve_dnd_cursor_name() const noexcept {
+        if (!m_seat || !m_seat->drag) return "default";
+        struct wlr_xcursor_manager* mgr = active_cursor_mgr();
+        auto pick_first = [this, mgr](std::initializer_list<const char*> cands, const char* fallback) -> const char* {
+            if (!mgr) return fallback;
+            for (const char* c : cands) {
+                if (wlr_xcursor_manager_get_xcursor(mgr, c, m_cursor_scale)) {
+                    return c;
+                }
+            }
+            return fallback;
+        };
+        if (!m_seat->drag->focus ||
+            (m_seat->drag->source && !m_seat->drag->source->accepted)) {
+            return pick_first({"not-allowed", "no-drop", "crossed_circle"}, "default");
+        }
+        if (m_seat->drag->source) {
+            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) {
+                return pick_first({"copy", "dnd-copy"}, "default");
+            }
+            if (m_seat->drag->source->current_dnd_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE) {
+                return pick_first({"dnd-move", "move"}, "default");
+            }
+        }
+        return "default";
+    }
+
     static void handle_seat_request_cursor(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_request_cursor_listener);
         auto* event = static_cast<struct wlr_seat_pointer_request_set_cursor_event*>(data);
         if (!self || !self->m_seat || !event) return;
         struct wlr_seat_client* focused = self->m_seat->pointer_state.focused_client;
-        if (focused != event->seat_client) {
+        const bool is_drag_source_client =
+            (self->m_seat->drag != nullptr && self->m_seat->drag->seat_client == event->seat_client);
+        if (focused != event->seat_client && !is_drag_source_client) {
             return;
+        }
+        if (is_drag_source_client && event->surface != nullptr) {
+            self->m_drag_source_set_cursor = true;
         }
         if (self->m_client_cursor_destroy_listener.link.next) {
             wl_list_remove(&self->m_client_cursor_destroy_listener.link);
@@ -9366,7 +9401,13 @@ private:
         }
 
         // Update SSD window control hover state and CSD/SSD resize edge cursor when in passthrough
-        if (m_cursor_mode == CursorMode::Passthrough && m_scene) {
+        const bool in_drag = (m_seat && m_seat->drag != nullptr);
+        if (in_drag) {
+            // Preserve drag-source cursor or compositor DnD feedback without resetting to "default"
+            if (!m_drag_source_set_cursor || !m_client_cursor_surface) {
+                set_cursor_shape_xcursor(resolve_dnd_cursor_name());
+            }
+        } else if (m_cursor_mode == CursorMode::Passthrough && m_scene) {
             double hx = 0.0, hy = 0.0;
             struct wlr_scene_node* hover_node = nullptr;
             const bool blocked_by_ov = is_point_blocked_by_overlay(m_cursor->x, m_cursor->y, false);
@@ -9793,6 +9834,22 @@ private:
         WlrootsBackend* self = wl_container_of(listener, self, m_start_drag_listener);
         auto* drag = static_cast<struct wlr_drag*>(data);
         if (!self || !drag) return;
+        self->m_drag_source_set_cursor = false;
+        if (self->m_drag_destroy_listener.link.next) {
+            wl_list_remove(&self->m_drag_destroy_listener.link);
+            self->m_drag_destroy_listener.link.next = nullptr;
+        }
+        self->m_drag_destroy_listener.notify = [](struct wl_listener* l, void*) {
+            WlrootsBackend* b = wl_container_of(l, b, m_drag_destroy_listener);
+            if (b->m_drag_destroy_listener.link.next) {
+                wl_list_remove(&b->m_drag_destroy_listener.link);
+                b->m_drag_destroy_listener.link.next = nullptr;
+            }
+            b->m_drag_source_set_cursor = false;
+            b->m_current_cursor_name = "default";
+            b->apply_active_cursor_visual();
+        };
+        wl_signal_add(&drag->events.destroy, &self->m_drag_destroy_listener);
         if (drag->icon && self->m_drag_icons_tree) {
             wlr_scene_drag_icon_create(self->m_drag_icons_tree, drag->icon);
             wlr_scene_node_set_position(&self->m_drag_icons_tree->node,
