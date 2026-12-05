@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+
+resolve_theme_mode() {
+    cfg_file=""
+    if [ -n "${XDG_CONFIG_HOME:-}" ] && [ -f "$XDG_CONFIG_HOME/tinexus/settings.toml" ]; then
+        cfg_file="$XDG_CONFIG_HOME/tinexus/settings.toml"
+    elif [ -n "${HOME:-}" ] && [ -f "$HOME/.config/tinexus/settings.toml" ]; then
+        cfg_file="$HOME/.config/tinexus/settings.toml"
+    elif [ -n "${SUDO_USER:-}" ] && [ -f "/home/${SUDO_USER}/.config/tinexus/settings.toml" ]; then
+        cfg_file="/home/${SUDO_USER}/.config/tinexus/settings.toml"
+    elif [ -f "/home/tinexus/.config/tinexus/settings.toml" ]; then
+        cfg_file="/home/tinexus/.config/tinexus/settings.toml"
+    elif [ -f "/etc/tinexus/settings.toml" ]; then
+        cfg_file="/etc/tinexus/settings.toml"
+    fi
+
+    raw_mode="dark"
+    if [ -n "$cfg_file" ]; then
+        val=$(grep -E '^[[:space:]]*(theme_mode|theme)[[:space:]]*=' "$cfg_file" 2>/dev/null | head -n 1 | cut -d'=' -f2- | tr -d "\"' \r\t" | tr '[:upper:]' '[:lower:]' || true)
+        if [ -n "$val" ]; then
+            raw_mode="$val"
+        fi
+    fi
+
+    if [ "$raw_mode" = "light" ]; then
+        printf "light\n"
+    elif [ "$raw_mode" = "auto" ]; then
+        hr=$(date +%H 2>/dev/null || echo 12)
+        hr=$((10#$hr))
+        if [ "$hr" -lt 7 ] || [ "$hr" -ge 19 ]; then
+            printf "dark\n"
+        else
+            printf "light\n"
+        fi
+    else
+        printf "dark\n"
+    fi
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+    mode=$(resolve_theme_mode)
+    exec sudo -E env TINEXUS_INSTALLER_THEME="$mode" /usr/bin/tinexus-installer "$@"
+fi
+
+mode="${TINEXUS_INSTALLER_THEME:-}"
+if [ "$mode" != "light" ] && [ "$mode" != "dark" ]; then
+    mode=$(resolve_theme_mode)
+fi
+
+BRAND_DIR="/etc/calamares/branding/tinexus"
+if [ -d "$BRAND_DIR" ]; then
+    if [ "$mode" = "light" ]; then
+        [ -f "$BRAND_DIR/branding-light.desc" ] && cp -f "$BRAND_DIR/branding-light.desc" "$BRAND_DIR/branding.desc.tmp" && mv -f "$BRAND_DIR/branding.desc.tmp" "$BRAND_DIR/branding.desc"
+        [ -f "$BRAND_DIR/stylesheet-light.qss" ] && cp -f "$BRAND_DIR/stylesheet-light.qss" "$BRAND_DIR/stylesheet.qss.tmp" && mv -f "$BRAND_DIR/stylesheet.qss.tmp" "$BRAND_DIR/stylesheet.qss"
+        cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
+var isDark = false;
+var bg = "#F4F3EF";
+var textPrimary = "#1A1917";
+var textSecondary = "#5E5C56";
+var accent = "#1860DC";
+var accentAlt = "#15803D";
+var accentWarm = "#B45309";
+EOF_JS
+        mv -f "$BRAND_DIR/showTheme.js.tmp" "$BRAND_DIR/showTheme.js"
+    else
+        [ -f "$BRAND_DIR/branding-dark.desc" ] && cp -f "$BRAND_DIR/branding-dark.desc" "$BRAND_DIR/branding.desc.tmp" && mv -f "$BRAND_DIR/branding.desc.tmp" "$BRAND_DIR/branding.desc"
+        [ -f "$BRAND_DIR/stylesheet-dark.qss" ] && cp -f "$BRAND_DIR/stylesheet-dark.qss" "$BRAND_DIR/stylesheet.qss.tmp" && mv -f "$BRAND_DIR/stylesheet.qss.tmp" "$BRAND_DIR/stylesheet.qss"
+        cat > "$BRAND_DIR/showTheme.js.tmp" << 'EOF_JS'
+var isDark = true;
+var bg = "#13131A";
+var textPrimary = "#F0F0F8";
+var textSecondary = "#9090A8";
+var accent = "#6B8CEF";
+var accentAlt = "#6BEFAC";
+var accentWarm = "#EFC86B";
+EOF_JS
+        mv -f "$BRAND_DIR/showTheme.js.tmp" "$BRAND_DIR/showTheme.js"
+    fi
+fi
+
+exec env QT_STYLE_OVERRIDE=Fusion calamares "$@"

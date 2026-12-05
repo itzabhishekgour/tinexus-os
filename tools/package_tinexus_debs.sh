@@ -115,6 +115,15 @@ for search_dir in "${LIB_SEARCH_DIRS[@]}"; do
     fi
 done
 
+mkdir -p "$CORE_DIR/etc/tinexus"
+cat > "$CORE_DIR/etc/tinexus/release" << EOF_REL
+NAME="Tinexus OS"
+VERSION="${VERSION}"
+CODENAME="Aura"
+CHANNEL="stable"
+EOF_REL
+chmod 0644 "$CORE_DIR/etc/tinexus/release"
+
 # Ensure ld.so configuration file for Tinexus libraries
 mkdir -p "$CORE_DIR/etc/ld.so.conf.d"
 cat << 'EOF_LD' > "$CORE_DIR/etc/ld.so.conf.d/tinexus.conf"
@@ -392,7 +401,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, grub-efi-amd64-bin, grub-pc-bin
+Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
@@ -510,12 +519,18 @@ Type=Application
 Categories=System;TerminalEmulator;Core;
 EOF
 
+if [ -f "$PROJECT_DIR/data/calamares/scripts/tinexus-installer" ]; then
+    mkdir -p "$APPS_DIR/usr/bin"
+    tr -d '\r' < "$PROJECT_DIR/data/calamares/scripts/tinexus-installer" > "$APPS_DIR/usr/bin/tinexus-installer"
+    chmod 0755 "$APPS_DIR/usr/bin/tinexus-installer"
+fi
+
 cat > "$APPS_DIR/usr/share/applications/tinexus-installer.desktop" << 'EOF'
 [Desktop Entry]
 Name=Install Tinexus OS
 GenericName=Live System Installer
 Comment=Install Tinexus OS permanently to your storage drive
-Exec=sudo -E calamares -d
+Exec=/usr/bin/tinexus-installer
 Icon=system-software-install
 Terminal=false
 Type=Application

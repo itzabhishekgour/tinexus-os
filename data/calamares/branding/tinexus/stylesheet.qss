@@ -1,0 +1,232 @@
+/* ==============================================================================
+ * Tinexus OS — Calamares Dark JellyFluid Stylesheet (Loaded as stylesheet.qss)
+ * Strictly maps to docs/05_UI_UX_GUIDELINES.md tokens
+ * ============================================================================== */
+
+QWidget, QMainWindow, QDialog {
+    background-color: #13131A;
+    color: #F0F0F8;
+    font-family: "Inter", "DejaVu Sans", sans-serif;
+    font-size: 13px;
+    selection-background-color: #6B8CEF;
+    selection-color: #FFFFFF;
+}
+
+QFrame, QStackedWidget, QScrollArea, QWidget#qt_scrollarea_viewport, QGroupBox {
+    background-color: #13131A;
+    color: #F0F0F8;
+    border-color: #2C2C36;
+}
+
+QGroupBox {
+    border: 1px solid #2C2C36;
+    border-radius: 10px;
+    margin-top: 10px;
+    padding-top: 12px;
+    font-weight: 600;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 12px;
+    padding: 0 6px;
+    color: #A0A0B8;
+}
+
+/* ── Main Window & Sidebar ─────────────────────────────────────────────────── */
+#sidebarApp, #logoApp {
+    background-color: #141420;
+    border-right: 1px solid #2C2C36;
+}
+
+QSplitter::handle {
+    background-color: #2C2C36;
+}
+
+/* ── Welcome & Page Typography ─────────────────────────────────────────────── */
+QLabel {
+    background: transparent;
+    color: #F0F0F8;
+}
+
+QLabel#mainText {
+    color: #F5F5FC;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+QLabel#textLabelSubdued, QLabel[secondary="true"] {
+    color: #9090A8;
+}
+
+/* ── Push Buttons ──────────────────────────────────────────────────────────── */
+QPushButton {
+    background-color: #1E1E2A;
+    color: #F0F0F8;
+    border: 1px solid #2E2E3C;
+    border-radius: 8px;
+    padding: 7px 18px;
+    min-height: 20px;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #262636;
+    border-color: #46465C;
+}
+
+QPushButton:pressed {
+    background-color: #1A1A24;
+    border-color: #6B8CEF;
+}
+
+QPushButton:disabled {
+    background-color: #161620;
+    color: #555568;
+    border-color: #22222C;
+}
+
+/* Primary Action Buttons (Next / Install / Finish) */
+QPushButton#nextButton, QPushButton#installButton, QPushButton#finishButton {
+    background-color: #6B8CEF;
+    color: #FFFFFF;
+    border: 1px solid #8AAAF5;
+    font-weight: 600;
+}
+
+QPushButton#nextButton:hover, QPushButton#installButton:hover, QPushButton#finishButton:hover {
+    background-color: #7D9AF3;
+    border-color: #A4BEFA;
+}
+
+QPushButton#nextButton:pressed, QPushButton#installButton:pressed, QPushButton#finishButton:pressed {
+    background-color: #5070D4;
+    border-color: #5070D4;
+}
+
+/* ── Inputs, Combos, Radios & Checkboxes ───────────────────────────────────── */
+QLineEdit, QSpinBox, QComboBox {
+    background-color: #1A1A26;
+    color: #F0F0F8;
+    border: 1px solid #2E2E3C;
+    border-radius: 7px;
+    padding: 6px 10px;
+    min-height: 20px;
+}
+
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {
+    border: 1px solid #6B8CEF;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #1A1A26;
+    color: #F0F0F8;
+    border: 1px solid #353546;
+    selection-background-color: #6B8CEF;
+    selection-color: #FFFFFF;
+    outline: none;
+}
+
+QRadioButton, QCheckBox {
+    background: transparent;
+    color: #F0F0F8;
+    spacing: 8px;
+}
+
+QRadioButton::indicator, QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #4A4A5E;
+    background-color: #1A1A26;
+}
+
+QRadioButton::indicator {
+    border-radius: 8px;
+}
+
+QCheckBox::indicator {
+    border-radius: 4px;
+}
+
+QRadioButton::indicator:checked, QCheckBox::indicator:checked {
+    background-color: #6B8CEF;
+    border-color: #8AAAF5;
+}
+
+/* ── ListViews, TreeViews, TableViews & Headers ────────────────────────────── */
+QListView, QTreeView, QTableView {
+    background-color: #161622;
+    alternate-background-color: #1A1A28;
+    color: #F0F0F8;
+    border: 1px solid #2C2C38;
+    border-radius: 8px;
+    outline: none;
+    gridline-color: #242432;
+}
+
+QListView::item, QTreeView::item, QTableView::item {
+    padding: 6px 8px;
+    border-radius: 4px;
+}
+
+QListView::item:hover, QTreeView::item:hover, QTableView::item:hover {
+    background-color: #202030;
+}
+
+QListView::item:selected, QTreeView::item:selected, QTableView::item:selected {
+    background-color: #262E4A;
+    color: #FFFFFF;
+}
+
+QHeaderView::section {
+    background-color: #1A1A26;
+    color: #A0A0B8;
+    border: none;
+    border-bottom: 1px solid #2C2C38;
+    border-right: 1px solid #242432;
+    padding: 6px 8px;
+    font-weight: 600;
+}
+
+/* ── Progress Bar ──────────────────────────────────────────────────────────── */
+QProgressBar {
+    background-color: #1E1E2A;
+    border: 1px solid #2C2C36;
+    border-radius: 7px;
+    text-align: center;
+    color: #F0F0F8;
+    font-weight: 600;
+    min-height: 18px;
+}
+
+QProgressBar::chunk {
+    background-color: #6B8CEF;
+    border-radius: 6px;
+}
+
+/* ── Scrollbars ────────────────────────────────────────────────────────────── */
+QScrollBar:vertical {
+    background: #141420;
+    width: 8px;
+    margin: 0px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical {
+    background: #2C2C36;
+    min-height: 24px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #404052;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}

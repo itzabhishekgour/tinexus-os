@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import "showTheme.js" as SlideTheme
 
 Item {
     id: presentation
@@ -7,7 +8,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#13131A"
+        color: SlideTheme.bg
 
         SwipeView {
             id: view
@@ -28,14 +29,14 @@ Item {
                     }
                     Text {
                         text: "Welcome to Tinexus OS"
-                        color: "#F0F0F8"
+                        color: SlideTheme.textPrimary
                         font.pixelSize: 22
                         font.bold: true
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
                         text: "A Wayland-native desktop built for elegance, responsiveness, and control."
-                        color: "#9090A8"
+                        color: SlideTheme.textSecondary
                         font.pixelSize: 13
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
@@ -49,14 +50,14 @@ Item {
                     spacing: 16
                     Text {
                         text: "JellyFluid & Aura Status Capsule"
-                        color: "#6B8CEF"
+                        color: SlideTheme.accent
                         font.pixelSize: 20
                         font.bold: true
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
                         text: "Specular materials with 40px backdrop blur, fluid physics, and seamless system status."
-                        color: "#F0F0F8"
+                        color: SlideTheme.textPrimary
                         font.pixelSize: 13
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
@@ -70,14 +71,14 @@ Item {
                     spacing: 16
                     Text {
                         text: "Command Palette Launcher"
-                        color: "#6BEFAC"
+                        color: SlideTheme.accentAlt
                         font.pixelSize: 20
                         font.bold: true
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
-                        text: "Press Ctrl+K anywhere to launch apps, search files, perform calculations, and control settings."
-                        color: "#F0F0F8"
+                        text: "Press Alt+Space anywhere to launch apps, search files, perform calculations, and control settings."
+                        color: SlideTheme.textPrimary
                         font.pixelSize: 13
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
@@ -91,14 +92,14 @@ Item {
                     spacing: 16
                     Text {
                         text: "Pure C++20 Core & Modern Supervisor"
-                        color: "#EFC86B"
+                        color: SlideTheme.accentWarm
                         font.pixelSize: 20
                         font.bold: true
                         anchors.horizontalCenter: parent.horizontalCenter
                     }
                     Text {
                         text: "Engineered from scratch for sub-millisecond IPC, zero bloat, and total privacy."
-                        color: "#F0F0F8"
+                        color: SlideTheme.textPrimary
                         font.pixelSize: 13
                         anchors.horizontalCenter: parent.horizontalCenter
                     }

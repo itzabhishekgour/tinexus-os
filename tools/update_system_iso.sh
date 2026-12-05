@@ -163,6 +163,16 @@ if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE '
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
 
+# Seed release metadata for Settings -> Software Update & OS identification
+mkdir -p /mnt/rootfs/etc/tinexus
+cat > /mnt/rootfs/etc/tinexus/release << 'EOF_REL'
+NAME="Tinexus OS"
+VERSION="1.0.1"
+CODENAME="Aura"
+CHANNEL="stable"
+EOF_REL
+chmod 0644 /mnt/rootfs/etc/tinexus/release
+
 # Seed clean boot hardware defaults (Volume 75% unmuted, Brightness 45%) and purge any stale per-user hardware.toml baked into live rootfs
 cat > /mnt/rootfs/etc/tinexus/hardware.toml << 'EOF_HWCFG'
 [audio]
@@ -212,7 +222,16 @@ EOF_OS
 if [ -d /workspace/data/calamares ]; then
     mkdir -p /mnt/rootfs/etc/calamares
     cp -rf /workspace/data/calamares/* /mnt/rootfs/etc/calamares/
+    if [ -f /workspace/data/calamares/scripts/tinexus-installer ]; then
+        tr -d '\r' < /workspace/data/calamares/scripts/tinexus-installer > /mnt/rootfs/usr/bin/tinexus-installer
+        chmod 0755 /mnt/rootfs/usr/bin/tinexus-installer
+    fi
 fi
+for idesk in /mnt/rootfs/usr/share/applications/tinexus-installer.desktop /mnt/rootfs/home/tinexus/Desktop/tinexus-installer.desktop /mnt/rootfs/etc/skel/Desktop/tinexus-installer.desktop; do
+    if [ -f "$idesk" ]; then
+        sed -i 's|^Exec=.*|Exec=/usr/bin/tinexus-installer|' "$idesk"
+    fi
+done
 if [ -f /mnt/rootfs/etc/default/grub ]; then
     sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/;s/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /mnt/rootfs/etc/default/grub 2>/dev/null || true
     grep -q '^GRUB_DISABLE_OS_PROBER=' /mnt/rootfs/etc/default/grub 2>/dev/null || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /mnt/rootfs/etc/default/grub
