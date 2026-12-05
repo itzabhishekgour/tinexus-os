@@ -27,6 +27,7 @@ Item {
                name === "check" ||
                name === "view-list" ||
                name === "chevron-right-small" ||
+               name === "eye" ||
                name === "folder";
     }
 
@@ -139,6 +140,9 @@ Item {
                         case "folder":
                             // Clean folder shape
                             return "M 2 4 C 2 3.5 2.4 3 3 3 H 6.5 L 8 4.8 H 13 C 13.6 4.8 14 5.2 14 5.8 V 12.2 C 14 12.8 13.6 13.2 13 13.2 H 3 C 2.4 13.2 2 12.8 2 12.2 Z";
+
+                        case "eye":
+                            return "M 1.5 8 Q 8 2.8 14.5 8 Q 8 13.2 1.5 8 Z M 8 6 A 2 2 0 1 0 8.01 6 Z";
 
                         default:
                             return "";

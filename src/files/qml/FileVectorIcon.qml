@@ -8,11 +8,39 @@ Item {
     id: root
     property string iconKind: "file" // "folder" | "image" | "video" | "audio" | "pdf" | "code" | "archive" | "file"
     property string iconName: ""
+    property string filePath: ""
     property bool isDir: false
     property real iconSize: 44.0
 
     width: iconSize
     height: iconSize
+
+    readonly property bool showRealThumb: !isDir && iconKind === "image" && filePath.length > 0 && iconSize >= 28
+
+    Rectangle {
+        id: thumbFrame
+        anchors.centerIn: parent
+        width: root.iconSize
+        height: root.iconSize
+        radius: Math.max(4, Math.round(root.iconSize * 0.12))
+        visible: root.showRealThumb && thumbImg.status === Image.Ready
+        color: Qt.rgba(0, 0, 0, 0.18)
+        border.color: Qt.rgba(1, 1, 1, 0.14)
+        border.width: 1
+        clip: true
+
+        Image {
+            id: thumbImg
+            anchors.fill: parent
+            anchors.margins: 1
+            sourceSize.width: Math.max(64, Math.round(root.iconSize * 2))
+            sourceSize.height: Math.max(64, Math.round(root.iconSize * 2))
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            cache: true
+            source: root.showRealThumb ? ("image://thumb/" + encodeURIComponent(root.filePath)) : ""
+        }
+    }
 
     readonly property string kind: isDir ? "folder" : iconKind
     readonly property string papirusIconName: {
@@ -40,7 +68,7 @@ Item {
         smooth: true
         asynchronous: true
         source: papirusIconName.length > 0 ? ("image://tinexus/" + papirusIconName) : ""
-        visible: status === Image.Ready
+        visible: !thumbFrame.visible && status === Image.Ready
     }
 
     // ── 1. Folder Icon (Tinexus Files Style Fallback) ────────────
@@ -48,7 +76,7 @@ Item {
         anchors.centerIn: parent
         width: root.iconSize * 0.90
         height: root.iconSize * 0.70
-        visible: !papirusIcon.visible && root.kind === "folder"
+        visible: !thumbFrame.visible && !papirusIcon.visible && root.kind === "folder"
 
         // Folder back tab
         Rectangle {

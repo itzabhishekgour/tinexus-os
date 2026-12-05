@@ -76,9 +76,19 @@ void classify_file_icon(const QFileInfo& info, const QString& home, QString& ico
     } else if (ext == "md") {
         iconKindOut = QStringLiteral("file");
         iconNameOut = QStringLiteral("text-markdown");
-    } else if (ext == "sh" || ext == "bash" || ext == "qml" || ext == "js" || ext == "ts") {
+    } else if (ext == "sh" || ext == "bash" || ext == "qml" || ext == "js" || ext == "ts" ||
+               ext == "conf" || ext == "cfg" || ext == "ini" || ext == "service" || ext == "rules" || ext == "list" || ext == "sources") {
         iconKindOut = QStringLiteral("code");
         iconNameOut = QStringLiteral("text-x-script");
+    } else if (ext == "iso" || ext == "img") {
+        iconKindOut = QStringLiteral("archive");
+        iconNameOut = QStringLiteral("application-x-cd-image");
+    } else if (ext == "doc" || ext == "docx" || ext == "odt" || ext == "rtf") {
+        iconKindOut = QStringLiteral("file");
+        iconNameOut = QStringLiteral("x-office-document");
+    } else if (ext == "xls" || ext == "xlsx" || ext == "ods" || ext == "csv") {
+        iconKindOut = QStringLiteral("file");
+        iconNameOut = QStringLiteral("x-office-spreadsheet");
     } else if (ext == "desktop") {
         iconKindOut = QStringLiteral("code");
         iconNameOut = QStringLiteral("application-x-desktop");
@@ -215,6 +225,19 @@ QString FilesBridge::homePath() const {
         return QString::fromUtf8(h);
     }
     return QDir::homePath();
+}
+
+QString FilesBridge::freeSpaceStr() const {
+    const QString target = m_currentPath.isEmpty() ? homePath() : m_currentPath;
+    QStorageInfo storage(target);
+    if (!storage.isValid() || storage.bytesAvailable() < 0) return QString();
+    const qint64 avail = storage.bytesAvailable();
+    constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+    constexpr double kMiB = 1024.0 * 1024.0;
+    if (avail >= static_cast<qint64>(kGiB)) {
+        return QString::number(static_cast<double>(avail) / kGiB, 'f', 1) + QStringLiteral(" GB available");
+    }
+    return QString::number(std::max<qint64>(1, avail / static_cast<qint64>(kMiB))) + QStringLiteral(" MB available");
 }
 
 bool FilesBridge::isInTrash() const {

@@ -503,15 +503,13 @@ Window {
                     Layout.alignment: Qt.AlignVCenter
 
                     Rectangle {
-                        width: 26; height: 26; radius: 6
-                        color: (typeof bridge !== "undefined" && bridge.canGoBack) ? (bMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
-                        border.color: rootWindow.borderSubtle
-                        border.width: 1
+                        width: 28; height: 28; radius: 7
+                        color: (typeof bridge !== "undefined" && bridge.canGoBack) ? (bMouse.pressed ? rootWindow.pressBg : (bMouse.containsMouse ? rootWindow.hoverBg : "transparent")) : "transparent"
                         opacity: (typeof bridge !== "undefined" && bridge.canGoBack) ? 1.0 : 0.35
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-left"
-                            size: 12
+                            size: 13
                             color: (typeof bridge !== "undefined" && bridge.canGoBack) ? rootWindow.textPrimary : rootWindow.textMuted
                         }
                         MouseArea {
@@ -522,15 +520,13 @@ Window {
                     }
 
                     Rectangle {
-                        width: 26; height: 26; radius: 6
-                        color: (typeof bridge !== "undefined" && bridge.canGoForward) ? (fMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg) : "transparent"
-                        border.color: rootWindow.borderSubtle
-                        border.width: 1
+                        width: 28; height: 28; radius: 7
+                        color: (typeof bridge !== "undefined" && bridge.canGoForward) ? (fMouse.pressed ? rootWindow.pressBg : (fMouse.containsMouse ? rootWindow.hoverBg : "transparent")) : "transparent"
                         opacity: (typeof bridge !== "undefined" && bridge.canGoForward) ? 1.0 : 0.35
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "chevron-right"
-                            size: 12
+                            size: 13
                             color: (typeof bridge !== "undefined" && bridge.canGoForward) ? rootWindow.textPrimary : rootWindow.textMuted
                         }
                         MouseArea {
@@ -541,14 +537,12 @@ Window {
                     }
 
                     Rectangle {
-                        width: 26; height: 26; radius: 6
-                        color: uMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
-                        border.color: rootWindow.borderSubtle
-                        border.width: 1
+                        width: 28; height: 28; radius: 7
+                        color: uMouse.pressed ? rootWindow.pressBg : (uMouse.containsMouse ? rootWindow.hoverBg : "transparent")
                         TinexusVectorIcon {
                             anchors.centerIn: parent
                             name: "arrow-up"
-                            size: 12
+                            size: 13
                             color: rootWindow.textPrimary
                         }
                         MouseArea {
@@ -610,20 +604,21 @@ Window {
                     }
                 }
 
-                // New Folder Button (+)
+                // New Folder Button (+) — clean borderless toolbar pill
                 Rectangle {
                     width: 28
                     height: 28
-                    radius: 6
-                    color: newFMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg
-                    border.color: rootWindow.borderSubtle
-                    border.width: 1
+                    radius: 7
+                    color: newFMouse.pressed ? rootWindow.pressBg : (newFMouse.containsMouse ? rootWindow.hoverBg : "transparent")
                     Layout.alignment: Qt.AlignVCenter
+                    ToolTip.visible: newFMouse.containsMouse
+                    ToolTip.text: "New Folder (Ctrl+Shift+N)"
+                    ToolTip.delay: 400
 
                     TinexusVectorIcon {
                         anchors.centerIn: parent
                         name: "plus"
-                        size: 12
+                        size: 13
                         color: rootWindow.textPrimary
                     }
 
@@ -640,23 +635,20 @@ Window {
                 Rectangle {
                     width: 28
                     height: 28
-                    radius: 6
+                    radius: 7
                     readonly property bool activeHidden: typeof bridge !== "undefined" && bridge.showHiddenFiles
-                    color: activeHidden ? Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.25)
-                                        : (hidMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg)
-                    border.color: activeHidden ? rootWindow.accentColor : rootWindow.borderSubtle
-                    border.width: 1
+                    color: activeHidden ? Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.22)
+                                        : (hidMouse.pressed ? rootWindow.pressBg : (hidMouse.containsMouse ? rootWindow.hoverBg : "transparent"))
                     Layout.alignment: Qt.AlignVCenter
                     ToolTip.visible: hidMouse.containsMouse
                     ToolTip.text: "Toggle Hidden Files (Ctrl+H)"
                     ToolTip.delay: 400
 
-                    Text {
+                    TinexusVectorIcon {
                         anchors.centerIn: parent
-                        text: ".*"
+                        name: "eye"
+                        size: 14
                         color: parent.activeHidden ? rootWindow.accentColor : rootWindow.textPrimary
-                        font.pixelSize: 11
-                        font.bold: true
                     }
 
                     MouseArea {
@@ -674,12 +666,10 @@ Window {
                 Rectangle {
                     width: 28
                     height: 28
-                    radius: 6
+                    radius: 7
                     readonly property bool activePreview: typeof bridge !== "undefined" && bridge.previewVisible
-                    color: activePreview ? Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.25)
-                                         : (prevToggleMouse.containsMouse ? rootWindow.pressBg : rootWindow.hoverBg)
-                    border.color: activePreview ? rootWindow.accentColor : rootWindow.borderSubtle
-                    border.width: 1
+                    color: activePreview ? Qt.rgba(rootWindow.accentColor.r, rootWindow.accentColor.g, rootWindow.accentColor.b, 0.22)
+                                         : (prevToggleMouse.pressed ? rootWindow.pressBg : (prevToggleMouse.containsMouse ? rootWindow.hoverBg : "transparent"))
                     Layout.alignment: Qt.AlignVCenter
                     ToolTip.visible: prevToggleMouse.containsMouse
                     ToolTip.text: "Show Preview Inspector (Ctrl+I)"
@@ -1358,9 +1348,9 @@ Window {
             Layout.fillHeight: true
             spacing: 0
 
-            // Dual-Layer Floating Left Sidebar
+            // Seamless Continuous Left Sidebar (Finder / Files style — no box-inside-box border)
             Rectangle {
-                Layout.preferredWidth: 206
+                Layout.preferredWidth: 204
                 Layout.fillHeight: true
                 color: rootWindow.sidebarBg
 
@@ -1372,19 +1362,17 @@ Window {
                     color: rootWindow.borderSubtle
                 }
 
-                Rectangle {
+                Item {
                     anchors.fill: parent
-                    anchors.margins: 10
-                    radius: 14
-                    color: rootWindow.pal.bgCard
-                    border.color: rootWindow.borderSubtle
-                    border.width: 1
                     clip: true
 
                     ScrollView {
                         id: sidebarScroll
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.topMargin: 10
+                        anchors.bottomMargin: 8
                         clip: true
                         contentWidth: availableWidth
 
@@ -1722,8 +1710,8 @@ Window {
                     GridView {
                         id: grid
                         width: parent.width
-                        cellWidth: 110
-                        cellHeight: 115
+                        cellWidth: 112
+                        cellHeight: 108
                         keyNavigationEnabled: false
                         interactive: !rubberBand.visible
                         model: typeof bridge !== "undefined" ? bridge.fileList : []
@@ -1751,40 +1739,37 @@ Window {
                         }
 
                         delegate: Rectangle {
-                            width: 100
-                            height: 105
-                            radius: 8
+                            width: 102
+                            height: 98
+                            radius: 10
                             readonly property bool isSelected: typeof bridge !== "undefined" && bridge.isSelected(modelData.path)
                             color: isSelected ? rootWindow.selectedBg : (itemMouse.pressed ? rootWindow.pressBg : (itemMouse.containsMouse ? rootWindow.hoverBg : "transparent"))
-                            border.color: isSelected ? rootWindow.accentColor : (itemMouse.containsMouse ? rootWindow.borderSubtle : "transparent")
-                            border.width: 1
-                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                             Column {
                                 anchors.centerIn: parent
-                                spacing: 6
-                                width: 90
+                                spacing: 7
+                                width: 92
 
-                                // Icon + tag dot overlay
+                                // Icon / Photo Thumbnail + tag dot overlay
                                 Item {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 44
-                                    height: 44
+                                    width: 52
+                                    height: 52
 
                                     FileVectorIcon {
                                         anchors.centerIn: parent
                                         iconKind: modelData.iconKind
                                         iconName: modelData.iconName ? modelData.iconName : ""
+                                        filePath: modelData.path ? modelData.path : ""
                                         isDir: modelData.isDir
-                                        iconSize: 44
+                                        iconSize: 52
                                     }
 
                                     // Tag color dot — bottom-right corner
-                                    // Uses modelData.tag (embedded in model) for correctness after restart.
-                                    // bridge.tagRevision is included so the binding re-evaluates on tag change.
                                     Rectangle {
                                         visible: {
-                                            void(bridge.tagRevision) // force re-eval dependency
+                                            void(bridge.tagRevision)
                                             return modelData.tag !== undefined && modelData.tag !== ""
                                         }
                                         width: 10; height: 10; radius: 5
@@ -1806,25 +1791,19 @@ Window {
                                 }
 
                                 Text {
-                                    width: 90
+                                    width: 92
                                     horizontalAlignment: Text.AlignHCenter
                                     textFormat: (typeof bridge !== "undefined" && bridge.isSearching) ? Text.RichText : Text.PlainText
                                     text: (typeof bridge !== "undefined" && bridge.isSearching)
                                           ? rootWindow.highlightMatch(modelData.name, bridge.searchQuery)
                                           : modelData.name
                                     color: rootWindow.textPrimary
+                                    font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: modelData.isDir ? Font.Medium : Font.Normal
                                     elide: Text.ElideMiddle
                                     maximumLineCount: 2
                                     wrapMode: Text.Wrap
-                                }
-
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: modelData.sizeStr
-                                    color: rootWindow.textMuted
-                                    font.pixelSize: 10
                                 }
                             }
 
@@ -2532,6 +2511,7 @@ Window {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             iconKind: modelData.iconKind
                                             iconName: modelData.iconName ? modelData.iconName : ""
+                                            filePath: modelData.path ? modelData.path : ""
                                             isDir: modelData.isDir
                                             iconSize: 32
                                         }
@@ -2847,6 +2827,51 @@ Window {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // ── Bottom Status Bar (item count, selection count, available space) ──
+        Rectangle {
+            Layout.fillWidth: true
+            height: 26
+            color: rootWindow.sidebarBg
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 1
+                color: rootWindow.borderSubtle
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 12
+
+                Text {
+                    text: {
+                        if (typeof bridge === "undefined") return "";
+                        var total = bridge.itemCount;
+                        var sel = bridge.selectedCount;
+                        var base = total + (total === 1 ? " item" : " items");
+                        return sel > 0 ? (base + "  •  " + sel + " selected") : base;
+                    }
+                    color: rootWindow.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Text {
+                    text: typeof bridge !== "undefined" ? bridge.freeSpaceStr : ""
+                    color: rootWindow.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    visible: text.length > 0
                 }
             }
         }

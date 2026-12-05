@@ -37,6 +37,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY navigationChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY navigationChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY fileListChanged)
+    Q_PROPERTY(QString freeSpaceStr READ freeSpaceStr NOTIFY currentPathChanged)
     Q_PROPERTY(int currentViewMode READ currentViewMode WRITE setViewMode NOTIFY viewModeChanged)
     // Phase 5: Multi-Select Properties
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths WRITE setSelectedPaths NOTIFY selectedPathsChanged)
@@ -98,6 +99,7 @@ public:
     bool canGoBack() const { return m_historyIndex > 0; }
     bool canGoForward() const { return m_historyIndex + 1 < static_cast<int>(m_history.size()); }
     int itemCount() const { return static_cast<int>((m_isSearching ? m_searchResults : m_fileList).size()); }
+    QString freeSpaceStr() const;
     int currentViewMode() const { return m_viewMode; }
     void setViewMode(int mode);
 

@@ -5,13 +5,61 @@
 #include <common/logger.hpp>
 #include <common/ui/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImageReader>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
+#include <QtQuick/QQuickImageProvider>
 #include <QtQuick/QQuickWindow>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 #include <QtCore/QTimer>
+#include <unordered_map>
+#include <mutex>
 #include <iostream>
+
+namespace {
+class FileThumbnailProvider final : public QQuickImageProvider {
+public:
+    FileThumbnailProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+    QImage requestImage(const QString& id, QSize* size, const QSize& requestedSize) override {
+        const QString filePath = QUrl::fromPercentEncoding(id.toUtf8());
+        if (filePath.isEmpty()) return {};
+        const QSize target = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
+                                 ? QSize(std::min(requestedSize.width(), 256), std::min(requestedSize.height(), 256))
+                                 : QSize(128, 128);
+        const QString key = filePath + QLatin1Char('@') + QString::number(target.width()) + QLatin1Char('x') + QString::number(target.height());
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            auto it = m_cache.find(key.toStdString());
+            if (it != m_cache.end()) {
+                if (size) *size = it->second.size();
+                return it->second;
+            }
+        }
+        QImageReader reader(filePath);
+        reader.setAutoTransform(true);
+        const QSize orig = reader.size();
+        if (orig.isValid() && orig.width() > 0 && orig.height() > 0) {
+            reader.setScaledSize(orig.scaled(target, Qt::KeepAspectRatio));
+        } else {
+            reader.setScaledSize(target);
+        }
+        QImage img = reader.read();
+        if (img.isNull()) return {};
+        if (size) *size = img.size();
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (m_cache.size() >= 128) m_cache.clear();
+            m_cache.emplace(key.toStdString(), img);
+        }
+        return img;
+    }
+private:
+    std::mutex m_mu;
+    std::unordered_map<std::string, QImage> m_cache;
+};
+} // namespace
 
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("files");
@@ -30,6 +78,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
