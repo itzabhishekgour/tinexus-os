@@ -78,6 +78,10 @@ public:
         m_skip_overlay_tree = skip_tree;
     }
 
+    void set_drag_icons_tree(struct wlr_scene_tree* drag_tree) noexcept {
+        m_drag_icons_tree = drag_tree;
+    }
+
     // ------------------------------------------------------------------
     // Pointer focus
     // ------------------------------------------------------------------
@@ -129,6 +133,7 @@ private:
     struct wlr_scene*   m_scene{nullptr};
     struct wlr_scene*   m_overlay_scene{nullptr};
     struct wlr_scene_tree* m_skip_overlay_tree{nullptr};
+    struct wlr_scene_tree* m_drag_icons_tree{nullptr};
 
     // Pointer state
     struct wlr_surface* m_pointer_surface{nullptr}; ///< currently hovered surface

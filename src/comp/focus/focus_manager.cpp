@@ -21,18 +21,6 @@ extern "C" {
 
 namespace tinexus::comp {
 
-static bool is_node_descendant_of(struct wlr_scene_node* node,
-                                  struct wlr_scene_tree* ancestor) noexcept {
-    if (!node || !ancestor) return false;
-    for (struct wlr_scene_node* cur = node; cur != nullptr;
-         cur = (cur->parent ? &cur->parent->node : nullptr)) {
-        if (cur == &ancestor->node) {
-            return true;
-        }
-    }
-    return false;
-}
-
 FocusManager& FocusManager::instance() noexcept {
     static FocusManager s_instance;
     return s_instance;
@@ -60,9 +48,13 @@ PickResult FocusManager::pick_surface(double x, double y) const noexcept {
     struct wlr_scene_node* node{nullptr};
 
     if (m_overlay_scene) {
-        node = wlr_scene_node_at(&m_overlay_scene->tree.node, x, y, &sx, &sy);
-        if (node && m_skip_overlay_tree && is_node_descendant_of(node, m_skip_overlay_tree)) {
-            node = nullptr;
+        struct wlr_scene_node* child = nullptr;
+        wl_list_for_each_reverse(child, &m_overlay_scene->tree.children, link) {
+            if (!child->enabled) continue;
+            if (m_drag_icons_tree && child == &m_drag_icons_tree->node) continue;
+            if (m_skip_overlay_tree && child == &m_skip_overlay_tree->node) continue;
+            node = wlr_scene_node_at(child, x - child->x, y - child->y, &sx, &sy);
+            if (node) break;
         }
     }
     if (!node && m_scene) {
@@ -170,7 +162,7 @@ void FocusManager::handle_pointer_button(double cursor_x, double cursor_y, bool 
 
 bool FocusManager::update_grabbed_pointer_motion(double cursor_x, double cursor_y,
                                                  const PickResult& pick, uint32_t time_msec) noexcept {
-    if (!m_seat || !has_pointer_grab()) {
+    if (!m_seat || !has_pointer_grab() || m_seat->drag != nullptr) {
         return false;
     }
     double sx = cursor_x - m_grab_origin_x;

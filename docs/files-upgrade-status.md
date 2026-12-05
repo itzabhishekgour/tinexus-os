@@ -26,3 +26,10 @@ Branch: `feature/files-upgrade`
   - Fixed kernel `inotify` stale watch-descriptor filtering (`event->wd != m_watchDescriptor`) in `FilesBridge::onInotifyEvent()`.
   - Added `test-phase3-ops-undo` gate (`12/12` test binaries passing).
 
+## Phase 4 — Drag & Drop (a: Compositor, b: File Manager, c: Desktop Icons)
+- **4a (Compositor `tinexus-comp`):** Complete (`tinexus-comp` compiled, `test_window_state_machine` & `test-tier1-gate --headless` + headless Wayland startup passed)
+  - Wired `m_seat->events.request_start_drag` (`wlr_seat_validate_pointer_grab_serial` + `wlr_seat_start_pointer_drag`) and `m_seat->events.start_drag` in `src/comp/backend/wlroots_backend.cpp`.
+  - Mounted client `wlr_drag_icon` surfaces on top `m_drag_icons_tree` inside `m_overlay_scene->tree`, tracking cursor position in `process_cursor_motion()`.
+  - Updated `FocusManager::pick_surface()` and `is_point_blocked_by_overlay()` to ignore `m_drag_icons_tree`, and yielded implicit pointer grab in `FocusManager::update_grabbed_pointer_motion()` while `m_seat->drag != nullptr` so cross-window / desktop drag enter/motion/drop events route accurately.
+
+

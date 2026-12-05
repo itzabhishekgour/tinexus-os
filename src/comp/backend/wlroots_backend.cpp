@@ -717,6 +717,7 @@ public:
         m_scene_tree_popup      = wlr_scene_tree_create(&m_scene->tree);
         m_scene_tree_fullscreen = wlr_scene_tree_create(&m_scene->tree);
         m_scene_tree_overlay    = wlr_scene_tree_create(&m_overlay_scene->tree);
+        m_drag_icons_tree       = wlr_scene_tree_create(&m_overlay_scene->tree);
 
         // Initialize per-workspace scene trees under m_scene_tree_normal
         auto& ws_mgr = WorkspaceManager::instance();
@@ -810,6 +811,7 @@ public:
 
         // Bind FocusManager — m_seat, m_scene, and m_overlay_scene are now ready.
         FocusManager::instance().bind(m_seat, m_scene, m_overlay_scene);
+        FocusManager::instance().set_drag_icons_tree(m_drag_icons_tree);
         FocusManager::instance().set_pointer_client_changed_callback(
             [this](struct wlr_surface* new_surface) {
                 invalidate_client_cursor();
@@ -960,6 +962,12 @@ public:
         m_request_set_primary_selection_listener.notify = handle_request_set_primary_selection;
         wl_signal_add(&m_seat->events.request_set_primary_selection, &m_request_set_primary_selection_listener);
 
+        m_request_start_drag_listener.notify = handle_request_start_drag;
+        wl_signal_add(&m_seat->events.request_start_drag, &m_request_start_drag_listener);
+
+        m_start_drag_listener.notify = handle_start_drag;
+        wl_signal_add(&m_seat->events.start_drag, &m_start_drag_listener);
+
         if (m_wlr_session) {
             m_session_active_listener.notify = handle_session_active;
             wl_signal_add(&m_wlr_session->events.active, &m_session_active_listener);
@@ -1069,6 +1077,8 @@ public:
             if (m_new_xdg_popup_listener.link.next) { wl_list_remove(&m_new_xdg_popup_listener.link); m_new_xdg_popup_listener.link.next = nullptr; }
             if (m_request_set_selection_listener.link.next) { wl_list_remove(&m_request_set_selection_listener.link); m_request_set_selection_listener.link.next = nullptr; }
             if (m_request_set_primary_selection_listener.link.next) { wl_list_remove(&m_request_set_primary_selection_listener.link); m_request_set_primary_selection_listener.link.next = nullptr; }
+            if (m_request_start_drag_listener.link.next) { wl_list_remove(&m_request_start_drag_listener.link); m_request_start_drag_listener.link.next = nullptr; }
+            if (m_start_drag_listener.link.next) { wl_list_remove(&m_start_drag_listener.link); m_start_drag_listener.link.next = nullptr; }
             if (m_baseline_keyboard) {
                 wlr_keyboard_finish(m_baseline_keyboard);
                 free(m_baseline_keyboard);
@@ -1741,6 +1751,7 @@ private:
     struct wlr_scene_tree* m_scene_tree_popup{nullptr};
     struct wlr_scene_tree* m_scene_tree_fullscreen{nullptr};
     struct wlr_scene_tree* m_scene_tree_overlay{nullptr};
+    struct wlr_scene_tree* m_drag_icons_tree{nullptr};
     struct wlr_foreign_toplevel_manager_v1* m_foreign_toplevel_mgr{nullptr};
     // Dynamic output-layout spanning background rect synchronized across hotplug/unplug
     struct wlr_scene_rect* m_bg_rect{nullptr};
@@ -1800,6 +1811,8 @@ private:
     struct wl_listener m_new_xdg_popup_listener;
     struct wl_listener m_request_set_selection_listener;
     struct wl_listener m_request_set_primary_selection_listener;
+    struct wl_listener m_request_start_drag_listener{};
+    struct wl_listener m_start_drag_listener{};
     struct wlr_session* m_wlr_session{nullptr};
     struct wl_listener m_session_active_listener{};
     sd_bus* m_sys_bus{nullptr};
@@ -8976,17 +8989,16 @@ private:
     bool is_point_blocked_by_overlay(double cx, double cy, bool skip_top_tree) const noexcept {
         if (!m_overlay_scene) return false;
         double hx = 0.0, hy = 0.0;
-        struct wlr_scene_node* ov_node = wlr_scene_node_at(&m_overlay_scene->tree.node, cx, cy, &hx, &hy);
-        if (!ov_node) return false;
-        if (skip_top_tree && m_scene_tree_top) {
-            for (struct wlr_scene_node* cur = ov_node; cur != nullptr;
-                 cur = (cur->parent ? &cur->parent->node : nullptr)) {
-                if (cur == &m_scene_tree_top->node) {
-                    return false;
-                }
+        struct wlr_scene_node* child = nullptr;
+        wl_list_for_each_reverse(child, &m_overlay_scene->tree.children, link) {
+            if (!child->enabled) continue;
+            if (m_drag_icons_tree && child == &m_drag_icons_tree->node) continue;
+            if (skip_top_tree && m_scene_tree_top && child == &m_scene_tree_top->node) continue;
+            if (wlr_scene_node_at(child, cx - child->x, cy - child->y, &hx, &hy)) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     uint32_t detect_resize_edges(double cx, double cy, uint32_t active_ws, WindowWrapperBase*& out_wrapper) const noexcept {
@@ -9386,6 +9398,12 @@ private:
             }
         }
 
+        if (m_drag_icons_tree && m_seat && m_seat->drag && m_seat->drag->icon) {
+            wlr_scene_node_set_position(&m_drag_icons_tree->node,
+                                        static_cast<int>(std::lround(m_cursor->x)),
+                                        static_cast<int>(std::lround(m_cursor->y)));
+        }
+
         // [3D.4] Update internal position tracker (lightweight)
         CursorManager::instance().update_position(m_cursor->x, m_cursor->y);
     }
@@ -9734,6 +9752,43 @@ private:
         wlr_seat_set_primary_selection(self->m_seat, event->source, event->serial);
         log::info("[Clipboard] Primary selection set on seat0 (source={}, serial={})",
                   static_cast<void*>(event->source), event->serial);
+    }
+
+    static void handle_request_start_drag(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_request_start_drag_listener);
+        auto* event = static_cast<struct wlr_seat_request_start_drag_event*>(data);
+        if (!self || !self->m_seat || !event || !event->drag) return;
+
+        if (wlr_seat_validate_pointer_grab_serial(self->m_seat, event->origin, event->serial)) {
+            log::info("[DnD] Starting pointer drag (origin={}, serial={})",
+                      static_cast<void*>(event->origin), event->serial);
+            wlr_seat_start_pointer_drag(self->m_seat, event->drag, event->serial);
+        } else {
+            log::warn("[DnD] Ignoring request_start_drag: invalid pointer grab serial {} (origin={})",
+                      event->serial, static_cast<void*>(event->origin));
+            if (event->drag->source) {
+                wlr_data_source_destroy(event->drag->source);
+            }
+        }
+    }
+
+    static void handle_start_drag(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_start_drag_listener);
+        auto* drag = static_cast<struct wlr_drag*>(data);
+        if (!self || !drag) return;
+        if (drag->icon && self->m_drag_icons_tree) {
+            wlr_scene_drag_icon_create(self->m_drag_icons_tree, drag->icon);
+            wlr_scene_node_set_position(&self->m_drag_icons_tree->node,
+                                        static_cast<int>(std::lround(self->m_cursor->x)),
+                                        static_cast<int>(std::lround(self->m_cursor->y)));
+            for (auto& out : self->m_outputs) {
+                if (out && out->get_wlr_output()) {
+                    wlr_output_schedule_frame(out->get_wlr_output());
+                }
+            }
+            log::info("[DnD] Mounted drag icon at ({:.1f}, {:.1f})",
+                      self->m_cursor->x, self->m_cursor->y);
+        }
     }
 };
 
