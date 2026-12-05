@@ -332,6 +332,7 @@ public slots:
     void refreshAudioDevices() { m_audio->refreshAudioDevices(); }
     void syncAudioState() { m_audio->syncAudioState(); }
     void playTestSound() { m_audio->playTestSound(); }
+    void playSoundPreview(int index) { m_audio->playSoundPreview(index); }
 
     // Personalization
     void setAccentIndex(int index) { m_personalization->setAccentIndex(index); }

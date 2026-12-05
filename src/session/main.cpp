@@ -24,6 +24,7 @@
 #include <thread>
 #include <chrono>
 #include <unordered_map>
+#include <unordered_set>
 #include <sstream>
 #include <libudev.h>
 #include <systemd/sd-bus.h>
@@ -877,6 +878,7 @@ int main(int argc, char* argv[]) {
         const auto start_tp = std::chrono::steady_clock::now();
         auto last_add_chime = start_tp - std::chrono::seconds(5);
         auto last_rem_chime = start_tp - std::chrono::seconds(5);
+        std::unordered_set<std::string> connected_phones;
 
         auto try_mount_mtp_uris = []() {
             if (!fs::exists("/usr/bin/gio")) return;
@@ -944,18 +946,23 @@ int main(int argc, char* argv[]) {
             if (!dev) continue;
             const char* action = ::udev_device_get_action(dev);
             const char* subsys = ::udev_device_get_subsystem(dev);
+            const char* syspath_c = ::udev_device_get_syspath(dev);
+            const std::string syspath = syspath_c ? syspath_c : "";
             const auto now = std::chrono::steady_clock::now();
             const bool past_boot_grace = (now - start_tp) > std::chrono::seconds(3);
 
             if (action && past_boot_grace) {
+                const char* id_mtp = ::udev_device_get_property_value(dev, "ID_MTP_DEVICE");
+                const char* id_media = ::udev_device_get_property_value(dev, "ID_MEDIA_PLAYER");
+                const bool is_phone = (id_mtp && std::strcmp(id_mtp, "1") == 0) ||
+                                      (id_media && *id_media != '\0');
                 if (std::strcmp(action, "add") == 0) {
                     if (subsys && std::strcmp(subsys, "usb") == 0) {
-                        const char* id_mtp = ::udev_device_get_property_value(dev, "ID_MTP_DEVICE");
-                        const char* id_media = ::udev_device_get_property_value(dev, "ID_MEDIA_PLAYER");
                         const char* devnum = ::udev_device_get_property_value(dev, "DEVNUM");
-                        const bool maybe_phone = (id_mtp && std::strcmp(id_mtp, "1") == 0) ||
-                                                 (id_media && *id_media != '\0') ||
-                                                 (devnum && *devnum != '\0');
+                        const bool maybe_phone = is_phone || (devnum && *devnum != '\0');
+                        if (is_phone && !syspath.empty()) {
+                            connected_phones.insert(syspath);
+                        }
                         if (maybe_phone) {
                             std::thread(try_mount_mtp_uris).detach();
                         }
@@ -963,13 +970,17 @@ int main(int argc, char* argv[]) {
                     if ((now - last_add_chime) > std::chrono::milliseconds(650) &&
                         !tinexus::hardware::AudioUtils::is_muted()) {
                         last_add_chime = now;
-                        tinexus::hardware::AudioUtils::play_chime("device-added.wav");
+                        tinexus::hardware::AudioUtils::play_chime(
+                            is_phone ? "phone_connected.wav" : "device_connected.wav");
                     }
                 } else if (std::strcmp(action, "remove") == 0) {
+                    const bool was_phone = is_phone ||
+                        (!syspath.empty() && connected_phones.erase(syspath) > 0);
                     if ((now - last_rem_chime) > std::chrono::milliseconds(650) &&
                         !tinexus::hardware::AudioUtils::is_muted()) {
                         last_rem_chime = now;
-                        tinexus::hardware::AudioUtils::play_chime("device-removed.wav");
+                        tinexus::hardware::AudioUtils::play_chime(
+                            was_phone ? "phone_disconnected.wav" : "device_disconnected.wav");
                     }
                 }
             }

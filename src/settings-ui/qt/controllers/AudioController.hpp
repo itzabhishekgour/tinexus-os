@@ -45,6 +45,7 @@ public slots:
     void setInputMuted(bool isMuted);
     void setInputDevice(int index);
     void playTestSound();
+    void playSoundPreview(int index);
     void refreshAudioDevices();
     void syncAudioState();
 

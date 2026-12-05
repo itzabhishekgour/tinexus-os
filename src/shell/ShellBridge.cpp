@@ -1048,10 +1048,24 @@ void ShellBridge::pollBattery() {
         }
     }
 
+    const bool had_init = m_batteryInitialized;
+    const bool charging_changed = had_init && (new_pct >= 0) && (m_batteryCharging != new_charging);
+    if (!had_init && new_pct >= 0) {
+        m_batteryInitialized = true;
+    }
+
     if (m_batteryPercent != new_pct || m_batteryCharging != new_charging) {
         m_batteryPercent = new_pct;
         m_batteryCharging = new_charging;
         emit batteryChanged();
+    }
+
+    if (charging_changed) {
+        std::thread([new_charging]() {
+            if (!hardware::AudioUtils::is_muted()) {
+                hardware::AudioUtils::play_chime(new_charging ? "charger_connected.wav" : "charger_disconnected.wav");
+            }
+        }).detach();
     }
 
     evaluateBatteryWarnings(new_pct, new_charging);
@@ -1127,9 +1141,11 @@ void ShellBridge::dispatchBatteryWarning(const QString& title,
         bus.asyncCall(msg);
     }
 
-    // Play subtle alert chime on a detached worker thread without stalling UI
-    std::thread([]() {
-        tinexus::hardware::AudioUtils::play_chime();
+    // Play alert/error chime on a detached worker thread without stalling UI
+    std::thread([urgency]() {
+        if (!tinexus::hardware::AudioUtils::is_muted()) {
+            tinexus::hardware::AudioUtils::play_chime(urgency >= 2 ? "error.wav" : "notification.wav");
+        }
     }).detach();
 }
 
@@ -3046,7 +3062,7 @@ void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QSt
     m_notifications.prepend(item);
     emit notificationsChanged();
 
-    // Show popup toast only when Notification Center is closed
+    // Show popup toast and chime when Notification Center is closed
     if (!m_notificationsOpen) {
         m_toastTitle = item[QStringLiteral("title")].toString();
         m_toastMessage = body;
@@ -3057,6 +3073,16 @@ void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QSt
 
         int duration = (expireTimeout > 0) ? expireTimeout : 5000;
         m_toastTimer.start(duration);
+
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        if (appName != QLatin1String("Tinexus Power") && (nowMs - m_lastNotifChimeMs) >= 800) {
+            m_lastNotifChimeMs = nowMs;
+            std::thread([]() {
+                if (!tinexus::hardware::AudioUtils::is_muted()) {
+                    tinexus::hardware::AudioUtils::play_chime("notification.wav");
+                }
+            }).detach();
+        }
     }
 }
 

@@ -204,8 +204,24 @@ void AudioController::syncAudioState() {
 }
 
 void AudioController::playTestSound() {
-    hardware::AudioUtils::play_chime();
-    emit toastRequested(QStringLiteral("Playing system test sound..."), false);
+    playSoundPreview(0);
+}
+
+void AudioController::playSoundPreview(int index) {
+    struct PreviewItem {
+        const char* file;
+        const char* label;
+    };
+    static constexpr PreviewItem kPreviews[] = {
+        { "notification.wav",      "Notification"      },
+        { "device_connected.wav",  "Device connected"  },
+        { "phone_connected.wav",   "Phone connected"   },
+        { "charger_connected.wav", "Charger connected" },
+        { "error.wav",             "Error alert"       }
+    };
+    const int safeIdx = std::clamp(index, 0, static_cast<int>(std::size(kPreviews)) - 1);
+    hardware::AudioUtils::play_chime(kPreviews[safeIdx].file);
+    emit toastRequested(QStringLiteral("Playing %1 sound").arg(QString::fromLatin1(kPreviews[safeIdx].label)), false);
 }
 
 } // namespace tinexus::settings_ui

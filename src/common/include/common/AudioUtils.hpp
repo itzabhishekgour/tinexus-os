@@ -60,12 +60,12 @@ public:
     /**
      * @brief Resolves the chime sound path across system and local directory candidates.
      */
-    static std::string resolve_chime_path(const std::string& preferred_path = "/usr/share/sounds/tinexus/volume-chime.wav");
+    static std::string resolve_chime_path(const std::string& preferred_path = "/usr/share/sounds/tinexus/notification.wav");
 
     /**
      * @brief Plays a clean, short non-blocking audio chime via PipeWire/PulseAudio/ALSA.
      */
-    static void play_chime(const std::string& chime_path = "/usr/share/sounds/tinexus/volume-chime.wav");
+    static void play_chime(const std::string& chime_path = "/usr/share/sounds/tinexus/notification.wav");
 
     /**
      * @brief Dynamically enumerates available audio output devices/sinks.

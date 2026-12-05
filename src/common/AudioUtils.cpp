@@ -558,7 +558,7 @@ std::string AudioUtils::resolve_chime_path(const std::string& preferred_path) {
     if (!preferred_path.empty() && fs::exists(preferred_path)) {
         return preferred_path;
     }
-    std::string fname = "volume-chime.wav";
+    std::string fname = "notification.wav";
     if (!preferred_path.empty()) {
         std::string extracted = fs::path(preferred_path).filename().string();
         if (!extracted.empty()) {

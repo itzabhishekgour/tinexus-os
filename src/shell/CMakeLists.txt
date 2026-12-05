@@ -56,6 +56,7 @@ endif()
 
 install(TARGETS tinexus-shell RUNTIME DESTINATION bin)
 install(FILES
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-input-microphone.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-speakers.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-volume-high.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/audio-volume-low.svg"
@@ -87,6 +88,7 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-playback-start.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-skip-backward.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/media-skip-forward.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/microphone-sensitivity-muted.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/network-wired-offline.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/network-wired.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/network-wireless-offline.svg"

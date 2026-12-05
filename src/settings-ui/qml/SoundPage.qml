@@ -10,21 +10,35 @@ ScrollView {
 
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+
+    readonly property int curVolume: (typeof bridge !== "undefined") ? bridge.volume : 75
+    readonly property bool curMuted: (typeof bridge !== "undefined") ? bridge.muted : false
+    readonly property int curInVolume: (typeof bridge !== "undefined") ? bridge.inputVolume : 75
+    readonly property bool curInMuted: (typeof bridge !== "undefined") ? bridge.inputMuted : false
+    readonly property var curOutDevs: (typeof bridge !== "undefined" && bridge.outputDevices && bridge.outputDevices.length > 0)
+                                      ? bridge.outputDevices : ["Default Audio Output"]
+    readonly property var curInDevs: (typeof bridge !== "undefined" && bridge.inputDevices && bridge.inputDevices.length > 0)
+                                     ? bridge.inputDevices : ["No Audio Input Devices Available"]
 
     ColumnLayout {
-        width: Math.min(parent.width - 48, 680)
+        id: pageColumn
+        width: Math.max(300, Math.min(root.availableWidth - 48, 680))
         anchors.horizontalCenter: parent.horizontalCenter
-        spacing: 14
+        spacing: 8
 
-        Item { height: 4 }
+        readonly property int comboWidth: Math.max(136, Math.min(220, Math.round(width * 0.38)))
+        readonly property int sliderWidth: Math.max(112, Math.min(184, Math.round(width * 0.30)))
 
-        // ── Section 1: Output ─────────────────────────────────────────────
+        Item { height: 2 }
+
+        // ── Section 1: Output ───────────────────────────────────────────
         Text {
-            text: "OUTPUT"
+            text: "Output"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
         }
 
         TinexusCard {
@@ -36,9 +50,10 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
+                // Row 1: Output Volume
                 Item {
                     Layout.fillWidth: true
-                    height: 48
+                    height: Math.round(44 * Math.max(1.0, Theme.fontScale))
 
                     RowLayout {
                         anchors.fill: parent
@@ -49,8 +64,11 @@ ScrollView {
                         Text {
                             text: "Output Volume"
                             color: root.pal.textPrimary
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.sp(13)
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 100
                         }
 
                         RowLayout {
@@ -58,34 +76,44 @@ ScrollView {
                             Layout.alignment: Qt.AlignVCenter
 
                             Image {
-                                width: 15; height: 15
-                                source: "image://tinexus/" + (bridge.muted ? "audio-volume-muted-symbolic" : "audio-volume-low-symbolic")
+                                width: 15
+                                height: 15
                                 sourceSize: Qt.size(15, 15)
-                                opacity: 0.7
+                                source: "image://tinexus/"
+                                        + (root.curMuted ? "audio-volume-muted-symbolic" : "audio-volume-low-symbolic")
+                                        + "?color=" + encodeURIComponent(root.curMuted ? root.pal.error : root.pal.textSecondary)
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.82
                             }
 
                             TinexusSlider {
                                 id: volumeSlider
-                                width: 210
+                                width: pageColumn.sliderWidth
+                                Layout.preferredWidth: pageColumn.sliderWidth
                                 from: 0
                                 to: 100
-                                value: bridge.volume
-                                enabled: !bridge.muted
-                                onMoved: (val) => bridge.setVolume(Math.round(val))
+                                value: root.curVolume
+                                enabled: !root.curMuted
+                                onMoved: (val) => {
+                                    if (typeof bridge !== "undefined") bridge.setVolume(Math.round(val))
+                                }
                             }
 
                             Image {
-                                width: 16; height: 16
-                                source: "image://tinexus/audio-volume-high-symbolic"
-                                sourceSize: Qt.size(16, 16)
+                                width: 15
+                                height: 15
+                                sourceSize: Qt.size(15, 15)
+                                source: "image://tinexus/audio-volume-high-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.88
                             }
 
                             Text {
-                                width: 44
+                                Layout.preferredWidth: 42
                                 horizontalAlignment: Text.AlignRight
-                                text: bridge.muted ? "Muted" : (Math.round(volumeSlider.value) + "%")
-                                color: bridge.muted ? root.pal.error : root.pal.textSecondary
-                                font.pixelSize: 11
+                                text: root.curMuted ? "Muted" : (Math.round(volumeSlider._liveValue) + "%")
+                                color: root.curMuted ? root.pal.error : root.pal.textSecondary
+                                font.pixelSize: Theme.sp(12)
                             }
                         }
                     }
@@ -102,37 +130,44 @@ ScrollView {
 
                 TinexusSettingRow {
                     title: "Mute Output"
-                    subtitle: "Silence all desktop audio streams"
+                    subtitle: "Silence all speaker and headphone audio"
                     showSeparator: true
 
                     TinexusSwitch {
-                        checked: bridge.muted
-                        onToggled: (val) => bridge.setMuted(val)
+                        checked: root.curMuted
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.setMuted(val)
+                        }
                     }
                 }
 
                 TinexusSettingRow {
                     title: "Output Device"
-                    subtitle: "Active PipeWire / PulseAudio sink"
+                    subtitle: "Choose speakers or headphones"
                     showSeparator: false
 
                     TinexusComboBox {
-                        model: (bridge.outputDevices && bridge.outputDevices.length > 0) ? bridge.outputDevices : ["No Audio Output Devices Available"]
-                        currentIndex: bridge.currentOutputIndex
-                        enabled: (bridge.outputDevices && bridge.outputDevices.length > 0 && bridge.outputDevices[0] !== "No Audio Output Devices Available")
-                        onActivated: (index) => bridge.setOutputDevice(index)
+                        width: pageColumn.comboWidth
+                        Layout.preferredWidth: pageColumn.comboWidth
+                        model: root.curOutDevs
+                        currentIndex: typeof bridge !== "undefined" ? bridge.currentOutputIndex : 0
+                        enabled: root.curOutDevs[0] !== "No Audio Output Devices Available"
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setOutputDevice(index)
+                        }
                     }
                 }
             }
         }
 
-        // ── Section 2: Input / Microphone ─────────────────────────────────
+        // ── Section 2: Input ────────────────────────────────────────────
         Text {
-            text: "INPUT"
+            text: "Input"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 8
         }
 
         TinexusCard {
@@ -144,9 +179,10 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
+                // Row 1: Input Volume
                 Item {
                     Layout.fillWidth: true
-                    height: 48
+                    height: Math.round(44 * Math.max(1.0, Theme.fontScale))
 
                     RowLayout {
                         anchors.fill: parent
@@ -157,8 +193,11 @@ ScrollView {
                         Text {
                             text: "Input Volume"
                             color: root.pal.textPrimary
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.sp(13)
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 100
                         }
 
                         RowLayout {
@@ -166,28 +205,35 @@ ScrollView {
                             Layout.alignment: Qt.AlignVCenter
 
                             Image {
-                                width: 15; height: 15
-                                source: "image://tinexus/" + (bridge.inputMuted ? "microphone-sensitivity-muted-symbolic" : "audio-input-microphone-symbolic")
+                                width: 15
+                                height: 15
                                 sourceSize: Qt.size(15, 15)
-                                opacity: 0.75
+                                source: "image://tinexus/"
+                                        + (root.curInMuted ? "microphone-sensitivity-muted-symbolic" : "audio-input-microphone-symbolic")
+                                        + "?color=" + encodeURIComponent(root.curInMuted ? root.pal.error : root.pal.textSecondary)
+                                fillMode: Image.PreserveAspectFit
+                                opacity: 0.85
                             }
 
                             TinexusSlider {
                                 id: inputSlider
-                                width: 210
+                                width: pageColumn.sliderWidth + 23
+                                Layout.preferredWidth: pageColumn.sliderWidth + 23
                                 from: 0
                                 to: 100
-                                value: bridge.inputVolume
-                                enabled: !bridge.inputMuted
-                                onMoved: (val) => bridge.setInputVolume(Math.round(val))
+                                value: root.curInVolume
+                                enabled: !root.curInMuted
+                                onMoved: (val) => {
+                                    if (typeof bridge !== "undefined") bridge.setInputVolume(Math.round(val))
+                                }
                             }
 
                             Text {
-                                width: 44
+                                Layout.preferredWidth: 42
                                 horizontalAlignment: Text.AlignRight
-                                text: bridge.inputMuted ? "Muted" : (Math.round(inputSlider.value) + "%")
-                                color: bridge.inputMuted ? root.pal.error : root.pal.textSecondary
-                                font.pixelSize: 11
+                                text: root.curInMuted ? "Muted" : (Math.round(inputSlider._liveValue) + "%")
+                                color: root.curInMuted ? root.pal.error : root.pal.textSecondary
+                                font.pixelSize: Theme.sp(12)
                             }
                         }
                     }
@@ -204,37 +250,44 @@ ScrollView {
 
                 TinexusSettingRow {
                     title: "Mute Microphone"
-                    subtitle: "Mute default PipeWire audio capture source"
+                    subtitle: "Turn off microphone input"
                     showSeparator: true
 
                     TinexusSwitch {
-                        checked: bridge.inputMuted
-                        onToggled: (val) => bridge.setInputMuted(val)
+                        checked: root.curInMuted
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.setInputMuted(val)
+                        }
                     }
                 }
 
                 TinexusSettingRow {
                     title: "Input Device"
-                    subtitle: "Active microphone / capture source"
+                    subtitle: "Choose microphone input source"
                     showSeparator: false
 
                     TinexusComboBox {
-                        model: (bridge.inputDevices && bridge.inputDevices.length > 0) ? bridge.inputDevices : ["No Audio Input Devices Available"]
-                        currentIndex: bridge.currentInputIndex
-                        enabled: (bridge.inputDevices && bridge.inputDevices.length > 0 && bridge.inputDevices[0] !== "No Audio Input Devices Available")
-                        onActivated: (index) => bridge.setInputDevice(index)
+                        width: pageColumn.comboWidth
+                        Layout.preferredWidth: pageColumn.comboWidth
+                        model: root.curInDevs
+                        currentIndex: typeof bridge !== "undefined" ? bridge.currentInputIndex : 0
+                        enabled: root.curInDevs[0] !== "No Audio Input Devices Available"
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setInputDevice(index)
+                        }
                     }
                 }
             }
         }
 
-        // ── Section 3: Sound Effects ──────────────────────────────────────
+        // ── Section 3: System Sounds ────────────────────────────────────
         Text {
-            text: "SOUND EFFECTS"
+            text: "System Sounds"
             color: root.pal.textSecondary
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            Layout.leftMargin: 6
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+            Layout.topMargin: 8
         }
 
         TinexusCard {
@@ -247,21 +300,41 @@ ScrollView {
                 spacing: 0
 
                 TinexusSettingRow {
-                    title: "Alert & Notification Sounds"
-                    subtitle: "Auditory feedback via PipeWire / PulseAudio"
-                    showSeparator: false
+                    title: "Sound Preview"
+                    subtitle: "Test notification, device, and alert chimes"
+                    showSeparator: true
 
                     RowLayout {
-                        spacing: 8
-                        TinexusButton {
-                            text: "Refresh"
-                            onClicked: bridge.refreshAudioDevices()
+                        spacing: 6
+
+                        TinexusComboBox {
+                            id: soundPreviewBox
+                            width: Math.max(112, Math.min(156, pageColumn.comboWidth - 62))
+                            Layout.preferredWidth: Math.max(112, Math.min(156, pageColumn.comboWidth - 62))
+                            model: ["Notification", "Device Connected", "Phone Connected", "Charger Connected", "Error Alert"]
                         }
+
                         TinexusButton {
-                            text: "Play Test Sound"
+                            text: "Play"
                             primary: true
-                            onClicked: bridge.playTestSound()
+                            Layout.preferredWidth: 56
+                            onClicked: {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.playSoundPreview(soundPreviewBox.currentIndex)
+                                }
+                            }
                         }
+                    }
+                }
+
+                TinexusSettingRow {
+                    title: "Audio Devices"
+                    subtitle: "Scan again for connected speakers or microphones"
+                    showSeparator: false
+
+                    TinexusButton {
+                        text: "Refresh"
+                        onClicked: if (typeof bridge !== "undefined") bridge.refreshAudioDevices()
                     }
                 }
             }

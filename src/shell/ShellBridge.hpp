@@ -511,6 +511,8 @@ private:
     int     m_idleWifiTicks{0};
     bool    m_warnedLow20{false};
     bool    m_warnedCritical10{false};
+    bool    m_batteryInitialized{false};
+    qint64  m_lastNotifChimeMs{0};
     int     m_iconRevision{0};
     QFileSystemWatcher m_appWatcher;
     QTimer  m_appWatchDebounceTimer;
