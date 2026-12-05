@@ -153,7 +153,7 @@ void SearchController::buildIndex() {
             "Keyboard Shortcuts",
             "System global hotkeys, window management, launcher shortcut",
             5, "keyboard", "#636366",
-            {"keyboard", "shortcuts", "hotkeys", "keys", "ctrl+k", "command palette", "launcher", "workspace", "terminal", "files", "alt+tab", "window switcher", "snap"}
+            {"keyboard", "shortcuts", "hotkeys", "keys", "alt+space", "command palette", "launcher", "workspace", "terminal", "files", "alt+tab", "window switcher", "snap"}
         },
 
         // ── 6. Privacy & Security ─────────────────────────────────────────────

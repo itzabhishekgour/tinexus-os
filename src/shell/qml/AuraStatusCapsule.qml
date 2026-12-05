@@ -43,8 +43,9 @@ Item {
             width: Math.max(96, Math.ceil(timeMetrics.advanceWidth) + 16)
             height: 20
             radius: 10
-            color: root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.hoverFill
-            border.color: root.pal.borderHairline
+            color: (timeMouse.containsMouse || root.expanded)
+                   ? root.pal.pressedFill : (root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.hoverFill)
+            border.color: root.expanded ? root.acc.primary : root.pal.borderHairline
             border.width: 1
             anchors.right: logoAvatar.left
             anchors.rightMargin: 8
@@ -54,22 +55,34 @@ Item {
                 id: timeText
                 anchors.centerIn: parent
                 text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
-                color: root.pal.textPrimary
+                color: (timeMouse.containsMouse || root.expanded) ? root.acc.primary : root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.features: ({ "tnum": 1 })
             }
+
+            MouseArea {
+                id: timeMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.setNotchExpanded(!bridge.notchExpanded);
+                    }
+                }
+            }
         }
 
-        // Center Accent Emblem (opens/closes floating AuraStatusPopover card below TopBar)
+        // Center Accent Emblem (triggers LiquidDrop Launcher directly below Aura capsule)
         Rectangle {
             id: logoAvatar
             width: 22
             height: 22
             radius: 11
-            color: (avatarMouse.containsMouse || root.expanded) ? root.acc.hover : root.acc.primary
-            border.color: root.expanded ? root.acc.focus_ring : root.pal.borderHairline
+            color: avatarMouse.pressed ? root.acc.pressed : (avatarMouse.containsMouse ? root.acc.hover : root.acc.primary)
+            border.color: avatarMouse.containsMouse ? root.acc.focus_ring : root.pal.borderHairline
             border.width: 1
             anchors.centerIn: parent
 
@@ -90,7 +103,7 @@ Item {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     if (typeof bridge !== "undefined") {
-                        bridge.setNotchExpanded(!bridge.notchExpanded);
+                        bridge.toggleLauncher();
                     }
                 }
             }
