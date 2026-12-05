@@ -99,8 +99,12 @@ Rectangle {
                             onClicked: {
                                 appWin.closeAllToolbarPopups();
                                 appWin.contextMenuVisible = false;
-                                if (typeof bridge !== "undefined" && modelData.path) {
-                                    bridge.cd(modelData.path);
+                                if (typeof bridge !== "undefined") {
+                                    if (modelData.canMount === true && modelData.deviceNode) {
+                                        bridge.mountDevice(modelData.deviceNode);
+                                    } else if (modelData.path) {
+                                        bridge.cd(modelData.path);
+                                    }
                                 }
                             }
                         }
@@ -129,6 +133,80 @@ Rectangle {
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            // Compact hover controls to reorder/remove Favorites
+                            Row {
+                                visible: modelData.isFavoriteItem === true &&
+                                         (sbMouse.containsMouse || favUpMouse.containsMouse || favDownMouse.containsMouse || favRmMouse.containsMouse)
+                                spacing: 2
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Rectangle {
+                                    visible: modelData.canMoveUp === true
+                                    width: 16; height: 16; radius: 4
+                                    color: favUpMouse.containsMouse ? appWin.hoverBg : "transparent"
+                                    Text { anchors.centerIn: parent; text: "↑"; font.pixelSize: 10; color: appWin.textSecondary }
+                                    MouseArea {
+                                        id: favUpMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) { mouse.accepted = true; if (typeof bridge !== "undefined") bridge.moveFavoritePath(modelData.path, -1); }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: modelData.canMoveDown === true
+                                    width: 16; height: 16; radius: 4
+                                    color: favDownMouse.containsMouse ? appWin.hoverBg : "transparent"
+                                    Text { anchors.centerIn: parent; text: "↓"; font.pixelSize: 10; color: appWin.textSecondary }
+                                    MouseArea {
+                                        id: favDownMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) { mouse.accepted = true; if (typeof bridge !== "undefined") bridge.moveFavoritePath(modelData.path, 1); }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: modelData.canRemove === true
+                                    width: 16; height: 16; radius: 4
+                                    color: favRmMouse.containsMouse ? appWin.hoverBg : "transparent"
+                                    TinexusVectorIcon { anchors.centerIn: parent; name: "close"; size: 9; color: favRmMouse.containsMouse ? appWin.errorColor : appWin.textMuted }
+                                    MouseArea {
+                                        id: favRmMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) { mouse.accepted = true; if (typeof bridge !== "undefined") bridge.removeFavorite(modelData.path); }
+                                    }
+                                }
+                            }
+
+                            // 1-click Mount button for unmounted removable drives
+                            Rectangle {
+                                visible: modelData.canMount === true
+                                width: 20
+                                height: 20
+                                radius: 5
+                                Layout.alignment: Qt.AlignVCenter
+                                color: mountMouse.pressed ? appWin.pressBg : (mountMouse.containsMouse ? appWin.hoverBg : "transparent")
+                                ToolTip.visible: mountMouse.containsMouse
+                                ToolTip.text: modelData.sizeStr && modelData.sizeStr.length > 0
+                                              ? ("Mount " + modelData.label + " (" + modelData.sizeStr + ")")
+                                              : ("Mount " + modelData.label)
+                                ToolTip.delay: 350
+
+                                TinexusVectorIcon {
+                                    anchors.centerIn: parent
+                                    name: "actions/mount"
+                                    size: 13
+                                    color: mountMouse.containsMouse ? appWin.accentColor : appWin.textSecondary
+                                }
+
+                                MouseArea {
+                                    id: mountMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true;
+                                        if (typeof bridge !== "undefined" && modelData.deviceNode) {
+                                            bridge.mountDevice(modelData.deviceNode);
+                                        }
+                                    }
+                                }
                             }
 
                             // 1-click safe Eject button for removable external drives

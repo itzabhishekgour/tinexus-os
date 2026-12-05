@@ -250,7 +250,149 @@ ColumnLayout {
                         appWin.toolbarSearchInput.text = "";
                         appWin.toolbarSearchInput.focus = false;
                         if (typeof bridge !== "undefined") {
+                            bridge.resetSearchFilters();
                             bridge.clearSearch();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 1B2. Phase 5 Search Filter Bar (Type / Size / Modified Date) ──────
+    Rectangle {
+        id: searchFilterBar
+        readonly property bool active: typeof bridge !== "undefined" && bridge.isSearching
+        Layout.fillWidth: true
+        Layout.preferredHeight: active ? 32 : 0
+        visible: active
+        clip: true
+        color: appWin.toolbarBg
+
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: appWin.borderSubtle
+        }
+
+        ScrollView {
+            anchors.fill: parent
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            clip: true
+            ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+            Row {
+                spacing: 6
+                height: 32
+
+                Repeater {
+                    model: [
+                        { key: "all", label: "All" },
+                        { key: "folders", label: "Folders" },
+                        { key: "images", label: "Images" },
+                        { key: "documents", label: "Docs" },
+                        { key: "media", label: "Media" },
+                        { key: "archives", label: "Archives" }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool chosen: typeof bridge !== "undefined" && bridge.searchTypeFilter === modelData.key
+                        width: typeChipTxt.implicitWidth + 14
+                        height: 22
+                        radius: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: chosen ? appWin.accentColor : (tcMouse.containsMouse ? appWin.hoverBg : "transparent")
+                        border.color: chosen ? appWin.accentColor : appWin.borderSubtle
+                        border.width: 1
+                        Text {
+                            id: typeChipTxt
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: chosen ? appWin.accentBtnText : appWin.textSecondary
+                            font.pixelSize: 10
+                            font.weight: chosen ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            id: tcMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.setSearchFilters(modelData.key, bridge.searchSizeFilter, bridge.searchDateFilter)
+                        }
+                    }
+                }
+
+                Rectangle { width: 1; height: 16; anchors.verticalCenter: parent.verticalCenter; color: appWin.borderSubtle }
+
+                Repeater {
+                    model: [
+                        { key: "any", label: "Any Size" },
+                        { key: "small", label: "< 1 MB" },
+                        { key: "medium", label: "1-50 MB" },
+                        { key: "large", label: "> 50 MB" }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool chosen: typeof bridge !== "undefined" && bridge.searchSizeFilter === modelData.key
+                        width: sizeChipTxt.implicitWidth + 12
+                        height: 22
+                        radius: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: chosen ? appWin.accentColor : (scMouse.containsMouse ? appWin.hoverBg : "transparent")
+                        border.color: chosen ? appWin.accentColor : appWin.borderSubtle
+                        border.width: 1
+                        Text {
+                            id: sizeChipTxt
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: chosen ? appWin.accentBtnText : appWin.textSecondary
+                            font.pixelSize: 10
+                            font.weight: chosen ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            id: scMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.setSearchFilters(bridge.searchTypeFilter, modelData.key, bridge.searchDateFilter)
+                        }
+                    }
+                }
+
+                Rectangle { width: 1; height: 16; anchors.verticalCenter: parent.verticalCenter; color: appWin.borderSubtle }
+
+                Repeater {
+                    model: [
+                        { key: "any", label: "Any Date" },
+                        { key: "today", label: "Today" },
+                        { key: "week", label: "7 Days" },
+                        { key: "month", label: "30 Days" }
+                    ]
+                    delegate: Rectangle {
+                        readonly property bool chosen: typeof bridge !== "undefined" && bridge.searchDateFilter === modelData.key
+                        width: dateChipTxt.implicitWidth + 12
+                        height: 22
+                        radius: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: chosen ? appWin.accentColor : (dcMouse.containsMouse ? appWin.hoverBg : "transparent")
+                        border.color: chosen ? appWin.accentColor : appWin.borderSubtle
+                        border.width: 1
+                        Text {
+                            id: dateChipTxt
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: chosen ? appWin.accentBtnText : appWin.textSecondary
+                            font.pixelSize: 10
+                            font.weight: chosen ? Font.DemiBold : Font.Normal
+                        }
+                        MouseArea {
+                            id: dcMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.setSearchFilters(bridge.searchTypeFilter, bridge.searchSizeFilter, modelData.key)
                         }
                     }
                 }

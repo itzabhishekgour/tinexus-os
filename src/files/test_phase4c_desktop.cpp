@@ -3,6 +3,7 @@
 // ============================================================================
 #include "FilesBridge.hpp"
 #include "FileIconProvider.hpp"
+#include "AsyncThumbnailProvider.hpp"
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -120,6 +121,7 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+    engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
     engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_DESKTOP_QML_MAIN)));
     CHECK_TRUE(!engine.rootObjects().isEmpty());

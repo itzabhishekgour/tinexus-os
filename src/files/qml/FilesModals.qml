@@ -29,11 +29,14 @@ Item {
                                        ? bridge.getFileDetails(appWin.quickLookTarget)
                                        : null
         readonly property bool isImage: details && details.iconKind === "image"
+        readonly property bool isThumbPreviewable: details && !details.isDir && (details.iconKind === "pdf" || details.iconKind === "video")
         readonly property bool isTextLike: details && !details.isDir && !isImage &&
                                            (details.iconKind === "code" || details.iconKind === "text" || details.iconKind === "file")
         readonly property string textBody: (visible && isTextLike && typeof bridge !== "undefined")
                                            ? bridge.readTextPreview(appWin.quickLookTarget, 16384)
                                            : ""
+        property bool zoomActual: false
+        onVisibleChanged: if (!visible) zoomActual = false
 
         MouseArea {
             anchors.fill: parent
@@ -80,6 +83,19 @@ Item {
                     }
 
                     Rectangle {
+                        width: 58; height: 26; radius: 6
+                        visible: quickLookModal.isImage
+                        color: quickLookModal.zoomActual ? appWin.selectedBg : appWin.hoverBg
+                        border.color: quickLookModal.zoomActual ? appWin.accentColor : appWin.borderSubtle
+                        border.width: 1
+                        Text { anchors.centerIn: parent; text: quickLookModal.zoomActual ? "Fit" : "100%"; color: appWin.textPrimary; font.pixelSize: 11 }
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: quickLookModal.zoomActual = !quickLookModal.zoomActual
+                        }
+                    }
+
+                    Rectangle {
                         width: 64; height: 26; radius: 6; color: appWin.accentColor
                         visible: quickLookModal.details !== null
                         Text { anchors.centerIn: parent; text: "Open"; color: appWin.accentBtnText; font.pixelSize: 11; font.bold: true }
@@ -112,14 +128,40 @@ Item {
                     border.color: appWin.borderSubtle
                     clip: true
 
-                    Image {
+                    ScrollView {
                         anchors.fill: parent
-                        anchors.margins: 10
+                        anchors.margins: 8
+                        visible: quickLookModal.isImage
+                        clip: true
+
+                        Image {
+                            id: qlImg
+                            width: quickLookModal.zoomActual && implicitWidth > 0
+                                   ? implicitWidth
+                                   : Math.max(120, quickLookModal.width - 130)
+                            height: quickLookModal.zoomActual && implicitHeight > 0
+                                    ? implicitHeight
+                                    : Math.max(120, quickLookModal.height - 120)
+                            fillMode: quickLookModal.zoomActual ? Image.Pad : Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: true
+                            source: quickLookModal.isImage ? ("file://" + quickLookModal.details.path) : ""
+                        }
+                    }
+
+                    Image {
+                        id: qlThumbImg
+                        anchors.fill: parent
+                        anchors.margins: 16
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
                         cache: true
-                        visible: quickLookModal.isImage
-                        source: quickLookModal.isImage ? ("file://" + quickLookModal.details.path) : ""
+                        visible: quickLookModal.isThumbPreviewable && status === Image.Ready
+                        sourceSize.width: 256
+                        sourceSize.height: 256
+                        source: quickLookModal.isThumbPreviewable
+                                ? ("image://thumb/" + encodeURIComponent(quickLookModal.details.path))
+                                : ""
                     }
 
                     ScrollView {
@@ -142,7 +184,9 @@ Item {
                     Column {
                         anchors.centerIn: parent
                         spacing: 10
-                        visible: !quickLookModal.isImage && !(quickLookModal.isTextLike && quickLookModal.textBody.length > 0)
+                        visible: !quickLookModal.isImage &&
+                                 !(quickLookModal.isThumbPreviewable && qlThumbImg.status === Image.Ready) &&
+                                 !(quickLookModal.isTextLike && quickLookModal.textBody.length > 0)
 
                         FileVectorIcon {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -177,7 +221,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: appWin.getInfoVisible ? 160 : 110; easing.type: appWin.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
 
         readonly property var details: (visible && typeof bridge !== "undefined" && appWin.getInfoTarget !== "")
-                                       ? bridge.getFileDetails(appWin.getInfoTarget)
+                                       ? (void(bridge.fileList), bridge.getFileDetails(appWin.getInfoTarget))
                                        : null
 
         MouseArea {
@@ -188,7 +232,7 @@ Item {
         }
 
         Rectangle {
-            width: Math.min(parent.width - 32, 360)
+            width: Math.min(parent.width - 32, 396)
             height: Math.min(parent.height - 32, infoModalCol.implicitHeight + 32)
             anchors.centerIn: parent
             radius: 12
@@ -223,7 +267,15 @@ Item {
                             color: appWin.textPrimary; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; width: parent.width
                         }
                         Text {
-                            text: getInfoModal.details ? (getInfoModal.details.kind + " • " + getInfoModal.details.sizeStr) : ""
+                            text: {
+                                if (!getInfoModal.details) return "";
+                                var sz = (getInfoModal.details.isDir && typeof bridge !== "undefined" &&
+                                          bridge.computedFolderSizePath === getInfoModal.details.path &&
+                                          bridge.computedFolderSizeStr !== "")
+                                         ? bridge.computedFolderSizeStr
+                                         : getInfoModal.details.sizeStr;
+                                return getInfoModal.details.kind + " • " + sz;
+                            }
                             color: appWin.textSecondary; font.pixelSize: 11
                         }
                     }
@@ -234,19 +286,100 @@ Item {
                 Grid {
                     columns: 2
                     width: parent.width
-                    rowSpacing: 8
+                    rowSpacing: 7
                     columnSpacing: 12
 
                     Text { text: "Where:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideMiddle; width: 220 }
+                    Text { text: getInfoModal.details ? (getInfoModal.details.fullPath || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245 }
+                    Text { text: "Target:"; visible: Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.symLinkTarget) ? getInfoModal.details.symLinkTarget : "--"; visible: Boolean(getInfoModal.details && getInfoModal.details.isSymLink); color: appWin.accentColor; font.pixelSize: 11; elide: Text.ElideMiddle; width: 245 }
                     Text { text: "Created:"; color: appWin.textMuted; font.pixelSize: 11 }
                     Text { text: (getInfoModal.details && getInfoModal.details.created) ? getInfoModal.details.created : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
                     Text { text: "Modified:"; color: appWin.textMuted; font.pixelSize: 11 }
                     Text { text: getInfoModal.details ? (getInfoModal.details.modified || "--") : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
-                    Text { text: "Permissions:"; color: appWin.textMuted; font.pixelSize: 11 }
-                    Text { text: (getInfoModal.details && getInfoModal.details.permissions) ? getInfoModal.details.permissions : "--"; color: appWin.textPrimary; font.pixelSize: 11; font.family: "Monospace" }
                     Text { text: "Owner:"; color: appWin.textMuted; font.pixelSize: 11 }
                     Text { text: (getInfoModal.details && getInfoModal.details.owner) ? (getInfoModal.details.owner + (getInfoModal.details.group ? " (" + getInfoModal.details.group + ")" : "")) : "--"; color: appWin.textPrimary; font.pixelSize: 11 }
+                    Text { text: "Mode:"; color: appWin.textMuted; font.pixelSize: 11 }
+                    Text { text: (getInfoModal.details && getInfoModal.details.permissions) ? (getInfoModal.details.permissions + " (" + (getInfoModal.details.modeOctal || "000") + ")") : "--"; color: appWin.textPrimary; font.pixelSize: 11; font.family: "Monospace" }
+                }
+
+                Rectangle { width: parent.width; height: 1; color: appWin.borderSubtle }
+
+                // Interactive Permissions (chmod) Controls
+                Column {
+                    width: parent.width
+                    spacing: 6
+                    visible: getInfoModal.details !== null
+
+                    RowLayout {
+                        width: parent.width
+                        TinexusVectorIcon { name: "actions/permissions"; size: 13; color: appWin.textSecondary }
+                        Text { text: "Permissions (Click to toggle)"; color: appWin.textSecondary; font.pixelSize: 11; font.weight: Font.Medium; Layout.fillWidth: true }
+                    }
+
+                    Repeater {
+                        model: [
+                            { scope: "Owner", rKey: "ownerRead", wKey: "ownerWrite", xKey: "ownerExec" },
+                            { scope: "Group", rKey: "groupRead", wKey: "groupWrite", xKey: "groupExec" },
+                            { scope: "Others", rKey: "otherRead", wKey: "otherWrite", xKey: "otherExec" }
+                        ]
+                        delegate: RowLayout {
+                            width: infoModalCol.width
+                            spacing: 6
+                            readonly property var scopeInfo: modelData
+
+                            Text {
+                                text: scopeInfo.scope
+                                color: appWin.textMuted
+                                font.pixelSize: 11
+                                Layout.preferredWidth: 56
+                            }
+
+                            Repeater {
+                                model: [
+                                    { label: "Read", key: scopeInfo.rKey },
+                                    { label: "Write", key: scopeInfo.wKey },
+                                    { label: "Exec", key: scopeInfo.xKey }
+                                ]
+                                delegate: Rectangle {
+                                    readonly property bool activeBit: Boolean(getInfoModal.details && getInfoModal.details[modelData.key] === true)
+                                    Layout.fillWidth: true
+                                    height: 24
+                                    radius: 5
+                                    color: activeBit ? appWin.selectedBg : (pBitMouse.containsMouse ? appWin.hoverBg : "transparent")
+                                    border.color: activeBit ? appWin.accentColor : appWin.borderSubtle
+                                    border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: activeBit ? appWin.accentColor : appWin.textSecondary
+                                        font.pixelSize: 10
+                                        font.weight: activeBit ? Font.DemiBold : Font.Normal
+                                    }
+                                    MouseArea {
+                                        id: pBitMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (!getInfoModal.details || typeof bridge === "undefined") return;
+                                            var d = getInfoModal.details;
+                                            var uR = (modelData.key === "ownerRead") ? !d.ownerRead : (d.ownerRead === true);
+                                            var uW = (modelData.key === "ownerWrite") ? !d.ownerWrite : (d.ownerWrite === true);
+                                            var uX = (modelData.key === "ownerExec") ? !d.ownerExec : (d.ownerExec === true);
+                                            var gR = (modelData.key === "groupRead") ? !d.groupRead : (d.groupRead === true);
+                                            var gW = (modelData.key === "groupWrite") ? !d.groupWrite : (d.groupWrite === true);
+                                            var gX = (modelData.key === "groupExec") ? !d.groupExec : (d.groupExec === true);
+                                            var oR = (modelData.key === "otherRead") ? !d.otherRead : (d.otherRead === true);
+                                            var oW = (modelData.key === "otherWrite") ? !d.otherWrite : (d.otherWrite === true);
+                                            var oX = (modelData.key === "otherExec") ? !d.otherExec : (d.otherExec === true);
+                                            bridge.setPermissions(d.path, uR, uW, uX, gR, gW, gX, oR, oW, oX);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Rectangle {

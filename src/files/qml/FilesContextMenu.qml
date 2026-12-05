@@ -252,6 +252,14 @@ Item {
             MenuDivider { visible: appWin.contextMenuIsBg }
             MenuRowItem {
                 visible: appWin.contextMenuIsBg && !contextMenu.inTrash
+                iconName: "actions/new-window"
+                label: "Open in New Window"
+                shortcutText: "Ctrl+N"
+                onHovered: ctxRoot.openSubmenu = ""
+                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openNewWindow(appWin.contextMenuTarget); }
+            }
+            MenuRowItem {
+                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
                 iconName: "actions/terminal"
                 label: "Open in Terminal"
                 onHovered: ctxRoot.openSubmenu = ""
@@ -302,6 +310,25 @@ Item {
                     var t = appWin.contextMenuTarget;
                     appWin.contextMenuVisible = false;
                     appWin.openOpenWithDialog(t);
+                }
+            }
+            MenuRowItem {
+                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
+                iconName: "actions/new-window"
+                label: "Open in New Window"
+                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openNewWindow(appWin.contextMenuTarget); }
+            }
+            MenuRowItem {
+                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
+                iconName: (typeof bridge !== "undefined" && bridge.isFavorite(appWin.contextMenuTarget)) ? "actions/favorite-remove" : "actions/favorite-add"
+                label: (typeof bridge !== "undefined" && bridge.isFavorite(appWin.contextMenuTarget)) ? "Remove from Favorites" : "Add to Favorites"
+                onTriggered: {
+                    var tgt = appWin.contextMenuTarget;
+                    appWin.contextMenuVisible = false;
+                    if (typeof bridge !== "undefined") {
+                        if (bridge.isFavorite(tgt)) bridge.removeFavorite(tgt);
+                        else bridge.addFavorite(tgt);
+                    }
                 }
             }
             MenuRowItem {

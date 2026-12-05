@@ -18,6 +18,7 @@
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QDateTime>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QStandardPaths>
@@ -59,6 +60,51 @@ QString folder_views_config_path() {
         cfg = home + QStringLiteral("/.config");
     }
     return cfg + QStringLiteral("/tinexus/files_folder_views.json");
+}
+
+QString favorites_config_path() {
+    QString cfg = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (cfg.isEmpty()) {
+        QString home = qEnvironmentVariable("HOME");
+        if (home.isEmpty()) home = QDir::homePath();
+        cfg = home + QStringLiteral("/.config");
+    }
+    return cfg + QStringLiteral("/tinexus/files_favorites.json");
+}
+
+QString xdg_config_home_dir() {
+    QString cfg = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (cfg.isEmpty()) {
+        QString home = qEnvironmentVariable("HOME");
+        if (home.isEmpty()) home = QDir::homePath();
+        cfg = home + QStringLiteral("/.config");
+    }
+    return cfg;
+}
+
+bool atomic_write_bytes(const QString& targetFile, const QByteArray& bytes) {
+    QDir().mkpath(QFileInfo(targetFile).absolutePath());
+    const QByteArray finalPath = QFile::encodeName(targetFile);
+    const QByteArray tmpPath = finalPath + ".tmp";
+    const int fd = ::open(tmpPath.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    qsizetype written = 0;
+    while (written < bytes.size()) {
+        const ssize_t n = ::write(fd, bytes.constData() + written, static_cast<size_t>(bytes.size() - written));
+        if (n <= 0) {
+            ::close(fd);
+            ::unlink(tmpPath.constData());
+            return false;
+        }
+        written += n;
+    }
+    ::fsync(fd);
+    ::close(fd);
+    if (::rename(tmpPath.constData(), finalPath.constData()) != 0) {
+        ::unlink(tmpPath.constData());
+        return false;
+    }
+    return true;
 }
 
 void sort_entry_records(std::vector<FileEntryRecord>& items, const QString& col, bool asc) {
@@ -179,6 +225,7 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     : QObject(parent), m_fileModel(this)
 {
     loadFolderViewPrefs();
+    loadFavorites();
     QString home = homePath();
     for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos"), QStringLiteral("/.local/share/Trash/files")}) {
         QDir().mkpath(home + sub);
@@ -283,6 +330,10 @@ FilesBridge::~FilesBridge() {
     }
     clearSearch();
     cancelCurrentOperation();
+    if (m_sizeThread.joinable()) {
+        m_sizeThread.request_stop();
+        m_sizeThread.join();
+    }
 }
 
 QString FilesBridge::currentDirName() const {
@@ -403,15 +454,28 @@ QVariantList FilesBridge::sidebarLocations() const {
         return QString::number(std::max<qint64>(1, bytes / static_cast<qint64>(kMiB))) + QStringLiteral(" MB");
     };
 
-    // FAVORITES
+    // FAVORITES (customizable, reorderable, atomically persisted)
     addLoc(QStringLiteral("FAVORITES"), QString(), QString(), true);
-    addLoc(QStringLiteral("Home"), home, QStringLiteral("sidebar"), false, QStringLiteral("sidebar/home"));
-    addLoc(QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/desktop"));
-    addLoc(QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/documents"));
-    addLoc(QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/downloads"));
-    addLoc(QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/pictures"));
-    addLoc(QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/videos"));
-    addLoc(QStringLiteral("Apps"), QStringLiteral("/opt/tinexus-apps"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/apps"));
+    const int favCount = static_cast<int>(m_favorites.size());
+    for (int fiIdx = 0; fiIdx < favCount; ++fiIdx) {
+        const auto& fav = m_favorites[static_cast<size_t>(fiIdx)];
+        QVariantMap m;
+        m[QStringLiteral("label")] = fav.label;
+        m[QStringLiteral("path")] = fav.path;
+        m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
+        m[QStringLiteral("iconName")] = fav.iconName.isEmpty() ? QStringLiteral("sidebar/home") : fav.iconName;
+        m[QStringLiteral("isHeader")] = false;
+        m[QStringLiteral("canEject")] = false;
+        m[QStringLiteral("canMount")] = false;
+        m[QStringLiteral("deviceNode")] = QString();
+        m[QStringLiteral("sizeStr")] = QString();
+        m[QStringLiteral("isFavoriteItem")] = true;
+        m[QStringLiteral("favoriteIndex")] = fiIdx;
+        m[QStringLiteral("canRemove")] = (QDir::cleanPath(fav.path) != QDir::cleanPath(home));
+        m[QStringLiteral("canMoveUp")] = (fiIdx > 1);
+        m[QStringLiteral("canMoveDown")] = (fiIdx > 0 && fiIdx + 1 < favCount);
+        locations.append(m);
+    }
 
     // LOCATIONS
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
@@ -553,7 +617,7 @@ QVariantList FilesBridge::sidebarLocations() const {
         }
     }
 
-    if (!externalVolumes.isEmpty()) {
+    if (!externalVolumes.isEmpty() || !m_unmountedVolumes.empty()) {
         addLoc(QStringLiteral("EXTERNAL STORAGE"), QString(), QString(), true);
         for (const auto& ev : externalVolumes) {
             addLoc(ev.label,
@@ -564,6 +628,19 @@ QVariantList FilesBridge::sidebarLocations() const {
                    ev.canEject,
                    ev.deviceNode,
                    ev.sizeStr);
+        }
+        for (const auto& uv : m_unmountedVolumes) {
+            QVariantMap m;
+            m[QStringLiteral("label")] = uv.label;
+            m[QStringLiteral("path")] = QString();
+            m[QStringLiteral("iconKind")] = QStringLiteral("sidebar");
+            m[QStringLiteral("iconName")] = QStringLiteral("sidebar/usb");
+            m[QStringLiteral("isHeader")] = false;
+            m[QStringLiteral("canEject")] = false;
+            m[QStringLiteral("canMount")] = true;
+            m[QStringLiteral("deviceNode")] = uv.deviceNode;
+            m[QStringLiteral("sizeStr")] = uv.sizeStr;
+            locations.append(m);
         }
     }
 
@@ -651,6 +728,7 @@ void FilesBridge::setupStorageMonitor() {
             SLOT(onStorageMountsChanged())
         );
     }
+    refreshUnmountedVolumesAsync();
 }
 
 void FilesBridge::onStorageMountsChanged() {
@@ -670,7 +748,101 @@ void FilesBridge::onStorageMountsChanged() {
             m_mediaWatcher.addPath(dir);
         }
     }
+    refreshUnmountedVolumesAsync();
     emit sidebarLocationsChanged();
+}
+
+void FilesBridge::refreshUnmountedVolumesAsync() {
+    if (!QFileInfo::exists(QStringLiteral("/usr/bin/lsblk"))) return;
+    QPointer<FilesBridge> self(this);
+    std::thread([self]() {
+        QProcess proc;
+        proc.start(QStringLiteral("/usr/bin/lsblk"), {
+                       QStringLiteral("-J"),
+                       QStringLiteral("-o"), QStringLiteral("PATH,LABEL,SIZE,MOUNTPOINT,RM,HOTPLUG,TYPE")
+                   });
+        if (!proc.waitForFinished(1500) || proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            return;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
+        if (!doc.isObject()) return;
+        std::vector<UnmountedVolume> found;
+        const QJsonArray blockdevs = doc.object().value(QStringLiteral("blockdevices")).toArray();
+        for (const QJsonValue& val : blockdevs) {
+            const QJsonObject obj = val.toObject();
+            const QString type = obj.value(QStringLiteral("type")).toString();
+            const QString mp = obj.value(QStringLiteral("mountpoint")).toString();
+            const bool rm = obj.value(QStringLiteral("rm")).toBool() || obj.value(QStringLiteral("hotplug")).toBool();
+            if (type == QStringLiteral("part") && rm && mp.isEmpty()) {
+                const QString path = obj.value(QStringLiteral("path")).toString();
+                if (path.isEmpty()) continue;
+                QString label = obj.value(QStringLiteral("label")).toString().trimmed();
+                if (label.isEmpty()) label = QFileInfo(path).fileName();
+                found.push_back(UnmountedVolume{label, path, obj.value(QStringLiteral("size")).toString()});
+            }
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self, [self, found = std::move(found)]() mutable {
+                if (!self) return;
+                bool changed = (self->m_unmountedVolumes.size() != found.size());
+                if (!changed) {
+                    for (size_t i = 0; i < found.size(); ++i) {
+                        if (self->m_unmountedVolumes[i].deviceNode != found[i].deviceNode ||
+                            self->m_unmountedVolumes[i].label != found[i].label) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                if (changed) {
+                    self->m_unmountedVolumes = std::move(found);
+                    emit self->sidebarLocationsChanged();
+                }
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+}
+
+bool FilesBridge::mountDevice(const QString& deviceNode) {
+    const QString dev = deviceNode.trimmed();
+    if (!dev.startsWith(QStringLiteral("/dev/"))) {
+        setOperationError(QStringLiteral("Invalid storage device path."));
+        return false;
+    }
+    if (!QFileInfo::exists(QStringLiteral("/usr/bin/udisksctl"))) {
+        setOperationError(QStringLiteral("Mount helper (udisksctl) is not available."));
+        return false;
+    }
+    QPointer<FilesBridge> self(this);
+    std::thread([self, dev]() {
+        QProcess proc;
+        proc.start(QStringLiteral("/usr/bin/udisksctl"),
+                   {QStringLiteral("mount"), QStringLiteral("-b"), dev, QStringLiteral("--no-user-interaction")});
+        proc.waitForFinished(12000);
+        const bool ok = (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0);
+        const QString stdOut = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+        const QString stdErr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+        QString mountedPath;
+        const QString marker = QStringLiteral("Mounted ");
+        const qsizetype atIdx = stdOut.indexOf(QStringLiteral(" at "));
+        if (ok && atIdx >= 0 && stdOut.startsWith(marker)) {
+            mountedPath = stdOut.mid(atIdx + 4).trimmed();
+            while (mountedPath.endsWith(QLatin1Char('.'))) mountedPath.chop(1);
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self, [self, ok, stdErr, mountedPath]() {
+                if (!self) return;
+                self->onStorageMountsChanged();
+                if (ok && !mountedPath.isEmpty() && QDir(mountedPath).exists()) {
+                    self->clearOperationError();
+                    self->cd(mountedPath);
+                } else if (!ok && !stdErr.isEmpty()) {
+                    self->setOperationError(QStringLiteral("Mount failed: %1").arg(stdErr));
+                }
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
+    return true;
 }
 
 bool FilesBridge::ejectDevice(const QString& mountPath, const QString& deviceNode) {
@@ -853,6 +1025,133 @@ void FilesBridge::saveFolderViewPrefs() const {
     ::fsync(fd);
     ::close(fd);
     ::rename(tmpPath.constData(), finalPath.constData());
+}
+
+void FilesBridge::loadFavorites() {
+    m_favorites.clear();
+    const QString home = homePath();
+    auto seedDefaults = [this, &home]() {
+        m_favorites = {
+            {QStringLiteral("Home"), home, QStringLiteral("sidebar/home")},
+            {QStringLiteral("Desktop"), home + QStringLiteral("/Desktop"), QStringLiteral("sidebar/desktop")},
+            {QStringLiteral("Documents"), home + QStringLiteral("/Documents"), QStringLiteral("sidebar/documents")},
+            {QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("sidebar/downloads")},
+            {QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("sidebar/pictures")},
+            {QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("sidebar/videos")},
+            {QStringLiteral("Apps"), QStringLiteral("/opt/tinexus-apps"), QStringLiteral("sidebar/apps")},
+        };
+    };
+
+    QFile f(favorites_config_path());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
+        seedDefaults();
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isArray()) {
+        seedDefaults();
+        return;
+    }
+    const QJsonArray arr = doc.array();
+    for (const QJsonValue& val : arr) {
+        if (!val.isObject()) continue;
+        const QJsonObject obj = val.toObject();
+        const QString p = QDir::cleanPath(obj.value(QStringLiteral("path")).toString());
+        if (p.isEmpty()) continue;
+        QString lbl = obj.value(QStringLiteral("label")).toString();
+        if (lbl.isEmpty()) lbl = QFileInfo(p).fileName();
+        if (lbl.isEmpty()) lbl = p;
+        QString icon = obj.value(QStringLiteral("iconName")).toString();
+        if (icon.isEmpty()) icon = QStringLiteral("sidebar/folder");
+        m_favorites.push_back(FavoriteEntry{lbl, p, icon});
+    }
+    if (m_favorites.empty()) {
+        seedDefaults();
+    }
+}
+
+void FilesBridge::saveFavorites() const {
+    QJsonArray arr;
+    for (const auto& fav : m_favorites) {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("label"), fav.label);
+        obj.insert(QStringLiteral("path"), fav.path);
+        obj.insert(QStringLiteral("iconName"), fav.iconName);
+        arr.append(obj);
+    }
+    atomic_write_bytes(favorites_config_path(), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+}
+
+bool FilesBridge::isFavorite(const QString& path) const {
+    const QString clean = QDir::cleanPath(path);
+    for (const auto& fav : m_favorites) {
+        if (QDir::cleanPath(fav.path) == clean) return true;
+    }
+    return false;
+}
+
+bool FilesBridge::addFavorite(const QString& path, const QString& label) {
+    const QString clean = QDir::cleanPath(path);
+    if (clean.isEmpty() || !QFileInfo(clean).isDir()) return false;
+    if (isFavorite(clean)) return true;
+
+    QString lbl = label.trimmed();
+    if (lbl.isEmpty()) lbl = QFileInfo(clean).fileName();
+    if (lbl.isEmpty()) lbl = clean;
+
+    QString kind, iconName, kindLabel;
+    classify_file_entry(QFileInfo(clean), homePath(), kind, iconName, kindLabel);
+    if (iconName == QStringLiteral("folders/folder-home")) iconName = QStringLiteral("sidebar/home");
+    else if (iconName == QStringLiteral("folders/folder-desktop")) iconName = QStringLiteral("sidebar/desktop");
+    else if (iconName == QStringLiteral("folders/folder-documents")) iconName = QStringLiteral("sidebar/documents");
+    else if (iconName == QStringLiteral("folders/folder-downloads")) iconName = QStringLiteral("sidebar/downloads");
+    else if (iconName == QStringLiteral("folders/folder-pictures")) iconName = QStringLiteral("sidebar/pictures");
+    else if (iconName == QStringLiteral("folders/folder-videos")) iconName = QStringLiteral("sidebar/videos");
+    else if (iconName == QStringLiteral("folders/folder-apps")) iconName = QStringLiteral("sidebar/apps");
+    else iconName = QStringLiteral("folders/folder");
+
+    m_favorites.push_back(FavoriteEntry{lbl, clean, iconName});
+    saveFavorites();
+    emit sidebarLocationsChanged();
+    return true;
+}
+
+bool FilesBridge::removeFavorite(const QString& path) {
+    const QString clean = QDir::cleanPath(path);
+    if (clean == QDir::cleanPath(homePath())) return false; // keep Home pinned
+    for (auto it = m_favorites.begin(); it != m_favorites.end(); ++it) {
+        if (QDir::cleanPath(it->path) == clean) {
+            m_favorites.erase(it);
+            saveFavorites();
+            emit sidebarLocationsChanged();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FilesBridge::moveFavorite(int fromIndex, int toIndex) {
+    const int n = static_cast<int>(m_favorites.size());
+    // Index 0 (Home) stays pinned at top
+    if (fromIndex <= 0 || fromIndex >= n || toIndex <= 0 || toIndex >= n || fromIndex == toIndex) {
+        return false;
+    }
+    FavoriteEntry item = std::move(m_favorites[static_cast<size_t>(fromIndex)]);
+    m_favorites.erase(m_favorites.begin() + fromIndex);
+    m_favorites.insert(m_favorites.begin() + toIndex, std::move(item));
+    saveFavorites();
+    emit sidebarLocationsChanged();
+    return true;
+}
+
+bool FilesBridge::moveFavoritePath(const QString& path, int delta) {
+    const QString clean = QDir::cleanPath(path);
+    for (int i = 0; i < static_cast<int>(m_favorites.size()); ++i) {
+        if (QDir::cleanPath(m_favorites[static_cast<size_t>(i)].path) == clean) {
+            return moveFavorite(i, i + delta);
+        }
+    }
+    return false;
 }
 
 void FilesBridge::recordCurrentFolderPref() {
@@ -1204,7 +1503,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
 
     m_dirEntries.clear();
 
-    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
+    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
     if (m_showHiddenFiles || isInTrash()) {
         filters |= QDir::Hidden;
     }
@@ -1228,7 +1527,9 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
 
     emit currentPathChanged();
     emit fileListChanged();
-    rebuildColumnsData();
+    if (m_viewMode == 2) {
+        rebuildColumnsData();
+    }
 
     // Phase 6: Ensure active directory is watched by inotify
     watchDirectory(m_currentPath);
@@ -2538,7 +2839,7 @@ QString archiveBaseName(const QString& fileName) {
             return fileName.left(fileName.size() - ext.size());
         }
     }
-    const int dot = fileName.lastIndexOf(QLatin1Char('.'));
+    const qsizetype dot = fileName.lastIndexOf(QLatin1Char('.'));
     return (dot > 0) ? fileName.left(dot) : (fileName + QStringLiteral("_extracted"));
 }
 
@@ -2839,6 +3140,7 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
     map[QStringLiteral("path")] = fi.absoluteFilePath();
     map[QStringLiteral("isDir")] = fi.isDir();
     map[QStringLiteral("isSymLink")] = fi.isSymLink();
+    map[QStringLiteral("symLinkTarget")] = fi.isSymLink() ? fi.symLinkTarget() : QString();
     map[QStringLiteral("extension")] = fi.suffix().toUpper();
 
     QString kind;
@@ -2869,19 +3171,124 @@ QVariantMap FilesBridge::getFileDetails(const QString& path) {
 
     QFile::Permissions p = fi.permissions();
     QString permStr;
-    permStr += (fi.isDir() ? "d" : "-");
-    permStr += (p & QFile::ReadOwner) ? "r" : "-";
-    permStr += (p & QFile::WriteOwner) ? "w" : "-";
-    permStr += (p & QFile::ExeOwner) ? "x" : "-";
-    permStr += (p & QFile::ReadGroup) ? "r" : "-";
-    permStr += (p & QFile::WriteGroup) ? "w" : "-";
-    permStr += (p & QFile::ExeGroup) ? "x" : "-";
-    permStr += (p & QFile::ReadOther) ? "r" : "-";
-    permStr += (p & QFile::WriteOther) ? "w" : "-";
-    permStr += (p & QFile::ExeOther) ? "x" : "-";
+    permStr += (fi.isDir() ? "d" : (fi.isSymLink() ? "l" : "-"));
+    const bool uR = (p & QFile::ReadOwner);
+    const bool uW = (p & QFile::WriteOwner);
+    const bool uX = (p & QFile::ExeOwner);
+    const bool gR = (p & QFile::ReadGroup);
+    const bool gW = (p & QFile::WriteGroup);
+    const bool gX = (p & QFile::ExeGroup);
+    const bool oR = (p & QFile::ReadOther);
+    const bool oW = (p & QFile::WriteOther);
+    const bool oX = (p & QFile::ExeOther);
+    permStr += uR ? "r" : "-";
+    permStr += uW ? "w" : "-";
+    permStr += uX ? "x" : "-";
+    permStr += gR ? "r" : "-";
+    permStr += gW ? "w" : "-";
+    permStr += gX ? "x" : "-";
+    permStr += oR ? "r" : "-";
+    permStr += oW ? "w" : "-";
+    permStr += oX ? "x" : "-";
     map[QStringLiteral("permissions")] = permStr;
+    map[QStringLiteral("ownerRead")] = uR;
+    map[QStringLiteral("ownerWrite")] = uW;
+    map[QStringLiteral("ownerExec")] = uX;
+    map[QStringLiteral("groupRead")] = gR;
+    map[QStringLiteral("groupWrite")] = gW;
+    map[QStringLiteral("groupExec")] = gX;
+    map[QStringLiteral("otherRead")] = oR;
+    map[QStringLiteral("otherWrite")] = oW;
+    map[QStringLiteral("otherExec")] = oX;
+    const int modeVal = ((uR ? 4 : 0) + (uW ? 2 : 0) + (uX ? 1 : 0)) * 100 +
+                        ((gR ? 4 : 0) + (gW ? 2 : 0) + (gX ? 1 : 0)) * 10 +
+                        ((oR ? 4 : 0) + (oW ? 2 : 0) + (oX ? 1 : 0));
+    map[QStringLiteral("modeOctal")] = QStringLiteral("%1").arg(modeVal, 3, 10, QLatin1Char('0'));
 
     return map;
+}
+
+bool FilesBridge::setPermissions(const QString& path,
+                                 bool ownerRead, bool ownerWrite, bool ownerExec,
+                                 bool groupRead, bool groupWrite, bool groupExec,
+                                 bool otherRead, bool otherWrite, bool otherExec) {
+    if (path.isEmpty() || (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())) {
+        setOperationError(QStringLiteral("Target path does not exist."));
+        return false;
+    }
+    mode_t mode = 0;
+    if (ownerRead) mode |= S_IRUSR;
+    if (ownerWrite) mode |= S_IWUSR;
+    if (ownerExec) mode |= S_IXUSR;
+    if (groupRead) mode |= S_IRGRP;
+    if (groupWrite) mode |= S_IWGRP;
+    if (groupExec) mode |= S_IXGRP;
+    if (otherRead) mode |= S_IROTH;
+    if (otherWrite) mode |= S_IWOTH;
+    if (otherExec) mode |= S_IXOTH;
+
+    if (::chmod(QFile::encodeName(path).constData(), mode) != 0) {
+        const int err = errno;
+        setOperationError(QStringLiteral("Cannot change permissions: %1").arg(QString::fromLocal8Bit(std::strerror(err))));
+        return false;
+    }
+    clearOperationError();
+    refresh();
+    emit selectedPathChanged();
+    return true;
+}
+
+void FilesBridge::computeFolderSizeAsync(const QString& path) {
+    m_sizeGeneration++;
+    if (m_sizeThread.joinable()) {
+        m_sizeThread.request_stop();
+        m_sizeThread.join();
+    }
+    if (path.isEmpty() || !QFileInfo(path).isDir()) {
+        m_computedFolderSizePath.clear();
+        m_computedFolderSizeStr.clear();
+        emit folderSizeComputed();
+        return;
+    }
+
+    const uint64_t gen = m_sizeGeneration;
+    m_computedFolderSizePath = path;
+    m_computedFolderSizeStr = QStringLiteral("Calculating...");
+    emit folderSizeComputed();
+
+    m_sizeThread = std::jthread([this, gen, path](std::stop_token st) {
+        uint64_t totalBytes = 0;
+        uint64_t totalItems = 0;
+        std::error_code ec;
+        auto it = std::filesystem::recursive_directory_iterator(
+            std::filesystem::path(path.toStdString()),
+            std::filesystem::directory_options::skip_permission_denied,
+            ec);
+        auto end = std::filesystem::recursive_directory_iterator();
+        while (!ec && it != end && !st.stop_requested()) {
+            const auto& entry = *it;
+            std::error_code szEc;
+            if (!entry.is_symlink(szEc)) {
+                ++totalItems;
+                if (entry.is_regular_file(szEc)) {
+                    totalBytes += static_cast<uint64_t>(entry.file_size(szEc));
+                }
+            } else {
+                ++totalItems;
+            }
+            it.increment(ec);
+        }
+        if (st.stop_requested()) return;
+        const QString formatted = QStringLiteral("%1 (%2 items)")
+                                      .arg(format_size_str(static_cast<qint64>(totalBytes)))
+                                      .arg(totalItems);
+        QMetaObject::invokeMethod(this, [this, gen, path, formatted]() {
+            if (m_sizeGeneration != gen) return;
+            m_computedFolderSizePath = path;
+            m_computedFolderSizeStr = formatted;
+            emit folderSizeComputed();
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace tinexus::files
@@ -2981,7 +3388,14 @@ void FilesBridge::clearSearch() {
         m_searchThread.request_stop();
         m_searchThread.join();
     }
-    if (m_isSearching || !m_searchEntries.empty() || !m_searchQuery.isEmpty()) {
+    const bool hadFilters = hasActiveSearchFilters();
+    if (hadFilters) {
+        m_searchTypeFilter = QStringLiteral("all");
+        m_searchSizeFilter = QStringLiteral("any");
+        m_searchDateFilter = QStringLiteral("any");
+        emit searchFiltersChanged();
+    }
+    if (m_isSearching || !m_searchEntries.empty() || !m_searchQuery.isEmpty() || hadFilters) {
         m_isSearching = false;
         m_searchFinished = true;
         m_searchQuery.clear();
@@ -2997,6 +3411,32 @@ void FilesBridge::clearSearch() {
     }
 }
 
+bool FilesBridge::hasActiveSearchFilters() const {
+    return m_searchTypeFilter != QStringLiteral("all") ||
+           m_searchSizeFilter != QStringLiteral("any") ||
+           m_searchDateFilter != QStringLiteral("any");
+}
+
+void FilesBridge::setSearchFilters(const QString& typeFilter, const QString& sizeFilter, const QString& dateFilter) {
+    const QString nextType = typeFilter.isEmpty() ? QStringLiteral("all") : typeFilter.toLower();
+    const QString nextSize = sizeFilter.isEmpty() ? QStringLiteral("any") : sizeFilter.toLower();
+    const QString nextDate = dateFilter.isEmpty() ? QStringLiteral("any") : dateFilter.toLower();
+    if (m_searchTypeFilter == nextType && m_searchSizeFilter == nextSize && m_searchDateFilter == nextDate) {
+        return;
+    }
+    m_searchTypeFilter = nextType;
+    m_searchSizeFilter = nextSize;
+    m_searchDateFilter = nextDate;
+    emit searchFiltersChanged();
+    if (m_isSearching || !m_searchQuery.trimmed().isEmpty() || hasActiveSearchFilters()) {
+        startSearch(m_searchQuery, true);
+    }
+}
+
+void FilesBridge::resetSearchFilters() {
+    setSearchFilters(QStringLiteral("all"), QStringLiteral("any"), QStringLiteral("any"));
+}
+
 void FilesBridge::startSearch(const QString& query, bool recursive) {
     m_searchGeneration++;
     if (m_searchThread.joinable()) {
@@ -3005,7 +3445,7 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     }
 
     QString trimmed = query.trimmed();
-    if (trimmed.isEmpty()) {
+    if (trimmed.isEmpty() && !hasActiveSearchFilters()) {
         clearSearch();
         return;
     }
@@ -3021,13 +3461,17 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
     emit searchResultsChanged();
     emit searchFinishedChanged();
     emit fileListChanged();
-    rebuildColumnsData();
+    if (m_viewMode == 2) rebuildColumnsData();
 
     QString searchDir = m_currentPath;
     const QString home = homePath();
+    const QString typeF = m_searchTypeFilter;
+    const QString sizeF = m_searchSizeFilter;
+    const QString dateF = m_searchDateFilter;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
 
     const bool includeHidden = m_showHiddenFiles || isInTrash();
-    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, home, recursive, includeHidden](std::stop_token st) {
+    m_searchThread = std::jthread([this, currentGen, trimmed, searchDir, home, recursive, includeHidden, typeF, sizeF, dateF, nowMs](std::stop_token st) {
         std::filesystem::path searchPath(searchDir.toStdString());
         std::error_code ec;
         if (!std::filesystem::exists(searchPath, ec) || !std::filesystem::is_directory(searchPath, ec)) {
@@ -3053,6 +3497,39 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
             return false;
         };
 
+        auto matchesFilters = [&](const FileEntryRecord& rec) -> bool {
+            if (typeF == QLatin1String("folders") && !rec.isDir) return false;
+            if (typeF == QLatin1String("images") && rec.iconKind != QLatin1String("image")) return false;
+            if (typeF == QLatin1String("documents") &&
+                rec.iconKind != QLatin1String("text") && rec.iconKind != QLatin1String("pdf") &&
+                rec.iconKind != QLatin1String("spreadsheet") && rec.iconKind != QLatin1String("presentation")) {
+                return false;
+            }
+            if (typeF == QLatin1String("media") &&
+                rec.iconKind != QLatin1String("video") && rec.iconKind != QLatin1String("audio")) {
+                return false;
+            }
+            if (typeF == QLatin1String("archives") && rec.iconKind != QLatin1String("archive")) return false;
+
+            if (sizeF != QLatin1String("any")) {
+                if (rec.isDir) return false;
+                constexpr qint64 k1MiB = 1024LL * 1024LL;
+                constexpr qint64 k50MiB = 50LL * 1024LL * 1024LL;
+                if (sizeF == QLatin1String("small") && rec.sizeBytes >= k1MiB) return false;
+                if (sizeF == QLatin1String("medium") && (rec.sizeBytes < k1MiB || rec.sizeBytes > k50MiB)) return false;
+                if (sizeF == QLatin1String("large") && rec.sizeBytes <= k50MiB) return false;
+            }
+
+            if (dateF != QLatin1String("any")) {
+                constexpr qint64 kDayMs = 86400LL * 1000LL;
+                qint64 windowMs = kDayMs;
+                if (dateF == QLatin1String("week")) windowMs = 7LL * kDayMs;
+                else if (dateF == QLatin1String("month")) windowMs = 30LL * kDayMs;
+                if (nowMs - rec.modifiedMs > windowMs) return false;
+            }
+            return true;
+        };
+
         auto processEntry = [&](const std::filesystem::directory_entry& entry) {
             if (st.stop_requested()) return false;
 
@@ -3064,12 +3541,14 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
             std::filesystem::path rel = entry.path().lexically_relative(searchPath);
             QString relPathStr = QString::fromStdString(rel.empty() ? filenameStr : rel.string());
 
-            bool matches = fileName.contains(trimmed, Qt::CaseInsensitive) ||
-                           relPathStr.contains(trimmed, Qt::CaseInsensitive);
+            bool matchesText = trimmed.isEmpty() ||
+                               fileName.contains(trimmed, Qt::CaseInsensitive) ||
+                               relPathStr.contains(trimmed, Qt::CaseInsensitive);
 
-            if (matches) {
+            if (matchesText) {
                 QFileInfo qfi(QString::fromStdString(entry.path().string()));
                 FileEntryRecord rec = buildEntryRecord(qfi, relPathStr);
+                if (!matchesFilters(rec)) return true;
                 batch.push_back(std::move(rec));
                 totalFound++;
 
@@ -3083,7 +3562,7 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
                         m_fileModel.appendEntries(*chunk);
                         emit searchResultsChanged();
                         emit fileListChanged();
-                        rebuildColumnsData();
+                        if (m_viewMode == 2) rebuildColumnsData();
                     }, Qt::QueuedConnection);
                 }
             }
@@ -3209,12 +3688,29 @@ QVariantMap FilesBridge::getOpenWithApps(const QString& path) {
     const QString mimeName = mime.name().isEmpty() ? QStringLiteral("application/octet-stream") : mime.name();
 
     QString defaultDesktopFile;
-    {
+    const QString mimeAppsPath = xdg_config_home_dir() + QStringLiteral("/mimeapps.list");
+    if (QFile::exists(mimeAppsPath)) {
+        QFile mf(mimeAppsPath);
+        if (mf.open(QIODevice::ReadOnly)) {
+            bool inDefaults = false;
+            const QByteArray targetKey = mimeName.toUtf8() + '=';
+            while (!mf.atEnd()) {
+                const QByteArray ln = mf.readLine().trimmed();
+                if (ln.startsWith('[')) {
+                    inDefaults = (ln == "[Default Applications]");
+                } else if (inDefaults && ln.startsWith(targetKey)) {
+                    const QString val = QString::fromUtf8(ln.mid(targetKey.size())).split(QLatin1Char(';')).first().trimmed();
+                    if (!val.isEmpty()) defaultDesktopFile = val;
+                }
+            }
+        }
+    }
+    if (defaultDesktopFile.isEmpty()) {
         QProcess proc;
         proc.start(QStringLiteral("gio"), {QStringLiteral("mime"), mimeName});
         if (proc.waitForFinished(120)) {
             const QString out = QString::fromUtf8(proc.readAllStandardOutput());
-            const int idx = out.indexOf(QLatin1Char(':'));
+            const qsizetype idx = out.indexOf(QLatin1Char(':'));
             if (idx >= 0) {
                 const QString firstLine = out.left(out.indexOf(QLatin1Char('\n'), idx));
                 const QString cand = firstLine.mid(idx + 1).trimmed();
@@ -3274,10 +3770,50 @@ bool FilesBridge::openWithApp(const QString& path, const QString& execCmd,
         QMimeDatabase mimeDb;
         const QString mimeName = mimeDb.mimeTypeForFile(QFileInfo(path)).name();
         if (!mimeName.isEmpty()) {
+            const QString mimeAppsPath = xdg_config_home_dir() + QStringLiteral("/mimeapps.list");
+            QStringList lines;
+            if (QFile::exists(mimeAppsPath)) {
+                QFile mf(mimeAppsPath);
+                if (mf.open(QIODevice::ReadOnly)) {
+                    const QString raw = QString::fromUtf8(mf.readAll());
+                    lines = raw.split(QLatin1Char('\n'));
+                }
+            }
+            qsizetype defSectionIdx = -1;
+            qsizetype nextSectionIdx = lines.size();
+            qsizetype existingKeyIdx = -1;
+            for (qsizetype i = 0; i < lines.size(); ++i) {
+                const QString tr = lines[i].trimmed();
+                if (tr.startsWith(QLatin1Char('['))) {
+                    if (defSectionIdx >= 0) {
+                        nextSectionIdx = i;
+                        break;
+                    }
+                    if (tr == QStringLiteral("[Default Applications]")) {
+                        defSectionIdx = i;
+                    }
+                } else if (defSectionIdx >= 0 && tr.startsWith(mimeName + QLatin1Char('='))) {
+                    existingKeyIdx = i;
+                }
+            }
+            const QString assignment = mimeName + QLatin1Char('=') + desktopFile;
+            if (defSectionIdx < 0) {
+                if (!lines.isEmpty() && !lines.last().isEmpty()) lines.append(QString());
+                lines.append(QStringLiteral("[Default Applications]"));
+                lines.append(assignment);
+            } else if (existingKeyIdx >= 0) {
+                lines[existingKeyIdx] = assignment;
+            } else {
+                lines.insert(nextSectionIdx, assignment);
+            }
+            atomic_write_bytes(mimeAppsPath, (lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
             QProcess::startDetached(QStringLiteral("xdg-mime"), {QStringLiteral("default"), desktopFile, mimeName});
         }
     }
 
+    if (qEnvironmentVariableIsSet("TINEXUS_NO_DETACHED_LAUNCH")) {
+        return true;
+    }
     QStringList args = QProcess::splitCommand(execCmd);
     if (args.isEmpty()) return false;
     const QString prog = args.takeFirst();

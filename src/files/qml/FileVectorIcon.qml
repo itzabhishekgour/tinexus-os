@@ -17,7 +17,7 @@ Item {
     width: iconSize
     height: iconSize
 
-    readonly property bool showRealThumb: !isDir && iconKind === "image" && filePath.length > 0 && iconSize >= 28
+    readonly property bool showRealThumb: !isDir && (iconKind === "image" || iconKind === "pdf" || iconKind === "video") && filePath.length > 0 && iconSize >= 28
 
     Rectangle {
         id: thumbFrame

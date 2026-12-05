@@ -45,4 +45,14 @@ Branch: `feature/files-upgrade`
   - Added `data/systemd/tinexus-desktop.service`, updated `data/systemd/90-tinexus.preset`, `src/session/main.cpp` (`launch_component("desktop")`), and ISO/release build scripts (`tools/update_system_iso.sh`, `tools/build_release_binaries.sh`).
   - Added `test-phase4c-desktop` gate (`14/14` test binaries passing).
 
+## Phase 5 — Search Filters, Properties, Async Thumbnails, Favorites, Mount/Eject, Scale & Polish
+- **Status:** Complete & verified (`15/15` test binaries passing, `QML_WARNINGS=0`)
+- **Summary:**
+  - Replaced duplicate inline thumbnail providers with shared `AsyncThumbnailProvider` (`src/files/AsyncThumbnailProvider.hpp`, `QQuickAsyncImageProvider` on `QThreadPool::globalInstance()` with 256-entry RAM `QCache` and disk cache at `$XDG_CACHE_HOME/tinexus/thumbnails/<sha256>.png`) supporting image decode plus PDF (`pdftoppm`) and video (`ffmpegthumbnailer` / `ffmpeg`) thumbnails; wired `image://thumb/` in `FileVectorIcon.qml` and registered `FileThumbnailProvider` in `main.cpp`, `desktop_main.cpp`, and all QML test gates.
+  - Added search filters (`searchTypeFilter`, `searchSizeFilter`, `searchDateFilter`, `hasActiveSearchFilters`, filter chips in `FilesTabBar.qml`) executed on the background search worker thread (`clearSearch()` resets filters cleanly).
+  - Upgraded Properties / Get Info (`FilesModals.qml` + `FilesBridge::getFileDetails()`, `setPermissions()`, async `computeFolderSizeAsync()`) with symlink target inspection, live recursive folder sizing, and interactive POSIX `rwx` permission chips; added QuickLook fit/100% zoom and PDF/video thumbnail preview.
+  - Added persistent custom Favorites (`$XDG_CONFIG_HOME/tinexus/files_favorites.json` via `atomic_write_bytes`) with add/remove/reorder controls in `FilesSidebar.qml` and `FilesContextMenu.qml`.
+  - Added async unmounted removable storage scanning (`lsblk -J`) + 1-click `udisksctl mount` in `FilesSidebar.qml`, `Open With` default application persistence into `$XDG_CONFIG_HOME/mimeapps.list` (`openWithApp(..., setAsDefault)`), `Copy Path` (single & multi-select), `Open in New Window` (`Ctrl+N`), `QDir::System` support for dangling symlinks, and `rebuildColumnsData()` gating for fast `10,500`-item directory loads (`~205-278 ms`).
+  - Added `test-phase5-features` gate (`15/15` test binaries passing, `QML_WARNINGS=0`).
+
 

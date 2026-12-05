@@ -48,6 +48,7 @@ target_link_libraries(tinexus_files_core PUBLIC
 add_executable(tinexus-files
     main.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_link_libraries(tinexus-files PRIVATE
     tinexus_files_core
@@ -62,6 +63,7 @@ install(TARGETS tinexus-files RUNTIME DESTINATION bin)
 add_executable(tinexus-desktop
     desktop_main.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_link_libraries(tinexus-desktop PRIVATE
     tinexus_files_core
@@ -134,6 +136,7 @@ set_target_properties(test-phase05-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_executable(test-phase2-views-model
     test_phase2_views_model.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_compile_definitions(test-phase2-views-model PRIVATE TINEXUS_DEV_BUILD)
 target_link_libraries(test-phase2-views-model PRIVATE
@@ -149,6 +152,7 @@ set_target_properties(test-phase2-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTOR
 add_executable(test-phase3-ops-undo
     test_phase3_ops_undo.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_compile_definitions(test-phase3-ops-undo PRIVATE TINEXUS_DEV_BUILD)
 target_link_libraries(test-phase3-ops-undo PRIVATE
@@ -164,6 +168,7 @@ set_target_properties(test-phase3-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(test-phase4-dnd
     test_phase4_dnd.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_compile_definitions(test-phase4-dnd PRIVATE
     TINEXUS_DEV_BUILD
@@ -184,6 +189,7 @@ set_target_properties(test-phase4-dnd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMA
 add_executable(test-phase4c-desktop
     test_phase4c_desktop.cpp
     FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
 )
 target_compile_definitions(test-phase4c-desktop PRIVATE
     TINEXUS_DEV_BUILD
@@ -198,6 +204,26 @@ target_link_libraries(test-phase4c-desktop PRIVATE
     Qt6::Test
 )
 set_target_properties(test-phase4c-desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# ── Phase 5 Gate Test: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
+add_executable(test-phase5-features
+    test_phase5_features.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-phase5-features PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-phase5-features PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-phase5-features PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 
 

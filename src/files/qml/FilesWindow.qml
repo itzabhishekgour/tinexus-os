@@ -346,6 +346,12 @@ Window {
         var p = targetPath || (typeof bridge !== "undefined" ? bridge.selectedPath : "");
         if (!p || p === "") return;
         rootWindow.getInfoTarget = p;
+        if (typeof bridge !== "undefined") {
+            var details = bridge.getFileDetails(p);
+            if (details && details.isDir === true) {
+                bridge.computeFolderSizeAsync(p);
+            }
+        }
         rootWindow.getInfoVisible = true;
     }
 
@@ -472,7 +478,16 @@ Window {
         }
     }
 
-    // Phase 4 Shortcuts: Multi-Tab Navigation
+    // Phase 4 Shortcuts: Multi-Tab Navigation + New Window
+    Shortcut {
+        sequence: "Ctrl+N"
+        enabled: !rootWindow.isInputFocused
+        onActivated: {
+            if (typeof bridge !== "undefined") {
+                bridge.openNewWindow(bridge.currentPath);
+            }
+        }
+    }
     Shortcut {
         sequence: "Ctrl+T"
         onActivated: {

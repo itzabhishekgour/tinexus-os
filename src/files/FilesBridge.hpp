@@ -76,6 +76,10 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(bool isSearchFinished READ isSearchFinished NOTIFY searchFinishedChanged)
+    Q_PROPERTY(QString searchTypeFilter READ searchTypeFilter NOTIFY searchFiltersChanged)
+    Q_PROPERTY(QString searchSizeFilter READ searchSizeFilter NOTIFY searchFiltersChanged)
+    Q_PROPERTY(QString searchDateFilter READ searchDateFilter NOTIFY searchFiltersChanged)
+    Q_PROPERTY(bool hasActiveSearchFilters READ hasActiveSearchFilters NOTIFY searchFiltersChanged)
     Q_PROPERTY(QString addressError READ addressError NOTIFY addressErrorChanged)
     Q_PROPERTY(QString operationError READ operationError NOTIFY operationErrorChanged)
     Q_PROPERTY(QString inlineRenamePath READ inlineRenamePath NOTIFY inlineRenamePathChanged)
@@ -89,6 +93,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
     Q_PROPERTY(bool isDragging READ isDragging NOTIFY isDraggingChanged)
     Q_PROPERTY(bool desktopMode READ desktopMode WRITE setDesktopMode NOTIFY desktopModeChanged)
+    Q_PROPERTY(QString computedFolderSizeStr READ computedFolderSizeStr NOTIFY folderSizeComputed)
+    Q_PROPERTY(QString computedFolderSizePath READ computedFolderSizePath NOTIFY folderSizeComputed)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -269,6 +275,29 @@ public:
     Q_INVOKABLE void setTagOnItem(const QString& path, const QString& tagName);
     Q_INVOKABLE QString getTagForItem(const QString& path) const;
     Q_INVOKABLE bool ejectDevice(const QString& mountPath, const QString& deviceNode = QString());
+    Q_INVOKABLE bool mountDevice(const QString& deviceNode);
+
+    // Phase 5: Search Filters, Favorites, Interactive Permissions, Folder Size
+    QString searchTypeFilter() const { return m_searchTypeFilter; }
+    QString searchSizeFilter() const { return m_searchSizeFilter; }
+    QString searchDateFilter() const { return m_searchDateFilter; }
+    bool hasActiveSearchFilters() const;
+    Q_INVOKABLE void setSearchFilters(const QString& typeFilter, const QString& sizeFilter, const QString& dateFilter);
+    Q_INVOKABLE void resetSearchFilters();
+
+    Q_INVOKABLE bool isFavorite(const QString& path) const;
+    Q_INVOKABLE bool addFavorite(const QString& path, const QString& label = QString());
+    Q_INVOKABLE bool removeFavorite(const QString& path);
+    Q_INVOKABLE bool moveFavorite(int fromIndex, int toIndex);
+    Q_INVOKABLE bool moveFavoritePath(const QString& path, int delta);
+
+    Q_INVOKABLE bool setPermissions(const QString& path,
+                                      bool ownerRead, bool ownerWrite, bool ownerExec,
+                                      bool groupRead, bool groupWrite, bool groupExec,
+                                      bool otherRead, bool otherWrite, bool otherExec);
+    Q_INVOKABLE void computeFolderSizeAsync(const QString& path);
+    QString computedFolderSizeStr() const { return m_computedFolderSizeStr; }
+    QString computedFolderSizePath() const { return m_computedFolderSizePath; }
 
     QString accentColor() const { return m_accentColor; }
     int accentIndex() const { return m_accentIndex; }
@@ -309,6 +338,8 @@ signals:
     void searchResultsChanged();
     void searchFinishedChanged();
     void searchFinished(int totalFound);
+    void searchFiltersChanged();
+    void folderSizeComputed();
     void addressErrorChanged();
     void operationErrorChanged();
     void inlineRenamePathChanged();
@@ -414,7 +445,14 @@ private:
     bool m_isSearching{false};
     bool m_searchFinished{true};
     QString m_searchQuery;
+    QString m_searchTypeFilter{QStringLiteral("all")};
+    QString m_searchSizeFilter{QStringLiteral("any")};
+    QString m_searchDateFilter{QStringLiteral("any")};
     uint64_t m_searchGeneration{0};
+    std::jthread m_sizeThread;
+    uint64_t m_sizeGeneration{0};
+    QString m_computedFolderSizePath;
+    QString m_computedFolderSizeStr;
     QString m_addressError;
     QString m_operationError;
     QString m_inlineRenamePath;
@@ -453,6 +491,23 @@ private slots:
     void onStorageMountsChanged();
 
 private:
+    struct FavoriteEntry {
+        QString label;
+        QString path;
+        QString iconName;
+    };
+    std::vector<FavoriteEntry> m_favorites;
+    void loadFavorites();
+    void saveFavorites() const;
+
+    struct UnmountedVolume {
+        QString label;
+        QString deviceNode;
+        QString sizeStr;
+    };
+    std::vector<UnmountedVolume> m_unmountedVolumes;
+    void refreshUnmountedVolumesAsync();
+
     void setupStorageMonitor();
 };
 
