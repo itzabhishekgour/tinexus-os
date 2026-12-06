@@ -4,11 +4,25 @@ set -euo pipefail
 
 hwclock -s 2>/dev/null || true
 
-ORIG_ISO="/workspace/build/Tinexus-x86_64.iso"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [ -f "/workspace/build/workdisk.img" ]; then
+if [ -z "${ORIG_ISO:-}" ]; then
+    if [ -f "$PROJECT_DIR/build/Tinexus-x86_64.iso" ]; then
+        ORIG_ISO="$PROJECT_DIR/build/Tinexus-x86_64.iso"
+    else
+        ORIG_ISO="/workspace/build/Tinexus-x86_64.iso"
+    fi
+fi
+
+WORKDISK_IMG="$PROJECT_DIR/build/workdisk.img"
+if [ ! -f "$WORKDISK_IMG" ] && [ -f "/workspace/build/workdisk.img" ]; then
+    WORKDISK_IMG="/workspace/build/workdisk.img"
+fi
+
+if [ -f "$WORKDISK_IMG" ]; then
     mkdir -p /mnt/workdisk
-    mountpoint -q /mnt/workdisk || mount -o loop "/workspace/build/workdisk.img" /mnt/workdisk 2>/dev/null || true
+    mountpoint -q /mnt/workdisk || mount -o loop "$WORKDISK_IMG" /mnt/workdisk 2>/dev/null || true
 fi
 
 if mountpoint -q /mnt/workdisk; then
@@ -41,7 +55,10 @@ mountpoint -q /mnt/rootfs/dev/pts || mount -t devpts devpts /mnt/rootfs/dev/pts 
 chmod 666 /mnt/rootfs/dev/pts/ptmx 2>/dev/null || true
 chmod 666 /mnt/rootfs/dev/ptmx 2>/dev/null || true
 mkdir -p /mnt/rootfs/workspace
-mountpoint -q /mnt/rootfs/workspace || mount --bind /workspace /mnt/rootfs/workspace 2>/dev/null || true
+if mountpoint -q /mnt/rootfs/workspace; then
+    umount -l /mnt/rootfs/workspace 2>/dev/null || true
+fi
+mount --bind "$PROJECT_DIR" /mnt/rootfs/workspace 2>/dev/null || true
 
 # Ensure rootfs /tmp uses workdisk if available to avoid /dev/shm or rootfs exhaustion
 if mountpoint -q /mnt/workdisk; then

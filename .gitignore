@@ -55,9 +55,7 @@ tools/test_session_lock_security
 # Log & Temporary files
 *.log
 *.tmp
-*.png
-!assets/logo/*.png
-!assets/wallpaper/*.png
+/*.png
 boot_logs.txt
 artifacts/
 .cache/

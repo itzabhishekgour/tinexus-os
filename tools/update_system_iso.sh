@@ -8,13 +8,23 @@ set -euo pipefail
 
 hwclock -s 2>/dev/null || true
 
-PROJECT_DIR="/workspace"
-BUILD_DIR="$PROJECT_DIR/build"
-ORIG_ISO="$BUILD_DIR/Tinexus-x86_64.iso"
-NEW_ISO="$BUILD_DIR/Tinexus-x86_64-updated.iso"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
+ORIG_ISO="${ORIG_ISO:-$BUILD_DIR/Tinexus-x86_64.iso}"
+OUT_ISO="${OUT_ISO:-$BUILD_DIR/Tinexus-x86_64.iso}"
+NEW_ISO="${NEW_ISO:-$BUILD_DIR/Tinexus-x86_64-updated.iso}"
+INITRAMFS_IMG="${INITRAMFS_IMG:-$BUILD_DIR/kernel/initramfs.img}"
 
-echo "[INFO] Ensuring mounts..."
-bash /workspace/tools/ensure_mounts.sh
+if [ ! -f "$ORIG_ISO" ]; then
+    echo "[ERROR] Base ISO not found at '$ORIG_ISO'." >&2
+    echo "        When building from a fresh clone, set ORIG_ISO=/path/to/base/Tinexus-x86_64.iso." >&2
+    exit 1
+fi
+mkdir -p "$BUILD_DIR"
+
+echo "[INFO] Ensuring mounts (PROJECT_DIR=$PROJECT_DIR, ORIG_ISO=$ORIG_ISO)..."
+ORIG_ISO="$ORIG_ISO" bash "$SCRIPT_DIR/ensure_mounts.sh"
 
 VAR_TMP_AVAIL_MB=$(df -Pm /var/tmp 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
 if [ "${VAR_TMP_AVAIL_MB:-0}" -ge 5120 ]; then
@@ -65,11 +75,12 @@ rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/s
 
 for b in "${CORE_BINARIES[@]}"; do
     SRC_BIN=""
-    if [ -f "/workspace/build/clean_cmake/bin/$b" ]; then
-        SRC_BIN="/workspace/build/clean_cmake/bin/$b"
-    elif [ -f "/workspace/build/bin/$b" ]; then
-        SRC_BIN="/workspace/build/bin/$b"
-    fi
+    for bin_dir in "$BUILD_DIR/clean_cmake/bin" "$BUILD_DIR/debug/bin" "$BUILD_DIR/bin"; do
+        if [ -f "$bin_dir/$b" ]; then
+            SRC_BIN="$bin_dir/$b"
+            break
+        fi
+    done
     if [ -n "$SRC_BIN" ]; then
         echo "[INFO] Syncing $b -> /mnt/rootfs/usr/bin/$b"
         rm -f "/mnt/rootfs/usr/bin/$b"
@@ -84,11 +95,12 @@ if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
 fi
 
 LIB_SRC_DIR=""
-if [ -f "/workspace/build/clean_cmake/lib/libtinexus_common.so.0.1.0" ]; then
-    LIB_SRC_DIR="/workspace/build/clean_cmake/lib"
-elif [ -f "/workspace/build/lib/libtinexus_common.so.0.1.0" ]; then
-    LIB_SRC_DIR="/workspace/build/lib"
-fi
+for cand_lib in "$BUILD_DIR/clean_cmake/lib" "$BUILD_DIR/debug/lib" "$BUILD_DIR/lib"; do
+    if ls "$cand_lib"/libtinexus_common.so* >/dev/null 2>&1; then
+        LIB_SRC_DIR="$cand_lib"
+        break
+    fi
+done
 if [ -n "$LIB_SRC_DIR" ]; then
     echo "[INFO] Syncing libtinexus_common.so* from $LIB_SRC_DIR -> /mnt/rootfs/usr/lib/"
     cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
@@ -102,29 +114,29 @@ fi
 echo "[INFO] Syncing updated QML files into rootfs..."
 QML_MODULES=("shell" "settings-ui" "about" "dock" "launcher" "lock" "polkit-agent" "screencast-chooser" "wallpaper" "files" "monitor" "terminal" "editor" "photos" "calc" "common")
 for m in "${QML_MODULES[@]}"; do
-    if [ -d "/workspace/src/$m/qml" ]; then
+    if [ -d "$PROJECT_DIR/src/$m/qml" ]; then
         mkdir -p "/mnt/rootfs/usr/share/tinexus/$m/qml"
         rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
         if [ "$m" = "settings-ui" ]; then
             rm -f "/mnt/rootfs/usr/share/tinexus/$m/qml/TinexusSlider.qml" 2>/dev/null || true
             rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/TinexusSlider.qml" 2>/dev/null || true
         fi
-        cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus/$m/qml/"
+        cp -rf "$PROJECT_DIR/src/$m/qml/"* "/mnt/rootfs/usr/share/tinexus/$m/qml/"
         # Sync legacy compatibility path for non-settings modules (settings-ui resolves ../../common/qml strictly from /usr/share/tinexus/settings-ui/qml)
         if [ "$m" != "settings-ui" ]; then
             mkdir -p "/mnt/rootfs/usr/share/tinexus-$m/qml" 2>/dev/null || true
             rm -f "/mnt/rootfs/usr/share/tinexus-$m/qml/"{LiquidGlass,MacTrafficLights,MacSwitch,MacSlider,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon,AuraNotch}.qml 2>/dev/null || true
-            cp -rf /workspace/src/$m/qml/* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
+            cp -rf "$PROJECT_DIR/src/$m/qml/"* "/mnt/rootfs/usr/share/tinexus-$m/qml/" 2>/dev/null || true
         fi
     fi
 done
 
-if [ -d /workspace/assets/wallpaper ]; then
+if [ -d "$PROJECT_DIR"/assets/wallpaper ]; then
     echo "[INFO] Pruning legacy static wallpapers and syncing dynamic pairs -> /mnt/rootfs/usr/share/tinexus/wallpapers/..."
     mkdir -p /mnt/rootfs/usr/share/tinexus/wallpapers /mnt/rootfs/usr/share/backgrounds
     rm -f /mnt/rootfs/usr/share/tinexus/wallpapers/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} \
           /mnt/rootfs/usr/share/backgrounds/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} 2>/dev/null || true
-    cp -Lf /workspace/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
+    cp -Lf "$PROJECT_DIR"/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/tinexus/wallpapers/* 2>/dev/null || true
     for wf in /mnt/rootfs/usr/share/tinexus/wallpapers/*; do
         [ -f "$wf" ] || continue
@@ -166,7 +178,7 @@ if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE '
 fi
 
 # Seed /etc/tinexus/release for Settings -> Software Update & OS identification
-REL_VERSION="$(tr -d '[:space:]' < /workspace/VERSION 2>/dev/null || echo 0.1.0)"
+REL_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR"/VERSION 2>/dev/null || echo 0.1.0)"
 mkdir -p /mnt/rootfs/etc/tinexus
 cat > /mnt/rootfs/etc/tinexus/release << EOF_REL
 NAME="Tinexus OS"
@@ -189,9 +201,9 @@ chmod 0644 /mnt/rootfs/etc/tinexus/hardware.toml
 rm -f /mnt/rootfs/home/tinexus/.config/tinexus/hardware.toml /mnt/rootfs/etc/skel/.config/tinexus/hardware.toml /mnt/rootfs/root/.config/tinexus/hardware.toml 2>/dev/null || true
 
 # Sync system sound chimes (volume + USB device plug/unplug)
-if [ -d /workspace/assets/sounds ]; then
+if [ -d "$PROJECT_DIR"/assets/sounds ]; then
     mkdir -p /mnt/rootfs/usr/share/sounds/tinexus
-    cp -f /workspace/assets/sounds/*.wav /mnt/rootfs/usr/share/sounds/tinexus/ 2>/dev/null || true
+    cp -f "$PROJECT_DIR"/assets/sounds/*.wav /mnt/rootfs/usr/share/sounds/tinexus/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/sounds/tinexus/*.wav 2>/dev/null || true
 fi
 
@@ -259,11 +271,11 @@ PRETTY_NAME="Tinexus OS 1.0 (Aura)"
 HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
 EOF_OS
 
-if [ -d /workspace/data/calamares ]; then
+if [ -d "$PROJECT_DIR"/data/calamares ]; then
     mkdir -p /mnt/rootfs/etc/calamares
-    cp -rf /workspace/data/calamares/* /mnt/rootfs/etc/calamares/
-    if [ -f /workspace/data/calamares/scripts/tinexus-installer ]; then
-        tr -d '\r' < /workspace/data/calamares/scripts/tinexus-installer > /mnt/rootfs/usr/bin/tinexus-installer
+    cp -rf "$PROJECT_DIR"/data/calamares/* /mnt/rootfs/etc/calamares/
+    if [ -f "$PROJECT_DIR"/data/calamares/scripts/tinexus-installer ]; then
+        tr -d '\r' < "$PROJECT_DIR"/data/calamares/scripts/tinexus-installer > /mnt/rootfs/usr/bin/tinexus-installer
         chmod 0755 /mnt/rootfs/usr/bin/tinexus-installer
     fi
 fi
@@ -277,107 +289,107 @@ if [ -f /mnt/rootfs/etc/default/grub ]; then
     grep -q '^GRUB_DISABLE_OS_PROBER=' /mnt/rootfs/etc/default/grub 2>/dev/null || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /mnt/rootfs/etc/default/grub
 fi
 for svc_u in tinexus-comp.service tinexus-session-prep.service tinexus-hardware-env.service tinexus-splash.service tinexus-serviced.service tinexus-desktop.service tinexus-session.target; do
-    if [ -f "/workspace/data/systemd/$svc_u" ]; then
-        cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/lib/systemd/system/$svc_u" 2>/dev/null || true
-        cp -f "/workspace/data/systemd/$svc_u" "/mnt/rootfs/etc/systemd/system/$svc_u" 2>/dev/null || true
+    if [ -f "$PROJECT_DIR/data/systemd/$svc_u" ]; then
+        cp -f "$PROJECT_DIR/data/systemd/$svc_u" "/mnt/rootfs/lib/systemd/system/$svc_u" 2>/dev/null || true
+        cp -f "$PROJECT_DIR/data/systemd/$svc_u" "/mnt/rootfs/etc/systemd/system/$svc_u" 2>/dev/null || true
     fi
 done
-if [ -f /workspace/data/systemd/90-tinexus.preset ]; then
+if [ -f "$PROJECT_DIR"/data/systemd/90-tinexus.preset ]; then
     mkdir -p /mnt/rootfs/lib/systemd/system-preset /mnt/rootfs/etc/systemd/system-preset
-    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
-    cp -f /workspace/data/systemd/90-tinexus.preset /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
+    cp -f "$PROJECT_DIR"/data/systemd/90-tinexus.preset /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
+    cp -f "$PROJECT_DIR"/data/systemd/90-tinexus.preset /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset 2>/dev/null || true
 fi
-if [ -f /workspace/data/systemd/10-tinexus-power.conf ]; then
+if [ -f "$PROJECT_DIR"/data/systemd/10-tinexus-power.conf ]; then
     mkdir -p /mnt/rootfs/etc/systemd/logind.conf.d
-    cp -f /workspace/data/systemd/10-tinexus-power.conf /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
+    cp -f "$PROJECT_DIR"/data/systemd/10-tinexus-power.conf /mnt/rootfs/etc/systemd/logind.conf.d/10-tinexus-power.conf
 fi
-if [ -f /workspace/data/udev/90-tinexus-power.rules ]; then
+if [ -f "$PROJECT_DIR"/data/udev/90-tinexus-power.rules ]; then
     mkdir -p /mnt/rootfs/etc/udev/rules.d
-    cp -f /workspace/data/udev/90-tinexus-power.rules /mnt/rootfs/etc/udev/rules.d/90-tinexus-power.rules
+    cp -f "$PROJECT_DIR"/data/udev/90-tinexus-power.rules /mnt/rootfs/etc/udev/rules.d/90-tinexus-power.rules
 fi
-if [ -f /workspace/data/dbus/io.tinexus.shell.Supervisor.conf ]; then
+if [ -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf ]; then
     mkdir -p /mnt/rootfs/etc/dbus-1/system.d
-    cp -f /workspace/data/dbus/io.tinexus.shell.Supervisor.conf /mnt/rootfs/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf
+    cp -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf /mnt/rootfs/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf
 fi
-if [ -f /workspace/data/pam/tinexus-session ]; then
+if [ -f "$PROJECT_DIR"/data/pam/tinexus-session ]; then
     mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
+    cp -f "$PROJECT_DIR"/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
     chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
 fi
-if [ -f /workspace/data/pam/tinexus-lock ]; then
+if [ -f "$PROJECT_DIR"/data/pam/tinexus-lock ]; then
     mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f /workspace/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
+    cp -f "$PROJECT_DIR"/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
     chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
 fi
 rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
-if [ -f /workspace/tools/tinexus-session-prep ]; then
-    cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
+if [ -f "$PROJECT_DIR"/tools/tinexus-session-prep ]; then
+    cp -f "$PROJECT_DIR"/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
 fi
 for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
-    if [ -f "/workspace/tools/$sess_bin" ]; then
-        tr -d '\r' < "/workspace/tools/$sess_bin" > "/mnt/rootfs/usr/bin/$sess_bin"
+    if [ -f "$PROJECT_DIR/tools/$sess_bin" ]; then
+        tr -d '\r' < "$PROJECT_DIR/tools/$sess_bin" > "/mnt/rootfs/usr/bin/$sess_bin"
         chmod 0755 "/mnt/rootfs/usr/bin/$sess_bin"
     fi
 done
-if [ -f /workspace/assets/icons/tinexus-settings.svg ]; then
+if [ -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg ]; then
     mkdir -p /mnt/rootfs/usr/share/icons/hicolor/scalable/apps /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/tinexus
-    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg
-    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg
-    cp -f /workspace/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
+    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg
+    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg
+    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
     chmod 0644 /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg \
                /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg \
                /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
 fi
-if [ -d /workspace/assets/icons/status ]; then
+if [ -d "$PROJECT_DIR"/assets/icons/status ]; then
     mkdir -p /mnt/rootfs/usr/share/tinexus/icons/status
-    cp -f /workspace/assets/icons/status/*.svg /mnt/rootfs/usr/share/tinexus/icons/status/ 2>/dev/null || true
+    cp -f "$PROJECT_DIR"/assets/icons/status/*.svg /mnt/rootfs/usr/share/tinexus/icons/status/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/tinexus/icons/status/*.svg 2>/dev/null || true
 fi
-if [ -d /workspace/assets/icons/tinexus-file-icons ]; then
+if [ -d "$PROJECT_DIR"/assets/icons/tinexus-file-icons ]; then
     rm -rf /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons
     mkdir -p /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons
-    cp -rf /workspace/assets/icons/tinexus-file-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons/ 2>/dev/null || true
+    cp -rf "$PROJECT_DIR"/assets/icons/tinexus-file-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons/ 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-file-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
 fi
-if [ -d /workspace/assets/icons/tinexus-monitor-icons ]; then
+if [ -d "$PROJECT_DIR"/assets/icons/tinexus-monitor-icons ]; then
     rm -rf /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
     mkdir -p /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons
-    cp -rf /workspace/assets/icons/tinexus-monitor-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons/ 2>/dev/null || true
+    cp -rf "$PROJECT_DIR"/assets/icons/tinexus-monitor-icons/* /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons/ 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
 fi
-if [ -f /workspace/data/applications/tinexus-settings.desktop ]; then
+if [ -f "$PROJECT_DIR"/data/applications/tinexus-settings.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f /workspace/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
+    cp -f "$PROJECT_DIR"/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
     chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
 fi
-if [ -f /workspace/data/applications/tinexus-edit.desktop ]; then
+if [ -f "$PROJECT_DIR"/data/applications/tinexus-edit.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f /workspace/data/applications/tinexus-edit.desktop /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
+    cp -f "$PROJECT_DIR"/data/applications/tinexus-edit.desktop /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
     chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
 fi
-if [ -f /workspace/data/applications/tinexus-photos.desktop ]; then
+if [ -f "$PROJECT_DIR"/data/applications/tinexus-photos.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f /workspace/data/applications/tinexus-photos.desktop /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
+    cp -f "$PROJECT_DIR"/data/applications/tinexus-photos.desktop /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
     chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
 fi
-if [ -f /workspace/data/applications/tinexus-calc.desktop ]; then
+if [ -f "$PROJECT_DIR"/data/applications/tinexus-calc.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f /workspace/data/applications/tinexus-calc.desktop /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
+    cp -f "$PROJECT_DIR"/data/applications/tinexus-calc.desktop /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
     chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
 fi
-if [ -f /workspace/data/applications/mimeapps.list ]; then
+if [ -f "$PROJECT_DIR"/data/applications/mimeapps.list ]; then
     mkdir -p /mnt/rootfs/etc/xdg /mnt/rootfs/usr/share/applications
-    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list
-    cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
+    cp -f "$PROJECT_DIR"/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list
+    cp -f "$PROJECT_DIR"/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
     chmod 0644 /mnt/rootfs/etc/xdg/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list
 fi
 for qapp in tinexus-edit tinexus-photos tinexus-calc; do
-    if [ -d /workspace/src/common/qml ]; then
+    if [ -d "$PROJECT_DIR"/src/common/qml ]; then
         mkdir -p "/mnt/rootfs/usr/share/$qapp/qml" 2>/dev/null || true
-        cp -rf /workspace/src/common/qml/* "/mnt/rootfs/usr/share/$qapp/qml/" 2>/dev/null || true
+        cp -rf "$PROJECT_DIR"/src/common/qml/* "/mnt/rootfs/usr/share/$qapp/qml/" 2>/dev/null || true
     fi
 done
 # Ensure license-clean open-source archive tools (7zip DFSG-free, unzip, zip) without proprietary unrar
@@ -407,9 +419,9 @@ fi
 chroot /mnt/rootfs which rsync >/dev/null 2>&1 || { echo "[FATAL] rsync missing inside rootfs (required by Calamares unpackfs)"; exit 1; }
 chroot /mnt/rootfs which efibootmgr >/dev/null 2>&1 || { echo "[FATAL] efibootmgr missing inside rootfs (required by Calamares UEFI bootloader)"; exit 1; }
 if ! chroot /mnt/rootfs dpkg -s sddm >/dev/null 2>&1; then
-    if ls /workspace/tools/debs/sddm*.deb >/dev/null 2>&1 || ls /workspace/build/debs/sddm*.deb >/dev/null 2>&1; then
+    if ls "$PROJECT_DIR"/tools/debs/sddm*.deb >/dev/null 2>&1 || ls "$PROJECT_DIR"/build/debs/sddm*.deb >/dev/null 2>&1; then
         mkdir -p /mnt/rootfs/tmp/offline_debs
-        cp -f /workspace/tools/debs/sddm*.deb /workspace/build/debs/sddm*.deb /mnt/rootfs/tmp/offline_debs/ 2>/dev/null || true
+        cp -f "$PROJECT_DIR"/tools/debs/sddm*.deb "$PROJECT_DIR"/build/debs/sddm*.deb /mnt/rootfs/tmp/offline_debs/ 2>/dev/null || true
         chroot /mnt/rootfs /bin/bash -c 'dpkg -i /tmp/offline_debs/sddm*.deb || apt-get install -f -y --no-install-recommends' || true
         rm -rf /mnt/rootfs/tmp/offline_debs
     else
@@ -419,61 +431,61 @@ if ! chroot /mnt/rootfs dpkg -s sddm >/dev/null 2>&1; then
     fi
 fi
 [ -x /mnt/rootfs/usr/bin/sddm ] || { echo "[FATAL] /usr/bin/sddm missing after install (check apt network or tools/debs/sddm*.deb offline fallback)"; exit 1; }
-if [ -f /workspace/data/sddm/tinexus.conf ]; then
+if [ -f "$PROJECT_DIR"/data/sddm/tinexus.conf ]; then
     mkdir -p /mnt/rootfs/etc/sddm.conf.d
-    tr -d '\r' < /workspace/data/sddm/tinexus.conf > /mnt/rootfs/etc/sddm.conf.d/tinexus.conf
+    tr -d '\r' < "$PROJECT_DIR"/data/sddm/tinexus.conf > /mnt/rootfs/etc/sddm.conf.d/tinexus.conf
     chmod 0644 /mnt/rootfs/etc/sddm.conf.d/tinexus.conf
 fi
-if [ -f /workspace/data/wayland-sessions/tinexus.desktop ]; then
+if [ -f "$PROJECT_DIR"/data/wayland-sessions/tinexus.desktop ]; then
     mkdir -p /mnt/rootfs/usr/share/wayland-sessions
-    tr -d '\r' < /workspace/data/wayland-sessions/tinexus.desktop > /mnt/rootfs/usr/share/wayland-sessions/tinexus.desktop
+    tr -d '\r' < "$PROJECT_DIR"/data/wayland-sessions/tinexus.desktop > /mnt/rootfs/usr/share/wayland-sessions/tinexus.desktop
     chmod 0644 /mnt/rootfs/usr/share/wayland-sessions/tinexus.desktop
 fi
-if [ -d /workspace/data/sddm/theme ]; then
+if [ -d "$PROJECT_DIR"/data/sddm/theme ]; then
     mkdir -p /mnt/rootfs/usr/share/sddm/themes/tinexus
     for f in metadata.desktop theme.conf Main.qml; do
-        [ -f "/workspace/data/sddm/theme/$f" ] && tr -d '\r' < "/workspace/data/sddm/theme/$f" > "/mnt/rootfs/usr/share/sddm/themes/tinexus/$f"
+        [ -f "$PROJECT_DIR/data/sddm/theme/$f" ] && tr -d '\r' < "$PROJECT_DIR/data/sddm/theme/$f" > "/mnt/rootfs/usr/share/sddm/themes/tinexus/$f"
     done
-    if [ -f /workspace/assets/wallpaper/tinexus-glass-dark.png ]; then
-        cp -f /workspace/assets/wallpaper/tinexus-glass-dark.png /mnt/rootfs/usr/share/sddm/themes/tinexus/background.png
+    if [ -f "$PROJECT_DIR"/assets/wallpaper/tinexus-glass-dark.png ]; then
+        cp -f "$PROJECT_DIR"/assets/wallpaper/tinexus-glass-dark.png /mnt/rootfs/usr/share/sddm/themes/tinexus/background.png
     fi
     chmod 0644 /mnt/rootfs/usr/share/sddm/themes/tinexus/*
 fi
-if [ -f /workspace/data/systemd/sddm.service.d/10-tinexus.conf ]; then
+if [ -f "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf ]; then
     mkdir -p /mnt/rootfs/etc/systemd/system/sddm.service.d
-    tr -d '\r' < /workspace/data/systemd/sddm.service.d/10-tinexus.conf > /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
+    tr -d '\r' < "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf > /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
     chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
 fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
+if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d
-    cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    cp -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
     chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
 fi
 rm -f /mnt/rootfs/etc/sysctl.d/20-quiet-printk.conf 2>/dev/null || true
-if [ -f /workspace/data/sysctl/90-quiet-printk.conf ]; then
+if [ -f "$PROJECT_DIR"/data/sysctl/90-quiet-printk.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d
-    tr -d '\r' < /workspace/data/sysctl/90-quiet-printk.conf > /mnt/rootfs/etc/sysctl.d/90-quiet-printk.conf
+    tr -d '\r' < "$PROJECT_DIR"/data/sysctl/90-quiet-printk.conf > /mnt/rootfs/etc/sysctl.d/90-quiet-printk.conf
     chmod 0644 /mnt/rootfs/etc/sysctl.d/90-quiet-printk.conf
 fi
 if [ -x /mnt/rootfs/usr/bin/sddm-greeter-qt6 ] && [ ! -e /mnt/rootfs/usr/bin/sddm-greeter ]; then
     ln -sf sddm-greeter-qt6 /mnt/rootfs/usr/bin/sddm-greeter
 fi
-if [ -f /workspace/data/systemd/10-quiet-console.conf ]; then
+if [ -f "$PROJECT_DIR"/data/systemd/10-quiet-console.conf ]; then
     mkdir -p /mnt/rootfs/etc/systemd/system.conf.d
-    tr -d '\r' < /workspace/data/systemd/10-quiet-console.conf > /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
+    tr -d '\r' < "$PROJECT_DIR"/data/systemd/10-quiet-console.conf > /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
     chmod 0644 /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
 fi
 if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
     printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
 fi
-if [ -f /workspace/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
+if [ -f "$PROJECT_DIR"/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
     chroot /mnt/rootfs /bin/bash -c '
         if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then
             dpkg-divert --local --rename --divert /usr/bin/bwrap.real --add /usr/bin/bwrap
         fi
     '
-    cp -f /workspace/tools/tinexus-bwrap-shim /mnt/rootfs/usr/bin/bwrap
+    cp -f "$PROJECT_DIR"/tools/tinexus-bwrap-shim /mnt/rootfs/usr/bin/bwrap
     chmod 0755 /mnt/rootfs/usr/bin/bwrap
 fi
 chroot /mnt/rootfs /bin/bash -c '
@@ -491,19 +503,19 @@ cat > /mnt/rootfs/etc/NetworkManager/conf.d/10-tinexus-managed.conf << 'EOF_NM_M
 unmanaged-devices=none
 EOF_NM_MAN
 printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /mnt/rootfs/etc/modules-load.d/tinexus-usbnet.conf
-if [ -f /workspace/data/polkit/50-tinexus-power.rules ]; then
+if [ -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules ]; then
     mkdir -p /mnt/rootfs/etc/polkit-1/rules.d
-    cp -f /workspace/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
+    cp -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
 fi
-if [ -f /workspace/data/polkit/io.tinexus.users.policy ]; then
+if [ -f "$PROJECT_DIR"/data/polkit/io.tinexus.users.policy ]; then
     mkdir -p /mnt/rootfs/usr/share/polkit-1/actions
-    cp -f /workspace/data/polkit/io.tinexus.users.policy /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
+    cp -f "$PROJECT_DIR"/data/polkit/io.tinexus.users.policy /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
     chmod 0644 /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
 fi
-if [ -f /workspace/assets/portals/tinexus-portals.conf ]; then
+if [ -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf ]; then
     mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal /mnt/rootfs/usr/share/xdg-desktop-portal
-    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
-    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
+    cp -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
+    cp -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
     chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
 fi
 mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
@@ -528,10 +540,10 @@ for ff_userjs in /mnt/rootfs/etc/skel/.mozilla/firefox/tinexus.default/user.js /
         sed -i 's/user_pref("browser\.theme\.toolbar-theme", 0);/user_pref("browser.theme.toolbar-theme", 2);/g;s/user_pref("browser\.theme\.content-theme", 0);/user_pref("browser.theme.content-theme", 2);/g;s/firefox-compact-dark@mozilla\.org/default-theme@mozilla.org/g' "$ff_userjs" 2>/dev/null || true
     fi
 done
-if [ -d /workspace/data/grub/themes/tinexus ]; then
+if [ -d "$PROJECT_DIR"/data/grub/themes/tinexus ]; then
     rm -rf /mnt/rootfs/boot/grub/themes/tinexus
     mkdir -p /mnt/rootfs/boot/grub/themes/tinexus
-    cp -rf /workspace/data/grub/themes/tinexus/* /mnt/rootfs/boot/grub/themes/tinexus/
+    cp -rf "$PROJECT_DIR"/data/grub/themes/tinexus/* /mnt/rootfs/boot/grub/themes/tinexus/
 fi
 
 echo "[INFO] Preparing graphical GRUB EFI/BIOS images, modules, and ESP..."
@@ -598,10 +610,10 @@ rm -f /mnt/rootfs/tmp/BOOTX64.EFI /mnt/rootfs/tmp/core.img /mnt/rootfs/tmp/grub_
 
 # Ensure sddm (DisplayServer=wayland) + systemd-logind presets, sddm device groups, and retire greetd/seatd/legacy unit chain
 echo "[INFO] Ensuring SDDM Wayland + logind presets and device permissions..."
-if [ -f "/workspace/data/systemd/90-tinexus.preset" ]; then
+if [ -f "$PROJECT_DIR/data/systemd/90-tinexus.preset" ]; then
     mkdir -p /mnt/rootfs/etc/systemd/system-preset /mnt/rootfs/lib/systemd/system-preset
-    tr -d '\r' < /workspace/data/systemd/90-tinexus.preset > /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset
-    tr -d '\r' < /workspace/data/systemd/90-tinexus.preset > /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset
+    tr -d '\r' < "$PROJECT_DIR"/data/systemd/90-tinexus.preset > /mnt/rootfs/etc/systemd/system-preset/90-tinexus.preset
+    tr -d '\r' < "$PROJECT_DIR"/data/systemd/90-tinexus.preset > /mnt/rootfs/lib/systemd/system-preset/90-tinexus.preset
 fi
 chroot /mnt/rootfs /bin/bash -c "
     groupadd -r -f seat 2>/dev/null || true
@@ -740,12 +752,12 @@ XORRISO_UPDATES=(
     -update_r "$GRUB_STAGING/x86_64-efi" /boot/grub/x86_64-efi
     -update_r "$GRUB_STAGING/i386-pc" /boot/grub/i386-pc
 )
-if [ -d /workspace/data/grub/themes/tinexus ]; then
-    XORRISO_UPDATES+=( -update_r /workspace/data/grub/themes/tinexus /boot/grub/themes/tinexus )
+if [ -d "$PROJECT_DIR/data/grub/themes/tinexus" ]; then
+    XORRISO_UPDATES+=( -update_r "$PROJECT_DIR/data/grub/themes/tinexus" /boot/grub/themes/tinexus )
 fi
-if [ -f "$BUILD_DIR/kernel/initramfs.img" ]; then
-    echo "[INFO] Also updating /boot/initramfs.img from $BUILD_DIR/kernel/initramfs.img..."
-    XORRISO_UPDATES+=( -update "$BUILD_DIR/kernel/initramfs.img" /boot/initramfs.img )
+if [ -f "$INITRAMFS_IMG" ]; then
+    echo "[INFO] Also updating /boot/initramfs.img from $INITRAMFS_IMG..."
+    XORRISO_UPDATES+=( -update "$INITRAMFS_IMG" /boot/initramfs.img )
 fi
 
 rm -f "$NEW_ISO"
@@ -770,11 +782,14 @@ if command -v xorriso >/dev/null 2>&1; then
     xorriso -indev "$NEW_ISO" -report_el_torito plain
 else
     echo "[INFO] Host xorriso not found — staging inside /mnt/rootfs chroot..."
-    mkdir -p /mnt/rootfs/workspace /mnt/rootfs/var/tmp /mnt/rootfs/mnt/iso_staging
-    mountpoint -q /mnt/rootfs/workspace || mount --bind /workspace /mnt/rootfs/workspace
+    mkdir -p /mnt/rootfs/workspace /mnt/rootfs/var/tmp /mnt/rootfs/mnt/iso_staging /mnt/rootfs/mnt/base_iso_dir
+    mountpoint -q /mnt/rootfs/workspace || mount --bind "$PROJECT_DIR" /mnt/rootfs/workspace
     mountpoint -q /mnt/rootfs/var/tmp || mount --bind /var/tmp /mnt/rootfs/var/tmp
+    mount --bind "$(dirname "$ORIG_ISO")" /mnt/rootfs/mnt/base_iso_dir
     cp -rf "$GRUB_STAGING" /mnt/rootfs/mnt/iso_staging/grub_staging
     cp -f "$TEMP_GRUB_CFG" /mnt/rootfs/mnt/iso_staging/grub.cfg
+    CHROOT_NEW_ISO="/var/tmp/$(basename "$NEW_ISO")"
+    rm -f "/mnt/rootfs${CHROOT_NEW_ISO}" "/var/tmp/$(basename "$NEW_ISO")"
     CHROOT_UPDATES=(
         -update "$NEW_SQUASHFS" /live/rootfs.squashfs
         -update /mnt/iso_staging/grub.cfg /boot/grub/grub.cfg
@@ -782,15 +797,17 @@ else
         -update_r /mnt/iso_staging/grub_staging/x86_64-efi /boot/grub/x86_64-efi
         -update_r /mnt/iso_staging/grub_staging/i386-pc /boot/grub/i386-pc
     )
-    if [ -d /workspace/data/grub/themes/tinexus ]; then
-        CHROOT_UPDATES+=( -update_r /workspace/data/grub/themes/tinexus /boot/grub/themes/tinexus )
+    if [ -d "$PROJECT_DIR/data/grub/themes/tinexus" ]; then
+        cp -rf "$PROJECT_DIR/data/grub/themes/tinexus" /mnt/rootfs/mnt/iso_staging/grub_theme
+        CHROOT_UPDATES+=( -update_r /mnt/iso_staging/grub_theme /boot/grub/themes/tinexus )
     fi
-    if [ -f "$BUILD_DIR/kernel/initramfs.img" ]; then
-        CHROOT_UPDATES+=( -update "$BUILD_DIR/kernel/initramfs.img" /boot/initramfs.img )
+    if [ -f "$INITRAMFS_IMG" ]; then
+        cp -f "$INITRAMFS_IMG" /mnt/rootfs/mnt/iso_staging/initramfs.img
+        CHROOT_UPDATES+=( -update /mnt/iso_staging/initramfs.img /boot/initramfs.img )
     fi
     chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin xorriso \
-            -indev "$ORIG_ISO" \
-            -outdev "$NEW_ISO" \
+            -indev "/mnt/base_iso_dir/$(basename "$ORIG_ISO")" \
+            -outdev "$CHROOT_NEW_ISO" \
             "${CHROOT_UPDATES[@]}" \
             -boot_image any discard \
             -boot_image grub system_area="/mnt/iso_staging/grub_staging/boot_hybrid.img" \
@@ -807,23 +824,27 @@ else
             -boot_image any cat_path=/boot.catalog
     echo "[INFO] Verifying updated ISO boot catalog..."
     chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin xorriso \
-            -indev "$NEW_ISO" -report_el_torito plain
+            -indev "$CHROOT_NEW_ISO" -report_el_torito plain
+    mv -f "/var/tmp/$(basename "$NEW_ISO")" "$NEW_ISO"
+    umount -l /mnt/rootfs/mnt/base_iso_dir 2>/dev/null || true
     umount -l /mnt/rootfs/var/tmp 2>/dev/null || true
     umount -l /mnt/rootfs/workspace 2>/dev/null || true
-    rm -rf /mnt/rootfs/mnt/iso_staging
+    rm -rf /mnt/rootfs/mnt/iso_staging /mnt/rootfs/mnt/base_iso_dir
 fi
 rm -rf "$TEMP_GRUB_CFG" "$GRUB_STAGING"
 
-echo "[INFO] Replacing original ISO with updated ISO..."
-cp -f "$ORIG_ISO" "$BUILD_DIR/Tinexus-x86_64.iso.bak" 2>/dev/null || true
-mv -f "$NEW_ISO" "$ORIG_ISO"
+echo "[INFO] Finalizing output ISO at $OUT_ISO..."
+if [ "$ORIG_ISO" = "$OUT_ISO" ] && [ -f "$OUT_ISO" ]; then
+    cp -f "$ORIG_ISO" "$BUILD_DIR/Tinexus-x86_64.iso.bak" 2>/dev/null || true
+fi
+mv -f "$NEW_ISO" "$OUT_ISO"
 rm -f "$NEW_SQUASHFS"
 
 echo "[INFO] Generating SHA256 checksum..."
-sha256sum "$ORIG_ISO" > "$ORIG_ISO.sha256"
+sha256sum "$OUT_ISO" > "$OUT_ISO.sha256"
 
 echo ""
 echo "[SUCCESS] Successfully rebuilt Tinexus-x86_64.iso with all fixes!"
-echo "[SUCCESS] ISO Path: $ORIG_ISO"
-echo "[SUCCESS] ISO Size: $(ls -lh "$ORIG_ISO" | awk '{print $5}')"
-echo "[SUCCESS] SHA256:   $(cat "$ORIG_ISO.sha256")"
+echo "[SUCCESS] ISO Path: $OUT_ISO"
+echo "[SUCCESS] ISO Size: $(ls -lh "$OUT_ISO" | awk '{print $5}')"
+echo "[SUCCESS] SHA256:   $(cat "$OUT_ISO.sha256")"
