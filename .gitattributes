@@ -1,0 +1,14 @@
+# Enforce LF line endings for Linux scripts, sources, and system configs on all platforms
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.wav binary
+*.ttf binary
+*.otf binary
+*.pf2 binary
+*.AppImage binary
