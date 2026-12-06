@@ -1,0 +1,13 @@
+Tinexus File Manager Icons — Licensing Notice
+===========================================
+
+Copyright (c) 2026 Abhishek Gour.
+
+All 86 SVG icons in `assets/icons/tinexus-file-icons/` (`actions/`,
+`filetypes/`, `folders/`, `sidebar/`, `toolbar/`) are AI-assisted works
+generated with Claude from scripts commissioned by Abhishek Gour; no
+third-party artwork was copied.
+
+Owner: Abhishek Gour
+License: GNU General Public License, version 2 or any later version
+(SPDX: GPL-2.0-or-later), see root `LICENSE` and `LICENSE-GPL-2.0`.

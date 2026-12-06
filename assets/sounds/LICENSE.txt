@@ -1,0 +1,7 @@
+Tinexus System Sounds — Licensing Notice
+========================================
+
+- `assets/sounds/*.wav` (11 WAV files): AI-assisted works generated with
+  Claude for Tinexus OS ("Aura"). Distributed under GNU General Public
+  License, version 2 or any later version (SPDX: GPL-2.0-or-later); see
+  root `LICENSE` and `LICENSE-GPL-2.0`.

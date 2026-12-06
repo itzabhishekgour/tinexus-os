@@ -1,0 +1,12 @@
+Tinexus System Monitor Icons — Licensing Notice
+=============================================
+
+Copyright (c) 2026 Abhishek Gour.
+
+All 29 SVG icons in `assets/icons/tinexus-monitor-icons/` are AI-assisted
+works generated with Claude from scripts commissioned by Abhishek Gour; no
+third-party artwork was copied.
+
+Owner: Abhishek Gour
+License: GNU General Public License, version 2 or any later version
+(SPDX: GPL-2.0-or-later), see root `LICENSE` and `LICENSE-GPL-2.0`.
