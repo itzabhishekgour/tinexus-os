@@ -23,14 +23,14 @@ import subprocess
 from pathlib import Path
 from PIL import Image
 
-PROJECT_DIR = Path(r"E:\workspace\Tinexus Manager")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 BUILD_DIR = PROJECT_DIR / "build"
 ISO_PATH = BUILD_DIR / "Tinexus-x86_64.iso"
 SERIAL_LOG = BUILD_DIR / "serial_live.log"
 FIRST_FRAME_PPM = BUILD_DIR / "live_first_frame.ppm"
-FIRST_FRAME_PNG = Path(r"C:\Users\user\.gemini\antigravity-ide\brain\8c605309-9c2b-47bf-9256-4d928dabe31b\live_first_frame.png")
+FIRST_FRAME_PNG = (Path(__file__).resolve().parent.parent / "build" / "artifacts")
 DESKTOP_PPM = BUILD_DIR / "live_desktop_verified.ppm"
-DESKTOP_PNG = Path(r"C:\Users\user\.gemini\antigravity-ide\brain\8c605309-9c2b-47bf-9256-4d928dabe31b\live_desktop_verified.png")
+DESKTOP_PNG = (Path(__file__).resolve().parent.parent / "build" / "artifacts")
 QEMU_BIN = Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe")
 OVMF_CODE = Path(r"C:\Program Files\qemu\share\edk2-x86_64-code.fd")
 QMP_PORT = 4444

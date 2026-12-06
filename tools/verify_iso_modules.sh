@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ISO="/mnt/e/workspace/Tinexus Manager/build/Tinexus-x86_64.iso"
+ISO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/Tinexus-x86_64.iso"
 MNT=$(mktemp -d)
 trap 'umount "$MNT" 2>/dev/null || true; rm -rf "$MNT"' EXIT
 

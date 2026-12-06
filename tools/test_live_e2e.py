@@ -20,11 +20,11 @@ import subprocess
 from pathlib import Path
 from PIL import Image
 
-PROJECT_DIR = Path(r"E:\workspace\Tinexus Manager")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 BUILD_DIR = PROJECT_DIR / "build"
 ISO_PATH = BUILD_DIR / "Tinexus-x86_64.iso"
 SERIAL_LOG = BUILD_DIR / "serial_live_e2e.log"
-ARTIFACTS_DIR = Path(r"C:\Users\user\.gemini\antigravity-ide\brain\07cace62-ebf5-4206-914b-5c4a7d83eddf")
+ARTIFACTS_DIR = (Path(__file__).resolve().parent.parent / "build" / "artifacts")
 
 QEMU_BIN = Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe")
 OVMF_CODE = Path(r"C:\Program Files\qemu\share\edk2-x86_64-code.fd")

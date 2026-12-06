@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="$(dirname "$SCRIPT_DIR")"
-ARTIFACTS_DIR="/mnt/host/c/Users/user/.gemini/antigravity-ide/brain/d0d1fb08-bc15-4e60-b76f-51e2393134ef"
+ARTIFACTS_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 
 echo "=== 1. Ensuring Mounts ==="
 bash "${WORKSPACE}/tools/ensure_mounts.sh"

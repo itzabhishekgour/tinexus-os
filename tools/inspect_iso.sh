@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-ISO="/mnt/e/workspace/Tinexus Manager/build/Tinexus-x86_64.iso"
+ISO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/Tinexus-x86_64.iso"
 echo "=== file ==="
 file "$ISO"
 echo ""

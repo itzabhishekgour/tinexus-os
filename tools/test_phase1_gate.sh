@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="$(dirname "$SCRIPT_DIR")"
 LOG_FILE="${WORKSPACE}/build/phase1_gate.log"
-ARTIFACTS_DIR="/mnt/host/c/Users/user/.gemini/antigravity-ide/brain/70aab369-09dc-4076-bf07-d86519e79211"
+ARTIFACTS_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 
 mkdir -p "${WORKSPACE}/build"
 
