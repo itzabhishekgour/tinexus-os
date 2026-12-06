@@ -134,9 +134,9 @@ done
 if [ -d "$PROJECT_DIR"/assets/wallpaper ]; then
     echo "[INFO] Pruning legacy static wallpapers and syncing dynamic pairs -> /mnt/rootfs/usr/share/tinexus/wallpapers/..."
     mkdir -p /mnt/rootfs/usr/share/tinexus/wallpapers /mnt/rootfs/usr/share/backgrounds
-    rm -f /mnt/rootfs/usr/share/tinexus/wallpapers/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} \
-          /mnt/rootfs/usr/share/backgrounds/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg} 2>/dev/null || true
-    cp -Lf "$PROJECT_DIR"/assets/wallpaper/* /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
+    rm -f /mnt/rootfs/usr/share/tinexus/wallpapers/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg,LICENSE.txt} \
+          /mnt/rootfs/usr/share/backgrounds/{emerald-matrix.png,sunset-gradient.png,tinexus-default.jpg,tinexus-os-primary.jpg,LICENSE.txt} 2>/dev/null || true
+    cp -Lf "$PROJECT_DIR"/assets/wallpaper/*.png "$PROJECT_DIR"/assets/wallpaper/*.jpg "$PROJECT_DIR"/assets/wallpaper/*.jpeg "$PROJECT_DIR"/assets/wallpaper/*.webp /mnt/rootfs/usr/share/tinexus/wallpapers/ 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/tinexus/wallpapers/* 2>/dev/null || true
     for wf in /mnt/rootfs/usr/share/tinexus/wallpapers/*; do
         [ -f "$wf" ] || continue
