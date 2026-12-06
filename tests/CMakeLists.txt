@@ -1096,6 +1096,34 @@ if(Qt6_FOUND AND Qt6Qml_FOUND)
         Qt6::Qml
     )
     add_test(NAME unit_test_polkit_rules COMMAND unit_test_polkit_rules)
+
+    add_executable(unit_test_supervisor_policy
+        unit/test_supervisor_policy.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/daemon_spec.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/dep_graph.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/event_journal.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/heartbeat_watchdog.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/process_manager.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/launch_authority.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/logind_mimic.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/power_profile_service.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/runtime_socket.cpp
+    )
+    target_include_directories(unit_test_supervisor_policy PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/serviced/include
+        ${CMAKE_SOURCE_DIR}/src/guard/include
+    )
+    target_compile_definitions(unit_test_supervisor_policy PRIVATE
+        TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(unit_test_supervisor_policy PRIVATE
+        tinexus_common
+        tinexus-guard
+        tinexus_warnings
+        tinexus_sanitizers
+        Qt6::Core
+    )
+    add_test(NAME unit_test_supervisor_policy COMMAND unit_test_supervisor_policy)
 endif()
 
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
