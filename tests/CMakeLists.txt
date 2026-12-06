@@ -59,6 +59,7 @@ add_executable(unit_test_searchd
     ${CMAKE_SOURCE_DIR}/src/searchd/cache.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/ranking_pipeline.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/provider_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/searchd/providers/app_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/providers/calculator_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/providers/system_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/session.cpp

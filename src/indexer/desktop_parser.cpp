@@ -43,7 +43,12 @@ std::string DesktopParser::sanitize_exec(std::string_view raw_exec) noexcept {
     for (size_t i = 0; i < raw_exec.size(); ++i) {
         if (raw_exec[i] == '%' && i + 1 < raw_exec.size()) {
             char code = raw_exec[i + 1];
-            if (code == 'f' || code == 'F' || code == 'u' || code == 'U' || 
+            if (code == '%') {
+                result += "%%";
+                i++;
+                continue;
+            }
+            if (code == 'f' || code == 'F' || code == 'u' || code == 'U' ||
                 code == 'i' || code == 'c' || code == 'k' || code == 'm') {
                 i++; // Skip field code
                 continue;
