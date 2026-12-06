@@ -75,7 +75,7 @@ if(TINEXUS_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     )
 endif()
 
-# Subdirectories according to monorepo structure in 04_FOLDER_STRUCTURE.md
+# Subdirectories according to monorepo layout in docs/COMPONENTS.md
 add_subdirectory(protocols)
 add_subdirectory(src)
 add_subdirectory(sdk)
