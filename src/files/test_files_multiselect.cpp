@@ -321,9 +321,13 @@ int main(int argc, char* argv[]) {
         }
 
         // Verify all 3 files were replaced
-        QFile f1(destBatch + "/c1.txt"); f1.open(QIODevice::ReadOnly);
-        QFile f2(destBatch + "/c2.txt"); f2.open(QIODevice::ReadOnly);
-        QFile f3(destBatch + "/c3.txt"); f3.open(QIODevice::ReadOnly);
+        QFile f1(destBatch + "/c1.txt");
+        QFile f2(destBatch + "/c2.txt");
+        QFile f3(destBatch + "/c3.txt");
+        if (!f1.open(QIODevice::ReadOnly) || !f2.open(QIODevice::ReadOnly) || !f3.open(QIODevice::ReadOnly)) {
+            std::cerr << "FAIL: could not open batch output files for verification\n";
+            return 1;
+        }
 
         if (f1.readAll() != "NEW 1" || f2.readAll() != "NEW 2" || f3.readAll() != "NEW 3") {
             fail("MSEL-5: Not all conflicting files in batch were replaced under Apply to All policy");

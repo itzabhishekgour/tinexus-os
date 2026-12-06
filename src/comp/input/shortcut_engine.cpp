@@ -140,9 +140,10 @@ bool parse_combo_string(const std::string& combo, const std::string& action, Sho
         static constexpr uint32_t kShiftDigitSyms[10] = {
             ')', '!', '@', '#', '$', '%', '^', '&', '*', '('
         };
-        out.keycode = (key_tok[0] == '0') ? 11u : static_cast<uint32_t>(KEY_1 + (key_tok[0] - '1'));
+        out.keycode = (key_tok[0] == '0') ? 11u : static_cast<uint32_t>(KEY_1 + static_cast<uint32_t>(key_tok[0] - '1'));
+        // indices validated 0..9 below
         out.keysym = static_cast<uint32_t>(key_tok[0]);
-        out.alt_keysym = kShiftDigitSyms[key_tok[0] - '0'];
+        out.alt_keysym = kShiftDigitSyms[static_cast<size_t>(key_tok[0] - '0')];
         return true;
     }
 
@@ -151,7 +152,7 @@ bool parse_combo_string(const std::string& combo, const std::string& action, Sho
         try {
             int fn = std::stoi(key_tok.substr(1));
             if (fn >= 1 && fn <= 12) {
-                if (fn <= 10) out.keycode = static_cast<uint32_t>(KEY_F1 + (fn - 1));
+                if (fn <= 10) out.keycode = static_cast<uint32_t>(KEY_F1 + static_cast<uint32_t>(fn - 1));
                 else if (fn == 11) out.keycode = KEY_F11;
                 else out.keycode = KEY_F12;
                 out.keysym = static_cast<uint32_t>(0xffbe + (fn - 1));

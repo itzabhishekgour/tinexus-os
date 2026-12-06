@@ -100,11 +100,15 @@ void draw_overlay_buffer_cb(struct wlr_scene_buffer* scene_buf, int sx, int sy, 
     if (!tex) return;
 
     const float scale = ctx->output->scale > 0.0f ? ctx->output->scale : 1.0f;
+    const float fx = static_cast<float>(local_x);
+    const float fy = static_cast<float>(local_y);
+    const float fw = static_cast<float>(lw);
+    const float fh = static_cast<float>(lh);
     struct wlr_box dst_box{
-        static_cast<int>(std::lround(local_x * scale)),
-        static_cast<int>(std::lround(local_y * scale)),
-        static_cast<int>(std::lround((local_x + lw) * scale)) - static_cast<int>(std::lround(local_x * scale)),
-        static_cast<int>(std::lround((local_y + lh) * scale)) - static_cast<int>(std::lround(local_y * scale))
+        static_cast<int>(std::lround(fx * scale)),
+        static_cast<int>(std::lround(fy * scale)),
+        static_cast<int>(std::lround((fx + fw) * scale)) - static_cast<int>(std::lround(fx * scale)),
+        static_cast<int>(std::lround((fy + fh) * scale)) - static_cast<int>(std::lround(fy * scale))
     };
     if (ctx->output->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
         wlr_box_transform(&dst_box, &dst_box,
@@ -766,8 +770,8 @@ void TinexusOutput::frame() {
         } else {
             double dt = first_frame_dt;
             if (m_last_frame_time.tv_sec != 0 || m_last_frame_time.tv_nsec != 0) {
-                dt = (now.tv_sec - m_last_frame_time.tv_sec) +
-                     (now.tv_nsec - m_last_frame_time.tv_nsec) / 1e9;
+                dt = static_cast<double>(now.tv_sec - m_last_frame_time.tv_sec) +
+                     static_cast<double>(now.tv_nsec - m_last_frame_time.tv_nsec) / 1e9;
                 dt = std::clamp(dt, 0.0, 0.05);
             }
             if (dt > 0.0) {
@@ -853,7 +857,7 @@ void TinexusOutput::frame() {
                     pixman_region32_init(&expanded_blur_dmg);
                     bool intersects_blur = backdrop_resized;
                     const float scale = m_output->scale > 0.0f ? m_output->scale : 1.0f;
-                    const int32_t pad_px = static_cast<int32_t>(std::ceil(BlurManager::instance().config().radius * scale));
+                    const int32_t pad_px = static_cast<int32_t>(std::ceil(static_cast<float>(BlurManager::instance().config().radius) * scale));
                     if (!backdrop_resized && (bd_state.committed & WLR_OUTPUT_STATE_DAMAGE) && !m_composite_info.blur_targets.empty()) {
                         BlurManager::expand_damage_near_blur(&bd_state.damage,
                                                              m_composite_info.blur_targets,

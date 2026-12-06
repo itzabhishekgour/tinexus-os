@@ -671,22 +671,6 @@ static bool queue_async_transition(const std::string& path, wallpaper::FitMode m
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// begin_crossfade — loads new image into buf_b and starts fade
-// ─────────────────────────────────────────────────────────────────────────────
-static void begin_crossfade(OutputSurface& out, const std::string& new_path, uint16_t fade_ms) {
-    if (!out.configured || out.phys_w == 0) return;
-    if (fade_ms == 0) { render_and_commit(out, new_path); return; }
-    if (!out.buf_b) return;
-
-    if (out.buf_b->width() != out.phys_w || out.buf_b->height() != out.phys_h)
-        out.buf_b->resize(out.phys_w, out.phys_h);
-
-    g_provider.load(new_path);
-    auto new_buf = g_provider.render_buffer(out.phys_w, out.phys_h, out.fit_mode);
-    start_crossfade_with_buffer(out, new_path, fade_ms, new_buf);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // advance_fade_frame — called each time g_fade_timer_fd fires
 // ─────────────────────────────────────────────────────────────────────────────
 static void advance_fade_frame() {
@@ -912,7 +896,7 @@ int main() {
                     g_ready_worker_job = std::move(job);
                     if (g_worker_eventfd >= 0) {
                         uint64_t one = 1;
-                        static_cast<void>(::write(g_worker_eventfd, &one, sizeof(one)));
+                        if (::write(g_worker_eventfd, &one, sizeof(one)) < 0) {}
                     }
                 }
             }
@@ -1068,7 +1052,7 @@ int main() {
         for (int i = 0; i < nfds; ++i) {
             if (fds[i].fd == g_fade_timer_fd && (fds[i].revents & POLLIN)) {
                 uint64_t count = 0;
-                static_cast<void>(::read(g_fade_timer_fd, &count, sizeof(count)));
+                if (::read(g_fade_timer_fd, &count, sizeof(count)) < 0) {}
                 advance_fade_frame();
                 break;
             }
@@ -1078,7 +1062,7 @@ int main() {
         for (int i = 0; i < nfds; ++i) {
             if (fds[i].fd == g_zoom_timer_fd && (fds[i].revents & POLLIN)) {
                 uint64_t count = 0;
-                static_cast<void>(::read(g_zoom_timer_fd, &count, sizeof(count)));
+                if (::read(g_zoom_timer_fd, &count, sizeof(count)) < 0) {}
                 advance_zoom_frame();
                 break;
             }
@@ -1109,7 +1093,7 @@ int main() {
             for (int i = 0; i < nfds; ++i) {
                 if (fds[i].fd == g_worker_eventfd && (fds[i].revents & POLLIN)) {
                     uint64_t count = 0;
-                    static_cast<void>(::read(g_worker_eventfd, &count, sizeof(count)));
+                    if (::read(g_worker_eventfd, &count, sizeof(count)) < 0) {}
                     std::optional<AsyncWallpaperJob> job;
                     uint64_t latest_gen = 0;
                     {

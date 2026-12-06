@@ -19,7 +19,7 @@
 #include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
-#include "../wallpaper/include/wallpaper/stb_image.h"
+#include "stb_image.h"
 
 namespace {
 
@@ -447,10 +447,10 @@ int main() {
                             if (fill_aa > 0.001f) {
                                 const float fr = 226.0f + 24.0f * pulse_ease;
                                 const float fg = 235.0f + 16.0f * pulse_ease;
-                                const float fb = 248.0f + 7.0f * pulse_ease;
+                                const float fill_b = 248.0f + 7.0f * pulse_ease;
                                 tr = tr * (1.0f - fill_aa) + fr * fill_aa;
                                 tg = tg * (1.0f - fill_aa) + fg * fill_aa;
-                                tb = tb * (1.0f - fill_aa) + fb * fill_aa;
+                                tb = tb * (1.0f - fill_aa) + fill_b * fill_aa;
                             }
                         }
 

@@ -198,7 +198,7 @@ void PhotosBridge::openFileDialog() {
 
 void PhotosBridge::nextImage() {
     if (m_folderImages.size() <= 1 || m_currentIndex < 0) return;
-    m_currentIndex = (m_currentIndex + 1) % m_folderImages.size();
+    m_currentIndex = static_cast<int>((m_currentIndex + 1) % m_folderImages.size());
     m_currentPath = m_folderImages.at(m_currentIndex);
     m_rotationAngle = 0;
     readImageMetadata(m_currentPath);
@@ -209,7 +209,7 @@ void PhotosBridge::nextImage() {
 
 void PhotosBridge::prevImage() {
     if (m_folderImages.size() <= 1 || m_currentIndex < 0) return;
-    m_currentIndex = (m_currentIndex - 1 + m_folderImages.size()) % m_folderImages.size();
+    m_currentIndex = static_cast<int>((m_currentIndex - 1 + m_folderImages.size()) % m_folderImages.size());
     m_currentPath = m_folderImages.at(m_currentIndex);
     m_rotationAngle = 0;
     readImageMetadata(m_currentPath);

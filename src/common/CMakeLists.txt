@@ -22,6 +22,9 @@ add_library(tinexus_common SHARED
 target_include_directories(tinexus_common PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+target_include_directories(tinexus_common SYSTEM PUBLIC
+    ${CMAKE_SOURCE_DIR}/src/third_party/stb
+)
 
 target_link_libraries(tinexus_common PRIVATE
     tinexus_warnings

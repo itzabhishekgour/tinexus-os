@@ -194,9 +194,10 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
     }
 
     VTermModifier vmod = VTERM_MOD_NONE;
-    if (modifiers & Qt::ShiftModifier)   vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_SHIFT);
-    if (modifiers & Qt::ControlModifier) vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_CTRL);
-    if (modifiers & Qt::AltModifier)     vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_ALT);
+    const auto mods = static_cast<unsigned int>(modifiers);
+    if (mods & Qt::ShiftModifier)   vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_SHIFT);
+    if (mods & Qt::ControlModifier) vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_CTRL);
+    if (mods & Qt::AltModifier)     vmod = static_cast<VTermModifier>(vmod | VTERM_MOD_ALT);
 
     VTermKey vkey = VTERM_KEY_NONE;
     switch (key) {
@@ -236,8 +237,8 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
     }
 
     // Control key sequences (Ctrl+A .. Ctrl+Z, optionally with Alt -> ESC prefix)
-    if ((modifiers & Qt::ControlModifier) && key >= Qt::Key_A && key <= Qt::Key_Z) {
-        if (modifiers & Qt::AltModifier) {
+    if ((mods & Qt::ControlModifier) && key >= Qt::Key_A && key <= Qt::Key_Z) {
+        if (mods & Qt::AltModifier) {
             const char esc = '\x1b';
             m_pty.write_bytes(&esc, 1);
         }
@@ -248,13 +249,13 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
 
     if (!text.isEmpty()) {
         QByteArray utf8 = text.toUtf8();
-        if ((modifiers & Qt::AltModifier) && !(utf8.size() >= 1 && utf8.at(0) == '\x1b')) {
+        if ((mods & Qt::AltModifier) && !(utf8.size() >= 1 && utf8.at(0) == '\x1b')) {
             utf8.prepend('\x1b');
         }
         m_pty.write_bytes(utf8.constData(), static_cast<size_t>(utf8.size()));
-    } else if ((modifiers & Qt::AltModifier) && key >= Qt::Key_Space && key <= Qt::Key_AsciiTilde) {
+    } else if ((mods & Qt::AltModifier) && key >= Qt::Key_Space && key <= Qt::Key_AsciiTilde) {
         char ch = static_cast<char>(key);
-        if (key >= Qt::Key_A && key <= Qt::Key_Z && !(modifiers & Qt::ShiftModifier)) {
+        if (key >= Qt::Key_A && key <= Qt::Key_Z && !(mods & Qt::ShiftModifier)) {
             ch = static_cast<char>(ch + ('a' - 'A'));
         }
         const char seq[2] = {'\x1b', ch};

@@ -223,7 +223,7 @@ void TerminalCanvas::keyPressEvent(QKeyEvent* event) {
         return;
     }
 
-    m_bridge->sendKey(event->key(), event->modifiers(), event->text());
+    m_bridge->sendKey(event->key(), static_cast<int>(event->modifiers()), event->text());
     event->accept();
 }
 

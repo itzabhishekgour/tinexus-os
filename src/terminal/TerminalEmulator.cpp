@@ -102,7 +102,7 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
 
     TerminalCell tcell;
     tcell.codepoint = vcell.chars[0]; // simplistic, ignoring combining chars for MVP
-    tcell.width = vcell.width;
+    tcell.width = static_cast<uint8_t>(std::max<int>(0, vcell.width));
     tcell.attrs.bold = vcell.attrs.bold;
     tcell.attrs.italic = vcell.attrs.italic;
     tcell.attrs.underline = vcell.attrs.underline;
@@ -115,11 +115,11 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
         tcell.attrs.default_fg = true;
         tcell.attrs.fg_red = tcell.attrs.fg_green = tcell.attrs.fg_blue = 200; 
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.fg)) {
-        VTermColor col = vcell.fg;
-        vterm_state_get_palette_color(m_state, col.indexed.idx, &col);
-        tcell.attrs.fg_red = col.rgb.red;
-        tcell.attrs.fg_green = col.rgb.green;
-        tcell.attrs.fg_blue = col.rgb.blue;
+        VTermColor pal_fg = vcell.fg;
+        vterm_state_get_palette_color(m_state, pal_fg.indexed.idx, &pal_fg);
+        tcell.attrs.fg_red = pal_fg.rgb.red;
+        tcell.attrs.fg_green = pal_fg.rgb.green;
+        tcell.attrs.fg_blue = pal_fg.rgb.blue;
     } else {
         tcell.attrs.fg_red = vcell.fg.rgb.red;
         tcell.attrs.fg_green = vcell.fg.rgb.green;
@@ -131,11 +131,11 @@ TerminalCell TerminalEmulator::get_cell(int row, int col) const {
         tcell.attrs.default_bg = true;
         tcell.attrs.bg_red = tcell.attrs.bg_green = tcell.attrs.bg_blue = 0;
     } else if (VTERM_COLOR_IS_INDEXED(&vcell.bg)) {
-        VTermColor col = vcell.bg;
-        vterm_state_get_palette_color(m_state, col.indexed.idx, &col);
-        tcell.attrs.bg_red = col.rgb.red;
-        tcell.attrs.bg_green = col.rgb.green;
-        tcell.attrs.bg_blue = col.rgb.blue;
+        VTermColor pal_bg = vcell.bg;
+        vterm_state_get_palette_color(m_state, pal_bg.indexed.idx, &pal_bg);
+        tcell.attrs.bg_red = pal_bg.rgb.red;
+        tcell.attrs.bg_green = pal_bg.rgb.green;
+        tcell.attrs.bg_blue = pal_bg.rgb.blue;
     } else {
         tcell.attrs.bg_red = vcell.bg.rgb.red;
         tcell.attrs.bg_green = vcell.bg.rgb.green;
@@ -153,15 +153,15 @@ TerminalCell TerminalEmulator::get_scrollback_cell(int scrollback_row, int col) 
     if (scrollback_row < 0 || scrollback_row >= static_cast<int>(m_scrollback.size())) {
         return {};  // blank cell
     }
-    const auto& line = m_scrollback[scrollback_row];
+    const auto& line = m_scrollback[static_cast<size_t>(scrollback_row)];
     if (col < 0 || col >= static_cast<int>(line.size())) {
         return {};
     }
-    const VTermScreenCell& vcell = line[col];
+    const VTermScreenCell& vcell = line[static_cast<size_t>(col)];
 
     TerminalCell tcell;
     tcell.codepoint = vcell.chars[0];
-    tcell.width = vcell.width;
+    tcell.width = static_cast<uint8_t>(std::max<int>(0, vcell.width));
     tcell.attrs.bold = vcell.attrs.bold;
     tcell.attrs.italic = vcell.attrs.italic;
     tcell.attrs.underline = vcell.attrs.underline;
@@ -296,7 +296,7 @@ int TerminalEmulator::sb_popline_cb(int cols, VTermScreenCell* cells, void* user
     const auto& line = em->m_scrollback.front();
     int n = std::min(cols, static_cast<int>(line.size()));
     for (int i = 0; i < n; ++i) {
-        cells[i] = line[i];
+        cells[static_cast<size_t>(i)] = line[static_cast<size_t>(i)];
     }
     // Zero-fill any remaining columns
     for (int i = n; i < cols; ++i) {

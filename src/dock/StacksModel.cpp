@@ -180,7 +180,7 @@ void StacksModel::reloadFiles() {
     );
 
     std::vector<StackFileItem> newItems;
-    newItems.reserve(entries.size());
+    newItems.reserve(static_cast<size_t>(entries.size()));
 
     for (const auto& fi : entries) {
         StackFileItem item;
@@ -281,12 +281,12 @@ QString StacksModel::formatFileSize(qint64 bytes) {
         return QString::number(bytes) + QStringLiteral(" B");
     }
     if (bytes < 1024 * 1024) {
-        return QString::number(bytes / 1024.0, 'f', 1) + QStringLiteral(" KB");
+        return QString::number(static_cast<double>(bytes) / 1024.0, 'f', 1) + QStringLiteral(" KB");
     }
     if (bytes < 1024 * 1024 * 1024) {
-        return QString::number(bytes / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MB");
+        return QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1) + QStringLiteral(" MB");
     }
-    return QString::number(bytes / (1024.0 * 1024.0 * 1024.0), 'f', 1) + QStringLiteral(" GB");
+    return QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 'f', 1) + QStringLiteral(" GB");
 }
 
 } // namespace tinexus::dock

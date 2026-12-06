@@ -12,7 +12,7 @@
 #include "common/logger.hpp"
 
 #define STB_IMAGE_IMPLEMENTATION
-#include "wallpaper/stb_image.h"
+#include "stb_image.h"
 
 #include <algorithm>
 #include <cmath>

@@ -159,7 +159,7 @@ struct wlr_buffer* bake_shadow_slice(int32_t logical_w, int32_t logical_h,
                 const double ign = std::fmod(52.9829189 * std::fmod(0.06711056 * px + 0.00583715 * py, 1.0), 1.0);
                 alpha = std::clamp(alpha + (ign - 0.5) / 255.0, 0.0, 1.0);
             }
-            pixels[static_cast<size_t>(py) * pw + px] = pack_premul_argb(0.0, 0.0, 0.0, alpha);
+            pixels[static_cast<size_t>(py) * static_cast<size_t>(pw) + static_cast<size_t>(px)] = pack_premul_argb(0.0, 0.0, 0.0, alpha);
         }
     }
     return make_pixel_buffer(pw, ph, std::move(pixels));
@@ -216,22 +216,22 @@ struct wlr_buffer* bake_rounded_corner(const float bg[4], const float border[4],
                     const double dist = std::hypot(lx - cx, ly - cy);
 
                     if (!is_bottom && dist <= static_cast<double>(R) - 1.0) {
-                        accum_r += bg[0];
-                        accum_g += bg[1];
-                        accum_b += bg[2];
-                        accum_a += bg[3];
+                        accum_r += static_cast<double>(bg[0]);
+                        accum_g += static_cast<double>(bg[1]);
+                        accum_b += static_cast<double>(bg[2]);
+                        accum_a += static_cast<double>(bg[3]);
                     } else if (dist >= static_cast<double>(R) - 1.0 && dist <= static_cast<double>(R)) {
-                        accum_r += border[0];
-                        accum_g += border[1];
-                        accum_b += border[2];
-                        accum_a += border[3];
+                        accum_r += static_cast<double>(border[0]);
+                        accum_g += static_cast<double>(border[1]);
+                        accum_b += static_cast<double>(border[2]);
+                        accum_a += static_cast<double>(border[3]);
                     }
                 }
             }
             constexpr double inv = 1.0 / (kSub * kSub);
             const double a = accum_a * inv;
             if (a > 1e-6) {
-                pixels[static_cast<size_t>(py) * PS + px] = pack_premul_argb(
+                pixels[static_cast<size_t>(py) * static_cast<size_t>(PS) + static_cast<size_t>(px)] = pack_premul_argb(
                     accum_r / accum_a, accum_g / accum_a, accum_b / accum_a, a);
             }
         }
@@ -360,7 +360,7 @@ struct wlr_buffer* bake_window_control(DecorationAssetCache::ButtonKind kind,
             constexpr double inv = 1.0 / (kSub * kSub);
             const double a = accum_a * inv;
             if (a > 1e-6) {
-                pixels[static_cast<size_t>(py) * PW + px] = pack_premul_argb(
+                pixels[static_cast<size_t>(py) * static_cast<size_t>(PW) + static_cast<size_t>(px)] = pack_premul_argb(
                     accum_r / accum_a, accum_g / accum_a, accum_b / accum_a, a);
             }
         }

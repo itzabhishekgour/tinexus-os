@@ -922,7 +922,7 @@ void ShellBridge::scanApplications() {
                     folder[QStringLiteral("name")] = folderTitle;
                     folder[QStringLiteral("apps")] = bucketApps;
                     QStringList previewIcons;
-                    for (int i = 0; i < std::min<int>(4, bucketApps.size()); ++i) {
+                    for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
                         previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
                     }
                     folder[QStringLiteral("previewIcons")] = previewIcons;

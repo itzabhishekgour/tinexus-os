@@ -8,7 +8,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
-#include "common/stb_image.h"
+#include "stb_image.h"
 #pragma GCC diagnostic pop
 
 #include "common/tinexus_logo_data.hpp"

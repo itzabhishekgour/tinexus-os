@@ -174,7 +174,7 @@ public:
 
     static bool canResolveIcon(const QString& iconName) {
         QString clean = iconName.trimmed();
-        const int qIdx = clean.indexOf(QLatin1Char('?'));
+        const qsizetype qIdx = clean.indexOf(QLatin1Char('?'));
         if (qIdx >= 0) clean = clean.left(qIdx);
         if (clean.isEmpty()) return false;
         static AppIconProvider s_probe;
@@ -197,7 +197,7 @@ public:
         QString cleanName = id.trimmed();
         QString queryPart;
         QString colorParam;
-        const int queryIdx = cleanName.indexOf(QLatin1Char('?'));
+        const qsizetype queryIdx = cleanName.indexOf(QLatin1Char('?'));
         if (queryIdx >= 0) {
             queryPart = cleanName.mid(queryIdx + 1);
             cleanName = cleanName.left(queryIdx).trimmed();

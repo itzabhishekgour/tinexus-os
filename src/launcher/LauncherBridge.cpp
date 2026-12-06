@@ -531,7 +531,7 @@ static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {
         if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
             while (!envFile.atEnd()) {
                 QByteArray line = envFile.readLine().trimmed();
-                int eq = line.indexOf('=');
+                const qsizetype eq = line.indexOf('=');
                 if (eq > 0) {
                     QString k = QString::fromUtf8(line.left(eq));
                     QString v = QString::fromUtf8(line.mid(eq + 1));

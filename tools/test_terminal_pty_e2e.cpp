@@ -69,7 +69,7 @@ int main() {
             ssize_t n = pty.read_bytes(buf, sizeof(buf));
             if (n > 0) {
                 emu.write_input(buf, static_cast<size_t>(n));
-                full_stream.append(buf, n);
+                full_stream.append(buf, static_cast<size_t>(n));
                 if (full_stream.find("HELLO_TX_EMULATOR") != std::string::npos) {
                     found = true;
                     break;

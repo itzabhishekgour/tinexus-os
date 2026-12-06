@@ -393,7 +393,7 @@ void SettingsBridge::saveConfig() {
         if (!out.is_open()) return;
 
         QString resStr = m_display->resolution();
-        const int parenIdx = resStr.indexOf(QLatin1Char('('));
+        const qsizetype parenIdx = resStr.indexOf(QLatin1Char('('));
         if (parenIdx > 0) resStr = resStr.left(parenIdx);
         resStr.replace(QStringLiteral(" × "), QStringLiteral("x"));
         resStr.remove(QLatin1Char(' '));

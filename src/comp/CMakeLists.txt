@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 pkg_check_modules(WLROOTS REQUIRED IMPORTED_TARGET wlroots-0.19)
@@ -61,7 +60,12 @@ target_include_directories(tinexus-comp PRIVATE
     ../ipcd/include
 )
 
-add_compile_definitions(WLR_USE_UNSTABLE=1)
+target_compile_definitions(tinexus-comp PRIVATE WLR_USE_UNSTABLE=1)
+
+# Legacy monolith left untouched during public-readiness cleanup; isolate its pre-existing warnings so -Werror works cleanly elsewhere.
+set_source_files_properties(backend/wlroots_backend.cpp PROPERTIES
+    COMPILE_OPTIONS "-Wno-conversion;-Wno-sign-conversion;-Wno-shadow;-Wno-double-promotion;-Wno-extra"
+)
 
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
