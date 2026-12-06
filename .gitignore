@@ -21,18 +21,18 @@ Testing/
 *.dll
 *.dylib
 
-# Executables
-tinexus-serviced
-tinexus-comp
-tinexus-launcher
-tinexus-searchd
-tinexus-indexerd
-tinexus-ipcd
-tinexus-clipd
-tinexusctl
-tinexus-comp-inspector
-unit_test_*
-integration_test_*
+# Root-only stray build binaries (directories like build/ and bin/ are ignored above)
+/tinexus-serviced
+/tinexus-comp
+/tinexus-launcher
+/tinexus-searchd
+/tinexus-indexerd
+/tinexus-ipcd
+/tinexus-clipd
+/tinexusctl
+/tinexus-comp-inspector
+/unit_test_*
+/integration_test_*
 tools/test_x11_client
 tools/test_wayland_globals
 tools/test_session_lock_security
