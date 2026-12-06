@@ -8,6 +8,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Qml
     DBus
     WaylandClient
+    Svg
 )
 
 set(CMAKE_AUTOMOC ON)
@@ -25,6 +26,11 @@ add_executable(tinexus-polkit-agent
     main.cpp
     PolkitAgentBridge.cpp
     PolkitAgentBridge.hpp
+    PolkitIconProvider.hpp
+)
+
+target_compile_definitions(tinexus-polkit-agent PRIVATE
+    TINEXUS_STATUS_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/status"
 )
 
 target_include_directories(tinexus-polkit-agent PRIVATE
@@ -42,6 +48,7 @@ target_link_libraries(tinexus-polkit-agent PRIVATE
     Qt6::Qml
     Qt6::DBus
     Qt6::WaylandClient
+    Qt6::Svg
     PkgConfig::SYSTEMD
     wayland-client
     tinexus_warnings

@@ -1,4 +1,5 @@
 #include "PolkitAgentBridge.hpp"
+#include "PolkitIconProvider.hpp"
 #include <common/logger.hpp>
 #include <common/SingleInstance.hpp>
 #include <QtGui/QGuiApplication>
@@ -50,6 +51,7 @@ int main(int argc, char* argv[]) {
     tinexus::polkit::PolkitAgentBridge bridge;
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("polkiticon"), new tinexus::polkit::PolkitIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;

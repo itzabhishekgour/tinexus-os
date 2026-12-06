@@ -60,6 +60,7 @@ static pid_t launch_component(const std::string& name) {
         setenv("XDG_RUNTIME_DIR", runtime_dir, 1);
         setenv("QT_QPA_PLATFORM", "wayland", 1);
         setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
+        setenv("QT_QPA_PLATFORMTHEME", "qt5ct", 0);
 
         // Propagate Qt6 Wayland platform plugin and QML search paths
         setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
@@ -487,6 +488,7 @@ int main(int argc, char* argv[]) {
             args.push_back("DBUS_SESSION_BUS_ADDRESS");
             args.push_back("PULSE_SERVER");
             args.push_back("GLYCIN_NO_SANDBOX");
+            args.push_back("QT_QPA_PLATFORMTHEME");
             const char* gk_ctrl = std::getenv("GNOME_KEYRING_CONTROL");
             if (gk_ctrl && *gk_ctrl) args.push_back("GNOME_KEYRING_CONTROL");
             const char* ssh_sock = std::getenv("SSH_AUTH_SOCK");

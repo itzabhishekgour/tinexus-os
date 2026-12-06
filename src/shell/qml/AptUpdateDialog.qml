@@ -50,11 +50,12 @@ Item {
                 Image {
                     Layout.preferredWidth: 20
                     Layout.preferredHeight: 20
+                    sourceSize: Qt.size(20, 20)
                     fillMode: Image.PreserveAspectFit
                     source: "image://icon/" + (root.running
                             ? "system-software-update-symbolic"
                             : (root.succeeded ? "emblem-ok-symbolic" : "dialog-warning-symbolic")) +
-                            "?color=" + (root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error))
+                            "?color=" + encodeURIComponent(root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error))
                 }
 
                 ColumnLayout {

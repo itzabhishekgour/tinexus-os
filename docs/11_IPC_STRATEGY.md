@@ -39,6 +39,7 @@ Inter-Process Communication in Tinexus Platform follows two fundamental rules:
 | **Power & Session Lifecycle** | D-Bus (System/Session) | < 5ms | Low | D-Bus Methods |
 | **Search Query & Result Streaming** | Unix Domain Socket | < 0.5ms | High (>100 msg/s) | Binary TLV (Type-Length-Value) |
 | **Compositor → Launcher Frame Sync** | Unix Domain Socket | < 0.1ms | 60–120 msg/s | Fixed 32-byte struct |
+| **Shell → Compositor Clipboard Paste (`CLIPBOARD_PASTE_REQUEST`)** | Unix Domain Socket (`0x0084`) | < 20ms | On click | Empty payload; compositor restores target focus & synthesizes `Ctrl+V` |
 | **Icon & Thumbnail Transfers** | Shared Memory (`shm_open`) | < 0.05ms | Bulk (MBs) | Raw Pixel Buffers |
 | **Plugin Communication** | Unix Socket (Sandboxed) | < 1.0ms | Moderate | Length-prefixed JSON |
 

@@ -200,13 +200,50 @@ rm -rf /mnt/rootfs/usr/share/tinexus-settings /mnt/rootfs/usr/share/tinexus-sett
 cat > /mnt/rootfs/etc/profile << 'EOF_PROFILE'
 export PS1='\e[01;32m\u@\h\e[00m:\e[01;34m\w\e[00m\$ '
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export QT_QPA_PLATFORM=wayland
-export QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins
-export QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
-export QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus
+export QT_QPA_PLATFORM="wayland;xcb"
+export QT_QPA_PLATFORMTHEME=qt5ct
 EOF_PROFILE
 chmod 0644 /mnt/rootfs/etc/profile
 sed -i '/^TINEXUS_SETTINGS_QML=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
+
+# Seed /etc/skel, /root, and /home/tinexus with qt5ct + VLC defaults
+mkdir -p /mnt/rootfs/etc/skel/.config/qt5ct/colors /mnt/rootfs/etc/skel/.config/vlc
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/colors/TinexusDark.conf << 'EOF_QT5DARK'
+[ColorScheme]
+active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc
+disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499
+inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0
+EOF_QT5DARK
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/colors/TinexusLight.conf << 'EOF_QT5LIGHT'
+[ColorScheme]
+active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827
+disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af
+inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937
+EOF_QT5LIGHT
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/qt5ct.conf << 'EOF_QT5CONF'
+[Appearance]
+color_scheme_path=/etc/skel/.config/qt5ct/colors/TinexusDark.conf
+custom_palette=true
+icon_theme=Papirus-Dark
+standard_dialogs=default
+style=Fusion
+EOF_QT5CONF
+cat > /mnt/rootfs/etc/skel/.config/vlc/vlcrc << 'EOF_VLCRC'
+[qt]
+qt-system-tray=0
+qt-privacy-ask=0
+EOF_VLCRC
+chmod 0644 /mnt/rootfs/etc/skel/.config/qt5ct/qt5ct.conf /mnt/rootfs/etc/skel/.config/qt5ct/colors/*.conf /mnt/rootfs/etc/skel/.config/vlc/vlcrc
+for uhome in /mnt/rootfs/root /mnt/rootfs/home/tinexus; do
+    if [ -d "$uhome" ]; then
+        mkdir -p "$uhome/.config/qt5ct/colors" "$uhome/.config/vlc"
+        cp -f /mnt/rootfs/etc/skel/.config/qt5ct/colors/*.conf "$uhome/.config/qt5ct/colors/"
+        sed "s|/etc/skel/|${uhome#/mnt/rootfs}/|g" /mnt/rootfs/etc/skel/.config/qt5ct/qt5ct.conf > "$uhome/.config/qt5ct/qt5ct.conf"
+        cp -f /mnt/rootfs/etc/skel/.config/vlc/vlcrc "$uhome/.config/vlc/vlcrc"
+        chmod 0644 "$uhome/.config/qt5ct/qt5ct.conf" "$uhome/.config/qt5ct/colors/"*.conf "$uhome/.config/vlc/vlcrc"
+    fi
+done
+[ -d /mnt/rootfs/home/tinexus ] && chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 
 # Sync branding (/etc/os-release), Calamares grubcfg, and compositor unit into rootfs
 cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
@@ -353,13 +390,16 @@ if ! chroot /mnt/rootfs dpkg -s udisks2 >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s rsync >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s efibootmgr >/dev/null 2>&1 || \
    ! chroot /mnt/rootfs dpkg -s btrfs-progs >/dev/null 2>&1 || \
-   ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1; then
+   ! chroot /mnt/rootfs dpkg -s gnome-keyring >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s qtwayland5 >/dev/null 2>&1 || \
+   ! chroot /mnt/rootfs dpkg -s qt5ct >/dev/null 2>&1; then
     chroot /mnt/rootfs /usr/bin/apt-get update -o Acquire::Check-Valid-Until=false 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
         udisks2 udiskie exfatprogs ntfs-3g \
         rsync efibootmgr btrfs-progs \
         gvfs gvfs-backends gvfs-fuse mtp-tools \
         gnome-keyring libpam-gnome-keyring \
+        qtwayland5 qt5ct \
         2>/dev/null || true
 fi
 chroot /mnt/rootfs which rsync >/dev/null 2>&1 || { echo "[FATAL] rsync missing inside rootfs (required by Calamares unpackfs)"; exit 1; }

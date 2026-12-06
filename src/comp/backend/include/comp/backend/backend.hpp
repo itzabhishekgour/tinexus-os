@@ -50,6 +50,7 @@ public:
     virtual void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
                                              float corner_radius, bool visible) noexcept {}
     virtual void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept {}
+    virtual void synthesize_paste() noexcept {}
     virtual bool apply_display_config(const std::string& connector,
                                       int32_t width,
                                       int32_t height,

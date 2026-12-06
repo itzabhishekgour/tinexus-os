@@ -1664,6 +1664,8 @@ bool ShellBridge::selectClipboardEntry(int index) {
     closeAllFlyouts();
     if (ok) {
         refreshClipboardHistory();
+        sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
+                     nullptr, 0);
     }
     return ok;
 }
@@ -2591,6 +2593,22 @@ void ShellBridge::launchApp(const QString& execCmd) {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
     env.remove(QStringLiteral("QSG_RHI_BACKEND"));
+    // Keep third-party Qt5/Qt6 apps free of Tinexus's Qt6-only plugin/QML paths
+    if (!prog.contains(QStringLiteral("tinexus-"))) {
+        if (env.value(QStringLiteral("QT_PLUGIN_PATH")) == QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/plugins")) {
+            env.remove(QStringLiteral("QT_PLUGIN_PATH"));
+        }
+        if (env.value(QStringLiteral("QML_IMPORT_PATH")).startsWith(QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/qml"))) {
+            env.remove(QStringLiteral("QML_IMPORT_PATH"));
+        }
+        if (env.value(QStringLiteral("QML2_IMPORT_PATH")).startsWith(QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/qml"))) {
+            env.remove(QStringLiteral("QML2_IMPORT_PATH"));
+        }
+        env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland;xcb"));
+    }
+    if (!env.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")) || env.value(QStringLiteral("QT_QPA_PLATFORMTHEME")).isEmpty()) {
+        env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("qt5ct"));
+    }
     if (!fs::exists("/run/tinexus/safe_graphics_mode")) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
     }

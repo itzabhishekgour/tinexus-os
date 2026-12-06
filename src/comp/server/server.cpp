@@ -653,7 +653,8 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST)
             };
             
             for (uint16_t t : sub_types) {
@@ -780,6 +781,12 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         const auto* p = static_cast<const ShellBlurStatePayload*>(payload);
         if (m_backend) {
             m_backend->update_shell_blur_opacity(p->opacity, p->app_grid_active != 0);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::CLIPBOARD_PASTE_REQUEST)) {
+        if (m_backend) {
+            m_backend->synthesize_paste();
         }
         return;
     }

@@ -236,7 +236,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qml6-module-qtquick, liblayershellqtinterface6, layer-shell-qt, foot, fonts-dejavu-core
+Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, qml6-module-qtquick, liblayershellqtinterface6, layer-shell-qt, foot, fonts-dejavu-core
 Maintainer: Tinexus Engineering Team <team@tinexus.org>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:

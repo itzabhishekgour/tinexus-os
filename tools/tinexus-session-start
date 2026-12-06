@@ -12,6 +12,7 @@ export LIBSEAT_BACKEND="logind"
 export XDG_SESSION_TYPE="wayland"
 export XDG_CURRENT_DESKTOP="Tinexus:wlroots"
 export XDG_SESSION_CLASS="user"
+export QT_QPA_PLATFORMTHEME="qt5ct"
 export LANG="${LANG:-C.UTF-8}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
@@ -89,7 +90,7 @@ done
 
 export WAYLAND_DISPLAY="wayland-0"
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
 fi
 
 /usr/bin/tinexus-serviced &

@@ -133,11 +133,13 @@ Window {
                     border.color: root.acc.primary
                     border.width: 1
 
-                    Text {
+                    Image {
                         anchors.centerIn: parent
-                        text: "🛡"
-                        font.pixelSize: 20
-                        color: root.acc.primary
+                        width: 22
+                        height: 22
+                        sourceSize: Qt.size(22, 22)
+                        fillMode: Image.PreserveAspectFit
+                        source: "image://polkiticon/polkit-shield-lock?color=" + encodeURIComponent(root.acc.primary)
                     }
                 }
 
@@ -274,11 +276,13 @@ Window {
                             color: eyeMouse.containsMouse ? root.pal.hoverFill : "transparent"
                             visible: typeof bridge === "undefined" || !bridge.echoInput
 
-                            Text {
+                            Image {
                                 anchors.centerIn: parent
-                                text: root.showPassword ? "🙈" : "👁"
-                                color: root.pal.textSecondary
-                                font.pixelSize: 13
+                                width: 16
+                                height: 16
+                                sourceSize: Qt.size(16, 16)
+                                fillMode: Image.PreserveAspectFit
+                                source: "image://polkiticon/" + (root.showPassword ? "view-conceal" : "view-reveal") + "?color=" + encodeURIComponent(root.pal.textSecondary)
                             }
 
                             MouseArea {

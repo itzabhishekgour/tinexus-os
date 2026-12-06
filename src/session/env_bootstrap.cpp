@@ -20,6 +20,7 @@ std::unordered_map<std::string, std::string> EnvironmentBootstrapper::get_enviro
         {"XDG_CURRENT_DESKTOP", "Tinexus:wlroots"},
         {"DESKTOP_SESSION", "tinexus"},
         {"GLYCIN_NO_SANDBOX", "1"},
+        {"QT_QPA_PLATFORMTHEME", "qt5ct"},
         {"WAYLAND_DISPLAY", (cur_wl && *cur_wl) ? cur_wl : "wayland-0"}
     };
 }
@@ -44,6 +45,7 @@ bool EnvBootstrap::apply_environment() {
     setenv("XDG_SESSION_CLASS", "user", 1);
     setenv("XDG_SESSION_DESKTOP", "tinexus", 1);
     setenv("GLYCIN_NO_SANDBOX", "1", 1);
+    setenv("QT_QPA_PLATFORMTHEME", "qt5ct", 0);
 
     log::info("EnvBootstrap: Environment exported (XDG_SESSION_TYPE=wayland, XDG_CURRENT_DESKTOP=Tinexus:wlroots)");
     return true;

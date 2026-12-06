@@ -359,6 +359,7 @@ EOF_POLICY
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
             qml6-module-qtquick-effects qml6-module-qtquick-shapes \
             qt6-svg-plugins qt6-image-formats-plugins \
+            qtwayland5 qt5ct \
             foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fontconfig \
             papirus-icon-theme librsvg2-common gtk-update-icon-cache \
             libpam-runtime libpam-modules sddm \
@@ -532,6 +533,35 @@ mode = "fill"
 EOF_WALLCFG
     cp -f "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
     chmod 0644 "$ROOTFS_DIR/etc/tinexus/settings.toml" "$ROOTFS_DIR/etc/skel/.config/tinexus/settings.toml"
+
+    # Seed /etc/skel Qt5ct (Dark default matching Tinexus Glass Dark) & VLC defaults
+    mkdir -p "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors" "$ROOTFS_DIR/etc/skel/.config/vlc"
+    cat > "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors/TinexusDark.conf" << 'EOF_QT5DARK'
+[ColorScheme]
+active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc
+disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499
+inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0
+EOF_QT5DARK
+    cat > "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors/TinexusLight.conf" << 'EOF_QT5LIGHT'
+[ColorScheme]
+active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827
+disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af
+inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937
+EOF_QT5LIGHT
+    cat > "$ROOTFS_DIR/etc/skel/.config/qt5ct/qt5ct.conf" << 'EOF_QT5CONF'
+[Appearance]
+color_scheme_path=/etc/skel/.config/qt5ct/colors/TinexusDark.conf
+custom_palette=true
+icon_theme=Papirus-Dark
+standard_dialogs=default
+style=Fusion
+EOF_QT5CONF
+    cat > "$ROOTFS_DIR/etc/skel/.config/vlc/vlcrc" << 'EOF_VLCRC'
+[qt]
+qt-system-tray=0
+qt-privacy-ask=0
+EOF_VLCRC
+    chmod 0644 "$ROOTFS_DIR/etc/skel/.config/qt5ct/qt5ct.conf" "$ROOTFS_DIR/etc/skel/.config/qt5ct/colors/"*.conf "$ROOTFS_DIR/etc/skel/.config/vlc/vlcrc"
     cat << 'EOF_HWCFG' > "$ROOTFS_DIR/etc/tinexus/hardware.toml"
 [audio]
 volume = 75

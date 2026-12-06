@@ -906,6 +906,7 @@ public:
             }
             m_cursor_shake_timer = wl_event_loop_add_timer(loop, handle_cursor_shake_timer, this);
             m_launch_cursor_timer = wl_event_loop_add_timer(loop, handle_launch_cursor_timer, this);
+            m_paste_timer = wl_event_loop_add_timer(loop, handle_paste_timer, this);
         }
 
         // Create wl_data_device_manager so Wayland clients (foot, etc.) can bind
@@ -1141,6 +1142,7 @@ public:
                 m_xwayland_unmanaged.clear();
                 wlr_xwayland_destroy(m_xwayland);
                 m_xwayland = nullptr;
+                m_xwayland_is_ready = false;
             }
 
             TinexusDecorationManager::instance().shutdown();
@@ -1177,6 +1179,11 @@ public:
                 wl_event_source_remove(m_launch_cursor_timer);
                 m_launch_cursor_timer = nullptr;
             }
+            if (m_paste_timer) {
+                wl_event_source_remove(m_paste_timer);
+                m_paste_timer = nullptr;
+            }
+            m_paste_pending = false;
             m_pending_launches.clear();
             if (m_request_cursor_listener.link.next) {
                 wl_list_remove(&m_request_cursor_listener.link);
@@ -1732,9 +1739,13 @@ private:
     };
     std::vector<PendingLaunch> m_pending_launches;
     struct wl_event_source* m_launch_cursor_timer{nullptr};
+    struct wl_event_source* m_paste_timer{nullptr};
+    bool m_paste_pending{false};
+    int m_paste_attempts{0};
     struct wlr_layer_shell_v1* m_layer_shell{nullptr};
     struct wlr_xdg_shell* m_xdg_shell{nullptr};
     struct wlr_xwayland* m_xwayland{nullptr};
+    bool m_xwayland_is_ready{false};
     struct wl_listener m_xwayland_ready;
     struct wl_listener m_xwayland_new_surface;
 
@@ -5294,6 +5305,36 @@ private:
         return get_output_geometry(out).work_area();
     }
 
+    static WorkArea adjust_work_area_for_frame(const WorkArea& wa, bool has_frame) noexcept {
+        if (!has_frame) return wa;
+        constexpr int32_t kFrameBorderW = 2;
+        constexpr int32_t kFrameOverheadH = DecorationAssetCache::kTitlebarHeight + 2; // 28px titlebar + 2px borders
+        return WorkArea{
+            wa.x,
+            wa.y,
+            std::max(100, wa.width - kFrameBorderW),
+            std::max(100, wa.height - kFrameOverheadH)
+        };
+    }
+
+    void update_xwayland_workareas() {
+        if (!m_xwayland || !m_xwayland_is_ready) return;
+        std::vector<struct wlr_box> boxes;
+        boxes.reserve(m_outputs.size());
+        for (const auto& o : m_outputs) {
+            if (!o) continue;
+            struct wlr_output* wlr_out = o->get_wlr_output();
+            if (!wlr_out || !wlr_out->enabled) continue;
+            WorkArea wa = get_output_work_area(wlr_out);
+            if (wa.width > 0 && wa.height > 0) {
+                boxes.push_back(wlr_box{wa.x, wa.y, wa.width, wa.height});
+            }
+        }
+        if (!boxes.empty()) {
+            wlr_xwayland_set_workareas(m_xwayland, boxes.data(), boxes.size());
+        }
+    }
+
     void elevate_window_node(struct wlr_scene_tree* scene_tree) {
         if (!scene_tree || !m_scene_tree_fullscreen) return;
         wlr_scene_node_reparent(&scene_tree->node, m_scene_tree_fullscreen);
@@ -5383,9 +5424,10 @@ private:
                     wlr_xdg_toplevel_set_bounds(top->toplevel, std::max(100, wa.width), std::max(100, wa.height));
                 }
                 if (top->is_maximized && !top->is_fullscreen) {
+                    const WorkArea client_wa = adjust_work_area_for_frame(wa, top->frame != nullptr);
                     wlr_scene_node_set_position(&top->scene_tree->node, wa.x, wa.y);
                     if (is_xdg_surface_initialized(top->toplevel->base)) {
-                        wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, wa.width), std::max(0, wa.height));
+                        wlr_xdg_toplevel_set_size(top->toplevel, std::max(0, client_wa.width), std::max(0, client_wa.height));
                         wlr_xdg_surface_schedule_configure(top->toplevel->base);
                     }
                     top->state_machine.update_work_area(wa);
@@ -5399,15 +5441,17 @@ private:
                 struct wlr_output* x_out = get_output_for_xwayland(xwrap.get());
                 if (!x_out && !m_outputs.empty()) x_out = m_outputs.front()->get_wlr_output();
                 if (x_out == out) {
+                    const WorkArea client_wa = adjust_work_area_for_frame(wa, xwrap->frame != nullptr);
                     wlr_scene_node_set_position(&xwrap->scene_tree->node, wa.x, wa.y);
-                    wlr_xwayland_surface_configure(xwrap->xsurface, wa.x, wa.y, wa.width, wa.height);
+                    wlr_xwayland_surface_configure(xwrap->xsurface, wa.x, wa.y, client_wa.width, client_wa.height);
                     if (xwrap->frame) {
-                        xwrap->frame->update_geometry(wa.width, wa.height);
+                        xwrap->frame->update_geometry(client_wa.width, client_wa.height);
                     }
                     xwrap->state_machine.update_work_area(wa);
                 }
             }
         }
+        update_xwayland_workareas();
     }
 
     void setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper) {
@@ -5630,14 +5674,16 @@ private:
             wrapper->saved_width = wrapper->state_machine.geometry().normal_geom.width;
             wrapper->saved_height = wrapper->state_machine.geometry().normal_geom.height;
 
-            log::info("[Window] Maximize window to {}x{} at ({}, {}) on output '{}'",
-                      work_area.width, work_area.height, work_area.x, work_area.y, out->name ? out->name : "unknown");
+            const WorkArea client_wa = adjust_work_area_for_frame(work_area, wrapper->frame != nullptr);
+            log::info("[Window] Maximize window to {}x{} (client={}x{}) at ({}, {}) on output '{}'",
+                      work_area.width, work_area.height, client_wa.width, client_wa.height,
+                      work_area.x, work_area.y, out->name ? out->name : "unknown");
 
             if (xdg_shell_version(wrapper->toplevel) >= 2) {
                 wlr_xdg_toplevel_set_tiled(wrapper->toplevel, WLR_EDGE_NONE);
             }
             wlr_xdg_toplevel_set_maximized(wrapper->toplevel, true);
-            wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, work_area.width), std::max(0, work_area.height));
+            wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, client_wa.width), std::max(0, client_wa.height));
 
             WindowBox target_box{work_area.x, work_area.y, work_area.width, work_area.height};
             uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
@@ -5768,12 +5814,13 @@ private:
                         wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, true);
                     }
 
+                    const WorkArea client_wa = adjust_work_area_for_frame(wa, wrapper->frame != nullptr);
                     wlr_xwayland_surface_set_maximized(wrapper->xsurface, true, true);
-                    wlr_xwayland_surface_configure(wrapper->xsurface, wa.x, wa.y, wa.width, wa.height);
+                    wlr_xwayland_surface_configure(wrapper->xsurface, wa.x, wa.y, client_wa.width, client_wa.height);
                     if (wrapper->frame) {
                         wrapper->frame->set_tiled(false);
                         wrapper->frame->set_maximized(true);
-                        wrapper->frame->update_geometry(wa.width, wa.height);
+                        wrapper->frame->update_geometry(client_wa.width, client_wa.height);
                     }
                     if (wrapper->scene_tree) {
                         WindowBox start_box{wrapper->saved_x, wrapper->saved_y, wrapper->saved_width, wrapper->saved_height};
@@ -6016,10 +6063,13 @@ private:
         WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
                             wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800,
                             wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600};
-        wlr_xwayland_surface_configure(wrapper->xsurface, snap_box.x, snap_box.y, snap_box.width, snap_box.height);
+        const WorkArea client_snap = adjust_work_area_for_frame(
+            WorkArea{snap_box.x, snap_box.y, snap_box.width, snap_box.height},
+            wrapper->frame != nullptr);
+        wlr_xwayland_surface_configure(wrapper->xsurface, snap_box.x, snap_box.y, client_snap.width, client_snap.height);
         if (wrapper->frame) {
             wrapper->frame->set_tiled(true);
-            wrapper->frame->update_geometry(snap_box.width, snap_box.height);
+            wrapper->frame->update_geometry(client_snap.width, client_snap.height);
         }
         AnimationManager::instance().start_animation({
             .window_id = reinterpret_cast<uint64_t>(wrapper),
@@ -6115,7 +6165,10 @@ private:
         if (xdg_shell_version(wrapper->toplevel) >= 2) {
             wlr_xdg_toplevel_set_tiled(wrapper->toplevel, tiled_edges);
         }
-        wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, snap_box.width), std::max(0, snap_box.height));
+        const WorkArea client_snap = adjust_work_area_for_frame(
+            WorkArea{snap_box.x, snap_box.y, snap_box.width, snap_box.height},
+            wrapper->frame != nullptr);
+        wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, client_snap.width), std::max(0, client_snap.height));
         if (wrapper->frame) {
             wrapper->frame->set_tiled(true);
         }
@@ -7749,6 +7802,14 @@ private:
         if (disp) {
             self->propagate_display_env(disp);
         }
+        if (self->m_xwayland) {
+            self->m_xwayland_is_ready = true;
+            if (self->m_seat) {
+                wlr_xwayland_set_seat(self->m_xwayland, self->m_seat);
+                log::info("[XWayland] Bound seat0 to XWayland for clipboard & selection sync.");
+            }
+            self->update_xwayland_workareas();
+        }
         if (self->m_cursor_mgr && self->m_xwayland) {
             struct wlr_xcursor* xc = wlr_xcursor_manager_get_xcursor(self->m_cursor_mgr, "default", 1.0f);
             if (xc && xc->image_count > 0) {
@@ -7930,6 +7991,26 @@ private:
     static void handle_xwayland_request_configure(struct wl_listener* listener, void* data) {
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, request_configure);
         auto* ev = static_cast<struct wlr_xwayland_surface_configure_event*>(data);
+        if (wrapper && wrapper->backend && wrapper->is_maximized && !wrapper->is_fullscreen) {
+            struct wlr_output* out = wrapper->backend->get_output_for_xwayland(wrapper);
+            if (!out && !wrapper->backend->m_outputs.empty()) {
+                out = wrapper->backend->m_outputs.front()->get_wlr_output();
+            }
+            if (out) {
+                WorkArea wa = wrapper->backend->get_output_work_area(out);
+                if (wa.width > 0 && wa.height > 0) {
+                    const WorkArea client_wa = adjust_work_area_for_frame(wa, wrapper->frame != nullptr);
+                    wlr_xwayland_surface_configure(ev->surface, wa.x, wa.y, client_wa.width, client_wa.height);
+                    if (wrapper->scene_tree) {
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, wa.x, wa.y);
+                    }
+                    if (wrapper->frame) {
+                        wrapper->frame->update_geometry(client_wa.width, client_wa.height);
+                    }
+                    return;
+                }
+            }
+        }
         wlr_xwayland_surface_configure(ev->surface, ev->x, ev->y, ev->width, ev->height);
         if (wrapper->scene_tree) {
             wlr_scene_node_set_position(&wrapper->scene_tree->node, ev->x, ev->y);
@@ -8679,6 +8760,63 @@ private:
         std::erase_if(m_pending_launches, [now_ms](const PendingLaunch& p) {
             return now_ms >= p.deadline_ms;
         });
+    }
+
+    static int handle_paste_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || !self->m_paste_pending || self->m_is_locked) {
+            if (self) self->m_paste_pending = false;
+            return 0;
+        }
+        struct wlr_surface* kf = FocusManager::instance().keyboard_focus();
+        if (kf && wlr_layer_surface_v1_try_from_wlr_surface(kf) != nullptr) {
+            if (++self->m_paste_attempts < 20 && self->m_paste_timer) {
+                wl_event_source_timer_update(self->m_paste_timer, 15);
+                return 0;
+            }
+            self->m_paste_pending = false;
+            log::warn("[Clipboard] Aborting Ctrl+V paste synthesis: layer surface still holds keyboard focus.");
+            return 0;
+        }
+        if (!kf) {
+            self->restore_top_window_focus();
+            kf = FocusManager::instance().keyboard_focus();
+            if (!kf) {
+                self->m_paste_pending = false;
+                log::debug("[Clipboard] No focused target window for Ctrl+V paste synthesis.");
+                return 0;
+            }
+        }
+        self->m_paste_pending = false;
+        struct wlr_keyboard* kb = wlr_seat_get_keyboard(self->m_seat);
+        if (!kb) kb = self->m_baseline_keyboard;
+        if (!self->m_seat || !kb) return 0;
+
+        wlr_seat_set_keyboard(self->m_seat, kb);
+        FocusManager::instance().reassert_keyboard_focus();
+
+        struct wlr_keyboard_modifiers orig_mods = kb->modifiers;
+        struct wlr_keyboard_modifiers paste_mods = orig_mods;
+        xkb_mod_index_t ctrl_idx = kb->keymap ? xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CTRL) : XKB_MOD_INVALID;
+        const uint32_t ctrl_mask = (ctrl_idx != XKB_MOD_INVALID && ctrl_idx < 32) ? (1u << ctrl_idx) : WLR_MODIFIER_CTRL;
+        paste_mods.depressed |= ctrl_mask;
+
+        const uint32_t t_ms = static_cast<uint32_t>(monotonic_ms());
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_PRESSED);
+        wlr_seat_keyboard_notify_modifiers(self->m_seat, &paste_mods);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 1, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_PRESSED);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 2, 47 /* KEY_V */, WL_KEYBOARD_KEY_STATE_RELEASED);
+        wlr_seat_keyboard_notify_key(self->m_seat, t_ms + 3, 29 /* KEY_LEFTCTRL */, WL_KEYBOARD_KEY_STATE_RELEASED);
+        wlr_seat_keyboard_notify_modifiers(self->m_seat, &orig_mods);
+        log::info("[Clipboard] Synthesized Ctrl+V paste to focused surface={}", static_cast<void*>(kf));
+        return 0;
+    }
+
+    void synthesize_paste() noexcept override {
+        if (m_shutting_down || m_is_locked || !m_paste_timer) return;
+        m_paste_pending = true;
+        m_paste_attempts = 0;
+        wl_event_source_timer_update(m_paste_timer, 20);
     }
 
     static int handle_launch_cursor_timer(void* data) {

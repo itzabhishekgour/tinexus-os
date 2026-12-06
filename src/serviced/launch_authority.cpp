@@ -126,6 +126,7 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
         std::string runtime_dir = "/run/user/" + std::to_string(target_uid);
 
         // 2. Set minimal, sanitized environment with target user runtime paths
+        const bool is_tinexus_app = (req.target.find("tinexus-") != std::string::npos);
         std::vector<std::string> clean_env_strings = {
             "HOME=" + home_dir,
             "USER=" + user_name,
@@ -137,12 +138,15 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
             "DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtime_dir + "/bus",
             "LANG=C.UTF-8",
             "LC_ALL=C.UTF-8",
-            "QT_QPA_PLATFORM=wayland",
-            "QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins",
-            "QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml",
-            "QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml",
+            std::string("QT_QPA_PLATFORM=") + (is_tinexus_app ? "wayland" : "wayland;xcb"),
+            "QT_QPA_PLATFORMTHEME=qt5ct",
             "TINEXUS_SETTINGS_QML=/usr/share/tinexus/settings-ui/qml/MainWindow.qml"
         };
+        if (is_tinexus_app) {
+            clean_env_strings.emplace_back("QT_PLUGIN_PATH=/usr/lib/x86_64-linux-gnu/qt6/plugins");
+            clean_env_strings.emplace_back("QML2_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml");
+            clean_env_strings.emplace_back("QML_IMPORT_PATH=/usr/lib/x86_64-linux-gnu/qt6/qml");
+        }
         
         static const std::unordered_set<std::string> ALLOWED_OVERRIDE_KEYS = {
             "APP_LOCALE", "APP_THEME_MODE", "TZ"

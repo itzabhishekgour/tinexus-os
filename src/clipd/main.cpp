@@ -186,11 +186,16 @@ void source_handle_send(void* data,
         }
     }
 
-    // Serve plain UTF-8 fallback when a legacy client asks for text/plain or UTF8_STRING
-    if (std::strcmp(mime_type, "text/plain") == 0 || std::strcmp(mime_type, "UTF8_STRING") == 0) {
+    // Serve plain UTF-8 fallback when a client requests an equivalent plain-text MIME alias
+    const bool asks_plain_alias =
+        (std::strcmp(mime_type, "text/plain") == 0 ||
+         std::strcmp(mime_type, "text/plain;charset=utf-8") == 0 ||
+         std::strcmp(mime_type, "UTF8_STRING") == 0);
+    if (asks_plain_alias) {
         for (const auto& payload : daemon->published_entry.payloads) {
             if (payload.mime_type == "text/plain;charset=utf-8" ||
-                payload.mime_type == "text/plain") {
+                payload.mime_type == "text/plain" ||
+                payload.mime_type == "UTF8_STRING") {
                 write_all_nonblocking(fd, payload.data);
                 ::close(fd);
                 return;
@@ -471,9 +476,18 @@ bool ClipDaemon::publish_entry(const tinexus::clipd::ClipboardEntry& entry) {
     zwlr_data_control_source_v1_add_listener(src, &kSourceListener, this);
     for (const auto& payload : published_entry.payloads) {
         zwlr_data_control_source_v1_offer(src, payload.mime_type.c_str());
-        if (payload.mime_type == "text/plain;charset=utf-8") {
-            zwlr_data_control_source_v1_offer(src, "text/plain");
-            zwlr_data_control_source_v1_offer(src, "UTF8_STRING");
+        if (payload.mime_type == "text/plain;charset=utf-8" ||
+            payload.mime_type == "text/plain" ||
+            payload.mime_type == "UTF8_STRING") {
+            if (payload.mime_type != "text/plain;charset=utf-8") {
+                zwlr_data_control_source_v1_offer(src, "text/plain;charset=utf-8");
+            }
+            if (payload.mime_type != "text/plain") {
+                zwlr_data_control_source_v1_offer(src, "text/plain");
+            }
+            if (payload.mime_type != "UTF8_STRING") {
+                zwlr_data_control_source_v1_offer(src, "UTF8_STRING");
+            }
         }
     }
     zwlr_data_control_source_v1_offer(src, kManagedMimeMarker);

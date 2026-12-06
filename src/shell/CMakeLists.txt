@@ -107,6 +107,7 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/assets/icons/status/notification-new.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/notification.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/phone.svg"
+    "${CMAKE_SOURCE_DIR}/assets/icons/status/polkit-shield-lock.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-balanced.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-performance.svg"
     "${CMAKE_SOURCE_DIR}/assets/icons/status/power-profile-power-saver.svg"

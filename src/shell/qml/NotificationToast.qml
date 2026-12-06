@@ -126,9 +126,10 @@ Item {
                 anchors.centerIn: parent
                 width: 22
                 height: 22
+                sourceSize: Qt.size(22, 22)
                 source: "image://icon/" + ((typeof bridge !== "undefined" && bridge.toastIcon && bridge.toastIcon.length > 0)
                         ? bridge.toastIcon
-                        : "dialog-information-symbolic") + "?color=" + root.acc.primary
+                        : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
                 fillMode: Image.PreserveAspectFit
             }
         }

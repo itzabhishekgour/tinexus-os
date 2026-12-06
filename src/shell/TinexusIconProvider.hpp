@@ -109,7 +109,7 @@ public:
             QString queryStr = cleanName.mid(queryIdx + 1);
             cleanName = cleanName.left(queryIdx);
             QUrlQuery query(queryStr);
-            colorParam = query.queryItemValue(QStringLiteral("color"));
+            colorParam = query.queryItemValue(QStringLiteral("color"), QUrl::FullyDecoded);
             revParam = query.queryItemValue(QStringLiteral("rev"));
         }
 

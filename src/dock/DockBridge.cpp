@@ -1118,6 +1118,19 @@ void DockBridge::launchWithUris(const QString& appId, const QStringList& uris) {
 static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {
     env.remove(QStringLiteral("QT_WAYLAND_SHELL_INTEGRATION"));
     env.remove(QStringLiteral("QSG_RHI_BACKEND"));
+    if (env.value(QStringLiteral("QT_PLUGIN_PATH")) == QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/plugins")) {
+        env.remove(QStringLiteral("QT_PLUGIN_PATH"));
+    }
+    if (env.value(QStringLiteral("QML_IMPORT_PATH")).startsWith(QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/qml"))) {
+        env.remove(QStringLiteral("QML_IMPORT_PATH"));
+    }
+    if (env.value(QStringLiteral("QML2_IMPORT_PATH")).startsWith(QStringLiteral("/usr/lib/x86_64-linux-gnu/qt6/qml"))) {
+        env.remove(QStringLiteral("QML2_IMPORT_PATH"));
+    }
+    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland;xcb"));
+    if (!env.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")) || env.value(QStringLiteral("QT_QPA_PLATFORMTHEME")).isEmpty()) {
+        env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("qt5ct"));
+    }
     if (!QFile::exists(QStringLiteral("/run/tinexus/safe_graphics_mode"))) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
     }

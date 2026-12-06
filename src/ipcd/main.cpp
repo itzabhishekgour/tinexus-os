@@ -1,5 +1,6 @@
 #include "common/logger.hpp"
 #include "common/version.hpp"
+#include "common/RuntimePaths.hpp"
 #include "ipcd/transport/unix_socket.hpp"
 #include "ipcd/transport/epoll_loop.hpp"
 #include "ipcd/transport/fd_passing.hpp"
@@ -87,7 +88,7 @@ void dispatch_message(int sender_fd,
     if ((hdr.msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
          hdr.msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         (hdr.msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
-         hdr.msg_type <= static_cast<uint16_t>(DSM::APP_GRID_GESTURE_ACTION))) {
+         hdr.msg_type <= static_cast<uint16_t>(DSM::CLIPBOARD_PASTE_REQUEST))) {
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(hdr.msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;
@@ -504,8 +505,7 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, signal_handler);
     std::signal(SIGPIPE, SIG_IGN); // Never crash on broken pipe
 
-    uid_t uid = getuid();
-    std::string socket_path = "/run/user/" + std::to_string(uid) + "/tinexus/ipc.sock";
+    std::string socket_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
 
     tinexus::ipcd::transport::UnixSocketServer server(socket_path);
     if (!server.bind_and_listen()) {

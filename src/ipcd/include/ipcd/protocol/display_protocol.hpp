@@ -25,6 +25,7 @@ enum class DisplayMessageType : uint16_t {
     SHELL_BLUR_STATE           = 0x0081, // shell -> comp: AppGrid backdrop blur opacity (0.0..1.0)
     APP_GRID_GESTURE_ACTION    = 0x0082, // comp -> shell: 3-finger gesture open/close/carousel step
     DISPLAY_SET_PROJECTION     = 0x0083, // settings-ui -> comp: apply Extend/Mirror/External/BuiltIn projection
+    CLIPBOARD_PASTE_REQUEST    = 0x0084, // shell -> comp: restore target focus and synthesize Ctrl+V after history select
 };
 
 struct __attribute__((packed)) AltTabSelectPayload {

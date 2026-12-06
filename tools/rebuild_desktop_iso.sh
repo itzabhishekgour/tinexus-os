@@ -104,7 +104,7 @@ chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     vlc 7zip unzip zip xz-utils zstd \
     udisks2 udiskie exfatprogs ntfs-3g \
     gnome-keyring libpam-gnome-keyring
-chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-svg-plugins qt6-image-formats-plugins || true
+chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends qt6-svg-plugins qt6-image-formats-plugins qtwayland5 qt5ct || true
 chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver || true
 
@@ -281,6 +281,41 @@ if [ -d /mnt/rootfs/home/tinexus ]; then
     cp -f /mnt/rootfs/etc/xdg/foot/foot.ini /mnt/rootfs/home/tinexus/.config/foot/foot.ini
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
+mkdir -p /mnt/rootfs/etc/skel/.config/qt5ct/colors /mnt/rootfs/etc/skel/.config/vlc
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/colors/TinexusDark.conf << 'EOF_QT5DARK'
+[ColorScheme]
+active_colors=#fff0f4fc, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #fff0f4fc, #ffffffff, #fff0f4fc, #ff181b22, #ff1e222b, #ff0b0d11, #ff38bdf8, #ff0b111a, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #fff0f4fc, #80f0f4fc
+disabled_colors=#ff7a8499, #ff20242d, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ff7a8499, #ffffffff, #ff7a8499, #ff161920, #ff1e222b, #ff0b0d11, #ff29526b, #ff7a8499, #ff56ccf2, #ff9b87f5, #ff20242d, #ffffffff, #ff262b36, #ff7a8499, #807a8499
+inactive_colors=#ffe2e8f0, #ff242832, #ff3e4556, #ff2c313d, #ff12141a, #ff1b1e26, #ffe2e8f0, #ffffffff, #ffe2e8f0, #ff181b22, #ff1e222b, #ff0b0d11, #ff296e94, #ffe2e8f0, #ff56ccf2, #ff9b87f5, #ff222630, #ffffffff, #ff262b36, #ffe2e8f0, #80e2e8f0
+EOF_QT5DARK
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/colors/TinexusLight.conf << 'EOF_QT5LIGHT'
+[ColorScheme]
+active_colors=#ff111827, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff111827, #ffffffff, #ff111827, #ffffffff, #fff5f7fa, #ffb6becb, #ff0284c7, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff111827, #ffffffff, #ff111827, #80111827
+disabled_colors=#ff9ca3af, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff9ca3af, #ffffffff, #ff9ca3af, #fff5f7fa, #fff5f7fa, #ffb6becb, #ff93c5fd, #ffffffff, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff9ca3af, #ffffffff, #ff9ca3af, #809ca3af
+inactive_colors=#ff1f2937, #ffeef1f6, #ffffffff, #ffdde2eb, #ff9ca3af, #ffc4cbd6, #ff1f2937, #ffffffff, #ff1f2937, #ffffffff, #fff5f7fa, #ffb6becb, #ff38bdf8, #ff0b111a, #ff0284c7, #ff6d28d9, #fff0f3f8, #ff1f2937, #ffffffff, #ff1f2937, #801f2937
+EOF_QT5LIGHT
+cat > /mnt/rootfs/etc/skel/.config/qt5ct/qt5ct.conf << 'EOF_QT5CONF'
+[Appearance]
+color_scheme_path=/etc/skel/.config/qt5ct/colors/TinexusDark.conf
+custom_palette=true
+icon_theme=Papirus-Dark
+standard_dialogs=default
+style=Fusion
+EOF_QT5CONF
+cat > /mnt/rootfs/etc/skel/.config/vlc/vlcrc << 'EOF_VLCRC'
+[qt]
+qt-system-tray=0
+qt-privacy-ask=0
+EOF_VLCRC
+for uhome in /mnt/rootfs/root /mnt/rootfs/home/tinexus; do
+    if [ -d "$uhome" ]; then
+        mkdir -p "$uhome/.config/qt5ct/colors" "$uhome/.config/vlc"
+        cp -f /mnt/rootfs/etc/skel/.config/qt5ct/colors/*.conf "$uhome/.config/qt5ct/colors/"
+        sed "s|/etc/skel/|$uhome/|g;s|/mnt/rootfs||g" /mnt/rootfs/etc/skel/.config/qt5ct/qt5ct.conf > "$uhome/.config/qt5ct/qt5ct.conf"
+        cp -f /mnt/rootfs/etc/skel/.config/vlc/vlcrc "$uhome/.config/vlc/vlcrc"
+    fi
+done
+[ -d /mnt/rootfs/home/tinexus ] && chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 success "Foot terminal dark theme and borderless CSD configured."
 
 # ── 8. Compile Updated Tinexus Binaries ────────────────────────────────────────
