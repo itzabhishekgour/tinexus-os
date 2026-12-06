@@ -407,13 +407,12 @@ static const struct wl_registry_listener registry_listener = {
         return app_st.wallpaper_path;
     }
 
-    // 2. Fallback to runtime wallpaper override files if settings.toml wasn't written yet
-    const std::vector<std::string> runtime_files = {
-        tinexus::common::RuntimePaths::get_runtime_dir() + "/current_wallpaper",
-        "/tmp/current_wallpaper"
-    };
-    for (const auto& rf : runtime_files) {
-        if (fs::exists(rf, ec) && !ec) {
+    // 2. Fallback to UID-owned runtime wallpaper override file if settings.toml wasn't written yet
+    tinexus::common::RuntimePaths::ensure_runtime_dir();
+    const std::string rf = tinexus::common::RuntimePaths::get_runtime_dir() + "/current_wallpaper";
+    {
+        struct stat st {};
+        if (::lstat(rf.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::getuid()) {
             std::ifstream rff(rf);
             std::string path;
             if (std::getline(rff, path)) {

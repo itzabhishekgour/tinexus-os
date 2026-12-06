@@ -26,23 +26,29 @@ public:
             return;
         }
 
-        RuntimePaths::ensure_runtime_dir();
+        if (!RuntimePaths::ensure_runtime_dir()) {
+            tinexus::log::error("[SingleInstance] Unavailable 0700 XDG_RUNTIME_DIR for app '{}'", m_app_id);
+            m_is_primary = true;
+            return;
+        }
         std::string lock_path = RuntimePaths::get_app_lock_path(m_app_id);
 
-        m_lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        if (m_lock_fd < 0) {
-            std::string tmp_dir = "/tmp/tinexus";
-            std::error_code ec;
-            std::filesystem::create_directories(tmp_dir, ec);
-            std::string fallback_path = tmp_dir + "/" + std::string(m_app_id) + ".lock";
-            m_lock_fd = ::open(fallback_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-            if (m_lock_fd < 0) {
-                tinexus::log::error("[SingleInstance] Failed to open lock file '{}' and fallback '{}': {}",
-                                    lock_path, fallback_path, strerror(errno));
-                m_is_primary = true;
-                return;
+        m_lock_fd = RuntimePaths::open_exclusive_file(lock_path, 0600, O_RDWR);
+        if (m_lock_fd < 0 && errno == EEXIST) {
+            m_lock_fd = ::open(lock_path.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+            if (m_lock_fd >= 0) {
+                struct stat st {};
+                if (::fstat(m_lock_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::getuid()) {
+                    ::close(m_lock_fd);
+                    m_lock_fd = -1;
+                }
             }
-            lock_path = fallback_path;
+        }
+        if (m_lock_fd < 0) {
+            tinexus::log::error("[SingleInstance] Failed to open lock file '{}': {}",
+                                lock_path, strerror(errno));
+            m_is_primary = true;
+            return;
         }
 
         int res = ::flock(m_lock_fd, LOCK_EX | LOCK_NB);
@@ -111,12 +117,14 @@ public:
 
     static bool is_app_running(std::string_view app_id) noexcept {
         if (app_id.empty()) return false;
+        if (!RuntimePaths::ensure_runtime_dir()) return false;
         std::string lock_path = RuntimePaths::get_app_lock_path(app_id);
-        int fd = ::open(lock_path.c_str(), O_RDWR | O_CLOEXEC);
-        if (fd < 0) {
-            std::string fallback_path = "/tmp/tinexus/" + std::string(app_id) + ".lock";
-            fd = ::open(fallback_path.c_str(), O_RDWR | O_CLOEXEC);
-            if (fd < 0) return false;
+        int fd = ::open(lock_path.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) return false;
+        struct stat st {};
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::getuid()) {
+            ::close(fd);
+            return false;
         }
         int res = ::flock(fd, LOCK_EX | LOCK_NB);
         if (res == 0) {

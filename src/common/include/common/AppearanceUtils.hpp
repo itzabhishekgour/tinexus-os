@@ -49,16 +49,28 @@ inline std::string resolve_default_wallpaper_path(bool dark_mode) {
 
 inline void write_current_wallpaper_runtime(const std::string& path) {
     if (path.empty()) return;
-    std::error_code ec;
-    RuntimePaths::ensure_runtime_dir();
+    if (!RuntimePaths::ensure_runtime_dir()) return;
     const std::string target = RuntimePaths::get_runtime_dir() + "/current_wallpaper";
-    const std::string tmp = target + ".tmp";
-    std::ofstream out(tmp, std::ios::trunc);
-    if (out.is_open()) {
-        out << path << "\n";
-        out.flush();
-        out.close();
-        std::filesystem::rename(tmp, target, ec);
+    const std::string tmp = target + ".tmp." + std::to_string(::getpid());
+    ::unlink(tmp.c_str());
+    int fd = RuntimePaths::open_exclusive_file(tmp, 0600, O_WRONLY);
+    if (fd >= 0) {
+        const std::string data = path + "\n";
+        ssize_t written = ::write(fd, data.data(), data.size());
+        bool ok = (written == static_cast<ssize_t>(data.size()));
+        if (ok) {
+            ::fsync(fd);
+        }
+        ::close(fd);
+        if (ok) {
+            std::error_code ec;
+            std::filesystem::rename(tmp, target, ec);
+            if (ec) {
+                ::unlink(tmp.c_str());
+            }
+        } else {
+            ::unlink(tmp.c_str());
+        }
     }
 }
 

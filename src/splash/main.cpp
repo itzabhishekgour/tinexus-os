@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "common/RuntimePaths.hpp"
 #include "common/SplashRenderer.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -36,19 +38,45 @@ void handle_signal(int /*sig*/) {
     g_stop_requested = 1;
 }
 
+std::string resolve_splash_pid_path() {
+    const std::string sub = tinexus::common::RuntimePaths::ensure_secure_subdir("splash");
+    if (!sub.empty()) {
+        return sub + "/splash.pid";
+    }
+    if (::geteuid() == 0 && tinexus::common::RuntimePaths::ensure_private_dir("/run/tinexus-splash")) {
+        return "/run/tinexus-splash/splash.pid";
+    }
+    return {};
+}
+
+std::string g_active_pid_path;
+
 void write_pid_files() {
+    const std::string p = resolve_splash_pid_path();
+    if (p.empty()) return;
+
     const pid_t pid = ::getpid();
-    for (const char* p : {"/run/tinexus-splash.pid", "/tmp/tinexus-splash.pid"}) {
-        std::ofstream pf(p);
-        if (pf.is_open()) {
-            pf << pid << "\n";
-        }
+    const std::string body = std::to_string(pid) + "\n";
+
+    int fd = tinexus::common::RuntimePaths::open_exclusive_file(p, 0600, O_WRONLY);
+    if (fd < 0 && errno == EEXIST) {
+        // Remove stale PID file only inside our verified 0700 UID-owned directory and retry O_EXCL.
+        ::unlink(p.c_str());
+        fd = tinexus::common::RuntimePaths::open_exclusive_file(p, 0600, O_WRONLY);
+    }
+    if (fd >= 0) {
+        ssize_t written = ::write(fd, body.data(), body.size());
+        (void)written;
+        ::close(fd);
+        g_active_pid_path = p;
     }
 }
 
 void remove_pid_files() {
-    ::unlink("/run/tinexus-splash.pid");
-    ::unlink("/tmp/tinexus-splash.pid");
+    if (!g_active_pid_path.empty()) {
+        ::unlink(g_active_pid_path.c_str());
+        g_active_pid_path.clear();
+    }
 }
 
 void hide_tty_cursor() {
@@ -93,7 +121,20 @@ std::string find_logo_path() {
 }
 
 float read_progress_target() {
-    for (const char* p : {"/run/splash_progress", "/tmp/splash_progress"}) {
+    std::vector<std::string> candidates;
+    const std::string sub = tinexus::common::RuntimePaths::ensure_secure_subdir("splash");
+    if (!sub.empty()) {
+        candidates.push_back(sub + "/progress");
+    }
+    if (::geteuid() == 0) {
+        candidates.emplace_back("/run/tinexus-splash/progress");
+        candidates.emplace_back("/run/splash_progress");
+    }
+    for (const auto& p : candidates) {
+        struct stat st {};
+        if (::lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::getuid()) {
+            continue;
+        }
         std::ifstream f(p);
         if (f.is_open()) {
             int val = -1;

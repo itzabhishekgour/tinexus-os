@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cerrno>
+#include <filesystem>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 #include <cstdlib>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <cerrno>
-#include <filesystem>
 
 namespace tinexus::common {
 
@@ -54,19 +55,72 @@ public:
     }
 
     /**
-     * @brief Ensures that the Tinexus runtime directory exists with safe permissions.
+     * @brief Ensures a directory exists as a real UID-owned directory with mode 0700.
      */
-    static inline bool ensure_runtime_dir() noexcept {
-        std::string dir = get_runtime_dir();
+    static inline bool ensure_private_dir(const std::string& dir) noexcept {
+        if (dir.empty()) return false;
         std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        if (!ec) {
-            std::filesystem::permissions(dir,
-                std::filesystem::perms::owner_all,
-                std::filesystem::perm_options::replace, ec);
+        struct stat st {};
+        if (::lstat(dir.c_str(), &st) == 0) {
+            if (!S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) {
+                return false;
+            }
+            if (::chmod(dir.c_str(), 0700) != 0) {
+                return false;
+            }
             return true;
         }
-        return false;
+        if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
+            std::filesystem::create_directories(dir, ec);
+            if (ec) {
+                return false;
+            }
+        }
+        if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) {
+            return false;
+        }
+        return ::chmod(dir.c_str(), 0700) == 0;
+    }
+
+    /**
+     * @brief Ensures that the Tinexus runtime directory exists with safe 0700 permissions.
+     */
+    static inline bool ensure_runtime_dir() noexcept {
+        const std::string base = get_user_runtime_dir();
+        if (!ensure_private_dir(base)) {
+            return false;
+        }
+        return ensure_private_dir(get_runtime_dir());
+    }
+
+    /**
+     * @brief Ensures a 0700 subdirectory inside the Tinexus runtime directory exists.
+     */
+    static inline std::string ensure_secure_subdir(std::string_view subdir) noexcept {
+        if (subdir.empty() || subdir.find('/') != std::string_view::npos || subdir == "." || subdir == "..") {
+            return {};
+        }
+        if (!ensure_runtime_dir()) {
+            return {};
+        }
+        std::string sub = get_runtime_dir() + "/" + std::string(subdir);
+        if (!ensure_private_dir(sub)) {
+            return {};
+        }
+        return sub;
+    }
+
+    /**
+     * @brief Opens a regular file atomically with O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC.
+     */
+    static inline int open_exclusive_file(const std::string& path,
+                                          mode_t mode = 0600,
+                                          int access_flags = O_WRONLY) noexcept {
+        if (path.empty()) {
+            errno = EINVAL;
+            return -1;
+        }
+        return ::open(path.c_str(), access_flags | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
     }
 };
 

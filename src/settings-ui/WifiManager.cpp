@@ -2,6 +2,7 @@
 #include "settings/WifiManager.hpp"
 #include "common/logger.hpp"
 #include "common/NetUtils.hpp"
+#include "common/RuntimePaths.hpp"
 
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -440,18 +441,38 @@ std::string WifiManager::send_wpa_command(const std::string& cmd) {
         int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
         if (sock < 0) return "";
 
+        const std::string wpa_dir = tinexus::common::RuntimePaths::ensure_secure_subdir("wpa");
+        if (wpa_dir.empty()) {
+            close(sock);
+            return "";
+        }
+
         struct sockaddr_un local;
         memset(&local, 0, sizeof(local));
         local.sun_family = AF_UNIX;
         uint32_t count = g_socket_counter.fetch_add(1);
-        snprintf(local.sun_path, sizeof(local.sun_path), "/tmp/tx_wpa_%d_%u", getpid(), count);
+        const int path_len = snprintf(local.sun_path, sizeof(local.sun_path),
+                                      "%s/c_%d_%u", wpa_dir.c_str(), getpid(), count);
+        if (path_len < 0 || static_cast<size_t>(path_len) >= sizeof(local.sun_path)) {
+            close(sock);
+            return "";
+        }
+        // Create an O_EXCL sentinel first before binding to avoid predictable overwrites.
+        const std::string sentinel = std::string(local.sun_path) + ".lock";
+        int sfd = tinexus::common::RuntimePaths::open_exclusive_file(sentinel, 0600, O_WRONLY);
+        if (sfd < 0) {
+            close(sock);
+            return "";
+        }
+        close(sfd);
         unlink(local.sun_path);
 
         if (bind(sock, reinterpret_cast<struct sockaddr*>(&local), sizeof(local)) < 0) {
             close(sock);
+            unlink(sentinel.c_str());
             return "";
         }
-        chmod(local.sun_path, 0700);
+        chmod(local.sun_path, 0600);
 
         struct sockaddr_un remote;
         memset(&remote, 0, sizeof(remote));
@@ -461,6 +482,7 @@ std::string WifiManager::send_wpa_command(const std::string& cmd) {
         if (::connect(sock, reinterpret_cast<struct sockaddr*>(&remote), sizeof(remote)) < 0) {
             close(sock);
             unlink(local.sun_path);
+            unlink(sentinel.c_str());
             return "";
         }
 
@@ -472,6 +494,7 @@ std::string WifiManager::send_wpa_command(const std::string& cmd) {
         if (send(sock, cmd.data(), cmd.size(), 0) < 0) {
             close(sock);
             unlink(local.sun_path);
+            unlink(sentinel.c_str());
             return "";
         }
 
@@ -485,6 +508,7 @@ std::string WifiManager::send_wpa_command(const std::string& cmd) {
 
         close(sock);
         unlink(local.sun_path);
+        unlink(sentinel.c_str());
         return reply;
     } catch (...) {
         return "";
