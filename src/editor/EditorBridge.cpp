@@ -302,7 +302,39 @@ void EditorBridge::switchTab(int index) {
     emit activeContentChanged();
 }
 
+bool EditorBridge::isTabDirty(int index) const {
+    if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
+        return false;
+    }
+    return m_tabs[static_cast<size_t>(index)].dirty;
+}
+
+bool EditorBridge::hasDirtyTabs() const {
+    for (const auto& tab : m_tabs) {
+        if (tab.dirty) return true;
+    }
+    return false;
+}
+
+int EditorBridge::firstDirtyTabIndex() const {
+    for (size_t i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs[i].dirty) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 void EditorBridge::closeTab(int index) {
+    if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
+        return;
+    }
+    if (m_tabs[static_cast<size_t>(index)].dirty) {
+        emit closeConfirmationRequested(index, m_tabs[static_cast<size_t>(index)].title);
+        return;
+    }
+    forceCloseTab(index);
+}
+
+void EditorBridge::forceCloseTab(int index) {
     if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
         return;
     }
@@ -319,6 +351,23 @@ void EditorBridge::closeTab(int index) {
     emit tabsChanged();
     emit activeTabChanged();
     emit activeContentChanged();
+}
+
+bool EditorBridge::saveAndCloseTab(int index) {
+    if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
+        return false;
+    }
+    if (m_activeTabIndex != index) {
+        switchTab(index);
+    }
+    if (!saveCurrent()) {
+        return false;
+    }
+    if (index >= 0 && index < static_cast<int>(m_tabs.size()) && !m_tabs[static_cast<size_t>(index)].dirty) {
+        forceCloseTab(index);
+        return true;
+    }
+    return false;
 }
 
 void EditorBridge::updateActiveContent(const QString& text) {

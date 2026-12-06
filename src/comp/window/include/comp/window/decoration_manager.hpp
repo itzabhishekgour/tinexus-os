@@ -118,6 +118,8 @@ struct TinexusWindowFrame {
     void set_tiled(bool tiled);
     void set_hovered_control(HitTarget hovered);
     void set_visual_transform(double scale, float opacity);
+    void set_visual_transform_xy(double scale_x, double scale_y, float opacity);
+    void set_morph_size(int32_t target_cw, int32_t target_ch, float opacity);
     void refresh_visual_buffers();
     [[nodiscard]] HitTarget hit_test(double local_x, double local_y) const;
 };

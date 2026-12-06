@@ -8,6 +8,7 @@ import "../../common/qml"
 
 Item {
     id: root
+    readonly property int shadowPad: 18
     readonly property string pendingAct: {
         if (typeof bridge === "undefined") return "shutdown";
         if (bridge.pendingPowerAction && bridge.pendingPowerAction.length > 0) return bridge.pendingPowerAction;
@@ -17,8 +18,10 @@ Item {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    width: isDesktopPowerMenu ? 440 : 380
-    height: isDesktopPowerMenu ? 196 : 186
+    readonly property int cardWidth: isDesktopPowerMenu ? 440 : 380
+    readonly property int cardHeight: isDesktopPowerMenu ? 196 : 186
+    width: cardWidth + shadowPad * 2
+    height: cardHeight + shadowPad * 2
 
     property bool isReboot: pendingAct === "reboot"
     readonly property bool hasCountdown: pendingAct === "shutdown" || pendingAct === "reboot" || pendingAct === "logout"
@@ -56,18 +59,24 @@ Item {
         }
     }
 
-    // Card background (JellyFluid provides Dual-Kawase blur, specular rim, and MultiEffect shadows)
-    JellyFluid {
-        anchors.fill: parent
-        materialType: "popover"
-        cornerRadius: 14
-        fluidOpacity: root.isDark ? 0.82 : 0.84
-    }
+    Item {
+        x: root.shadowPad
+        y: root.shadowPad
+        width: root.cardWidth
+        height: root.cardHeight
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 20
-        spacing: 10
+        // Card background (JellyFluid provides Dual-Kawase blur, specular rim, and MultiEffect shadows)
+        JellyFluid {
+            anchors.fill: parent
+            materialType: "popover"
+            cornerRadius: 14
+            fluidOpacity: root.isDark ? 0.82 : 0.84
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 10
 
         // Title
         Text {
@@ -255,6 +264,7 @@ Item {
                     onClicked: root.confirmPending()
                 }
             }
+        }
         }
     }
 }

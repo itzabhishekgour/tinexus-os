@@ -114,7 +114,7 @@ Item {
                         width: 14
                         height: 14
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/preferences-system-symbolic?color=" + root.pal.textSecondary
+                        source: "image://icon/preferences-system-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
                     }
 
                     MouseArea {
@@ -169,7 +169,7 @@ Item {
                                 fillMode: Image.PreserveAspectFit
                                 source: "image://icon/" + (wifiPill.active
                                     ? "network-wireless-signal-excellent-symbolic"
-                                    : "network-wireless-offline-symbolic") + "?color=" + (wifiPill.active ? root.acc.btn_text : root.pal.textPrimary)
+                                    : "network-wireless-offline-symbolic") + "?color=" + encodeURIComponent(wifiPill.active ? root.acc.btn_text : root.pal.textPrimary)
                             }
                         }
 
@@ -237,7 +237,7 @@ Item {
                                 width: 15
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/bluetooth-active-symbolic?color=" + (btPill.active ? root.acc.btn_text : root.pal.textPrimary)
+                                source: "image://icon/bluetooth-active-symbolic?color=" + encodeURIComponent(btPill.active ? root.acc.btn_text : root.pal.textPrimary)
                             }
                         }
 
@@ -309,7 +309,7 @@ Item {
                                 width: 15
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/weather-clear-night-symbolic?color=" + (themePill.active ? root.acc.btn_text : root.pal.textPrimary)
+                                source: "image://icon/weather-clear-night-symbolic?color=" + encodeURIComponent(themePill.active ? root.acc.btn_text : root.pal.textPrimary)
                             }
                         }
 
@@ -373,7 +373,7 @@ Item {
                                 width: 15
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/power-profile-power-saver-symbolic?color=" + (saverPill.active ? "#191816" : root.pal.textPrimary)
+                                source: "image://icon/power-profile-power-saver-symbolic?color=" + encodeURIComponent(saverPill.active ? "#191816" : root.pal.textPrimary)
                             }
                         }
 
@@ -441,7 +441,7 @@ Item {
                                 width: 15
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/display-brightness-symbolic?color=" + root.pal.warning
+                                source: "image://icon/display-brightness-symbolic?color=" + encodeURIComponent(root.pal.warning)
                             }
                         }
 
@@ -496,8 +496,8 @@ Item {
                                 height: 15
                                 fillMode: Image.PreserveAspectFit
                                 source: "image://icon/" + ((typeof bridge !== "undefined" && (bridge.soundMuted || hubVolSlider._liveValue === 0))
-                                    ? "audio-volume-muted-symbolic?color=" + root.pal.error
-                                    : "audio-volume-high-symbolic?color=" + root.acc.primary)
+                                    ? "audio-volume-muted-symbolic?color=" + encodeURIComponent(root.pal.error)
+                                    : "audio-volume-high-symbolic?color=" + encodeURIComponent(root.acc.primary))
                             }
 
                             MouseArea {
@@ -769,7 +769,7 @@ Item {
                                 fillMode: Image.PreserveAspectFit
                                 source: "image://icon/" + ((modelData.icon && modelData.icon.length > 0)
                                     ? modelData.icon
-                                    : "dialog-information-symbolic") + "?color=" + root.acc.primary
+                                    : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
                             }
                         }
 

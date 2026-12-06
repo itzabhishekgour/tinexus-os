@@ -132,7 +132,9 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         sd_bus_message_unref(reply);
         return r;
     }
-    return sd_bus_send(nullptr, reply, nullptr);
+    r = sd_bus_send(nullptr, reply, nullptr);
+    sd_bus_message_unref(reply);
+    return (r < 0) ? r : 1;
 }
 
 static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
@@ -342,34 +344,49 @@ static int method_get_all_settings(sd_bus_message* m, void*, sd_bus_error*) {
 
     auto s = ConfigStore::instance().get_settings();
 
-    auto append_entry_s = [&](const char* k, const std::string& val) {
-        sd_bus_message_open_container(reply, SD_BUS_TYPE_DICT_ENTRY, "sv");
-        sd_bus_message_append(reply, "s", k);
-        sd_bus_message_open_container(reply, SD_BUS_TYPE_VARIANT, "s");
-        sd_bus_message_append(reply, "s", val.c_str());
-        sd_bus_message_close_container(reply);
-        sd_bus_message_close_container(reply);
+    auto append_entry_s = [&](const char* k, const std::string& val) -> int {
+        int rc = sd_bus_message_open_container(reply, SD_BUS_TYPE_DICT_ENTRY, "sv");
+        if (rc < 0) return rc;
+        rc = sd_bus_message_append(reply, "s", k);
+        if (rc < 0) return rc;
+        rc = sd_bus_message_open_container(reply, SD_BUS_TYPE_VARIANT, "s");
+        if (rc < 0) return rc;
+        rc = sd_bus_message_append(reply, "s", val.c_str());
+        if (rc < 0) return rc;
+        rc = sd_bus_message_close_container(reply);
+        if (rc < 0) return rc;
+        return sd_bus_message_close_container(reply);
     };
 
-    auto append_entry_d = [&](const char* k, double val) {
-        sd_bus_message_open_container(reply, SD_BUS_TYPE_DICT_ENTRY, "sv");
-        sd_bus_message_append(reply, "s", k);
-        sd_bus_message_open_container(reply, SD_BUS_TYPE_VARIANT, "d");
-        sd_bus_message_append(reply, "d", val);
-        sd_bus_message_close_container(reply);
-        sd_bus_message_close_container(reply);
+    auto append_entry_d = [&](const char* k, double val) -> int {
+        int rc = sd_bus_message_open_container(reply, SD_BUS_TYPE_DICT_ENTRY, "sv");
+        if (rc < 0) return rc;
+        rc = sd_bus_message_append(reply, "s", k);
+        if (rc < 0) return rc;
+        rc = sd_bus_message_open_container(reply, SD_BUS_TYPE_VARIANT, "d");
+        if (rc < 0) return rc;
+        rc = sd_bus_message_append(reply, "d", val);
+        if (rc < 0) return rc;
+        rc = sd_bus_message_close_container(reply);
+        if (rc < 0) return rc;
+        return sd_bus_message_close_container(reply);
     };
 
-    append_entry_s("theme", s.theme);
-    append_entry_s("accent_color", s.accent_color);
-    append_entry_s("wallpaper_path", s.wallpaper_path);
-    append_entry_s("wallpaper_light_path", s.wallpaper_light_path);
-    append_entry_s("wallpaper_dark_path", s.wallpaper_dark_path);
-    append_entry_s("wallpaper_mode", s.wallpaper_mode);
-    append_entry_d("display_scale", static_cast<double>(s.display_scale));
+    if ((r = append_entry_s("theme", s.theme)) < 0 ||
+        (r = append_entry_s("accent_color", s.accent_color)) < 0 ||
+        (r = append_entry_s("wallpaper_path", s.wallpaper_path)) < 0 ||
+        (r = append_entry_s("wallpaper_light_path", s.wallpaper_light_path)) < 0 ||
+        (r = append_entry_s("wallpaper_dark_path", s.wallpaper_dark_path)) < 0 ||
+        (r = append_entry_s("wallpaper_mode", s.wallpaper_mode)) < 0 ||
+        (r = append_entry_d("display_scale", static_cast<double>(s.display_scale))) < 0 ||
+        (r = sd_bus_message_close_container(reply)) < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
 
-    sd_bus_message_close_container(reply);
-    return sd_bus_send(nullptr, reply, nullptr);
+    r = sd_bus_send(nullptr, reply, nullptr);
+    sd_bus_message_unref(reply);
+    return (r < 0) ? r : 1;
 }
 
 static int method_reload_config(sd_bus_message* m, void*, sd_bus_error*) {

@@ -44,6 +44,7 @@ private:
     qreal           m_font_ascent{14.0};
 
     bool m_selecting{false};
+    bool m_dragged{false};
     int  m_sel_start_row{-1};
     int  m_sel_start_col{-1};
     int  m_sel_end_row{-1};

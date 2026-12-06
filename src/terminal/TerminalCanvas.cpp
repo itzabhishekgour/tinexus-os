@@ -230,6 +230,7 @@ void TerminalCanvas::mousePressEvent(QMouseEvent* event) {
     forceActiveFocus();
     if (event->button() == Qt::LeftButton) {
         m_selecting = true;
+        m_dragged = false;
         m_sel_start_row = std::clamp(static_cast<int>(event->position().y() / m_cell_height),
                                      0, m_bridge ? m_bridge->rows() - 1 : 0);
         m_sel_start_col = std::clamp(static_cast<int>(event->position().x() / m_cell_width),
@@ -250,10 +251,15 @@ void TerminalCanvas::mousePressEvent(QMouseEvent* event) {
 
 void TerminalCanvas::mouseMoveEvent(QMouseEvent* event) {
     if (m_selecting && m_bridge) {
-        m_sel_end_row = std::clamp(static_cast<int>(event->position().y() / m_cell_height),
-                                   0, m_bridge->rows() - 1);
-        m_sel_end_col = std::clamp(static_cast<int>(event->position().x() / m_cell_width),
-                                   0, m_bridge->cols() - 1);
+        const int next_row = std::clamp(static_cast<int>(event->position().y() / m_cell_height),
+                                        0, m_bridge->rows() - 1);
+        const int next_col = std::clamp(static_cast<int>(event->position().x() / m_cell_width),
+                                        0, m_bridge->cols() - 1);
+        if (next_row != m_sel_start_row || next_col != m_sel_start_col) {
+            m_dragged = true;
+        }
+        m_sel_end_row = next_row;
+        m_sel_end_col = next_col;
         update();
         event->accept();
     } else {
@@ -264,6 +270,13 @@ void TerminalCanvas::mouseMoveEvent(QMouseEvent* event) {
 void TerminalCanvas::mouseReleaseEvent(QMouseEvent* event) {
     if (m_selecting) {
         m_selecting = false;
+        if (!m_dragged && m_sel_start_row == m_sel_end_row && m_sel_start_col == m_sel_end_col) {
+            m_sel_start_row = -1;
+            m_sel_start_col = -1;
+            m_sel_end_row = -1;
+            m_sel_end_col = -1;
+        }
+        m_dragged = false;
         update();
         event->accept();
     } else {

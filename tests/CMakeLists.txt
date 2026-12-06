@@ -1010,6 +1010,44 @@ if(TINEXUS_BUILD_QT_APPS)
     add_subdirectory(qt6_popup_test)
 endif()
 
+find_package(Qt6 QUIET COMPONENTS Core Gui Quick Widgets Svg DBus)
+pkg_check_modules(VTERM_TEST QUIET IMPORTED_TARGET vterm)
+if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_TEST_FOUND)
+    set(CMAKE_AUTOMOC ON)
+    add_executable(unit_test_qt_app_fixes
+        unit/test_qt_app_fixes.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.hpp
+        ${CMAKE_SOURCE_DIR}/src/photos/PhotosBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/photos/PhotosBridge.hpp
+        ${CMAKE_SOURCE_DIR}/src/terminal/TerminalBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/terminal/TerminalBridge.hpp
+        ${CMAKE_SOURCE_DIR}/src/terminal/TerminalEmulator.cpp
+        ${CMAKE_SOURCE_DIR}/src/terminal/pty_process.cpp
+    )
+    target_include_directories(unit_test_qt_app_fixes PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/editor
+        ${CMAKE_SOURCE_DIR}/src/photos
+        ${CMAKE_SOURCE_DIR}/src/terminal
+        ${CMAKE_SOURCE_DIR}/src/terminal/include
+        ${CMAKE_SOURCE_DIR}/src/shell
+        ${CMAKE_SOURCE_DIR}/src/common/include
+    )
+    target_link_libraries(unit_test_qt_app_fixes PRIVATE
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Widgets
+        Qt6::Svg
+        Qt6::DBus
+        PkgConfig::VTERM_TEST
+    )
+    add_test(NAME unit_test_qt_app_fixes COMMAND unit_test_qt_app_fixes)
+endif()
+
 # ── Tier 1 Migration Gate ──────────────────────────────────────────────────────
 # test-tier1-gate: validates all blockers for tinexus-shell, tinexus-dock,
 # tinexus-launcher Qt6 migration in one combined proof-of-concept harness.

@@ -217,7 +217,7 @@ Item {
                                 source: "image://icon/" + (modelData.isImage
                                     ? "image-x-generic-symbolic"
                                     : (modelData.isUri ? "folder-symbolic" : "edit-paste-symbolic")) +
-                                    "?color=" + (isSelected ? root.acc.btn_text : root.acc.primary)
+                                    "?color=" + encodeURIComponent(isSelected ? root.acc.btn_text : root.acc.primary)
                             }
                         }
 
@@ -285,7 +285,7 @@ Item {
                         width: 24
                         height: 24
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/edit-paste-symbolic?color=" + root.pal.textDisabled
+                        source: "image://icon/edit-paste-symbolic?color=" + encodeURIComponent(root.pal.textDisabled)
                     }
 
                     Text {

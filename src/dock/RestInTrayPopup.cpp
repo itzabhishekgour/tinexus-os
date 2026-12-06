@@ -19,6 +19,13 @@
 
 namespace tinexus::dock {
 
+namespace {
+const QRegion& emptyInputMask() {
+    static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+    return kEmptyInputMask;
+}
+} // namespace
+
 RestInTrayPopup::RestInTrayPopup(QObject* parent)
     : QObject(parent)
 {
@@ -26,6 +33,17 @@ RestInTrayPopup::RestInTrayPopup(QObject* parent)
     connect(&m_hideTimer, &QTimer::timeout, this, [this]() {
         if (!m_popupHovered) {
             hideImmediate();
+        }
+    });
+    m_closeTimer.setSingleShot(true);
+    connect(&m_closeTimer, &QTimer::timeout, this, [this]() {
+        if (!m_isOpen) {
+            m_windows.clear();
+            emit groupChanged();
+            if (m_window) {
+                m_window->setMask(emptyInputMask());
+                m_window->setVisible(false);
+            }
         }
     });
 }
@@ -83,7 +101,7 @@ bool RestInTrayPopup::init(QQmlApplicationEngine* engine) {
     }
 
     setupLayerShell();
-    m_window->setMask(QRegion());
+    m_window->setMask(emptyInputMask());
     m_window->setVisible(false);
     return true;
 }
@@ -136,7 +154,7 @@ void RestInTrayPopup::computeGeometry() {
 void RestInTrayPopup::applyInputMask() {
     if (!m_window) return;
     if (!m_isOpen) {
-        m_window->setMask(QRegion());
+        m_window->setMask(emptyInputMask());
         return;
     }
     // Include 14px downward hover corridor so pointer crossing from icon to popup never misses
@@ -155,6 +173,7 @@ void RestInTrayPopup::showGroup(const QString& appId,
                                 double anchorCenterX,
                                 double anchorTopY) {
     m_hideTimer.stop();
+    m_closeTimer.stop();
     if (windows.size() <= 1) {
         hideImmediate();
         return;
@@ -186,14 +205,21 @@ void RestInTrayPopup::hideImmediate() {
     m_popupHovered = false;
     const bool wasOpen = m_isOpen;
     m_isOpen = false;
-    m_windows.clear();
     if (wasOpen) {
-        emit groupChanged();
         emit openStateChanged();
     }
     if (m_window) {
-        m_window->setMask(QRegion());
+        m_window->setMask(emptyInputMask());
+        if (m_window->isVisible() && wasOpen) {
+            m_closeTimer.start(150);
+            return;
+        }
         m_window->setVisible(false);
+    }
+    m_closeTimer.stop();
+    if (!m_windows.isEmpty()) {
+        m_windows.clear();
+        emit groupChanged();
     }
 }
 

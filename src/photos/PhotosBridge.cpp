@@ -218,12 +218,12 @@ void PhotosBridge::prevImage() {
 }
 
 void PhotosBridge::rotateLeft() {
-    m_rotationAngle = (m_rotationAngle - 90 + 360) % 360;
+    m_rotationAngle -= 90;
     emit transformChanged();
 }
 
 void PhotosBridge::rotateRight() {
-    m_rotationAngle = (m_rotationAngle + 90) % 360;
+    m_rotationAngle += 90;
     emit transformChanged();
 }
 

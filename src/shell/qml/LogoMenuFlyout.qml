@@ -89,7 +89,7 @@ Item {
                                 sourceSize.height: 28
                                 fillMode: Image.PreserveAspectFit
                                 opacity: rowMouse.containsMouse ? 0.96 : 0.78
-                                source: "image://icon/" + modelData.icon + "?color=" + root.pal.textPrimary
+                                source: "image://icon/" + modelData.icon + "?color=" + encodeURIComponent(root.pal.textPrimary)
                             }
 
                             Text {

@@ -17,7 +17,7 @@ Window {
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
     readonly property bool openState: (typeof trayPopup !== "undefined" && trayPopup) ? trayPopup.isOpen : false
 
-    visible: openState
+    visible: openState || cardFrame.opacity > 0.01
     width: Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1920
     height: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 1080
     color: "transparent"

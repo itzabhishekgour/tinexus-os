@@ -254,8 +254,9 @@ ApplicationWindow {
 
                     Image {
                         id: photoImg
-                        width: stage.width - 36
-                        height: stage.height - 36
+                        readonly property bool quarterTurn: typeof bridge !== "undefined" && (Math.abs(Math.round(bridge.rotationAngle / 90)) % 2 === 1)
+                        width: Math.max(1, (quarterTurn ? stage.height : stage.width) - 36)
+                        height: Math.max(1, (quarterTurn ? stage.width : stage.height) - 36)
                         x: (stage.width - width) / 2 + rootWindow.panX
                         y: (stage.height - height) / 2 + rootWindow.panY
                         source: typeof bridge !== "undefined" ? bridge.currentImageUrl : ""
@@ -267,6 +268,8 @@ ApplicationWindow {
                         scale: rootWindow.zoomFactor
                         rotation: typeof bridge !== "undefined" ? bridge.rotationAngle : 0
 
+                        Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                        Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                         Behavior on rotation { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                     }
 

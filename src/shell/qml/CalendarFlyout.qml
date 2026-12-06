@@ -158,7 +158,7 @@ Item {
                         width: 12
                         height: 12
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/go-previous-symbolic?color=" + root.pal.textPrimary
+                        source: "image://icon/go-previous-symbolic?color=" + encodeURIComponent(root.pal.textPrimary)
                     }
 
                     MouseArea {
@@ -184,7 +184,7 @@ Item {
                         width: 12
                         height: 12
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/go-next-symbolic?color=" + root.pal.textPrimary
+                        source: "image://icon/go-next-symbolic?color=" + encodeURIComponent(root.pal.textPrimary)
                     }
 
                     MouseArea {

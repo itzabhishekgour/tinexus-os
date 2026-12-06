@@ -184,6 +184,7 @@ Window {
     }
 
     function openLauncher() {
+        if (isOpen && visible) return;
         liquidDropCloseSeq.stop();
         liquidDropOpenSeq.stop();
         dismissTimer.stop();
@@ -462,9 +463,12 @@ Window {
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         }
 
-        function scheduleBlurSync() {
+        property bool blurSyncQueued: false
+
+        function performBlurSync() {
+            blurSyncQueued = false;
             if (typeof bridge === "undefined" || typeof bridge.syncBlurRegion !== "function") return;
-            if (rootWindow.visible && rootWindow.isOpen &&
+            if (rootWindow.visible && (rootWindow.isOpen || liquidDropCloseSeq.running) &&
                 container.visible && container.width >= 32 && container.height >= 22 &&
                 container.opacity > 0.05 && rootWindow.expandProgress > 0.02) {
                 bridge.syncBlurRegion(Math.round(container.x), Math.round(container.y),
@@ -473,6 +477,13 @@ Window {
                 return;
             }
             bridge.syncBlurRegion(0, 0, 0, 0, false, 0);
+        }
+
+        function scheduleBlurSync() {
+            if (!blurSyncQueued) {
+                blurSyncQueued = true;
+                Qt.callLater(performBlurSync);
+            }
         }
 
         onXChanged: scheduleBlurSync()

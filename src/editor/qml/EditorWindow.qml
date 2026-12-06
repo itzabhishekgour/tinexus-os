@@ -26,6 +26,23 @@ ApplicationWindow {
     property int currentLine: 1
     property int currentColumn: 1
     property bool syncingFromBridge: false
+    property int pendingCloseTabIndex: -1
+    property string pendingCloseTabTitle: ""
+    property bool pendingCloseWindow: false
+    property bool allowForceQuit: false
+
+    onClosing: function(close) {
+        if (!allowForceQuit && typeof bridge !== "undefined" && bridge.hasDirtyTabs()) {
+            close.accepted = false
+            var idx = bridge.firstDirtyTabIndex()
+            if (idx >= 0) {
+                bridge.switchTab(idx)
+                pendingCloseWindow = true
+                pendingCloseTabIndex = idx
+                pendingCloseTabTitle = bridge.activeTitle
+            }
+        }
+    }
 
     function updateCursorLocation() {
         var pos = codeEditor.cursorPosition
@@ -65,6 +82,11 @@ ApplicationWindow {
             if (findBarVisible && findQuery) {
                 matchCount = bridge.countOccurrences(findQuery, findCaseSensitive)
             }
+        }
+        function onCloseConfirmationRequested(index, title) {
+            rootWindow.pendingCloseWindow = false
+            rootWindow.pendingCloseTabIndex = index
+            rootWindow.pendingCloseTabTitle = title
         }
     }
 
@@ -592,6 +614,153 @@ ApplicationWindow {
                         text: "UTF-8  •  " + (typeof bridge !== "undefined" ? bridge.fontSize : 13) + "px"
                         color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
+                    }
+                }
+            }
+        }
+
+        // ── Unsaved Changes Confirmation Overlay ──────────────────────
+        Rectangle {
+            id: confirmCloseOverlay
+            anchors.fill: parent
+            visible: rootWindow.pendingCloseTabIndex >= 0
+            color: Qt.rgba(0, 0, 0, 0.45)
+            z: 50
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    rootWindow.pendingCloseTabIndex = -1
+                    rootWindow.pendingCloseWindow = false
+                    codeEditor.forceActiveFocus()
+                }
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 380
+                height: 164
+                radius: 12
+                color: rootWindow.pal.bgCard
+                border.color: rootWindow.pal.borderHairline
+                border.width: 1
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 18
+                    spacing: 10
+
+                    Text {
+                        text: "Save changes to \"" + rootWindow.pendingCloseTabTitle + "\"?"
+                        color: rootWindow.pal.textPrimary
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+
+                    Text {
+                        text: "Your unsaved edits will be permanently lost if you close without saving."
+                        color: rootWindow.pal.textSecondary
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            height: 30
+                            width: cancelBtnTxt.implicitWidth + 20
+                            radius: 7
+                            color: cancelBtnMa.pressed ? rootWindow.pal.pressedFill : (cancelBtnMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
+                            border.color: rootWindow.pal.borderHairline
+                            border.width: 1
+                            Text { id: cancelBtnTxt; anchors.centerIn: parent; text: "Cancel"; color: rootWindow.pal.textPrimary; font.pixelSize: 12 }
+                            MouseArea {
+                                id: cancelBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    rootWindow.pendingCloseTabIndex = -1
+                                    rootWindow.pendingCloseWindow = false
+                                    codeEditor.forceActiveFocus()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 30
+                            width: discardBtnTxt.implicitWidth + 20
+                            radius: 7
+                            color: discardBtnMa.pressed ? "#B91C1C" : (discardBtnMa.containsMouse ? "#DC2626" : rootWindow.pal.hoverFill)
+                            border.color: discardBtnMa.containsMouse ? "#DC2626" : rootWindow.pal.borderHairline
+                            border.width: 1
+                            Text {
+                                id: discardBtnTxt; anchors.centerIn: parent; text: "Discard"
+                                color: discardBtnMa.containsMouse ? "#FFFFFF" : rootWindow.pal.error
+                                font.pixelSize: 12; font.weight: Font.Medium
+                            }
+                            MouseArea {
+                                id: discardBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var idx = rootWindow.pendingCloseTabIndex
+                                    var quitAfter = rootWindow.pendingCloseWindow
+                                    rootWindow.pendingCloseTabIndex = -1
+                                    rootWindow.pendingCloseWindow = false
+                                    if (typeof bridge !== "undefined") {
+                                        bridge.forceCloseTab(idx)
+                                        if (quitAfter) {
+                                            if (bridge.hasDirtyTabs()) {
+                                                var nextIdx = bridge.firstDirtyTabIndex()
+                                                bridge.switchTab(nextIdx)
+                                                rootWindow.pendingCloseWindow = true
+                                                rootWindow.pendingCloseTabIndex = nextIdx
+                                                rootWindow.pendingCloseTabTitle = bridge.activeTitle
+                                            } else {
+                                                rootWindow.allowForceQuit = true
+                                                rootWindow.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 30
+                            width: saveBtnTxt.implicitWidth + 22
+                            radius: 7
+                            color: saveBtnMa.pressed ? Qt.darker(rootWindow.accent, 1.1) : rootWindow.accent
+                            Text { id: saveBtnTxt; anchors.centerIn: parent; text: "Save"; color: rootWindow.accentBtnText; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea {
+                                id: saveBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var idx = rootWindow.pendingCloseTabIndex
+                                    var quitAfter = rootWindow.pendingCloseWindow
+                                    rootWindow.pendingCloseTabIndex = -1
+                                    rootWindow.pendingCloseWindow = false
+                                    if (typeof bridge !== "undefined" && bridge.saveAndCloseTab(idx) && quitAfter) {
+                                        if (bridge.hasDirtyTabs()) {
+                                            var nextIdx = bridge.firstDirtyTabIndex()
+                                            bridge.switchTab(nextIdx)
+                                            rootWindow.pendingCloseWindow = true
+                                            rootWindow.pendingCloseTabIndex = nextIdx
+                                            rootWindow.pendingCloseTabTitle = bridge.activeTitle
+                                        } else {
+                                            rootWindow.allowForceQuit = true
+                                            rootWindow.close()
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

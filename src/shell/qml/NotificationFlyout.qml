@@ -180,7 +180,7 @@ Item {
                                 height: 20
                                 source: "image://icon/" + ((modelData.icon && modelData.icon.length > 0)
                                         ? modelData.icon
-                                        : "dialog-information-symbolic") + "?color=" + root.acc.primary
+                                        : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
                                 fillMode: Image.PreserveAspectFit
                             }
                         }
@@ -240,7 +240,7 @@ Item {
                                 width: 10
                                 height: 10
                                 source: "image://icon/window-close-symbolic?color=" +
-                                        (dismissMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
+                                        encodeURIComponent(dismissMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
                                 fillMode: Image.PreserveAspectFit
                             }
 
@@ -274,7 +274,7 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 28
                         height: 28
-                        source: "image://icon/preferences-system-notifications-symbolic?color=" + root.pal.textDisabled
+                        source: "image://icon/preferences-system-notifications-symbolic?color=" + encodeURIComponent(root.pal.textDisabled)
                         fillMode: Image.PreserveAspectFit
                     }
 

@@ -37,8 +37,16 @@ std::string describe_errno(int err, const std::string& fallback_prefix) {
 } // namespace
 
 std::filesystem::path FileOperations::get_unique_destination_path(const std::filesystem::path& dest_dir, const std::string& filename) {
+    std::error_code ec;
+    auto path_free = [&ec](const std::filesystem::path& p) {
+        ec.clear();
+        auto st = std::filesystem::symlink_status(p, ec);
+        return ec == std::errc::no_such_file_or_directory ||
+               (!ec && st.type() == std::filesystem::file_type::not_found);
+    };
+
     std::filesystem::path candidate = dest_dir / filename;
-    if (!std::filesystem::exists(candidate)) {
+    if (path_free(candidate)) {
         return candidate;
     }
 
@@ -46,15 +54,14 @@ std::filesystem::path FileOperations::get_unique_destination_path(const std::fil
     std::string stem = file_p.stem().string();
     std::string ext = file_p.extension().string();
 
-    int count = 1;
-    while (true) {
+    for (int count = 1; count < 100000; ++count) {
         std::string new_name = stem + " (" + std::to_string(count) + ")" + ext;
         candidate = dest_dir / new_name;
-        if (!std::filesystem::exists(candidate)) {
+        if (path_free(candidate)) {
             return candidate;
         }
-        count++;
     }
+    return candidate;
 }
 
 OperationResult FileOperations::create_folder(const std::filesystem::path& parent_dir, const std::string& base_name) {

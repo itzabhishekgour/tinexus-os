@@ -74,20 +74,30 @@ void TerminalEmulator::send_unichar(uint32_t c, VTermModifier mod) {
 }
 
 TerminalCell TerminalEmulator::get_cell(int row, int col) const {
+    if (col < 0) return {};
     // If scrolled, top rows come from scrollback history.
     // Visual row r maps to:
     //   scrollback[scroll_offset - 1 - r]  for r < scroll_offset
     //   vterm live row (r - scroll_offset)  for r >= scroll_offset
     if (m_scroll_offset > 0 && row < m_scroll_offset) {
+        if (row < 0) return {};
         // scrollback index: row 0 => history[scroll_offset-1] (oldest visible),
         //                   row scroll_offset-1 => history[0] (newest scrolled-off)
         int sb_idx = m_scroll_offset - 1 - row;
         return get_scrollback_cell(sb_idx, col);
     }
     int live_row = row - m_scroll_offset;
+    int vrows = 0;
+    int vcols = 0;
+    vterm_get_size(m_vterm, &vrows, &vcols);
+    if (live_row < 0 || live_row >= vrows || col >= vcols) {
+        return {};
+    }
     VTermPos pos = {live_row, col};
-    VTermScreenCell vcell;
-    vterm_screen_get_cell(m_screen, pos, &vcell);
+    VTermScreenCell vcell{};
+    if (!vterm_screen_get_cell(m_screen, pos, &vcell)) {
+        return {};
+    }
 
     TerminalCell tcell;
     tcell.codepoint = vcell.chars[0]; // simplistic, ignoring combining chars for MVP

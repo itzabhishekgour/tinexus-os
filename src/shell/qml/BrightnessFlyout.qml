@@ -61,7 +61,7 @@ Item {
                     sourceSize.width: 16
                     sourceSize.height: 16
                     fillMode: Image.PreserveAspectFit
-                    source: "image://icon/display-brightness-symbolic?color=" + root.pal.warning
+                    source: "image://icon/display-brightness-symbolic?color=" + encodeURIComponent(root.pal.warning)
                 }
 
                 Text {
@@ -121,7 +121,7 @@ Item {
                         width: 13
                         height: 13
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/display-brightness-symbolic?color=#191816"
+                        source: "image://icon/display-brightness-symbolic?color=" + encodeURIComponent("#191816")
                     }
 
                     Rectangle {

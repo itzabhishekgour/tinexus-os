@@ -236,11 +236,48 @@ int main(int argc, char* argv[]) {
         pass("WATCH-5: inotify watch cleanly re-anchored on directory switch without leak");
     }
 
+    // ------------------------------------------------------------------------
+    // WATCH-6: inotify ignores hidden dotfiles when showHiddenFiles == false
+    // ------------------------------------------------------------------------
+    std::cout << "[CHECK 6/6] WATCH-6: Hidden dotfile filtering on inotify create...\n";
+    {
+        assert(!bridge.showHiddenFiles());
+        QString hiddenDotfile = testBase + "/WatchDirB/.secret_dotfile";
+        write_file(hiddenDotfile, "hidden");
+
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 300) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+
+        for (const auto& item : bridge.fileList()) {
+            if (item.toMap()[QStringLiteral("name")].toString() == ".secret_dotfile") {
+                fail("WATCH-6: Hidden dotfile inserted by inotify while showHiddenFiles == false");
+            }
+        }
+
+        bridge.setShowHiddenFiles(true);
+        QCoreApplication::processEvents();
+        bool foundWhenShown = false;
+        for (const auto& item : bridge.fileList()) {
+            if (item.toMap()[QStringLiteral("name")].toString() == ".secret_dotfile") {
+                foundWhenShown = true;
+                break;
+            }
+        }
+        if (!foundWhenShown) {
+            fail("WATCH-6: Hidden dotfile did not appear after enabling showHiddenFiles");
+        }
+        pass("WATCH-6: inotify respected showHiddenFiles=false for dotfiles");
+    }
+
     // Clean up
     QDir(testBase).removeRecursively();
 
     std::cout << "\n=======================================================\n";
-    std::cout << "  [ALL PHASE 6 CHECKS PASSED: WATCH-1 TO WATCH-5 OK]  \n";
+    std::cout << "  [ALL PHASE 6 CHECKS PASSED: WATCH-1 TO WATCH-6 OK]  \n";
     std::cout << "=======================================================\n\n";
 
     return 0;

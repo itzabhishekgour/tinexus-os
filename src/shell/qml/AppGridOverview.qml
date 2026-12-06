@@ -222,15 +222,15 @@ Item {
         exiting = false;
         enterProgress = 0.0;
         bgEnterOpacity = 0.0;
-        stageEnterAnim.restart();
-        Qt.callLater(function() {
-            searchInput.forceActiveFocus();
-        });
+        if (typeof bridge !== "undefined" && bridge && bridge.appGridOpen) {
+            resetAndFocus();
+        }
     }
 
     onBgEnterOpacityChanged: {
         if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
-            var active = (bridge.appGridOpen || exiting || bgEnterOpacity > 0.01);
+            var isOpenNow = (typeof bridge.appGridOpen !== "undefined") ? bridge.appGridOpen : false;
+            var active = (isOpenNow || exiting) && bgEnterOpacity > 0.01;
             bridge.syncAppGridBlurOpacity(active ? bgEnterOpacity : 0.0, active);
         }
     }
@@ -238,13 +238,21 @@ Item {
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
-            if (!bridge.appGridOpen && !root.exiting &&
-                (root.enterProgress > 0.005 || stageEnterAnim.running)) {
-                root.exiting = true;
-                stageEnterAnim.stop();
-                root.activeFolder = null;
-                root.cancelDrag();
-                stageExitAnim.restart();
+            if (!bridge.appGridOpen && !root.exiting) {
+                if (root.enterProgress > 0.005 || stageEnterAnim.running) {
+                    root.exiting = true;
+                    stageEnterAnim.stop();
+                    root.activeFolder = null;
+                    root.cancelDrag();
+                    stageExitAnim.restart();
+                } else {
+                    root.bgEnterOpacity = 0.0;
+                    root.enterProgress = 0.0;
+                    if (typeof bridge.syncAppGridBlurOpacity === "function") {
+                        bridge.syncAppGridBlurOpacity(0.0, false);
+                    }
+                    root.exitCompleted();
+                }
             }
         }
         function onAppGridGestureStep(delta) {
@@ -901,7 +909,7 @@ Item {
                     sourceSize.width: 30
                     sourceSize.height: 30
                     source: "image://icon/edit-find-symbolic?color=" +
-                            (searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
+                            encodeURIComponent(searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
                     fillMode: Image.PreserveAspectFit
                 }
 
@@ -1059,7 +1067,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
-                    source: "image://icon/edit-find-symbolic?color=" + root.pal.textSecondary
+                    source: "image://icon/edit-find-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
                     opacity: 0.75
                 }
 

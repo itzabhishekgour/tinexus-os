@@ -1541,8 +1541,9 @@ public:
             const float cr = (st && st->corner_radius > 0.0f) ? st->corner_radius : 12.0f;
             const int sw = static_cast<int>(surf->current.width);
             const int sh = static_cast<int>(surf->current.height);
-            int sx = top->scene_tree->node.x + (top->frame ? 1 : 0);
-            int sy = top->scene_tree->node.y + (top->frame ? 29 : 0);
+            const bool has_decor_offset = (top->frame && !top->is_fullscreen);
+            int sx = top->scene_tree->node.x + (has_decor_offset ? 1 : 0);
+            int sy = top->scene_tree->node.y + (has_decor_offset ? 29 : 0);
 
             if (st && st->has_custom_region) {
                 int n_rects = 0;
@@ -1593,6 +1594,10 @@ public:
         }
     }
 
+    struct wlr_scene* get_overlay_scene() const noexcept override {
+        return m_overlay_scene;
+    }
+
     bool has_active_overlay_animations() const override {
         return m_snap_preview_animating || m_splash_curtain_fading;
     }
@@ -1601,8 +1606,37 @@ public:
         return !m_wlr_session || m_wlr_session->active;
     }
 
+    void reset_global_anim_clock() noexcept override {
+        m_last_global_anim_time = {0, 0};
+    }
+
+    bool step_global_animations(const struct timespec& now, double first_frame_dt) override {
+        double dt = first_frame_dt;
+        if (m_last_global_anim_time.tv_sec != 0 || m_last_global_anim_time.tv_nsec != 0) {
+            dt = static_cast<double>(now.tv_sec - m_last_global_anim_time.tv_sec) +
+                 static_cast<double>(now.tv_nsec - m_last_global_anim_time.tv_nsec) / 1e9;
+            dt = std::clamp(dt, 0.0, 0.05);
+        }
+        if (dt <= 0.0) {
+            return false;
+        }
+        m_last_global_anim_time = now;
+
+        if (AnimationManager::instance().has_active_animations()) {
+            AnimationManager::instance().tick(dt);
+        }
+        if (WorkspaceManager::instance().has_active_animation()) {
+            WorkspaceManager::instance().tick_animation(dt);
+        }
+        if (has_active_overlay_animations()) {
+            step_overlay_animations(dt);
+        }
+        return true;
+    }
+
     void step_overlay_animations(double dt) override {
-        if (m_snap_preview_animating || m_snap_preview_visible || m_snap_preview_spring.value > 0.001) {
+        const bool was_snap_animating = m_snap_preview_animating || m_snap_preview_visible || m_snap_preview_spring.value > 0.001;
+        if (was_snap_animating) {
             bool settled = m_snap_preview_spring.step(dt, 420.0, 39.5);
             m_snap_preview_animating = !settled;
             if (!m_snap_preview_visible && settled) {
@@ -1610,6 +1644,7 @@ public:
                 m_snap_preview_mode = SnapMode::None;
                 m_snap_preview_output = nullptr;
             }
+            mark_all_outputs_overlay_dirty(settled);
         }
         if (m_splash_curtain_fading) {
             if (!m_splash_curtain_tree || !m_splash_curtain_node) {
@@ -2001,6 +2036,7 @@ private:
     bool m_is_locked{false};
     bool m_dark_mode{true};
     bool m_super_tap_candidate{false};
+    struct timespec m_last_global_anim_time{0, 0};
 
     // Tracks the Wayland socket name so child processes inherit WAYLAND_DISPLAY
     std::string m_wayland_socket{};
@@ -2137,13 +2173,13 @@ private:
         return {cand_x, cand_y};
     }
 
-    static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale, double opacity) {
+    static void scale_client_tree_recursive(struct wlr_scene_tree* tree, double scale_x, double scale_y, double opacity) {
         if (!tree) return;
         struct wlr_scene_node* node = nullptr;
         wl_list_for_each(node, &tree->children, link) {
             if (node->type == WLR_SCENE_NODE_TREE) {
                 struct wlr_scene_tree* sub_tree = wlr_scene_tree_from_node(node);
-                scale_client_tree_recursive(sub_tree, scale, opacity);
+                scale_client_tree_recursive(sub_tree, scale_x, scale_y, opacity);
             } else if (node->type == WLR_SCENE_NODE_BUFFER) {
                 struct wlr_scene_buffer* buf = wlr_scene_buffer_from_node(node);
                 wlr_scene_buffer_set_opacity(buf, static_cast<float>(std::clamp(opacity, 0.0, 1.0)));
@@ -2151,32 +2187,34 @@ private:
                 if (ssurf && ssurf->surface && ssurf->surface->mapped) {
                     int ow = ssurf->surface->current.width;
                     int oh = ssurf->surface->current.height;
-                    struct wlr_xdg_surface* xdg_surf = wlr_xdg_surface_try_from_wlr_surface(ssurf->surface);
-                    if (xdg_surf && xdg_surf->current.geometry.width > 0 && xdg_surf->current.geometry.height > 0) {
-                        ow = xdg_surf->current.geometry.width;
-                        oh = xdg_surf->current.geometry.height;
+                    if (ow <= 0 || oh <= 0) {
+                        struct wlr_xdg_surface* xdg_surf = wlr_xdg_surface_try_from_wlr_surface(ssurf->surface);
+                        if (xdg_surf && xdg_surf->current.geometry.width > 0 && xdg_surf->current.geometry.height > 0) {
+                            ow = xdg_surf->current.geometry.width;
+                            oh = xdg_surf->current.geometry.height;
+                        }
                     }
                     struct wlr_subsurface* sub = wlr_subsurface_try_from_wlr_surface(ssurf->surface);
-                    if (scale >= 0.9999 && scale <= 1.0001) {
-                        if (ow > 0 && oh > 0) {
-                            wlr_scene_buffer_set_dest_size(buf, ow, oh);
-                        }
+                    if (scale_x >= 0.9999 && scale_x <= 1.0001 &&
+                        scale_y >= 0.9999 && scale_y <= 1.0001) {
+                        wlr_scene_buffer_set_dest_size(buf, 0, 0);
                         if (sub) {
                             wlr_scene_node_set_position(node, sub->current.x, sub->current.y);
                         }
                     } else {
-                        const double s = std::clamp(scale, 0.05, 1.05);
+                        const double sx = std::clamp(scale_x, 0.05, 4.0);
+                        const double sy = std::clamp(scale_y, 0.05, 4.0);
                         if (ow > 0 && oh > 0) {
                             wlr_scene_buffer_set_dest_size(
                                 buf,
-                                std::max(1, static_cast<int>(std::lround(ow * s))),
-                                std::max(1, static_cast<int>(std::lround(oh * s))));
+                                std::max(1, static_cast<int>(std::lround(ow * sx))),
+                                std::max(1, static_cast<int>(std::lround(oh * sy))));
                         }
                         if (sub) {
                             wlr_scene_node_set_position(
                                 node,
-                                static_cast<int>(std::lround(sub->current.x * s)),
-                                static_cast<int>(std::lround(sub->current.y * s)));
+                                static_cast<int>(std::lround(sub->current.x * sx)),
+                                static_cast<int>(std::lround(sub->current.y * sy)));
                         }
                     }
                 }
@@ -2184,17 +2222,69 @@ private:
         }
     }
 
+    static void apply_window_visual_transform_xy(struct wlr_scene_tree* scene_tree,
+                                               TinexusWindowFrame* frame,
+                                               double scale_x,
+                                               double scale_y,
+                                               double opacity) {
+        if (!scene_tree) return;
+        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+        if (frame) {
+            frame->set_visual_transform_xy(scale_x, scale_y, op);
+        }
+        struct wlr_scene_tree* client_root = (frame && frame->client_tree) ? frame->client_tree : scene_tree;
+        scale_client_tree_recursive(client_root, scale_x, scale_y, op);
+    }
+
     static void apply_window_visual_transform(struct wlr_scene_tree* scene_tree,
                                             TinexusWindowFrame* frame,
                                             double scale,
                                             double opacity) {
-        if (!scene_tree) return;
+        apply_window_visual_transform_xy(scene_tree, frame, scale, scale, opacity);
+    }
+
+    static void apply_geom_morph_visual(ToplevelWrapper* wrapper, const WindowBox& box, double opacity) {
+        if (!wrapper || !wrapper->scene_tree) return;
+        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
+        int32_t comm_w = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.width : 0;
+        int32_t comm_h = (wrapper->toplevel && wrapper->toplevel->base) ? wrapper->toplevel->base->current.geometry.height : 0;
+        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
+        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
+        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
+        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
+        const int32_t target_cw = std::max(1, box.width - frame_dw);
+        const int32_t target_ch = std::max(1, box.height - frame_dh);
         const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
-        if (frame) {
-            frame->set_visual_transform(scale, op);
+        if (wrapper->frame) {
+            wrapper->frame->set_morph_size(target_cw, target_ch, op);
         }
-        struct wlr_scene_tree* client_root = (frame && frame->client_tree) ? frame->client_tree : scene_tree;
-        scale_client_tree_recursive(client_root, scale, op);
+        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
+        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
+        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
+            ? wrapper->frame->client_tree : wrapper->scene_tree;
+        scale_client_tree_recursive(client_root, sx, sy, opacity);
+    }
+
+    static void apply_geom_morph_visual(XwaylandWrapper* wrapper, const WindowBox& box, double opacity) {
+        if (!wrapper || !wrapper->scene_tree) return;
+        wlr_scene_node_set_position(&wrapper->scene_tree->node, box.x, box.y);
+        int32_t comm_w = (wrapper->xsurface && wrapper->xsurface->width > 0) ? wrapper->xsurface->width : 0;
+        int32_t comm_h = (wrapper->xsurface && wrapper->xsurface->height > 0) ? wrapper->xsurface->height : 0;
+        if (comm_w <= 0) comm_w = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
+        if (comm_h <= 0) comm_h = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
+        const int32_t frame_dw = (wrapper->frame && !wrapper->is_fullscreen) ? 2 : 0;
+        const int32_t frame_dh = (wrapper->frame && !wrapper->is_fullscreen) ? 30 : 0;
+        const int32_t target_cw = std::max(1, box.width - frame_dw);
+        const int32_t target_ch = std::max(1, box.height - frame_dh);
+        const float op = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+        if (wrapper->frame) {
+            wrapper->frame->set_morph_size(target_cw, target_ch, op);
+        }
+        const double sx = static_cast<double>(target_cw) / static_cast<double>(std::max(1, comm_w));
+        const double sy = static_cast<double>(target_ch) / static_cast<double>(std::max(1, comm_h));
+        struct wlr_scene_tree* client_root = (wrapper->frame && wrapper->frame->client_tree)
+            ? wrapper->frame->client_tree : wrapper->scene_tree;
+        scale_client_tree_recursive(client_root, sx, sy, opacity);
     }
 
     struct LayerSurfaceWrapper {
@@ -2594,11 +2684,11 @@ private:
                                      std::strcmp(destroyed_ns, "lockscreen") == 0);
             const bool is_dock_ns = (std::strcmp(destroyed_ns, "dock") == 0 ||
                                      std::strcmp(destroyed_ns, "tinexus-dock") == 0);
-            const bool was_lock_layer = b && (
-                is_lock_ns ||
-                (w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface) ||
-                (w->layer_surface && w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
-                 b->m_is_locked && b->m_current_lock == nullptr)
+            const bool matches_active_lock_surface =
+                (w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface);
+            const bool was_lock_layer = b && b->m_is_locked && b->m_current_lock == nullptr && (
+                matches_active_lock_surface ||
+                (b->m_lock_surface == nullptr && is_lock_ns)
             );
 
             // Defend against memory reuse bug: clear focus if this was the focused surface
@@ -2661,8 +2751,21 @@ private:
         wrapper->map.notify = [](struct wl_listener* l, void* /*d*/) {
             LayerSurfaceWrapper* w = wl_container_of(l, w, map);
             if (!w || !w->backend || !w->layer_surface) return;
-            if (w->scene_layer && w->scene_layer->tree && !w->backend->m_is_locked) {
-                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
+            const char* ns = w->layer_surface->wl_namespace;
+            const bool is_lock_ns = (ns && (std::strcmp(ns, "tinexus-lock") == 0 ||
+                                            std::strcmp(ns, "lock") == 0 ||
+                                            std::strcmp(ns, "lockscreen") == 0));
+            bool allow_enable = !w->backend->m_is_locked;
+            if (!allow_enable && is_lock_ns && w->layer_surface->surface) {
+                if (w->backend->m_lock_surface == nullptr ||
+                    w->backend->m_lock_surface == w->layer_surface->surface ||
+                    wl_resource_get_client(w->backend->m_lock_surface->resource) ==
+                        wl_resource_get_client(w->layer_surface->surface->resource)) {
+                    allow_enable = true;
+                }
+            }
+            if (w->scene_layer && w->scene_layer->tree) {
+                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, allow_enable);
             }
             if (w->layer_surface->output) {
                 w->backend->rearrange_layers(w->layer_surface->output);
@@ -2742,9 +2845,26 @@ private:
                                       strcmp(ns, "lockscreen") == 0));
 
             if (is_lock_ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                if (w->backend->m_is_locked && w->backend->m_lock_surface != nullptr &&
+                    w->backend->m_lock_surface != w->layer_surface->surface) {
+                    struct wl_client* existing_client = wl_resource_get_client(w->backend->m_lock_surface->resource);
+                    struct wl_client* incoming_client = wl_resource_get_client(w->layer_surface->surface->resource);
+                    if (existing_client != incoming_client) {
+                        log::warn("[LayerShell] Rejecting unauthorized lock-namespace surface while session already locked");
+                        if (w->scene_layer && w->scene_layer->tree) {
+                            wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                        }
+                        return;
+                    }
+                }
+                const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
                 w->backend->m_is_locked = true;
                 w->backend->m_lock_surface = w->layer_surface->surface;
+                if (need_hide_layers) {
+                    w->backend->set_layer_surfaces_enabled(false);
+                }
                 if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
                     wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
                 }
                 if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
@@ -3347,6 +3467,9 @@ private:
             if (wrapper && wrapper->layer_surface && wrapper->scene_layer && wrapper->scene_layer->tree) {
                 if (!enabled && wrapper->layer_surface->surface == m_lock_surface) {
                     continue; // Never disable the lock surface itself!
+                }
+                if (enabled && (!wrapper->layer_surface->surface || !wrapper->layer_surface->surface->mapped)) {
+                    continue; // Do not re-enable unmapped overlays (e.g. hidden RestInTray or closed popups)
                 }
                 wlr_scene_node_set_enabled(&wrapper->scene_layer->tree->node, enabled);
                 count++;
@@ -4382,10 +4505,24 @@ private:
             pid_t grandchild = fork();
             if (grandchild < 0) _exit(1);
             if (grandchild == 0) {
-                for (int fd = 3; fd < 256; ++fd) ::close(fd);
-                if (m_display) {
-                    // Best-effort WAYLAND_DISPLAY inherited from compositor env
+                long open_max = ::sysconf(_SC_OPEN_MAX);
+                int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
+                for (int fd = 3; fd < max_fd; ++fd) ::close(fd);
+                std::string rundir_str;
+                const char* rundir = getenv("XDG_RUNTIME_DIR");
+                if (!rundir || !*rundir) {
+                    rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
+                    rundir = rundir_str.c_str();
                 }
+                setenv("XDG_RUNTIME_DIR", rundir, 1);
+                if (!m_wayland_socket.empty()) {
+                    setenv("WAYLAND_DISPLAY", m_wayland_socket.c_str(), 1);
+                }
+                setenv("QT_QPA_PLATFORM", "wayland", 1);
+                setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
+                setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
+                setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
+                setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
                 setsid();
                 execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);
                 execlp("tinexus-lock", "tinexus-lock", nullptr);
@@ -5636,13 +5773,16 @@ private:
                 return;
             }
 
+            const int32_t frame_dw = wrapper->frame ? 2 : 0;
+            const int32_t frame_dh = wrapper->frame ? 30 : 0;
+            int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
+            int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
+            if (cur_w <= 0) cur_w = 800;
+            if (cur_h <= 0) cur_h = 600;
+
             // Sync current scene position to floating geometry before maximize
             if (wrapper->state_machine.state() == WindowState::Normal &&
                 wrapper->state_machine.snap_mode() == SnapMode::None) {
-                int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
-                int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
-                if (cur_w <= 0) cur_w = 800;
-                if (cur_h <= 0) cur_h = 600;
                 wrapper->state_machine.update_floating_geometry(
                     wrapper->scene_tree->node.x,
                     wrapper->scene_tree->node.y,
@@ -5651,16 +5791,22 @@ private:
                 );
             }
 
+            uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                                wrapper->toplevel->base->current.geometry.width,
-                                wrapper->toplevel->base->current.geometry.height};
-            if (start_box.width <= 0) start_box.width = 800;
-            if (start_box.height <= 0) start_box.height = 600;
+                                cur_w + frame_dw, cur_h + frame_dh};
+            if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+                prev_anim && !prev_anim->finished &&
+                prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+                (prev_anim->type == WindowAnimationType::Maximize ||
+                 prev_anim->type == WindowAnimationType::Unmaximize ||
+                 prev_anim->type == WindowAnimationType::Snap)) {
+                start_box = prev_anim->current_geom;
+            }
 
             wrapper->state_machine.set_assigned_output(out);
             wrapper->state_machine.request_maximize(work_area);
             wrapper->is_maximized = true;
-            if (wrapper->frame) {
+            if (wrapper->frame && !animate) {
                 wrapper->frame->set_tiled(false);
                 wrapper->frame->set_maximized(true);
             }
@@ -5686,7 +5832,6 @@ private:
             wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, client_wa.width), std::max(0, client_wa.height));
 
             WindowBox target_box{work_area.x, work_area.y, work_area.width, work_area.height};
-            uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             if (animate) {
                 AnimationManager::instance().start_animation({
                     .window_id = anim_id,
@@ -5705,18 +5850,24 @@ private:
                     .spring_damping = 39.5,
                     .on_step = [wrapper](const WindowAnimation& a) {
                         if (wrapper && wrapper->scene_tree) {
-                            wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                            apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                         }
                     },
                     .on_complete = [wrapper, target_box](const WindowAnimation&) {
                         if (wrapper && wrapper->scene_tree) {
+                            if (wrapper->frame) {
+                                wrapper->frame->set_tiled(false);
+                                wrapper->frame->set_maximized(true);
+                            }
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                            apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                         }
                     }
                 });
             } else {
                 AnimationManager::instance().cancel_animation(anim_id);
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
             }
         } else {
             if (wrapper->state_machine.state() != WindowState::Maximized) {
@@ -5724,11 +5875,23 @@ private:
                 return;
             }
 
+            const int32_t frame_dw = wrapper->frame ? 2 : 0;
+            const int32_t frame_dh = wrapper->frame ? 30 : 0;
+            int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
+            int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
+            if (cur_w <= 0) cur_w = 800;
+            if (cur_h <= 0) cur_h = 600;
+            uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                                wrapper->toplevel->base->current.geometry.width,
-                                wrapper->toplevel->base->current.geometry.height};
-            if (start_box.width <= 0) start_box.width = 800;
-            if (start_box.height <= 0) start_box.height = 600;
+                                cur_w + frame_dw, cur_h + frame_dh};
+            if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+                prev_anim && !prev_anim->finished &&
+                prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+                (prev_anim->type == WindowAnimationType::Maximize ||
+                 prev_anim->type == WindowAnimationType::Unmaximize ||
+                 prev_anim->type == WindowAnimationType::Snap)) {
+                start_box = prev_anim->current_geom;
+            }
 
             wrapper->state_machine.request_restore();
             wrapper->is_maximized = false;
@@ -5740,12 +5903,12 @@ private:
             }
 
             auto norm = wrapper->state_machine.geometry().normal_geom;
-            if (norm.width <= 0) norm.width = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
-            if (norm.height <= 0) norm.height = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
             if (norm.width <= 0 || norm.height <= 0) {
                 norm.x = wrapper->saved_x;
                 norm.y = wrapper->saved_y;
             }
+            if (norm.width <= 0) norm.width = wrapper->saved_width > 0 ? wrapper->saved_width : 800;
+            if (norm.height <= 0) norm.height = wrapper->saved_height > 0 ? wrapper->saved_height : 600;
             log::info("[Window] Restore maximized window to {}x{} at ({}, {})",
                       norm.width, norm.height, norm.x, norm.y);
 
@@ -5755,8 +5918,7 @@ private:
             wlr_xdg_toplevel_set_maximized(wrapper->toplevel, false);
             wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
 
-            WindowBox target_box = norm;
-            uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
+            WindowBox target_box{norm.x, norm.y, norm.width + frame_dw, norm.height + frame_dh};
             if (animate) {
                 AnimationManager::instance().start_animation({
                     .window_id = anim_id,
@@ -5775,18 +5937,20 @@ private:
                     .spring_damping = 39.5,
                     .on_step = [wrapper](const WindowAnimation& a) {
                         if (wrapper && wrapper->scene_tree) {
-                            wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                            apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                         }
                     },
                     .on_complete = [wrapper, target_box](const WindowAnimation&) {
                         if (wrapper && wrapper->scene_tree) {
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                            apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                         }
                     }
                 });
             } else {
                 AnimationManager::instance().cancel_animation(anim_id);
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
             }
         }
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
@@ -5817,15 +5981,26 @@ private:
                     const WorkArea client_wa = adjust_work_area_for_frame(wa, wrapper->frame != nullptr);
                     wlr_xwayland_surface_set_maximized(wrapper->xsurface, true, true);
                     wlr_xwayland_surface_configure(wrapper->xsurface, wa.x, wa.y, client_wa.width, client_wa.height);
-                    if (wrapper->frame) {
+                    if (wrapper->frame && !animate) {
                         wrapper->frame->set_tiled(false);
                         wrapper->frame->set_maximized(true);
                         wrapper->frame->update_geometry(client_wa.width, client_wa.height);
                     }
                     if (wrapper->scene_tree) {
-                        WindowBox start_box{wrapper->saved_x, wrapper->saved_y, wrapper->saved_width, wrapper->saved_height};
-                        WindowBox target_box{wa.x, wa.y, wa.width, wa.height};
+                        const int32_t frame_dw = wrapper->frame ? 2 : 0;
+                        const int32_t frame_dh = wrapper->frame ? 30 : 0;
                         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
+                        WindowBox start_box{wrapper->saved_x, wrapper->saved_y,
+                                            wrapper->saved_width + frame_dw, wrapper->saved_height + frame_dh};
+                        if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+                            prev_anim && !prev_anim->finished &&
+                            prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+                            (prev_anim->type == WindowAnimationType::Maximize ||
+                             prev_anim->type == WindowAnimationType::Unmaximize ||
+                             prev_anim->type == WindowAnimationType::Snap)) {
+                            start_box = prev_anim->current_geom;
+                        }
+                        WindowBox target_box{wa.x, wa.y, wa.width, wa.height};
                         if (animate) {
                             AnimationManager::instance().start_animation({
                                 .window_id = anim_id,
@@ -5838,18 +6013,25 @@ private:
                                 .spring_damping = 39.5,
                                 .on_step = [wrapper](const WindowAnimation& a) {
                                     if (wrapper && wrapper->scene_tree) {
-                                        wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                                        apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                                     }
                                 },
-                                .on_complete = [wrapper, target_box](const WindowAnimation&) {
+                                .on_complete = [wrapper, target_box, client_wa](const WindowAnimation&) {
                                     if (wrapper && wrapper->scene_tree) {
+                                        if (wrapper->frame) {
+                                            wrapper->frame->set_tiled(false);
+                                            wrapper->frame->set_maximized(true);
+                                            wrapper->frame->update_geometry(client_wa.width, client_wa.height);
+                                        }
                                         wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                                        apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                                     }
                                 }
                             });
                         } else {
                             AnimationManager::instance().cancel_animation(anim_id);
                             wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                            apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                         }
                     }
                     log::info("[XWayland] Maximized window to {}x{} at ({}, {})", wa.width, wa.height, wa.x, wa.y);
@@ -5869,14 +6051,27 @@ private:
             wlr_xwayland_surface_configure(wrapper->xsurface, rx, ry, rw, rh);
             if (wrapper->frame) {
                 wrapper->frame->set_maximized(false);
-                wrapper->frame->update_geometry(rw, rh);
+                if (!animate) {
+                    wrapper->frame->update_geometry(rw, rh);
+                }
             }
             if (wrapper->scene_tree) {
-                WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                                    wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800,
-                                    wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600};
-                WindowBox target_box{rx, ry, rw, rh};
+                const int32_t frame_dw = wrapper->frame ? 2 : 0;
+                const int32_t frame_dh = wrapper->frame ? 30 : 0;
+                const int32_t cur_w = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
+                const int32_t cur_h = wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600;
                 uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
+                WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
+                                    cur_w + frame_dw, cur_h + frame_dh};
+                if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+                    prev_anim && !prev_anim->finished &&
+                    prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+                    (prev_anim->type == WindowAnimationType::Maximize ||
+                     prev_anim->type == WindowAnimationType::Unmaximize ||
+                     prev_anim->type == WindowAnimationType::Snap)) {
+                    start_box = prev_anim->current_geom;
+                }
+                WindowBox target_box{rx, ry, rw + frame_dw, rh + frame_dh};
                 if (animate) {
                     AnimationManager::instance().start_animation({
                         .window_id = anim_id,
@@ -5889,18 +6084,23 @@ private:
                         .spring_damping = 39.5,
                         .on_step = [wrapper](const WindowAnimation& a) {
                             if (wrapper && wrapper->scene_tree) {
-                                wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                                apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                             }
                         },
-                        .on_complete = [wrapper, target_box](const WindowAnimation&) {
+                        .on_complete = [wrapper, target_box, rw, rh](const WindowAnimation&) {
                             if (wrapper && wrapper->scene_tree) {
+                                if (wrapper->frame) {
+                                    wrapper->frame->update_geometry(rw, rh);
+                                }
                                 wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                                apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                             }
                         }
                     });
                 } else {
                     AnimationManager::instance().cancel_animation(anim_id);
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                    apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                 }
             }
             log::info("[XWayland] Restored window to {}x{} at ({}, {})", rw, rh, rx, ry);
@@ -6060,19 +6260,36 @@ private:
                   static_cast<int>(mode), snap_box.width, snap_box.height, snap_box.x, snap_box.y,
                   out->name ? out->name : "unknown");
 
+        const int32_t frame_dw = wrapper->frame ? 2 : 0;
+        const int32_t frame_dh = wrapper->frame ? 30 : 0;
+        const int32_t cur_w = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
+        const int32_t cur_h = wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600;
+        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                            wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800,
-                            wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600};
+                            cur_w + frame_dw, cur_h + frame_dh};
+        if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+            prev_anim && !prev_anim->finished &&
+            prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+            (prev_anim->type == WindowAnimationType::Maximize ||
+             prev_anim->type == WindowAnimationType::Unmaximize ||
+             prev_anim->type == WindowAnimationType::Snap)) {
+            start_box = prev_anim->current_geom;
+        }
+
+        wrapper->is_maximized = false;
+        wlr_xwayland_surface_set_maximized(wrapper->xsurface, false, false);
+        if (wrapper->foreign_handle) {
+            wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, false);
+        }
         const WorkArea client_snap = adjust_work_area_for_frame(
             WorkArea{snap_box.x, snap_box.y, snap_box.width, snap_box.height},
             wrapper->frame != nullptr);
         wlr_xwayland_surface_configure(wrapper->xsurface, snap_box.x, snap_box.y, client_snap.width, client_snap.height);
         if (wrapper->frame) {
-            wrapper->frame->set_tiled(true);
-            wrapper->frame->update_geometry(client_snap.width, client_snap.height);
+            wrapper->frame->set_maximized(false);
         }
         AnimationManager::instance().start_animation({
-            .window_id = reinterpret_cast<uint64_t>(wrapper),
+            .window_id = anim_id,
             .target_handle = wrapper,
             .type = WindowAnimationType::Snap,
             .start_geom = start_box,
@@ -6082,12 +6299,17 @@ private:
             .spring_damping = 39.5,
             .on_step = [wrapper](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                    apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                 }
             },
-            .on_complete = [wrapper, snap_box](const WindowAnimation&) {
+            .on_complete = [wrapper, snap_box, client_snap](const WindowAnimation&) {
                 if (wrapper && wrapper->scene_tree) {
+                    if (wrapper->frame) {
+                        wrapper->frame->set_tiled(true);
+                        wrapper->frame->update_geometry(client_snap.width, client_snap.height);
+                    }
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, snap_box.x, snap_box.y);
+                    apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                 }
             }
         });
@@ -6109,12 +6331,15 @@ private:
         WorkArea work_area = get_output_work_area(out);
         if (work_area.width <= 0 || work_area.height <= 0) return;
 
+        const int32_t frame_dw = wrapper->frame ? 2 : 0;
+        const int32_t frame_dh = wrapper->frame ? 30 : 0;
+        int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
+        int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
+        if (cur_w <= 0) cur_w = 800;
+        if (cur_h <= 0) cur_h = 600;
+
         if (wrapper->state_machine.state() == WindowState::Normal &&
             wrapper->state_machine.snap_mode() == SnapMode::None) {
-            int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
-            int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
-            if (cur_w <= 0) cur_w = 800;
-            if (cur_h <= 0) cur_h = 600;
             wrapper->state_machine.update_floating_geometry(
                 wrapper->scene_tree->node.x,
                 wrapper->scene_tree->node.y,
@@ -6123,11 +6348,17 @@ private:
             );
         }
 
+        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                            wrapper->toplevel->base->current.geometry.width,
-                            wrapper->toplevel->base->current.geometry.height};
-        if (start_box.width <= 0) start_box.width = 800;
-        if (start_box.height <= 0) start_box.height = 600;
+                            cur_w + frame_dw, cur_h + frame_dh};
+        if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+            prev_anim && !prev_anim->finished &&
+            prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+            (prev_anim->type == WindowAnimationType::Maximize ||
+             prev_anim->type == WindowAnimationType::Unmaximize ||
+             prev_anim->type == WindowAnimationType::Snap)) {
+            start_box = prev_anim->current_geom;
+        }
 
         wrapper->state_machine.set_assigned_output(out);
         wrapper->state_machine.request_snap(mode, work_area);
@@ -6161,6 +6392,10 @@ private:
                 break;
         }
 
+        wrapper->is_maximized = false;
+        if (wrapper->foreign_handle) {
+            wlr_foreign_toplevel_handle_v1_set_maximized(wrapper->foreign_handle, false);
+        }
         wlr_xdg_toplevel_set_maximized(wrapper->toplevel, false);
         if (xdg_shell_version(wrapper->toplevel) >= 2) {
             wlr_xdg_toplevel_set_tiled(wrapper->toplevel, tiled_edges);
@@ -6170,11 +6405,10 @@ private:
             wrapper->frame != nullptr);
         wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, client_snap.width), std::max(0, client_snap.height));
         if (wrapper->frame) {
-            wrapper->frame->set_tiled(true);
+            wrapper->frame->set_maximized(false);
         }
 
         WindowBox target_box = snap_box;
-        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         AnimationManager::instance().start_animation({
             .window_id = anim_id,
             .target_handle = wrapper,
@@ -6192,12 +6426,16 @@ private:
             .spring_damping = 39.5,
             .on_step = [wrapper](const WindowAnimation& a) {
                 if (wrapper && wrapper->scene_tree) {
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+                    apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
                 }
             },
             .on_complete = [wrapper, target_box](const WindowAnimation&) {
                 if (wrapper && wrapper->scene_tree) {
+                    if (wrapper->frame) {
+                        wrapper->frame->set_tiled(true);
+                    }
                     wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                    apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
                 }
             }
         });
@@ -6205,17 +6443,30 @@ private:
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
     }
 
-    void toplevel_restore_snap(ToplevelWrapper* wrapper) {
+    void toplevel_restore_snap(ToplevelWrapper* wrapper, bool animate = true) {
         if (!wrapper || !wrapper->toplevel || !is_xdg_surface_initialized(wrapper->toplevel->base) || !wrapper->scene_tree) return;
         if (wrapper->state_machine.snap_mode() == SnapMode::None) return;
 
+        const int32_t frame_dw = wrapper->frame ? 2 : 0;
+        const int32_t frame_dh = wrapper->frame ? 30 : 0;
+        int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
+        int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
+        if (cur_w <= 0) cur_w = 800;
+        if (cur_h <= 0) cur_h = 600;
+        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
-                            wrapper->toplevel->base->current.geometry.width,
-                            wrapper->toplevel->base->current.geometry.height};
-        if (start_box.width <= 0) start_box.width = 800;
-        if (start_box.height <= 0) start_box.height = 600;
+                            cur_w + frame_dw, cur_h + frame_dh};
+        if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
+            prev_anim && !prev_anim->finished &&
+            prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
+            (prev_anim->type == WindowAnimationType::Maximize ||
+             prev_anim->type == WindowAnimationType::Unmaximize ||
+             prev_anim->type == WindowAnimationType::Snap)) {
+            start_box = prev_anim->current_geom;
+        }
 
         wrapper->state_machine.request_restore();
+        wrapper->is_maximized = false;
         const auto& norm = wrapper->state_machine.geometry().normal_geom;
         log::info("[Window] Restore snapped window to {}x{} at ({}, {})",
                   norm.width, norm.height, norm.x, norm.y);
@@ -6225,37 +6476,44 @@ private:
         }
         wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
         if (wrapper->frame) {
+            wrapper->frame->set_maximized(false);
             wrapper->frame->set_tiled(false);
         }
 
-        WindowBox target_box = norm;
-        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
-        AnimationManager::instance().start_animation({
-            .window_id = anim_id,
-            .target_handle = wrapper,
-            .type = WindowAnimationType::Snap,
-            .curve = AnimationCurve::EaseDecelerate,
-            .duration_sec = 0.240,
-            .start_geom = start_box,
-            .target_geom = target_box,
-            .start_opacity = 1.0,
-            .target_opacity = 1.0,
-            .start_scale = 1.0,
-            .target_scale = 1.0,
-            .use_spring = true,
-            .spring_stiffness = 420.0,
-            .spring_damping = 39.5,
-            .on_step = [wrapper](const WindowAnimation& a) {
-                if (wrapper && wrapper->scene_tree) {
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, a.current_geom.x, a.current_geom.y);
+        WindowBox target_box{norm.x, norm.y, norm.width + frame_dw, norm.height + frame_dh};
+        if (animate) {
+            AnimationManager::instance().start_animation({
+                .window_id = anim_id,
+                .target_handle = wrapper,
+                .type = WindowAnimationType::Snap,
+                .curve = AnimationCurve::EaseDecelerate,
+                .duration_sec = 0.240,
+                .start_geom = start_box,
+                .target_geom = target_box,
+                .start_opacity = 1.0,
+                .target_opacity = 1.0,
+                .start_scale = 1.0,
+                .target_scale = 1.0,
+                .use_spring = true,
+                .spring_stiffness = 420.0,
+                .spring_damping = 39.5,
+                .on_step = [wrapper](const WindowAnimation& a) {
+                    if (wrapper && wrapper->scene_tree) {
+                        apply_geom_morph_visual(wrapper, a.current_geom, a.current_opacity);
+                    }
+                },
+                .on_complete = [wrapper, target_box](const WindowAnimation&) {
+                    if (wrapper && wrapper->scene_tree) {
+                        wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+                        apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
+                    }
                 }
-            },
-            .on_complete = [wrapper, target_box](const WindowAnimation&) {
-                if (wrapper && wrapper->scene_tree) {
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
-                }
-            }
-        });
+            });
+        } else {
+            AnimationManager::instance().cancel_animation(anim_id);
+            wlr_scene_node_set_position(&wrapper->scene_tree->node, target_box.x, target_box.y);
+            apply_window_visual_transform_xy(wrapper->scene_tree, wrapper->frame, 1.0, 1.0, 1.0);
+        }
 
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
     }
@@ -7484,12 +7742,15 @@ private:
                     }
                 }
             }
-            wrapper->state_machine.update_floating_geometry(
-                wrapper->scene_tree ? wrapper->scene_tree->node.x : 0,
-                wrapper->scene_tree ? wrapper->scene_tree->node.y : 0,
-                init_w,
-                init_h
-            );
+            if (!wrapper->is_maximized && !wrapper->is_fullscreen &&
+                wrapper->state_machine.snap_mode() == SnapMode::None) {
+                wrapper->state_machine.update_floating_geometry(
+                    wrapper->scene_tree ? wrapper->scene_tree->node.x : 0,
+                    wrapper->scene_tree ? wrapper->scene_tree->node.y : 0,
+                    init_w,
+                    init_h
+                );
+            }
         }
         auto* out = static_cast<struct wlr_output*>(wrapper->state_machine.geometry().assigned_output);
         if (!out && wrapper->backend) {
@@ -7597,7 +7858,7 @@ private:
                 }
             }
             if (wrapper->is_maximized || toplevel->requested.maximized) {
-                wrapper->backend->toplevel_set_maximized(wrapper, true);
+                wrapper->backend->toplevel_set_maximized(wrapper, true, false);
             } else if (wrapper->is_fullscreen || toplevel->requested.fullscreen) {
                 wrapper->is_fullscreen = false;
                 wrapper->backend->toplevel_set_fullscreen(wrapper, true);
@@ -7616,8 +7877,14 @@ private:
             const WindowAnimation* active_anim =
                 AnimationManager::instance().get_animation(reinterpret_cast<uint64_t>(wrapper));
             if (active_anim && !active_anim->finished) {
-                apply_window_visual_transform(wrapper->scene_tree, wrapper->frame,
-                                              active_anim->current_scale, active_anim->current_opacity);
+                if (active_anim->type == WindowAnimationType::Maximize ||
+                    active_anim->type == WindowAnimationType::Unmaximize ||
+                    active_anim->type == WindowAnimationType::Snap) {
+                    apply_geom_morph_visual(wrapper, active_anim->current_geom, active_anim->current_opacity);
+                } else {
+                    apply_window_visual_transform(wrapper->scene_tree, wrapper->frame,
+                                                  active_anim->current_scale, active_anim->current_opacity);
+                }
             } else if (wrapper->opacity < 1.0) {
                 apply_window_tree_opacity(wrapper, wrapper->opacity);
             }
@@ -7901,7 +8168,9 @@ private:
             wrapper->backend->attach_xwayland_ssd_frame(wrapper);
         }
 
-        if (wrapper->scene_tree) {
+        if (wrapper->scene_tree &&
+            !wrapper->is_maximized && !wrapper->is_fullscreen &&
+            wrapper->state_machine.snap_mode() == SnapMode::None) {
             wrapper->state_machine.update_floating_geometry(
                 wrapper->scene_tree->node.x,
                 wrapper->scene_tree->node.y,
@@ -7918,7 +8187,7 @@ private:
             TinexusServer::instance()->notify_app_started(app_id_str);
         }
 
-        if (wrapper->scene_tree && !wrapper->backend->m_is_locked) {
+        if (wrapper->scene_tree && !wrapper->backend->m_is_locked && !wrapper->is_fullscreen) {
             uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             const int32_t target_x = wrapper->scene_tree->node.x;
             const int32_t target_y = wrapper->scene_tree->node.y;
@@ -7980,6 +8249,7 @@ private:
     static void handle_xwayland_unmap(struct wl_listener* listener, void* /*data*/) {
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, unmap);
         log::info("[XWayland] Toplevel unmapped");
+        AnimationManager::instance().cancel_animation(reinterpret_cast<uint64_t>(wrapper));
         if (wrapper->frame) {
             wrapper->backend->detach_xwayland_ssd_frame(wrapper);
         }
@@ -7991,6 +8261,12 @@ private:
     static void handle_xwayland_request_configure(struct wl_listener* listener, void* data) {
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, request_configure);
         auto* ev = static_cast<struct wlr_xwayland_surface_configure_event*>(data);
+        const WindowAnimation* active_anim =
+            AnimationManager::instance().get_animation(reinterpret_cast<uint64_t>(wrapper));
+        const bool morph_anim_active = active_anim && !active_anim->finished &&
+            (active_anim->type == WindowAnimationType::Maximize ||
+             active_anim->type == WindowAnimationType::Unmaximize ||
+             active_anim->type == WindowAnimationType::Snap);
         if (wrapper && wrapper->backend && wrapper->is_maximized && !wrapper->is_fullscreen) {
             struct wlr_output* out = wrapper->backend->get_output_for_xwayland(wrapper);
             if (!out && !wrapper->backend->m_outputs.empty()) {
@@ -8001,22 +8277,30 @@ private:
                 if (wa.width > 0 && wa.height > 0) {
                     const WorkArea client_wa = adjust_work_area_for_frame(wa, wrapper->frame != nullptr);
                     wlr_xwayland_surface_configure(ev->surface, wa.x, wa.y, client_wa.width, client_wa.height);
-                    if (wrapper->scene_tree) {
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, wa.x, wa.y);
-                    }
-                    if (wrapper->frame) {
-                        wrapper->frame->update_geometry(client_wa.width, client_wa.height);
+                    if (morph_anim_active) {
+                        apply_geom_morph_visual(wrapper, active_anim->current_geom, active_anim->current_opacity);
+                    } else {
+                        if (wrapper->scene_tree) {
+                            wlr_scene_node_set_position(&wrapper->scene_tree->node, wa.x, wa.y);
+                        }
+                        if (wrapper->frame) {
+                            wrapper->frame->update_geometry(client_wa.width, client_wa.height);
+                        }
                     }
                     return;
                 }
             }
         }
         wlr_xwayland_surface_configure(ev->surface, ev->x, ev->y, ev->width, ev->height);
-        if (wrapper->scene_tree) {
-            wlr_scene_node_set_position(&wrapper->scene_tree->node, ev->x, ev->y);
-        }
-        if (wrapper->frame && ev->width > 0 && ev->height > 0) {
-            wrapper->frame->update_geometry(ev->width, ev->height);
+        if (morph_anim_active) {
+            apply_geom_morph_visual(wrapper, active_anim->current_geom, active_anim->current_opacity);
+        } else {
+            if (wrapper->scene_tree) {
+                wlr_scene_node_set_position(&wrapper->scene_tree->node, ev->x, ev->y);
+            }
+            if (wrapper->frame && ev->width > 0 && ev->height > 0) {
+                wrapper->frame->update_geometry(ev->width, ev->height);
+            }
         }
     }
 
@@ -9353,14 +9637,14 @@ private:
             double drag_dist = std::hypot(m_cursor->x - m_grab_x, m_cursor->y - m_grab_y);
             if (drag_dist > 8.0) {
                 if (m_grabbed_toplevel->state_machine.state() == WindowState::Maximized) {
-                    toplevel_set_maximized(m_grabbed_toplevel, false);
+                    toplevel_set_maximized(m_grabbed_toplevel, false, false);
                     const auto& norm = m_grabbed_toplevel->state_machine.geometry().normal_geom;
                     m_grab_geo_x = static_cast<int>(m_cursor->x - (norm.width / 2.0));
                     m_grab_geo_y = static_cast<int>(m_cursor->y - 15);
                     m_grab_x = m_cursor->x;
                     m_grab_y = m_cursor->y;
                 } else if (m_grabbed_toplevel->state_machine.snap_mode() != SnapMode::None) {
-                    toplevel_restore_snap(m_grabbed_toplevel);
+                    toplevel_restore_snap(m_grabbed_toplevel, false);
                     const auto& norm = m_grabbed_toplevel->state_machine.geometry().normal_geom;
                     m_grab_geo_x = static_cast<int>(m_cursor->x - (norm.width / 2.0));
                     m_grab_geo_y = static_cast<int>(m_cursor->y - 15);
@@ -9395,26 +9679,36 @@ private:
             double drag_dist = std::hypot(m_cursor->x - m_grab_x, m_cursor->y - m_grab_y);
             if (drag_dist > 8.0) {
                 if (m_grab_xwayland->is_maximized) {
-                    xwayland_set_maximized(m_grab_xwayland, false);
+                    xwayland_set_maximized(m_grab_xwayland, false, false);
                     int32_t rw = m_grab_xwayland->saved_width > 0 ? m_grab_xwayland->saved_width : 800;
                     m_grab_geo_x = static_cast<int>(m_cursor->x - (rw / 2.0));
                     m_grab_geo_y = static_cast<int>(m_cursor->y - 15);
                     m_grab_x = m_cursor->x;
                     m_grab_y = m_cursor->y;
                 } else if (m_grab_xwayland->state_machine.snap_mode() != SnapMode::None) {
+                    AnimationManager::instance().cancel_animation(reinterpret_cast<uint64_t>(m_grab_xwayland));
                     m_grab_xwayland->state_machine.request_restore();
+                    m_grab_xwayland->is_maximized = false;
+                    if (m_grab_xwayland->foreign_handle) {
+                        wlr_foreign_toplevel_handle_v1_set_maximized(m_grab_xwayland->foreign_handle, false);
+                    }
+                    wlr_xwayland_surface_set_maximized(m_grab_xwayland->xsurface, false, false);
                     const auto& norm = m_grab_xwayland->state_machine.geometry().normal_geom;
                     int32_t rw = norm.width > 0 ? norm.width : (m_grab_xwayland->saved_width > 0 ? m_grab_xwayland->saved_width : 800);
                     int32_t rh = norm.height > 0 ? norm.height : (m_grab_xwayland->saved_height > 0 ? m_grab_xwayland->saved_height : 600);
-                    wlr_xwayland_surface_configure(m_grab_xwayland->xsurface, m_grab_xwayland->saved_x, m_grab_xwayland->saved_y, rw, rh);
-                    if (m_grab_xwayland->frame) {
-                        m_grab_xwayland->frame->set_tiled(false);
-                        m_grab_xwayland->frame->update_geometry(rw, rh);
-                    }
                     m_grab_geo_x = static_cast<int>(m_cursor->x - (rw / 2.0));
                     m_grab_geo_y = static_cast<int>(m_cursor->y - 15);
                     m_grab_x = m_cursor->x;
                     m_grab_y = m_cursor->y;
+                    wlr_xwayland_surface_configure(m_grab_xwayland->xsurface, m_grab_geo_x, m_grab_geo_y, rw, rh);
+                    if (m_grab_xwayland->frame) {
+                        m_grab_xwayland->frame->set_maximized(false);
+                        m_grab_xwayland->frame->set_tiled(false);
+                        m_grab_xwayland->frame->update_geometry(rw, rh);
+                    }
+                    if (m_grab_xwayland->scene_tree) {
+                        apply_window_visual_transform_xy(m_grab_xwayland->scene_tree, m_grab_xwayland->frame, 1.0, 1.0, 1.0);
+                    }
                 }
             }
 

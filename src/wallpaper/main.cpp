@@ -211,8 +211,16 @@ static void frac_scale_preferred(void* data, struct wp_fractional_scale_v1*,
         auto [pw, ph] = phys_size(out->logical_w, out->logical_h, scale);
         if (pw != out->phys_w || ph != out->phys_h) {
             out->phys_w = pw; out->phys_h = ph;
-            if (out->buf_a) out->buf_a->resize(pw, ph);
+            out->fade_frame = 0;
+            out->fade_total = 0;
             if (out->buf_b) out->buf_b->resize(pw, ph);
+            if (out->configured && pw > 0 && ph > 0) {
+                std::string path = !out->active_path.empty() ? out->active_path : resolve_wallpaper_path_from_settings();
+                render_and_commit(*out, path);
+                if (g_display) wl_display_flush(g_display);
+            } else if (out->buf_a) {
+                out->buf_a->resize(pw, ph);
+            }
             log::info("[wallpaper] Fractional scale → {:.3f}, phys={}x{}", scale, pw, ph);
         }
     }
@@ -277,9 +285,25 @@ static void output_scale(void* data, struct wl_output*, int32_t factor) {
     // Only apply integer scale if fractional scale protocol is not available
     if (g_frac_scale_mgr != nullptr) return;
     auto* out     = static_cast<OutputSurface*>(data);
-    out->scale    = static_cast<double>(factor);
-    auto [pw, ph] = phys_size(out->logical_w, out->logical_h, out->scale);
-    out->phys_w   = pw; out->phys_h = ph;
+    const double scale = static_cast<double>(std::max(1, factor));
+    if (std::abs(scale - out->scale) < 0.001) return;
+    out->scale    = scale;
+    if (out->logical_w > 0 && out->logical_h > 0) {
+        auto [pw, ph] = phys_size(out->logical_w, out->logical_h, out->scale);
+        if (pw != out->phys_w || ph != out->phys_h) {
+            out->phys_w = pw; out->phys_h = ph;
+            out->fade_frame = 0;
+            out->fade_total = 0;
+            if (out->buf_b) out->buf_b->resize(pw, ph);
+            if (out->configured && pw > 0 && ph > 0) {
+                std::string path = !out->active_path.empty() ? out->active_path : resolve_wallpaper_path_from_settings();
+                render_and_commit(*out, path);
+                if (g_display) wl_display_flush(g_display);
+            } else if (out->buf_a) {
+                out->buf_a->resize(pw, ph);
+            }
+        }
+    }
 }
 
 static void output_done(void*, struct wl_output*) {}

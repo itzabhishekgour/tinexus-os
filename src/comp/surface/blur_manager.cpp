@@ -1215,7 +1215,7 @@ bool BlurManager::composite_output_blur(struct wlr_output* output,
         return false;
     }
     auto it = m_gl->outputs.find(output);
-    if (it == m_gl->outputs.end() || !it->second.valid) {
+    if (it == m_gl->outputs.end()) {
         return false;
     }
 

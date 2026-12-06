@@ -59,20 +59,13 @@ bool node_is_descendant_of(struct wlr_scene_node* node, struct wlr_scene_tree* a
     return false;
 }
 
-bool blur_targets_differ(const std::vector<BlurTargetBox>& a, const std::vector<BlurTargetBox>& b) {
+bool blur_rects_differ(const std::vector<BlurTargetBox>& a, const std::vector<BlurTargetBox>& b) {
     if (a.size() != b.size()) return true;
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i].x != b[i].x || a[i].y != b[i].y ||
             a[i].width != b[i].width || a[i].height != b[i].height ||
-            std::abs(a[i].corner_radius - b[i].corner_radius) > 0.25f ||
-            std::abs(a[i].opacity - b[i].opacity) > 0.005f ||
-            std::abs(a[i].vibrancy - b[i].vibrancy) > 0.01f ||
-            std::abs(a[i].tint_rgba[0] - b[i].tint_rgba[0]) > 0.005f ||
-            std::abs(a[i].tint_rgba[1] - b[i].tint_rgba[1]) > 0.005f ||
-            std::abs(a[i].tint_rgba[2] - b[i].tint_rgba[2]) > 0.005f ||
-            std::abs(a[i].tint_rgba[3] - b[i].tint_rgba[3]) > 0.005f ||
             a[i].radius != b[i].radius ||
-            a[i].is_snap_preview != b[i].is_snap_preview) {
+            (a[i].opacity > 0.001f) != (b[i].opacity > 0.001f)) {
             return true;
         }
     }
@@ -86,7 +79,6 @@ struct OverlayRenderCtx {
     struct wlr_box out_box{};
     int32_t fb_w{0};
     int32_t fb_h{0};
-    std::vector<struct wlr_scene_buffer*> drawn_buffers;
     std::vector<struct wlr_texture*> drawn_textures;
 };
 
@@ -132,7 +124,6 @@ void draw_overlay_buffer_cb(struct wlr_scene_buffer* scene_buf, int sx, int sy, 
     wlr_render_pass_add_texture(ctx->pass, &tex_opts);
     // Keep overlay textures alive until wlr_render_pass_submit(ov_pass) completes
     ctx->drawn_textures.push_back(tex);
-    ctx->drawn_buffers.push_back(scene_buf);
 }
 
 } // namespace
@@ -180,6 +171,7 @@ void TinexusOutput::release_backdrop_resources() {
         m_backdrop_swapchain = nullptr;
     }
     m_prev_blur_targets.clear();
+    m_backdrop_blur_stale = false;
 }
 
 void TinexusOutput::set_destroy_callback(DestroyCallback cb) {
@@ -747,32 +739,47 @@ void TinexusOutput::frame() {
                            WorkspaceManager::instance().has_active_animation() ||
                            (m_delegate && m_delegate->has_active_overlay_animations());
     const bool bd_needs_frame = wlr_scene_output_needs_frame(bd_scene_out);
+    struct wlr_scene* pre_ov_scene = m_delegate ? m_delegate->get_overlay_scene() : m_composite_info.overlay_scene;
+    struct wlr_scene_output* pre_ov_scene_out = pre_ov_scene ? wlr_scene_get_scene_output(pre_ov_scene, m_output) : nullptr;
+    const bool ov_needs_frame = pre_ov_scene_out && wlr_scene_output_needs_frame(pre_ov_scene_out);
     const bool ov_dirty = m_overlay_dirty;
     m_overlay_dirty = false;
 
-    if (!has_anims && !bd_needs_frame && !ov_dirty) {
+    if (!has_anims && !bd_needs_frame && !ov_needs_frame && !ov_dirty) {
         m_last_frame_time = {0, 0};
+        if (m_delegate) {
+            m_delegate->reset_global_anim_clock();
+        }
         return;
     }
 
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
 
-    if (m_last_frame_time.tv_sec != 0) {
-        double dt = (now.tv_sec - m_last_frame_time.tv_sec) +
-                    (now.tv_nsec - m_last_frame_time.tv_nsec) / 1e9;
-        dt = std::min(dt, 0.05);
-        if (dt > 0.0) {
-            if (AnimationManager::instance().has_active_animations()) {
-                AnimationManager::instance().tick(dt);
+    if (has_anims) {
+        const double first_frame_dt = (m_output && m_output->refresh > 0)
+            ? std::clamp(1000.0 / static_cast<double>(m_output->refresh), 1.0 / 240.0, 1.0 / 60.0)
+            : (1.0 / 60.0);
+        if (m_delegate) {
+            m_delegate->step_global_animations(now, first_frame_dt);
+        } else {
+            double dt = first_frame_dt;
+            if (m_last_frame_time.tv_sec != 0 || m_last_frame_time.tv_nsec != 0) {
+                dt = (now.tv_sec - m_last_frame_time.tv_sec) +
+                     (now.tv_nsec - m_last_frame_time.tv_nsec) / 1e9;
+                dt = std::clamp(dt, 0.0, 0.05);
             }
-            if (WorkspaceManager::instance().has_active_animation()) {
-                WorkspaceManager::instance().tick_animation(dt);
-            }
-            if (m_delegate && m_delegate->has_active_overlay_animations()) {
-                m_delegate->step_overlay_animations(dt);
+            if (dt > 0.0) {
+                if (AnimationManager::instance().has_active_animations()) {
+                    AnimationManager::instance().tick(dt);
+                }
+                if (WorkspaceManager::instance().has_active_animation()) {
+                    WorkspaceManager::instance().tick_animation(dt);
+                }
             }
         }
+    } else if (m_delegate) {
+        m_delegate->reset_global_anim_clock();
     }
     m_last_frame_time = now;
 
@@ -814,10 +821,12 @@ void TinexusOutput::frame() {
         bool committed = false;
 
         // 1. Update clean unblurred backdrop swapchain only if backdrop changed or resized
-        if (bd_needs_frame || !m_last_backdrop_buffer ||
+        const bool backdrop_resized = !m_last_backdrop_buffer ||
             m_last_backdrop_buffer->width != m_output->width ||
-            m_last_backdrop_buffer->height != m_output->height) {
+            m_last_backdrop_buffer->height != m_output->height;
+        const bool rects_changed = blur_rects_differ(m_prev_blur_targets, m_composite_info.blur_targets);
 
+        if (bd_needs_frame || backdrop_resized) {
             if (m_last_backdrop_buffer &&
                 (m_last_backdrop_buffer->width != m_output->width ||
                  m_last_backdrop_buffer->height != m_output->height)) {
@@ -841,10 +850,10 @@ void TinexusOutput::frame() {
                     // Expand backdrop damage ring rects by blur kernel radius (~24px) where touching blur surfaces
                     pixman_region32_t expanded_blur_dmg;
                     pixman_region32_init(&expanded_blur_dmg);
-                    bool intersects_blur = false;
+                    bool intersects_blur = backdrop_resized;
                     const float scale = m_output->scale > 0.0f ? m_output->scale : 1.0f;
                     const int32_t pad_px = static_cast<int32_t>(std::ceil(BlurManager::instance().config().radius * scale));
-                    if ((bd_state.committed & WLR_OUTPUT_STATE_DAMAGE) && !m_composite_info.blur_targets.empty()) {
+                    if (!backdrop_resized && (bd_state.committed & WLR_OUTPUT_STATE_DAMAGE) && !m_composite_info.blur_targets.empty()) {
                         BlurManager::expand_damage_near_blur(&bd_state.damage,
                                                              m_composite_info.blur_targets,
                                                              pad_px,
@@ -858,22 +867,39 @@ void TinexusOutput::frame() {
                     }
                     pixman_region32_fini(&expanded_blur_dmg);
 
-                    // Whenever the background/scene backdrop updates on this output, mark blur pyramids stale
-                    // so all translucent surfaces (TopBar, Dock, AuraHub, Launcher, Alt+Tab) refresh cleanly.
-                    BlurManager::instance().invalidate_output(m_output);
-                    if (wlr_renderer_is_gles2(m_renderer) && !m_composite_info.blur_targets.empty()) {
-                        BlurManager::instance().prepare_output_blur(
-                            m_output, m_renderer, m_last_backdrop_buffer,
-                            true, m_composite_info.blur_targets);
+                    if (m_composite_info.blur_targets.empty()) {
+                        BlurManager::instance().invalidate_output(m_output);
+                        m_backdrop_blur_stale = false;
+                    } else if (intersects_blur) {
+                        BlurManager::instance().invalidate_output(m_output);
+                        if (wlr_renderer_is_gles2(m_renderer)) {
+                            BlurManager::instance().prepare_output_blur(
+                                m_output, m_renderer, m_last_backdrop_buffer,
+                                true, m_composite_info.blur_targets);
+                        }
+                        m_backdrop_blur_stale = false;
+                    } else {
+                        const bool was_stale = m_backdrop_blur_stale;
+                        m_backdrop_blur_stale = true;
+                        if (wlr_renderer_is_gles2(m_renderer)) {
+                            const bool dirty = was_stale && rects_changed;
+                            if (BlurManager::instance().prepare_output_blur(
+                                    m_output, m_renderer, m_last_backdrop_buffer,
+                                    dirty, m_composite_info.blur_targets) && dirty) {
+                                m_backdrop_blur_stale = false;
+                            }
+                        }
                     }
                 }
                 wlr_output_state_finish(&bd_state);
             }
         } else if (wlr_renderer_is_gles2(m_renderer) && !m_composite_info.blur_targets.empty() && m_last_backdrop_buffer) {
-            const bool geom_changed = blur_targets_differ(m_prev_blur_targets, m_composite_info.blur_targets);
-            if (geom_changed) {
-                BlurManager::instance().prepare_output_blur(
-                    m_output, m_renderer, m_last_backdrop_buffer, true, m_composite_info.blur_targets);
+            if (rects_changed) {
+                const bool dirty = m_backdrop_blur_stale;
+                if (BlurManager::instance().prepare_output_blur(
+                        m_output, m_renderer, m_last_backdrop_buffer, dirty, m_composite_info.blur_targets) && dirty) {
+                    m_backdrop_blur_stale = false;
+                }
             }
         }
         m_prev_blur_targets = m_composite_info.blur_targets;
@@ -988,9 +1014,6 @@ void TinexusOutput::frame() {
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
-                }
-                for (auto* sb : ov_ctx.drawn_buffers) {
-                    wlr_scene_buffer_send_frame_done(sb, &now);
                 }
             } else {
                 wlr_scene_output_commit(bd_scene_out, nullptr);

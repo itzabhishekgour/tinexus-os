@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <iostream>
@@ -52,25 +53,34 @@ int main(int argc, char* argv[]) {
     const QString socketName = QStringLiteral("tinexus-launcher-single");
 
     tinexus::common::RuntimePaths::ensure_runtime_dir();
+    if (!qEnvironmentVariableIsSet("XDG_RUNTIME_DIR") || qEnvironmentVariable("XDG_RUNTIME_DIR").isEmpty()) {
+        qputenv("XDG_RUNTIME_DIR", QByteArray::fromStdString(tinexus::common::RuntimePaths::get_user_runtime_dir()));
+    }
     std::string lock_path = tinexus::common::RuntimePaths::get_app_lock_path("tinexus-launcher");
     int lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock_fd >= 0) {
         int res = ::flock(lock_fd, LOCK_EX | LOCK_NB);
         if (res != 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
             // Existing primary instance is running -> signal it via UNIX domain socket and exit
-            const char* rundir = getenv("XDG_RUNTIME_DIR");
-            std::string sock_path = rundir ? (std::string(rundir) + "/tinexus-launcher-single") : "/tmp/tinexus-launcher-single";
-            int s = ::socket(AF_UNIX, SOCK_STREAM, 0);
-            if (s >= 0) {
-                struct sockaddr_un addr{};
-                addr.sun_family = AF_UNIX;
-                std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
-                if (::connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                    const char* msg = "toggle\n";
-                    ssize_t wres = ::write(s, msg, std::strlen(msg));
-                    (void)wres;
+            std::vector<std::string> sock_candidates = {
+                tinexus::common::RuntimePaths::get_user_runtime_dir() + "/tinexus-launcher-single",
+                tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single"
+            };
+            for (const auto& sock_path : sock_candidates) {
+                int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (s >= 0) {
+                    struct sockaddr_un addr{};
+                    addr.sun_family = AF_UNIX;
+                    std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
+                    if (::connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                        const char* msg = "toggle\n";
+                        ssize_t wres = ::write(s, msg, std::strlen(msg));
+                        (void)wres;
+                        ::close(s);
+                        break;
+                    }
+                    ::close(s);
                 }
-                ::close(s);
             }
             ::close(lock_fd);
             tinexus::log::info("[Launcher] Existing instance detected via flock; sent toggle request and exiting.");
@@ -102,17 +112,12 @@ int main(int argc, char* argv[]) {
     // Bind single-instance control socket immediately after acquiring flock so early Ctrl+K
     // triggers during QML/desktop startup are queued cleanly instead of silently dropped.
     QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
     QLocalServer::removeServer(socketName);
     if (server.listen(socketName)) {
         std::string full_path = server.fullServerName().toStdString();
-        ::chmod(full_path.c_str(), 0666);
-        if (full_path != "/tmp/tinexus-launcher-single") {
-            ::unlink("/tmp/tinexus-launcher-single");
-            if (::symlink(full_path.c_str(), "/tmp/tinexus-launcher-single") != 0) {
-                tinexus::log::warn("[Launcher] Failed to create /tmp/tinexus-launcher-single symlink: {}", std::strerror(errno));
-            }
-        }
-        tinexus::log::info("[Launcher] Listening early on socket '{}' (mode 0666)", full_path);
+        ::chmod(full_path.c_str(), 0600);
+        tinexus::log::info("[Launcher] Listening early on socket '{}' (mode 0600)", full_path);
 
         QObject::connect(&server, &QLocalServer::newConnection, [&server, &window, &pendingToggle]() {
             while (auto* client = server.nextPendingConnection()) {
@@ -126,9 +131,8 @@ int main(int argc, char* argv[]) {
                             QMetaObject::invokeMethod(window, "dismissLauncher", Qt::QueuedConnection);
                         } else {
                             QMetaObject::invokeMethod(window, "openLauncher", Qt::QueuedConnection);
-                            window->show();
-                            window->raise();
-                            window->requestActivate();
+                            QMetaObject::invokeMethod(window, "raise", Qt::QueuedConnection);
+                            QMetaObject::invokeMethod(window, "requestActivate", Qt::QueuedConnection);
                         }
                     }
                     client->disconnectFromServer();

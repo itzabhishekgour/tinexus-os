@@ -67,8 +67,10 @@ bool TrashManager::move_to_trash(const std::filesystem::path& file_path, std::fi
     if (info_file.is_open()) {
         info_file << "[Trash Info]\nPath=" << std::filesystem::absolute(file_path).string() << "\nDeletionDate=";
         auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+        std::tm local_tm{};
+        localtime_r(&now, &local_tm);
         char time_buf[64];
-        std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
+        std::strftime(time_buf, sizeof(time_buf), "%Y-%m-%dT%H:%M:%S", &local_tm);
         info_file << time_buf << "\n";
         info_file.close();
     }
@@ -84,7 +86,8 @@ bool TrashManager::restore_from_trash(const std::string& trash_item_name) {
     auto info_path = trash_dir / "info" / (trash_item_name + ".trashinfo");
 
     std::error_code ec;
-    if (!std::filesystem::exists(files_path, ec)) return false;
+    auto src_st = std::filesystem::symlink_status(files_path, ec);
+    if (ec || src_st.type() == std::filesystem::file_type::not_found) return false;
 
     // Read original path from .trashinfo
     std::ifstream info_file(info_path);
@@ -102,15 +105,37 @@ bool TrashManager::restore_from_trash(const std::string& trash_item_name) {
 
     if (orig_path_str.empty()) return false;
 
+    std::filesystem::path restore_target(orig_path_str);
     // Ensure parent directory exists
-    std::filesystem::create_directories(std::filesystem::path(orig_path_str).parent_path(), ec);
+    std::filesystem::create_directories(restore_target.parent_path(), ec);
 
-    std::filesystem::rename(files_path, orig_path_str, ec);
+    // Never silently overwrite an existing file or symlink at the restore destination
+    auto dst_st = std::filesystem::symlink_status(restore_target, ec);
+    if (!ec && dst_st.type() != std::filesystem::file_type::not_found) {
+        const std::string stem = restore_target.stem().string();
+        const std::string ext = restore_target.has_extension() ? restore_target.extension().string() : "";
+        const std::filesystem::path parent = restore_target.parent_path();
+        for (int attempt = 1; attempt < 10000; ++attempt) {
+            std::string suffix = (attempt == 1)
+                ? " (Restored)"
+                : (" (Restored " + std::to_string(attempt) + ")");
+            std::filesystem::path cand = parent / (stem + suffix + ext);
+            auto st = std::filesystem::symlink_status(cand, ec);
+            if (ec == std::errc::no_such_file_or_directory ||
+                (!ec && st.type() == std::filesystem::file_type::not_found)) {
+                restore_target = std::move(cand);
+                break;
+            }
+        }
+    }
+
+    ec.clear();
+    std::filesystem::rename(files_path, restore_target, ec);
     if (ec) {
         // Cross-filesystem fallback on restore
         ec.clear();
         auto opts = std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks;
-        std::filesystem::copy(files_path, orig_path_str, opts, ec);
+        std::filesystem::copy(files_path, restore_target, opts, ec);
         if (ec) {
             log::error("TrashManager: Failed to restore '{}' across device: {}", trash_item_name, ec.message());
             return false;
@@ -119,7 +144,7 @@ bool TrashManager::restore_from_trash(const std::string& trash_item_name) {
     }
 
     std::filesystem::remove(info_path, ec);
-    log::info("TrashManager: Restored '{}' from trash to '{}'", trash_item_name, orig_path_str);
+    log::info("TrashManager: Restored '{}' from trash to '{}'", trash_item_name, restore_target.string());
     return true;
 }
 

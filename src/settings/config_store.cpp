@@ -152,7 +152,30 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
 bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path) {
     log::info("ConfigStore: Executing atomic TOML write to '{}'...", config_path.string());
 
-    std::filesystem::create_directories(config_path.parent_path());
+    std::error_code ec;
+    const auto parent = config_path.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            log::error("ConfigStore: Failed to create config dir '{}': {}", parent.string(), ec.message());
+            return false;
+        }
+    }
+
+    auto escape_toml = [](const std::string& raw) {
+        std::string escaped;
+        escaped.reserve(raw.size());
+        for (char c : raw) {
+            if (c == '\\' || c == '"') {
+                escaped.push_back('\\');
+            } else if (c == '\n' || c == '\r') {
+                continue;
+            }
+            escaped.push_back(c);
+        }
+        return escaped;
+    };
+
     auto tmp_path = config_path.string() + ".tmp";
 
     std::ofstream out(tmp_path, std::ios::trunc);
@@ -165,12 +188,12 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "accent_index = " << m_settings.accent_index << "\n"
         << "font_size_idx = " << m_settings.font_size_idx << "\n"
         << "selected_wallpaper_idx = " << m_settings.selected_wallpaper_idx << "\n"
-        << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
-        << "wallpaper_light_path = \"" << m_settings.wallpaper_light_path << "\"\n"
-        << "wallpaper_dark_path = \"" << m_settings.wallpaper_dark_path << "\"\n"
-        << "theme_mode = \"" << m_settings.theme << "\"\n"
+        << "wallpaper_path = \"" << escape_toml(m_settings.wallpaper_path) << "\"\n"
+        << "wallpaper_light_path = \"" << escape_toml(m_settings.wallpaper_light_path) << "\"\n"
+        << "wallpaper_dark_path = \"" << escape_toml(m_settings.wallpaper_dark_path) << "\"\n"
+        << "theme_mode = \"" << escape_toml(m_settings.theme) << "\"\n"
         << "display_scale_idx = " << m_settings.display_scale_idx << "\n"
-        << "resolution = \"" << m_settings.resolution << "\"\n"
+        << "resolution = \"" << escape_toml(m_settings.resolution) << "\"\n"
         << "refresh_mhz = " << m_settings.refresh_mhz << "\n"
         << "night_light = " << (m_settings.night_light ? "true" : "false") << "\n"
         << "night_light_temp = " << m_settings.night_light_temp << "\n"
@@ -186,22 +209,22 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "guard_enabled = " << (m_settings.guard_enabled ? "true" : "false") << "\n"
         << "sandbox_enabled = " << (m_settings.sandbox_enabled ? "true" : "false") << "\n\n"
         << "[appearance]\n"
-        << "theme = \"" << m_settings.theme << "\"\n"
-        << "accent_color = \"" << m_settings.accent_color << "\"\n"
+        << "theme = \"" << escape_toml(m_settings.theme) << "\"\n"
+        << "accent_color = \"" << escape_toml(m_settings.accent_color) << "\"\n"
         << "font_size_idx = " << m_settings.font_size_idx << "\n"
         << "blur_opacity = " << m_settings.blur_opacity << "\n\n"
         << "[personalization]\n"
-        << "wallpaper_path = \"" << m_settings.wallpaper_path << "\"\n"
-        << "wallpaper_light_path = \"" << m_settings.wallpaper_light_path << "\"\n"
-        << "wallpaper_dark_path = \"" << m_settings.wallpaper_dark_path << "\"\n"
-        << "wallpaper_mode = \"" << m_settings.wallpaper_mode << "\"\n"
+        << "wallpaper_path = \"" << escape_toml(m_settings.wallpaper_path) << "\"\n"
+        << "wallpaper_light_path = \"" << escape_toml(m_settings.wallpaper_light_path) << "\"\n"
+        << "wallpaper_dark_path = \"" << escape_toml(m_settings.wallpaper_dark_path) << "\"\n"
+        << "wallpaper_mode = \"" << escape_toml(m_settings.wallpaper_mode) << "\"\n"
         << "selected_wallpaper_idx = " << m_settings.selected_wallpaper_idx << "\n\n"
         << "[wallpaper]\n"
-        << "path = \"" << m_settings.wallpaper_path << "\"\n"
-        << "mode = \"" << m_settings.wallpaper_mode << "\"\n\n"
+        << "path = \"" << escape_toml(m_settings.wallpaper_path) << "\"\n"
+        << "mode = \"" << escape_toml(m_settings.wallpaper_mode) << "\"\n\n"
         << "[display]\n"
         << "scale = " << m_settings.display_scale << "\n"
-        << "resolution = \"" << m_settings.resolution << "\"\n\n"
+        << "resolution = \"" << escape_toml(m_settings.resolution) << "\"\n\n"
         << "[dock]\n"
         << "dock_icon_size = " << m_settings.dock_icon_size << "\n"
         << "dock_magnification = " << (m_settings.dock_magnification ? "true" : "false") << "\n"
@@ -209,19 +232,26 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "dock_auto_hide = " << (m_settings.dock_auto_hide ? "true" : "false") << "\n"
         << "dock_show_indicators = " << (m_settings.dock_show_indicators ? "true" : "false") << "\n";
     out.flush();
+    if (out.fail()) {
+        out.close();
+        std::filesystem::remove(tmp_path, ec);
+        log::error("ConfigStore: Failed writing temp config file '{}'", tmp_path);
+        return false;
+    }
+    out.close();
 
     // Flush OS file buffers via fsync
-    int fd = open(tmp_path.c_str(), O_WRONLY);
+    int fd = open(tmp_path.c_str(), O_RDONLY);
     if (fd != -1) {
         fsync(fd);
         close(fd);
     }
-    out.close();
 
     // Atomic rename
-    std::error_code ec;
     std::filesystem::rename(tmp_path, config_path, ec);
     if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp_path, rm_ec);
         log::error("ConfigStore: Atomic rename failed: {}", ec.message());
         return false;
     }

@@ -100,7 +100,7 @@ Item {
                     width: 13
                     height: 13
                     source: "image://icon/view-app-grid-symbolic?color=" +
-                            ((appsPill.gridOpen || appsMouse.containsMouse) ? root.acc.primary : root.pal.textPrimary)
+                            encodeURIComponent((appsPill.gridOpen || appsMouse.containsMouse) ? root.acc.primary : root.pal.textPrimary)
                     fillMode: Image.PreserveAspectFit
                     anchors.verticalCenter: parent.verticalCenter
                 }
@@ -246,7 +246,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/display-brightness-symbolic?color=" +
-                        (briMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
+                        encodeURIComponent(briMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -284,7 +284,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/" + volTrigger.volIcon + "?color=" +
-                        (volMouse.containsMouse ? root.acc.primary : (volTrigger.isMuted ? root.pal.error : root.pal.textPrimary))
+                        encodeURIComponent(volMouse.containsMouse ? root.acc.primary : (volTrigger.isMuted ? root.pal.error : root.pal.textPrimary))
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -441,7 +441,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/" + wifiTrigger.wifiIcon + "?color=" +
-                        (wifiMouse.containsMouse ? root.acc.primary : (wifiTrigger.connected ? root.pal.textPrimary : root.pal.textDisabled))
+                        encodeURIComponent(wifiMouse.containsMouse ? root.acc.primary : (wifiTrigger.connected ? root.pal.textPrimary : root.pal.textDisabled))
                 fillMode: Image.PreserveAspectFit
             }
 
@@ -474,7 +474,7 @@ Item {
                 width: 16
                 height: 16
                 source: "image://icon/preferences-system-notifications-symbolic?color=" +
-                        (notifMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
+                        encodeURIComponent(notifMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                 fillMode: Image.PreserveAspectFit
             }
 

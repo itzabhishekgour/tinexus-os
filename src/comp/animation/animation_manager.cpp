@@ -77,16 +77,15 @@ void AnimationManager::tick(double dt) {
                 }
             } else {
                 const double t = anim.spring_progress.value;
-                const double t_clamped = std::clamp(t, 0.0, 1.0);
-                anim.current_geom.x = anim.start_geom.x + static_cast<int32_t>(std::round((anim.target_geom.x - anim.start_geom.x) * t_clamped));
-                anim.current_geom.y = anim.start_geom.y + static_cast<int32_t>(std::round((anim.target_geom.y - anim.start_geom.y) * t_clamped));
-                anim.current_geom.width = anim.start_geom.width + static_cast<int32_t>(std::round((anim.target_geom.width - anim.start_geom.width) * t_clamped));
-                anim.current_geom.height = anim.start_geom.height + static_cast<int32_t>(std::round((anim.target_geom.height - anim.start_geom.height) * t_clamped));
+                anim.current_geom.x = anim.start_geom.x + static_cast<int32_t>(std::round((anim.target_geom.x - anim.start_geom.x) * t));
+                anim.current_geom.y = anim.start_geom.y + static_cast<int32_t>(std::round((anim.target_geom.y - anim.start_geom.y) * t));
+                anim.current_geom.width = std::max(1, anim.start_geom.width + static_cast<int32_t>(std::round((anim.target_geom.width - anim.start_geom.width) * t)));
+                anim.current_geom.height = std::max(1, anim.start_geom.height + static_cast<int32_t>(std::round((anim.target_geom.height - anim.start_geom.height) * t)));
 
                 anim.current_opacity = std::clamp(
-                    anim.start_opacity + (anim.target_opacity - anim.start_opacity) * t_clamped,
+                    anim.start_opacity + (anim.target_opacity - anim.start_opacity) * t,
                     0.0, 1.0);
-                anim.current_scale = std::max(0.05, anim.start_scale + (anim.target_scale - anim.start_scale) * t_clamped);
+                anim.current_scale = std::max(0.05, anim.start_scale + (anim.target_scale - anim.start_scale) * t);
 
                 if (anim.on_step) {
                     anim.on_step(anim);

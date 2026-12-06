@@ -101,6 +101,9 @@ void DockWindow::setRestInTrayVisible(bool visible) {
     applyExclusiveZone(0);
 
     if (m_restInTrayVisible) {
+        if (auto* trayTeardown = findChild<QTimer*>(QStringLiteral("restInTrayHideTeardownTimer"))) {
+            trayTeardown->stop();
+        }
         if (m_tripwireWindow) {
             const bool needTripwire =
                 m_restInTrayVisible &&
@@ -133,14 +136,39 @@ void DockWindow::setRestInTrayVisible(bool visible) {
         if (m_tripwireWindow) {
             m_tripwireWindow->hide();
         }
+        auto* trayTeardown = findChild<QTimer*>(QStringLiteral("restInTrayHideTeardownTimer"));
+        if (!trayTeardown) {
+            trayTeardown = new QTimer(this);
+            trayTeardown->setObjectName(QStringLiteral("restInTrayHideTeardownTimer"));
+            trayTeardown->setSingleShot(true);
+            QObject::connect(trayTeardown, &QTimer::timeout, this, [this]() {
+                if (!m_restInTrayVisible) {
+                    emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
+                    if (m_mainWindow) {
+                        static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
+                        m_mainWindow->setMask(kEmptyInputMask);
+                        if (m_mainWindow->isVisible()) {
+                            m_mainWindow->setVisible(false);
+                        }
+                    }
+                }
+            });
+        }
         if (m_mainWindow) {
             static const QRegion kEmptyInputMask(QRect(-16, -16, 1, 1));
             m_mainWindow->setMask(kEmptyInputMask);
-            if (m_mainWindow->isVisible()) {
-                m_mainWindow->setVisible(false);
+            if (m_mainWindow->isVisible() && m_autoHideState != AutoHideState::Hidden) {
+                trayTeardown->start(195);
+            } else {
+                trayTeardown->stop();
+                if (m_mainWindow->isVisible()) {
+                    m_mainWindow->setVisible(false);
+                }
+                emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
             }
+        } else {
+            emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
         }
-        emit blurRegionUpdated(0, 0, 0, 0, 0.0, false);
     }
     emit restInTrayVisibleChanged(m_restInTrayVisible);
 }
@@ -409,7 +437,11 @@ void DockWindow::updateInputRegion(int x, int y, int width, int height) {
 
 void DockWindow::updateBlurRegion(int x, int y, int width, int height, double cornerRadius, bool visible) {
     const auto* teardownTimer = findChild<QTimer*>(QStringLiteral("dockHideTeardownTimer"));
-    const bool allowDuringHideAnim = (m_autoHideState != AutoHideState::Hidden) || (teardownTimer && teardownTimer->isActive());
+    const auto* trayTeardown = findChild<QTimer*>(QStringLiteral("restInTrayHideTeardownTimer"));
+    const bool allowDuringHideAnim =
+        ((!m_restInTrayMode || m_restInTrayVisible) && m_autoHideState != AutoHideState::Hidden) ||
+        (teardownTimer && teardownTimer->isActive()) ||
+        (trayTeardown && trayTeardown->isActive());
     emit blurRegionUpdated(x, y, width, height, cornerRadius,
                            visible && allowDuringHideAnim && width > 0 && height > 0);
 }

@@ -14,7 +14,7 @@ Window {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    color: pal.bgCanvas
+    color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     property bool showPassword: false
@@ -77,6 +77,14 @@ Window {
             event.accepted = true;
         }
 
+        // ── Solid Canvas Fallback Behind Wallpaper/Glass ────────────
+        Rectangle {
+            anchors.fill: parent
+            z: -2
+            color: rootWindow.pal.bgCanvas
+            opacity: lockWallpaper.status === Image.Ready ? 0.0 : 1.0
+        }
+
         // ── Full-Screen Wallpaper Backdrop (Dynamic Dark/Light Synced) ──
         Image {
             id: lockWallpaper
@@ -123,8 +131,8 @@ Window {
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
             function onUnlockSuccess() {
-                rootWindow.opacity = 0.0;
-                exitTimer.start();
+                rootItem.opacity = 0.0;
+                exitTimer.restart();
             }
             function onAuthFailedChanged() {
                 if (bridge.authFailed) {
@@ -137,7 +145,7 @@ Window {
 
         Timer {
             id: exitTimer
-            interval: 350
+            interval: 360
             onTriggered: Qt.quit()
         }
 

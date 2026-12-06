@@ -292,6 +292,52 @@ void test_frame_suppression_on_idle() {
     std::cout << "[PASS] test_frame_suppression_on_idle" << std::endl;
 }
 
+// 9. Spring overshoot is preserved (not clamped at 1.0) while opacity stays in [0, 1]
+void test_spring_overshoot_and_settle() {
+    auto& mgr = AnimationManager::instance();
+    mgr.cancel_all();
+
+    bool completed = false;
+    double max_scale_seen = 0.0;
+    double max_opacity_seen = 0.0;
+    int32_t max_width_seen = 0;
+
+    WindowAnimation anim;
+    anim.window_id = 777;
+    anim.type = WindowAnimationType::Open;
+    anim.use_spring = true;
+    anim.spring_stiffness = 420.0;
+    anim.spring_damping = 24.0; // Underdamped to guarantee measurable overshoot > 1.0
+    anim.start_geom = WindowBox{100, 100, 500, 400};
+    anim.target_geom = WindowBox{100, 100, 1000, 800};
+    anim.start_opacity = 0.0;
+    anim.target_opacity = 1.0;
+    anim.start_scale = 0.90;
+    anim.target_scale = 1.0;
+    anim.on_step = [&](const WindowAnimation& a) {
+        max_scale_seen = std::max(max_scale_seen, a.current_scale);
+        max_opacity_seen = std::max(max_opacity_seen, a.current_opacity);
+        max_width_seen = std::max(max_width_seen, a.current_geom.width);
+    };
+    anim.on_complete = [&](const WindowAnimation& a) {
+        completed = true;
+        assert(a.current_geom == anim.target_geom);
+        assert(std::abs(a.current_scale - 1.0) < 1e-6);
+        assert(std::abs(a.current_opacity - 1.0) < 1e-6);
+    };
+
+    mgr.start_animation(anim);
+    for (int i = 0; i < 200 && !completed; ++i) {
+        mgr.tick(0.016);
+    }
+
+    assert(completed);
+    assert(max_scale_seen > 1.001);
+    assert(max_width_seen > 1000);
+    assert(max_opacity_seen <= 1.0 + 1e-9);
+    std::cout << "[PASS] test_spring_overshoot_and_settle" << std::endl;
+}
+
 int main() {
     std::cout << "=== Running AnimationManager Tests ===" << std::endl;
     test_animation_starts_correctly();
@@ -302,6 +348,7 @@ int main() {
     test_multiple_simultaneous_animations();
     test_simulated_refresh_rates();
     test_frame_suppression_on_idle();
+    test_spring_overshoot_and_settle();
     std::cout << "=== All AnimationManager Tests PASSED ===" << std::endl;
     return 0;
 }

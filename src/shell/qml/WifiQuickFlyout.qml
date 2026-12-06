@@ -152,7 +152,7 @@ Item {
                         sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
                         opacity: (typeof bridge !== "undefined" && bridge.wifiScanning) ? 0.95 : 0.78
-                        source: "image://icon/view-refresh-symbolic?color=" + root.pal.textPrimary
+                        source: "image://icon/view-refresh-symbolic?color=" + encodeURIComponent(root.pal.textPrimary)
 
                         RotationAnimation on rotation {
                             from: 0
@@ -235,7 +235,7 @@ Item {
                         sourceSize.width: 28
                         sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/network-wired-symbolic?color=" + root.pal.success
+                        source: "image://icon/network-wired-symbolic?color=" + encodeURIComponent(root.pal.success)
                     }
 
                     Text {
@@ -281,7 +281,7 @@ Item {
                             sourceSize.width: 34
                             sourceSize.height: 34
                             fillMode: Image.PreserveAspectFit
-                            source: "image://icon/" + root.iconForBars(typeof bridge !== "undefined" ? bridge.networkBars : 4) + "?color=" + root.acc.btn_text
+                            source: "image://icon/" + root.iconForBars(typeof bridge !== "undefined" ? bridge.networkBars : 4) + "?color=" + encodeURIComponent(root.acc.btn_text)
                         }
                     }
 
@@ -365,7 +365,7 @@ Item {
                                 sourceSize.width: 24
                                 sourceSize.height: 24
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/user-trash-symbolic?color=" + (forgetMouse.containsMouse ? root.pal.error : root.pal.textSecondary)
+                                source: "image://icon/user-trash-symbolic?color=" + encodeURIComponent(forgetMouse.containsMouse ? root.pal.error : root.pal.textSecondary)
                             }
 
                             MouseArea {
@@ -483,7 +483,7 @@ Item {
                                     sourceSize.width: 30
                                     sourceSize.height: 30
                                     fillMode: Image.PreserveAspectFit
-                                    source: "image://icon/" + sigIcon + "?color=" + root.pal.textPrimary
+                                    source: "image://icon/" + sigIcon + "?color=" + encodeURIComponent(root.pal.textPrimary)
                                 }
                             }
 
@@ -521,7 +521,7 @@ Item {
                                 visible: modelData.secured === true
                                 opacity: 0.65
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/changes-prevent-symbolic?color=" + root.pal.textSecondary
+                                source: "image://icon/changes-prevent-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
                             }
                         }
 
@@ -628,7 +628,7 @@ Item {
                                     sourceSize.height: 28
                                     fillMode: Image.PreserveAspectFit
                                     opacity: root.showPassword ? 0.95 : 0.65
-                                    source: "image://icon/" + (root.showPassword ? "view-conceal-symbolic" : "view-reveal-symbolic") + "?color=" + root.pal.textPrimary
+                                    source: "image://icon/" + (root.showPassword ? "view-conceal-symbolic" : "view-reveal-symbolic") + "?color=" + encodeURIComponent(root.pal.textPrimary)
                                 }
 
                                 MouseArea {
@@ -852,7 +852,7 @@ Item {
                         sourceSize.width: 28
                         sourceSize.height: 28
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/preferences-system-network-symbolic?color=" + root.acc.primary
+                        source: "image://icon/preferences-system-network-symbolic?color=" + encodeURIComponent(root.acc.primary)
                     }
 
                     Text {

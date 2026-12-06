@@ -66,7 +66,7 @@ Item {
 
                         Image {
                             anchors.centerIn: parent
-                            source: "image://icon/media-optical-audio-symbolic?color=" + root.acc.primary
+                            source: "image://icon/media-optical-audio-symbolic?color=" + encodeURIComponent(root.acc.primary)
                             width: 20
                             height: 20
                             fillMode: Image.PreserveAspectFit
@@ -186,7 +186,7 @@ Item {
                             width: 14
                             height: 14
                             source: "image://icon/media-skip-backward-symbolic?color=" +
-                                    (prevMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
+                                    encodeURIComponent(prevMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -216,7 +216,7 @@ Item {
                             height: 14
                             source: (root.mediaPlaying
                                      ? "image://icon/media-playback-pause-symbolic?color="
-                                     : "image://icon/media-playback-start-symbolic?color=") + root.acc.btn_text
+                                     : "image://icon/media-playback-start-symbolic?color=") + encodeURIComponent(root.acc.btn_text)
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -243,7 +243,7 @@ Item {
                             width: 14
                             height: 14
                             source: "image://icon/media-skip-forward-symbolic?color=" +
-                                    (nextMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
+                                    encodeURIComponent(nextMouse.containsMouse ? root.acc.primary : root.pal.textPrimary)
                             fillMode: Image.PreserveAspectFit
                         }
 
@@ -270,7 +270,7 @@ Item {
                             width: 10
                             height: 10
                             source: "image://icon/window-close-symbolic?color=" +
-                                    (closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
+                                    encodeURIComponent(closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
                             fillMode: Image.PreserveAspectFit
                         }
 

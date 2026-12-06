@@ -68,6 +68,7 @@ private:
 
     QQuickWindow* m_window{nullptr};
     QTimer m_hideTimer;
+    QTimer m_closeTimer;
     bool m_isOpen{false};
     bool m_popupHovered{false};
 

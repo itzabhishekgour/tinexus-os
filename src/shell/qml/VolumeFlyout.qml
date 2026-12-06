@@ -69,8 +69,8 @@ Item {
                         height: 16
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/" + (typeof bridge !== "undefined" && (bridge.soundMuted || root.localVolume === 0)
-                                ? ("audio-volume-muted-symbolic?color=" + root.pal.error)
-                                : ("audio-volume-high-symbolic?color=" + root.accentHex))
+                                ? ("audio-volume-muted-symbolic?color=" + encodeURIComponent(root.pal.error))
+                                : ("audio-volume-high-symbolic?color=" + encodeURIComponent(root.accentHex)))
                     }
 
                     MouseArea {
@@ -146,7 +146,7 @@ Item {
                         fillMode: Image.PreserveAspectFit
                         source: "image://icon/" + (typeof bridge !== "undefined" && (bridge.soundMuted || root.localVolume === 0)
                                 ? "audio-volume-muted-symbolic"
-                                : "audio-volume-medium-symbolic") + "?color=" + root.acc.btn_text
+                                : "audio-volume-medium-symbolic") + "?color=" + encodeURIComponent(root.acc.btn_text)
                     }
 
                     // Smooth Circular Knob at Fill Edge
@@ -221,7 +221,7 @@ Item {
                         sourceSize.width: 14
                         sourceSize.height: 14
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/audio-speakers-symbolic?color=" + root.accentHex
+                        source: "image://icon/audio-speakers-symbolic?color=" + encodeURIComponent(root.accentHex)
                     }
 
                     Text {

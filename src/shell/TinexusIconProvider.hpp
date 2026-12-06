@@ -104,7 +104,7 @@ public:
         QString cleanName = id;
         QString colorParam;
         QString revParam;
-        int queryIdx = cleanName.indexOf(QLatin1Char('?'));
+        const qsizetype queryIdx = cleanName.indexOf(QLatin1Char('?'));
         if (queryIdx >= 0) {
             QString queryStr = cleanName.mid(queryIdx + 1);
             cleanName = cleanName.left(queryIdx);

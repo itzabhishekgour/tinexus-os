@@ -54,6 +54,22 @@ void test_freedesktop_trash_compliance() {
     assert(trash.restore_from_trash("test_trash_file.tmp"));
     assert(std::filesystem::exists(temp_file));
 
+    // Verify restore_from_trash does NOT overwrite an existing file at original path
+    assert(trash.move_to_trash(temp_file));
+    {
+        std::ofstream blocker(temp_file);
+        blocker << "Existing file must survive";
+    }
+    assert(trash.restore_from_trash("test_trash_file.tmp"));
+    auto restored_copy = std::filesystem::current_path() / "test_trash_file (Restored).tmp";
+    assert(std::filesystem::exists(restored_copy));
+    {
+        std::ifstream check_blocker(temp_file);
+        std::string content;
+        std::getline(check_blocker, content);
+        assert(content == "Existing file must survive");
+    }
+    std::filesystem::remove(restored_copy);
     std::filesystem::remove(temp_file);
     std::cout << "[PASS] test_freedesktop_trash_compliance\n";
 }

@@ -219,12 +219,12 @@ bool TinexusServer::initialize() {
     setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
     log::info("TinexusServer: WAYLAND_DISPLAY={}", m_display_socket);
 
-    // Verify socket file existence on disk and grant read/write access
+    // Verify socket file existence on disk and restrict permissions to owner (XDG_RUNTIME_DIR is 0700)
     std::string verified_sock_path = std::string(xdg_runtime) + "/" + m_display_socket;
     struct stat st_sock{};
     if (stat(verified_sock_path.c_str(), &st_sock) == 0) {
-        chmod(verified_sock_path.c_str(), 0666);
-        log::info("TinexusServer: Verified Wayland socket at '{}' (mode=0666)", verified_sock_path);
+        chmod(verified_sock_path.c_str(), 0600);
+        log::info("TinexusServer: Verified Wayland socket at '{}' (mode=0600)", verified_sock_path);
     } else {
         log::warn("TinexusServer: Socket stat check on '{}' returned: {}", verified_sock_path, strerror(errno));
     }
@@ -257,8 +257,10 @@ bool TinexusServer::initialize() {
                     pid_t grandchild = fork();
                     if (grandchild < 0) { _exit(1); }
                     if (grandchild == 0) {
-                        // Close inherited file descriptors (3..255) to prevent socket/DRM leaks
-                        for (int fd = 3; fd < 256; ++fd) {
+                        // Close inherited file descriptors to prevent socket/DRM leaks
+                        long open_max = ::sysconf(_SC_OPEN_MAX);
+                        int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
+                        for (int fd = 3; fd < max_fd; ++fd) {
                             ::close(fd);
                         }
                         std::string rundir_str;
@@ -308,7 +310,32 @@ bool TinexusServer::initialize() {
                     pid_t grandchild = fork();
                     if (grandchild < 0) { _exit(1); }
                     if (grandchild == 0) {
+                        // Close inherited file descriptors to prevent socket/DRM leaks
+                        long open_max = ::sysconf(_SC_OPEN_MAX);
+                        int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
+                        for (int fd = 3; fd < max_fd; ++fd) {
+                            ::close(fd);
+                        }
+                        std::string rundir_str;
+                        const char* rundir = getenv("XDG_RUNTIME_DIR");
+                        if (!rundir || !*rundir) {
+                            rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
+                            rundir = rundir_str.c_str();
+                        }
+                        setenv("XDG_RUNTIME_DIR", rundir, 1);
                         setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
+                        setenv("QT_QPA_PLATFORM", "wayland", 1);
+                        setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
+                        setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
+                        setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
+                        setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
+                        const char* home = std::getenv("HOME");
+                        if (home) {
+                            std::string lib_path = std::string(home) + "/tinexus/build/debug/src/common";
+                            const char* old_ld = std::getenv("LD_LIBRARY_PATH");
+                            std::string new_ld = old_ld ? lib_path + ":" + old_ld : lib_path;
+                            setenv("LD_LIBRARY_PATH", new_ld.c_str(), 0);
+                        }
                         setsid();
                         execlp("tinexus-lock", "tinexus-lock", nullptr);
                         execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);

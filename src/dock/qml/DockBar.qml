@@ -29,7 +29,9 @@ Window {
     readonly property real trayWidth: (typeof bridge !== "undefined" && bridge)
         ? (bridge.restInTrayWidth > 0 ? bridge.restInTrayWidth : (bridge.minimizedGroupCount > 0 ? Math.min(width - 48.0, bridge.minimizedGroupCount * (chipHeight + 12.0) + 16.0) : 0.0))
         : 0.0
-    readonly property real trayX: Math.round((width - trayWidth) * 0.5)
+    property real cachedTrayWidth: 0.0
+    readonly property real effectiveTrayWidth: trayWidth > 1.0 ? trayWidth : cachedTrayWidth
+    readonly property real trayX: Math.round((width - effectiveTrayWidth) * 0.5)
     readonly property real trayY: Math.round(height - trayHeight - botMargin)
 
     property real trayOpacity: 0.0
@@ -43,8 +45,11 @@ Window {
 
     function syncRegions() {
         if (typeof dockWindow === "undefined" || !dockWindow) return;
-        const active = rootWindow.showTray && !rootWindow.autoHidden && rootWindow.trayWidth > 1.0 && rootWindow.trayOpacity > 0.02;
-        if (!active) {
+        const blurActive = (rootWindow.showTray || rootWindow.trayOpacity > 0.02) &&
+                           rootWindow.effectiveTrayWidth > 1.0 &&
+                           rootWindow.trayOpacity > 0.02;
+        const inputActive = rootWindow.showTray && !rootWindow.autoHidden && blurActive;
+        if (!blurActive) {
             dockWindow.updateInputRegion(0, 0, 0, 0);
             if (typeof dockWindow.updateBlurRegion === "function") {
                 dockWindow.updateBlurRegion(0, 0, 0, 0, 0.0, false);
@@ -53,9 +58,13 @@ Window {
         }
         const rx = Math.max(0, Math.floor(rootWindow.trayX));
         const ry = Math.max(0, Math.floor(rootWindow.trayY + rootWindow.traySlideY));
-        const rw = Math.max(1, Math.ceil(rootWindow.trayWidth));
+        const rw = Math.max(1, Math.ceil(rootWindow.effectiveTrayWidth));
         const rh = Math.max(1, Math.ceil(rootWindow.trayHeight));
-        dockWindow.updateInputRegion(rx, ry, rw, rh);
+        if (inputActive) {
+            dockWindow.updateInputRegion(rx, ry, rw, rh);
+        } else {
+            dockWindow.updateInputRegion(0, 0, 0, 0);
+        }
         if (typeof dockWindow.updateBlurRegion === "function") {
             dockWindow.updateBlurRegion(rx, ry, rw, rh, rootWindow.trayRadius, true);
         }
@@ -75,7 +84,10 @@ Window {
 
     onWidthChanged: { updateGeometryToBridge(); syncRegions(); }
     onHeightChanged: syncRegions()
-    onTrayWidthChanged: syncRegions()
+    onTrayWidthChanged: {
+        if (trayWidth > 1.0) cachedTrayWidth = trayWidth;
+        syncRegions();
+    }
     onTrayXChanged: syncRegions()
     onTrayYChanged: syncRegions()
     onTraySlideYChanged: syncRegions()
@@ -104,15 +116,20 @@ Window {
         } else {
             hoveredChipIndex = -1;
             showAnim.stop();
-            idleHideAnim.stop();
-            trayOpacity = 0.0;
-            traySlideY = rootWindow.trayHeight + rootWindow.botMargin + 12.0;
+            if (trayOpacity > 0.01) {
+                idleHideAnim.restart();
+            } else {
+                idleHideAnim.stop();
+                trayOpacity = 0.0;
+                traySlideY = rootWindow.trayHeight + rootWindow.botMargin + 12.0;
+            }
         }
         syncRegions();
     }
 
     Component.onCompleted: {
         updateGeometryToBridge();
+        if (trayWidth > 1.0) cachedTrayWidth = trayWidth;
         if (showTray && !autoHidden) {
             trayOpacity = 1.0;
             traySlideY = 0.0;
@@ -163,10 +180,10 @@ Window {
         id: trayContainer
         x: rootWindow.trayX
         y: rootWindow.trayY + rootWindow.traySlideY
-        width: Math.max(1, rootWindow.trayWidth)
+        width: Math.max(1, rootWindow.effectiveTrayWidth)
         height: rootWindow.trayHeight
         opacity: rootWindow.trayOpacity
-        visible: rootWindow.showTray && opacity > 0.01
+        visible: opacity > 0.01
 
         HoverHandler {
             onHoveredChanged: {

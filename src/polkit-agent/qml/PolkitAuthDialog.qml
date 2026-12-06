@@ -5,7 +5,8 @@ import "../../common/qml"
 
 Window {
     id: root
-    width: 432
+    readonly property int shakePad: 16
+    width: 432 + shakePad * 2
     height: Math.max(250, cardCol.implicitHeight + 44)
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -83,7 +84,7 @@ Window {
         id: card
         width: 432
         height: root.height
-        x: root.shakeOffset
+        x: root.shakePad + root.shakeOffset
         y: 0
         radius: 16
         color: root.pal.bgCard

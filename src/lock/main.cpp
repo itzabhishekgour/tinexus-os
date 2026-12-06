@@ -9,6 +9,7 @@
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
 #include <QtCore/QFileInfo>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <sys/file.h>
 #include <fcntl.h>
@@ -106,8 +107,8 @@ int main(int argc, char* argv[]) {
     }
 
     QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&app]() {
-        tinexus::log::info("[lock] Authentication successful — exiting lock screen cleanly.");
-        app.quit();
+        tinexus::log::info("[lock] Authentication successful — fading out lock screen cleanly.");
+        QTimer::singleShot(500, &app, &QGuiApplication::quit);
     });
 
     return app.exec();

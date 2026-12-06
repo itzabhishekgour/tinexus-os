@@ -31,8 +31,11 @@ class IOutputCompositeDelegate {
 public:
     virtual ~IOutputCompositeDelegate() = default;
     virtual void query_output_composite_info(struct wlr_output* output, OutputCompositeInfo& out_info) = 0;
+    virtual struct wlr_scene* get_overlay_scene() const noexcept { return nullptr; }
     virtual bool has_active_overlay_animations() const = 0;
     virtual void step_overlay_animations(double dt) = 0;
+    virtual bool step_global_animations(const struct timespec& /*now*/, double /*first_frame_dt*/) { return false; }
+    virtual void reset_global_anim_clock() noexcept {}
     virtual bool is_session_active() const noexcept { return true; }
 };
 
@@ -93,6 +96,7 @@ private:
     struct wlr_swapchain* m_backdrop_swapchain{nullptr};
     struct wlr_buffer* m_last_backdrop_buffer{nullptr};
     bool m_overlay_dirty{false};
+    bool m_backdrop_blur_stale{false};
     bool m_was_compositing{false};
     bool m_night_light_enabled{false};
     bool m_night_light_hw_gamma{true};

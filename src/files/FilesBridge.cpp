@@ -4049,8 +4049,11 @@ void FilesBridge::onInotifyEvent() {
 
         QString fullPath = m_currentPath + "/" + name;
         QFileInfo fi(fullPath);
+        const bool includeHidden = m_showHiddenFiles || isInTrash();
+        const bool isHiddenEntry = name.startsWith(QLatin1Char('.')) || fi.isHidden();
 
         if ((event->mask & IN_CREATE) || (event->mask & IN_MOVED_TO)) {
+            if (!includeHidden && isHiddenEntry) continue;
             bool alreadyExists = false;
             for (const auto& item : m_dirEntries) {
                 if (item.name == name) {

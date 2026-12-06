@@ -234,8 +234,12 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
         return;
     }
 
-    // Control key sequences (Ctrl+A .. Ctrl+Z)
+    // Control key sequences (Ctrl+A .. Ctrl+Z, optionally with Alt -> ESC prefix)
     if ((modifiers & Qt::ControlModifier) && key >= Qt::Key_A && key <= Qt::Key_Z) {
+        if (modifiers & Qt::AltModifier) {
+            const char esc = '\x1b';
+            m_pty.write_bytes(&esc, 1);
+        }
         char ctrl = static_cast<char>(key - Qt::Key_A + 1);
         m_pty.write_bytes(&ctrl, 1);
         return;
@@ -243,7 +247,17 @@ void TerminalBridge::sendKey(int key, int modifiers, const QString& text) {
 
     if (!text.isEmpty()) {
         QByteArray utf8 = text.toUtf8();
+        if ((modifiers & Qt::AltModifier) && !(utf8.size() >= 1 && utf8.at(0) == '\x1b')) {
+            utf8.prepend('\x1b');
+        }
         m_pty.write_bytes(utf8.constData(), static_cast<size_t>(utf8.size()));
+    } else if ((modifiers & Qt::AltModifier) && key >= Qt::Key_Space && key <= Qt::Key_AsciiTilde) {
+        char ch = static_cast<char>(key);
+        if (key >= Qt::Key_A && key <= Qt::Key_Z && !(modifiers & Qt::ShiftModifier)) {
+            ch = static_cast<char>(ch + ('a' - 'A'));
+        }
+        const char seq[2] = {'\x1b', ch};
+        m_pty.write_bytes(seq, 2);
     }
 }
 
@@ -297,12 +311,17 @@ void TerminalBridge::pasteFromClipboard() {
 }
 
 QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, int endCol) const {
-    if (!m_emulator) return QString();
+    if (!m_emulator || m_rows <= 0 || m_cols <= 0) return QString();
 
     if (startRow > endRow || (startRow == endRow && startCol > endCol)) {
         std::swap(startRow, endRow);
         std::swap(startCol, endCol);
     }
+
+    startRow = std::clamp(startRow, 0, m_rows - 1);
+    endRow   = std::clamp(endRow, 0, m_rows - 1);
+    startCol = std::clamp(startCol, 0, m_cols - 1);
+    endCol   = std::clamp(endCol, 0, m_cols - 1);
 
     QString result;
     for (int r = startRow; r <= endRow; ++r) {
@@ -312,7 +331,8 @@ QString TerminalBridge::getSelectedText(int startRow, int startCol, int endRow, 
         for (int c = c_start; c <= c_end; ++c) {
             auto cell = m_emulator->get_cell(r, c);
             if (cell.codepoint != 0) {
-                result.append(QChar(cell.codepoint));
+                const char32_t cp = static_cast<char32_t>(cell.codepoint);
+                result.append(QString::fromUcs4(&cp, 1));
             } else {
                 result.append(QLatin1Char(' '));
             }

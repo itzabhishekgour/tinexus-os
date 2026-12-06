@@ -242,22 +242,35 @@ int DBusServer::method_clear_all(sd_bus_message *m, void *, sd_bus_error *ret_er
 }
 
 int DBusServer::method_get_capabilities(sd_bus_message *m, void *, sd_bus_error *ret_error) {
-    sd_bus_message *reply;
+    (void)ret_error;
+    sd_bus_message *reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
     if (r < 0) return r;
 
     r = sd_bus_message_open_container(reply, SD_BUS_TYPE_ARRAY, "s");
-    if (r < 0) return r;
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
 
     auto caps = NotificationServer::instance().get_capabilities();
     for (const auto& cap : caps) {
-        sd_bus_message_append(reply, "s", cap.c_str());
+        r = sd_bus_message_append(reply, "s", cap.c_str());
+        if (r < 0) {
+            sd_bus_message_unref(reply);
+            return r;
+        }
     }
 
     r = sd_bus_message_close_container(reply);
-    if (r < 0) return r;
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
 
-    return sd_bus_send(nullptr, reply, nullptr);
+    r = sd_bus_send(nullptr, reply, nullptr);
+    sd_bus_message_unref(reply);
+    return (r < 0) ? r : 1;
 }
 
 int DBusServer::method_get_server_information(sd_bus_message *m, void *, sd_bus_error *ret_error) {

@@ -676,8 +676,9 @@ Window {
         // ── Power Confirmation Modal (Spring-animated) ──────────────
         FlyoutHost {
             id: powerDialogHost
+            readonly property real pad: 18
             anchors.horizontalCenter: parent.horizontalCenter
-            y: 60
+            y: 60 - pad
             open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
             sourceComponent: Component {
                 PowerConfirmationDialog {

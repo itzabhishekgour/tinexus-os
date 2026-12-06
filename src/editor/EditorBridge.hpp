@@ -63,6 +63,11 @@ public slots:
     Q_INVOKABLE void saveAsDialog();
     Q_INVOKABLE void switchTab(int index);
     Q_INVOKABLE void closeTab(int index);
+    Q_INVOKABLE void forceCloseTab(int index);
+    Q_INVOKABLE bool saveAndCloseTab(int index);
+    Q_INVOKABLE bool isTabDirty(int index) const;
+    Q_INVOKABLE bool hasDirtyTabs() const;
+    Q_INVOKABLE int firstDirtyTabIndex() const;
     Q_INVOKABLE void updateActiveContent(const QString& text);
     Q_INVOKABLE void zoomIn();
     Q_INVOKABLE void zoomOut();
@@ -77,6 +82,7 @@ signals:
     void fontSizeChanged();
     void themeChanged();
     void statusMessageChanged();
+    void closeConfirmationRequested(int index, const QString& title);
 
 private:
     void setStatus(const QString& msg);
