@@ -19,19 +19,31 @@ endif()
 if(VTERM_FOUND)
     message(STATUS "tinexus-terminal: Found system libvterm via pkg-config")
 else()
-    message(STATUS "tinexus-terminal: libvterm not found on system, falling back to FetchContent...")
+    message(STATUS "tinexus-terminal: libvterm not found on system, falling back to pinned FetchContent (v0.3.3)...")
     include(FetchContent)
     FetchContent_Declare(
         vterm
         GIT_REPOSITORY https://github.com/neovim/libvterm.git
-        GIT_TAG nvim
+        GIT_TAG v0.3.3
+        GIT_SHALLOW TRUE
     )
     FetchContent_Populate(vterm)
-    
-    file(GLOB VTERM_SOURCES "${vterm_SOURCE_DIR}/src/*.c")
+
+    set(VTERM_SOURCES
+        "${vterm_SOURCE_DIR}/src/encoding.c"
+        "${vterm_SOURCE_DIR}/src/keyboard.c"
+        "${vterm_SOURCE_DIR}/src/mouse.c"
+        "${vterm_SOURCE_DIR}/src/parser.c"
+        "${vterm_SOURCE_DIR}/src/pen.c"
+        "${vterm_SOURCE_DIR}/src/rect.c"
+        "${vterm_SOURCE_DIR}/src/screen.c"
+        "${vterm_SOURCE_DIR}/src/state.c"
+        "${vterm_SOURCE_DIR}/src/unicode.c"
+        "${vterm_SOURCE_DIR}/src/vterm.c"
+    )
     add_library(vterm STATIC ${VTERM_SOURCES})
-    target_include_directories(vterm PUBLIC "${vterm_SOURCE_DIR}/include")
-    
+    target_include_directories(vterm SYSTEM PUBLIC "${vterm_SOURCE_DIR}/include")
+
     # Needs -std=c99
     set_target_properties(vterm PROPERTIES C_STANDARD 99)
 endif()

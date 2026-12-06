@@ -4,12 +4,10 @@ add_executable(tinexus-wallpaper
     wallpaper_provider.cpp
     solar_schedule.cpp
     wallpaper_dbus.cpp
-    ${CMAKE_SOURCE_DIR}/build/protocols/wp-protocols-glue.c
 )
 
 target_include_directories(tinexus-wallpaper PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/build/protocols
     ${CMAKE_BINARY_DIR}/protocols
 )
 

@@ -51,6 +51,34 @@ foreach(xml ${SYSTEM_PROTOCOL_XMLS})
     endif()
 endforeach()
 
+set(SYSTEM_CLIENT_PROTOCOL_XMLS
+    "${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml"
+    "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml"
+)
+
+foreach(xml ${SYSTEM_CLIENT_PROTOCOL_XMLS})
+    if(EXISTS "${xml}")
+        get_filename_component(protocol_name ${xml} NAME_WE)
+        set(client_header_file "${CMAKE_CURRENT_BINARY_DIR}/${protocol_name}-client-protocol.h")
+        set(source_file "${CMAKE_CURRENT_BINARY_DIR}/${protocol_name}-protocol.c")
+        add_custom_command(
+            OUTPUT ${client_header_file}
+            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} client-header ${xml} ${client_header_file}
+            DEPENDS ${xml}
+            VERBATIM
+        )
+        add_custom_command(
+            OUTPUT ${source_file}
+            COMMAND ${WAYLAND_SCANNER_EXECUTABLE} private-code ${xml} ${source_file}
+            DEPENDS ${xml} ${client_header_file}
+            VERBATIM
+        )
+        target_sources(tinexus_protocols_client PRIVATE ${source_file} ${client_header_file})
+    else()
+        message(FATAL_ERROR "Missing required system wayland-protocols XML: ${xml}")
+    endif()
+endforeach()
+
 foreach(xml ${PROTOCOL_XMLS})
     get_filename_component(protocol_name ${xml} NAME_WE)
     
