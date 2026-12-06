@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase7_shortcuts.cpp — Phase 7 Gate: Keyboard Shortcuts Verification
+// test_files_shortcuts.cpp — Files Shortcuts Suite: Keyboard Shortcuts Verification
 //
 // Verification checks:
 //   KEY-1: Selection Shortcuts (Ctrl+A -> selectAll, clearSelection)
@@ -47,10 +47,10 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
 
     std::cout << "\n===========================================================\n";
-    std::cout << "  Tinexus Platform: Phase 7 Keyboard Shortcuts Gate        \n";
+    std::cout << "  Tinexus Platform: Keyboard Shortcuts Suite        \n";
     std::cout << "===========================================================\n\n";
 
-    QString testBase = QStringLiteral("/tmp/tinexus_test_phase7");
+    QString testBase = QStringLiteral("/tmp/tinexus_files_test_7");
     QDir(testBase).removeRecursively();
     QDir().mkpath(testBase + "/Root/Subdir1");
     QDir().mkpath(testBase + "/Root/Subdir2");

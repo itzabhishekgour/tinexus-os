@@ -241,7 +241,7 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     }
     cd(start);
 
-    // Phase 6: Initialize inotify watcher
+    // inotify Live Watcher: Initialize inotify watcher
     m_inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (m_inotifyFd >= 0) {
         m_inotifyNotifier = new QSocketNotifier(m_inotifyFd, QSocketNotifier::Read, this);
@@ -249,7 +249,7 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
         watchDirectory(m_currentPath);
     }
 
-    // Phase 4: Initialize Tab 0
+    // Tabs: Initialize Tab 0
     TabInfo initialTab;
     initialTab.id = ++m_nextTabId;
     initialTab.currentPath = m_currentPath;
@@ -1530,10 +1530,10 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         rebuildColumnsData();
     }
 
-    // Phase 6: Ensure active directory is watched by inotify
+    // inotify Live Watcher: Ensure active directory is watched by inotify
     watchDirectory(m_currentPath);
 
-    // Phase 4: Sync active tab state
+    // Tabs: Sync active tab state
     if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
         auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];
         active.currentPath = m_currentPath;
@@ -3331,7 +3331,7 @@ void FilesBridge::computeFolderSizeAsync(const QString& path) {
 } // namespace tinexus::files
 
 // ============================================================================
-// Phase 1 additions
+// Sort & Tag helpers
 // ============================================================================
 namespace tinexus::files {
 
@@ -4006,7 +4006,7 @@ void FilesBridge::duplicateTab(int index) {
 }
 
 // ============================================================================
-// Phase 6: inotify Live File Watcher Implementation
+// inotify Live Watcher: inotify Live File Watcher Implementation
 // ============================================================================
 void FilesBridge::watchDirectory(const QString& path) {
     if (m_inotifyFd < 0 || path.isEmpty()) return;

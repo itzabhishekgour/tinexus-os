@@ -1,10 +1,10 @@
 // ============================================================================
-// test_phase5_multiselect.cpp — Phase 5 Gate: Multi-Select Verification
+// test_files_multiselect.cpp — Multi-Select & Batch Ops: Multi-Select Verification
 //
 // Verification checks:
 //   MSEL-1: Single Item Selection & Backward-Compatible selectedPath
 //   MSEL-2: Multi-Item Selection Primitives (toggle, range, selectAll, clear)
-//   MSEL-3: Per-Tab Selection Isolation (Phase 4 Tab Model integration)
+//   MSEL-3: Per-Tab Selection Isolation (Tab Model integration)
 //   MSEL-4: Batch Operations (Batch Copy, Cut, Delete/Trash, and Tagging)
 //   MSEL-5: Batch Conflict "Apply to All" Persistence Across N Items
 //   MSEL-6: Edge Cases: Mixed File+Folder Batch, Mid-Selection Delete, Stale Index Pruning
@@ -48,10 +48,10 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
 
     std::cout << "\n===========================================================\n";
-    std::cout << "  Tinexus Platform: Phase 5 Multi-Select Verification Gate  \n";
+    std::cout << "  Tinexus Platform: Multi-Select Verification Suite  \n";
     std::cout << "===========================================================\n\n";
 
-    QString testBase = QStringLiteral("/tmp/tinexus_test_phase5");
+    QString testBase = QStringLiteral("/tmp/tinexus_files_test_5");
     QDir(testBase).removeRecursively();
     QDir().mkpath(testBase + "/Folder1");
     QDir().mkpath(testBase + "/DestDir");
@@ -160,7 +160,7 @@ int main(int argc, char* argv[]) {
     }
 
     // ------------------------------------------------------------------------
-    // MSEL-3: Per-Tab Selection Isolation (Phase 4 Tab Model integration)
+    // MSEL-3: Per-Tab Selection Isolation (Tab Model integration)
     // ------------------------------------------------------------------------
     std::cout << "[CHECK 3/6] MSEL-3: Per-Tab Selection Isolation...\n";
     {

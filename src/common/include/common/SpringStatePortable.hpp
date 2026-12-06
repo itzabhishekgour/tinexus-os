@@ -5,7 +5,7 @@
 // Drop this header anywhere in the codebase for Qt6 migration consumers.
 //
 // Bit-exact against txui::SpringState for identical (dt, stiffness, damping).
-// Verified by test-tier1-gate golden-value checks.
+// Verified by test-shell-integration golden-value checks.
 // ============================================================================
 #include <cmath>
 #include <cstdint>
@@ -55,7 +55,7 @@ struct SpringStatePortable {
 // ── Golden-value reference table (generated from txui::SpringState) ──────────
 // Input: reset(1.0 → 1.68), step with dt=1/60s, stiffness=380, damping=28
 // Computed by simulating txui::SpringState step() in Python (IEEE 754 double).
-// test-tier1-gate verifies our portable impl matches within 1e-6 tolerance.
+// test-shell-integration verifies our portable impl matches within 1e-6 tolerance.
 struct SpringGoldenFrame {
     int    frame;
     double expected_value;

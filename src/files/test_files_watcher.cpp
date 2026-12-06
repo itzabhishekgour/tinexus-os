@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase6_watcher.cpp — Phase 6 Gate: inotify Live File Watcher Verification
+// test_files_watcher.cpp — inotify Live Watcher Suite: inotify Live File Watcher Verification
 //
 // Verification checks:
 //   WATCH-1: Watch Descriptor Initialization on Active Directory
@@ -54,10 +54,10 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
 
     std::cout << "\n===========================================================\n";
-    std::cout << "  Tinexus Platform: Phase 6 inotify Live Watcher Gate       \n";
+    std::cout << "  Tinexus Platform: inotify Live Watcher Suite       \n";
     std::cout << "===========================================================\n\n";
 
-    QString testBase = QStringLiteral("/tmp/tinexus_test_phase6");
+    QString testBase = QStringLiteral("/tmp/tinexus_files_test_6");
     QDir(testBase).removeRecursively();
     QDir().mkpath(testBase + "/WatchDirA");
     QDir().mkpath(testBase + "/WatchDirB");
@@ -277,7 +277,7 @@ int main(int argc, char* argv[]) {
     QDir(testBase).removeRecursively();
 
     std::cout << "\n=======================================================\n";
-    std::cout << "  [ALL PHASE 6 CHECKS PASSED: WATCH-1 TO WATCH-6 OK]  \n";
+    std::cout << "  [ALL WATCHER CHECKS PASSED: WATCH-1 TO WATCH-6 OK]  \n";
     std::cout << "=======================================================\n\n";
 
     return 0;

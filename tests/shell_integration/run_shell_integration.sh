@@ -15,27 +15,27 @@ echo "Qt6WaylandClient: $(pkg-config --exists Qt6WaylandClient && echo YES || ec
 echo "LayerShellQt: $(pkg-config --exists LayerShellQt 2>/dev/null && echo YES || echo NOT_INSTALLED)"
 
 echo ""
-echo "=== STEP 1: cmake configure (TIER1_GATE_LAYERSHELL=ON) ==="
+echo "=== STEP 1: cmake configure (SHELL_INTEGRATION_LAYERSHELL=ON) ==="
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 cmake -S "$PROJ" -B "$BUILD" \
   -DCMAKE_BUILD_TYPE=Debug \
-  -DTIER1_GATE_LAYERSHELL=ON \
+  -DSHELL_INTEGRATION_LAYERSHELL=ON \
   -DTINEXUS_BUILD_QT_APPS=OFF \
-  -G Ninja 2>&1 | grep -E "(tier1|Tier|layer|Layer|Gate|Qt6_FOUND|Found Qt|WARNING|Error|CMake Error|Configuring done|-- )" | head -50
+  -G Ninja 2>&1 | grep -E "(shell_integration|layer|Layer|Qt6_FOUND|Found Qt|WARNING|Error|CMake Error|Configuring done|-- )" | head -50
 echo "configure exit: $?"
 
 echo ""
-echo "=== STEP 2: build test-tier1-gate ==="
-cmake --build "$BUILD" --target test-tier1-gate -j$(nproc) 2>&1
+echo "=== Build test-shell-integration ==="
+cmake --build "$BUILD" --target test-shell-integration -j$(nproc) 2>&1
 echo "build exit: $?"
 
 echo ""
 echo "=== STEP 3: run --headless ==="
-"$BUILD/bin/test-tier1-gate" --headless 2>&1
+"$BUILD/bin/test-shell-integration" --headless 2>&1
 echo "headless exit: $?"
 
 echo ""
 echo "=== STEP 4: run --ipc-messages 5000 (headless) ==="
-"$BUILD/bin/test-tier1-gate" --headless --ipc-messages 5000 2>&1
+"$BUILD/bin/test-shell-integration" --headless --ipc-messages 5000 2>&1
 echo "ipc-load exit: $?"

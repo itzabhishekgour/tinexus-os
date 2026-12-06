@@ -85,145 +85,145 @@ add_executable(test-files-live
 target_link_libraries(test-files-live PRIVATE tinexus_files_core)
 set_target_properties(test-files-live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 1 Gate Test: Sort-by-column + Tag apply/persist ──────────────────
-add_executable(test-phase1-sort-tag
-    test_phase1_sort_tag.cpp
+# ── Sort & Tag Suite: Sort-by-column + Tag apply/persist ──────────────────
+add_executable(test-files-sort-tag
+    test_files_sort_tag.cpp
 )
-target_link_libraries(test-phase1-sort-tag PRIVATE tinexus_files_core)
-set_target_properties(test-phase1-sort-tag PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_link_libraries(test-files-sort-tag PRIVATE tinexus_files_core)
+set_target_properties(test-files-sort-tag PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 2A Gate Test: Async Streaming File Engine & Non-Blocking GUI ─────
-add_executable(test-phase2-async test_phase2_async.cpp)
-target_link_libraries(test-phase2-async PRIVATE tinexus_files_core)
-set_target_properties(test-phase2-async PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Async Engine Suite: Async Streaming File Engine & Non-Blocking GUI ─────
+add_executable(test-files-async test_files_async.cpp)
+target_link_libraries(test-files-async PRIVATE tinexus_files_core)
+set_target_properties(test-files-async PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 2B Gate Test: Interactive Conflict Resolution & Modal Dialog ─────
-add_executable(test-phase2b-conflict test_phase2b_conflict.cpp)
-target_link_libraries(test-phase2b-conflict PRIVATE tinexus_files_core)
-set_target_properties(test-phase2b-conflict PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Conflict Resolution Suite: Interactive Conflict Resolution & Modal Dialog ─────
+add_executable(test-files-conflict test_files_conflict.cpp)
+target_link_libraries(test-files-conflict PRIVATE tinexus_files_core)
+set_target_properties(test-files-conflict PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 3 Gate Test: Instant Search & Interactive Address Bar ─────────────
-add_executable(test-phase3-search test_phase3_search.cpp)
-target_link_libraries(test-phase3-search PRIVATE tinexus_files_core)
-set_target_properties(test-phase3-search PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Search & Address Bar Suite: Instant Search & Interactive Address Bar ─────────────
+add_executable(test-files-search test_files_search.cpp)
+target_link_libraries(test-files-search PRIVATE tinexus_files_core)
+set_target_properties(test-files-search PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 4 Gate Test: Multi-Tab Navigation ─────────────────────────────────
-add_executable(test-phase4-tabs test_phase4_tabs.cpp)
-target_link_libraries(test-phase4-tabs PRIVATE tinexus_files_core)
-set_target_properties(test-phase4-tabs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Multi-Tab Navigation Suite: Multi-Tab Navigation ─────────────────────────────────
+add_executable(test-files-tabs test_files_tabs.cpp)
+target_link_libraries(test-files-tabs PRIVATE tinexus_files_core)
+set_target_properties(test-files-tabs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 5 Gate Test: Multi-Select & Batch Operations ──────────────────────
-add_executable(test-phase5-multiselect test_phase5_multiselect.cpp)
-target_link_libraries(test-phase5-multiselect PRIVATE tinexus_files_core)
-set_target_properties(test-phase5-multiselect PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Search Filters & Batch Ops Suite: Multi-Select & Batch Operations ──────────────────────
+add_executable(test-files-multiselect test_files_multiselect.cpp)
+target_link_libraries(test-files-multiselect PRIVATE tinexus_files_core)
+set_target_properties(test-files-multiselect PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 6 Gate Test: inotify Live File Watcher ────────────────────────────
-add_executable(test-phase6-watcher test_phase6_watcher.cpp)
-target_link_libraries(test-phase6-watcher PRIVATE tinexus_files_core)
-set_target_properties(test-phase6-watcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── inotify Live Watcher Suite: inotify Live File Watcher ────────────────────────────
+add_executable(test-files-watcher test_files_watcher.cpp)
+target_link_libraries(test-files-watcher PRIVATE tinexus_files_core)
+set_target_properties(test-files-watcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 7 Gate Test: Keyboard Shortcuts Verification ──────────────────────
-add_executable(test-phase7-shortcuts test_phase7_shortcuts.cpp)
-target_link_libraries(test-phase7-shortcuts PRIVATE tinexus_files_core)
-set_target_properties(test-phase7-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Files Shortcuts Suite: Keyboard Shortcuts Verification ──────────────────────
+add_executable(test-files-shortcuts test_files_shortcuts.cpp)
+target_link_libraries(test-files-shortcuts PRIVATE tinexus_files_core)
+set_target_properties(test-files-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 0.5 Gate Test: Data-Loss Safety Verification ─────────────────────
-add_executable(test-phase05-dataloss test_phase05_dataloss.cpp)
-target_link_libraries(test-phase05-dataloss PRIVATE tinexus_files_core)
-set_target_properties(test-phase05-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# ── Data-Loss Safety Suite: Data-Loss Safety Verification ─────────────────────
+add_executable(test-files-dataloss test_files_dataloss.cpp)
+target_link_libraries(test-files-dataloss PRIVATE tinexus_files_core)
+set_target_properties(test-files-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 2 Upgrade Gate Test: QAbstractListModel, Sorting, View Memory, Shortcuts ──
-add_executable(test-phase2-views-model
-    test_phase2_views_model.cpp
+# ── Model & Sorting Suite: QAbstractListModel, Sorting, View Memory, Shortcuts ──
+add_executable(test-files-views-model
+    test_files_views_model.cpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-phase2-views-model PRIVATE TINEXUS_DEV_BUILD)
-target_link_libraries(test-phase2-views-model PRIVATE
+target_compile_definitions(test-files-views-model PRIVATE TINEXUS_DEV_BUILD)
+target_link_libraries(test-files-views-model PRIVATE
     tinexus_files_core
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
     Qt6::Test
 )
-set_target_properties(test-phase2-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(test-files-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 3 Upgrade Gate Test: Inline Rename, Duplicate, Undo, Clear Errors ──
-add_executable(test-phase3-ops-undo
-    test_phase3_ops_undo.cpp
+# ── File Operations & Undo Suite: Inline Rename, Duplicate, Undo, Clear Errors ──
+add_executable(test-files-ops-undo
+    test_files_ops_undo.cpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-phase3-ops-undo PRIVATE TINEXUS_DEV_BUILD)
-target_link_libraries(test-phase3-ops-undo PRIVATE
+target_compile_definitions(test-files-ops-undo PRIVATE TINEXUS_DEV_BUILD)
+target_link_libraries(test-files-ops-undo PRIVATE
     tinexus_files_core
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
     Qt6::Test
 )
-set_target_properties(test-phase3-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(test-files-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 4B Gate Test: Drag & Drop, Modifiers, Spring-Loaded, Trash & Undo ─
-add_executable(test-phase4-dnd
-    test_phase4_dnd.cpp
+# ── Drag & Drop Suite: Drag & Drop, Modifiers, Spring-Loaded, Trash & Undo ─
+add_executable(test-files-dnd
+    test_files_dnd.cpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-phase4-dnd PRIVATE
+target_compile_definitions(test-files-dnd PRIVATE
     TINEXUS_DEV_BUILD
     TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
     TINEXUS_FILES_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
     TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
 )
-target_link_libraries(test-phase4-dnd PRIVATE
+target_link_libraries(test-files-dnd PRIVATE
     tinexus_files_core
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
     Qt6::Test
 )
-set_target_properties(test-phase4-dnd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(test-files-dnd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 4C Gate Test: Desktop Icons Layer (~/Desktop) & Bidirectional DnD ─
-add_executable(test-phase4c-desktop
-    test_phase4c_desktop.cpp
+# ── Desktop Icons Suite: Desktop Icons Layer (~/Desktop) & Bidirectional DnD ─
+add_executable(test_files_desktop
+    test_files_desktop.cpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-phase4c-desktop PRIVATE
+target_compile_definitions(test_files_desktop PRIVATE
     TINEXUS_DEV_BUILD
     TINEXUS_DESKTOP_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/DesktopWindow.qml"
     TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
 )
-target_link_libraries(test-phase4c-desktop PRIVATE
+target_link_libraries(test_files_desktop PRIVATE
     tinexus_files_core
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
     Qt6::Test
 )
-set_target_properties(test-phase4c-desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(test_files_desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-# ── Phase 5 Gate Test: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
-add_executable(test-phase5-features
-    test_phase5_features.cpp
+# ── Search Filters & Batch Ops Suite: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
+add_executable(test-files-features
+    test_files_features.cpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-phase5-features PRIVATE
+target_compile_definitions(test-files-features PRIVATE
     TINEXUS_DEV_BUILD
     TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
     TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
 )
-target_link_libraries(test-phase5-features PRIVATE
+target_link_libraries(test-files-features PRIVATE
     tinexus_files_core
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
     Qt6::Test
 )
-set_target_properties(test-phase5-features PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set_target_properties(test-files-features PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 
 

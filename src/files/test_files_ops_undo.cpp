@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// test_phase3_ops_undo.cpp — Phase 3 Gate: Inline Rename, New File/Folder,
+// test_files_ops_undo.cpp — File Operations & Undo: Inline Rename, New File/Folder,
 //   Duplicate, Undo (Rename/Move/Copy/Trash), Clear Errors & Context Menus
 // ============================================================================
 #include "FilesBridge.hpp"
@@ -46,7 +46,7 @@ int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qInstallMessageHandler(msgHandler);
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("test-phase3-ops-undo"));
+    app.setApplicationName(QStringLiteral("test-files-ops-undo"));
 
     QTemporaryDir tmpRoot;
     if (!tmpRoot.isValid()) return 1;
@@ -62,7 +62,7 @@ int main(int argc, char* argv[]) {
     QDir().mkpath(sub);
     writeText(work + QStringLiteral("/alpha.txt"), "hello world");
 
-    std::cout << "=== Phase 3 Gate: Inline Rename, Duplicate, Undo, Clear Errors & Context Menus ===\n";
+    std::cout << "=== File Operations & Undo: Inline Rename, Duplicate, Undo, Clear Errors & Context Menus ===\n";
 
     // 1. C++ ops, duplicate, undo across Rename/Copy/Move/Trash, and clear error reporting
     {

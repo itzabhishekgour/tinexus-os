@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ============================================================================
-# test_phase4_gate.sh — Phase 4 Gate: Multi-Tab Navigation Verification
+# test_files_tabs.sh — Multi-Tab Navigation: Multi-Tab Navigation Verification
 #
-# Builds test-phase4-tabs in rootfs chroot and executes all 5 verification checks:
+# Builds test-files-tabs in rootfs chroot and executes all 5 verification checks:
 #   TAB-1: Initial State & Tab Invariants
 #   TAB-2: Create Tab (Ctrl+T) & Independent Path Isolation
 #   TAB-3: Independent History, View Mode, and Sort State Per Tab
@@ -13,13 +13,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="$(dirname "$SCRIPT_DIR")"
-LOG_FILE="${WORKSPACE}/build/phase4_gate.log"
+LOG_FILE="${WORKSPACE}/build/files_suite_4.log"
 ARTIFACTS_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 
 mkdir -p "${WORKSPACE}/build"
 
 echo "======================================================================"
-echo "  Tinexus Phase 4 Gate: Multi-Tab Navigation Automated Gate"
+echo "  Tinexus Multi-Tab Navigation: Multi-Tab Navigation Automated Gate"
 echo "  $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "======================================================================"
 
@@ -32,11 +32,11 @@ echo "[+] Mounts OK"
 # ── 2. Verify source ────────────────────────────────────────────────────────
 echo ""
 echo "[2/4] Verifying source files in chroot..."
-chroot /mnt/rootfs /usr/bin/env PATH=/usr/bin:/bin ls /workspace/src/files/test_phase4_tabs.cpp 2>&1 && echo "[+] test_phase4_tabs.cpp visible in chroot"
+chroot /mnt/rootfs /usr/bin/env PATH=/usr/bin:/bin ls /workspace/src/files/test_files_tabs.cpp 2>&1 && echo "[+] test_files_tabs.cpp visible in chroot"
 
-# ── 3. Build test-phase4-tabs target ──────────────────────────────────────
+# ── 3. Build test-files-tabs target ──────────────────────────────────────
 echo ""
-echo "[3/4] Building test-phase4-tabs and tinexus-files..."
+echo "[3/4] Building test-files-tabs and tinexus-files..."
 chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash -c "
     set -euo pipefail
     cd /workspace
@@ -47,20 +47,20 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
         -B build/debug \
         -S . \
         2>&1 | tail -5
-    cmake --build build/debug --target test-phase4-tabs tinexus-files -j\$(nproc) 2>&1
+    cmake --build build/debug --target test-files-tabs tinexus-files -j\$(nproc) 2>&1
     echo '[+] Build SUCCESS'
-    ls -lh /workspace/build/debug/bin/test-phase4-tabs /workspace/build/debug/bin/tinexus-files
+    ls -lh /workspace/build/debug/bin/test-files-tabs /workspace/build/debug/bin/tinexus-files
 " 2>&1 | tee "${LOG_FILE}"
 
-# ── 4. Run Phase 4 Verification Suite ───────────────────────────────────────
+# ── 4. Run Verification Suite ───────────────────────────────────────
 echo ""
-echo "[4/4] Executing Phase 4 automated test suite in chroot..."
+echo "[4/4] Executing automated test suite in chroot..."
 chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash -c "
     set -euo pipefail
     export QT_QPA_PLATFORM=offscreen
     export XDG_DATA_HOME=/root/.local/share
     export HOME=/root
-    /workspace/build/debug/bin/test-phase4-tabs
+    /workspace/build/debug/bin/test-files-tabs
 " 2>&1 | tee -a "${LOG_FILE}"
 
 echo ""
@@ -70,6 +70,6 @@ echo "======================================================================"
 
 # Copy log to artifacts if accessible
 if [ -d "${ARTIFACTS_DIR}" ]; then
-    cp -f "${LOG_FILE}" "${ARTIFACTS_DIR}/phase4_gate.log" 2>/dev/null || true
-    echo "[+] Log copied to artifacts directory: phase4_gate.log"
+    cp -f "${LOG_FILE}" "${ARTIFACTS_DIR}/files_suite_4.log" 2>/dev/null || true
+    echo "[+] Log copied to artifacts directory: files_suite_4.log"
 fi

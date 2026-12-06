@@ -183,14 +183,14 @@ def main():
     print("[+] Waiting 8s for desktop shell components (topbar, dock, wallpaper, notifications) to map...")
     time.sleep(8)
 
-    # Step 2: Screendump Desktop Shell
+    # Stage 2: Screendump Desktop Shell
     desktop_ppm = BUILD_DIR / "live_desktop_verified.ppm"
     desktop_png = ARTIFACTS_DIR / "live_desktop_verified.png"
     send_qmp(qmp_sock, {"execute": "screendump", "arguments": {"filename": str(desktop_ppm).replace("\\", "/")}})
     time.sleep(1)
     save_ppm_to_png(desktop_ppm, desktop_png)
 
-    # Step 3: Run D-Bus and Process Checks over Serial
+    # Stage 3: Run D-Bus and Process Checks over Serial
     print("\n" + "="*70)
     print("                 SERIAL CHECKS")
     print("="*70)
@@ -220,21 +220,21 @@ def main():
     notif_info = run_serial_cmd("busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation", 1.5)
     print(f"[+] Notifications GetServerInformation reply: {notif_info}")
 
-    # Step 4: Trigger Notification via notify-send
+    # Stage 4: Trigger Notification via notify-send
     print("[+] Triggering notify-send...")
     notify_out = run_serial_cmd("notify-send 'Tinexus System' 'System update ready to install.'", 1.5)
     print(f"[+] notify-send output: {notify_out}")
 
     time.sleep(1.5)
 
-    # Step 5: Screendump with Toast visible
+    # Stage 5: Screendump with Toast visible
     toast_ppm = BUILD_DIR / "live_notification_toast.ppm"
     toast_png = ARTIFACTS_DIR / "live_notification_toast.png"
     send_qmp(qmp_sock, {"execute": "screendump", "arguments": {"filename": str(toast_ppm).replace("\\", "/")}})
     time.sleep(1)
     save_ppm_to_png(toast_ppm, toast_png)
 
-    # Step 6: Launch Settings UI
+    # Stage 6: Launch Settings UI
     print("[+] Launching tinexus-settings-ui in background...")
     settings_out = run_serial_cmd("tinexus-settings-ui > /tmp/settings.log 2>&1 &", 4.0)
     print(f"[+] Settings launch command executed")
@@ -245,7 +245,7 @@ def main():
     time.sleep(1)
     save_ppm_to_png(settings_ppm, settings_png)
 
-    # Step 7: Check settings log for any TypeError
+    # Stage 7: Check settings log for any TypeError
     settings_log = run_serial_cmd("cat /tmp/settings.log", 1.0)
     print(f"[+] Settings app log:\n{settings_log}")
 

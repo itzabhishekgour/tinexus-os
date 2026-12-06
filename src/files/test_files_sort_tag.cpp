@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase1_sort_tag.cpp — Phase 1 Gate Verification
+// test_files_sort_tag.cpp — Sort & Tag Suite
 //
 // Tests:
 //   SORT-1: Same column double-click: asc -> desc -> asc
@@ -55,7 +55,7 @@ static bool dirs_precede_files(const QVariantList& list) {
 int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("test-phase1-sort-tag"));
+    app.setApplicationName(QStringLiteral("test-files-sort-tag"));
 
     // ── CLI subcommands for true cross-process persistence verification ──────
     if (argc >= 3) {
@@ -104,7 +104,7 @@ int main(int argc, char* argv[]) {
     const QString TAG_TARGET = QStringLiteral("/etc/hosts");
 
     // ─────────────────────────────────────────────────────────────────────────
-    std::cout << "\n=== Phase 1 Gate Verification ===\n" << std::endl;
+    std::cout << "\n=== Sort & Tag Suite ===\n" << std::endl;
 
     // ── SORT-1: Same column double-click: asc -> desc -> asc ─────────────────
     {

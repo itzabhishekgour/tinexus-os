@@ -1,7 +1,7 @@
 #!/bin/sh
 # tx-appimage: Tinexus AppImage Runner
 # Bypasses tinexus-guard to run legacy/third-party AppImages.
-# NOTE: This is a Phase 1.5 experimental feature.
+# NOTE: This is a experimental feature.
 
 APPIMAGE="$1"
 if [ -z "$APPIMAGE" ] || [ ! -f "$APPIMAGE" ]; then

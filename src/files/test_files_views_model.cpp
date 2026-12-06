@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// test_phase2_views_model.cpp — Phase 2 Gate: QAbstractListModel, Sorting,
+// test_files_views_model.cpp — Model & Sorting Suite: QAbstractListModel, Sorting,
 //   Per-Folder View Memory, Selection, Type-to-Jump & Keyboard Shortcuts
 // ============================================================================
 #include "FilesBridge.hpp"
@@ -66,7 +66,7 @@ int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     qInstallMessageHandler(msgHandler);
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("test-phase2-views-model"));
+    app.setApplicationName(QStringLiteral("test-files-views-model"));
 
     QTemporaryDir tmpRoot;
     if (!tmpRoot.isValid()) {
@@ -97,7 +97,7 @@ int main(int argc, char* argv[]) {
     writeFileWithTime(dirA + QStringLiteral("/.hidden.txt"), 12, 1700000400);
     writeFileWithTime(dirB + QStringLiteral("/other.txt"), 100, 1700000100);
 
-    std::cout << "=== Phase 2 Gate: QAbstractListModel, Sorting, View Memory, Type-to-Jump, QML Shortcuts ===\n";
+    std::cout << "=== Model & Sorting Suite: QAbstractListModel, Sorting, View Memory, Type-to-Jump, QML Shortcuts ===\n";
 
     // 1. Model roles & numeric Modified / Size / Kind sorting
     {

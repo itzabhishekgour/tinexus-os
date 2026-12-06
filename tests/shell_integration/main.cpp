@@ -1,7 +1,7 @@
 // ============================================================================
-// test-tier1-gate — main.cpp
+// test-shell-integration — main.cpp
 //
-// Tier 1 Migration Gate: validates ALL blockers for tinexus-shell, tinexus-dock
+// Shell Integration Suite: validates ALL blockers for tinexus-shell, tinexus-dock
 // and tinexus-launcher Qt6 migration in one combined proof-of-concept.
 //
 // GATE 1: Layer-shell Qt6 integration (zwlr_layer_shell_v1)
@@ -9,9 +9,9 @@
 // GATE 3: SpringState portable port + golden-value verification
 //
 // Usage:
-//   test-tier1-gate              → runs all gates, prints PASS/FAIL report
-//   test-tier1-gate --headless   → skips layer-shell (no compositor available)
-//   test-tier1-gate --ipc-load   → runs IPC load test (1000 rapid messages)
+//   test-shell-integration              → runs all checks, prints PASS/FAIL report
+//   test-shell-integration --headless   → skips layer-shell (no compositor available)
+//   test-shell-integration --ipc-load   → runs IPC load test (1000 rapid messages)
 //
 // Exit code: 0 = all PASS, 1 = one or more FAIL
 // ============================================================================
@@ -77,7 +77,7 @@ static GateResult gate3_spring_golden() {
     SpringStatePortable spring;
     spring.reset(1.0, 1.68);  // Dock magnify: scale 1x → 1.68x
 
-    // Step 30 frames at dt=1/60s with default stiffness/damping
+    // Advance 30 frames at dt=1/60s with default stiffness/damping
     constexpr double dt = 1.0 / 60.0;
     std::vector<std::pair<double,double>> frames;  // (value, velocity)
     frames.reserve(31);
@@ -267,7 +267,7 @@ static GateResult gate1_layershell_probe(bool headless) {
                 "           3. Link: target_link_libraries(... LayerShellQt::Interface)\n"
                 "           4. QML: import QtWayland.Compositor.WlrLayerShell 1.0\n"
                 "              or C++: LayerShellQt::Window::setLayer(LayerTop)\n"
-                "         Build test-tier1-gate WITH -DTIER1_GATE_LAYERSHELL=ON to\n"
+                "         Build test-shell-integration WITH -DSHELL_INTEGRATION_LAYERSHELL=ON to\n"
                 "         do a live surface creation test on this compositor.")
         .arg(QString::fromUtf8(wayland_display));
     return result;
@@ -301,7 +301,7 @@ static void print_layershell_cmake_report() {
         "                                WlrLayerSurfaceV1.AnchorRight\n"
         "                       exclusiveZone: 72 }  // dock height\n"
         "\n"
-        "  # Anchor equivalents for our three Tier 1 apps:\n"
+        "  # Anchor equivalents for our three shell apps:\n"
         "  //  tinexus-dock:   Layer=Bottom, Anchor=Bottom|Left|Right, ExclusiveZone=72\n"
         "  //  tinexus-shell:  Layer=Top,    Anchor=Top|Left|Right,   ExclusiveZone=32\n"
         "  //  tinexus-launcher: Layer=Overlay, no anchor (centered)\n"
@@ -316,12 +316,12 @@ static void print_layershell_cmake_report() {
 int main(int argc, char* argv[]) {
     // QGuiApplication needed for Wayland surface probes; falls back to xcb/offscreen
     QGuiApplication app(argc, argv);
-    app.setApplicationName("test-tier1-gate");
+    app.setApplicationName("test-shell-integration");
     app.setApplicationVersion("1.0.0");
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        "Tinexus Tier 1 Migration Gate — validates all Qt6 migration blockers");
+        "Tinexus Shell Integration Suite — validates all Qt6 migration blockers");
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption({"headless",
@@ -335,7 +335,7 @@ int main(int argc, char* argv[]) {
 
     std::printf("\n%s╔══════════════════════════════════════════════════════════╗%s\n",
         kBold, kReset);
-    std::printf("%s║         Tinexus Tier 1 Migration Gate                    ║%s\n",
+    std::printf("%s║         Tinexus Shell Integration Suite                    ║%s\n",
         kBold, kReset);
     std::printf("%s║  tinexus-shell  tinexus-dock  tinexus-launcher           ║%s\n",
         kBold, kReset);
@@ -384,7 +384,7 @@ int main(int argc, char* argv[]) {
     if (all_pass) {
         std::printf("%s╔══════════════════════════════════════════════════════════╗%s\n",
             kGreen, kReset);
-        std::printf("%s║  ✓  ALL GATES PASSED — Go-ahead to migrate Tier 1 apps  ║%s\n",
+        std::printf("%s║  ✓  ALL CHECKS PASSED — Go-ahead to verify Qt6 shell apps  ║%s\n",
             kGreen, kReset);
         std::printf("%s║     tinexus-shell, tinexus-dock, tinexus-launcher        ║%s\n",
             kGreen, kReset);
@@ -396,7 +396,7 @@ int main(int argc, char* argv[]) {
     } else {
         std::printf("%s╔══════════════════════════════════════════════════════════╗%s\n",
             kRed, kReset);
-        std::printf("%s║  ✗  GATES FAILED — DO NOT start Tier 1 migration yet.   ║%s\n",
+        std::printf("%s║  ✗  CHECKS FAILED — DO NOT deploy Qt6 shell apps yet.   ║%s\n",
             kRed, kReset);
         std::printf("%s║     Resolve failing gates first.                         ║%s\n",
             kRed, kReset);

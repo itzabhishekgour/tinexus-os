@@ -391,10 +391,10 @@ Window {
         rootWindow.getInfoVisible = true;
     }
 
-    // Phase 3: Interactive Address Bar & Search states
+    // Search & D-Bus: Interactive Address Bar & Search states
     property bool addressBarEditMode: false
 
-    // Phase 3 Shortcuts: Ctrl+F (Search), Ctrl+L (Address bar), Escape (Cancel search/edit)
+    // Search & Address Shortcuts: Ctrl+F (Search), Ctrl+L (Address bar), Escape (Cancel search/edit)
     Shortcut {
         sequence: "Ctrl+F"
         onActivated: {
@@ -514,7 +514,7 @@ Window {
         }
     }
 
-    // Phase 4 Shortcuts: Multi-Tab Navigation + New Window
+    // Multi-Tab Shortcuts: Multi-Tab Navigation + New Window
     Shortcut {
         sequence: "Ctrl+N"
         enabled: !rootWindow.isInputFocused
@@ -579,7 +579,7 @@ Window {
     Shortcut { sequence: "Alt+8"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 7) bridge.switchTab(7); }
     Shortcut { sequence: "Alt+9"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 8) bridge.switchTab(8); }
 
-    // Phase 7 Keyboard Shortcuts: Direct execution via existing bridge methods
+    // Files Keyboard Shortcuts: Direct execution via existing bridge methods
     readonly property bool isInputFocused: toolbarBar.addressInput.activeFocus ||
                                            toolbarBar.searchInput.activeFocus ||
                                            modalsLayer.renameInput.activeFocus ||

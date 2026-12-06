@@ -9,7 +9,7 @@ fi
 
 echo "========================================================="
 echo "   TINEXUS DOCK: REAL LIVE WAYLAND SESSION INTEGRATION   "
-echo "        Phase 2 Feature Correctness & Persistence        "
+echo "        Dock Feature Correctness & Persistence        "
 echo "========================================================="
 
 # 1. Setup isolated runtime directory in writable /tmp
@@ -147,7 +147,7 @@ echo "  -> tinexus-dock active (PID: $DOCK_PID)"
 sleep 1
 
 # 6. PHASE 1 RE-VERIFICATION: Input Region Pass-Through & Pill Intercept
-echo "[4/11] Running Phase 1 Re-verification: Input region pass-through & pill intercept..."
+echo "[4/11] Running Input Region Verification: Input region pass-through & pill intercept..."
 echo "warp 50 50" > "$FIFO_PATH"
 sleep 0.2
 echo "click_ssd" > "$FIFO_PATH"
@@ -183,7 +183,7 @@ else
 fi
 
 # 7. PHASE 2 (BUG 2): Non-running App Pin & Atomic Persistence
-echo "[5/11] Running Phase 2 (BUG 2): Pin non-running app ('tinexus-edit'), verify persistence & unpin..."
+echo "[5/11] Running Pin Persistence Check: Pin non-running app ('tinexus-edit'), verify persistence & unpin..."
 busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock PinApp s "tinexus-edit"
 sleep 0.5
 
@@ -227,7 +227,7 @@ else
 fi
 
 # 8. PHASE 2 (Item #7): Drag-to-reorder with transient unpinned app present
-echo "[6/11] Running Phase 2 (Item #7): Drag-to-reorder index translation with unpinned app active..."
+echo "[6/11] Running Dock Feature Check: Drag-to-reorder index translation with unpinned app active..."
 # Register running unpinned app tinexus-monitor as transient item
 busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock NotifyAppStarted st "tinexus-monitor" 1
 sleep 0.2
@@ -255,7 +255,7 @@ sleep 1.2
 echo "  [SUCCESS] PROOF: Pinned items reorder persisted across restart in dock.toml!"
 
 # 9. PHASE 2 (Item #2): Running Indicator Dot (Focused vs Background distinction)
-echo "[7/11] Running Phase 2 (Item #2): Verifying running indicator dot semantics..."
+echo "[7/11] Running Dock Feature Check: Verifying running indicator dot semantics..."
 # Launch second app: tinexus-settings
 SETTINGS_LOG="/tmp/settings_live.log"
 rm -f "$SETTINGS_LOG"
@@ -284,7 +284,7 @@ fi
 kill -9 $SETTINGS_PID 2>/dev/null || true
 
 # 10. PHASE 2 (Item #17): Launch Working Directory defaults to $HOME
-echo "[8/11] Running Phase 2 (Item #17): Verifying launch working directory is \$HOME..."
+echo "[8/11] Running Dock Feature Check: Verifying launch working directory is \$HOME..."
 # Launch tinexus-terminal from dock
 busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock SpawnApp s "tinexus-terminal"
 sleep 1
@@ -307,7 +307,7 @@ else
 fi
 
 # 11. PHASE 2 (Item #11): Trash Icon Watcher, Drag-to-Trash, and Native Empty Trash
-echo "[9/11] Running Phase 2 (Item #11): Verifying trash watcher, drag-to-trash, and native empty trash..."
+echo "[9/11] Running Dock Feature Check: Verifying trash watcher, drag-to-trash, and native empty trash..."
 # Test 1: Live filesystem watcher on Trash/files/
 touch /root/.local/share/Trash/files/live_watcher_test.txt
 sleep 0.5
@@ -349,7 +349,7 @@ else
 fi
 
 # 12. PHASE 2 (Item #9): Attention / needsAttention Wiring
-echo "[10/11] Running Phase 2 (Item #9): Verifying D-Bus RequestAttention and needsAttention bounce..."
+echo "[10/11] Running Dock Feature Check: Verifying D-Bus RequestAttention and needsAttention bounce..."
 busctl call io.tinexus.Dock /io/tinexus/Dock io.tinexus.Dock RequestAttention s "tinexus-terminal"
 sleep 0.5
 
@@ -363,7 +363,7 @@ else
 fi
 
 # 13. PHASE 2 (Item #6) & PHASE 1 CRASH SAFETY: Targeted Force Quit & Compositor Disconnect
-echo "[11/11] Running Phase 2 (Item #6) and Phase 1 Crash Safety..."
+echo "[11/11] Running Dock Stability and Crash Safety..."
 # Launch dummy target process
 /workspace/build/bin/tinexus-settings > /dev/null 2>&1 &
 TARGET_PID=$!

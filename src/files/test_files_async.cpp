@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase2_async.cpp — Phase 2A Gate Verification
+// test_files_async.cpp — Async Engine Suite
 //
 // Rigorous verification requirements:
 //   ASYNC-1: Main GUI thread responsiveness quantified via 50ms heartbeat timer
@@ -84,13 +84,13 @@ static void generate_test_file(const QString& path, size_t size_mb) {
 int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("test-phase2-async"));
+    app.setApplicationName(QStringLiteral("test-files-async"));
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << "    TINEXUS PHASE 2A: ASYNC FILE ENGINE VERIFICATION   " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    const QString testDir = QStringLiteral("/tmp/tinexus_phase2_test");
+    const QString testDir = QStringLiteral("/tmp/tinexus_files_test_2");
     const QString srcFile = testDir + QStringLiteral("/source_100mb.dat");
     const QString destDir = testDir + QStringLiteral("/destination");
 

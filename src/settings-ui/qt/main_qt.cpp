@@ -285,31 +285,31 @@ int main(int argc, char* argv[]) {
                 bridge.setBrightness(80);
                 bridge.setNightLight(true);
                 bridge.setVrrEnabled(true);
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 1: DisplayPage — selectPage(0), setDisplayScaleIndex(1), setBrightness(80), setNightLight(true), setVrrEnabled(true)");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 1: DisplayPage — selectPage(0), setDisplayScaleIndex(1), setBrightness(80), setNightLight(true), setVrrEnabled(true)");
             } else if (*step == 2) {
                 bridge.selectPage(1);
                 bridge.setVolume(75);
                 bridge.setMuted(true);
                 bridge.playTestSound();
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 2: SoundPage — selectPage(1), setVolume(75), setMuted(true), playTestSound()");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 2: SoundPage — selectPage(1), setVolume(75), setMuted(true), playTestSound()");
             } else if (*step == 3) {
                 bridge.selectPage(2);
                 bridge.setAccentIndex(2); // Deep Violet (#5856d6)
                 bridge.setThemeMode(QStringLiteral("Light"));
                 bridge.setSelectedWallpaperIndex(1);
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 3: PersonalizationPage — selectPage(2), setAccentIndex(2), setThemeMode(\"Light\"), setSelectedWallpaperIndex(1)");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 3: PersonalizationPage — selectPage(2), setAccentIndex(2), setThemeMode(\"Light\"), setSelectedWallpaperIndex(1)");
             } else if (*step == 4) {
                 bridge.selectPage(3);
                 bridge.triggerWifiScan();
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 4: NetworkPage — selectPage(3), triggerWifiScan()");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 4: NetworkPage — selectPage(3), triggerWifiScan()");
             } else if (*step == 5) {
                 // Simulate clicking a password-protected network to summon WifiModal
                 bridge.openWifiModal(QStringLiteral("Tinexus-TestNet-5G"));
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 5: WifiModal — openWifiModal(\"Tinexus-TestNet-5G\") summoned for secured network");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 5: WifiModal — openWifiModal(\"Tinexus-TestNet-5G\") summoned for secured network");
             } else if (*step == 6) {
                 // Dismiss the Wi-Fi modal
                 bridge.closeWifiModal();
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 6: WifiModal — closeWifiModal() dismissed");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 6: WifiModal — closeWifiModal() dismissed");
             } else if (*step == 7) {
                 bridge.selectPage(4);
                 bridge.setScreenTimeoutMin(10);
@@ -318,18 +318,18 @@ int main(int argc, char* argv[]) {
                 bridge.setLockOnSleep(false);
                 bridge.setPamAuth(false);
                 bridge.setClipboardHistorySize(100);
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 7: SystemPage — selectPage(4), setScreenTimeoutMin(10), setSleepAfterMin(30), setPowerProfileIndex(2), setLockOnSleep(false), setPamAuth(false), setClipboardHistorySize(100)");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 7: SystemPage — selectPage(4), setScreenTimeoutMin(10), setSleepAfterMin(30), setPowerProfileIndex(2), setLockOnSleep(false), setPamAuth(false), setClipboardHistorySize(100)");
             } else if (*step == 8) {
                 bridge.selectPage(5);
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 8: ShortcutsPage — selectPage(5)");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 8: ShortcutsPage — selectPage(5)");
             } else if (*step == 9) {
                 bridge.selectPage(6);
                 bridge.rescanApps();
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 9: PrivacyPage — selectPage(6), rescanApps()");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 9: PrivacyPage — selectPage(6), rescanApps()");
             } else if (*step == 10) {
                 bridge.selectPage(7);
                 bridge.saveConfig();
-                tinexus::log::info("[settings-ui-qt6] AutoTest Step 10: AboutPage — selectPage(7), saveConfig() verified with all 11 fields changed from defaults");
+                tinexus::log::info("[settings-ui-qt6] AutoTest Check 10: AboutPage — selectPage(7), saveConfig() verified with all 11 fields changed from defaults");
             } else if (*step == 11) {
                 tinexus::log::info("[settings-ui-qt6] AutoTest: Complete! All 8 pages and WifiModal verified, exiting cleanly.");
                 testTimer->stop();

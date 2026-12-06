@@ -22,7 +22,7 @@ struct TagDefinition {
 };
 
 // Known limitation: tags are keyed by canonical path in ~/.config/tinexus/tags.json
-// and do not survive external rename/move in Phase 1.
+// and do not survive external rename/move across external renames.
 class TagManager {
 public:
     static TagManager& instance();

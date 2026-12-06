@@ -106,7 +106,7 @@ public:
     bool update_grabbed_pointer_motion(double cursor_x, double cursor_y, const PickResult& pick, uint32_t time_msec) noexcept;
 
     // ------------------------------------------------------------------
-    // Keyboard focus  (expanded in Phase 4 — stubbed cleanly for now)
+    // Keyboard focus  (keyboard focus tracking)
     // ------------------------------------------------------------------
 
     /// Give keyboard focus to surface.  Pass nullptr to clear.
@@ -151,7 +151,7 @@ private:
     uint64_t        m_surface_id{0};
     std::string     m_target_id;
 
-    // Keyboard focus tracking (Phase 4)
+    // Keyboard focus tracking (keyboard focus)
     struct wlr_surface* m_keyboard_surface{nullptr}; ///< currently keyboard-focused surface
 };
 

@@ -270,7 +270,7 @@ ColumnLayout {
         }
     }
 
-    // ── 1B2. Phase 5 Search Filter Bar (Type / Size / Modified Date) ──────
+    // ── 1B2. Search Filter Bar (Type / Size / Modified Date) ──────
     Rectangle {
         id: searchFilterBar
         readonly property bool active: typeof bridge !== "undefined" && bridge.isSearching

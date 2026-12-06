@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase4c_desktop.cpp — Phase 4C Gate Test: ~/Desktop Layer, DnD & QML
+// test_files_desktop.cpp — Desktop Icons Suite: ~/Desktop Layer, DnD & QML
 // ============================================================================
 #include "FilesBridge.hpp"
 #include "FileIconProvider.hpp"

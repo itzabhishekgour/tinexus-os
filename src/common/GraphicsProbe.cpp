@@ -208,7 +208,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
         return false;
     }
 
-    // Step 1: Open DRM node (MUST be primary card node /dev/dri/cardX for GBM scanout)
+    // Stage 1: Open DRM node (MUST be primary card node /dev/dri/cardX for GBM scanout)
     int fd = ::open(node_path.c_str(), O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         out_error = "Failed to open DRM node '" + node_path + "': " + std::strerror(errno);
@@ -216,7 +216,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     }
     ScopedFd scoped_fd(fd);
 
-    // Step 2: Validate DRM driver via libdrm ioctl
+    // Stage 2: Validate DRM driver via libdrm ioctl
     drmVersionPtr ver = drmGetVersion(fd);
     if (!ver) {
         out_error = "drmGetVersion failed on node '" + node_path + "'";
@@ -231,7 +231,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     }
     log::info("[graphics] DRM kernel driver identified on '{}': {}", node_path, drv_name);
 
-    // Step 3: Instantiate GBM device
+    // Stage 3: Instantiate GBM device
     struct gbm_device* gbm = gbm_create_device(fd);
     if (!gbm) {
         out_error = "gbm_create_device failed on node '" + node_path + "'";
@@ -239,7 +239,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     }
     ScopedGbm scoped_gbm(gbm);
 
-    // Step 4: Obtain EGL platform display using GBM
+    // Stage 4: Obtain EGL platform display using GBM
     EGLDisplay egl_display = EGL_NO_DISPLAY;
 #if defined(EGL_PLATFORM_GBM_KHR)
     egl_display = eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, gbm, nullptr);
@@ -254,7 +254,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     }
     ScopedEglDisplay scoped_egl(egl_display);
 
-    // Step 5: Initialize EGL display
+    // Stage 5: Initialize EGL display
     EGLint major = 0;
     EGLint minor = 0;
     if (!eglInitialize(egl_display, &major, &minor)) {
@@ -267,13 +267,13 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     scoped_egl.initialized = true;
     out_egl_version = std::to_string(major) + "." + std::to_string(minor);
 
-    // Step 6: Test EGL OpenGL ES API binding
+    // Stage 6: Test EGL OpenGL ES API binding
     if (!eglBindAPI(EGL_OPENGL_ES_API)) {
         out_error = "eglBindAPI(EGL_OPENGL_ES_API) failed";
         return false;
     }
 
-    // Step 7: Probe GLES2 frame buffer config
+    // Stage 7: Probe GLES2 frame buffer config
     const EGLint config_attribs[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
@@ -293,7 +293,7 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
         return false;
     }
 
-    // Step 8: Verify GLES2 context creation
+    // Stage 8: Verify GLES2 context creation
     const EGLint context_attribs[] = {
         EGL_CONTEXT_CLIENT_VERSION, 2,
         EGL_NONE

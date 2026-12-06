@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase3_search.cpp — Phase 3 Gate Verification: Search & Address Bar
+// test_files_search.cpp — Search & Address Bar Suite: Search & Address Bar
 //
 // Rigorous verification requirements:
 //   SRCH-1: Exact & Substring Search Match
@@ -61,10 +61,10 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
 
     std::cout << "\n=======================================================\n";
-    std::cout << "  Tinexus Platform: Phase 3 Search & Address Bar Gate  \n";
+    std::cout << "  Tinexus Platform: Search & Address Bar Suite  \n";
     std::cout << "=======================================================\n\n";
 
-    QString testBase = QStringLiteral("/tmp/tinexus_test_phase3");
+    QString testBase = QStringLiteral("/tmp/tinexus_files_test_3");
     QDir(testBase).removeRecursively();
     QDir().mkpath(testBase);
 

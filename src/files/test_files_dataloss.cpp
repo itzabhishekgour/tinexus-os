@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase05_dataloss.cpp — Phase 0.5 Gate: Data-Loss Safety Verification
+// test_files_dataloss.cpp — Data-Loss Safety: Data-Loss Safety Verification
 //
 // Verification checks (all inside isolated throwaway directory):
 //   DATA-1: New File never truncates/overwrites existing file (unique suffix)
@@ -85,7 +85,7 @@ int main(int argc, char* argv[]) {
     const QString trashInfoDir = guard.dir + QStringLiteral("/.local/share/Trash/info");
 
     std::cout << "\n===========================================================\n";
-    std::cout << "  Tinexus Platform: Phase 0.5 Data-Loss Safety Gate        \n";
+    std::cout << "  Tinexus Platform: Data-Loss Safety Suite        \n";
     std::cout << "===========================================================\n\n";
 
     // DATA-1: New File never truncates existing file

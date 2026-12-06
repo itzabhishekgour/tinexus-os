@@ -29,7 +29,7 @@ def main():
     print("=" * 70)
 
     # 1. Verify binaries
-    print("\n--- [Step 1] Checking Audio Binaries & Plugins in Rootfs ---")
+    print("\n--- [Check 1] Checking Audio Binaries & Plugins in Rootfs ---")
     bins = [
         "/usr/bin/pipewire",
         "/usr/bin/pipewire-pulse",
@@ -74,7 +74,7 @@ def main():
         time.sleep(1)
 
     # Start Audio Daemons
-    print("\n--- [Step 2] Starting PipeWire, PipeWire-Pulse & WirePlumber ---")
+    print("\n--- [Check 2] Starting PipeWire, PipeWire-Pulse & WirePlumber ---")
     pw = subprocess.Popen(["/usr/bin/pipewire"], env=env)
     pwp = subprocess.Popen(["/usr/bin/pipewire-pulse"], env=env)
     wp = subprocess.Popen(["/usr/bin/wireplumber"], env=env)
@@ -89,7 +89,7 @@ def main():
         sys.exit(1)
 
     # 3. Check pactl info
-    print("\n--- [Step 3] pactl info ---")
+    print("\n--- [Check 3] pactl info ---")
     res = run_cmd(["pactl", "info"], env=env)
     print(res.stdout)
     if "PulseAudio (on PipeWire" in res.stdout:
@@ -103,7 +103,7 @@ def main():
     gen_wav(test_wav, 15)
 
     # 5. Test Settings App's play_chime() equivalent (pw-play / paplay)
-    print("\n--- [Step 4] Settings Test Sound (pw-play / paplay stream verification) ---")
+    print("\n--- [Check 4] Settings Test Sound (pw-play / paplay stream verification) ---")
     pw_play_proc = subprocess.Popen(["/usr/bin/pw-play", test_wav], env=env)
     time.sleep(0.5)
     sink_in_settings = run_cmd(["pactl", "list", "sink-inputs"], env=env)
@@ -117,7 +117,7 @@ def main():
         print("  [FAIL] Settings Test Sound stream missing from sink-inputs!")
 
     # 6. Test VLC Playback
-    print("\n--- [Step 5] VLC Local Media Playback Stream Verification ---")
+    print("\n--- [Check 5] VLC Local Media Playback Stream Verification ---")
     vlc_proc = subprocess.Popen(
         ["/usr/bin/cvlc", "--no-video", "--loop", test_wav, "-vvv"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
@@ -135,7 +135,7 @@ def main():
         print("VLC error output:", vlc_err[-500:])
 
     # 7. Test Firefox Audio Playback
-    print("\n--- [Step 6] Firefox Audio Stream (cubeb_pulse) Verification ---")
+    print("\n--- [Check 6] Firefox Audio Stream (cubeb_pulse) Verification ---")
     html_path = "/tmp/firefox_test_playback.html"
     with open(html_path, "w") as f:
         f.write(f"""<!DOCTYPE html>
@@ -175,7 +175,7 @@ user_pref("media.cubeb.sandbox", true);
         ff_out, _ = ff_proc.communicate()
 
     # 8. Test ALSA direct fallback via asound.conf
-    print("\n--- [Step 7] ALSA Fallback Configuration Verification ---")
+    print("\n--- [Check 7] ALSA Fallback Configuration Verification ---")
     aplay_res = run_cmd(["/usr/bin/aplay", "-D", "default", "-q", test_wav], env=env)
     print(f"aplay default PCM playback returncode: {aplay_res.returncode}")
     if aplay_res.returncode == 0 or "Device or resource busy" in aplay_res.stderr or not aplay_res.stderr:

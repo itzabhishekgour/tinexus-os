@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase5_features.cpp — Phase 5 Gate Test: Search Filters, Permissions,
+// test_files_features.cpp — Search Filters & Batch Ops Suite: Search Filters, Permissions,
 // Symlinks, Async Thumbnails, Favorites, Open With Default, Hindi/Long Names,
 // 10,500+ Item Scale, Copy Path, Compress/Extract & Zero-Warning QML
 // ============================================================================

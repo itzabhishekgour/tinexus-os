@@ -186,26 +186,26 @@ Follow natural dependency order across components:
 ## 8. Task Execution Workflow
 
 ```
-Step 1: READ
+Stage 1: READ
   -> Read AGENTS.md (this file)
   -> Read the relevant docs/ files (see Section 2 table)
   -> Inspect existing source code under src/
 
-Step 2: PLAN
+Stage 2: PLAN
   -> Verify monorepo path against docs/COMPONENTS.md
   -> Check performance, thread model, memory, and licensing rules
   -> Verify D-Bus naming (io.tinexus.shell.*)
 
-Step 3: CHALLENGE
+Stage 3: CHALLENGE
   -> Does the request violate Section 3 rules or documented architecture?
   -> If YES: explain the conflict clearly and propose the compliant approach
 
-Step 4: IMPLEMENT
+Stage 4: IMPLEMENT
   -> Follow C++20 / Qt 6 QML conventions cleanly
   -> Add tests in tests/ alongside implementation
   -> Maintain license split and copyright headers
 
-Step 5: VERIFY
+Stage 5: VERIFY
   -> Compile cleanly under Debug / CI CMake presets
   -> Run ctest unit and integration tests
   -> Verify offscreen QML rendering and zero compiler/sanitizer warnings

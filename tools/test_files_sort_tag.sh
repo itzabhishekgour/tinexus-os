@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # ============================================================================
-# test_phase1_gate.sh — Phase 1 Sort+Tag Gate: Build + Run in rootfs chroot
+# test_files_sort_tag.sh — Sort & Tag Suite: Build + Run in rootfs chroot
 #
-# Pattern: identical to compile_phase3_dbus.sh / test_native_app.sh
+# Pattern: chroot build + offscreen verification
 # No fabricated output. If binary crashes or assert fires → non-zero exit.
 # ============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="$(dirname "$SCRIPT_DIR")"
-LOG_FILE="${WORKSPACE}/build/phase1_gate.log"
+LOG_FILE="${WORKSPACE}/build/files_suite_1.log"
 ARTIFACTS_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 
 mkdir -p "${WORKSPACE}/build"
 
 echo "======================================================================"
-echo "  Tinexus Phase 1 Gate: Sort-by-column + Tag apply/persist"
+echo "  Tinexus Feature Suite: Sort-by-column + Tag apply/persist"
 echo "  $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "======================================================================"
 
@@ -30,11 +30,11 @@ echo "[+] Mounts OK"
 # Source is already at /workspace (= ${WORKSPACE} on host)
 echo ""
 echo "[2/5] Verifying source sync..."
-chroot /mnt/rootfs /usr/bin/env PATH=/usr/bin:/bin ls /workspace/src/files/test_phase1_sort_tag.cpp 2>&1 && echo "[+] test_phase1_sort_tag.cpp visible in chroot"
+chroot /mnt/rootfs /usr/bin/env PATH=/usr/bin:/bin ls /workspace/src/files/test_files_sort_tag.cpp 2>&1 && echo "[+] test_files_sort_tag.cpp visible in chroot"
 
-# ── 3. Build test-phase1-sort-tag target ────────────────────────────────────
+# ── 3. Build test-files-sort-tag target ────────────────────────────────────
 echo ""
-echo "[3/5] Building test-phase1-sort-tag (offscreen, no Wayland needed)..."
+echo "[3/5] Building test-files-sort-tag (offscreen, no Wayland needed)..."
 chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash -c "
     set -euo pipefail
     cd /workspace
@@ -45,20 +45,20 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
         -B build/debug \
         -S . \
         2>&1 | tail -5
-    cmake --build build/debug --target test-phase1-sort-tag -j\$(nproc) 2>&1
+    cmake --build build/debug --target test-files-sort-tag -j\$(nproc) 2>&1
     echo '[+] Build SUCCESS'
-    ls -lh /workspace/build/debug/bin/test-phase1-sort-tag
+    ls -lh /workspace/build/debug/bin/test-files-sort-tag
 " 2>&1 | tee "${LOG_FILE}"
 
 # ── 4. Run the in-process test suite ─────────────────────────────────────────
 echo ""
-echo "[4/5] Running Phase 1 gate test in chroot (offscreen platform)..."
+echo "[4/5] Running Sort & Tag suite in chroot (offscreen platform)..."
 chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/bash -c "
     set -euo pipefail
     export QT_QPA_PLATFORM=offscreen
     export HOME=/root
     mkdir -p /root/.config/tinexus
-    /workspace/build/debug/bin/test-phase1-sort-tag 2>&1
+    /workspace/build/debug/bin/test-files-sort-tag 2>&1
 " 2>&1 | tee -a "${LOG_FILE}"
 
 # ── 4b. True Cross-Process Cold-Start Persistence Verification ──────────────
@@ -70,19 +70,19 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
     export HOME=/root
 
     echo '  [PROC-1] Launching Process 1 to write tag \"Orange\" to /etc/hosts...'
-    /workspace/build/debug/bin/test-phase1-sort-tag --tag-write /etc/hosts Orange
+    /workspace/build/debug/bin/test-files-sort-tag --tag-write /etc/hosts Orange
     echo '  [PROC-1] Process 1 exited cleanly. Checking tags.json on disk directly:'
     cat /root/.config/tinexus/tags.json
 
     echo '  [PROC-2] Launching Process 2 (completely fresh memory space)...'
-    /workspace/build/debug/bin/test-phase1-sort-tag --tag-read /etc/hosts Orange
+    /workspace/build/debug/bin/test-files-sort-tag --tag-read /etc/hosts Orange
     echo '  [PROC-2] Process 2 verified tag directly from cold disk load!'
 
     echo '  [PROC-3] Launching Process 3 to clear tag...'
-    /workspace/build/debug/bin/test-phase1-sort-tag --tag-clear /etc/hosts
+    /workspace/build/debug/bin/test-files-sort-tag --tag-clear /etc/hosts
 
     echo '  [PROC-4] Launching Process 4 to confirm cleared state...'
-    /workspace/build/debug/bin/test-phase1-sort-tag --tag-read /etc/hosts ''
+    /workspace/build/debug/bin/test-files-sort-tag --tag-read /etc/hosts ''
     echo '  [SUCCESS] Multi-process cold-start disk persistence verified.'
 " 2>&1 | tee -a "${LOG_FILE}"
 
@@ -97,7 +97,7 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/bin:/bin cat /root/.config/tinexus/tag
 
 # Copy log to artifacts dir so it's accessible from Windows side
 mkdir -p "${ARTIFACTS_DIR}"
-cp -f "${LOG_FILE}" "${ARTIFACTS_DIR}/phase1_gate.log" 2>/dev/null || true
+cp -f "${LOG_FILE}" "${ARTIFACTS_DIR}/files_suite_1.log" 2>/dev/null || true
 
 echo ""
 echo "======================================================================"

@@ -944,7 +944,7 @@ void TinexusOutput::frame() {
             if (ov_pass) {
                 if (!gles2_blurred && m_composite_info.has_snap_preview &&
                     m_composite_info.snap_preview_box.width > 0 && m_composite_info.snap_preview_box.height > 0) {
-                    // Graceful Tier-4 Pixman fallback: clean frosted translucent tint + border
+                    // Graceful Pixman fallback: clean frosted translucent tint + border
                     const auto& sb = m_composite_info.snap_preview_box;
                     const float a = std::clamp(sb.opacity, 0.0f, 1.0f);
                     struct wlr_render_rect_options fill_opts{};

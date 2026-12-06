@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase4_tabs.cpp — Phase 4 Gate: Multi-Tab Navigation Verification
+// test_files_tabs.cpp — Multi-Tab Navigation: Multi-Tab Navigation Verification
 //
 // Rigorous verification requirements:
 //   TAB-1: Initial State & Tab Invariants (single tab at start, valid ID, active)
@@ -47,10 +47,10 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
 
     std::cout << "\n=======================================================\n";
-    std::cout << "  Tinexus Platform: Phase 4 Multi-Tab Navigation Gate  \n";
+    std::cout << "  Tinexus Platform: Multi-Tab Navigation Suite  \n";
     std::cout << "=======================================================\n\n";
 
-    QString testBase = QStringLiteral("/tmp/tinexus_test_phase4");
+    QString testBase = QStringLiteral("/tmp/tinexus_files_test_4");
     QDir(testBase).removeRecursively();
     QDir().mkpath(testBase + "/FolderA");
     QDir().mkpath(testBase + "/FolderB");

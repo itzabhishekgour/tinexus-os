@@ -738,7 +738,7 @@ target_link_libraries(integration_test_interactive_window PRIVATE
 add_test(NAME integration_test_interactive_window COMMAND integration_test_interactive_window)
 endif()
 
-# Milestone v0.4.0 Phase A Smoke Test Suites
+# Protocol & Surface Lifecycle Smoke Suites
 add_executable(smoke_protocol_dispatch
     smoke/protocol/test_smoke_protocol_dispatch.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/protocol_dispatcher.cpp
@@ -779,7 +779,7 @@ target_link_libraries(smoke_surface_lifecycle PRIVATE
 
 add_test(NAME smoke_surface_lifecycle COMMAND smoke_surface_lifecycle)
 
-# Milestone v0.4.0 Phase B Smoke Test Suites
+# Render & Output Damage Smoke Suites
 add_executable(smoke_damage_tracker
     smoke/render/test_smoke_damage_tracker.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/render/damage_tracker.cpp
@@ -1005,7 +1005,7 @@ target_link_libraries(unit_test_calc PRIVATE tinexus_warnings tinexus_sanitizers
 add_test(NAME unit_test_calc COMMAND unit_test_calc)
 
 if(TINEXUS_BUILD_QT_APPS)
-    message(STATUS "Qt6 Tier 2 apps/tests enabled (TINEXUS_BUILD_QT_APPS=ON)")
+    message(STATUS "Qt6 apps/tests enabled (TINEXUS_BUILD_QT_APPS=ON)")
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
     add_subdirectory(qt6_popup_test)
 endif()
@@ -1048,18 +1048,18 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
     add_test(NAME unit_test_qt_app_fixes COMMAND unit_test_qt_app_fixes)
 endif()
 
-# ── Tier 1 Migration Gate ──────────────────────────────────────────────────────
-# test-tier1-gate: validates all blockers for tinexus-shell, tinexus-dock,
+# ── Shell Integration Suite ──────────────────────────────────────────────────────
+# test-shell-integration: validates all blockers for tinexus-shell, tinexus-dock,
 # tinexus-launcher Qt6 migration in one combined proof-of-concept harness.
 # Does NOT require TINEXUS_BUILD_QT_APPS — runs standalone with Qt6 Core/Gui/Quick.
 # Requires Qt6 to be present on the build host.
 find_package(Qt6 QUIET COMPONENTS Core Gui Quick Qml WaylandClient)
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
-    add_subdirectory(tier1_gate)
-    message(STATUS "Tier 1 Gate: test-tier1-gate enabled")
-    message(STATUS "  Run: cmake --build . --target test-tier1-gate")
-    message(STATUS "  For live layer-shell test: cmake -DTIER1_GATE_LAYERSHELL=ON .")
+    add_subdirectory(shell_integration)
+    message(STATUS "Shell integration suite: test-shell-integration enabled")
+    message(STATUS "  Run: cmake --build . --target test-shell-integration")
+    message(STATUS "  For live layer-shell test: cmake -DSHELL_INTEGRATION_LAYERSHELL=ON .")
 else()
-    message(STATUS "Tier 1 Gate: Qt6 not found — test-tier1-gate SKIPPED")
+    message(STATUS "Shell integration suite: Qt6 not found — test-shell-integration SKIPPED")
     message(STATUS "  Install Qt6 and re-run cmake to enable the migration gate.")
 endif()

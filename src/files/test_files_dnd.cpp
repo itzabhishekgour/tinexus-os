@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase4_dnd.cpp — Phase 4B Gate Test: Drag & Drop, Modifiers,
+// test_files_dnd.cpp — Drag & Drop Suite: Drag & Drop, Modifiers,
 // Spring-Loaded Folders, Self/Subfolder Protection, Trash & Undo
 // ============================================================================
 #include "FilesBridge.hpp"

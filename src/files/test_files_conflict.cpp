@@ -1,5 +1,5 @@
 // ============================================================================
-// test_phase2b_conflict.cpp — Phase 2B Gate Verification
+// test_files_conflict.cpp — Conflict Resolution Suite
 //
 // Rigorous verification requirements:
 //   CONF-1: Skip resolution leaves existing target untouched
@@ -73,13 +73,13 @@ static std::string read_file(const QString& path) {
 int main(int argc, char* argv[]) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("test-phase2b-conflict"));
+    app.setApplicationName(QStringLiteral("test-files-conflict"));
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << "    TINEXUS PHASE 2B: CONFLICT RESOLUTION VERIFICATION  " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    const QString testDir = QStringLiteral("/tmp/tinexus_phase2b_test");
+    const QString testDir = QStringLiteral("/tmp/tinexus_files_test_2b");
     QDir(testDir).removeRecursively();
     QDir().mkpath(testDir);
 

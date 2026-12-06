@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Tinexus Platform — Phase 1 Real-Hardware Validation Harness
+# Tinexus Platform — Hardware Validation Harness
 # Target: ASUS TUF Gaming F15 FX506LI (Intel i5-10300H, UHD 630 i915)
 # ==============================================================================
 set -euo pipefail
 
-OUT_LOG="${HOME}/phase1_hardware_evidence.log"
+OUT_LOG="${HOME}/hardware_validation.log"
 exec > >(tee -a "${OUT_LOG}") 2>&1
 
 echo "======================================================================"
-echo "  TINEXUS PLATFORM — PHASE 1 REAL-HARDWARE VALIDATION RUNNER"
+echo "  TINEXUS PLATFORM — HARDWARE VALIDATION RUNNER"
 echo "  Timestamp: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 echo "======================================================================"
 
