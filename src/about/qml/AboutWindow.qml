@@ -790,7 +790,7 @@ Window {
 
             Text {
                 anchors.centerIn: parent
-                text: "Tinexus OS (Aura) • Ubuntu Base with C++/wlroots Compositor & Qt 6 / QML JellyFluid DE"
+                text: "Tinexus OS (Aura) • Built on Ubuntu (Ubuntu is a trademark of Canonical Ltd.; independent distribution)"
                 color: rootWindow.pal.textSecondary
                 font.pixelSize: 11
             }

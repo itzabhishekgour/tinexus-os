@@ -25,8 +25,11 @@ void test_query_normalizer() {
     assert(norm.prefix_tag == "calc");
     assert(norm.clean_query == "15 * 4");
 
-    auto alias_norm = tinexus::searchd::QueryNormalizer::instance().normalize("chrome");
-    assert(alias_norm.expanded_query == "google chrome");
+    auto alias_norm = tinexus::searchd::QueryNormalizer::instance().normalize("calc");
+    assert(alias_norm.expanded_query == "calculator");
+
+    auto browser_norm = tinexus::searchd::QueryNormalizer::instance().normalize("browser");
+    assert(browser_norm.expanded_query == "web browser");
     std::cout << "[PASS] test_query_normalizer\n";
 }
 

@@ -14,13 +14,12 @@ static std::string to_lower_trim(std::string_view sv) {
 }
 
 QueryNormalizer::QueryNormalizer() {
-    // Default built-in aliases
-    m_aliases["chrome"] = "google chrome";
-    m_aliases["vscode"] = "visual studio code";
-    m_aliases["code"] = "visual studio code";
-    m_aliases["ff"] = "firefox";
-    m_aliases["browser"] = "google chrome";
+    // Default generic built-in aliases (no proprietary brand trademarks)
+    m_aliases["term"] = "terminal";
+    m_aliases["editor"] = "text editor";
+    m_aliases["browser"] = "web browser";
     m_aliases["calc"] = "calculator";
+    m_aliases["files"] = "tinexus-files";
 }
 
 QueryNormalizer& QueryNormalizer::instance() noexcept {
