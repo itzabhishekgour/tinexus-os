@@ -6,7 +6,7 @@ Security fixes are prioritized for the active main branch and the latest release
 
 | Version | Supported |
 |---|---|
-| `1.0 (Aura)` / `main` | Yes |
+| `0.1.0` (`cleanup/public-readiness` / active development) | Yes |
 
 ## Reporting a Vulnerability
 

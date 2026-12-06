@@ -164,11 +164,12 @@ if [ ! -f /mnt/rootfs/home/tinexus/.config/tinexus/settings.toml ] || grep -qE '
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 fi
 
-# Seed release metadata for Settings -> Software Update & OS identification
+# Seed /etc/tinexus/release for Settings -> Software Update & OS identification
+REL_VERSION="$(tr -d '[:space:]' < /workspace/VERSION 2>/dev/null || echo 0.1.0)"
 mkdir -p /mnt/rootfs/etc/tinexus
-cat > /mnt/rootfs/etc/tinexus/release << 'EOF_REL'
+cat > /mnt/rootfs/etc/tinexus/release << EOF_REL
 NAME="Tinexus OS"
-VERSION="1.0.1"
+VERSION="${REL_VERSION}"
 CODENAME="Aura"
 CHANNEL="stable"
 EOF_REL

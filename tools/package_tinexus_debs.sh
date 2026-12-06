@@ -10,7 +10,8 @@ BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
 BIN_DIR="${BIN_DIR:-$BUILD_DIR/bin}"
 LIB_DIR="${LIB_DIR:-$BUILD_DIR/lib}"
 OUT_DEB_DIR="${1:-${OUT_DEB_DIR:-$BUILD_DIR/debs}}"
-VERSION="${VERSION:-1.0.0}"
+DEFAULT_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
+VERSION="${VERSION:-$DEFAULT_VERSION}"
 STRICT_PACKAGING="${STRICT_PACKAGING:-0}"
 
 info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
