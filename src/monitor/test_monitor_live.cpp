@@ -8,6 +8,7 @@
 #include "SparklineItem.hpp"
 #include "monitor/process_controller.hpp"
 #include <common/PlatformServices.hpp>
+#include <common/RuntimePaths.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QAbstractItemModel>
@@ -392,8 +393,19 @@ int main(int argc, char* argv[]) {
     const double rssMb = (static_cast<double>(rssPages) * static_cast<double>(sysconf(_SC_PAGESIZE))) / (1024.0 * 1024.0);
     std::cout << "  IDLE_OFFSCREEN_CPU_PCT=" << idleCpuPct << "% (over 6.0s @ 2000ms refresh), RSS=" << rssMb << " MB\n";
 
-    if (argc >= 3 && std::string(argv[1]) == "--wayland-shots") {
-        const QString outDir = QString::fromLocal8Bit(argv[2]);
+    if (argc >= 2 && std::string(argv[1]) == "--wayland-shots") {
+        std::string resolvedOutDir;
+        if (argc >= 3 && argv[2][0] != '\0' && std::string(argv[2]) != ".") {
+            resolvedOutDir = argv[2];
+            tinexus::common::RuntimePaths::ensure_private_dir(resolvedOutDir);
+        } else {
+            resolvedOutDir = tinexus::common::RuntimePaths::get_render_out_dir();
+        }
+        if (resolvedOutDir.empty()) {
+            std::cerr << "FAIL: Could not prepare render output directory\n";
+            return 1;
+        }
+        const QString outDir = QString::fromStdString(resolvedOutDir);
         QDir().mkpath(outDir);
         auto saveShot = [&](const QString& fname, int w, int h, int tab, const QString& perf = QString()) {
             win->resize(w, h);

@@ -4,6 +4,7 @@
 #include <common/logger.hpp>
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
+#include <common/RuntimePaths.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QGuiApplication>
@@ -79,6 +80,12 @@ int main(int argc, char* argv[]) {
 
     window->show();
 
+    const std::string outDir = tinexus::common::RuntimePaths::get_render_out_dir();
+    if (outDir.empty()) {
+        std::cerr << "FAIL: Could not prepare render output directory (set TINEXUS_RENDER_OUT_DIR or XDG_RUNTIME_DIR)" << std::endl;
+        return 1;
+    }
+
     auto save_page = [&](const std::string& name1, const std::string& name2) -> bool {
         for (int i = 0; i < 8; ++i) {
             app.processEvents();
@@ -86,9 +93,11 @@ int main(int argc, char* argv[]) {
         }
         QImage img = window->grabWindow();
         if (!img.isNull()) {
-            img.save(QString::fromStdString(name1));
-            img.save(QString::fromStdString(name2));
-            std::cout << "[Visual Test (Qt6)] Successfully saved " << name1 << " and " << name2
+            const std::string outPath1 = outDir + "/" + name1;
+            const std::string outPath2 = outDir + "/" + name2;
+            img.save(QString::fromStdString(outPath1));
+            img.save(QString::fromStdString(outPath2));
+            std::cout << "[Visual Test (Qt6)] Successfully saved " << outPath1 << " and " << outPath2
                       << " (" << img.width() << "x" << img.height() << ")" << std::endl;
             return true;
         } else {

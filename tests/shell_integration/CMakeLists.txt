@@ -102,19 +102,24 @@ set_target_properties(test-shell-integration PROPERTIES
 
 # ── CTest integration ─────────────────────────────────────────────────────────
 add_test(NAME shell-integration-headless
-    COMMAND test-shell-integration --headless --ipc-messages 1000)
+    COMMAND test-shell-integration --headless --ipc-messages 1000
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_test(NAME shell-spring-golden
-    COMMAND test-shell-integration --headless --ipc-messages 0)
+    COMMAND test-shell-integration --headless --ipc-messages 0
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_test(NAME shell-dock-render
-    COMMAND test-dock-render)
+    COMMAND test-dock-render
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_test(NAME shell-window-render
-    COMMAND test-shell-render)
+    COMMAND test-shell-render
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 add_test(NAME shell-launcher-render
-    COMMAND test-launcher-render)
+    COMMAND test-launcher-render
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 
 set_tests_properties(shell-integration-headless shell-spring-golden shell-dock-render shell-window-render shell-launcher-render PROPERTIES
     LABELS "shell;render"

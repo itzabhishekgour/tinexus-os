@@ -4,6 +4,7 @@
 // ============================================================================
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
+#include <common/RuntimePaths.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlApplicationEngine>
@@ -84,6 +85,12 @@ int main(int argc, char* argv[]) {
 
     window->show();
 
+    const std::string outDir = tinexus::common::RuntimePaths::get_render_out_dir();
+    if (outDir.empty()) {
+        std::cerr << "FAIL: Could not prepare render output directory (set TINEXUS_RENDER_OUT_DIR or XDG_RUNTIME_DIR)" << std::endl;
+        return 1;
+    }
+
     auto save_frame = [&](int targetW, int targetH, const std::string& filename) -> bool {
         window->resize(targetW, targetH);
         for (int i = 0; i < 14; ++i) {
@@ -95,8 +102,9 @@ int main(int argc, char* argv[]) {
             if (img.width() != targetW || img.height() != targetH) {
                 img = img.copy(0, 0, targetW, targetH);
             }
-            img.save(QString::fromStdString(filename));
-            std::cout << "[Visual Test] Successfully saved " << filename
+            const std::string outPath = outDir + "/" + filename;
+            img.save(QString::fromStdString(outPath));
+            std::cout << "[Visual Test] Successfully saved " << outPath
                       << " (" << targetW << "x" << targetH << ")" << std::endl;
             return true;
         } else {

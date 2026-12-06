@@ -110,6 +110,28 @@ public:
         return sub;
     }
 
+    static inline std::string get_render_out_dir() noexcept {
+        const char* override_dir = ::getenv("TINEXUS_RENDER_OUT_DIR");
+        std::string out_dir;
+        if (override_dir && *override_dir != '\0') {
+            out_dir = override_dir;
+        } else {
+            out_dir = get_user_runtime_dir() + "/tinexus-render-tests";
+        }
+        if (!ensure_private_dir(out_dir)) {
+            const char* xdg = ::getenv("XDG_RUNTIME_DIR");
+            if ((!override_dir || *override_dir == '\0') && (!xdg || *xdg == '\0')) {
+                out_dir = "/tmp/tinexus-render-tests-" + std::to_string(::getuid());
+                if (!ensure_private_dir(out_dir)) {
+                    return {};
+                }
+                return out_dir;
+            }
+            return {};
+        }
+        return out_dir;
+    }
+
     /**
      * @brief Opens a regular file atomically with O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC.
      */

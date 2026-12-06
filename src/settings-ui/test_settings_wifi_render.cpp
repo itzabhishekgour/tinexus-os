@@ -4,6 +4,7 @@
 #include <common/logger.hpp>
 #include <common/version.hpp>
 #include <common/DBusNames.hpp>
+#include <common/RuntimePaths.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QGuiApplication>
@@ -77,6 +78,12 @@ int main(int argc, char* argv[]) {
 
     window->show();
 
+    const std::string outDir = tinexus::common::RuntimePaths::get_render_out_dir();
+    if (outDir.empty()) {
+        std::cerr << "FAIL: Could not prepare render output directory (set TINEXUS_RENDER_OUT_DIR or XDG_RUNTIME_DIR)" << std::endl;
+        return 1;
+    }
+
     auto grab_and_save = [&](const std::string& filename) -> bool {
         for (int i = 0; i < 8; ++i) {
             app.processEvents();
@@ -84,8 +91,9 @@ int main(int argc, char* argv[]) {
         }
         QImage img = window->grabWindow();
         if (!img.isNull()) {
-            img.save(QString::fromStdString(filename));
-            std::cout << "[Visual Test (Qt6)] Successfully saved " << filename
+            const std::string outPath = outDir + "/" + filename;
+            img.save(QString::fromStdString(outPath));
+            std::cout << "[Visual Test (Qt6)] Successfully saved " << outPath
                       << " (" << img.width() << "x" << img.height() << ")" << std::endl;
             return true;
         } else {
