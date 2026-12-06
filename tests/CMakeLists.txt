@@ -212,6 +212,14 @@ target_link_libraries(unit_test_guard PRIVATE
 
 add_test(NAME unit_test_guard COMMAND unit_test_guard)
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME unit_test_flash_usb
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_flash_usb.py
+    )
+endif()
+
 add_executable(integration_test_runtime
     integration/test_runtime_integration.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/daemon_spec.cpp
