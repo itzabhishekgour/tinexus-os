@@ -70,26 +70,43 @@ bool CryptoValidator::generate_keypair(const std::string& priv_key_path, const s
     }
     EVP_PKEY_CTX_free(pctx);
 
-    // Write Private Key
-    FILE* fpriv = fopen(priv_key_path.c_str(), "w");
-    if (!fpriv) {
+    // Create Private Key directly with 0600 permissions (no permissive umask window)
+    const int priv_fd = ::open(priv_key_path.c_str(),
+                               O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                               0600);
+    if (priv_fd < 0) {
         EVP_PKEY_free(pkey);
         return false;
     }
-    PEM_write_PrivateKey(fpriv, pkey, nullptr, nullptr, 0, nullptr, nullptr);
-    fclose(fpriv);
+    if (::fchmod(priv_fd, 0600) != 0) {
+        ::close(priv_fd);
+        EVP_PKEY_free(pkey);
+        return false;
+    }
+    FILE* fpriv = ::fdopen(priv_fd, "w");
+    if (!fpriv) {
+        ::close(priv_fd);
+        EVP_PKEY_free(pkey);
+        return false;
+    }
+    const int priv_ok = PEM_write_PrivateKey(fpriv, pkey, nullptr, nullptr, 0, nullptr, nullptr);
+    ::fclose(fpriv);
+    if (priv_ok != 1) {
+        EVP_PKEY_free(pkey);
+        return false;
+    }
 
     // Write Public Key
-    FILE* fpub = fopen(pub_key_path.c_str(), "w");
+    FILE* fpub = ::fopen(pub_key_path.c_str(), "w");
     if (!fpub) {
         EVP_PKEY_free(pkey);
         return false;
     }
-    PEM_write_PUBKEY(fpub, pkey);
-    fclose(fpub);
+    const int pub_ok = PEM_write_PUBKEY(fpub, pkey);
+    ::fclose(fpub);
 
     EVP_PKEY_free(pkey);
-    return true;
+    return pub_ok == 1;
 }
 
 bool CryptoValidator::sign_payload(const std::string& payload_path, const std::string& priv_key_path, const std::string& signature_out_path) {

@@ -195,6 +195,23 @@ target_link_libraries(unit_test_sdk PRIVATE
 
 add_test(NAME unit_test_sdk COMMAND unit_test_sdk)
 
+add_executable(unit_test_guard
+    unit/test_guard.cpp
+)
+
+target_include_directories(unit_test_guard PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/guard/include
+)
+
+target_link_libraries(unit_test_guard PRIVATE
+    tinexus-guard
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_guard COMMAND unit_test_guard)
+
 add_executable(integration_test_runtime
     integration/test_runtime_integration.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/daemon_spec.cpp
