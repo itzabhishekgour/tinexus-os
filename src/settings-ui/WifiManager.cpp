@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -325,8 +326,15 @@ void WifiManager::disconnect() {
     }
 }
 
+std::string WifiManager::build_wpa_supplicant_config() {
+    return "ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev\nupdate_config=1\n";
+}
+
 bool WifiManager::ensure_wpa_supplicant_running() {
     try {
+        if (is_nm_running()) {
+            return true;
+        }
         std::string iface = get_active_interface();
         if (iface.empty()) {
             return false;
@@ -337,17 +345,31 @@ bool WifiManager::ensure_wpa_supplicant_running() {
             return true;
         }
 
-        // Ensure config directory exists with secure permissions
+        // Ensure config and control socket directories use netdev group access instead of world-writable permissions
         try {
             std::error_code ec;
             std::filesystem::create_directories("/etc/wpa_supplicant", ec);
             std::filesystem::create_directories("/var/run/wpa_supplicant", ec);
-            chmod("/var/run/wpa_supplicant", 0777);
+            ::chmod("/var/run/wpa_supplicant", 0750);
+            if (struct group* gr = ::getgrnam("netdev"); gr != nullptr) {
+                if (::chown("/var/run/wpa_supplicant", 0, gr->gr_gid) != 0) {
+                    tinexus::log::debug("[WifiManager] Unable to chown /var/run/wpa_supplicant to group netdev: {}", strerror(errno));
+                }
+            }
 
             if (!safe_exists("/etc/wpa_supplicant/wpa_supplicant.conf")) {
-                std::ofstream f("/etc/wpa_supplicant/wpa_supplicant.conf");
-                if (f.is_open()) {
-                    f << "ctrl_interface=/var/run/wpa_supplicant\nctrl_interface_group=netdev\nupdate_config=1\n";
+                int conf_fd = ::open("/etc/wpa_supplicant/wpa_supplicant.conf",
+                                      O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+                if (conf_fd >= 0) {
+                    const std::string cfg = build_wpa_supplicant_config();
+                    ssize_t written = ::write(conf_fd, cfg.data(), cfg.size());
+                    (void)written;
+                    if (struct group* gr = ::getgrnam("netdev"); gr != nullptr) {
+                        if (::fchown(conf_fd, 0, gr->gr_gid) != 0) {
+                            tinexus::log::debug("[WifiManager] Unable to fchown wpa_supplicant.conf: {}", strerror(errno));
+                        }
+                    }
+                    ::close(conf_fd);
                 }
             }
         } catch (...) {}

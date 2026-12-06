@@ -241,6 +241,17 @@ int main() {
         std::cout << "[Contract Test] PASS: Centralized sysfs NetUtils contracts verified." << std::endl;
     }
 
+    // ── Contract 5: wpa_supplicant Control Interface Group Contract ───────────
+    {
+        std::cout << "[Contract Test] 5. Asserting wpa_supplicant GROUP=netdev configuration contract..." << std::endl;
+        const std::string cfg = WifiManager::build_wpa_supplicant_config();
+        if (cfg.find("ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev") == std::string::npos) {
+            std::cerr << "FAILURE: wpa_supplicant.conf must use DIR=/var/run/wpa_supplicant GROUP=netdev!" << std::endl;
+            return 1;
+        }
+        std::cout << "[Contract Test] PASS: wpa_supplicant group contract verified (no world-writable directory required)." << std::endl;
+    }
+
     std::cout << "\n==================================================" << std::endl;
     std::cout << "  ALL WI-FI BACKEND CONTRACTS PASSED (100%)      " << std::endl;
     std::cout << "==================================================" << std::endl;
