@@ -1082,6 +1082,22 @@ endif()
 # Does NOT require TINEXUS_BUILD_QT_APPS — runs standalone with Qt6 Core/Gui/Quick.
 # Requires Qt6 to be present on the build host.
 find_package(Qt6 QUIET COMPONENTS Core Gui Quick Qml WaylandClient)
+if(Qt6_FOUND AND Qt6Qml_FOUND)
+    add_executable(unit_test_polkit_rules
+        unit/test_polkit_rules.cpp
+    )
+    target_compile_definitions(unit_test_polkit_rules PRIVATE
+        TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(unit_test_polkit_rules PRIVATE
+        tinexus_warnings
+        tinexus_sanitizers
+        Qt6::Core
+        Qt6::Qml
+    )
+    add_test(NAME unit_test_polkit_rules COMMAND unit_test_polkit_rules)
+endif()
+
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
     add_subdirectory(shell_integration)
     message(STATUS "Shell integration suite: test-shell-integration enabled")
