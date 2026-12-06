@@ -29,10 +29,14 @@ private:
 class SearchService {
 public:
     SearchService() = default;
+    explicit SearchService(const bool* connected_flag) noexcept : m_connected(connected_flag) {}
     ~SearchService() = default;
 
     Result<std::vector<SearchResultItem>> query(const std::string& term);
     std::future<Result<std::vector<SearchResultItem>>> query_async(const std::string& term);
+
+private:
+    const bool* m_connected{nullptr};
 };
 
 } // namespace tinexus

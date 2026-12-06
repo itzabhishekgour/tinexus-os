@@ -2,13 +2,19 @@ name: Tinexus CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, cleanup/public-readiness, 'feature/**' ]
   pull_request:
     branches: [ main, master ]
 
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:resolute
+
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen
 
     steps:
       - name: Checkout repository
@@ -16,18 +22,20 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
-            wayland-protocols libwayland-dev libsystemd-dev \
-            libsqlite3-dev libssl-dev libpam0g-dev libcurl4-openssl-dev \
-            libxkbcommon-dev libpixman-1-dev libinput-dev libudev-dev \
-            libdrm-dev libgbm-dev libegl-dev libgles2-mesa-dev libseat-dev \
-            libdisplay-info-dev libliftoff-dev libvulkan-dev \
-            libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev \
-            libxcb-icccm4-dev libxcb-errors-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            wayland-protocols libwayland-dev libwayland-bin \
+            libwlroots-0.19-dev libdrm-dev libgbm-dev libegl-dev libgles2-mesa-dev \
+            libvulkan-dev libxkbcommon-dev libpixman-1-dev libinput-dev libudev-dev \
+            libseat-dev libdisplay-info-dev libliftoff-dev \
+            libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev \
+            libxcb-errors-dev libxcb-res0-dev libxcb-xfixes0-dev \
+            libsystemd-dev libsqlite3-dev libssl-dev libpam0g-dev libcurl4-openssl-dev \
             qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-dev \
-            qt6-wayland-private-dev
+            qt6-wayland-private-dev qml6-module-qtquick-shapes qml6-module-qtquick-effects \
+            layer-shell-qt liblayershellqtinterface-dev \
+            libpolkit-qt6-1-dev libvterm-dev
 
       - name: Configure CMake
         run: |
@@ -35,28 +43,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON \
             -DTINEXUS_ENABLE_SANITIZERS=OFF \
-            -DTINEXUS_WARNINGS_AS_ERRORS=OFF
+            -DTINEXUS_WARNINGS_AS_ERRORS=ON
 
-      - name: Build unit test and core targets
+      - name: Build all targets
         run: |
-          cmake --build build/ci --target \
-            unit_test_common \
-            unit_test_graphics_probe \
-            unit_test_wifi_contracts \
-            unit_test_searchd \
-            unit_test_serviced \
-            unit_test_clipd \
-            unit_test_calc \
-            unit_test_animation_manager \
-            tinexus-serviced \
-            tinexus-ipcd \
-            tinexus-searchd \
-            tinexus-settings \
-            tinexus-notifications \
-            tinexus-clipd \
-            tinexus-calc \
-            -j"$(nproc)"
+          cmake --build build/ci -j"$(nproc)"
 
-      - name: Run CTest unit suite
+      - name: Run full CTest suite
         run: |
-          ctest --test-dir build/ci --output-on-failure -R "unit_test_|test_"
+          mkdir -p /tmp/tinexus-ci-runtime
+          chmod 0700 /tmp/tinexus-ci-runtime
+          XDG_RUNTIME_DIR=/tmp/tinexus-ci-runtime \
+            ctest --test-dir build/ci --output-on-failure

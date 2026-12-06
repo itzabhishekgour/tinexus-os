@@ -2,12 +2,25 @@
 #include "tinexus/client.hpp"
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
-#include <iostream>
+#include <cerrno>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 namespace tinexus {
 
 class Client::Impl {
 public:
+    Impl() : search_service(&connected), action_service(&connected) {}
+    ~Impl() {
+        if (sock_fd >= 0) {
+            ::close(sock_fd);
+            sock_fd = -1;
+        }
+    }
+
+    int sock_fd{-1};
     bool connected{false};
     SearchService search_service;
     ActionService action_service;
@@ -17,14 +30,43 @@ Client::Client() : m_impl(std::make_unique<Impl>()) {}
 Client::~Client() = default;
 
 Result<bool> Client::connect(const std::string& endpoint) {
-    std::string target = endpoint.empty() ? common::RuntimePaths::get_ipc_socket_path() : endpoint;
-    log::info("SDK Client: Negotiating connection with platform IPC at '{}'...", target);
+    disconnect();
+
+    const std::string target = endpoint.empty() ? common::RuntimePaths::get_ipc_socket_path() : endpoint;
+    sockaddr_un addr{};
+    if (target.empty() || target.size() >= sizeof(addr.sun_path)) {
+        return Error{EINVAL, "Invalid IPC socket endpoint length: '" + target + "'"};
+    }
+
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        const int err = errno;
+        return Error{err, std::string("Failed to create AF_UNIX socket: ") + std::strerror(err)};
+    }
+
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, target.c_str(), target.size() + 1);
+    if (::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
+        const int err = errno;
+        ::close(fd);
+        log::warn("SDK Client: Failed to connect to IPC socket '{}': {}", target, std::strerror(err));
+        return Error{err, "Failed to connect to IPC socket '" + target + "': " + std::strerror(err)};
+    }
+
+    m_impl->sock_fd = fd;
     m_impl->connected = true;
+    log::info("SDK Client: Connected to platform IPC socket '{}'", target);
     return Result<bool>(true);
 }
 
 void Client::disconnect() {
-    log::info("SDK Client: Disconnected from platform.");
+    if (m_impl->sock_fd >= 0) {
+        ::close(m_impl->sock_fd);
+        m_impl->sock_fd = -1;
+    }
+    if (m_impl->connected) {
+        log::info("SDK Client: Disconnected from platform.");
+    }
     m_impl->connected = false;
 }
 
@@ -41,10 +83,14 @@ ActionService& Client::actions() noexcept {
 }
 
 Result<std::vector<SearchResultItem>> SearchService::query(const std::string& term) {
-    log::info("SDK SearchService: Querying term '{}'", term);
-    std::vector<SearchResultItem> items;
-    items.emplace_back("app-firefox", "Firefox Web Browser", "Applications", 0.98);
-    return Result<std::vector<SearchResultItem>>(items);
+    if (!m_connected || !*m_connected) {
+        return Error{ENOTCONN, "SDK client is not connected to a Tinexus IPC session"};
+    }
+    if (term.empty()) {
+        return Error{EINVAL, "Search query term must not be empty"};
+    }
+    log::warn("SDK SearchService: RPC transport for query '{}' is pending D-Bus client binding", term);
+    return Error{ENOTSUP, "SearchService RPC dispatch requires live io.tinexus.shell.Search D-Bus bindings"};
 }
 
 std::future<Result<std::vector<SearchResultItem>>> SearchService::query_async(const std::string& term) {
@@ -54,8 +100,14 @@ std::future<Result<std::vector<SearchResultItem>>> SearchService::query_async(co
 }
 
 Result<bool> ActionService::execute(const ActionRequest& req) {
-    log::info("SDK ActionService: Dispatching action target '{}'", req.target);
-    return Result<bool>(true);
+    if (!m_connected || !*m_connected) {
+        return Error{ENOTCONN, "SDK client is not connected to a Tinexus IPC session"};
+    }
+    if (req.target.empty()) {
+        return Error{EINVAL, "ActionRequest target must not be empty"};
+    }
+    log::warn("SDK ActionService: RPC transport for '{}' is pending D-Bus client binding", req.target);
+    return Error{ENOTSUP, "ActionService RPC dispatch requires live io.tinexus.shell.Supervisor D-Bus bindings"};
 }
 
 std::future<Result<bool>> ActionService::execute_async(const ActionRequest& req) {

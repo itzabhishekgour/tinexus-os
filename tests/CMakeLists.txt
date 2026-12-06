@@ -6,6 +6,8 @@ pkg_check_modules(WLROOTS IMPORTED_TARGET wlroots-0.19)
 pkg_check_modules(XKBCOMMON IMPORTED_TARGET xkbcommon)
 pkg_check_modules(PIXMAN IMPORTED_TARGET pixman-1)
 
+option(TINEXUS_ENABLE_LEGACY_COMP_TESTS "Build retired compositor/panel harness tests (require live wlroots state or removed legacy modules)" OFF)
+
 add_executable(unit_test_common
     unit/test_common.cpp
 )
@@ -97,7 +99,7 @@ target_link_libraries(unit_test_serviced PRIVATE
 
 add_test(NAME unit_test_serviced COMMAND unit_test_serviced)
 
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp
     unit/test_comp.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/global_registry.cpp
@@ -134,12 +136,11 @@ target_include_directories(unit_test_comp PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/output/include
     ${CMAKE_SOURCE_DIR}/src/comp/cursor/include
     ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    /src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/focus/include
     ${CMAKE_SOURCE_DIR}/src/comp/workspace/include
     ${CMAKE_SOURCE_DIR}/src/comp/shell/include
     ${CMAKE_SOURCE_DIR}/src/comp/render/include
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/input/include
     ${CMAKE_SOURCE_DIR}/src/comp/surface/include
 )
@@ -398,7 +399,7 @@ add_test(NAME integration_test_monitor COMMAND integration_test_monitor)
 # generated Wayland protocol headers (${CMAKE_BINARY_DIR}/protocols) which are only
 # available as part of the tinexus-comp CMake target. tinexus-comp itself validates
 # the compositor builds. Re-enabling requires linking against the compositor object library.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_wayland_session
     integration/test_wayland_session.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/server.cpp
@@ -559,7 +560,7 @@ target_link_libraries(integration_test_resource_cleanup PRIVATE
 add_test(NAME integration_test_resource_cleanup COMMAND integration_test_resource_cleanup)
 
 # NOTE: integration_test_first_client requires the full compositor stack. See wayland_session note.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_first_client
     integration/test_first_client.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/server.cpp
@@ -640,7 +641,7 @@ endif() # full compositor stack
 # NOTE: integration_test_input_seat and integration_test_keyboard_focus require a live
 # wlr_seat* (SeatManager is now a singleton with private ctor; bind_seat takes wlr_seat*).
 # These tests are integration tests that require the full compositor to be running.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_input_seat
     integration/test_input_seat.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/input/keymap_engine.cpp
@@ -693,7 +694,7 @@ add_test(NAME integration_test_keyboard_focus COMMAND integration_test_keyboard_
 endif() # requires live wlr_seat*
 
 # NOTE: pointer_focus and interactive_window also require live compositor state.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_pointer_focus
     integration/test_pointer_focus.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/input/keymap_engine.cpp
@@ -726,7 +727,7 @@ add_executable(integration_test_interactive_window
 target_include_directories(integration_test_interactive_window PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/input/include
     ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    /src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/renderer/include
 )
 
@@ -815,8 +816,8 @@ target_link_libraries(smoke_output_layout PRIVATE
 
 add_test(NAME smoke_output_layout COMMAND smoke_output_layout)
 
-# Milestone v0.4.0 Phase C/D Smoke Test Suites
-if(FALSE)
+# Multi-Output & Panel Exclusive-Zone Smoke Test Suites (retired pre-LayerShell panel targets)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(smoke_multi_output
     smoke/output/test_smoke_multi_output.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/output/output_layout.cpp

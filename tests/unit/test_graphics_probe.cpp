@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "common/GraphicsProbe.hpp"
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+
+#define TEST_CHECK(expr)                                                     \
+    do {                                                                     \
+        if (!(expr)) {                                                       \
+            std::cerr << "Test check failed (" << __FILE__ << ":"           \
+                      << __LINE__ << "): " << #expr << "\n";                 \
+            std::abort();                                                    \
+        }                                                                    \
+    } while (false)
 
 namespace fs = std::filesystem;
 using namespace tinexus::hardware;
@@ -48,14 +57,14 @@ void test_mock_intel_gpu_detection() {
     fs::create_symlink(drivers_dir, mock.path / "card0" / "device" / "driver", ec);
 
     auto gpus = GraphicsProbe::enumerate_gpus(mock.path.string());
-    assert(gpus.size() == 1);
-    assert(gpus[0].is_intel == true);
-    assert(gpus[0].is_nvidia == false);
-    assert(gpus[0].card_name == "card0");
-    assert(gpus[0].card_path == "/dev/dri/card0");
-    assert(gpus[0].display_connected == true);
-    assert(gpus[0].connector_name == "eDP-1");
-    assert(gpus[0].driver_name == "i915");
+    TEST_CHECK(gpus.size() == 1);
+    TEST_CHECK(gpus[0].is_intel == true);
+    TEST_CHECK(gpus[0].is_nvidia == false);
+    TEST_CHECK(gpus[0].card_name == "card0");
+    TEST_CHECK(gpus[0].card_path == "/dev/dri/card0");
+    TEST_CHECK(gpus[0].display_connected == true);
+    TEST_CHECK(gpus[0].connector_name == "eDP-1");
+    TEST_CHECK(gpus[0].driver_name == "i915");
 
     std::cout << "  -> PASSED: Intel i915 properly detected and parsed." << std::endl;
 }
@@ -79,36 +88,36 @@ void test_mock_hybrid_nvidia_first_selection() {
     fs::create_symlink(i915_dir, mock.path / "card1" / "device" / "driver", ec);
 
     auto gpus = GraphicsProbe::enumerate_gpus(mock.path.string());
-    assert(gpus.size() == 2);
+    TEST_CHECK(gpus.size() == 2);
 
     // Verify ordering and identities
     bool found_intel = false;
     bool found_nvidia = false;
     for (const auto& g : gpus) {
         if (g.card_name == "card0") {
-            assert(g.is_nvidia == true);
-            assert(g.is_intel == false);
+            TEST_CHECK(g.is_nvidia == true);
+            TEST_CHECK(g.is_intel == false);
             found_nvidia = true;
         } else if (g.card_name == "card1") {
-            assert(g.is_intel == true);
-            assert(g.is_nvidia == false);
-            assert(g.display_connected == true);
-            assert(g.connector_name == "eDP-1");
+            TEST_CHECK(g.is_intel == true);
+            TEST_CHECK(g.is_nvidia == false);
+            TEST_CHECK(g.display_connected == true);
+            TEST_CHECK(g.connector_name == "eDP-1");
             found_intel = true;
         }
     }
-    assert(found_intel && found_nvidia);
+    TEST_CHECK(found_intel && found_nvidia);
 
     // Evaluate: NVIDIA should be ignored as secondary, Intel card1 chosen as candidate
     auto res = GraphicsProbe::evaluate(mock.path.string());
-    assert(res.device.card_name == "card1");
-    assert(res.device.card_path == "/dev/dri/card1");
+    TEST_CHECK(res.device.card_name == "card1");
+    TEST_CHECK(res.device.card_path == "/dev/dri/card1");
     // Since /dev/dri/card1 is not a live kernel node in this test environment,
     // probe fails closed gracefully without crash:
-    assert(res.decision == RendererDecision::Pixman);
-    assert(res.selected_renderer == "pixman");
-    assert(res.selected_card_node.empty()); // MUST be empty on probe fail!
-    assert(res.hardware_available == false);
+    TEST_CHECK(res.decision == RendererDecision::Pixman);
+    TEST_CHECK(res.selected_renderer == "pixman");
+    TEST_CHECK(res.selected_card_node.empty()); // MUST be empty on probe fail!
+    TEST_CHECK(res.hardware_available == false);
 
     std::cout << "  -> PASSED: NVIDIA card0 ignored, Intel card1 evaluated, graceful fallback executed." << std::endl;
 }
@@ -117,21 +126,21 @@ void test_mock_pure_nvidia_selection() {
     std::cout << "[TEST 3] Testing pure NVIDIA system (no Intel iGPU) with connected display..." << std::endl;
     TempDirGuard mock("pure_nvidia");
 
-    // Pure NVIDIA system: card0 is NVIDIA with active HDMI-A-1 display
-    write_file(mock.path / "card0" / "device" / "vendor", "0x10de\n");
-    write_file(mock.path / "card0-HDMI-A-1" / "status", "connected\n");
+    // Pure NVIDIA system: card98 is NVIDIA with active HDMI-A-1 display
+    write_file(mock.path / "card98" / "device" / "vendor", "0x10de\n");
+    write_file(mock.path / "card98-HDMI-A-1" / "status", "connected\n");
     fs::path nouveau_dir = mock.path / "drivers" / "nouveau";
     fs::create_directories(nouveau_dir);
     std::error_code ec;
-    fs::create_symlink(nouveau_dir, mock.path / "card0" / "device" / "driver", ec);
+    fs::create_symlink(nouveau_dir, mock.path / "card98" / "device" / "driver", ec);
 
     auto res = GraphicsProbe::evaluate(mock.path.string());
-    assert(res.device.card_name == "card0");
-    assert(res.device.is_nvidia == true);
-    assert(res.device.display_connected == true);
-    // Since mock /dev/dri/card0 does not exist, probe safely fails without crashing:
-    assert(res.hardware_available == false);
-    assert(!res.reason.empty());
+    TEST_CHECK(res.device.card_name == "card98");
+    TEST_CHECK(res.device.is_nvidia == true);
+    TEST_CHECK(res.device.display_connected == true);
+    // Since mock /dev/dri/card98 does not exist, probe safely fails without crashing:
+    TEST_CHECK(res.hardware_available == false);
+    TEST_CHECK(!res.reason.empty());
 
     std::cout << "  -> PASSED: Pure NVIDIA GPU with active display evaluated as candidate (not blindly skipped)." << std::endl;
 }
@@ -144,11 +153,11 @@ void test_mock_disconnected_display_fallback() {
     write_file(mock.path / "card0-HDMI-A-1" / "status", "disconnected\n");
 
     auto res = GraphicsProbe::evaluate(mock.path.string());
-    assert(res.decision == RendererDecision::Pixman);
-    assert(res.selected_renderer == "pixman");
-    assert(res.selected_card_node.empty());
-    assert(res.hardware_available == false);
-    assert(res.reason.find("no active connected display") != std::string::npos);
+    TEST_CHECK(res.decision == RendererDecision::Pixman);
+    TEST_CHECK(res.selected_renderer == "pixman");
+    TEST_CHECK(res.selected_card_node.empty());
+    TEST_CHECK(res.hardware_available == false);
+    TEST_CHECK(res.reason.find("no active connected display") != std::string::npos);
 
     std::cout << "  -> PASSED: Disconnected display cleanly triggers fallback." << std::endl;
 }
@@ -156,10 +165,10 @@ void test_mock_disconnected_display_fallback() {
 void test_mock_missing_drm_sysfs() {
     std::cout << "[TEST 5] Testing completely missing /sys/class/drm directory..." << std::endl;
     auto res = GraphicsProbe::evaluate("/tmp/tinexus_nonexistent_drm_path_9999");
-    assert(res.decision == RendererDecision::Pixman);
-    assert(res.selected_renderer == "pixman");
-    assert(res.selected_card_node.empty());
-    assert(res.hardware_available == false);
+    TEST_CHECK(res.decision == RendererDecision::Pixman);
+    TEST_CHECK(res.selected_renderer == "pixman");
+    TEST_CHECK(res.selected_card_node.empty());
+    TEST_CHECK(res.hardware_available == false);
 
     std::cout << "  -> PASSED: Missing DRM directory cleanly degrades without crashing." << std::endl;
 }
@@ -173,9 +182,9 @@ void test_mock_missing_card_node_safety() {
     write_file(mock.path / "card99-eDP-1" / "status", "connected\n");
 
     auto res = GraphicsProbe::evaluate(mock.path.string());
-    assert(res.hardware_available == false);
-    assert(res.selected_card_node.empty());
-    assert(res.reason.find("Primary DRM card node does not exist") != std::string::npos);
+    TEST_CHECK(res.hardware_available == false);
+    TEST_CHECK(res.selected_card_node.empty());
+    TEST_CHECK(res.reason.find("Primary DRM card node does not exist") != std::string::npos);
 
     std::cout << "  -> PASSED: Missing card node safely handled without crash." << std::endl;
 }
@@ -184,11 +193,11 @@ void test_probe_egl_gbm_invalid_node() {
     std::cout << "[TEST 7] Testing probe_egl_gbm() on invalid node..." << std::endl;
     std::string ver, err;
     bool ok = GraphicsProbe::probe_egl_gbm("/dev/null", ver, err);
-    assert(!ok);
-    assert(!err.empty());
+    TEST_CHECK(!ok);
+    TEST_CHECK(!err.empty());
 
     bool ok_empty = GraphicsProbe::probe_egl_gbm("", ver, err);
-    assert(!ok_empty);
+    TEST_CHECK(!ok_empty);
 
     std::cout << "  -> PASSED: probe_egl_gbm() fails safely with error string on invalid node." << std::endl;
 }

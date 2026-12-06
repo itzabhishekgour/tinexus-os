@@ -49,7 +49,7 @@ All targets below reflect the actual CMake definitions and source directories in
 |---|---|---|---|
 | Common Runtime & Theme | `src/common/` | `tinexus_common` | Shared logging, runtime paths, D-Bus names, TOML helpers, `Theme.qml` / `JellyFluid.qml` |
 | Desktop Entry Indexer | `src/indexer/` | `tinexus_indexer` | `.desktop` parser & RAM snapshot |
-| Public Client SDK | `sdk/` | `tinexus-sdk`, `hello_sdk` | **Early scaffolding:** `sdk/src/client.cpp` currently contains stubbed query/execute responses |
+| Public Client SDK | `sdk/` | `tinexus-sdk`, `hello_sdk` | Real POSIX `AF_UNIX` `Client::connect()` lifecycle; `SearchService` and `ActionService` return `ENOTCONN`/`ENOTSUP` pending D-Bus client bindings |
 | Wayland Protocol Codegen | `protocols/` | `tinexus_protocols`, `tinexus_protocols_client` | Custom `tinexus-*-v1.xml` + adopted Wayland XMLs |
 | UI Helpers | `src/ui_helpers/` | `tinexus_ui_helpers` (`GPL-2.0-or-later`) | Qt 6 icon provider (`TinexusAppIconProvider.hpp`) & Wayland blur helper (`WaylandBlurHelper.hpp`) |
 
