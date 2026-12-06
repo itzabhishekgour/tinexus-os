@@ -680,7 +680,10 @@ umount -l /mnt/rootfs/proc 2>/dev/null || true
 umount -l /mnt/rootfs/sys 2>/dev/null || true
 umount -l /mnt/rootfs/tmp 2>/dev/null || true
 
-rm -rf /mnt/rootfs/mnt/* /mnt/rootfs/tmp/* /mnt/rootfs/tmp/.[!.]* /mnt/rootfs/tmp/..?* /mnt/rootfs/var/tmp/* /mnt/rootfs/root/.bash_history 2>/dev/null || true
+rm -rf /mnt/rootfs/mnt/* /mnt/rootfs/tmp/* /mnt/rootfs/tmp/.[!.]* /mnt/rootfs/tmp/..?* /mnt/rootfs/var/tmp/* \
+       /mnt/rootfs/root/.bash_history /mnt/rootfs/root/.cache/test-* \
+       /mnt/rootfs/root/.local/share/Trash/files/* /mnt/rootfs/root/.local/share/Trash/info/* \
+       /mnt/rootfs/home/tinexus/.local/share/Trash/files/* /mnt/rootfs/home/tinexus/.local/share/Trash/info/* 2>/dev/null || true
 
 echo "[INFO] Compressing updated rootfs into squashfs..."
 rm -f "$NEW_SQUASHFS"
@@ -692,7 +695,8 @@ mksquashfs /mnt/rootfs "$NEW_SQUASHFS" \
     -mem 256M \
     -noappend \
     -wildcards \
-    -e 'workspace' 'workspace/*' 'tmp/*' 'var/tmp/*' 'mnt/*' 'proc/*' 'sys/*' 'dev/*'
+    -e 'workspace' 'workspace/*' 'tmp/*' 'var/tmp/*' 'mnt/*' 'proc/*' 'sys/*' 'dev/*' \
+       'root/.cache/test-*' 'root/.local/share/Trash/files/*' 'root/.local/share/Trash/info/*'
 
 echo "[INFO] Updating ISO with new squashfs, initramfs, GRUB theme, modules, and EFI/BIOS boot images..."
 TEMP_GRUB_CFG="/tmp/tinexus_live_grub.cfg"
