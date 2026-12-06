@@ -7,8 +7,10 @@
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <filesystem>
 #include <regex>
 #include <fstream>
+#include <utility>
 
 namespace tinexus::serviced {
 
@@ -43,9 +45,35 @@ struct ScopedActiveInstall {
 
 bool InstallHandler::is_valid_app_name(const std::string& name) const {
     if (name.empty() || name == "." || name == "..") return false;
+    if (name == ".txapp" || name == ".txapp.sig") return false;
     // Only allow alphanumeric, underscore, dash, and dot. Prevents path traversal (like containing '/')
     std::regex safe_pattern("^[a-zA-Z0-9_.-]+$");
     return std::regex_match(name, safe_pattern);
+}
+
+InstallHandler::AppPaths InstallHandler::resolve_app_paths(const std::string& app_name) const {
+    std::string stem = app_name;
+    constexpr const char* kSuffix = ".txapp";
+    constexpr size_t kSuffixLen = 6;
+    if (stem.size() > kSuffixLen && stem.ends_with(kSuffix)) {
+        stem.erase(stem.size() - kSuffixLen);
+    }
+    AppPaths out;
+    out.app_stem = stem;
+    out.bin_path = m_apps_dir + "/" + stem + kSuffix;
+    out.sig_path = out.bin_path + ".sig";
+    out.desktop_path = m_desktop_dir + "/tinexus-" + stem + ".desktop";
+    return out;
+}
+
+void InstallHandler::configure_paths(std::string apps_dir,
+                                     std::string desktop_dir,
+                                     std::string pub_key_path,
+                                     std::string trust_cache_path) {
+    m_apps_dir = std::move(apps_dir);
+    m_desktop_dir = std::move(desktop_dir);
+    m_pub_key_path = std::move(pub_key_path);
+    m_trust_cache_path = std::move(trust_cache_path);
 }
 
 bool InstallHandler::copy_fd_to_path(int fd, const std::string& target_path) const {
@@ -130,15 +158,16 @@ bool InstallHandler::handle_install_request(const std::string& app_name, int pay
     }
 
     // 4. Cryptographic Validation (Done in-memory BEFORE writing to disk)
-    const std::string pub_key_path = "/etc/tinexus/keys/root.pub";
-    if (!tinexus::guard::CryptoValidator::verify_signature_fd(payload_fd, signature_bytes, pub_key_path)) {
+    if (!tinexus::guard::CryptoValidator::verify_signature_fd(payload_fd, signature_bytes, m_pub_key_path)) {
         tinexus::log::error("[serviced] Install rejected: Invalid Ed25519 signature for '{}'", app_name);
         return false;
     }
 
-    // 5. File copy
-    mkdir("/opt/tinexus-apps", 0755); // Ensure base directory exists
-    std::string target_path = "/opt/tinexus-apps/" + app_name;
+    // 5. File copy (consistent .txapp extension with handle_uninstall_request and LaunchAuthority)
+    std::error_code ec;
+    std::filesystem::create_directories(m_apps_dir, ec);
+    const AppPaths paths = resolve_app_paths(app_name);
+    const std::string& target_path = paths.bin_path;
 
     tinexus::log::info("[serviced] Signature valid. Installing app '{}' to {}", app_name, target_path);
 
@@ -146,13 +175,13 @@ bool InstallHandler::handle_install_request(const std::string& app_name, int pay
 
     if (success) {
         // Save the signature so LaunchAuthority can re-verify it on launch
-        std::string sig_path = target_path + ".sig";
-        int sig_fd = open(sig_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int sig_fd = open(paths.sig_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (sig_fd >= 0) {
-            write(sig_fd, signature_bytes.data(), signature_bytes.size());
+            ssize_t written = write(sig_fd, signature_bytes.data(), signature_bytes.size());
+            (void)written;
             close(sig_fd);
         } else {
-            tinexus::log::warn("[serviced] Failed to save signature file to {}", sig_path);
+            tinexus::log::warn("[serviced] Failed to save signature file to {}", paths.sig_path);
         }
         tinexus::log::info("[serviced] App '{}' installed successfully", app_name);
     } else {
@@ -169,19 +198,16 @@ bool InstallHandler::handle_uninstall_request(const std::string& app_name) {
         return false;
     }
 
-    std::string base_path = "/opt/tinexus-apps/" + app_name;
-    std::string bin_path = base_path + ".txapp";
-    std::string sig_path = base_path + ".txapp.sig";
-    std::string desktop_path = "/usr/share/applications/tinexus-" + app_name + ".desktop";
+    const AppPaths paths = resolve_app_paths(app_name);
 
     // 1. Compute hash of the binary before deletion to clear trust overrides
-    int fd = open(bin_path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = open(paths.bin_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         std::string hash = tinexus::guard::CryptoValidator::compute_sha256_fd(fd);
         close(fd);
 
         // Clear trust overrides cache
-        std::ifstream cache_in("/var/lib/tinexus/trust-overrides.conf");
+        std::ifstream cache_in(m_trust_cache_path);
         if (cache_in.is_open()) {
             std::vector<std::string> lines;
             std::string line;
@@ -195,14 +221,14 @@ bool InstallHandler::handle_uninstall_request(const std::string& app_name) {
             }
             cache_in.close();
             if (found) {
-                std::string tmp_cache = "/var/lib/tinexus/trust-overrides.conf.tmp";
+                std::string tmp_cache = m_trust_cache_path + ".tmp";
                 std::ofstream cache_out(tmp_cache, std::ios::trunc);
                 if (cache_out.is_open()) {
                     for (const auto& l : lines) {
                         cache_out << l << "\n";
                     }
                     cache_out.close();
-                    rename(tmp_cache.c_str(), "/var/lib/tinexus/trust-overrides.conf");
+                    rename(tmp_cache.c_str(), m_trust_cache_path.c_str());
                     log::info("InstallHandler: Cleared hash {} from trust overrides cache", hash);
                 }
             }
@@ -210,15 +236,15 @@ bool InstallHandler::handle_uninstall_request(const std::string& app_name) {
     }
 
     // 2. Remove files
-    unlink(bin_path.c_str());
-    unlink(sig_path.c_str());
-    unlink(desktop_path.c_str());
+    unlink(paths.bin_path.c_str());
+    unlink(paths.sig_path.c_str());
+    unlink(paths.desktop_path.c_str());
 
     // 3. Update desktop database safely via fork/execlp
     pid_t pid = fork();
     if (pid == 0) {
         // Child
-        execlp("update-desktop-database", "update-desktop-database", "/usr/share/applications", nullptr);
+        execlp("update-desktop-database", "update-desktop-database", m_desktop_dir.c_str(), nullptr);
         _exit(127);
     } else if (pid > 0) {
         int status;

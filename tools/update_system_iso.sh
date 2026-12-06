@@ -10,6 +10,7 @@ hwclock -s 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$PROJECT_DIR" log -1 --format=%ct 2>/dev/null || date -u +%s)}"
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
 ORIG_ISO="${ORIG_ISO:-$BUILD_DIR/Tinexus-x86_64.iso}"
 OUT_ISO="${OUT_ISO:-$BUILD_DIR/Tinexus-x86_64.iso}"
@@ -187,6 +188,14 @@ CODENAME="Aura"
 CHANNEL="stable"
 EOF_REL
 chmod 0644 /mnt/rootfs/etc/tinexus/release
+
+# Keep NOPASSWD sudo strictly under /etc/sudoers.d/tinexus-live (removed on install) and lock root password
+rm -f /mnt/rootfs/etc/sudoers.d/tinexus 2>/dev/null || true
+if [ -d /mnt/rootfs/etc/sudoers.d ]; then
+    echo "tinexus ALL=(ALL) NOPASSWD:ALL" > /mnt/rootfs/etc/sudoers.d/tinexus-live
+    chmod 0440 /mnt/rootfs/etc/sudoers.d/tinexus-live
+fi
+chroot /mnt/rootfs /usr/bin/passwd -l root >/dev/null 2>&1 || true
 
 # Seed clean boot hardware defaults (Volume 75% unmuted, Brightness 45%) and purge any stale per-user hardware.toml baked into live rootfs
 cat > /mnt/rootfs/etc/tinexus/hardware.toml << 'EOF_HWCFG'

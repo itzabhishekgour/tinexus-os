@@ -82,6 +82,13 @@ See [`docs/BUILDING.md`](docs/BUILDING.md) for packaging (`package_tinexus_debs.
 
 ---
 
+## Live ISO Credentials & Installed System Security
+
+- **Live ISO default session user:** username `tinexus`, password `tinexus` (with live-session-only `NOPASSWD:ALL` sudo in `/etc/sudoers.d/tinexus-live` and serial debug autologin on `ttyS0`).
+- **Installed system:** Calamares removes the live `tinexus` account, `/etc/sudoers.d/tinexus-live`, and `ttyS0` serial autologin via [`data/calamares/scripts/postinstall.sh`](data/calamares/scripts/postinstall.sh), locks `root`, and configures only the user account and password you choose during installation.
+
+---
+
 ## Documentation
 
 - Architecture overview: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)

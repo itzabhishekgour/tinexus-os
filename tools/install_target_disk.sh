@@ -124,6 +124,11 @@ else
     cat /proc/sys/kernel/random/boot_id | tr -d '-' > "$TARGET_MOUNT/etc/machine-id" 2>/dev/null || true
 fi
 
+# Strip live-only sudoers/serial-autologin artifacts on target disk
+rm -f "$TARGET_MOUNT/etc/sudoers.d/tinexus-live" "$TARGET_MOUNT/etc/sudoers.d/tinexus"
+rm -f "$TARGET_MOUNT/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf"
+rmdir "$TARGET_MOUNT/etc/systemd/system/serial-getty@ttyS0.service.d" 2>/dev/null || true
+
 # Enable systemd graphical session
 mkdir -p "$TARGET_MOUNT/etc/systemd/system/default.target.wants"
 ln -sf /lib/systemd/system/graphical.target "$TARGET_MOUNT/etc/systemd/system/default.target" 2>/dev/null || true

@@ -86,13 +86,16 @@ add_executable(unit_test_serviced
     ${CMAKE_SOURCE_DIR}/src/serviced/event_journal.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/heartbeat_watchdog.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/process_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/serviced/install_handler.cpp
 )
 
 target_include_directories(unit_test_serviced PRIVATE
     ${CMAKE_SOURCE_DIR}/src/serviced/include
+    ${CMAKE_SOURCE_DIR}/src/guard/include
 )
 
 target_link_libraries(unit_test_serviced PRIVATE
+    tinexus-guard
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers

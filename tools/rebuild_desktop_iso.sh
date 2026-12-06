@@ -117,7 +117,19 @@ success "Verified layer-shell-qt, isc-dhcp-client, procps, and libcap2-bin are p
 if [ ! -f /mnt/rootfs/usr/bin/firefox ]; then
     info "Configuring Mozilla official APT repository for native deb Firefox..."
     mkdir -p /mnt/rootfs/etc/apt/keyrings
-    wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O /mnt/rootfs/etc/apt/keyrings/packages.mozilla.org.asc || true
+    MOZILLA_KEY_FPR="35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"
+    MOZILLA_KEY_ASC="/mnt/rootfs/etc/apt/keyrings/packages.mozilla.org.asc"
+    MOZILLA_KEY_TMP="${MOZILLA_KEY_ASC}.tmp"
+    rm -f "$MOZILLA_KEY_TMP"
+    wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O "$MOZILLA_KEY_TMP" || \
+        fatal "Failed to download Mozilla APT signing key"
+    if ! gpg --batch --show-keys --with-colons "$MOZILLA_KEY_TMP" 2>/dev/null \
+            | awk -F: '/^fpr:/ {print $10}' | grep -Fxq "$MOZILLA_KEY_FPR"; then
+        rm -f "$MOZILLA_KEY_TMP"
+        fatal "Mozilla APT signing key fingerprint mismatch (expected $MOZILLA_KEY_FPR)"
+    fi
+    mv -f "$MOZILLA_KEY_TMP" "$MOZILLA_KEY_ASC"
+    chmod 0644 "$MOZILLA_KEY_ASC"
     cat > /mnt/rootfs/etc/apt/sources.list.d/mozilla.list << 'EOF'
 deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main
 EOF
@@ -684,8 +696,9 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/var/lib/systemd/linger
     touch /mnt/rootfs/var/lib/systemd/linger/tinexus
     mkdir -p /mnt/rootfs/etc/sudoers.d
-    echo "tinexus ALL=(ALL) NOPASSWD:ALL" > /mnt/rootfs/etc/sudoers.d/tinexus
-    chmod 0440 /mnt/rootfs/etc/sudoers.d/tinexus
+    rm -f /mnt/rootfs/etc/sudoers.d/tinexus
+    echo "tinexus ALL=(ALL) NOPASSWD:ALL" > /mnt/rootfs/etc/sudoers.d/tinexus-live
+    chmod 0440 /mnt/rootfs/etc/sudoers.d/tinexus-live
 
     mkdir -p /mnt/rootfs/usr/share/tinexus-lock/qml /mnt/rootfs/usr/share/tinexus/lock/qml
     cp -rf /workspace/src/lock/qml/* /mnt/rootfs/usr/share/tinexus-lock/qml/ 2>/dev/null || true

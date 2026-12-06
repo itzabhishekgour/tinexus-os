@@ -9,23 +9,24 @@ if [ -n "$TARGET_USER" ]; then
     TARGET_GID="$(id -g "$TARGET_USER")"
     TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
     mkdir -p /etc/tinexus
-    printf '%s\n' "$TARGET_USER" > /etc/tinexus/session-use
-    chmod 0644 /etc/tinexus/session-use
+    printf '%s\n' "$TARGET_USER" > /etc/tinexus/session-user
+    chmod 0644 /etc/tinexus/session-user
     mkdir -p "$TARGET_HOME/.config/tinexus" "$TARGET_HOME/Pictures/Screenshots"
     if [ -f /etc/tinexus/settings.toml ] && [ ! -f "$TARGET_HOME/.config/tinexus/settings.toml" ]; then
         cp -f /etc/tinexus/settings.toml "$TARGET_HOME/.config/tinexus/settings.toml"
     fi
     rm -f "$TARGET_HOME/.config/tinexus/hardware.toml"
     chown -R "$TARGET_UID:$TARGET_GID" "$TARGET_HOME"
-    rm -f /etc/sudoers.d/tinexus-live
     if [ "$TARGET_USER" != "tinexus" ]; then
-        rm -f /var/lib/systemd/linger/tinexus /etc/sudoers.d/tinexus
+        rm -f /var/lib/systemd/linger/tinexus
         rm -rf /home/tinexus
     fi
-    if [ -f /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf ]; then
-        sed -i "s/--autologin tinexus/--autologin $TARGET_USER/g" /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
-    fi
 fi
+# Always remove live-ISO passwordless sudo, ttyS0 serial autologin, and lock root on installed disks
+rm -f /etc/sudoers.d/tinexus-live /etc/sudoers.d/tinexus
+rm -f /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
+rmdir /etc/systemd/system/serial-getty@ttyS0.service.d 2>/dev/null || true
+passwd -l root >/dev/null 2>&1 || true
 rm -f /home/*/Desktop/tinexus-installer.desktop /etc/skel/Desktop/tinexus-installer.desktop /home/*/Desktop/calamares.desktop /etc/skel/Desktop/calamares.desktop
 
 # 2. Ensure installed system boots cleanly to SDDM Wayland (graphical.target) and retires legacy seatd/session units
@@ -37,7 +38,7 @@ if [ -f /usr/lib/systemd/system/sddm.service ]; then
 elif [ -f /lib/systemd/system/sddm.service ]; then
     ln -sf /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
 fi
-mkdir -p /etc/X11 && echo '/usr/bin/sddm' > /etc/X11/default-display-manage
+mkdir -p /etc/X11 && echo '/usr/bin/sddm' > /etc/X11/default-display-manager
 
 # 3. Preserve universal Intel DSP / SOF audio priority configuration
 mkdir -p /etc/modprobe.d
