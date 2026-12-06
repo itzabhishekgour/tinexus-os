@@ -113,8 +113,7 @@ LogoBuffer get_logo(uint32_t target_size) {
                 "../assets/logo/tinexus-logo-256.png",
                 "../assets/logo/tinexus-logo.png",
                 "../../assets/logo/tinexus-logo-256.png",
-                "../../assets/logo/tinexus-logo.png",
-                "/tinexus-logo.png"
+                "../../assets/logo/tinexus-logo.png"
             };
             s_logo_large = load_from_paths_or_memory(paths,
                                                      logo_data::assets_logo_tinexus_logo_128_png,

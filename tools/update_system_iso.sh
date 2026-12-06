@@ -207,6 +207,18 @@ if [ -d "$PROJECT_DIR"/assets/sounds ]; then
     chmod 0644 /mnt/rootfs/usr/share/sounds/tinexus/*.wav 2>/dev/null || true
 fi
 
+# Sync canonical Tinexus logo into /usr/share/tinexus before root cleanup
+if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" ]; then
+    mkdir -p /mnt/rootfs/usr/share/tinexus /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/icons/hicolor/32x32/apps
+    cp -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" /mnt/rootfs/usr/share/tinexus/tinexus-logo.png
+    cp -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" /mnt/rootfs/usr/share/pixmaps/tinexus-logo.png
+    if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo-32.png" ]; then
+        cp -f "$PROJECT_DIR/assets/logo/tinexus-logo-32.png" /mnt/rootfs/usr/share/icons/hicolor/32x32/apps/tinexus-logo.png
+        chmod 0644 /mnt/rootfs/usr/share/icons/hicolor/32x32/apps/tinexus-logo.png
+    fi
+    chmod 0644 /mnt/rootfs/usr/share/tinexus/tinexus-logo.png /mnt/rootfs/usr/share/pixmaps/tinexus-logo.png
+fi
+
 # Remove broken legacy settings-ui QML paths so ../../common/qml always resolves to /usr/share/tinexus/common/qml
 rm -rf /mnt/rootfs/usr/share/tinexus-settings /mnt/rootfs/usr/share/tinexus-settings-ui 2>/dev/null || true
 
@@ -674,6 +686,7 @@ umount -l /mnt/rootfs/mnt/isomnt 2>/dev/null || true
 umount -l /mnt/rootfs/mnt/workdisk 2>/dev/null || true
 umount -l /mnt/rootfs/mnt/* 2>/dev/null || true
 umount -l /mnt/rootfs/workspace 2>/dev/null || true
+rmdir /mnt/rootfs/workspace 2>/dev/null || true
 umount -l /mnt/rootfs/dev/pts 2>/dev/null || true
 umount -l /mnt/rootfs/dev 2>/dev/null || true
 umount -l /mnt/rootfs/proc 2>/dev/null || true
@@ -684,6 +697,56 @@ rm -rf /mnt/rootfs/mnt/* /mnt/rootfs/tmp/* /mnt/rootfs/tmp/.[!.]* /mnt/rootfs/tm
        /mnt/rootfs/root/.bash_history /mnt/rootfs/root/.cache/test-* \
        /mnt/rootfs/root/.local/share/Trash/files/* /mnt/rootfs/root/.local/share/Trash/info/* \
        /mnt/rootfs/home/tinexus/.local/share/Trash/files/* /mnt/rootfs/home/tinexus/.local/share/Trash/info/* 2>/dev/null || true
+
+# Verify /usr/share/tinexus/tinexus-logo.png exists with matching SHA-256 before removing any stale /tinexus-logo.png
+LOGO_SRC="$PROJECT_DIR/assets/logo/tinexus-logo.png"
+LOGO_DEST="/mnt/rootfs/usr/share/tinexus/tinexus-logo.png"
+if [ ! -f "$LOGO_DEST" ]; then
+    echo "[FATAL] Canonical logo missing at $LOGO_DEST" >&2
+    exit 1
+fi
+SHA_DEST="$(sha256sum "$LOGO_DEST" | awk '{print $1}')"
+if [ -f "$LOGO_SRC" ]; then
+    SHA_SRC="$(sha256sum "$LOGO_SRC" | awk '{print $1}')"
+    if [ "$SHA_SRC" != "$SHA_DEST" ]; then
+        echo "[FATAL] Logo SHA-256 mismatch: $LOGO_SRC ($SHA_SRC) != $LOGO_DEST ($SHA_DEST)" >&2
+        exit 1
+    fi
+fi
+if [ -e /mnt/rootfs/tinexus-logo.png ]; then
+    SHA_ROOT="$(sha256sum /mnt/rootfs/tinexus-logo.png | awk '{print $1}')"
+    if [ "$SHA_ROOT" != "$SHA_DEST" ]; then
+        echo "[FATAL] /tinexus-logo.png ($SHA_ROOT) != $LOGO_DEST ($SHA_DEST); refusing to delete" >&2
+        exit 1
+    fi
+    rm -f /mnt/rootfs/tinexus-logo.png
+    echo "[INFO] Verified /usr/share/tinexus/tinexus-logo.png ($SHA_DEST) and removed /tinexus-logo.png"
+fi
+
+is_allowed_toplevel() {
+    case "$1" in
+        bin|boot|dev|etc|home|init|lib|lib32|lib64|libx32|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+echo "[INFO] Auditing top-level entries under /mnt/rootfs (FHS allowlist)..."
+ROOTFS_OFFENDERS=()
+while IFS= read -r entry; do
+    [ -z "$entry" ] && continue
+    if ! is_allowed_toplevel "$entry"; then
+        ROOTFS_OFFENDERS+=("$entry")
+    fi
+done < <(find /mnt/rootfs -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+if [ "${#ROOTFS_OFFENDERS[@]}" -gt 0 ]; then
+    echo "[FATAL] Non-allowlisted top-level entries in /mnt/rootfs:" >&2
+    printf '  - %s\n' "${ROOTFS_OFFENDERS[@]}" >&2
+    exit 1
+fi
 
 echo "[INFO] Compressing updated rootfs into squashfs..."
 rm -f "$NEW_SQUASHFS"
@@ -697,6 +760,23 @@ mksquashfs /mnt/rootfs "$NEW_SQUASHFS" \
     -wildcards \
     -e 'workspace' 'workspace/*' 'tmp/*' 'var/tmp/*' 'mnt/*' 'proc/*' 'sys/*' 'dev/*' \
        'root/.cache/test-*' 'root/.local/share/Trash/files/*' 'root/.local/share/Trash/info/*'
+
+echo "[INFO] Auditing top-level entries inside $NEW_SQUASHFS via unsquashfs -l..."
+SQUASH_OFFENDERS=()
+SQUASH_TOP_LIST="$(unsquashfs -l "$NEW_SQUASHFS" | sed -n 's|^squashfs-root/\([^/]*\)$|\1|p' | sort -u)"
+echo "[INFO] squashfs-root/ top-level entries:"
+while IFS= read -r entry; do
+    [ -z "$entry" ] && continue
+    echo "  squashfs-root/$entry"
+    if ! is_allowed_toplevel "$entry"; then
+        SQUASH_OFFENDERS+=("$entry")
+    fi
+done <<< "$SQUASH_TOP_LIST"
+if [ "${#SQUASH_OFFENDERS[@]}" -gt 0 ]; then
+    echo "[FATAL] Non-allowlisted top-level entries inside $NEW_SQUASHFS:" >&2
+    printf '  - squashfs-root/%s\n' "${SQUASH_OFFENDERS[@]}" >&2
+    exit 1
+fi
 
 echo "[INFO] Updating ISO with new squashfs, initramfs, GRUB theme, modules, and EFI/BIOS boot images..."
 TEMP_GRUB_CFG="/tmp/tinexus_live_grub.cfg"

@@ -105,10 +105,10 @@ std::string read_sysfs_trimmed(const char* path) {
 
 std::string find_logo_path() {
     const char* candidates[] = {
-        "/tinexus-logo.png",
         "/usr/share/tinexus/tinexus-logo.png",
         "/etc/tinexus/logo.png",
         "assets/logo/tinexus-logo.png",
+        "/tinexus-logo.png",
         nullptr
     };
     struct stat st {};

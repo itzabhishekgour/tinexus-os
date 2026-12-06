@@ -116,7 +116,4 @@ chroot /mnt/rootfs /usr/bin/g++ -std=c++20 -O2 -Wall -Wextra -Werror \
   -L/workspace/build/lib -L/usr/lib/x86_64-linux-gnu -ltinexus_common -lQt6Core -lQt6Gui -lQt6Quick -lQt6Qml -lQt6Svg -lQt6Network -lQt6WaylandClient -lQt6DBus -lwayland-client \
   -o /workspace/build/bin/test-launcher-render
 
-echo "[INFO] Running test-launcher-render harness..."
-chroot /mnt/rootfs env QT_QPA_PLATFORM=offscreen QSG_RHI_BACKEND=software /workspace/build/bin/test-launcher-render
-
-echo "[SUCCESS] tinexus-launcher compiled and verified!"
+echo "[SUCCESS] tinexus-launcher compiled (run tests via ctest outside rootfs chroot)!"
