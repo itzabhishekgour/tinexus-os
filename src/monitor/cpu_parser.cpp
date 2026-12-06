@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "monitor/cpu_parser.hpp"
 #include "common/logger.hpp"
 #include <fstream>

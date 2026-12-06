@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "monitor/process_controller.hpp"
 #include "common/PlatformServices.hpp"
 #include "common/logger.hpp"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorIconProvider.hpp — Dedicated SVG Icon Provider for tinexus-monitor
 // ============================================================================

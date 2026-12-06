@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/window/decoration_manager.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"
@@ -36,15 +37,15 @@ static bool parse_hex_color(std::string_view hex_str, float out_rgba[4]) {
     try {
         uint32_t val = static_cast<uint32_t>(std::stoul(std::string(hex_str), nullptr, 16));
         if (hex_str.length() == 6) {
-            out_rgba[0] = ((val >> 16) & 0xFF) / 255.0f;
-            out_rgba[1] = ((val >> 8) & 0xFF) / 255.0f;
-            out_rgba[2] = (val & 0xFF) / 255.0f;
+            out_rgba[0] = static_cast<float>((val >> 16) & 0xFFu) / 255.0f;
+            out_rgba[1] = static_cast<float>((val >> 8) & 0xFFu) / 255.0f;
+            out_rgba[2] = static_cast<float>(val & 0xFFu) / 255.0f;
             out_rgba[3] = 1.0f;
         } else {
-            out_rgba[0] = ((val >> 24) & 0xFF) / 255.0f;
-            out_rgba[1] = ((val >> 16) & 0xFF) / 255.0f;
-            out_rgba[2] = ((val >> 8) & 0xFF) / 255.0f;
-            out_rgba[3] = (val & 0xFF) / 255.0f;
+            out_rgba[0] = static_cast<float>((val >> 24) & 0xFFu) / 255.0f;
+            out_rgba[1] = static_cast<float>((val >> 16) & 0xFFu) / 255.0f;
+            out_rgba[2] = static_cast<float>((val >> 8) & 0xFFu) / 255.0f;
+            out_rgba[3] = static_cast<float>(val & 0xFFu) / 255.0f;
         }
         return true;
     } catch (...) {

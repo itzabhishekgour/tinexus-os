@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ProcessesView.qml — Borderless Process Table, Filter Toolbar & Status Footer
 // Matches mon_processes_mockup; Disk I/O shown at >= 1000px; compact icons < 860px

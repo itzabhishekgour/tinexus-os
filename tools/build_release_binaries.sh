@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ============================================================================
 # build_release_binaries.sh — Build all Tinexus binaries with CMAKE_BUILD_TYPE=Release
 # NDEBUG is enabled, dev-QML guards are disabled, optimized with -O3

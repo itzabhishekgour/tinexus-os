@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // RestInTrayPopup.cpp — Layer-Shell Window-List Popover for Grouped RestInTray
 // ============================================================================

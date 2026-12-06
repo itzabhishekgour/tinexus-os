@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-ISO="/mnt/e/workspace/Tinexus Manager/build/Tinexus-x86_64.iso"
+# SPDX-License-Identifier: GPL-2.0-or-later
+ISO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/Tinexus-x86_64.iso"
 echo "=== file ==="
 file "$ISO"
 echo ""

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "EditorBridge.hpp"
 
 #include <common/AppearanceUtils.hpp>
@@ -405,10 +406,10 @@ int EditorBridge::countOccurrences(const QString& query, bool caseSensitive) con
     const QString& haystack = m_tabs[static_cast<size_t>(m_activeTabIndex)].content;
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     int count = 0;
-    int pos = 0;
+    qsizetype pos = 0;
     while ((pos = haystack.indexOf(query, pos, cs)) != -1) {
         ++count;
-        pos += std::max(1, static_cast<int>(query.size()));
+        pos += std::max<qsizetype>(1, query.size());
     }
     return count;
 }
@@ -422,19 +423,19 @@ int EditorBridge::findNext(const QString& query, int fromPos, bool backward, boo
     if (haystack.isEmpty()) return -1;
 
     if (!backward) {
-        int start = std::clamp(fromPos, 0, static_cast<int>(haystack.size()));
-        int idx = haystack.indexOf(query, start, cs);
+        qsizetype start = std::clamp<qsizetype>(fromPos, 0, haystack.size());
+        qsizetype idx = haystack.indexOf(query, start, cs);
         if (idx == -1 && start > 0) {
             idx = haystack.indexOf(query, 0, cs);
         }
-        return idx;
+        return static_cast<int>(idx);
     } else {
-        int start = std::clamp(fromPos, 0, static_cast<int>(haystack.size()) - 1);
-        int idx = haystack.lastIndexOf(query, start, cs);
+        qsizetype start = std::clamp<qsizetype>(fromPos, 0, haystack.size() - 1);
+        qsizetype idx = haystack.lastIndexOf(query, start, cs);
         if (idx == -1) {
             idx = haystack.lastIndexOf(query, -1, cs);
         }
-        return idx;
+        return static_cast<int>(idx);
     }
 }
 

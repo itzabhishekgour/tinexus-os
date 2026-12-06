@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Tinexus Platform — Nested Desktop Session Launcher Script
 set -e
 
-BUILD_DIR="${BUILD_DIR:-/home/user/tinexus/build/debug}"
+BUILD_DIR="${BUILD_DIR:-${WORKSPACE_HOME:-$HOME/tinexus}/build/debug}"
 LOG_DIR="${BUILD_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 

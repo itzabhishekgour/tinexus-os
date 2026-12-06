@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/DisplayUtils.hpp"
 #include "common/GraphicsProbe.hpp"
 #include "common/RuntimePaths.hpp"

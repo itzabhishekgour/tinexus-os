@@ -1,10 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 add_executable(tinexus-splash
     main.cpp
 )
 
 target_include_directories(tinexus-splash PRIVATE
     ${CMAKE_SOURCE_DIR}/src/common/include
-    ${CMAKE_SOURCE_DIR}/src/wallpaper/include
+)
+target_include_directories(tinexus-splash SYSTEM PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/third_party/stb
 )
 
 target_link_libraries(tinexus-splash PRIVATE

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "clipd/clipboard_history.hpp"
 #include "wlr-data-control-unstable-v1-client-protocol.h"
 

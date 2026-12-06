@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include <iostream>
 #include <cassert>
 #include "common/version.hpp"
@@ -7,6 +8,12 @@
 #include "common/small_object_pool.hpp"
 #include "common/string_interner.hpp"
 #include "common/logger.hpp"
+#include "common/RuntimePaths.hpp"
+#include "common/SingleInstance.hpp"
+#include <cstdlib>
+#include <filesystem>
+#include <sys/stat.h>
+#include <unistd.h>
 
 void test_version() {
     assert(tinexus::VERSION_MAJOR == 0);
@@ -82,6 +89,64 @@ void test_string_interner() {
     std::cout << "[PASS] test_string_interner\n";
 }
 
+void test_runtime_paths_and_single_instance() {
+    namespace fs = std::filesystem;
+    const char* prev_xdg = ::getenv("XDG_RUNTIME_DIR");
+    const std::string saved_xdg = prev_xdg ? prev_xdg : "";
+
+    const fs::path base = fs::temp_directory_path() / ("tx_xdg_runtime_test_" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    ::setenv("XDG_RUNTIME_DIR", base.c_str(), 1);
+
+    assert(tinexus::common::RuntimePaths::ensure_runtime_dir());
+    struct stat st {};
+    assert(::lstat(base.c_str(), &st) == 0);
+    assert(S_ISDIR(st.st_mode));
+    assert((st.st_mode & 0777) == 0700);
+    assert(st.st_uid == ::getuid());
+
+    const std::string wpa_dir = tinexus::common::RuntimePaths::ensure_secure_subdir("wpa");
+    assert(!wpa_dir.empty());
+    assert(::lstat(wpa_dir.c_str(), &st) == 0);
+    assert((st.st_mode & 0777) == 0700);
+
+    // Verify O_EXCL atomic creation blocks pre-existing files and symlinks
+    const std::string excl_file = wpa_dir + "/token";
+    int fd1 = tinexus::common::RuntimePaths::open_exclusive_file(excl_file, 0600);
+    assert(fd1 >= 0);
+    ::close(fd1);
+    assert(::lstat(excl_file.c_str(), &st) == 0);
+    assert((st.st_mode & 0777) == 0600);
+
+    errno = 0;
+    int fd2 = tinexus::common::RuntimePaths::open_exclusive_file(excl_file, 0600);
+    assert(fd2 < 0 && errno == EEXIST);
+
+    const std::string link_file = wpa_dir + "/link_target";
+    fs::create_symlink(excl_file, link_file, ec);
+    int fd3 = tinexus::common::RuntimePaths::open_exclusive_file(link_file, 0600);
+    assert(fd3 < 0 && errno == EEXIST);
+
+    // SingleInstance puts lock under XDG_RUNTIME_DIR/tinexus/ with primary/secondary exclusion
+    {
+        tinexus::common::SingleInstance primary("test-app-4c");
+        assert(primary.is_primary());
+        assert(fs::exists(base / "tinexus" / "test-app-4c.lock"));
+
+        tinexus::common::SingleInstance secondary("test-app-4c");
+        assert(!secondary.is_primary());
+    }
+
+    fs::remove_all(base, ec);
+    if (!saved_xdg.empty()) {
+        ::setenv("XDG_RUNTIME_DIR", saved_xdg.c_str(), 1);
+    } else {
+        ::unsetenv("XDG_RUNTIME_DIR");
+    }
+    std::cout << "[PASS] test_runtime_paths_and_single_instance\n";
+}
+
 int main() {
     tinexus::log::set_component_name("unit_tests");
     tinexus::log::info("Running unit test suite for tinexus_common...");
@@ -92,6 +157,7 @@ int main() {
     test_arena_allocator();
     test_small_object_pool();
     test_string_interner();
+    test_runtime_paths_and_single_instance();
 
     tinexus::log::info("All unit tests passed successfully!");
     return 0;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // LockBridge.hpp — Qt6 Bridge for tinexus-lock
 //   • PAM authentication (existing)

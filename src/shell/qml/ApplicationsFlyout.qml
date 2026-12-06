@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ApplicationsFlyout.qml — Dropdown List of Installed Applications
 // Unified JellyFluid popover styling matching CalendarFlyout & NotificationFlyout

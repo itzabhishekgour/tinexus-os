@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_SETTINGS_CONFIG_STORE_HPP
 #define TINEXUS_SETTINGS_CONFIG_STORE_HPP
 

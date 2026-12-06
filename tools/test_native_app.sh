@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
 /workspace/tools/ensure_mounts.sh
@@ -62,6 +63,6 @@ tail -n 25 /workspace/build/comp_native.log
 echo "[+] Converting native render to PNG..."
 chroot /mnt/rootfs python3 /workspace/tools/ppm_to_png.py /workspace/build/native_rendered.ppm /workspace/build/native_csd_rendered.png || true
 
-ARTIFACT_DIR="/mnt/c/Users/user/.gemini/antigravity-ide/brain/11c1548d-72a5-4faa-99ca-acd0b1f4870b"
+ARTIFACT_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 cp -f /workspace/build/native_csd_rendered.png "$ARTIFACT_DIR/native_csd_rendered.png" 2>/dev/null || true
 echo "[+] Done!"

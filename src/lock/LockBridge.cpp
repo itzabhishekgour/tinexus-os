@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // LockBridge.cpp — Qt6 Bridge for tinexus-lock
 //   • PAM authentication (existing)
@@ -6,6 +7,7 @@
 #include "LockBridge.hpp"
 #include "GreetdClient.h"
 #include <common/AppearanceUtils.hpp>
+#include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>
 
@@ -810,18 +812,15 @@ void LockBridge::powerOff() {
 void LockBridge::setupDBus() {
     // 1. Initial wallpaper check from runtime files if not already resolved from appearance settings
     if (m_wallpaperPath.isEmpty()) {
-        const QString runtimeFiles[] = {
-            QStringLiteral("/run/user/%1/tinexus/current_wallpaper").arg(::getuid()),
-            QStringLiteral("/tmp/current_wallpaper")
-        };
-        for (const auto& rf : runtimeFiles) {
-            QFile f(rf);
+        const std::string runtimeFile = tinexus::common::RuntimePaths::get_runtime_dir() + "/current_wallpaper";
+        struct stat st {};
+        if (::lstat(runtimeFile.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == ::getuid()) {
+            QFile f(QString::fromStdString(runtimeFile));
             if (f.exists() && f.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 QString p = QString::fromUtf8(f.readLine()).trimmed();
                 if (!p.isEmpty() && QFileInfo::exists(p)) {
                     m_wallpaperPath = p;
                     log::info("[lock] Initial wallpaper from runtime file: '{}'", p.toStdString());
-                    break;
                 }
             }
         }

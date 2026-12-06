@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-BUILDDIR="/mnt/e/workspace/Tinexus Manager/build/debug/src"
+# SPDX-License-Identifier: GPL-2.0-or-later
+BUILDDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/debug/src"
 for bin in tinexus-comp tinexus-serviced tinexus-searchd tinexus-launcher tinexus-settings tinexus-ipcd; do
     found=$(find "$BUILDDIR" -name "$bin" -type f 2>/dev/null | head -1)
     if [ -n "$found" ]; then
@@ -12,4 +13,4 @@ for bin in tinexus-comp tinexus-serviced tinexus-searchd tinexus-launcher tinexu
 done
 echo "---"
 echo "libtinexus-common.so:"
-find "/mnt/e/workspace/Tinexus Manager/build/debug" -name "libtinexus*.so*" 2>/dev/null
+find "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/debug" -name "libtinexus*.so*" 2>/dev/null

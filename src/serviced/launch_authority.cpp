@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/launch_authority.hpp"
 #include "serviced/event_journal.hpp"
 #include "common/logger.hpp"

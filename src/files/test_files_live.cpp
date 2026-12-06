@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_live.cpp — Live Filesystem & Navigation Verification for tinexus-files
 // ============================================================================

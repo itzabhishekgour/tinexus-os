@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "DisplayController.hpp"
 #include <common/BacklightUtils.hpp>
 #include <common/DisplayUtils.hpp>
@@ -712,7 +713,7 @@ void DisplayController::applyLoadedMode(const QString& resolution, int refreshMh
     int w = m_curWidth;
     int h = m_curHeight;
     const QString cleaned = resolution.trimmed().toLower();
-    const int xp = cleaned.indexOf(QLatin1Char('x'));
+    const qsizetype xp = cleaned.indexOf(QLatin1Char('x'));
     if (xp > 0) {
         bool okW = false, okH = false;
         const int pw = cleaned.left(xp).trimmed().toInt(&okW);

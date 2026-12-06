@@ -1,18 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <cstdlib>
 #include <iostream>
-#include <cassert>
 #include "common/logger.hpp"
 #include "session/session_manager.hpp"
 #include "session/env_bootstrap.hpp"
 #include "session/autostart_parser.hpp"
 
+#define TEST_CHECK(expr)                                                     \
+    do {                                                                     \
+        if (!(expr)) {                                                       \
+            std::cerr << "Test check failed (" << __FILE__ << ":"           \
+                      << __LINE__ << "): " << #expr << "\n";                 \
+            std::abort();                                                    \
+        }                                                                    \
+    } while (false)
+
 void test_session_environment_bootstrap() {
+    ::unsetenv("WAYLAND_DISPLAY");
     auto& env = tinexus::session::EnvironmentBootstrapper::instance();
-    assert(env.bootstrap_environment());
+    TEST_CHECK(env.bootstrap_environment());
 
     auto map = env.get_environment_map();
-    assert(map["WAYLAND_DISPLAY"] == "wayland-1");
-    assert(map["XDG_CURRENT_DESKTOP"] == "Tinexus");
-    assert(map["XDG_SESSION_TYPE"] == "wayland");
+    TEST_CHECK(map["WAYLAND_DISPLAY"] == "wayland-0");
+    TEST_CHECK(map["XDG_CURRENT_DESKTOP"] == "Tinexus:wlroots");
+    TEST_CHECK(map["XDG_SESSION_TYPE"] == "wayland");
 
     std::cout << "[PASS] test_session_environment_bootstrap\n";
 }
@@ -20,23 +31,23 @@ void test_session_environment_bootstrap() {
 void test_session_autostart_parsing() {
     auto& autostart = tinexus::session::AutostartParser::instance();
     auto entries = autostart.parse_autostart_directory("/etc/xdg/autostart");
-    assert(!entries.empty());
+    TEST_CHECK(!entries.empty());
 
     size_t launched = autostart.launch_autostart_apps(entries);
-    assert(launched >= 1);
+    TEST_CHECK(launched >= 1);
 
     std::cout << "[PASS] test_session_autostart_parsing\n";
 }
 
 void test_session_lifecycle_transitions() {
     auto& session = tinexus::session::SessionManager::instance();
-    assert(session.state() == tinexus::session::SessionState::Stopped);
+    TEST_CHECK(session.state() == tinexus::session::SessionState::Stopped);
 
-    assert(session.start_session(true)); // Dry-run start
-    assert(session.state() == tinexus::session::SessionState::Running);
+    TEST_CHECK(session.start_session(true)); // Dry-run start
+    TEST_CHECK(session.state() == tinexus::session::SessionState::Running);
 
-    assert(session.stop_session());
-    assert(session.state() == tinexus::session::SessionState::Stopped);
+    TEST_CHECK(session.stop_session());
+    TEST_CHECK(session.state() == tinexus::session::SessionState::Stopped);
 
     std::cout << "[PASS] test_session_lifecycle_transitions\n";
 }

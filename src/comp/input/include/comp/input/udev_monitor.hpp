@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_COMP_INPUT_UDEV_MONITOR_HPP
 #define TINEXUS_COMP_INPUT_UDEV_MONITOR_HPP
 

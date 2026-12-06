@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
-PROJ="/mnt/e/workspace/Tinexus Manager"
+PROJ="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 echo "=== Kernel files ==="
 ls -lh "$PROJ/build/kernel/"
 echo ""

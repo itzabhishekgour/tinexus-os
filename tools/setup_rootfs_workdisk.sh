@@ -1,7 +1,8 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 
-ln -sfn "/mnt/host/e/workspace/Tinexus Manager" /workspace
+ln -sfn "${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}" /workspace
 
 echo "=== CREATING & MOUNTING 8GB WORKDISK ==="
 mkdir -p /workspace/build

@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_launcher_render.cpp — Visual Verification Harness for tinexus-launcher (Qt6)
 // ============================================================================
 #include "LauncherBridge.hpp"
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <common/RuntimePaths.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
@@ -83,8 +85,15 @@ int main(int argc, char* argv[]) {
 
     window->show();
 
+    const std::string outDir = tinexus::common::RuntimePaths::get_render_out_dir();
+    if (outDir.empty()) {
+        std::cerr << "FAIL: Could not prepare render output directory (set TINEXUS_RENDER_OUT_DIR or XDG_RUNTIME_DIR)" << std::endl;
+        return 1;
+    }
+
     auto save_frame = [&](const std::string& name, const std::string& filename) -> bool {
-        std::cout << "[Visual Test] Rendering Launcher: " << name << " -> " << filename << std::endl;
+        const std::string outPath = outDir + "/" + filename;
+        std::cout << "[Visual Test] Rendering Launcher: " << name << " -> " << outPath << std::endl;
         window->resize(900, 700);
 
         for (int i = 0; i < 8; ++i) {
@@ -104,11 +113,11 @@ int main(int argc, char* argv[]) {
             p.drawImage(x, y, img);
             p.end();
 
-            if (canvas.save(QString::fromStdString(filename))) {
-                std::cout << "  [SUCCESS] Saved " << filename << " (" << canvas.width() << "x" << canvas.height() << ")" << std::endl;
+            if (canvas.save(QString::fromStdString(outPath))) {
+                std::cout << "  [SUCCESS] Saved " << outPath << " (" << canvas.width() << "x" << canvas.height() << ")" << std::endl;
                 return true;
             } else {
-                std::cerr << "  [FAILURE] Could not save " << filename << std::endl;
+                std::cerr << "  [FAILURE] Could not save " << outPath << std::endl;
                 return false;
             }
         } else {

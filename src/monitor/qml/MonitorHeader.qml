@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorHeader.qml — Clean View Title, Subtitle, Refresh & Window Controls
 // ============================================================================

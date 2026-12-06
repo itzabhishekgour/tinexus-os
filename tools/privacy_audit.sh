@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Privacy & Telemetry Audit Script
 # Validates the "Zero Telemetry" and "Local AI" promises by scanning all

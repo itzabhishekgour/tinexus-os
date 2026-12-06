@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockBar.qml — Tinexus RestInTray (Dynamic Minimized Windows Tray)
 // Completely hidden (visible: false, exclusiveZone: 0) when minimizedCount == 0.

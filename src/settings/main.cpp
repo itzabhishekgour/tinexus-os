@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "settings/settings_daemon.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/logger.hpp"

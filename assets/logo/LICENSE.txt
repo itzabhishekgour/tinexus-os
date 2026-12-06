@@ -1,0 +1,10 @@
+Tinexus Logos — Licensing Notice
+================================
+
+- `assets/logo/tinexus-logo*.png` (9 PNG files): AI-assisted works generated
+  with Claude for Tinexus OS ("Aura"). Distributed under GNU General Public
+  License, version 2 or any later version (SPDX: GPL-2.0-or-later); see
+  root `LICENSE` and `LICENSE-GPL-2.0`.
+
+Note: Tinexus brand names and logos are project identifiers; see
+`README.md` and `docs/THIRD_PARTY_LICENSES.md`.

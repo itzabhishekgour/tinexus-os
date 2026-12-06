@@ -1,9 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 find_package(SQLite3 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER wayland-server)
 pkg_check_modules(WLROOTS IMPORTED_TARGET wlroots-0.19)
 pkg_check_modules(XKBCOMMON IMPORTED_TARGET xkbcommon)
 pkg_check_modules(PIXMAN IMPORTED_TARGET pixman-1)
+
+option(TINEXUS_ENABLE_LEGACY_COMP_TESTS "Build retired compositor/panel harness tests (require live wlroots state or removed legacy modules)" OFF)
 
 add_executable(unit_test_common
     unit/test_common.cpp
@@ -56,6 +59,7 @@ add_executable(unit_test_searchd
     ${CMAKE_SOURCE_DIR}/src/searchd/cache.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/ranking_pipeline.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/provider_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/searchd/providers/app_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/providers/calculator_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/providers/system_provider.cpp
     ${CMAKE_SOURCE_DIR}/src/searchd/session.cpp
@@ -82,13 +86,16 @@ add_executable(unit_test_serviced
     ${CMAKE_SOURCE_DIR}/src/serviced/event_journal.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/heartbeat_watchdog.cpp
     ${CMAKE_SOURCE_DIR}/src/serviced/process_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/serviced/install_handler.cpp
 )
 
 target_include_directories(unit_test_serviced PRIVATE
     ${CMAKE_SOURCE_DIR}/src/serviced/include
+    ${CMAKE_SOURCE_DIR}/src/guard/include
 )
 
 target_link_libraries(unit_test_serviced PRIVATE
+    tinexus-guard
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers
@@ -96,7 +103,7 @@ target_link_libraries(unit_test_serviced PRIVATE
 
 add_test(NAME unit_test_serviced COMMAND unit_test_serviced)
 
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp
     unit/test_comp.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/global_registry.cpp
@@ -133,12 +140,11 @@ target_include_directories(unit_test_comp PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/output/include
     ${CMAKE_SOURCE_DIR}/src/comp/cursor/include
     ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    /src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/focus/include
     ${CMAKE_SOURCE_DIR}/src/comp/workspace/include
     ${CMAKE_SOURCE_DIR}/src/comp/shell/include
     ${CMAKE_SOURCE_DIR}/src/comp/render/include
-    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/input/include
     ${CMAKE_SOURCE_DIR}/src/comp/surface/include
 )
@@ -191,6 +197,31 @@ target_link_libraries(unit_test_sdk PRIVATE
 )
 
 add_test(NAME unit_test_sdk COMMAND unit_test_sdk)
+
+add_executable(unit_test_guard
+    unit/test_guard.cpp
+)
+
+target_include_directories(unit_test_guard PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/guard/include
+)
+
+target_link_libraries(unit_test_guard PRIVATE
+    tinexus-guard
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_guard COMMAND unit_test_guard)
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME unit_test_flash_usb
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_flash_usb.py
+    )
+endif()
 
 add_executable(integration_test_runtime
     integration/test_runtime_integration.cpp
@@ -397,7 +428,7 @@ add_test(NAME integration_test_monitor COMMAND integration_test_monitor)
 # generated Wayland protocol headers (${CMAKE_BINARY_DIR}/protocols) which are only
 # available as part of the tinexus-comp CMake target. tinexus-comp itself validates
 # the compositor builds. Re-enabling requires linking against the compositor object library.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_wayland_session
     integration/test_wayland_session.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/server.cpp
@@ -558,7 +589,7 @@ target_link_libraries(integration_test_resource_cleanup PRIVATE
 add_test(NAME integration_test_resource_cleanup COMMAND integration_test_resource_cleanup)
 
 # NOTE: integration_test_first_client requires the full compositor stack. See wayland_session note.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_first_client
     integration/test_first_client.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/server.cpp
@@ -639,7 +670,7 @@ endif() # full compositor stack
 # NOTE: integration_test_input_seat and integration_test_keyboard_focus require a live
 # wlr_seat* (SeatManager is now a singleton with private ctor; bind_seat takes wlr_seat*).
 # These tests are integration tests that require the full compositor to be running.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_input_seat
     integration/test_input_seat.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/input/keymap_engine.cpp
@@ -692,7 +723,7 @@ add_test(NAME integration_test_keyboard_focus COMMAND integration_test_keyboard_
 endif() # requires live wlr_seat*
 
 # NOTE: pointer_focus and interactive_window also require live compositor state.
-if(FALSE)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(integration_test_pointer_focus
     integration/test_pointer_focus.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/input/keymap_engine.cpp
@@ -725,7 +756,7 @@ add_executable(integration_test_interactive_window
 target_include_directories(integration_test_interactive_window PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/input/include
     ${CMAKE_SOURCE_DIR}/src/comp/window/include
-    /src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
     ${CMAKE_SOURCE_DIR}/src/comp/renderer/include
 )
 
@@ -738,7 +769,7 @@ target_link_libraries(integration_test_interactive_window PRIVATE
 add_test(NAME integration_test_interactive_window COMMAND integration_test_interactive_window)
 endif()
 
-# Milestone v0.4.0 Phase A Smoke Test Suites
+# Protocol & Surface Lifecycle Smoke Suites
 add_executable(smoke_protocol_dispatch
     smoke/protocol/test_smoke_protocol_dispatch.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/server/protocol_dispatcher.cpp
@@ -779,7 +810,7 @@ target_link_libraries(smoke_surface_lifecycle PRIVATE
 
 add_test(NAME smoke_surface_lifecycle COMMAND smoke_surface_lifecycle)
 
-# Milestone v0.4.0 Phase B Smoke Test Suites
+# Render & Output Damage Smoke Suites
 add_executable(smoke_damage_tracker
     smoke/render/test_smoke_damage_tracker.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/render/damage_tracker.cpp
@@ -814,8 +845,8 @@ target_link_libraries(smoke_output_layout PRIVATE
 
 add_test(NAME smoke_output_layout COMMAND smoke_output_layout)
 
-# Milestone v0.4.0 Phase C/D Smoke Test Suites
-if(FALSE)
+# Multi-Output & Panel Exclusive-Zone Smoke Test Suites (retired pre-LayerShell panel targets)
+if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(smoke_multi_output
     smoke/output/test_smoke_multi_output.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/output/output_layout.cpp
@@ -1005,7 +1036,7 @@ target_link_libraries(unit_test_calc PRIVATE tinexus_warnings tinexus_sanitizers
 add_test(NAME unit_test_calc COMMAND unit_test_calc)
 
 if(TINEXUS_BUILD_QT_APPS)
-    message(STATUS "Qt6 Tier 2 apps/tests enabled (TINEXUS_BUILD_QT_APPS=ON)")
+    message(STATUS "Qt6 apps/tests enabled (TINEXUS_BUILD_QT_APPS=ON)")
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
     add_subdirectory(qt6_popup_test)
 endif()
@@ -1048,18 +1079,62 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
     add_test(NAME unit_test_qt_app_fixes COMMAND unit_test_qt_app_fixes)
 endif()
 
-# ── Tier 1 Migration Gate ──────────────────────────────────────────────────────
-# test-tier1-gate: validates all blockers for tinexus-shell, tinexus-dock,
+# ── Shell Integration Suite ──────────────────────────────────────────────────────
+# test-shell-integration: validates all blockers for tinexus-shell, tinexus-dock,
 # tinexus-launcher Qt6 migration in one combined proof-of-concept harness.
 # Does NOT require TINEXUS_BUILD_QT_APPS — runs standalone with Qt6 Core/Gui/Quick.
 # Requires Qt6 to be present on the build host.
 find_package(Qt6 QUIET COMPONENTS Core Gui Quick Qml WaylandClient)
+if(Qt6_FOUND AND Qt6Qml_FOUND)
+    add_executable(unit_test_polkit_rules
+        unit/test_polkit_rules.cpp
+    )
+    target_compile_definitions(unit_test_polkit_rules PRIVATE
+        TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(unit_test_polkit_rules PRIVATE
+        tinexus_warnings
+        tinexus_sanitizers
+        Qt6::Core
+        Qt6::Qml
+    )
+    add_test(NAME unit_test_polkit_rules COMMAND unit_test_polkit_rules)
+
+    add_executable(unit_test_supervisor_policy
+        unit/test_supervisor_policy.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/daemon_spec.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/dep_graph.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/event_journal.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/heartbeat_watchdog.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/process_manager.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/launch_authority.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/logind_mimic.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/power_profile_service.cpp
+        ${CMAKE_SOURCE_DIR}/src/serviced/runtime_socket.cpp
+    )
+    target_include_directories(unit_test_supervisor_policy PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/serviced/include
+        ${CMAKE_SOURCE_DIR}/src/guard/include
+    )
+    target_compile_definitions(unit_test_supervisor_policy PRIVATE
+        TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    )
+    target_link_libraries(unit_test_supervisor_policy PRIVATE
+        tinexus_common
+        tinexus-guard
+        tinexus_warnings
+        tinexus_sanitizers
+        Qt6::Core
+    )
+    add_test(NAME unit_test_supervisor_policy COMMAND unit_test_supervisor_policy)
+endif()
+
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
-    add_subdirectory(tier1_gate)
-    message(STATUS "Tier 1 Gate: test-tier1-gate enabled")
-    message(STATUS "  Run: cmake --build . --target test-tier1-gate")
-    message(STATUS "  For live layer-shell test: cmake -DTIER1_GATE_LAYERSHELL=ON .")
+    add_subdirectory(shell_integration)
+    message(STATUS "Shell integration suite: test-shell-integration enabled")
+    message(STATUS "  Run: cmake --build . --target test-shell-integration")
+    message(STATUS "  For live layer-shell test: cmake -DSHELL_INTEGRATION_LAYERSHELL=ON .")
 else()
-    message(STATUS "Tier 1 Gate: Qt6 not found — test-tier1-gate SKIPPED")
+    message(STATUS "Shell integration suite: Qt6 not found — test-shell-integration SKIPPED")
     message(STATUS "  Install Qt6 and re-run cmake to enable the migration gate.")
 endif()

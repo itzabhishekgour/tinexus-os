@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #ifndef TINEXUS_COMMON_ARENA_ALLOCATOR_HPP
 #define TINEXUS_COMMON_ARENA_ALLOCATOR_HPP
 

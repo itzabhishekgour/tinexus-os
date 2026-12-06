@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ServicesView.qml — Supervised Platform Daemons Table
 // Matches mon_services_mockup: Running / Not running, Restart only when allowed

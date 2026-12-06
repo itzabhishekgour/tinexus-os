@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AltTabHudWindow.qml — Floating Glass Window Card Alt+Tab Switcher HUD
 // Zero fullscreen dim/blur scrim; supports Alt+Tab, Shift+Tab, Left/Right/Esc

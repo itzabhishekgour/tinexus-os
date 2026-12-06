@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "BluetoothController.hpp"
 #include <common/logger.hpp>
 #include <QtCore/QMetaObject>
@@ -123,7 +124,7 @@ QString friendlyBluezError(const QDBusError& err, const QString& phase) {
         return QStringLiteral("Pairing was canceled.");
     }
     if (name == QLatin1String("org.bluez.Error.ConnectionAttemptFailed") ||
-        name == QLatin1String("org.bluez.Error.Failed") && msg.contains(QStringLiteral("page-timeout"), Qt::CaseInsensitive)) {
+        (name == QLatin1String("org.bluez.Error.Failed") && msg.contains(QStringLiteral("page-timeout"), Qt::CaseInsensitive))) {
         return QStringLiteral("Device did not respond. Keep it nearby and in pairing mode.");
     }
     if (name == QLatin1String("org.bluez.Error.NotReady")) {
@@ -272,7 +273,7 @@ QString BluetoothController::friendlyNameForDevicePath(const QString& devPath) c
             return nm.isEmpty() ? addr : nm;
         }
     }
-    const int devIdx = path.lastIndexOf(QStringLiteral("dev_"));
+    const qsizetype devIdx = path.lastIndexOf(QStringLiteral("dev_"));
     if (devIdx >= 0) {
         QString addr = path.mid(devIdx + 4);
         addr.replace(QLatin1Char('_'), QLatin1Char(':'));

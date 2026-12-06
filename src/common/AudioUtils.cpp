@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/AudioUtils.hpp"
 #include "common/HardwareConfig.hpp"
 #include <filesystem>
@@ -716,8 +717,8 @@ bool AudioUtils::set_output_device_by_index(int index) {
 
     // ALSA default routing update (only if root/writable)
     auto cards = get_sound_cards();
-    if (index < static_cast<int>(cards.size())) {
-        int card_id = cards[index].id;
+    if (index >= 0 && index < static_cast<int>(cards.size())) {
+        int card_id = cards[static_cast<size_t>(index)].id;
         if (::access("/etc/asound.conf", W_OK) == 0 ||
             (!fs::exists("/etc/asound.conf") && ::access("/etc", W_OK) == 0)) {
             std::ofstream ofs("/etc/asound.conf");

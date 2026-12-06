@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 import ctypes
 from ctypes import wintypes
 import subprocess

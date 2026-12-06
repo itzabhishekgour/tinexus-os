@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_lock_live.cpp — Live PAM Authentication & State Tests for tinexus-lock
 // ============================================================================

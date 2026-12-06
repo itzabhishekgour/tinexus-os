@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/window/window_state.hpp"
 #include <cassert>
 #include <iostream>
@@ -30,7 +31,7 @@ struct MockCompositorBackend {
     MockToplevelWrapper* active_toplevel{nullptr};
     std::vector<std::unique_ptr<MockToplevelWrapper>> toplevels;
 
-    // The authoritative Phase-1 destruction sequence
+    // The authoritative authoritative destruction sequence
     void destroy_toplevel(MockToplevelWrapper* wrapper) {
         if (!wrapper || wrapper->destroyed) return;
 

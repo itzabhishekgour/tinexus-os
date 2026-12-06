@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Core D-Bus Notification Service (Pure C++20 + sd-bus)
 add_executable(tinexus-notifications
     main_daemon.cpp

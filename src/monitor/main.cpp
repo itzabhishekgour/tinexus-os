@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // main.cpp — tinexus-monitor (Qt6 / QML)
 // ============================================================================
@@ -5,7 +6,7 @@
 #include "MonitorIconProvider.hpp"
 #include "SparklineItem.hpp"
 #include <common/logger.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>

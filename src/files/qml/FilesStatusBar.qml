@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesStatusBar.qml — Bottom Status Bar (item count, selection, free space)
 // ============================================================================

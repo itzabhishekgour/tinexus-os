@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesContextMenu.qml — Mockup-Matched Context Menu, Submenus & Color Tags
 // ============================================================================

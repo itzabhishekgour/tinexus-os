@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_COMP_KEYMAP_ENGINE_HPP
 #define TINEXUS_COMP_KEYMAP_ENGINE_HPP
 

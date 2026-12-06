@@ -1,12 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockBridge.hpp — C++20 QObject Bridge for tinexus-dock
 // Ref: 05_UI_UX_GUIDELINES.md §5, 06_COMPONENT_DESIGN.md §8
-// Reuses: SpringStatePortable.hpp (Gate 3), IpcBridge pattern (Gate 2)
+// Reuses: SpringStatePortable.hpp (portable spring math), IpcBridge pattern (IPC bridge)
 // Slice 3: Click, Activate, Context Menu Overlay Routing
 // Slice 4: Single-Icon Elevation & Auto-Hide State Controller
 // Slice 6: Wayland File Drag-and-Drop Drop Target Integration
 // Slice 7: Stacks Popover & D-Bus Badges Integration
-// Phase 3: Standardized on Qt6 D-Bus (io.tinexus.shell.Dock)
+// Search & D-Bus: Standardized on Qt6 D-Bus (io.tinexus.shell.Dock)
 // ============================================================================
 #pragma once
 

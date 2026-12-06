@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // Theme.qml — Tinexus Shell Design Tokens Singleton
 // Tinexus Daylight (Light) & Tinexus Dusk (Dark) + 6-Swatch Accent Palette

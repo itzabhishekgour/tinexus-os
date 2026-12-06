@@ -42,6 +42,8 @@ WORK_DIR="/var/tmp/tinexus_iso_work"
 SRC_BIND_MNT=""
 CLEANUP_ABORTED=0
 
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$PROJECT_DIR" log -1 --format=%ct 2>/dev/null || date -u +%s)}"
+
 SMOKE_TEST=0
 if [[ "${1:-}" == "--smoke-test" ]]; then
     SMOKE_TEST=1
@@ -286,18 +288,40 @@ EOF_APT
 
     # ── Mozilla Firefox APT Repository (native deb, no snap) ────────────────
     # Per Mozilla's official Ubuntu installation guide: packages.mozilla.org
-    # Add GPG keyring (fetched from host if available, otherwise wget inside chroot)
+    # Download and verify against Mozilla's pinned signing key fingerprint before trusting.
     info "Configuring Mozilla Firefox official APT repository..."
     mkdir -p "$ROOTFS_DIR/usr/share/keyrings"
     local MOZILLA_KEY="$ROOTFS_DIR/usr/share/keyrings/mozilla.gpg"
+    local MOZILLA_KEY_FPR="35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"
+    local MOZILLA_KEY_TMP="${MOZILLA_KEY}.tmp"
+    rm -f "$MOZILLA_KEY_TMP"
     if [ ! -f "$MOZILLA_KEY" ]; then
-        # Fetch key on host and copy into rootfs
-        wget -qO "$MOZILLA_KEY" "https://packages.mozilla.org/apt/repo-signing-key.gpg" || \
-        curl -fsSL "https://packages.mozilla.org/apt/repo-signing-key.gpg" -o "$MOZILLA_KEY" || \
-        warn "Could not fetch Mozilla GPG key — Firefox may not install from packages.mozilla.org"
+        if command -v wget >/dev/null 2>&1; then
+            wget -qO "$MOZILLA_KEY_TMP" "https://packages.mozilla.org/apt/repo-signing-key.gpg" || \
+                fatal "Failed to download Mozilla APT signing key"
+        else
+            curl -fsSL "https://packages.mozilla.org/apt/repo-signing-key.gpg" -o "$MOZILLA_KEY_TMP" || \
+                fatal "Failed to download Mozilla APT signing key"
+        fi
+        if ! gpg --batch --show-keys --with-colons "$MOZILLA_KEY_TMP" 2>/dev/null \
+                | awk -F: '/^fpr:/ {print $10}' | grep -Fxq "$MOZILLA_KEY_FPR"; then
+            rm -f "$MOZILLA_KEY_TMP"
+            fatal "Mozilla APT signing key fingerprint mismatch (expected $MOZILLA_KEY_FPR)"
+        fi
+        if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$MOZILLA_KEY_TMP"; then
+            gpg --batch --yes --dearmor -o "$MOZILLA_KEY" "$MOZILLA_KEY_TMP"
+            rm -f "$MOZILLA_KEY_TMP"
+        else
+            mv -f "$MOZILLA_KEY_TMP" "$MOZILLA_KEY"
+        fi
+        chmod 0644 "$MOZILLA_KEY"
+    else
+        if ! gpg --batch --show-keys --with-colons "$MOZILLA_KEY" 2>/dev/null \
+                | awk -F: '/^fpr:/ {print $10}' | grep -Fxq "$MOZILLA_KEY_FPR"; then
+            fatal "Existing Mozilla APT signing key $MOZILLA_KEY failed fingerprint check ($MOZILLA_KEY_FPR)"
+        fi
     fi
-    if [ -f "$MOZILLA_KEY" ]; then
-        cat > "$ROOTFS_DIR/etc/apt/sources.list.d/mozilla.sources" << 'EOF_MOZ'
+    cat > "$ROOTFS_DIR/etc/apt/sources.list.d/mozilla.sources" << 'EOF_MOZ'
 Types: deb
 URIs: https://packages.mozilla.org/apt
 Suites: mozilla
@@ -311,8 +335,7 @@ Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1001
 EOF_PIN
-        info "Mozilla Firefox APT repository configured."
-    fi
+        info "Mozilla Firefox APT repository configured (fingerprint verified: $MOZILLA_KEY_FPR)."
 
     # Prevent daemons from auto-starting during apt install
     cat > "$ROOTFS_DIR/usr/sbin/policy-rc.d" << 'EOF_POLICY'
@@ -752,13 +775,16 @@ EOF_SYSFF
         chmod 0755 "$ROOTFS_DIR/usr/bin/tx-appimage"
     fi
 
-    # Set up user 'tinexus' (UID 1000)
-    info "Configuring default live user and permissions..."
+    # Set up live-only user 'tinexus' (UID 1000) and lock root (no default root password).
+    # Calamares removeuser + users + postinstall.sh remove 'tinexus', /etc/sudoers.d/tinexus-live,
+    # and serial ttyS0 autologin from installed systems.
+    info "Configuring live-ISO user and locking root..."
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        /bin/bash -c "id -u tinexus >/dev/null 2>&1 || useradd -m -s /bin/bash -u 1000 tinexus; usermod -aG sudo,audio,video,input,render tinexus 2>/dev/null || true; echo 'tinexus:tinexus' | chpasswd; echo 'root:root' | chpasswd"
+        /bin/bash -c "id -u tinexus >/dev/null 2>&1 || useradd -m -s /bin/bash -u 1000 tinexus; usermod -aG sudo,audio,video,input,render tinexus 2>/dev/null || true; echo 'tinexus:tinexus' | chpasswd; passwd -l root"
 
-    # Passwordless sudo for tinexus live session
+    # Passwordless sudo strictly for the live ISO session (removed by postinstall.sh on install)
     mkdir -p "$ROOTFS_DIR/etc/sudoers.d"
+    rm -f "$ROOTFS_DIR/etc/sudoers.d/tinexus"
     echo "tinexus ALL=(ALL) NOPASSWD:ALL" > "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
     chmod 0440 "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include <common/HardwareConfig.hpp>
 #include <common/BacklightUtils.hpp>
 #include <common/AudioUtils.hpp>

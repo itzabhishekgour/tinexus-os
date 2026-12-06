@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "session/env_bootstrap.hpp"
 #include "common/logger.hpp"
 #include <cstdlib>

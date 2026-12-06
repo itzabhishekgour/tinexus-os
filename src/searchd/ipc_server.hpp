@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // searchd/ipc_server.hpp
 // ----------------------------------------------------------------------------
 // IpcServer — searchd's socket connection to tinexus-ipcd.

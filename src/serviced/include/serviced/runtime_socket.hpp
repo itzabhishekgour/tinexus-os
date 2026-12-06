@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_SERVICED_RUNTIME_SOCKET_HPP
 #define TINEXUS_SERVICED_RUNTIME_SOCKET_HPP
 

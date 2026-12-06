@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,4 +26,4 @@ echo "=== 4. Testing tinexus-terminal Offscreen Launch ==="
 chroot /mnt/rootfs /bin/bash -c "QT_QPA_PLATFORM=offscreen timeout 2 /workspace/build/debug/bin/tinexus-terminal || [ \$? -eq 124 ]"
 echo "  [PASS] tinexus-terminal successfully loaded QML and initialized offscreen event loop!"
 
-echo "[SUCCESS] All Phase 4 runtime tests passed with verified actual execution!"
+echo "[SUCCESS] Terminal PTY runtime tests passed with verified actual execution!"

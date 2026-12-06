@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
 // ============================================================================
 // DockIconProvider.hpp — High-DPI App Icon Provider Alias for tinexus-dock
 // ============================================================================
 
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 
 namespace tinexus::dock {
 

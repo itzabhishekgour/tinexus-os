@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // RoundedWindowFrame.qml — True GPU-Masked 12px Rounded CSD Window Container
 // Uses QtQuick.Effects MultiEffect alpha-masking because Item.clip: true in

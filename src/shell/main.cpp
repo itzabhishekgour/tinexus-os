@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // main.cpp — tinexus-shell (Qt6 / Layer-shell)
 // ============================================================================
@@ -6,7 +7,7 @@
 #include <common/logger.hpp>
 #include <common/SingleInstance.hpp>
 #include <common/DBusNames.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlApplicationEngine>

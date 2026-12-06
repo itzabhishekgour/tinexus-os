@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Source directory root CMake entry point
 
 add_subdirectory(common)
+add_subdirectory(ui_helpers)
 add_subdirectory(serviced)
-# Legacy IPC broker (deprecated in Phase 3; standardized on D-Bus)
+# Legacy IPC broker (legacy transport; standardized on D-Bus)
 # Kept as optional/legacy for staged retirement until D-Bus path is proven in production.
 option(ENABLE_LEGACY_IPCD "Build legacy tinexus-ipcd binary socket broker" ON)
 if(ENABLE_LEGACY_IPCD)

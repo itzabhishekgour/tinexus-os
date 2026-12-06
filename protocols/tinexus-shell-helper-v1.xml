@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <protocol name="tinexus_shell_helper_v1">
   <copyright>
     Copyright 2026 Abhishek Gour.

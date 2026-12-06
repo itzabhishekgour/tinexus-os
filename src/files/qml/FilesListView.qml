@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesListView.qml — Responsive Sortable List / Table View (Mockup 4-7 Layout)
 // ============================================================================

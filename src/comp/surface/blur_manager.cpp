@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // blur_manager.cpp — Wayland Blur Protocol + GLES2 Dual-Kawase Shader Engine
 // ============================================================================
@@ -454,7 +455,7 @@ bool ensure_output_pyramid(OutputBlurPyramid& pyr, int32_t buf_w, int32_t buf_h)
     for (int i = 0; i < OutputBlurPyramid::kLevels; ++i) {
         w = std::max(1, w / 2);
         h = std::max(1, h / 2);
-        if (!create_level_fbo(w, h, pyr.levels[i])) {
+        if (!create_level_fbo(w, h, pyr.levels[static_cast<size_t>(i)])) {
             destroy_output_pyramid(pyr);
             glBindTexture(GL_TEXTURE_2D, 0);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -600,7 +601,7 @@ const struct org_kde_kwin_blur_manager_interface blur_manager_implementation = {
 void blur_manager_bind(struct wl_client* client, void* data, uint32_t version, uint32_t id) {
     (void)data;
     struct wl_resource* resource = wl_resource_create(client, &org_kde_kwin_blur_manager_interface,
-                                                      std::min(version, 1u), id);
+                                                      static_cast<int>(std::min(version, 1u)), id);
     if (!resource) {
         wl_client_post_no_memory(client);
         return;
@@ -1175,8 +1176,8 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
     glUniform1i(m_gl->prog_down_2d.u_tex, 0);
     glUniform1f(m_gl->prog_down_2d.u_offset, offset_scale);
     for (int i = 1; i < OutputBlurPyramid::kLevels; ++i) {
-        const auto& src = pyr.levels[i - 1];
-        const auto& dst = pyr.levels[i];
+        const auto& src = pyr.levels[static_cast<size_t>(i - 1)];
+        const auto& dst = pyr.levels[static_cast<size_t>(i)];
         glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
         glViewport(0, 0, dst.width, dst.height);
         glBindTexture(GL_TEXTURE_2D, src.tex);
@@ -1191,8 +1192,8 @@ bool BlurManager::prepare_output_blur(struct wlr_output* output,
     glUniform1i(m_gl->prog_up.u_tex, 0);
     glUniform1f(m_gl->prog_up.u_offset, offset_scale);
     for (int i = OutputBlurPyramid::kLevels - 1; i >= 1; --i) {
-        const auto& src = pyr.levels[i];
-        const auto& dst = pyr.levels[i - 1];
+        const auto& src = pyr.levels[static_cast<size_t>(i)];
+        const auto& dst = pyr.levels[static_cast<size_t>(i - 1)];
         glBindFramebuffer(GL_FRAMEBUFFER, dst.fbo);
         glViewport(0, 0, dst.width, dst.height);
         glBindTexture(GL_TEXTURE_2D, src.tex);

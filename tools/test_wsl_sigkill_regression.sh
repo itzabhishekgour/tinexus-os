@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 
-LOG_DIR="/home/user/tinexus/build/logs"
+LOG_DIR="${WORKSPACE_HOME:-$HOME/tinexus}/build/logs"
 mkdir -p "$LOG_DIR"
 
 export XDG_RUNTIME_DIR=/tmp/tinexus-test-runtime
@@ -14,7 +15,7 @@ export WLR_BACKENDS=headless
 export WLR_RENDERER=pixman
 export WLR_LIBINPUT_NO_DEVICES=1
 
-BIN_DIR="/home/user/tinexus/build/debug/bin"
+BIN_DIR="${WORKSPACE_HOME:-$HOME/tinexus}/build/debug/bin"
 
 echo "======================================================================"
 echo "  Tinexus Platform — Production Binary SIGKILL Regression Suite"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockIcon.qml — TinexusDock: Crisp Icon Cell with Single-Icon Elevation
 // Slice 4: Single-icon 1.16x elevation, SmoothedAnimation, JellyFluid style.
@@ -286,7 +287,7 @@ Item {
             font.pixelSize: Math.max(8, Math.round(24 * root.scaleFactor))
         }
 
-        // 6. Firefox: globe + flame
+        // 6. Generic Web Browser Globe (fallback when app icon file is unavailable)
         Canvas {
             anchors.fill: parent
             visible: root.iconType === "firefox"
@@ -294,33 +295,24 @@ Item {
                 var ctx = getContext("2d")
                 ctx.reset()
                 var s = width / 24.0
+                var cx = 12 * s
+                var cy = 12 * s
+                var r = 8.2 * s
 
-                // Globe (blue)
-                ctx.fillStyle = "#1E6FEB"
+                ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.92)
+                ctx.lineWidth   = 1.5 * s
                 ctx.beginPath()
-                ctx.arc(12 * s, 12 * s, 7.5 * s, 0, 2 * Math.PI)
-                ctx.fill()
-
-                // Latitude arc (white, subtle)
-                ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.35)
-                ctx.lineWidth   = 0.9 * s
-                ctx.beginPath()
-                ctx.arc(12 * s, 12 * s, 7.5 * s, 0, Math.PI)
+                ctx.arc(cx, cy, r, 0, 2 * Math.PI)
                 ctx.stroke()
 
-                // Flame wrap (orange)
-                ctx.strokeStyle = "#FF9500"
-                ctx.lineWidth   = 2.8 * s
-                ctx.lineCap     = "round"
+                ctx.lineWidth   = 1.1 * s
                 ctx.beginPath()
-                ctx.arc(12 * s, 12 * s, 9.5 * s, -0.55 * Math.PI, 0.75 * Math.PI, false)
+                ctx.moveTo(cx - r, cy)
+                ctx.lineTo(cx + r, cy)
+                ctx.moveTo(cx, cy - r)
+                ctx.lineTo(cx, cy + r)
+                ctx.ellipse(cx - 3.6 * s, cy - r, 7.2 * s, r * 2)
                 ctx.stroke()
-
-                // Flame tip (yellow)
-                ctx.fillStyle = "#FFD60A"
-                ctx.beginPath()
-                ctx.arc(14 * s, 3.2 * s, 2.2 * s, 0, 2 * Math.PI)
-                ctx.fill()
             }
         }
 
@@ -529,7 +521,7 @@ Item {
                 color:          "#FFFFFF"
                 font.pixelSize: 10
                 font.bold:      true
-                font.family:    "Inter, SF Pro Text, sans-serif"
+                font.family:    "Inter, sans-serif"
             }
         }
     }

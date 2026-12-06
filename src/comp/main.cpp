@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/version.hpp"
@@ -75,7 +76,7 @@ void install_crash_handlers() noexcept {
     struct sigaction sa{};
     sa.sa_sigaction = crash_signal_handler;
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sa.sa_flags = static_cast<int>(SA_SIGINFO | SA_RESETHAND);
     ::sigaction(SIGSEGV, &sa, nullptr);
     ::sigaction(SIGABRT, &sa, nullptr);
     ::sigaction(SIGBUS,  &sa, nullptr);

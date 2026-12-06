@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "notifications/notification_server.hpp"
 #include "notifications/notification_manager.hpp"
 #include "common/logger.hpp"

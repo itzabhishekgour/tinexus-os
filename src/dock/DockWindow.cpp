@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockWindow.cpp — Layer-Shell Host & Auto-Hide Controller for tinexus-dock
 // ============================================================================

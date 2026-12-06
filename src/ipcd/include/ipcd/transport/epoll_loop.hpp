@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_IPCD_TRANSPORT_EPOLL_LOOP_HPP
 #define TINEXUS_IPCD_TRANSPORT_EPOLL_LOOP_HPP
 

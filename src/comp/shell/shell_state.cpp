@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/shell/shell_state.hpp"
 #include "common/logger.hpp"
 

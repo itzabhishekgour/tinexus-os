@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // RestInTrayPopup.qml — Floating JellyFluid Window-Switcher Popover
 // Opens right above a grouped RestInTray app icon when multiple minimized

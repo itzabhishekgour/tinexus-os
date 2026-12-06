@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -eu
 
 if [ -f "/workspace/build/workdisk.img" ]; then
@@ -43,7 +44,7 @@ unsquashfs -d "$WORK/out" "$WORK/rootfs.squashfs" \
     "usr/share/tinexus/settings-ui/qml/Sidebar.qml"
 
 echo ""
-echo "=== 4. Tier 1 Pure C++ Architecture Isolation Checks ==="
+echo "=== 4. Core Pure C++ Architecture Isolation Checks ==="
 echo -n "tinexus-settings Qt dependencies: "
 ldd "$WORK/out/usr/bin/tinexus-settings" 2>&1 | grep -i qt || echo "NONE (Strictly Pure C++20 Settings Daemon)"
 
@@ -54,7 +55,7 @@ echo -n "tinexus-serviced Qt dependencies: "
 ldd "$WORK/out/usr/bin/tinexus-serviced" 2>&1 | grep -i qt || echo "NONE (Strictly Pure C++20 Supervisor)"
 
 echo ""
-echo "=== 5. Tier 2 Qt6 Settings UI & Shell Dependency Check ==="
+echo "=== 5. Qt6 Settings UI & Shell Dependency Check ==="
 ldd "$WORK/out/usr/bin/tinexus-settings-ui" | grep -i "libQt6" | head -n 5
 ldd "$WORK/out/usr/bin/tinexus-shell" | grep -i "libQt6" | head -n 5
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AuraStatusCapsule.qml — Compact Top Bar Status Capsule for Tinexus Desktop
 // Features: Tinexus Warm Frosted Glass (pal.glassTint + 1px borderHairline),

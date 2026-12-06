@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 Test runner for Tinexus OS Live ISO boot verification in QEMU.
 Validates:
@@ -18,12 +19,12 @@ import subprocess
 from pathlib import Path
 from PIL import Image
 
-WORKSPACE = Path("/home/user/tinexus")
+WORKSPACE = Path(__file__).resolve().parent.parent
 ISO_PATH = WORKSPACE / "build" / "Tinexus-x86_64.iso"
 SERIAL_LOG = Path("/tmp/tinexus_boot_serial.log")
 QMP_SOCK = Path("/tmp/qmp-boot.sock")
 SCREENSHOT_PPM = Path("/tmp/tinexus_desktop.ppm")
-SCREENSHOT_PNG = Path("/mnt/c/Users/user/.gemini/antigravity-ide/brain/11c1548d-72a5-4faa-99ca-acd0b1f4870b/live_desktop_verified.png")
+SCREENSHOT_PNG = (Path(__file__).resolve().parent.parent / "build" / "artifacts")
 VARS_COPY = Path("/tmp/tinexus_ovmf_vars.fd")
 
 def find_ovmf():

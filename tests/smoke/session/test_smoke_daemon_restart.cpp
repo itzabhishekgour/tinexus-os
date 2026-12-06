@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include <cassert>
 #include <iostream>
 #include "session/session_manager.hpp"

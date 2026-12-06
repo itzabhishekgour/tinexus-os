@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/dep_graph.hpp"
 #include "common/logger.hpp"
 #include <algorithm>

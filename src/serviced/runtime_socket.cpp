@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/runtime_socket.hpp"
 #include "serviced/event_journal.hpp"
 #include "serviced/heartbeat_watchdog.hpp"
@@ -5,6 +6,7 @@
 #include "serviced/logind_mimic.hpp"
 #include "serviced/power_profile_service.hpp"
 #include "common/logger.hpp"
+#include "common/RuntimePaths.hpp"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -18,14 +20,8 @@ namespace tinexus::serviced {
 
 RuntimeControlSocket::RuntimeControlSocket(ProcessManager& pm)
     : m_pm(pm) {
-    uid_t uid = getuid();
-    std::string dir = "/run/user/" + std::to_string(uid) + "/tinexus";
-    try {
-        std::filesystem::create_directories(dir);
-    } catch (const std::exception& e) {
-        log::error("Failed to create socket dir {}: {}", dir, e.what());
-    }
-    m_socket_path = dir + "/runtime.sock";
+    tinexus::common::RuntimePaths::ensure_runtime_dir();
+    m_socket_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/runtime.sock";
 }
 
 RuntimeControlSocket::~RuntimeControlSocket() {

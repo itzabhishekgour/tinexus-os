@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
 #include <string>
@@ -56,6 +57,7 @@ public:
                                                                const std::string& password);
     static std::vector<std::string> build_dhcp_client_args(const std::string& iface,
                                                            const std::string& hostname);
+    static std::string build_wpa_supplicant_config();
 
 private:
     std::atomic<bool> m_wifi_enabled{true};

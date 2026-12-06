@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "terminal/pty_process.hpp"
 #include "common/logger.hpp"
 #include <fcntl.h>

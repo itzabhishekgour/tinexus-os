@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 
-SRC_DIR="/mnt/e/workspace/Tinexus Manager"
+SRC_DIR="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DST_DIR="$HOME/tinexus"
 
 echo "[+] Syncing source files, tools, and scripts..."

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "monitor/resource_monitor.hpp"
 #include "monitor/memory_parser.hpp"
 #include "monitor/power_parser.hpp"

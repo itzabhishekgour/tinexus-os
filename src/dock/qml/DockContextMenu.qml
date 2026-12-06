@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockContextMenu.qml — Tinexus Dock: JellyFluid Context Menu Overlay
 // Slice 3: Right-Click / Control-Click Menu on LayerOverlay

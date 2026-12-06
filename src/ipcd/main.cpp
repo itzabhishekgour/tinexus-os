@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "common/logger.hpp"
 #include "common/version.hpp"
 #include "common/RuntimePaths.hpp"
@@ -369,7 +370,7 @@ void dispatch_message(int sender_fd,
             // Forward verbatim
             tinexus::ipcd::protocol::Header fwd_hdr = hdr;
             fwd_hdr.flags = static_cast<uint16_t>(sender_fd & 0xFFFF);
-            if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id, payload.data(), payload.size(), fds)) {
+            if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id, payload.data(), static_cast<uint32_t>(payload.size()), fds)) {
                 tinexus::log::warn("[ipcd] Failed to forward MSG_TYPE {}", hdr.msg_type);
                 MT err_type = (hdr.msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
                 send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);

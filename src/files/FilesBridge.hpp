@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesBridge.hpp — Qt6 Bridge for tinexus-files with Real Filesystem Backend
 // ============================================================================
@@ -44,7 +45,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int itemCount READ itemCount NOTIFY fileListChanged)
     Q_PROPERTY(QString freeSpaceStr READ freeSpaceStr NOTIFY currentPathChanged)
     Q_PROPERTY(int currentViewMode READ currentViewMode WRITE setViewMode NOTIFY viewModeChanged)
-    // Phase 5: Multi-Select Properties
+    // Multi-Select & Filters: Multi-Select Properties
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths WRITE setSelectedPaths NOTIFY selectedPathsChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectedPathsChanged)
     Q_PROPERTY(QString selectedPath READ selectedPath WRITE selectItem NOTIFY selectedPathChanged)
@@ -55,7 +56,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY sortChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY sortChanged)
     Q_PROPERTY(bool showHiddenFiles READ showHiddenFiles WRITE setShowHiddenFiles NOTIFY showHiddenFilesChanged)
-    // Phase 1: Tag revision counter — incremented on every tag mutation
+    // Tag revision counter — incremented on every tag mutation
     Q_PROPERTY(int tagRevision READ tagRevision NOTIFY tagDataChanged)
 
     // Phase 2A: Non-blocking Async File Operations & Telemetry
@@ -71,7 +72,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QVariantMap conflictDetails READ conflictDetails NOTIFY conflictDetailsChanged)
     Q_PROPERTY(bool applyToAll READ applyToAll WRITE setApplyToAll NOTIFY applyToAllChanged)
 
-    // Phase 3: Instant Search & Interactive Address Bar
+    // Search & D-Bus: Instant Search & Interactive Address Bar
     Q_PROPERTY(bool isSearching READ isSearching NOTIFY searchStateChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
@@ -87,7 +88,7 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoStateChanged)
     Q_PROPERTY(bool previewVisible READ previewVisible WRITE setPreviewVisible NOTIFY previewVisibleChanged)
 
-    // Phase 4: Multi-Tab Navigation
+    // Tabs: Multi-Tab Navigation
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(int activeTabIndex READ activeTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
@@ -121,7 +122,7 @@ public:
     int currentViewMode() const { return m_viewMode; }
     void setViewMode(int mode);
 
-    // Phase 5: Multi-Select getters & setters
+    // Multi-Select & Filters: Multi-Select getters & setters
     QString selectedPath() const { return m_selectedPaths.isEmpty() ? QString() : m_selectedPaths.first(); }
     QString selectionLeadPath() const { return m_selectionLeadPath; }
     QStringList selectedPaths() const { return m_selectedPaths; }
@@ -154,7 +155,7 @@ public:
     bool applyToAll() const { return m_applyToAll; }
     void setApplyToAll(bool val);
 
-    // Phase 3: Instant Search & Address Bar getters
+    // Search & D-Bus: Instant Search & Address Bar getters
     bool isSearching() const { return m_isSearching; }
     QString searchQuery() const { return m_searchQuery; }
     void setSearchQuery(const QString& q);
@@ -173,7 +174,7 @@ public:
     Q_INVOKABLE bool openWithApp(const QString& path, const QString& execCmd,
                                  const QString& desktopFile = QString(), bool setAsDefault = false);
 
-    // Phase 4: Multi-Tab Navigation
+    // Tabs: Multi-Tab Navigation
     QVariantList tabs() const;
     int activeTabIndex() const { return m_activeTabIndex; }
     int tabCount() const { return static_cast<int>(m_tabs.size()); }
@@ -260,7 +261,7 @@ public:
     Q_INVOKABLE QVariantList getFolderContents(const QString& folderPath);
     Q_INVOKABLE QVariantMap getFileDetails(const QString& path);
 
-    // Phase 5: Multi-Select Operations
+    // Multi-Select & Filters: Multi-Select Operations
     Q_INVOKABLE void toggleSelectItem(const QString& path);
     Q_INVOKABLE void selectRange(const QString& targetPath);
     Q_INVOKABLE void selectAll();
@@ -268,16 +269,16 @@ public:
     Q_INVOKABLE bool isSelected(const QString& path) const;
     Q_INVOKABLE void setTagOnSelected(const QString& tagName);
 
-    // Phase 1: Sort-by-column
+    // Sort-by-column
     Q_INVOKABLE void sortBy(const QString& column, bool ascending);
 
-    // Phase 1: Tag apply
+    // Tag apply
     Q_INVOKABLE void setTagOnItem(const QString& path, const QString& tagName);
     Q_INVOKABLE QString getTagForItem(const QString& path) const;
     Q_INVOKABLE bool ejectDevice(const QString& mountPath, const QString& deviceNode = QString());
     Q_INVOKABLE bool mountDevice(const QString& deviceNode);
 
-    // Phase 5: Search Filters, Favorites, Interactive Permissions, Folder Size
+    // Multi-Select & Filters: Search Filters, Favorites, Interactive Permissions, Folder Size
     QString searchTypeFilter() const { return m_searchTypeFilter; }
     QString searchSizeFilter() const { return m_searchSizeFilter; }
     QString searchDateFilter() const { return m_searchDateFilter; }
@@ -332,7 +333,7 @@ signals:
     void conflictDetailsChanged();
     void applyToAllChanged();
 
-    // Phase 3 signals
+    // Search signals
     void searchStateChanged();
     void searchQueryChanged();
     void searchResultsChanged();
@@ -346,7 +347,7 @@ signals:
     void undoStateChanged();
     void previewVisibleChanged();
 
-    // Phase 4 signals
+    // Tab signals
     void tabsChanged();
     void activeTabIndexChanged();
     void isDraggingChanged();
@@ -379,7 +380,7 @@ private:
     };
     void pushUndo(UndoEntry entry);
 
-    // Phase 6: inotify Live File Watcher
+    // inotify Live Watcher: inotify Live File Watcher
     void watchDirectory(const QString& path);
     void unwatchDirectory();
     void onInotifyEvent();
@@ -404,7 +405,7 @@ private:
     bool m_clipboardIsCut{false};
     int m_columnsVersion{0};
 
-    // Sort state (Phase 1 & 2)
+    // Sort state (sort configuration)
     QString m_sortColumn{QStringLiteral("name")};
     bool m_sortAscending{true};
     bool m_showHiddenFiles{false};
@@ -418,7 +419,7 @@ private:
     };
     std::unordered_map<std::string, FolderViewPref> m_folderViewPrefs;
 
-    // Tag revision counter (Phase 1) — incremented on every tag mutation
+    // Tag revision counter (tag version) — incremented on every tag mutation
     int m_tagRevision{0};
 
     // Phase 2A: Async worker thread & telemetry state
@@ -440,7 +441,7 @@ private:
     QVariantMap m_conflictDetails;
     bool m_applyToAll{false};
 
-    // Phase 3: Background search worker & state
+    // Search & D-Bus: Background search worker & state
     std::jthread m_searchThread;
     bool m_isSearching{false};
     bool m_searchFinished{true};
@@ -459,7 +460,7 @@ private:
     std::vector<UndoEntry> m_undoStack;
     bool m_previewVisible{false};
 
-    // Phase 4: Multi-Tab State
+    // Tabs: Multi-Tab State
     struct TabInfo {
         int id{0};
         QString title;

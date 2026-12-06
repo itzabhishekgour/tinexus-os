@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockModel.cpp — QAbstractListModel implementation for tinexus-dock (Slice 2)
 // Ref: Architecture Blueprint §3, docs/05_UI_UX_GUIDELINES.md

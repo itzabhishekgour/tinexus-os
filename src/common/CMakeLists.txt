@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
@@ -20,6 +21,9 @@ add_library(tinexus_common SHARED
 
 target_include_directories(tinexus_common PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_include_directories(tinexus_common SYSTEM PUBLIC
+    ${CMAKE_SOURCE_DIR}/src/third_party/stb
 )
 
 target_link_libraries(tinexus_common PRIVATE

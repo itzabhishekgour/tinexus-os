@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FileVectorIcon.qml — Resolution-Independent File, Folder & Sidebar SVG Icons
 // Renders ONLY SVGs from tinexus-file-icons (plus real image thumbnails)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #ifndef TINEXUS_INDEXER_DESKTOP_ENTRY_HPP
 #define TINEXUS_INDEXER_DESKTOP_ENTRY_HPP
 

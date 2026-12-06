@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "ShortcutsController.hpp"
 #include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
@@ -311,7 +312,8 @@ void ShortcutsController::cancelRecording() {
 }
 
 bool ShortcutsController::applyShortcut(const QString& action, int qtKey, int qtModifiers) {
-    if (qtKey == Qt::Key_Escape && (qtModifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0) {
+    const auto mods = static_cast<unsigned int>(qtModifiers);
+    if (qtKey == Qt::Key_Escape && (mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0u) {
         cancelRecording();
         return false;
     }
@@ -329,10 +331,10 @@ bool ShortcutsController::applyShortcut(const QString& action, int qtKey, int qt
     }
 
     QStringList parts;
-    if (qtModifiers & Qt::ControlModifier) parts.append(QStringLiteral("Ctrl"));
-    if (qtModifiers & Qt::MetaModifier)    parts.append(QStringLiteral("Super"));
-    if (qtModifiers & Qt::AltModifier)     parts.append(QStringLiteral("Alt"));
-    if (qtModifiers & Qt::ShiftModifier)   parts.append(QStringLiteral("Shift"));
+    if (mods & Qt::ControlModifier) parts.append(QStringLiteral("Ctrl"));
+    if (mods & Qt::MetaModifier)    parts.append(QStringLiteral("Super"));
+    if (mods & Qt::AltModifier)     parts.append(QStringLiteral("Alt"));
+    if (mods & Qt::ShiftModifier)   parts.append(QStringLiteral("Shift"));
 
     // Require at least one modifier unless it's PrintScreen / Function key
     const bool singleKeyAllowed = (keyTok == QLatin1String("Print") || keyTok.startsWith(QLatin1Char('F')));

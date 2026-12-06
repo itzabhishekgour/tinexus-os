@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockMenuPopup.hpp — Layer-Shell Context Menu Overlay for tinexus-dock (Slice 3)
 // Creates an independent zwlr_layer_shell_v1 surface on LayerOverlay to host

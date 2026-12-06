@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * test_session_lock_security.c
  * Explicit security verification for ext-session-lock-v1 & Layer-Shell spoofing defense.

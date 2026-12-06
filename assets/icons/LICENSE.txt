@@ -1,0 +1,9 @@
+Tinexus Icons — Licensing Notice
+================================
+
+- `assets/icons/tinexus-settings.svg`: AI-assisted work generated with
+  ChatGPT for Tinexus OS ("Aura"). Distributed under GNU General Public
+  License, version 2 or any later version (SPDX: GPL-2.0-or-later); see
+  root `LICENSE` and `LICENSE-GPL-2.0`.
+- Icon subdirectories under `assets/icons/` carry their own `LICENSE.txt`
+  files where origin has been confirmed.

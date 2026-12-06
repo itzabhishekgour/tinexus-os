@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockBridge.cpp — C++20 QObject Bridge for tinexus-dock
 // ============================================================================
@@ -796,7 +797,7 @@ void DockBridge::syncFromModel() {
     }
 
     std::vector<DockIconItem> newIcons;
-    newIcons.reserve(items.size());
+    newIcons.reserve(static_cast<size_t>(items.size()));
 
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     bool anyLaunching = false;
@@ -1139,7 +1140,7 @@ static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {
         if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
             while (!envFile.atEnd()) {
                 QByteArray line = envFile.readLine().trimmed();
-                int eq = line.indexOf('=');
+                const qsizetype eq = line.indexOf('=');
                 if (eq > 0) {
                     QString k = QString::fromUtf8(line.left(eq));
                     QString v = QString::fromUtf8(line.mid(eq + 1));

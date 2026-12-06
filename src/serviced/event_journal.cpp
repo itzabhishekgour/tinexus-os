@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/event_journal.hpp"
 #include <mutex>
 #include <chrono>

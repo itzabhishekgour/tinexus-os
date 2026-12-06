@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // WindowControls.qml — Signature Morphing Tinexus Window Controls
 // Order (left to right): Maximize, Minimize, Close

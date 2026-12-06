@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "terminal/ansi_parser.hpp"
 
 namespace tinexus::terminal {

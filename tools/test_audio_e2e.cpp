@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include <iostream>
 #include <cassert>
 #include <filesystem>
@@ -14,7 +15,7 @@
 namespace fs = std::filesystem;
 
 void test_audio_hardware_independence() {
-    std::cout << "[+] Step 1: Testing Hardware Independence & Dynamic Device Discovery...\n";
+    std::cout << "[+] Stage 1: Testing Hardware Independence & Dynamic Device Discovery...\n";
     
     // Create isolated virtual proc_asound test directory
     fs::path temp_asound = "/tmp/test_proc_asound";
@@ -66,7 +67,7 @@ void test_chime_sound_resolution() {
 }
 
 void test_topbar_settings_bidirectional_sync(int argc, char* argv[]) {
-    std::cout << "[+] Step 2: Testing Topbar <-> Settings Bidirectional Synchronization...\n";
+    std::cout << "[+] Stage 2: Testing Topbar <-> Settings Bidirectional Synchronization...\n";
 
     QCoreApplication app(argc, argv);
 

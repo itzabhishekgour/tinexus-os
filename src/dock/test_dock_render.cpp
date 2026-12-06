@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_dock_render.cpp — RestInTray Visual & State Verification Harness (Qt6)
 // ============================================================================
@@ -11,6 +12,7 @@
 #include "dock/RestInTrayPopup.hpp"
 #include "dock/DockIpcClient.hpp"
 #include "dock/DockIconProvider.hpp"
+#include <common/RuntimePaths.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
@@ -153,9 +155,17 @@ int main(int argc, char* argv[]) {
         std::cerr << "  [FAIL] RestInTray grouped hover popover did not open with 2 windows" << std::endl;
         return 1;
     }
+    const std::string outDir = tinexus::common::RuntimePaths::get_render_out_dir();
+    if (outDir.empty()) {
+        std::cerr << "  [FAIL] Could not prepare render output directory (set TINEXUS_RENDER_OUT_DIR or XDG_RUNTIME_DIR)" << std::endl;
+        return 1;
+    }
+
     if (trayPopup.window()) {
         QImage popImg = trayPopup.window()->grabWindow();
-        if (!popImg.isNull()) popImg.save(QStringLiteral("restintray_group_popover.png"));
+        if (!popImg.isNull()) {
+            popImg.save(QString::fromStdString(outDir + "/restintray_group_popover.png"));
+        }
     }
 
     {
@@ -164,7 +174,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "  [FAIL] grabWindow returned null for visible RestInTray" << std::endl;
             return 1;
         }
-        img.save(QStringLiteral("restintray_2_minimized.png"));
+        img.save(QString::fromStdString(outDir + "/restintray_2_minimized.png"));
         std::cout << "  [SUCCESS] RestInTray grouped 3 minimized windows into 2 slots + popover ("
                   << img.width() << "x" << img.height() << ", exclusiveZone=0)." << std::endl;
     }

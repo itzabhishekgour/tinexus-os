@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/focus/focus_manager.hpp"
 #include "common/logger.hpp"
 
@@ -180,7 +181,7 @@ bool FocusManager::update_grabbed_pointer_motion(double cursor_x, double cursor_
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard focus — real implementation (Phase 4)
+// Keyboard focus — real implementation (keyboard focus)
 // ---------------------------------------------------------------------------
 
 void FocusManager::set_keyboard_focus(struct wlr_surface* surface) noexcept {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // main.cpp — tinexus-files (Qt6)
 // ============================================================================
@@ -5,7 +6,7 @@
 #include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
 #include <common/logger.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>

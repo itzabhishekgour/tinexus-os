@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // main.cpp — tinexus-dock (Slice 1: Static Pinned Dock)
 // Ref: Architecture Blueprint §1.1, docs/05_UI_UX_GUIDELINES.md

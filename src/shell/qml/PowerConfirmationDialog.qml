@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // PowerConfirmationDialog.qml — System Restart & Shutdown Confirmation Modal
 // Ref: Design Doc §14.2

@@ -46,38 +46,12 @@ If a user asks you to do something that violates the documented design, explain 
 
 ## 2. The Documentation System
 
-**All decisions are documented. Read the docs before acting.**
-
-Documentation lives in `docs/`.
-
-| File | Purpose | Read When |
-|---|---|---|
-| `docs/00_ARCHITECTURE_REVIEW.md` | Risk register, ADRs, tech stack ground truth | Before ANY architectural work |
-| `docs/01_VISION.md` | Philosophy, goals, non-goals, platform scope | When understanding intent |
-| `docs/02_REQUIREMENTS.md` | FR/NFR/PERF requirements + acceptance criteria | Before implementing any feature |
-| `docs/03_SYSTEM_ARCHITECTURE.md` | Platform microservices architecture, compositor, shell pillars | Before touching any component |
-| `docs/04_FOLDER_STRUCTURE.md` | Monorepo layout specification + naming rules | Before creating ANY file |
-| `docs/05_UI_UX_GUIDELINES.md` | Full design tokens (`Theme.qml`, `JellyFluid`, spacing, motion) | Before writing any QML |
-| `docs/06_COMPONENT_DESIGN.md` | Component APIs (`searchd`, `serviced`, `shell`, `dock`, `launcher`), state machines | Before touching any component |
-| `docs/07_SECURITY.md` | Threat model, `tinexus-guard`, PAM, Polkit, Capability Tokens | Before security-sensitive code |
-| `docs/08_PERFORMANCE.md` | Frame budgets, damage tracking, search & launch benchmarks | Before performance-sensitive work |
-| `docs/09_BUILD_SYSTEM.md` | Monorepo CMake, presets, `.deb`/APT/ISO build workflow, CI | Before build system work |
-| `docs/10_ROADMAP.md` | Completed milestones & Future Scope (incl. planned Flatpak App Store) | When planning implementation order |
-| `docs/10b_GLIBC_BASELINE.md` | Minimum `glibc` ABI compatibility baseline for rootfs & AppImages | Before toolchain or runtime changes |
-| `docs/11_IPC_STRATEGY.md` | D-Bus vs Sockets vs Shared Memory matrix & `ipcd` broker | Before implementing IPC |
-| `docs/12_TESTING_STRATEGY.md` | Multi-level test suite, headless Wayland, QML & sanitizer checks | Before writing tests |
-| `docs/13_MEMORY_STRATEGY.md` | Allocator patterns (Small Object, Arena, GPU) & ownership | Before writing memory-intensive code |
-| `docs/14_WAYLAND_PROTOCOLS.md` | Adopted & custom Wayland XML specifications | Before Wayland protocol work |
-| `docs/15_PLUGIN_SDK.md` | Plugin SDK specification & Capability Token security | Before plugin work |
-| `docs/16_CONFIGURATION_SPEC.md` | Complete TOML schemas for all components | Before touching config logic |
-| `docs/17_CRASH_RECOVERY.md` | Supervisor supervision tree & diagnostic tooling | Before error handling work |
-| `docs/18_GOVERNANCE.md` | Monorepo branching model & release checklists | Before git operations / PRs |
-| `docs/19_ABI_POLICY.md` | C++ ABI stability, Pimpl idiom, symbol visibility | Before writing exported SDK headers |
-| `docs/20_THREAD_MODEL.md` | Per-process thread inventories, affinity, lock-free queues | Before multi-threading work |
-| `docs/21_SEARCH_RANKING.md` | Search ranking engine scoring heuristics & pipeline | Before touching search logic |
-| `docs/THIRD_PARTY_LICENSES.md` | Full open-source license, binary firmware & ISO compliance matrix | Before adding dependencies or shipping ISOs/DEBs |
-| `docs/22_LIBTXUI_SPECIFICATION.md` | `[SUPERSEDED / HISTORICAL]` Retired pre-pivot C++ UI toolkit spec | Historical context only (replaced by Qt 6 / QML) |
-| `docs/23_ADR_UI_FOUNDATION_FREEZE.md` | `[SUPERSEDED / HISTORICAL]` Retired Gate 1 `libtxui` ADR | Historical context only |
+Documentation lives in `docs/`:
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System architecture, IPC surface, Wayland protocols, security boundaries
+- [`docs/BUILDING.md`](docs/BUILDING.md) — Supported platforms, dependencies, CMake build, CTest, `.deb`/ISO packaging
+- [`docs/COMPONENTS.md`](docs/COMPONENTS.md) — Authoritative binary/library inventory, D-Bus names, TOML configs
+- [`docs/THIRD_PARTY_LICENSES.md`](docs/THIRD_PARTY_LICENSES.md) — Open-source license, binary firmware & ISO compliance matrix
+- [`docs/archive/`](docs/archive/) — Historical architecture specs, ADRs, and superseded pre-pivot documents (archive only)
 
 ### 2.1 Rule: Documentation First
 
@@ -179,7 +153,7 @@ Spaces or illegal characters are forbidden in D-Bus interface/service names.
 
 ## 6. Monorepo Directory Layout
 
-Always place new code according to `docs/04_FOLDER_STRUCTURE.md`:
+Always place new code according to `docs/COMPONENTS.md`:
 
 ```
 Tinexus/
@@ -212,26 +186,26 @@ Follow natural dependency order across components:
 ## 8. Task Execution Workflow
 
 ```
-Step 1: READ
+Stage 1: READ
   -> Read AGENTS.md (this file)
   -> Read the relevant docs/ files (see Section 2 table)
   -> Inspect existing source code under src/
 
-Step 2: PLAN
-  -> Verify monorepo path against docs/04_FOLDER_STRUCTURE.md
+Stage 2: PLAN
+  -> Verify monorepo path against docs/COMPONENTS.md
   -> Check performance, thread model, memory, and licensing rules
   -> Verify D-Bus naming (io.tinexus.shell.*)
 
-Step 3: CHALLENGE
+Stage 3: CHALLENGE
   -> Does the request violate Section 3 rules or documented architecture?
   -> If YES: explain the conflict clearly and propose the compliant approach
 
-Step 4: IMPLEMENT
+Stage 4: IMPLEMENT
   -> Follow C++20 / Qt 6 QML conventions cleanly
   -> Add tests in tests/ alongside implementation
   -> Maintain license split and copyright headers
 
-Step 5: VERIFY
+Stage 5: VERIFY
   -> Compile cleanly under Debug / CI CMake presets
   -> Run ctest unit and integration tests
   -> Verify offscreen QML rendering and zero compiler/sanitizer warnings

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // SwitchLoginHelper.cpp — Minimal Privileged Cross-UID PAM Check Helper
 // Pure C++20 (zero Qt, zero /bin/sh, zero systemd-run/VT/chvt). Owned root:root mode 04755.

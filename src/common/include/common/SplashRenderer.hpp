@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 #include <algorithm>
@@ -325,10 +326,10 @@ inline SplashLayout build_splash_layout(int fb_w, int fb_h,
         const float aspect = static_cast<float>(raw_w) / static_cast<float>(raw_h);
         if (aspect >= 1.0f) {
             l.logo_w = target_logo_px;
-            l.logo_h = std::max(1, static_cast<int>(std::lround(target_logo_px / aspect)));
+            l.logo_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(target_logo_px) / aspect)));
         } else {
             l.logo_h = target_logo_px;
-            l.logo_w = std::max(1, static_cast<int>(std::lround(target_logo_px * aspect)));
+            l.logo_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(target_logo_px) * aspect)));
         }
         l.logo_pixels = resize_rgba_hq(raw_logo, raw_w, raw_h, l.logo_w, l.logo_h);
     }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "AudioController.hpp"
 #include <common/AudioUtils.hpp>
 #include <common/logger.hpp>

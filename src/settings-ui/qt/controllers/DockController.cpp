@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "DockController.hpp"
 #include <common/DBusNames.hpp>
 #include <QtCore/QDateTime>

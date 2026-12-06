@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // StacksPopup.cpp — Layer-Shell Overlay Surface for Stacks Popover (Slice 7)
 // Ref: Architecture Blueprint §8, docs/05_UI_UX_GUIDELINES.md

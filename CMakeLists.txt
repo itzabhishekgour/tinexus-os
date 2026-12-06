@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.28)
 
 # Read VERSION file
@@ -34,7 +35,7 @@ option(TINEXUS_ENABLE_SANITIZERS "Enable ASan/UBSan sanitizers in debug builds" 
 option(TINEXUS_WARNINGS_AS_ERRORS "Treat all compiler warnings as errors" OFF)
 option(TINEXUS_ENABLE_LTO "Enable Link-Time Optimization in release builds" OFF)
 option(BUILD_TESTING "Build unit and integration test suites" ON)
-option(TINEXUS_BUILD_QT_APPS "Build Qt6-based Tier 2 applications and test harness" OFF)
+option(TINEXUS_BUILD_QT_APPS "Build Qt6-based desktop applications and test harness" OFF)
 
 # Dynamically query wlroots package version to inject into compositor and UI string queries
 find_package(PkgConfig QUIET)
@@ -75,7 +76,7 @@ if(TINEXUS_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     )
 endif()
 
-# Subdirectories according to monorepo structure in 04_FOLDER_STRUCTURE.md
+# Subdirectories according to monorepo layout in docs/COMPONENTS.md
 add_subdirectory(protocols)
 add_subdirectory(src)
 add_subdirectory(sdk)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "SystemController.hpp"
 #include <common/DBusNames.hpp>
 #include <common/dbus_power.hpp>

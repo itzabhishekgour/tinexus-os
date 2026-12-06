@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // TinexusIconProvider.hpp — High-Resolution SVG Icon Provider for QML
 // Ref: 05_UI_UX_GUIDELINES.md §7 (Iconography & Materials)

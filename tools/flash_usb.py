@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 Tinexus Platform — Safe USB Flash Tool (Windows)
 Flashes build/Tinexus-x86_64.iso directly to the target USB flash drive.
@@ -23,29 +24,57 @@ MAX_USB_SIZE = 64 * 1024 * 1024 * 1024      # 64 GB
 def is_admin():
     try:
         return ctypes.windll.shell32.IsUserAnAdmin() != 0
-    except:
+    except Exception:
         return False
 
+def _validate_disk_number(disk_num):
+    if isinstance(disk_num, bool):
+        raise ValueError("disk_num must be an integer, not bool")
+    num = int(disk_num)
+    if num < 0:
+        raise ValueError("disk_num must be non-negative")
+    return num
+
+def build_disk_info_cmd(disk_num):
+    num = _validate_disk_number(disk_num)
+    ps_script = (
+        f"Get-Disk -Number {num} | "
+        "Select-Object Number, FriendlyName, BusType, Size, IsSystem, IsBoot | ConvertTo-Json"
+    )
+    return ["powershell", "-NoProfile", "-Command", ps_script]
+
+def build_dismount_cmd(disk_num):
+    num = _validate_disk_number(disk_num)
+    ps_cmd = (
+        f"$parts = Get-Partition -DiskNumber {num} -ErrorAction SilentlyContinue; "
+        "foreach ($p in $parts) { "
+        "if ($p.DriveLetter) { "
+        'Write-Host "Dismounting drive $($p.DriveLetter):"; '
+        '$vol = "\\\\.\\$($p.DriveLetter):"; '
+        "$h = [System.IO.File]::Open($vol, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite); "
+        "$h.Close() "
+        "} "
+        "}; "
+        f"Clear-Disk -Number {num} -RemoveData -Confirm:$false -ErrorAction SilentlyContinue"
+    )
+    return ["powershell", "-NoProfile", "-Command", ps_cmd]
+
+def build_rescan_cmd(disk_num):
+    num = _validate_disk_number(disk_num)
+    return [
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        f"Update-HostStorageCache; Get-Disk -Number {num} | Format-Table",
+    ]
+
 def get_disk_info(disk_num):
-    cmd = f'powershell -NoProfile -Command "Get-Disk -Number {disk_num} | Select Number, FriendlyName, BusType, Size, IsSystem, IsBoot | ConvertTo-Json"'
-    out = subprocess.check_output(cmd, shell=True).decode("utf-8")
+    out = subprocess.check_output(build_disk_info_cmd(disk_num), shell=False, text=True)
     return json.loads(out)
 
 def dismount_disk_volumes(disk_num):
     print(f"[*] Dismounting existing volumes on Disk {disk_num}...")
-    ps_cmd = f'''
-    $parts = Get-Partition -DiskNumber {disk_num} -ErrorAction SilentlyContinue
-    foreach ($p in $parts) {{
-        if ($p.DriveLetter) {{
-            Write-Host "Dismounting drive $($p.DriveLetter):"
-            $vol = "\\\\.\\$($p.DriveLetter):"
-            $h = [System.IO.File]::Open($vol, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
-            $h.Close()
-        }}
-    }}
-    Clear-Disk -Number {disk_num} -RemoveData -Confirm:$false -ErrorAction SilentlyContinue
-    '''
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True)
+    subprocess.run(build_dismount_cmd(disk_num), shell=False, capture_output=True)
 
 def flash_iso():
     if not ISO_PATH.exists():
@@ -169,7 +198,7 @@ def flash_iso():
     total_time = time.time() - start_time
     print(f"\n[+] Flashing COMPLETE in {total_time:.1f}s ({bytes_written_total / (1024*1024):.1f} MB written).")
     print("[+] Rescanning disk partitions...")
-    subprocess.run(["powershell", "-NoProfile", "-Command", f"Update-HostStorageCache; Get-Disk -Number {TARGET_DISK_NUMBER} | Format-Table"], capture_output=False)
+    subprocess.run(build_rescan_cmd(TARGET_DISK_NUMBER), shell=False, capture_output=False)
     
     print("\n" + "=" * 65)
     print("SUCCESS: USB drive is ready for bare-metal UEFI boot testing!")

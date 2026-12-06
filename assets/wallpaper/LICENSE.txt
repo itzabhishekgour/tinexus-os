@@ -1,0 +1,7 @@
+Tinexus Wallpapers — Licensing Notice
+=====================================
+
+- `assets/wallpaper/*.png` (4 PNG files): AI-assisted works generated with
+  Gemini and modified with Claude for Tinexus OS ("Aura"). Distributed under
+  GNU General Public License, version 2 or any later version
+  (SPDX: GPL-2.0-or-later); see root `LICENSE` and `LICENSE-GPL-2.0`.

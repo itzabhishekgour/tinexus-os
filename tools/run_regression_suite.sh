@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ============================================================================
 # run_regression_suite.sh — Full Regression Suite for Tinexus Files Phases 1-7
 # Runs all 8 test gates inside rootfs chroot to guarantee zero regressions.
@@ -8,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE="$(dirname "$SCRIPT_DIR")"
 LOG_FILE="${WORKSPACE}/build/regression_suite.log"
-ARTIFACTS_DIR="/mnt/host/c/Users/user/.gemini/antigravity-ide/brain/d0d1fb08-bc15-4e60-b76f-51e2393134ef"
+ARTIFACTS_DIR="${ARTIFACTS_OUT:-/tmp/tinexus-artifacts}"
 
 mkdir -p "${WORKSPACE}/build"
 
@@ -37,14 +38,14 @@ chroot /mnt/rootfs /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
         -S . \
         2>&1 | tail -5
     cmake --build build/debug --target \
-        test-phase1-sort-tag \
-        test-phase2-async \
-        test-phase2b-conflict \
-        test-phase3-search \
-        test-phase4-tabs \
-        test-phase5-multiselect \
-        test-phase6-watcher \
-        test-phase7-shortcuts \
+        test-files-sort-tag \
+        test-files-async \
+        test-files-conflict \
+        test-files-search \
+        test-files-tabs \
+        test-files-multiselect \
+        test-files-watcher \
+        test-files-shortcuts \
         tinexus-files \
         -j\$(nproc) 2>&1
     echo '[+] All 8 test binaries compiled successfully'
@@ -55,14 +56,14 @@ echo "" | tee -a "${LOG_FILE}"
 echo "[3/3] Executing all test gates sequentially..." | tee -a "${LOG_FILE}"
 
 GATES=(
-    "Phase 1 (Sort & Tag):/workspace/build/debug/bin/test-phase1-sort-tag"
-    "Phase 2A (Async Engine):/workspace/build/debug/bin/test-phase2-async"
-    "Phase 2B (Conflict Resolution):/workspace/build/debug/bin/test-phase2b-conflict"
-    "Phase 3 (Search & Address Bar):/workspace/build/debug/bin/test-phase3-search"
-    "Phase 4 (Multi-Tab Model):/workspace/build/debug/bin/test-phase4-tabs"
-    "Phase 5 (Multi-Select & Batch):/workspace/build/debug/bin/test-phase5-multiselect"
-    "Phase 6 (inotify Live Watcher):/workspace/build/debug/bin/test-phase6-watcher"
-    "Phase 7 (Keyboard Shortcuts):/workspace/build/debug/bin/test-phase7-shortcuts"
+    "Files Sort & Tag:/workspace/build/debug/bin/test-files-sort-tag"
+    "Phase 2A (Async Engine):/workspace/build/debug/bin/test-files-async"
+    "Phase 2B (Conflict Resolution):/workspace/build/debug/bin/test-files-conflict"
+    "Files Search & Address Bar:/workspace/build/debug/bin/test-files-search"
+    "Files Multi-Tab Model:/workspace/build/debug/bin/test-files-tabs"
+    "Files Multi-Select & Batch:/workspace/build/debug/bin/test-files-multiselect"
+    "Files inotify Live Watcher:/workspace/build/debug/bin/test-files-watcher"
+    "Files Keyboard Shortcuts:/workspace/build/debug/bin/test-files-shortcuts"
 )
 
 for entry in "${GATES[@]}"; do

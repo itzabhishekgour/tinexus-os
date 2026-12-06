@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "PolkitAgentBridge.hpp"
 #include "PolkitIconProvider.hpp"
 #include <common/logger.hpp>

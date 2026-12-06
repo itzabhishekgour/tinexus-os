@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Shared desktop-entry parser and RAM snapshot helpers used by tinexus-searchd and tests.
 add_library(tinexus_indexer STATIC
     desktop_parser.cpp

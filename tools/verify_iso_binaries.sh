@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
 WORK=$(mktemp -d /tmp/iso_verify_XXXXXX)
@@ -7,9 +8,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ISO="/home/user/tinexus/build/Tinexus-x86_64.iso"
+ISO="${WORKSPACE_HOME:-$HOME/tinexus}/build/Tinexus-x86_64.iso"
 if [ ! -f "$ISO" ]; then
-    ISO="/mnt/e/workspace/Tinexus Manager/build/Tinexus-x86_64.iso"
+    ISO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/Tinexus-x86_64.iso"
 fi
 
 echo "=== 1. Extracting squashfs and initramfs from ISO ==="
@@ -30,9 +31,9 @@ sha256sum "$SERVICED_BIN"
 sha256sum "$SETTINGS_BIN"
 
 echo "=== 4. SHA256 Checksums in ~/tinexus/build/debug/bin/ ==="
-sha256sum /home/user/tinexus/build/debug/bin/tinexus-shell
-sha256sum /home/user/tinexus/build/debug/bin/tinexus-serviced
-sha256sum /home/user/tinexus/build/debug/bin/tinexus-settings-ui
+sha256sum ${WORKSPACE_HOME:-$HOME/tinexus}/build/debug/bin/tinexus-shell
+sha256sum ${WORKSPACE_HOME:-$HOME/tinexus}/build/debug/bin/tinexus-serviced
+sha256sum ${WORKSPACE_HOME:-$HOME/tinexus}/build/debug/bin/tinexus-settings-ui
 
 echo "=== 5. Verifying /etc/modprobe.d/sof-priority.conf in rootfs ==="
 cat "$SOF_CONF"
@@ -51,6 +52,6 @@ strings "$SETTINGS_BIN" | grep -E "No output devices detected|Universal Audio Co
 
 echo "=== 9. ELF Build-IDs ==="
 readelf -n "$SHELL_BIN" | grep "Build ID" || true
-readelf -n /home/user/tinexus/build/debug/bin/tinexus-shell | grep "Build ID" || true
+readelf -n ${WORKSPACE_HOME:-$HOME/tinexus}/build/debug/bin/tinexus-shell | grep "Build ID" || true
 
 echo "=== ALL CHECKS COMPLETED SUCCESSFULLY! ==="

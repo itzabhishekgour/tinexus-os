@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/peer_credentials.hpp"
 
 #if defined(__linux__)

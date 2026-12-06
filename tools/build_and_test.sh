@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 
 echo "[+] Terminating lingering background daemons..."
@@ -10,18 +11,18 @@ pkill -9 -f tinexus-comp || true
 cd /tmp
 mkdir -p ~/tinexus/build/debug
 
-cp -r "/mnt/e/workspace/Tinexus Manager/src" ~/tinexus/
-cp -r "/mnt/e/workspace/Tinexus Manager/sdk" ~/tinexus/
-cp -r "/mnt/e/workspace/Tinexus Manager/protocols" ~/tinexus/
-cp -r "/mnt/e/workspace/Tinexus Manager/tests" ~/tinexus/
-cp -r "/mnt/e/workspace/Tinexus Manager/tools" ~/tinexus/
-cp -r "/mnt/e/workspace/Tinexus Manager/examples" ~/tinexus/ || true
-cp -r "/mnt/e/workspace/Tinexus Manager/benchmarks" ~/tinexus/ || true
-cp -r "/mnt/e/workspace/Tinexus Manager/include" ~/tinexus/ || true
-cp -r "/mnt/e/workspace/Tinexus Manager/Temp" ~/tinexus/ || true
-cp "/mnt/e/workspace/Tinexus Manager/CMakeLists.txt" ~/tinexus/
-cp "/mnt/e/workspace/Tinexus Manager/CMakePresets.json" ~/tinexus/
-cp "/mnt/e/workspace/Tinexus Manager/VERSION" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/src" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/sdk" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/protocols" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tools" ~/tinexus/
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/examples" ~/tinexus/ || true
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/benchmarks" ~/tinexus/ || true
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/include" ~/tinexus/ || true
+cp -r "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Temp" ~/tinexus/ || true
+cp "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/CMakeLists.txt" ~/tinexus/
+cp "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/CMakePresets.json" ~/tinexus/
+cp "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/VERSION" ~/tinexus/
 
 echo "[+] Building all targets in WSL (skipping tests, sanitizers disabled for live ISO)..."
 cd ~/tinexus
@@ -29,17 +30,17 @@ cmake --preset debug -DBUILD_TESTING=OFF -DTINEXUS_ENABLE_SANITIZERS=OFF -B ~/ti
 cmake --build ~/tinexus/build/debug -j2
 
 echo "[+] Build completed successfully."
-mkdir -p "/mnt/e/workspace/Tinexus Manager/build/bin"
-mkdir -p "/mnt/e/workspace/Tinexus Manager/build/lib"
+mkdir -p "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/bin"
+mkdir -p "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/lib"
 
 echo "[+] Syncing all binaries and libraries to the workspace build folder..."
-cp -a ~/tinexus/build/debug/bin/* "/mnt/e/workspace/Tinexus Manager/build/bin/" 2>/dev/null || true
-cp -a ~/tinexus/build/debug/bin/* "/mnt/e/workspace/Tinexus Manager/build/" 2>/dev/null || true
-cp -a ~/tinexus/build/debug/lib/* "/mnt/e/workspace/Tinexus Manager/build/lib/" 2>/dev/null || true
-cp -a ~/tinexus/build/debug/lib/* "/mnt/e/workspace/Tinexus Manager/build/" 2>/dev/null || true
+cp -a ~/tinexus/build/debug/bin/* "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/bin/" 2>/dev/null || true
+cp -a ~/tinexus/build/debug/bin/* "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/" 2>/dev/null || true
+cp -a ~/tinexus/build/debug/lib/* "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/lib/" 2>/dev/null || true
+cp -a ~/tinexus/build/debug/lib/* "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/" 2>/dev/null || true
 
 # Catch any remaining binaries/libraries from subdirectories
-find ~/tinexus/build/debug -maxdepth 4 -type f -executable -not -name "*.so*" -exec cp -a {} "/mnt/e/workspace/Tinexus Manager/build/" \; 2>/dev/null || true
-find ~/tinexus/build/debug -maxdepth 4 \( -type f -o -type l \) -name "*.so*" -exec cp -a {} "/mnt/e/workspace/Tinexus Manager/build/" \; 2>/dev/null || true
+find ~/tinexus/build/debug -maxdepth 4 -type f -executable -not -name "*.so*" -exec cp -a {} "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/" \; 2>/dev/null || true
+find ~/tinexus/build/debug -maxdepth 4 \( -type f -o -type l \) -name "*.so*" -exec cp -a {} "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/" \; 2>/dev/null || true
 
 echo "[+] Successfully copied compiled binaries and shared libraries to the workspace build folder!"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ToplevelTracker.hpp — Wayland Foreign Toplevel Management Client (Slice 2)
 // Tracks running application windows, titles, app_ids, states (activated,

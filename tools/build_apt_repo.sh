@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Platform — Signed Static APT Repository Generator
 # Produces a CDN / GitHub-Pages-ready APT repository under build/apt-repo/
 # Usage:
-#   VERSION=1.0.1 bash tools/build_apt_repo.sh
+#   VERSION=0.1.0 bash tools/build_apt_repo.sh
 #   Optional GPG signing: TINEXUS_GPG_KEY="team@tinexus.org" bash tools/build_apt_repo.sh
 # ==============================================================================
 set -euo pipefail
@@ -13,7 +14,8 @@ PROJECT_DIR="${PROJECT_DIR:-$(dirname "$SCRIPT_DIR")}"
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
 BIN_DIR="${BIN_DIR:-$BUILD_DIR/clean_cmake/bin}"
 LIB_DIR="${LIB_DIR:-$BUILD_DIR/clean_cmake/lib}"
-VERSION="${VERSION:-1.0.1}"
+DEFAULT_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
+VERSION="${VERSION:-$DEFAULT_VERSION}"
 DEB_DIR="$BUILD_DIR/debs"
 REPO_DIR="${1:-$BUILD_DIR/apt-repo}"
 DIST="stable"

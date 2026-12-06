@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_FILES_COLUMN_VIEW_MODEL_HPP
 #define TINEXUS_FILES_COLUMN_VIEW_MODEL_HPP
 

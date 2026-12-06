@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 tools/test_boot_matrix.py — Automated 3-Way QEMU Boot Matrix Verification
 Tests:
@@ -15,7 +16,7 @@ import time
 import subprocess
 from pathlib import Path
 
-PROJECT_DIR = Path(r"E:\workspace\Tinexus Manager")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 BUILD_DIR = PROJECT_DIR / "build"
 ISO_PATH = BUILD_DIR / "Tinexus-x86_64.iso"
 QEMU_BIN = Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe")

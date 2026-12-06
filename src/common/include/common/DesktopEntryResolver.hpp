@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #pragma once
 
 // ============================================================================
@@ -181,7 +182,7 @@ private:
     static std::string to_lower(std::string_view s) {
         std::string out;
         out.reserve(s.size());
-        for (unsigned char c : s) out.push_back(static_cast<char>(std::tolower(c)));
+        for (char ch : s) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
         return out;
     }
 

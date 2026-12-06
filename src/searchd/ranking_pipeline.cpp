@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "searchd/ranking_stage.hpp"
 #include <algorithm>
 #include <cmath>
