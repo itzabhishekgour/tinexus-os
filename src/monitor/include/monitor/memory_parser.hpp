@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_MONITOR_MEMORY_PARSER_HPP
 #define TINEXUS_MONITOR_MEMORY_PARSER_HPP
 

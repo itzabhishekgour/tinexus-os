@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockIcon.qml — TinexusDock: Crisp Icon Cell with Single-Icon Elevation
 // Slice 4: Single-icon 1.16x elevation, SmoothedAnimation, JellyFluid style.

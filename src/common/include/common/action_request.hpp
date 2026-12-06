@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #ifndef TINEXUS_COMMON_ACTION_REQUEST_HPP
 #define TINEXUS_COMMON_ACTION_REQUEST_HPP
 

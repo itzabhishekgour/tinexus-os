@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // JellyFluid.qml — Tinexus Shell Specular Glass Material Component
 // Theme-reactive Tinexus Daylight & Tinexus Dusk frosted surfaces (>=22px blur)

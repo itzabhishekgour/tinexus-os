@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // GreetdClient.cpp — QLocalSocket Client for greetd Native JSON-IPC Protocol
 // ============================================================================

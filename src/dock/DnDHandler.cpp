@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DnDHandler.cpp — Wayland wl_data_device Drag-and-Drop Handler (Slice 6)
 // Ref: Architecture Blueprint §4.2, docs/05_UI_UX_GUIDELINES.md

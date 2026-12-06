@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/surface/surface_manager.hpp"
 #include "common/logger.hpp"
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesColumnView.qml — Multi-Column Miller Browser View (Mockup 2 Layout)
 // ============================================================================

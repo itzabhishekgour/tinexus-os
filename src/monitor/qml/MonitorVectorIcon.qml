@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorVectorIcon.qml — Resolution-Independent SVG Glyphs (tinexus-monitor-icons)
 // Renders ONLY SVGs from assets/icons/tinexus-monitor-icons via image://monitoricon/

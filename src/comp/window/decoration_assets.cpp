@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/window/decoration_assets.hpp"
 #include "comp/window/decoration_manager.hpp"
 

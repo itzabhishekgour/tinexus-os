@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "tinexus/client.hpp"
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"

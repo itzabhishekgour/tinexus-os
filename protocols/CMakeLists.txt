@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 add_library(tinexus_protocols STATIC)
 target_include_directories(tinexus_protocols PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
 

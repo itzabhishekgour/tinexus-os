@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_search.cpp — Search & Address Bar Suite: Search & Address Bar
 //

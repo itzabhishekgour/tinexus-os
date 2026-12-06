@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockMenuPopup.cpp — Layer-Shell Context Menu Overlay for tinexus-dock (Slice 3)
 // ============================================================================

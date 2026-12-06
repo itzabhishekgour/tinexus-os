@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_dnd.cpp — Drag & Drop Suite: Drag & Drop, Modifiers,
 // Spring-Loaded Folders, Self/Subfolder Protection, Trash & Undo

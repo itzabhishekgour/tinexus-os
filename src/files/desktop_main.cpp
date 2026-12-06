@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // desktop_main.cpp — tinexus-desktop (~/Desktop Icons Layer on LayerBottom)
 // ============================================================================
@@ -5,7 +6,7 @@
 #include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
 #include <common/logger.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>

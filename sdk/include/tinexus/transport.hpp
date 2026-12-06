@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #ifndef TINEXUS_SDK_TRANSPORT_HPP
 #define TINEXUS_SDK_TRANSPORT_HPP
 

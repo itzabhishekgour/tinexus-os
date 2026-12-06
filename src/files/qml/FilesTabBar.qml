@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesTabBar.qml — Multi-Tab Bar & Single Unified Notification Banners
 // ============================================================================

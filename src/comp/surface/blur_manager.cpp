@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // blur_manager.cpp — Wayland Blur Protocol + GLES2 Dual-Kawase Shader Engine
 // ============================================================================

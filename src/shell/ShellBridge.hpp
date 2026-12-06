@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ShellBridge.hpp — C++20 QObject Bridge for tinexus-shell
 // Ref: 05_UI_UX_GUIDELINES.md §6.4, 06_COMPONENT_DESIGN.md §8

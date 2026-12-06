@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorWindow.qml — Modular Qt6 / QML Tinexus Activity Monitor Shell
 // Matches updated dark/light Theme.qml design, tinexus-monitor-icons & WindowControls

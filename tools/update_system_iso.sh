@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Platform — Fast Incremental ISO Updater
 # Injects compiled binaries & updated QML assets into live squashfs without full recompile

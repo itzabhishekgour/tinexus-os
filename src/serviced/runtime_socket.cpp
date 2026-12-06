@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/runtime_socket.hpp"
 #include "serviced/event_journal.hpp"
 #include "serviced/heartbeat_watchdog.hpp"

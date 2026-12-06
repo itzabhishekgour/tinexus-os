@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/server/server.hpp"
 #include "comp/backend/backend.hpp"
 #include "comp/output/output_manager.hpp"

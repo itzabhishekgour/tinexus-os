@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "files/column_view_model.hpp"
 #include "common/logger.hpp"
 

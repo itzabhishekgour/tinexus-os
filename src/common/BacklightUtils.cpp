@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/BacklightUtils.hpp"
 #include "common/HardwareConfig.hpp"
 #include <filesystem>

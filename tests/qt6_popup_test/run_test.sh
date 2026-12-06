@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"

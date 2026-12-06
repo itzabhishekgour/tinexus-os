@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/surface/layer_shell_manager.hpp"
 #include "comp/surface/surface_manager.hpp"
 #include "comp/output/output_manager.hpp"

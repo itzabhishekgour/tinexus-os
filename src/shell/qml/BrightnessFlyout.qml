@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // BrightnessFlyout.qml — Tactile Control-Center Pill Display Flyout
 // ============================================================================

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 tools/test_live_e2e.py — Comprehensive End-to-End Live Boot & Feature Verification
 Tests:

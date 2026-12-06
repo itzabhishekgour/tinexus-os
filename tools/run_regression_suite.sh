@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ============================================================================
 # run_regression_suite.sh — Full Regression Suite for Tinexus Files Phases 1-7
 # Runs all 8 test gates inside rootfs chroot to guarantee zero regressions.

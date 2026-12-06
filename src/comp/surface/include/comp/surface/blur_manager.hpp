@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // blur_manager.hpp — Wayland Blur Protocol + GLES2 Dual-Kawase Pipeline
 // Ref: org-kde-kwin-blur.xml & docs/05_UI_UX_GUIDELINES.md §6.1

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // main.cpp — tinexus-screenshot (Native Wayland Screenshot Utility)
 // Supports --full (Print / Super+Shift+3) and --area (Super+Shift+4)

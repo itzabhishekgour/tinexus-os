@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // VolumeFlyout.qml — Tactile Control-Center Pill Sound Flyout with JellyFluid
 // ============================================================================

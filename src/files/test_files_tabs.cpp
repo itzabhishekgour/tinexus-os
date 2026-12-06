@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_tabs.cpp — Multi-Tab Navigation: Multi-Tab Navigation Verification
 //

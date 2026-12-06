@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // PerformanceView.qml — Dedicated Detail Sub-Views (CPU, Memory, Disk, Network, Graphics)
 // Uses native QSGGeometryNode SparklineGraph; draws only the active visible section

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "ShortcutsController.hpp"
 #include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>

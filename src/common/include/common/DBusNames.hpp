@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // DBusNames.hpp — Canonical D-Bus Service, Path, and Interface Constants
 // Ref: AGENTS.md §5 (Strict Reverse-Domain Rule: io.tinexus.shell.<Component>)
 // ============================================================================
 #pragma once
 
-#if defined(QT_CORE_LIB) || __has_include(<QtCore/QString>)
+#if defined(QT_CORE_LIB)
 #include <QtCore/QString>
 #define TINEXUS_HAS_QT 1
 #endif

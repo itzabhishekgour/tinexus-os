@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AuraHubFlyout.qml — Unified Aura Hub (Control Center + Sliders + Calendar + Notifications)
 // ============================================================================

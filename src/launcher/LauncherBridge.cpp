@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // LauncherBridge.cpp — C++20 QObject Bridge for tinexus-launcher
 // ============================================================================
@@ -19,8 +20,8 @@
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryResolver.hpp>
 #include <common/RuntimePaths.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
-#include <common/ui/WaylandBlurHelper.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
+#include <ui_helpers/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
 #include "ipcd/protocol/display_protocol.hpp"
 #include <sstream>

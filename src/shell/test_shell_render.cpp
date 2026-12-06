@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_shell_render.cpp — Visual Verification Harness for tinexus-shell (Qt6)
 // ============================================================================

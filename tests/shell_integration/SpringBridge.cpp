@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // SpringBridge.cpp — MOC compilation unit.
 // AUTOMOC scans this file and generates the QObject vtable, staticMetaObject,
 // and signal implementations for SpringBridge.

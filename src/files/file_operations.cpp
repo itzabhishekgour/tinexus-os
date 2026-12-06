@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "files/file_operations.hpp"
 #include "files/trash_manager.hpp"
 #include <fcntl.h>

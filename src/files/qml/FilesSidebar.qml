@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesSidebar.qml — Scrollable Left Favorites, Locations & Storage Sidebar
 // ============================================================================

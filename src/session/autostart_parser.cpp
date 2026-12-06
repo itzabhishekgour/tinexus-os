@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "session/autostart_parser.hpp"
 #include "common/logger.hpp"
 

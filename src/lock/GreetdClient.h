@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // GreetdClient.h — QLocalSocket Client for greetd Native JSON-IPC Protocol
 // Connects to $GREETD_SOCK using 4-byte native-endian uint32 length prefix.

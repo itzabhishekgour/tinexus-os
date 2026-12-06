@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ShellBridge.cpp — C++20 QObject Bridge for tinexus-shell
 // ============================================================================
@@ -13,8 +14,8 @@
 #include <common/DesktopEntryResolver.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
-#include <common/ui/WaylandBlurHelper.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
+#include <ui_helpers/WaylandBlurHelper.hpp>
 #include "ipcd/protocol/header.hpp"
 #include "ipcd/protocol/display_protocol.hpp"
 

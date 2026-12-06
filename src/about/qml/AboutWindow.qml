@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AboutWindow.qml — Qt6 / QML About Tinexus System Profiler
 // 5 Tab Modes: Overview, Displays, Storage, Support, Service

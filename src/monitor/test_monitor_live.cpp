@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_monitor_live.cpp — Comprehensive Live Test for tinexus-monitor (Qt6)
 // Verifies genuine Linux sysfs/procfs probes, sorting, safety, and QML engine
@@ -7,7 +8,7 @@
 #include "SparklineItem.hpp"
 #include "monitor/process_controller.hpp"
 #include <common/PlatformServices.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QAbstractItemModel>
 #include <QtCore/QCoreApplication>

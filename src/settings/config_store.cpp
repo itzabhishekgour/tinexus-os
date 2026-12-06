@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "settings/config_store.hpp"
 #include "settings/schema_validator.hpp"
 #include "common/AppearanceUtils.hpp"

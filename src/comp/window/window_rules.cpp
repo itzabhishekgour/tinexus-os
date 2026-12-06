@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/window/window_rules.hpp"
 #include "common/logger.hpp"
 

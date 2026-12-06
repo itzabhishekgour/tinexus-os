@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # tests/shell_integration/CMakeLists.txt
 #

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #ifndef TINEXUS_PANEL_BAR_HPP
 #define TINEXUS_PANEL_BAR_HPP
 

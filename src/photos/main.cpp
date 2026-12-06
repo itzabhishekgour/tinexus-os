@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "PhotosBridge.hpp"
 
 #include <common/logger.hpp>
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <common/version.hpp>
 
 #include <QApplication>

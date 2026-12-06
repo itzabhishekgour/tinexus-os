@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // CalendarFlyout.qml — Redesigned 7x6 Interactive Calendar & Live Clock
 // ============================================================================

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesModals.qml — QuickLook, GetInfo, NewFolder, Rename, Confirm, Progress, Conflict
 // ============================================================================

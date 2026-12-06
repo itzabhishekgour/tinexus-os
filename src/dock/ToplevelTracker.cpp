@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // ToplevelTracker.cpp — Wayland Foreign Toplevel Management Client (Slice 2)
 // Ref: Architecture Blueprint §2.2, §3.2, docs/05_UI_UX_GUIDELINES.md

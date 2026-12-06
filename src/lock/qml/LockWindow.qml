@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // LockWindow.qml — Qt6 / QML Lock Screen with JellyFluid & PAM Integration
 // Ref: Design Doc §6.1 (60px blur, 80% saturation, 70% brightness)

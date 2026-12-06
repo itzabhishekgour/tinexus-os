@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "UsersController.hpp"
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>

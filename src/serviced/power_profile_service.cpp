@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/power_profile_service.hpp"
 #include "common/DBusNames.hpp"
 #include "common/logger.hpp"

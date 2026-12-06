@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.28)
 
 project(tinexus_guard VERSION ${TINEXUS_VERSION})

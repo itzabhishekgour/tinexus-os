@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "serviced/install_handler.hpp"
 #include "guard/crypto_validator.hpp"
 #include "common/logger.hpp"

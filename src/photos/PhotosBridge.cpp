@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "PhotosBridge.hpp"
 
 #include <common/AppearanceUtils.hpp>

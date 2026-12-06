@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // UsersAdminHelper.cpp — Atomic Pure-C++20 Root User Management Helper
 // Invoked cleanly by Settings via sudo -n / pkexec (zero /bin/sh, zero Qt).

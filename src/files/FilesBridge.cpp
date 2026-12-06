@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesBridge.cpp â€” Qt6 Bridge for tinexus-files with Real Filesystem Backend
 // ============================================================================

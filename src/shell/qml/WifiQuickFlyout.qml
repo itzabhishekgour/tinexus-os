@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // WifiQuickFlyout.qml — Flagship Control Center Wi-Fi Flyout with JellyFluid
 // ============================================================================

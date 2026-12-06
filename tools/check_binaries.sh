@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 BUILDDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/debug/src"
 for bin in tinexus-comp tinexus-serviced tinexus-searchd tinexus-launcher tinexus-settings tinexus-ipcd; do
     found=$(find "$BUILDDIR" -name "$bin" -type f 2>/dev/null | head -1)

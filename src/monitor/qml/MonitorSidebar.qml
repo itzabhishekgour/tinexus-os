@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorSidebar.qml — Processes, Services & Live PERFORMANCE Sparkline Group
 // Uses SceneGraph SparklineGraph (zero Canvas bitmap overhead); scrolls cleanly

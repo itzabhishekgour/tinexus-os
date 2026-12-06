@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "guard/crypto_validator.hpp"
 #include <openssl/evp.h>
 #include <openssl/pem.h>

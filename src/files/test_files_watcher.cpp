@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_watcher.cpp — inotify Live Watcher Suite: inotify Live File Watcher Verification
 //

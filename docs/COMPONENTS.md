@@ -51,7 +51,7 @@ All targets below reflect the actual CMake definitions and source directories in
 | Desktop Entry Indexer | `src/indexer/` | `tinexus_indexer` | `.desktop` parser & RAM snapshot |
 | Public Client SDK | `sdk/` | `tinexus-sdk`, `hello_sdk` | **Early scaffolding:** `sdk/src/client.cpp` currently contains stubbed query/execute responses |
 | Wayland Protocol Codegen | `protocols/` | `tinexus_protocols`, `tinexus_protocols_client` | Custom `tinexus-*-v1.xml` + adopted Wayland XMLs |
-| Orphan SDK Directory | `src/sdk/` | *(not in `src/CMakeLists.txt`)* | Empty/unwired scaffold |
+| UI Helpers | `src/ui_helpers/` | `tinexus_ui_helpers` (`GPL-2.0-or-later`) | Qt 6 icon provider (`TinexusAppIconProvider.hpp`) & Wayland blur helper (`WaylandBlurHelper.hpp`) |
 
 ## Planned / Unimplemented
 

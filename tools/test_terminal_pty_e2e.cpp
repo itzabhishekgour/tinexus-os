@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_terminal_pty_e2e.cpp — End-to-end PTY & VTerm runtime validation
 // ============================================================================

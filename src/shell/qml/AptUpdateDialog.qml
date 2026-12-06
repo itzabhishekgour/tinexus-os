@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AptUpdateDialog.qml — Live APT Update Status & Progress Modal
 // ============================================================================

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // NotificationToast.qml — Floating Toast Alert for tinexus-shell
 // Ref: docs/05_UI_UX_GUIDELINES.md §6.1, §6.4

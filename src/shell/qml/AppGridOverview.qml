@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AppGridOverview.qml — Full-Screen Stage-Zoom Cylindrical Workspace Carousel
 //                       & 2-Row Horizontal JellyFluid App Strip

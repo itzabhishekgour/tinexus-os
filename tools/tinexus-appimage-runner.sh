@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # tx-appimage: Tinexus AppImage Runner
 # Bypasses tinexus-guard to run legacy/third-party AppImages.
 # NOTE: This is a experimental feature.

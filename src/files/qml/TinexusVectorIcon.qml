@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // TinexusVectorIcon.qml — Resolution-Independent SVG Glyphs (tinexus-file-icons)
 // Renders ONLY SVGs from assets/icons/tinexus-file-icons via image://fileicon/

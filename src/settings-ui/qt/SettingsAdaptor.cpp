@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // SettingsAdaptor.cpp — Qt6 D-Bus Adaptor implementation for io.tinexus.shell.Settings
 // ============================================================================

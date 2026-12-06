@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "MonitorBridge.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/DBusNames.hpp"

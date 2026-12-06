@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // AuraStatusPopover.qml — Floating Media & Status Dropdown Popover Card
 // Positioned directly below the TopBar AuraStatusCapsule using Tinexus Warm

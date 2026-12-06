@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // IpcBridge.hpp + IpcBridge.cpp (combined header for the gate test)
 //

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 add_library(tinexus-sdk SHARED
     src/client.cpp
 )

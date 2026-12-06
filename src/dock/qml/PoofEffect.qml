@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // PoofEffect.qml — Hardware-Accelerated Smoke & Particle Burst for tinexus-dock
 // Slice 5: Drag Rearrange + Poof Effect

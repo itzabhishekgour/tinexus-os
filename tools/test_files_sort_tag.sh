@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ============================================================================
 # test_files_sort_tag.sh — Sort & Tag Suite: Build + Run in rootfs chroot
 #

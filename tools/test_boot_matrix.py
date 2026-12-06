@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 tools/test_boot_matrix.py — Automated 3-Way QEMU Boot Matrix Verification
 Tests:

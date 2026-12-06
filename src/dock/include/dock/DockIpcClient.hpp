@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockIpcClient.hpp — D-Bus Notification Badges & IPC Client (Slice 7)
 // Ref: Architecture Blueprint §6, docs/05_UI_UX_GUIDELINES.md

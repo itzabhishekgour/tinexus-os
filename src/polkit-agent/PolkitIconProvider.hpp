@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // PolkitIconProvider.hpp — Monochrome SVG Status Icon Provider for Polkit Agent
 // ============================================================================

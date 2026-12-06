@@ -1,8 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_launcher_render.cpp — Visual Verification Harness for tinexus-launcher (Qt6)
 // ============================================================================
 #include "LauncherBridge.hpp"
-#include <common/ui/TinexusAppIconProvider.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>

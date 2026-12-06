@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Platform — First-Party Debian (.deb) Package Builde
 # ==============================================================================
@@ -41,6 +42,44 @@ for b in tinexus-shell tinexus-dock tinexus-launcher; do
     fi
     success "Sanity check passed for $b (0 txui references, Qt6 confirmed)."
 done
+
+stage_deb_copyright() {
+    local pkg_name="$1"
+    local pkg_dir="$2"
+    local doc_dir="$pkg_dir/usr/share/doc/$pkg_name"
+    mkdir -p "$doc_dir"
+    cat > "$doc_dir/copyright" << EOF_CPY
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Tinexus OS ("Aura")
+Source: https://github.com/itzabhishekgour/TinexusShell
+
+Files: *
+Copyright: 2026 Tinexus Contributors
+License: GPL-2.0-or-later
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in \`/usr/share/common-licenses/GPL-2'.
+
+Files: sdk/* src/common/* src/indexer/* protocols/tinexus-*-v1.xml
+Copyright: 2026 Tinexus Contributors
+License: Apache-2.0
+ On Debian systems, the complete text of the Apache License 2.0
+ can be found in \`/usr/share/common-licenses/Apache-2.0'.
+
+Files: assets/fonts/*
+Copyright: 2016-2023 The Inter Project Authors <rasmus@notion.se>
+License: OFL-1.1
+ See /usr/share/doc/$pkg_name/FONT-OFL-1.1.txt (or assets/fonts/LICENSE.txt).
+
+Files: third-party-runtime-dependencies
+Copyright: Upstream Authors (Qt Group / KDE LayerShellQt / wlroots / OpenSSL / Mesa / libvterm / stb)
+License: LGPL-3.0-only or GPL-3.0-only and BSD-3-Clause and MIT and Apache-2.0
+EOF_CPY
+    for lfile in LICENSE LICENSE-GPL-2.0 LICENSE-Apache-2.0; do
+        [ -f "$PROJECT_DIR/$lfile" ] && cp -f "$PROJECT_DIR/$lfile" "$doc_dir/$lfile"
+    done
+    [ -f "$PROJECT_DIR/assets/fonts/LICENSE.txt" ] && cp -f "$PROJECT_DIR/assets/fonts/LICENSE.txt" "$doc_dir/FONT-OFL-1.1.txt"
+    chmod 0644 "$doc_dir"/*
+}
 
 # ── 1. Package: tinexus-core ──────────────────────────────────────────────────
 info "Building tinexus-core_${VERSION}_amd64.deb..."
@@ -178,6 +217,7 @@ cat << 'EOF' > "$CORE_DIR/etc/dbus-1/system.d/tinexus-logind.conf"
 </busconfig>
 EOF
 
+stage_deb_copyright "tinexus-core" "$CORE_DIR"
 dpkg-deb --build "$CORE_DIR" "$OUT_DEB_DIR/tinexus-core_${VERSION}_amd64.deb"
 success "Built tinexus-core_${VERSION}_amd64.deb"
 
@@ -221,6 +261,7 @@ SUBSYSTEM=="drm", KERNEL=="card[0-9]*", GROUP="video", MODE="0660", ENV{ID_SEAT}
 SUBSYSTEM=="drm", KERNEL=="renderD[0-9]*", GROUP="render", MODE="0660", ENV{ID_SEAT}="seat0", TAG+="seat", TAG+="seat0", TAG+="uaccess"
 EOF
 
+stage_deb_copyright "tinexus-compositor" "$COMP_DIR"
 dpkg-deb --build "$COMP_DIR" "$OUT_DEB_DIR/tinexus-compositor_${VERSION}_amd64.deb"
 success "Built tinexus-compositor_${VERSION}_amd64.deb"
 
@@ -388,6 +429,7 @@ OnlyShowIn=Tinexus;
 EOF_DOCK_DESKTOP
 cp -f "$DESK_DIR/usr/share/applications/tinexus-dock.desktop" "$DESK_DIR/etc/xdg/autostart/tinexus-dock.desktop"
 
+stage_deb_copyright "tinexus-desktop" "$DESK_DIR"
 dpkg-deb --build "$DESK_DIR" "$OUT_DEB_DIR/tinexus-desktop_${VERSION}_amd64.deb"
 success "Built tinexus-desktop_${VERSION}_amd64.deb"
 
@@ -547,6 +589,7 @@ Categories=System;Utility;Core;
 StartupNotify=true
 EOF
 
+stage_deb_copyright "tinexus-apps" "$APPS_DIR"
 dpkg-deb --build "$APPS_DIR" "$OUT_DEB_DIR/tinexus-apps_${VERSION}_amd64.deb"
 success "Built tinexus-apps_${VERSION}_amd64.deb"
 

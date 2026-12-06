@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "monitor/process_tree.hpp"
 #include <common/PlatformServices.hpp>
 #include <dirent.h>

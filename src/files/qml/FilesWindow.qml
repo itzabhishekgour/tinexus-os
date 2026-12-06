@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // FilesWindow.qml — High-fidelity Qt6 / QML File Manager for Tinexus Platform
 // 4 View Modes: Icons, List, Columns (with Inspector Pane), Gallery

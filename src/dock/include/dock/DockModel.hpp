@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockModel.hpp — QAbstractListModel for tinexus-dock (Slice 2: Live Window Tracking)
 // Merges pinned apps (from config/hardcoded) with live Wayland toplevels.

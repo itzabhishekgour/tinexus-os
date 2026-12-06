@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_features.cpp — Search Filters & Batch Ops Suite: Search Filters, Permissions,
 // Symlinks, Async Thumbnails, Favorites, Open With Default, Hindi/Long Names,

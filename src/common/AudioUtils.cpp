@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/AudioUtils.hpp"
 #include "common/HardwareConfig.hpp"
 #include <filesystem>

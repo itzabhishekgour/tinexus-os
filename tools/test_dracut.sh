@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/build/kernel"
 KVER=$(file -b "$KERNEL_DIR/vmlinuz" | grep -o 'version [^ ]*' | awk '{print $2}')

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 import QtQuick
 
 // Adaptive monitor/laptop vector graphic modeled after assets/icons/status/monitor-27in-16x9.svg.

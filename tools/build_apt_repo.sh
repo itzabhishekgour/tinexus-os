@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Platform — Signed Static APT Repository Generator
 # Produces a CDN / GitHub-Pages-ready APT repository under build/apt-repo/

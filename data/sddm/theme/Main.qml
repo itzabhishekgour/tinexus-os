@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // Main.qml — Tinexus OS Native Wayland Greeter Theme for SDDM (Qt6 / QML)
 // ============================================================================

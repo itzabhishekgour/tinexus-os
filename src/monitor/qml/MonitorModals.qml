@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // MonitorModals.qml — Inspect Modal & Safety Confirmation / Blocked Dialogs
 // Matches mon_blocked_mockup & mon_warning_mockup with component-specific copy

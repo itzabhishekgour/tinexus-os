@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/animation/animation_manager.hpp"
 #include <algorithm>
 

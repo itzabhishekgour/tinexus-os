@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // DockItem.qml — TinexusDock: Crisp Single-Icon Elevation & Launch Pulse Ring
 // Slice 4: 1.16x hovered/active icon scale, -5px lift, active accent pill.

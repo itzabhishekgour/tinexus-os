@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * tools/test_x11_client.c
  * Standalone real X11 test client using Xlib to verify XWayland server,

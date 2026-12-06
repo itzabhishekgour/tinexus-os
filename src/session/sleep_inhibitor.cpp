@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "session/sleep_inhibitor.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/dbus_power.hpp"

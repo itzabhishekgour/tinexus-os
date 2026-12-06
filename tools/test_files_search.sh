@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ============================================================================
 # test_files_search.sh — File Operations & Undo: Search & Address Bar Verification
 #

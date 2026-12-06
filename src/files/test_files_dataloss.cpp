@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_files_dataloss.cpp — Data-Loss Safety: Data-Loss Safety Verification
 //

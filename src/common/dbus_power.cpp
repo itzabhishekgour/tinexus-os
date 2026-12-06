@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "common/dbus_power.hpp"
 #include "common/logger.hpp"
 #include <systemd/sd-bus.h>

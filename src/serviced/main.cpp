@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // tinexus-serviced — Tinexus Platform Session Watchdog
 //
 // ARCHITECTURAL NOTE (arch-pivot-v2):

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 add_executable(tinexus-search-bench
     tinexus-search-bench.cpp
     ${CMAKE_SOURCE_DIR}/src/indexer/desktop_parser.cpp

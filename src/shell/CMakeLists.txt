@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+include_directories(${CMAKE_SOURCE_DIR}/src/ui_helpers/include)
 cmake_minimum_required(VERSION 3.28)
 project(tinexus-shell VERSION 1.0.0 LANGUAGES CXX)
 

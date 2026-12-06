@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // TopBar.qml — 32px Top Navigation Bar with JellyFluid Toolbar Material
 // Refactored: Pure SVG icon pipeline via TinexusIconProvider (Zero Canvas 2D)

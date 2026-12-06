@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
 // test_dock_render.cpp — RestInTray Visual & State Verification Harness (Qt6)
 // ============================================================================

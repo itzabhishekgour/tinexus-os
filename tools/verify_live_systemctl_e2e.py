@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """
 tools/verify_live_systemctl_e2e.py
 Full end-to-end live verification of Tinexus desktop session inside booted QEMU VM.

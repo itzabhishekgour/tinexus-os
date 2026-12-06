@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
 # ==============================================================================
 # Tinexus Platform — Hardware Validation Harness
 # Target: ASUS TUF Gaming F15 FX506LI (Intel i5-10300H, UHD 630 i915)

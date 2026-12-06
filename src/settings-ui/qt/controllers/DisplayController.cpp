@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "DisplayController.hpp"
 #include <common/BacklightUtils.hpp>
 #include <common/DisplayUtils.hpp>

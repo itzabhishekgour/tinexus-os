@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsBridge.hpp"
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>

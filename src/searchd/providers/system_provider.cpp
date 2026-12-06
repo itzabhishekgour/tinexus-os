@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 #include "searchd/providers/system_provider.hpp"
 #include "common/logger.hpp"
 #include <algorithm>
