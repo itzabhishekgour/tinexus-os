@@ -105,7 +105,7 @@ If a plugin attempts an action without holding the Capability Token, the sandbox
 id = "io.tinexus.plugins.media"
 name = "Media Control"
 version = "1.0.0"
-author = "Tinexus Platform Team"
+author = "Abhishek Gour"
 description = "Control playback via MPRIS D-Bus interface"
 executable = "bin/media_plugin"
 min_platform_version = "1.0.0"

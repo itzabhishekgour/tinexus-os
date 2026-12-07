@@ -94,7 +94,7 @@ Section: base
 Priority: required
 Architecture: amd64
 Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38)
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Platform Core Supervisor and IPC Broker
  Provides PID 1 runtime manager (tinexus-serviced), central IPC broker
  (tinexus-ipcd), desktop session supervisor (tinexus-session), and core
@@ -233,7 +233,7 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Wayland Compositor (wlroots based)
  Provides tinexus-comp compositor, hardware probe tools, and early splash.
 EOF
@@ -279,7 +279,7 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, qml6-module-qtquick, liblayershellqtinterface6, layer-shell-qt, foot, fonts-dejavu-core
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
   - tinexus-shell: AuraStatusCapsule top bar, notification center, control center
@@ -453,7 +453,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
  Terminal Emulator, Text Editor, Photo Viewer, and Calculator.

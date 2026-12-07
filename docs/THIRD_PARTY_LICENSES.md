@@ -41,7 +41,7 @@ Based on an exact inspection of root `LICENSE`, `CMakeLists.txt`, `src/*/CMakeLi
    - All compiled Tinexus source code, linked C/C++/Qt libraries, fonts, icons, and userland daemons are **Open Source** (copyleft or permissive).
    - The **only non-source binary components** shipped in the bootable ISO are hardware firmware blobs in **`linux-firmware`** (for example Intel graphics GuC/HuC/DMC, SOF DSP topologies, MediaTek/Realtek wireless firmware) and optional **`shim-signed`** UEFI bootloader signatures. These are legally redistributable binary firmware/signed binaries under upstream vendor firmware licenses, not open-source libraries linked into Tinexus C++ code.
 3. **Mandatory redistribution duties for public ISO / APT releases:**
-   - If you publish `Tinexus-x86_64.iso` or serve binaries via `apt.tinexus.in`, you **MUST** also publish or offer the **Complete Corresponding Source** for all GPL/LGPL binaries you ship (both Tinexus code AND Ubuntu/Linux/GRUB2/Calamares source packages included on the ISO) and preserve upstream copyright notices.
+   - If you publish `Tinexus-x86_64.iso` or serve binaries via `apt.tinexus.in` (planned, not hosted yet), you **MUST** also publish or offer the **Complete Corresponding Source** for all GPL/LGPL binaries you ship (both Tinexus code AND Ubuntu/Linux/GRUB2/Calamares source packages included on the ISO) and preserve upstream copyright notices.
 
 ---
 
