@@ -645,6 +645,7 @@ public:
         // (About Tinexus, Settings, Monitor) can authoritatively read live compositor state
         try {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
+            clear_user_runtime_env_keys({"DISPLAY", "WAYLAND_DISPLAY"});
             std::string run_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/renderer";
             std::ofstream rf(run_path);
             if (rf.is_open()) {
@@ -3541,16 +3542,84 @@ private:
         return out;
     }
 
+    static void write_user_runtime_env_atomic(const std::vector<std::string>& lines) {
+        if (!tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+            return;
+        }
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        const std::string tmp_path = env_path + ".tmp";
+        int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) return;
+
+        std::string payload;
+        for (const auto& l : lines) {
+            payload += l;
+            payload += '\n';
+        }
+        size_t written = 0;
+        bool ok = true;
+        while (written < payload.size()) {
+            ssize_t n = ::write(fd, payload.data() + written, payload.size() - written);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += static_cast<size_t>(n);
+        }
+        if (ok) {
+            ::fchmod(fd, 0600);
+            ::fsync(fd);
+        }
+        ::close(fd);
+        std::error_code ec;
+        if (ok) {
+            std::filesystem::rename(tmp_path, env_path, ec);
+            if (ec) {
+                std::filesystem::remove(tmp_path, ec);
+            }
+        } else {
+            std::filesystem::remove(tmp_path, ec);
+        }
+    }
+
+    static void clear_user_runtime_env_keys(const std::vector<std::string>& keys_to_drop) {
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        std::error_code ec;
+        if (!std::filesystem::exists(env_path, ec)) return;
+        std::vector<std::string> lines;
+        std::ifstream in(env_path);
+        if (!in.is_open()) return;
+        std::string line;
+        bool changed = false;
+        while (std::getline(in, line)) {
+            bool drop = false;
+            for (const auto& k : keys_to_drop) {
+                if (line.rfind(k + "=", 0) == 0) {
+                    drop = true;
+                    changed = true;
+                    break;
+                }
+            }
+            if (!drop) lines.push_back(line);
+        }
+        in.close();
+        if (changed) {
+            write_user_runtime_env_atomic(lines);
+        }
+    }
+
     void propagate_display_env(const char* display_name) {
         if (!display_name || !*display_name) return;
         setenv("DISPLAY", display_name, 1);
         log::info("[XWayland] DISPLAY set to '{}' in compositor process.", display_name);
 
-        // 1. Atomically update /run/tinexus/env
+        // 1. Atomically update per-user $XDG_RUNTIME_DIR/tinexus/env (mode 0600)
         try {
-            std::filesystem::create_directories("/run/tinexus");
+            tinexus::common::RuntimePaths::ensure_runtime_dir();
+            const std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
             std::vector<std::string> lines;
-            std::ifstream in("/run/tinexus/env");
+            std::ifstream in(user_env);
             if (in.is_open()) {
                 std::string line;
                 while (std::getline(in, line)) {
@@ -3561,34 +3630,11 @@ private:
                 in.close();
             }
             lines.push_back(std::string("DISPLAY=") + display_name);
-
-            std::string tmp_path = "/run/tinexus/env.tmp";
-            std::ofstream out(tmp_path);
-            if (out.is_open()) {
-                for (const auto& l : lines) {
-                    out << l << "\n";
-                }
-                out.flush();
-                out.close();
-                int fd = open(tmp_path.c_str(), O_RDONLY);
-                if (fd >= 0) {
-                    fsync(fd);
-                    close(fd);
-                }
-                std::filesystem::rename(tmp_path, "/run/tinexus/env");
-                log::info("[XWayland] Propagated DISPLAY='{}' to /run/tinexus/env", display_name);
-            }
+            write_user_runtime_env_atomic(lines);
+            log::info("[XWayland] Propagated DISPLAY='{}' to {}", display_name, user_env);
         } catch (const std::exception& e) {
-            log::warn("[XWayland] Failed to write DISPLAY to /run/tinexus/env: {}", e.what());
+            log::warn("[XWayland] Failed to write DISPLAY to user runtime env: {}", e.what());
         }
-
-        try {
-            std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
-            std::ofstream uout(user_env, std::ios::app);
-            if (uout.is_open()) {
-                uout << "DISPLAY=" << display_name << "\n";
-            }
-        } catch (...) {}
 
         // 2. Propagate to systemd user manager via sd_bus SetEnvironment
         sd_bus* bus = nullptr;

@@ -176,6 +176,22 @@ if [ -f "$PROJECT_DIR/tools/tinexus-session-prep" ]; then
     cp -L "$PROJECT_DIR/tools/tinexus-session-prep" "$CORE_DIR/usr/bin/tinexus-session-prep"
     chmod 0755 "$CORE_DIR/usr/bin/tinexus-session-prep"
 fi
+for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
+    if [ -f "$PROJECT_DIR/tools/$sess_bin" ]; then
+        tr -d '\r' < "$PROJECT_DIR/tools/$sess_bin" > "$CORE_DIR/usr/bin/$sess_bin"
+        chmod 0755 "$CORE_DIR/usr/bin/$sess_bin"
+    fi
+done
+if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+    mkdir -p "$CORE_DIR/usr/lib/tinexus"
+    tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$CORE_DIR/usr/lib/tinexus/load-env.sh"
+    chmod 0755 "$CORE_DIR/usr/lib/tinexus/load-env.sh"
+fi
+if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+    mkdir -p "$CORE_DIR/usr/lib/tmpfiles.d"
+    tr -d '\r' < "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" > "$CORE_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+    chmod 0644 "$CORE_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+fi
 [ -f "$CORE_DIR/usr/bin/tinexus-serviced" ] || fatal "tinexus-serviced missing from $BIN_DIR"
 
 # Copy shared libraries
@@ -223,6 +239,9 @@ set -e
 if [ "$1" = "configure" ]; then
     if command -v ldconfig >/dev/null 2>&1; then
         ldconfig
+    fi
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create tinexus.conf >/dev/null 2>&1 || true
     fi
 fi
 exit 0

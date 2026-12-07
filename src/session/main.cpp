@@ -214,7 +214,7 @@ static void load_compositor_env_vars(const fs::path& runtime_dir) {
             }
         }
     };
-    apply_file("/run/tinexus/env");
+    apply_file("/run/tinexus/hardware.env");
     apply_file(runtime_dir / "env");
 }
 
@@ -378,7 +378,7 @@ int main(int argc, char* argv[]) {
         log::warn("[Session] Timeout waiting for /run/tinexus/display; proceeding with session startup.");
     }
 
-    // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated /run/tinexus/env
+    // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated user runtime env
     for (int i = 0; i < 40; ++i) {
         load_compositor_env_vars(runtime_dir);
         const char* xdisp = std::getenv("DISPLAY");

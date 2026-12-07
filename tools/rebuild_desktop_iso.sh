@@ -445,6 +445,16 @@ if [ -f /workspace/tools/tinexus-session-prep ]; then
     cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
 fi
+if [ -f /workspace/tools/tinexus-load-env ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tinexus
+    tr -d '\r' < /workspace/tools/tinexus-load-env > /mnt/rootfs/usr/lib/tinexus/load-env.sh
+    chmod 0755 /mnt/rootfs/usr/lib/tinexus/load-env.sh
+fi
+if [ -f /workspace/data/tmpfiles.d/tinexus.conf ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tmpfiles.d
+    tr -d '\r' < /workspace/data/tmpfiles.d/tinexus.conf > /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+    chmod 0644 /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+fi
 
 # 8b. tinexus-launcher
 info "Compiling tinexus-launcher via compile_launcher.sh..."

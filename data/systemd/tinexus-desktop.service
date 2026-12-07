@@ -10,7 +10,7 @@ Type=simple
 User=tinexus
 Group=tinexus
 
-EnvironmentFile=-/run/tinexus/env
+EnvironmentFile=-/run/tinexus/hardware.env
 Environment="WAYLAND_DISPLAY=wayland-0"
 Environment="XDG_RUNTIME_DIR=/run/user/1000"
 Environment="QT_ICON_THEME=Papirus"

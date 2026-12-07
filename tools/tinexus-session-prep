@@ -44,8 +44,9 @@ if command -v mountpoint >/dev/null 2>&1; then
         mount -t tmpfs -o "rw,nosuid,nodev,relatime,mode=0700,uid=$TARGET_UID,gid=$TARGET_GID,size=10%" tmpfs "/run/user/$TARGET_UID" 2>/dev/null || true
     fi
 fi
-chown "$TARGET_UID:$TARGET_GID" "/run/user/$TARGET_UID" /run/tinexus
+chown "$TARGET_UID:$TARGET_GID" "/run/user/$TARGET_UID"
 chmod 0700 "/run/user/$TARGET_UID"
+chown root:root /run/tinexus
 chmod 0755 /run/tinexus
 
 # Ensure unprivileged user namespaces are enabled for bwrap (glycin-svg) & browser sandboxes

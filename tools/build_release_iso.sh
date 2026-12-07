@@ -858,6 +858,16 @@ EOF_PROFILE
         mkdir -p "$ROOTFS_DIR/etc/udev/rules.d"
         cp -f "$PROJECT_DIR/data/udev/"*.rules "$ROOTFS_DIR/etc/udev/rules.d/" 2>/dev/null || true
     fi
+    if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/tmpfiles.d"
+        cp -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" "$ROOTFS_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+    fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/tinexus"
+        tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
+        chmod 0755 "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
+    fi
     if [ -d "$PROJECT_DIR/data/sysctl" ]; then
         mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
         cp -f "$PROJECT_DIR/data/sysctl/"*.conf "$ROOTFS_DIR/etc/sysctl.d/" 2>/dev/null || true

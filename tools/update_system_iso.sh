@@ -354,6 +354,16 @@ if [ -f "$PROJECT_DIR"/tools/tinexus-session-prep ]; then
     cp -f "$PROJECT_DIR"/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
 fi
+if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tinexus
+    tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > /mnt/rootfs/usr/lib/tinexus/load-env.sh
+    chmod 0755 /mnt/rootfs/usr/lib/tinexus/load-env.sh
+fi
+if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tmpfiles.d
+    tr -d '\r' < "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" > /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+    chmod 0644 /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+fi
 for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
     if [ -f "$PROJECT_DIR/tools/$sess_bin" ]; then
         tr -d '\r' < "$PROJECT_DIR/tools/$sess_bin" > "/mnt/rootfs/usr/bin/$sess_bin"

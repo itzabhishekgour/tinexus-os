@@ -1,0 +1,80 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Safe key=value environment loader for Tinexus shell wrappers (no eval, no '.')
+
+tinexus_load_env() {
+    _env_file="$1"
+    _expected_uid="${2:-0}"
+
+    [ -n "$_env_file" ] || return 0
+    if [ ! -e "$_env_file" ]; then
+        return 0
+    fi
+    if [ -L "$_env_file" ]; then
+        printf '[WARN] Refusing symlink env file: %s\n' "$_env_file" >&2
+        return 1
+    fi
+    if [ ! -f "$_env_file" ]; then
+        printf '[WARN] Refusing non-regular env file: %s\n' "$_env_file" >&2
+        return 1
+    fi
+
+    _actual_uid="$(stat -c '%u' "$_env_file" 2>/dev/null || echo '')"
+    if [ "$_actual_uid" != "$_expected_uid" ]; then
+        printf '[WARN] Refusing env file %s owned by uid %s (expected %s)\n' \
+            "$_env_file" "$_actual_uid" "$_expected_uid" >&2
+        return 1
+    fi
+
+    _mode_oct="$(stat -c '%a' "$_env_file" 2>/dev/null || echo '777')"
+    case "$_mode_oct" in
+        *[!0-7]*|"")
+            printf '[WARN] Refusing env file %s with unreadable mode\n' "$_env_file" >&2
+            return 1
+            ;;
+    esac
+    if [ $(( 0$_mode_oct & 022 )) -ne 0 ]; then
+        printf '[WARN] Refusing group/world-writable env file %s (mode %s)\n' \
+            "$_env_file" "$_mode_oct" >&2
+        return 1
+    fi
+
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        _line="${_line%$(printf '\r')}"
+        case "$_line" in
+            ""|"#"*) continue ;;
+            *"="*) ;;
+            *) continue ;;
+        esac
+
+        _key="${_line%%=*}"
+        _val="${_line#*=}"
+
+        # Reject dangerous or unallowlisted variable names explicitly
+        case "$_key" in
+            LD_*|PATH|IFS|BASH_ENV|ENV|SHELL|HOME)
+                printf '[WARN] Ignoring disallowed env key %s in %s\n' "$_key" "$_env_file" >&2
+                continue
+                ;;
+        esac
+
+        if ! printf '%s\n' "$_key" | grep -Eq '^(WLR_[A-Z0-9_]+|QT_[A-Z0-9_]+|MESA_[A-Z0-9_]+|LIBGL_[A-Z0-9_]+|EGL_[A-Z0-9_]+|GBM_[A-Z0-9_]+|VK_[A-Z0-9_]+|LIBVA_[A-Z0-9_]+|TINEXUS_[A-Z0-9_]+|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|LIBSEAT_BACKEND|DISPLAY|WAYLAND_DISPLAY)$'; then
+            printf '[WARN] Ignoring non-allowlisted env key %s in %s\n' "$_key" "$_env_file" >&2
+            continue
+        fi
+
+        # Strip at most one matching pair of surrounding quotes
+        case "$_val" in
+            \"*\")
+                _val="${_val#\"}"
+                _val="${_val%\"}"
+                ;;
+            \'*\')
+                _val="${_val#\'}"
+                _val="${_val%\'}"
+                ;;
+        esac
+
+        export "$_key=$_val"
+    done < "$_env_file"
+}

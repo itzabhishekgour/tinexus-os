@@ -1,11 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-if [ -f /run/tinexus/env ]; then
-    set -a
+if [ -r /usr/lib/tinexus/load-env.sh ]; then
     # shellcheck disable=SC1091
-    . /run/tinexus/env
-    set +a
+    . /usr/lib/tinexus/load-env.sh
+    tinexus_load_env /run/tinexus/hardware.env 0 || true
+    if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+        tinexus_load_env "$XDG_RUNTIME_DIR/tinexus/env" "$(id -u)" || true
+    fi
 fi
 
 export LIBSEAT_BACKEND="logind"
