@@ -2477,7 +2477,7 @@ void ShellBridge::launchApp(const QString& execCmd) {
     if (!env.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")) || env.value(QStringLiteral("QT_QPA_PLATFORMTHEME")).isEmpty()) {
         env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("qt5ct"));
     }
-    if (!fs::exists("/run/tinexus/safe_graphics_mode")) {
+    if (!fs::exists(tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode")) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
     }
     if (!env.contains(QStringLiteral("DISPLAY")) || !env.contains(QStringLiteral("WAYLAND_DISPLAY"))) {

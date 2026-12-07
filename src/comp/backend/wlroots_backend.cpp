@@ -654,15 +654,16 @@ public:
                 std::ofstream gf(tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
                 if (gf.is_open()) gf << gpu_label << "\n";
             }
+            const std::string safe_mode_path =
+                tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode";
             if (active_renderer_str == "pixman") {
-                std::ofstream sf("/run/tinexus/safe_graphics_mode");
+                std::ofstream sf(safe_mode_path);
                 if (sf.is_open()) {
                     sf << "1\n";
                 }
             } else {
                 std::error_code ec;
-                std::filesystem::remove("/run/tinexus/safe_graphics_mode", ec);
-                std::filesystem::remove(tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode", ec);
+                std::filesystem::remove(safe_mode_path, ec);
             }
         } catch (...) {}
 
