@@ -1147,6 +1147,15 @@ public:
                 if (m_xwayland_ready.link.next) { wl_list_remove(&m_xwayland_ready.link); m_xwayland_ready.link.next = nullptr; }
                 if (m_xwayland_new_surface.link.next) { wl_list_remove(&m_xwayland_new_surface.link); m_xwayland_new_surface.link.next = nullptr; }
                 for (auto& w : m_xwayland_surfaces) {
+                    if (!w) continue;
+                    if (w->surface_id != 0) {
+                        SurfaceManager::instance().remove_surface(w->surface_id);
+                        w->surface_id = 0;
+                    }
+                    if (w->frame && w->xsurface) {
+                        detach_xwayland_ssd_frame(w.get());
+                    }
+                    cleanup_foreign_toplevel_xwayland(w.get());
                     if (w->associate.link.next) { wl_list_remove(&w->associate.link); w->associate.link.next = nullptr; }
                     if (w->dissociate.link.next) { wl_list_remove(&w->dissociate.link); w->dissociate.link.next = nullptr; }
                     if (w->map.link.next) { wl_list_remove(&w->map.link); w->map.link.next = nullptr; }
