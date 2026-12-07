@@ -78,7 +78,7 @@ Why the **`-or-later`** in `GPL-2.0-or-later` is non-negotiable for Tinexus:
 
 ## 4. Open-Source vs. Binary Redistributable Audit
 
-- **Tinexus Repository Code (`src/`, `sdk/`, `protocols/`, `tools/`, `tests/`):** 100% open source (`GPL-2.0-or-later` + `Apache-2.0`), with vendored Public Domain / MIT headers (`stb_image.h`, `stb_truetype.h`) and MIT / HPND Wayland XML specifications (`xdg-shell.xml`, `wlr-*.xml`, `org-kde-kwin-blur.xml`).
+- **Tinexus Repository Code (`src/`, `sdk/`, `protocols/`, `tools/`, `tests/`):** 100% open source (`GPL-2.0-or-later` + `Apache-2.0`), with vendored Public Domain / MIT headers (`stb_image.h`, `stb_truetype.h`) and MIT / HPND / LGPL-2.1-or-later Wayland XML specifications (`xdg-shell.xml`, `wlr-*.xml`, `org-kde-kwin-blur.xml`).
 - **Build & Runtime Dependencies:** 100% open source (`wlroots`, `Qt 6`, `LayerShellQt`, `PolkitQt6`, `Mesa`, `Vulkan-Loader`, `OpenSSL`, `SQLite3`, `libvterm`, `Linux-PAM`, `systemd`, `PipeWire`, `BlueZ`, `NetworkManager`, `SDDM`, `Calamares`).
 - **Binary-Only Upstream Packages in `Tinexus-x86_64.iso`:**
   1. `linux-firmware` / `firmware-sof-signed` (Intel i915 GuC/HuC/DMC, SOF audio firmware, MediaTek/Realtek Wi-Fi firmware) -- redistributable non-free hardware microcode permitted by hardware vendors for Linux redistribution. Note: Ubuntu ships `linux-firmware` under `restricted`/upstream vendor firmware licenses (`WHENCE` file in `/usr/share/doc/linux-firmware/`). Must NOT be claimed as "GPL source code"; source tarballs in Ubuntu contain the binary blobs + vendor licenses.
@@ -157,7 +157,7 @@ Why the **`-or-later`** in `GPL-2.0-or-later` is non-negotiable for Tinexus:
 | `wlr-foreign-toplevel-management-unstable-v1.xml` | `protocols/wlr-foreign-toplevel-management-unstable-v1.xml` | Drives `tinexus-dock` running application indicators, activate/minimize actions, and Alt+Tab window tracking. | Ilia Bozhinov -- **HPND / MIT-style** | Retain `<copyright>` header. |
 | `wlr-data-control-unstable-v1.xml` | `protocols/wlr-data-control-unstable-v1.xml` | Powers `tinexus-clipd` background Wayland clipboard watcher. | Simon Ser, Ivan Molodetskikh -- **HPND / MIT-style** | Retain `<copyright>` header. |
 | `wlr-screencopy` (compositor-side `wlroots`) | Built-in `wlr_screencopy_v1.h` (`wlroots-0.19`) | Framebuffer capture protocol for `grim` / screen capture tools. | `wlroots` project -- **MIT** | Handled via system `libwlroots-0.19`; unused stale HTML placeholder removed from `protocols/`. |
-| `org-kde-kwin-blur.xml` | `protocols/org-kde-kwin-blur.xml` | Enables client-requested Dual-Kawase backdrop blur regions in `tinexus-comp` for `JellyFluid` surfaces. | Martin Grasslin, Marco Martin (KDE) + Tinexus Team -- **MIT / X11** | Retain `<copyright>` header. |
+| `org-kde-kwin-blur.xml` | `protocols/org-kde-kwin-blur.xml` | Enables client-requested Dual-Kawase backdrop blur regions in `tinexus-comp` for `JellyFluid` surfaces. | Martin Gräßlin, Marco Martin (KDE) -- **LGPL-2.1-or-later** | Retain `<copyright>` header (`LICENSES/LGPL-2.1-or-later.txt`). C code generated from this XML by `wayland-scanner` inherits this copyright and LGPL-2.1-or-later notice. |
 | `tinexus-global-shortcut-v1.xml`, `tinexus-shell-helper-v1.xml` | `protocols/tinexus-*-v1.xml` | First-party Tinexus compositor-to-shell shortcut and workspace event protocols. | Copyright 2026 Abhishek Gour -- **Apache-2.0** | Explicitly licensed Apache-2.0 in XML headers and `LICENSE`. |
 
 ### 5.8 Display Manager, Installer, Sandboxing & Session Services
