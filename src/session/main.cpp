@@ -489,7 +489,9 @@ int main(int argc, char* argv[]) {
             args.push_back("XDG_RUNTIME_DIR");
             args.push_back("DBUS_SESSION_BUS_ADDRESS");
             args.push_back("PULSE_SERVER");
-            args.push_back("GLYCIN_NO_SANDBOX");
+            if (tinexus::session::is_overlayfs_root() && std::getenv("GLYCIN_NO_SANDBOX")) {
+                args.push_back("GLYCIN_NO_SANDBOX");
+            }
             args.push_back("QT_QPA_PLATFORMTHEME");
             const char* gk_ctrl = std::getenv("GNOME_KEYRING_CONTROL");
             if (gk_ctrl && *gk_ctrl) args.push_back("GNOME_KEYRING_CONTROL");

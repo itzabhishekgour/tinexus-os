@@ -504,8 +504,8 @@ if [ -f "$PROJECT_DIR"/data/systemd/10-quiet-console.conf ]; then
     tr -d '\r' < "$PROJECT_DIR"/data/systemd/10-quiet-console.conf > /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
     chmod 0644 /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
 fi
-if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
-    printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+if [ -f /mnt/rootfs/etc/environment ]; then
+    sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
 fi
 if [ -f "$PROJECT_DIR"/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
     chroot /mnt/rootfs /bin/bash -c '

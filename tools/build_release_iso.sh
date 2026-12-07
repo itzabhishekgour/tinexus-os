@@ -641,8 +641,8 @@ EOF_SYSFF
     # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
     rm -f "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
-    if ! grep -q '^GLYCIN_NO_SANDBOX=' "$ROOTFS_DIR/etc/environment" 2>/dev/null; then
-        printf '\nGLYCIN_NO_SANDBOX=1\n' >> "$ROOTFS_DIR/etc/environment"
+    if [ -f "$ROOTFS_DIR/etc/environment" ]; then
+        sed -i '/^GLYCIN_NO_SANDBOX=/d' "$ROOTFS_DIR/etc/environment" 2>/dev/null || true
     fi
     if [ -f "$PROJECT_DIR/tools/tinexus-bwrap-shim" ] && [ -x "$ROOTFS_DIR/usr/bin/bwrap" ]; then
         chroot "$ROOTFS_DIR" env -i \

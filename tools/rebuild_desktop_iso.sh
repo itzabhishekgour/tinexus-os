@@ -783,8 +783,8 @@ EOF_TTYS0
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
     rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-    if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
-        printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+    if [ -f /mnt/rootfs/etc/environment ]; then
+        sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
     fi
     if [ -f /workspace/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
         chroot /mnt/rootfs /bin/bash -c '

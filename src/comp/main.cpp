@@ -15,6 +15,7 @@
 
 namespace {
 tinexus::comp::TinexusServer* g_server{nullptr};
+char g_crash_log_path[4096]{};
 
 void write_all_fd(int fd, const char* data, size_t len) noexcept {
     while (len > 0) {
@@ -58,14 +59,16 @@ void crash_signal_handler(int sig, siginfo_t* info, void* /*ucontext*/) {
     }
     ::backtrace_symbols_fd(frames, count, STDERR_FILENO);
 
-    int log_fd = ::open("/run/tinexus/comp_crash.log",
-                        O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (log_fd >= 0) {
-        if (len > 0) {
-            write_all_fd(log_fd, header, static_cast<size_t>(len));
+    if (g_crash_log_path[0] != '\0') {
+        int log_fd = ::open(g_crash_log_path,
+                            O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (log_fd >= 0) {
+            if (len > 0) {
+                write_all_fd(log_fd, header, static_cast<size_t>(len));
+            }
+            ::backtrace_symbols_fd(frames, count, log_fd);
+            ::close(log_fd);
         }
-        ::backtrace_symbols_fd(frames, count, log_fd);
-        ::close(log_fd);
     }
 
     std::signal(sig, SIG_DFL);
@@ -119,6 +122,12 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, signal_handler);
     std::signal(SIGHUP, signal_handler);
     std::signal(SIGPIPE, SIG_IGN);
+    if (tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+        const std::string crash_log = tinexus::common::RuntimePaths::get_runtime_dir() + "/comp_crash.log";
+        if (crash_log.size() < sizeof(g_crash_log_path)) {
+            std::memcpy(g_crash_log_path, crash_log.c_str(), crash_log.size() + 1);
+        }
+    }
     install_crash_handlers();
 
     tinexus::comp::TinexusServer server;

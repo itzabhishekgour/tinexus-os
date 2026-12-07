@@ -7,6 +7,8 @@
 
 namespace tinexus::session {
 
+bool is_overlayfs_root() noexcept;
+
 class EnvironmentBootstrapper {
 public:
     static EnvironmentBootstrapper& instance() noexcept;
