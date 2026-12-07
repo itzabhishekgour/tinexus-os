@@ -2558,7 +2558,8 @@ void ShellBridge::toggleLauncher() {
 void ShellBridge::onNotchCenterClicked() {
     tinexus::log::info("[Shell] Apps/Launcher trigger clicked -> toggling launcher");
     QLocalSocket socket;
-    socket.connectToServer(QStringLiteral("tinexus-launcher-single"));
+    socket.connectToServer(QString::fromStdString(
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single"));
     if (socket.waitForConnected(250)) {
         socket.write("toggle\n");
         socket.waitForBytesWritten(250);
