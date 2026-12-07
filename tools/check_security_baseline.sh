@@ -81,6 +81,15 @@ fi
 # 2. /run/tinexus directory & hardware.env
 check_root_nonwritable "/run/tinexus" "dir"
 check_root_nonwritable "/run/tinexus/hardware.env" "file"
+if [ -d "/run/tinexus" ]; then
+    nonroot_run_tinexus="$(find /run/tinexus ! -uid 0 2>/dev/null || true)"
+    if [ -n "$nonroot_run_tinexus" ]; then
+        fail "Non-root owned entries found inside /run/tinexus:"
+        printf '%s\n' "$nonroot_run_tinexus"
+    else
+        pass "All entries inside /run/tinexus are owned by root"
+    fi
+fi
 
 # 3. PAM tinexus-session must not use pam_permit on auth
 PAM_SESSION="/etc/pam.d/tinexus-session"
