@@ -4528,7 +4528,7 @@ private:
         // 1. First attempt to signal running launcher instance via local socket
         std::vector<std::string> candidates;
         candidates.push_back(tinexus::common::RuntimePaths::get_user_runtime_dir() + "/tinexus-launcher-single");
-        candidates.push_back("/tmp/tinexus-launcher-single");
+        candidates.push_back(tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single");
 
         for (const auto& sock_path : candidates) {
             int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
