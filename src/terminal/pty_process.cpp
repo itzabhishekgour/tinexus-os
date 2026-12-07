@@ -79,9 +79,10 @@ bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::str
         
         // If we get here, execvp failed. Write error to PTY before dying.
         const char* err_msg = "Failed to execute shell: ";
-        write(STDOUT_FILENO, err_msg, strlen(err_msg));
-        write(STDOUT_FILENO, shell_path.c_str(), shell_path.length());
-        write(STDOUT_FILENO, "\r\n", 2);
+        if (write(STDOUT_FILENO, err_msg, strlen(err_msg)) >= 0 &&
+            write(STDOUT_FILENO, shell_path.c_str(), shell_path.length()) >= 0) {
+            if (write(STDOUT_FILENO, "\r\n", 2) < 0) {}
+        }
         _exit(1);
     }
 

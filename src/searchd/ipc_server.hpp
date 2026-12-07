@@ -189,7 +189,8 @@ private:
         if (n != static_cast<ssize_t>(sizeof(ack_hdr))) return false;
         if (ack_hdr.payload_len > 0) {
             std::vector<uint8_t> ack_payload(ack_hdr.payload_len);
-            read(m_fd, ack_payload.data(), ack_hdr.payload_len);
+            ssize_t pn = read(m_fd, ack_payload.data(), ack_hdr.payload_len);
+            if (pn != static_cast<ssize_t>(ack_hdr.payload_len)) return false;
             return !ack_payload.empty() && ack_payload[0] == 1;
         }
         return true;

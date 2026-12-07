@@ -149,7 +149,9 @@ int LogindMimic::method_suspend(sd_bus_message* m, void* userdata, sd_bus_error*
 
     int fd = open("/sys/power/state", O_WRONLY);
     if (fd >= 0) {
-        write(fd, "mem", 3);
+        if (write(fd, "mem", 3) != 3) {
+            tinexus::log::error("LogindMimic: Failed to write 'mem' to /sys/power/state");
+        }
         close(fd);
     } else {
         tinexus::log::error("LogindMimic: Failed to open /sys/power/state");
