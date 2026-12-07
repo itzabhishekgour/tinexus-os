@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+// ============================================================================
+// DesktopEntryFilter.hpp — Unified Pure C++20 XDG .desktop Parser & Filter
+// ============================================================================
+// Shared by tinexus-shell (AppGridOverview), tinexus-launcher (Command
+// Palette), tinexus_indexer (tinexus-searchd), and DesktopEntryResolver.
+// Enforces Freedesktop Desktop Entry Spec filtering (Type=Application,
+// NoDisplay, Hidden, OnlyShowIn, NotShowIn, TryExec) plus platform service
+// binary/ID blocklisting so internal daemons/trays (e.g. tinexus-dock /
+// restintray) never surface as user-facing applications.
+// ============================================================================
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+#include <unordered_set>
+#include <vector>
+
+namespace tinexus::common::desktop {
+
+inline std::string to_lower(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    return out;
+}
+
+inline std::string_view trim_sv(std::string_view sv) {
+    size_t a = 0;
+    while (a < sv.size() && std::isspace(static_cast<unsigned char>(sv[a]))) {
+        ++a;
+    }
+    size_t b = sv.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(sv[b - 1]))) {
+        --b;
+    }
+    return sv.substr(a, b - a);
+}
+
+inline std::string trim(std::string_view sv) {
+    return std::string(trim_sv(sv));
+}
+
+inline std::string strip_desktop_suffix(std::string_view s) {
+    constexpr std::string_view kExt = ".desktop";
+    if (s.size() > kExt.size()) {
+        const std::string tail = to_lower(s.substr(s.size() - kExt.size()));
+        if (tail == kExt) {
+            return std::string(s.substr(0, s.size() - kExt.size()));
+        }
+    }
+    return std::string(s);
+}
+
+inline std::vector<std::string> split_semicolon(std::string_view sv, bool lowercase = false) {
+    std::vector<std::string> results;
+    size_t start = 0;
+    while (start <= sv.size()) {
+        size_t semi = sv.find(';', start);
+        std::string_view part = (semi == std::string_view::npos)
+            ? sv.substr(start)
+            : sv.substr(start, semi - start);
+        std::string cleaned = lowercase ? to_lower(trim_sv(part)) : trim(part);
+        if (!cleaned.empty()) {
+            results.push_back(std::move(cleaned));
+        }
+        if (semi == std::string_view::npos) {
+            break;
+        }
+        start = semi + 1;
+    }
+    return results;
+}
+
+inline bool list_contains_icase(std::string_view semi_list, std::string_view target) {
+    const std::string tgt = to_lower(trim_sv(target));
+    if (tgt.empty()) return false;
+    for (const auto& item : split_semicolon(semi_list, /*lowercase=*/true)) {
+        if (item == tgt) return true;
+    }
+    return false;
+}
+
+inline bool is_true_value(std::string_view val) {
+    const std::string low = to_lower(trim_sv(val));
+    return low == "true" || low == "1";
+}
+
+inline std::string clean_exec_field_codes(std::string_view raw_exec, bool keep_percent_escape = false) {
+    std::string out;
+    out.reserve(raw_exec.size());
+    for (size_t i = 0; i < raw_exec.size(); ++i) {
+        if (raw_exec[i] == '%' && i + 1 < raw_exec.size()) {
+            const char code = raw_exec[i + 1];
+            if (code == '%') {
+                out += keep_percent_escape ? "%%" : "%";
+                ++i;
+                continue;
+            }
+            if (code == 'f' || code == 'F' || code == 'u' || code == 'U' ||
+                code == 'i' || code == 'c' || code == 'k' || code == 'm' ||
+                code == 'd' || code == 'D' || code == 'n' || code == 'N' ||
+                code == 'v') {
+                ++i;
+                continue;
+            }
+        }
+        out.push_back(raw_exec[i]);
+    }
+    return trim(out);
+}
+
+inline std::string extract_exec_binary(std::string_view raw_exec) {
+    std::string cleaned;
+    cleaned.reserve(raw_exec.size());
+    for (char c : raw_exec) {
+        if (c != '"' && c != '\'') {
+            cleaned.push_back(c);
+        }
+    }
+    std::istringstream iss(cleaned);
+    std::string tok;
+    while (iss >> tok) {
+        const std::string low = to_lower(tok);
+        if (low == "env" || low == "sudo" || low == "pkexec" ||
+            low == "sh" || low == "/bin/sh" || low == "bash" || low == "/bin/bash" ||
+            low == "-c" || low == "-e") {
+            continue;
+        }
+        if (!low.empty() && low[0] == '-') continue;
+        if (tok.find('=') != std::string::npos) continue;
+        auto slash = low.find_last_of('/');
+        return (slash == std::string::npos) ? low : low.substr(slash + 1);
+    }
+    return {};
+}
+
+inline bool is_executable_available(std::string_view raw_bin) {
+    const std::string bin = trim(raw_bin);
+    if (bin.empty()) return false;
+    if (bin.find('/') != std::string::npos) {
+        return ::access(bin.c_str(), X_OK) == 0;
+    }
+    const char* path_env = std::getenv("PATH");
+    if (!path_env) path_env = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    std::stringstream ss(path_env);
+    std::string dir;
+    while (std::getline(ss, dir, ':')) {
+        if (dir.empty()) continue;
+        const std::string full = dir + "/" + bin;
+        if (::access(full.c_str(), X_OK) == 0) return true;
+    }
+    return false;
+}
+
+inline bool is_blocked_desktop_entry(std::string_view desktop_file_or_id,
+                                     std::string_view name = {},
+                                     std::string_view exec_line = {}) {
+    static const std::unordered_set<std::string> kBlockedIds = {
+        "tinexus-dock",
+        "restintray",
+        "io.tinexus.shell.dock",
+        "tinexus-shell",
+        "io.tinexus.shell",
+        "io.tinexus.shell.topbar",
+        "tinexus-launcher",
+        "io.tinexus.shell.launcher",
+        "tinexus-lock",
+        "tinexus-switch-login",
+        "tinexus-polkit-agent",
+        "tinexus-screencast-chooser",
+        "tinexus-wallpaper",
+        "tinexus-comp",
+        "tinexus-serviced",
+        "tinexus-app-installer",
+        "footclient",
+        "foot-server",
+        "org.freedesktop.xwayland",
+        "org.kde.kded6",
+        "org.kde.kiod6",
+        "org.kde.ksecretd",
+        "ktelnetservice6",
+        "python3.14"
+    };
+
+    static const std::unordered_set<std::string> kBlockedBins = {
+        "tinexus-dock",
+        "restintray",
+        "io.tinexus.shell.dock",
+        "tinexus-shell",
+        "tinexus-launcher",
+        "tinexus-lock",
+        "tinexus-switch-login",
+        "tinexus-polkit-agent",
+        "tinexus-screencast-chooser",
+        "tinexus-wallpaper",
+        "tinexus-comp",
+        "tinexus-serviced"
+    };
+
+    std::string id_norm = to_lower(trim_sv(desktop_file_or_id));
+    if (auto slash = id_norm.find_last_of('/'); slash != std::string::npos) {
+        id_norm = id_norm.substr(slash + 1);
+    }
+    id_norm = strip_desktop_suffix(id_norm);
+    if (!id_norm.empty() && kBlockedIds.contains(id_norm)) {
+        return true;
+    }
+
+    const std::string bin_norm = extract_exec_binary(exec_line);
+    if (!bin_norm.empty() && kBlockedBins.contains(bin_norm)) {
+        return true;
+    }
+
+    const std::string name_norm = to_lower(trim_sv(name));
+    if (name_norm == "restintray") {
+        return true;
+    }
+
+    return false;
+}
+
+struct ParsedDesktopEntry {
+    std::string desktop_id;
+    std::string desktop_file_name;
+    std::string name;
+    std::string generic_name;
+    std::string comment;
+    std::string exec;
+    std::string raw_exec;
+    std::string exec_key;
+    std::string try_exec;
+    std::string icon;
+    std::string type;
+    std::string only_show_in;
+    std::string not_show_in;
+    std::string wm_class;
+    std::string categories_raw;
+    std::vector<std::string> categories;
+    std::vector<std::string> keywords;
+    std::vector<std::string> aliases;
+    std::vector<std::string> mime_types;
+    bool        no_display{false};
+    bool        hidden{false};
+    bool        terminal{false};
+};
+
+struct DesktopFilterOptions {
+    bool        check_try_exec{true};
+    bool        allow_no_display{false};
+    bool        apply_blocklist{true};
+    bool        require_exec{true};
+    bool        keep_percent_escape_in_exec{false};
+    std::string desktop_env{"Tinexus"};
+};
+
+inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
+    const std::filesystem::path& path,
+    const DesktopFilterOptions& opts = {}) noexcept {
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        return std::nullopt;
+    }
+
+    ParsedDesktopEntry entry;
+    entry.desktop_id = path.stem().string();
+    entry.desktop_file_name = path.filename().string();
+
+    if (opts.apply_blocklist && is_blocked_desktop_entry(entry.desktop_file_name)) {
+        return std::nullopt;
+    }
+
+    bool in_desktop_entry = false;
+    std::string line;
+    while (std::getline(file, line)) {
+        const std::string_view sv = trim_sv(line);
+        if (sv.empty() || sv.front() == '#') {
+            continue;
+        }
+        if (sv.front() == '[') {
+            in_desktop_entry = (sv == "[Desktop Entry]");
+            continue;
+        }
+        if (!in_desktop_entry) {
+            continue;
+        }
+
+        const size_t eq = sv.find('=');
+        if (eq == std::string_view::npos) {
+            continue;
+        }
+        const std::string_view key = trim_sv(sv.substr(0, eq));
+        const std::string_view val = trim_sv(sv.substr(eq + 1));
+
+        if (key == "Name" && entry.name.empty()) {
+            entry.name = std::string(val);
+        } else if (key == "GenericName" && entry.generic_name.empty()) {
+            entry.generic_name = std::string(val);
+        } else if (key == "Comment" && entry.comment.empty()) {
+            entry.comment = std::string(val);
+        } else if (key == "Exec" && entry.raw_exec.empty()) {
+            entry.raw_exec = std::string(val);
+            entry.exec = clean_exec_field_codes(val, opts.keep_percent_escape_in_exec);
+            entry.exec_key = extract_exec_binary(entry.exec);
+        } else if (key == "TryExec" && entry.try_exec.empty()) {
+            entry.try_exec = std::string(val);
+        } else if (key == "Icon" && entry.icon.empty()) {
+            entry.icon = std::string(val);
+        } else if (key == "Type" && entry.type.empty()) {
+            entry.type = std::string(val);
+        } else if (key == "OnlyShowIn" && entry.only_show_in.empty()) {
+            entry.only_show_in = std::string(val);
+        } else if (key == "NotShowIn" && entry.not_show_in.empty()) {
+            entry.not_show_in = std::string(val);
+        } else if (key == "StartupWMClass" && entry.wm_class.empty()) {
+            entry.wm_class = std::string(val);
+        } else if (key == "Categories" && entry.categories_raw.empty()) {
+            entry.categories_raw = std::string(val);
+            entry.categories = split_semicolon(val);
+        } else if (key == "Keywords" && entry.keywords.empty()) {
+            entry.keywords = split_semicolon(val);
+        } else if ((key == "X-Tinexus-Aliases" || key == "Aliases") && entry.aliases.empty()) {
+            entry.aliases = split_semicolon(val);
+        } else if (key == "MimeType" && !val.empty()) {
+            auto parsed_mimes = split_semicolon(val, /*lowercase=*/true);
+            entry.mime_types.insert(entry.mime_types.end(),
+                                    std::make_move_iterator(parsed_mimes.begin()),
+                                    std::make_move_iterator(parsed_mimes.end()));
+        } else if (key == "NoDisplay") {
+            entry.no_display = is_true_value(val);
+        } else if (key == "Hidden") {
+            entry.hidden = is_true_value(val);
+        } else if (key == "Terminal") {
+            entry.terminal = is_true_value(val);
+        }
+    }
+
+    if (entry.hidden) {
+        return std::nullopt;
+    }
+    if (!opts.allow_no_display && entry.no_display) {
+        return std::nullopt;
+    }
+    if (entry.name.empty() || (opts.require_exec && entry.exec.empty())) {
+        return std::nullopt;
+    }
+    if (!entry.type.empty() && entry.type != "Application") {
+        return std::nullopt;
+    }
+    if (!opts.desktop_env.empty()) {
+        if (!entry.only_show_in.empty() && !list_contains_icase(entry.only_show_in, opts.desktop_env)) {
+            return std::nullopt;
+        }
+        if (!entry.not_show_in.empty() && list_contains_icase(entry.not_show_in, opts.desktop_env)) {
+            return std::nullopt;
+        }
+    }
+    if (opts.check_try_exec && !entry.try_exec.empty() && !is_executable_available(entry.try_exec)) {
+        return std::nullopt;
+    }
+    if (opts.apply_blocklist && is_blocked_desktop_entry(entry.desktop_file_name, entry.name, entry.exec)) {
+        return std::nullopt;
+    }
+
+    return entry;
+}
+
+inline std::vector<std::filesystem::path> standard_desktop_dirs() {
+    std::vector<std::filesystem::path> dirs;
+    if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
+        dirs.emplace_back(std::filesystem::path(xdg_home) / "applications");
+        dirs.emplace_back(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
+    } else if (const char* home = std::getenv("HOME"); home && *home) {
+        dirs.emplace_back(std::filesystem::path(home) / ".local/share/applications");
+        dirs.emplace_back(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
+    }
+    dirs.emplace_back("/var/lib/flatpak/exports/share/applications");
+    dirs.emplace_back("/usr/local/share/applications");
+    dirs.emplace_back("/usr/share/applications");
+    return dirs;
+}
+
+} // namespace tinexus::common::desktop

@@ -11,11 +11,12 @@ Window {
     id: hudWindow
 
     readonly property int itemCount: (typeof bridge !== "undefined" && bridge && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
-    readonly property int tileW: itemCount <= 5 ? 136 : 112
-    readonly property int tileH: 112
     readonly property int tileSpacing: 12
-    readonly property int cardWidth: Math.max(340, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 40)
-    readonly property int cardHeight: 196
+    readonly property int maxTileW: Math.max(112, Math.floor((Math.min(width, 1600) - 100 - Math.max(0, itemCount - 1) * tileSpacing) / Math.max(1, itemCount)))
+    readonly property int tileW: Math.min(itemCount <= 5 ? 196 : 156, maxTileW)
+    readonly property int tileH: 132
+    readonly property int cardWidth: Math.max(360, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 40)
+    readonly property int cardHeight: 216
     readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
@@ -204,47 +205,98 @@ Window {
                                 }
                             }
 
-                            // App Icon centered in card stage
-                            Image {
-                                id: tileIcon
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.verticalCenterOffset: 2
-                                width: 44
-                                height: 44
-                                sourceSize.width: 96
-                                sourceSize.height: 96
-                                fillMode: Image.PreserveAspectFit
-                                smooth: true
-                                source: (tileDelegate.modelData.iconUrl && tileDelegate.modelData.iconUrl.length > 0)
-                                        ? tileDelegate.modelData.iconUrl : ""
-                                visible: source.toString().length > 0 && status === Image.Ready
-                            }
+                            // Live Window Preview Stage (fallback to centered app icon when unavailable)
+                            Item {
+                                id: previewStage
+                                anchors.top: miniChrome.bottom
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: tileTitleFooter.top
+                                anchors.topMargin: 4
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                anchors.bottomMargin: 4
+                                clip: true
 
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.verticalCenterOffset: 2
-                                width: 44
-                                height: 44
-                                radius: 12
-                                visible: !tileIcon.visible
-                                color: tileDelegate.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
-                                border.color: hudWindow.pal.borderHairline
-                                border.width: 1
+                                readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && tileDelegate.modelData.windowId)
+                                                                    ? (bridge.thumbRevs[tileDelegate.modelData.windowId] || 0) : 0
+                                readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
 
-                                Text {
+                                Image {
+                                    id: tileThumb
+                                    anchors.fill: parent
+                                    asynchronous: false
+                                    cache: false
+                                    smooth: true
+                                    fillMode: Image.PreserveAspectFit
+                                    source: (previewStage.liveThumbRev > 0 && tileDelegate.modelData.windowId)
+                                            ? ("image://windowthumb/" + tileDelegate.modelData.windowId + "?rev=" + previewStage.liveThumbRev + "_" + previewStage.liveThumbEpoch)
+                                            : ""
+                                    visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                                }
+
+                                // Fallback centered App Icon when live preview is unavailable
+                                Image {
+                                    id: tileIcon
                                     anchors.centerIn: parent
-                                    text: tileDelegate.cardLabel.substring(0, 1).toUpperCase()
-                                    color: hudWindow.pal.textPrimary
-                                    font.family: "Inter"
-                                    font.pixelSize: 19
-                                    font.weight: Font.Bold
+                                    width: 44
+                                    height: 44
+                                    sourceSize.width: 96
+                                    sourceSize.height: 96
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    source: (tileDelegate.modelData.iconUrl && tileDelegate.modelData.iconUrl.length > 0)
+                                            ? tileDelegate.modelData.iconUrl : ""
+                                    visible: !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
+                                }
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 44
+                                    height: 44
+                                    radius: 12
+                                    visible: !tileThumb.visible && !tileIcon.visible
+                                    color: tileDelegate.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
+                                    border.color: hudWindow.pal.borderHairline
+                                    border.width: 1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: tileDelegate.cardLabel.substring(0, 1).toUpperCase()
+                                        color: hudWindow.pal.textPrimary
+                                        font.family: "Inter"
+                                        font.pixelSize: 19
+                                        font.weight: Font.Bold
+                                    }
+                                }
+
+                                // Corner App Badge over Live Preview
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 3
+                                    width: 22
+                                    height: 22
+                                    radius: 6
+                                    visible: tileThumb.visible && tileIcon.source.toString().length > 0
+                                    color: hudWindow.isDark ? Qt.rgba(16/255, 16/255, 18/255, 0.78) : Qt.rgba(1, 1, 1, 0.86)
+                                    border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                                    border.width: 1
+
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 3
+                                        sourceSize.width: 48
+                                        sourceSize.height: 48
+                                        fillMode: Image.PreserveAspectFit
+                                        source: tileIcon.source
+                                    }
                                 }
                             }
 
                             // Compact tile title footer
                             Text {
+                                id: tileTitleFooter
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom

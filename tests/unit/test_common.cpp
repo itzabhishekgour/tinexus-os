@@ -10,8 +10,10 @@
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/SingleInstance.hpp"
+#include "common/WindowThumbShm.hpp"
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -147,6 +149,35 @@ void test_runtime_paths_and_single_instance() {
     std::cout << "[PASS] test_runtime_paths_and_single_instance\n";
 }
 
+void test_window_thumb_shm() {
+    const std::string shmName = tinexus::common::shm::make_window_thumb_shm_name(::getpid()) + "-test";
+    tinexus::common::shm::WindowThumbShmWriter writer;
+    assert(writer.init(shmName));
+
+    constexpr uint16_t kW = 8;
+    constexpr uint16_t kH = 6;
+    std::vector<uint8_t> src(static_cast<size_t>(kW) * kH * 4u, 0xAB);
+    assert(writer.write_slot(0, 123456ULL, 7u, kW, kH, kW * 4u, src.data()));
+
+    tinexus::common::shm::WindowThumbShmReader reader;
+    assert(reader.open(shmName));
+
+    uint16_t rw = 0;
+    uint16_t rh = 0;
+    uint32_t rev = 0;
+    std::vector<uint8_t> dst;
+    assert(reader.read_window(123456ULL, rw, rh, rev, dst));
+    assert(rw == kW && rh == kH && rev == 7u);
+    assert(dst == src);
+
+    writer.clear_slot(0);
+    assert(!reader.read_window(123456ULL, rw, rh, rev, dst));
+
+    reader.close();
+    writer.close();
+    std::cout << "[PASS] test_window_thumb_shm\n";
+}
+
 int main() {
     tinexus::log::set_component_name("unit_tests");
     tinexus::log::info("Running unit test suite for tinexus_common...");
@@ -158,6 +189,7 @@ int main() {
     test_small_object_pool();
     test_string_interner();
     test_runtime_paths_and_single_instance();
+    test_window_thumb_shm();
 
     tinexus::log::info("All unit tests passed successfully!");
     return 0;

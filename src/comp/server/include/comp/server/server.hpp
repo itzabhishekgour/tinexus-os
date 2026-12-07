@@ -36,6 +36,7 @@ public:
     void notify_focused_window(const std::string& app_id, const std::string& title, bool is_focused, bool is_fullscreen);
     void notify_workspace_state();
     void notify_workspace_windows_state();
+    void notify_window_thumb_shm_info();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
     void notify_power_dialog_requested();
     void notify_clipboard_history_requested();

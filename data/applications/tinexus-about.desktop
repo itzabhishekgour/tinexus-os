@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=About Tinexus
+Comment=System Profiler and Hardware Specifications
+Exec=/usr/bin/tinexus-about
+Icon=tinexus-about
+Terminal=false
+Type=Application
+Categories=System;Core;

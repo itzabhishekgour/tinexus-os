@@ -163,39 +163,39 @@ Item {
                         scale: sliderMouseArea.pressed ? 1.08 : 1.0
                         Behavior on scale { SpringAnimation { spring: 6.5; damping: 0.72 } }
                     }
+                }
 
-                    MouseArea {
-                        id: sliderMouseArea
-                        anchors.fill: parent
-                        preventStealing: true
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                MouseArea {
+                    id: sliderMouseArea
+                    anchors.fill: parent
+                    preventStealing: true
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
 
-                        function applyFromMouse(mx) {
-                            var pad = 14
-                            var usable = Math.max(1, sliderTrack.width - pad * 2)
-                            var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
-                            var pct = Math.round(norm * 100)
-                            root.localVolume = pct
-                            if (typeof bridge !== "undefined") {
-                                bridge.volume = pct
-                            }
+                    function applyFromMouse(mx) {
+                        var pad = 14
+                        var usable = Math.max(1, sliderTrack.width - pad * 2)
+                        var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
+                        var pct = Math.round(norm * 100)
+                        root.localVolume = pct
+                        if (typeof bridge !== "undefined") {
+                            bridge.volume = pct
                         }
+                    }
 
-                        onPressed: function(mouse) {
-                            if (typeof bridge !== "undefined") bridge.beginVolumeDrag()
-                            applyFromMouse(mouse.x)
-                        }
-                        onPositionChanged: function(mouse) {
-                            if (pressed) applyFromMouse(mouse.x)
-                        }
-                        onReleased: function(mouse) {
-                            applyFromMouse(mouse.x)
-                            if (typeof bridge !== "undefined") bridge.endVolumeDrag()
-                        }
-                        onCanceled: {
-                            if (typeof bridge !== "undefined") bridge.endVolumeDrag()
-                        }
+                    onPressed: function(mouse) {
+                        if (typeof bridge !== "undefined") bridge.beginVolumeDrag()
+                        applyFromMouse(mouse.x)
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (pressed) applyFromMouse(mouse.x)
+                    }
+                    onReleased: function(mouse) {
+                        applyFromMouse(mouse.x)
+                        if (typeof bridge !== "undefined") bridge.endVolumeDrag()
+                    }
+                    onCanceled: {
+                        if (typeof bridge !== "undefined") bridge.endVolumeDrag()
                     }
                 }
             }

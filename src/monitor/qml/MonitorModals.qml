@@ -5,12 +5,13 @@
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
+import "../../common/qml"
 
 Item {
     id: modalsRoot
     required property var appWin
     anchors.fill: parent
-    z: 90
+    z: 200
 
     function blockedReasonText(procName, pid) {
         if (pid <= 1 || procName === "systemd" || procName === "init") {
@@ -54,35 +55,25 @@ Item {
     }
 
     // ── 1. Inspect Process Details Modal Sheet ─────────────────────
-    Rectangle {
+    BaseModal {
         id: inspectModal
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, appWin.isDark ? 0.60 : 0.35)
-        visible: monitorBridge.inspectModalOpen
-        z: 90
+        open: monitorBridge.inspectModalOpen
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 490)
+        cardHeight: Math.min(height - 32, 370)
+        cardRadius: 12
+        cardColor: appWin.pal.bgCard
+        cardBorderColor: appWin.pal.borderHairline
+        scrimOpacity: appWin.isDark ? 0.60 : 0.35
+        onCloseRequested: monitorBridge.closeInspectModal()
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: monitorBridge.inspectModalOpen
-            onClicked: monitorBridge.closeInspectModal()
-        }
-
-        Rectangle {
+        ColumnLayout {
             objectName: "inspectDialog"
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 490)
-            height: Math.min(parent.height - 32, 370)
-            radius: 12
-            color: appWin.pal.bgCard
-            border.color: appWin.pal.borderHairline
-            border.width: 1
-
-            MouseArea { anchors.fill: parent }
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 18
-                spacing: 12
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
 
                 RowLayout {
                     spacing: 10
@@ -248,17 +239,23 @@ Item {
                         }
                     }
                 }
-            }
         }
     }
 
     // ── 2. Safety Confirmation / Blocked Dialogs ───────────────────
-    Rectangle {
+    BaseModal {
         id: killModal
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, appWin.isDark ? 0.65 : 0.35)
-        visible: monitorBridge.killModalOpen
-        z: 100
+        open: monitorBridge.killModalOpen
+        darkMode: appWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 430)
+        cardHeight: Math.min(height - 32, killModalCol.implicitHeight + 40)
+        cardRadius: 12
+        cardColor: appWin.pal.bgCard
+        cardBorderColor: appWin.pal.borderHairline
+        scrimOpacity: appWin.isDark ? 0.65 : 0.35
+        onCloseRequested: monitorBridge.closeKillDialog()
 
         property bool strongWarnConfirmed: false
         Connections {
@@ -270,20 +267,9 @@ Item {
             }
         }
 
-        MouseArea { anchors.fill: parent; enabled: monitorBridge.killModalOpen }
-
-        Rectangle {
+        ColumnLayout {
+            id: killModalCol
             objectName: "killDialog"
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 430)
-            height: Math.min(parent.height - 32, killModalCol.implicitHeight + 40)
-            radius: 12
-            color: appWin.pal.bgCard
-            border.color: appWin.pal.borderHairline
-            border.width: 1
-
-            ColumnLayout {
-                id: killModalCol
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -476,7 +462,6 @@ Item {
                         }
                     }
                 }
-            }
         }
     }
 }

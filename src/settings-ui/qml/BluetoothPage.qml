@@ -520,34 +520,18 @@ ScrollView {
     }
 
     // ── Interactive BlueZ Agent Pairing Confirmation / PIN Modal ───────────
-    Popup {
+    BaseModal {
         id: pairPromptPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(400, Math.max(300, root.width - 40))
-        height: pairPromptCol.implicitHeight + 36
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape
-        visible: root.curPromptOpen
-        onOpened: {
-            pinInput.text = ""
-            if (root.curPromptMode === "pin" || root.curPromptMode === "passkey") {
-                pinInput.forceActiveFocus()
-            }
-        }
+        open: root.curPromptOpen
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        cardWidth: Math.min(400, Math.max(300, width - 40))
+        cardHeight: pairPromptCol.implicitHeight + 36
+        initialFocusItem: (root.curPromptMode === "pin" || root.curPromptMode === "passkey") ? pinInput : null
+        onOpened: pinInput.text = ""
+        onCloseRequested: if (typeof bridge !== "undefined") bridge.respondBluetoothPairing(false, "")
 
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34)
-        }
-
-        background: Rectangle {
-            color: root.pal.bgCard
-            radius: 14
-            border.color: root.pal.borderHairline
-            border.width: 1
-        }
-
-        contentItem: ColumnLayout {
+        ColumnLayout {
             id: pairPromptCol
             anchors.fill: parent
             anchors.margins: 18

@@ -77,10 +77,23 @@ Item {
     property string dragWindowId: ""
     property int dragSourceWsId: 0
     property int hoveredDropWsId: -1
+    property bool hoveredDropTrash: false
+    property bool trashDropping: false
+    property string pendingCloseWinId: ""
+    property real trashSwallowScale: 1.0
+    property real trashSwallowOpacity: 1.0
+    property real trashSwallowRotation: 0.0
+    property real trashPulseScale: 1.0
     property real dragGhostX: 0
     property real dragGhostY: 0
 
     function startAppDrag(name, icon, exec, gx, gy) {
+        trashSwallowAnim.stop();
+        trashDropping = false;
+        hoveredDropTrash = false;
+        trashSwallowScale = 1.0;
+        trashSwallowOpacity = 1.0;
+        trashSwallowRotation = 0.0;
         dragKind = "app";
         dragLabel = name || "";
         dragIcon = icon || "application-x-executable";
@@ -91,6 +104,12 @@ Item {
     }
 
     function startWindowDrag(windowId, title, icon, srcWsId, gx, gy) {
+        trashSwallowAnim.stop();
+        trashDropping = false;
+        hoveredDropTrash = false;
+        trashSwallowScale = 1.0;
+        trashSwallowOpacity = 1.0;
+        trashSwallowRotation = 0.0;
         dragKind = "window";
         dragLabel = title || "";
         dragIcon = icon || "application-x-executable";
@@ -105,6 +124,18 @@ Item {
     function updateDragPosition(gx, gy) {
         dragGhostX = gx;
         dragGhostY = gy;
+
+        if (dragKind === "window" && trashDropZone.visible) {
+            var tPt = trashDropZone.mapFromItem(root, gx, gy);
+            if (tPt.x >= -14 && tPt.x <= trashDropZone.width + 14 &&
+                tPt.y >= -14 && tPt.y <= trashDropZone.height + 14) {
+                hoveredDropTrash = true;
+                hoveredDropWsId = -1;
+                return;
+            }
+        }
+        hoveredDropTrash = false;
+
         var hitWs = -1;
         var bestZ = -1e9;
         for (var i = 0; i < spacesRepeater.count; ++i) {
@@ -124,10 +155,27 @@ Item {
     function finishDrag() {
         var kind = dragKind;
         var targetWs = hoveredDropWsId;
+        var droppedOnTrash = hoveredDropTrash;
         var execCmd = dragExec;
         var winId = dragWindowId;
         var srcWs = dragSourceWsId;
         dragMorphTimer.stop();
+
+        if (kind === "window" && droppedOnTrash && winId.length > 0) {
+            var targetPt = trashDropZone.mapToItem(root, trashDropZone.width / 2, trashDropZone.height / 2);
+            pendingCloseWinId = winId;
+            hoveredDropTrash = false;
+            hoveredDropWsId = -1;
+            dragExec = "";
+            dragSourceWsId = 0;
+            trashDropping = true;
+            trashSwallowToX.to = targetPt.x;
+            trashSwallowToY.to = targetPt.y;
+            trashSwallowAnim.restart();
+            trashPulseAnim.restart();
+            return;
+        }
+
         dragMorphActive = false;
         dragKind = "";
         dragLabel = "";
@@ -136,6 +184,7 @@ Item {
         dragWindowId = "";
         dragSourceWsId = 0;
         hoveredDropWsId = -1;
+        hoveredDropTrash = false;
 
         if (targetWs > 0 && typeof bridge !== "undefined" && bridge) {
             if (kind === "app" && execCmd.length > 0) {
@@ -149,9 +198,21 @@ Item {
 
     function cancelDrag() {
         dragMorphTimer.stop();
+        trashSwallowAnim.stop();
         dragMorphActive = false;
         dragKind = "";
+        dragLabel = "";
+        dragIcon = "";
+        dragExec = "";
+        dragWindowId = "";
+        dragSourceWsId = 0;
         hoveredDropWsId = -1;
+        hoveredDropTrash = false;
+        trashDropping = false;
+        pendingCloseWinId = "";
+        trashSwallowScale = 1.0;
+        trashSwallowOpacity = 1.0;
+        trashSwallowRotation = 0.0;
     }
 
     function syncStageToWorkspace() {
@@ -271,6 +332,83 @@ Item {
             if (root.dragKind === "window") {
                 root.dragMorphActive = true;
             }
+        }
+    }
+
+    // Smooth swallow-into-dustbin drop animation for closed windows
+    ParallelAnimation {
+        id: trashSwallowAnim
+        NumberAnimation {
+            id: trashSwallowToX
+            target: root
+            property: "dragGhostX"
+            duration: 210
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            id: trashSwallowToY
+            target: root
+            property: "dragGhostY"
+            duration: 210
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            target: root
+            property: "trashSwallowScale"
+            from: 1.0
+            to: 0.14
+            duration: 210
+            easing.type: Easing.InCubic
+        }
+        NumberAnimation {
+            target: root
+            property: "trashSwallowOpacity"
+            from: 1.0
+            to: 0.0
+            duration: 200
+            easing.type: Easing.InQuad
+        }
+        NumberAnimation {
+            target: root
+            property: "trashSwallowRotation"
+            from: 0.0
+            to: 14.0
+            duration: 210
+            easing.type: Easing.InQuad
+        }
+        onFinished: {
+            var closeId = root.pendingCloseWinId;
+            root.pendingCloseWinId = "";
+            root.dragMorphActive = false;
+            root.dragKind = "";
+            root.dragLabel = "";
+            root.dragIcon = "";
+            root.dragWindowId = "";
+            root.trashDropping = false;
+            root.trashSwallowScale = 1.0;
+            root.trashSwallowOpacity = 1.0;
+            root.trashSwallowRotation = 0.0;
+            if (closeId.length > 0 && typeof bridge !== "undefined" && bridge) {
+                bridge.closeWindow(closeId);
+            }
+        }
+    }
+
+    SequentialAnimation {
+        id: trashPulseAnim
+        NumberAnimation {
+            target: root
+            property: "trashPulseScale"
+            to: 1.18
+            duration: 110
+            easing.type: Easing.OutBack
+        }
+        NumberAnimation {
+            target: root
+            property: "trashPulseScale"
+            to: 1.0
+            duration: 180
+            easing.type: Easing.OutCubic
         }
     }
 
@@ -454,12 +592,12 @@ Item {
 
             Repeater {
                 id: spacesRepeater
-                model: root.workspaceCards
+                model: root.workspaceCards.length
 
                 delegate: Item {
                     id: spaceCard
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: (index >= 0 && index < root.workspaceCards.length) ? root.workspaceCards[index] : ({})
                     readonly property int wsId: modelData.wsId || (index + 1)
                     readonly property bool isCentered: index === root.stageIndex
                     readonly property bool isCurrent: root.currentWorkspaceId === wsId
@@ -648,6 +786,7 @@ Item {
                                 width: Math.max(60, Math.min(thumbFrame.width - x - 8, Math.round((modelData.normW || 0.48) * thumbFrame.width)))
                                 height: Math.max(44, Math.min(thumbFrame.height - y - 8, Math.round((modelData.normH || 0.56) * thumbFrame.height)))
                                 radius: 10
+                                clip: true
                                 opacity: beingDragged ? 0.32 : 0.96
                                 color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95)
                                 border.color: isFocusedWin
@@ -663,6 +802,7 @@ Item {
                                     anchors.right: parent.right
                                     height: Math.min(22, Math.max(12, Math.round(parent.height * 0.12)))
                                     radius: 8
+                                    z: 2
                                     color: isFocusedWin
                                            ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
                                            : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
@@ -682,7 +822,30 @@ Item {
                                     }
                                 }
 
-                                // Centered App Icon inside Mini-Window
+                                readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && miniWin.modelData.windowId)
+                                                                    ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
+                                readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
+
+                                // Live Window Surface Thumbnail
+                                Image {
+                                    id: miniThumbImg
+                                    anchors.top: miniTitleBar.bottom
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 2
+                                    z: 1
+                                    asynchronous: false
+                                    cache: false
+                                    smooth: true
+                                    fillMode: Image.PreserveAspectCrop
+                                    source: (miniWin.liveThumbRev > 0 && miniWin.modelData.windowId)
+                                            ? ("image://windowthumb/" + miniWin.modelData.windowId + "?rev=" + miniWin.liveThumbRev + "_" + miniWin.liveThumbEpoch)
+                                            : ""
+                                    visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                                }
+
+                                // Fallback Centered App Icon (when thumbnail unavailable)
                                 Image {
                                     anchors.centerIn: parent
                                     anchors.verticalCenterOffset: 6
@@ -692,6 +855,31 @@ Item {
                                     sourceSize.height: 96
                                     fillMode: Image.PreserveAspectFit
                                     source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
+                                    visible: !miniThumbImg.visible
+                                }
+
+                                // Corner App Badge over Live Preview
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 6
+                                    width: Math.max(18, Math.min(26, Math.round(Math.min(parent.width, parent.height) * 0.18)))
+                                    height: width
+                                    radius: 6
+                                    z: 3
+                                    visible: miniThumbImg.visible && miniWin.width >= 72
+                                    color: root.isDark ? Qt.rgba(16/255, 16/255, 18/255, 0.78) : Qt.rgba(1, 1, 1, 0.84)
+                                    border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                                    border.width: 1
+
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 3
+                                        sourceSize.width: 48
+                                        sourceSize.height: 48
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
+                                    }
                                 }
 
                                 // Mini-Window Drag Handle across Workspace Cards
@@ -699,12 +887,14 @@ Item {
                                     id: miniWinMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    preventStealing: true
                                     cursorShape: root.dragKind === "window" ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                                     property real pressRootX: 0
                                     property real pressRootY: 0
                                     property bool draggingWin: false
 
                                     onPressed: (mouse) => {
+                                        mouse.accepted = true;
                                         var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
                                         pressRootX = pt.x;
                                         pressRootY = pt.y;
@@ -1594,6 +1784,160 @@ Item {
         }
     }
 
+    // ── Bottom-Right Animated Dustbin Drop Zone (Close Dragged Window) ────
+    Item {
+        id: trashDropZone
+        readonly property bool isWindowDrag: root.dragKind === "window"
+        readonly property bool isActiveHot: root.hoveredDropTrash || root.trashDropping
+        readonly property color dangerRed: "#EF4444"
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 26
+        anchors.bottomMargin: 22
+        width: 72
+        height: 72
+        z: 190
+        opacity: root.dockSlideProgress * (root.dragKind === "app" ? 0.35 : 1.0)
+        scale: (isActiveHot ? 1.14 : (isWindowDrag ? 1.04 : 1.0)) * root.trashPulseScale
+        transform: Translate {
+            y: Math.round((1.0 - root.dockSlideProgress) * 96)
+        }
+        Behavior on scale { enabled: !trashPulseAnim.running; NumberAnimation { duration: 155; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
+        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+        JellyFluid {
+            anchors.fill: parent
+            materialType: "capsule"
+            cornerRadius: 22
+            blurAmount: 28
+            fluidOpacity: trashDropZone.isActiveHot ? 0.88 : (root.isDark ? 0.68 : 0.84)
+            shadowEnabled: trashDropZone.isActiveHot
+            topSpecularOpacity: root.isDark ? 0.16 : 0.44
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 22
+            color: trashDropZone.isActiveHot
+                   ? Qt.rgba(239/255, 68/255, 68/255, root.isDark ? 0.28 : 0.20)
+                   : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.08) : "transparent")
+            border.color: trashDropZone.isActiveHot
+                          ? trashDropZone.dangerRed
+                          : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.48) : root.pal.borderHairline)
+            border.width: trashDropZone.isActiveHot ? 2 : 1
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Behavior on border.color { ColorAnimation { duration: 140 } }
+        }
+
+        // Vector 2-Part Dustbin with Animated Hinged Lid
+        Item {
+            id: trashIconBox
+            anchors.centerIn: parent
+            width: 34
+            height: 36
+
+            readonly property color inkColor: trashDropZone.isActiveHot
+                                            ? (root.isDark ? "#FCA5A5" : "#DC2626")
+                                            : (trashDropZone.isWindowDrag
+                                               ? root.pal.textPrimary
+                                               : root.pal.textSecondary)
+
+            // Hinged Lid Assembly
+            Item {
+                id: trashLid
+                width: 30
+                height: 9
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: trashDropZone.isActiveHot ? 0 : 4
+                Behavior on y { NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
+
+                transform: Rotation {
+                    origin.x: 2
+                    origin.y: 8
+                    angle: trashDropZone.isActiveHot ? -38 : 0
+                    Behavior on angle { NumberAnimation { duration: 195; easing.type: Easing.OutBack; easing.overshoot: 1.5 } }
+                }
+
+                // Lid Top Handle
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 0
+                    width: 10
+                    height: 3.5
+                    radius: 1.75
+                    color: trashIconBox.inkColor
+                    Behavior on color { ColorAnimation { duration: 140 } }
+                }
+
+                // Lid Rim Bar
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 4
+                    width: 28
+                    height: 3.5
+                    radius: 1.75
+                    color: trashIconBox.inkColor
+                    Behavior on color { ColorAnimation { duration: 140 } }
+                }
+            }
+
+            // Bin Body
+            Rectangle {
+                id: trashBody
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 12
+                width: 22
+                height: 22
+                radius: 5
+                color: trashDropZone.isActiveHot
+                       ? Qt.rgba(239/255, 68/255, 68/255, 0.16)
+                       : "transparent"
+                border.color: trashIconBox.inkColor
+                border.width: 2.2
+                Behavior on border.color { ColorAnimation { duration: 140 } }
+                Behavior on color { ColorAnimation { duration: 140 } }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 3.5
+
+                    Repeater {
+                        model: 3
+                        Rectangle {
+                            width: 2
+                            height: 11
+                            radius: 1
+                            color: trashIconBox.inkColor
+                            Behavior on color { ColorAnimation { duration: 140 } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hover Tooltip Badge ("Drop to Close")
+        Rectangle {
+            visible: trashDropZone.isActiveHot
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 24
+            width: trashHintTxt.implicitWidth + 16
+            radius: 12
+            color: trashDropZone.dangerRed
+
+            Text {
+                id: trashHintTxt
+                anchors.centerIn: parent
+                text: "Close Window"
+                color: "#FFFFFF"
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
     // ── Floating Drag-and-Drop Ghost Overlay (Apps & Morphing Mini-Windows) ──
     Item {
         id: dragGhostOverlay
@@ -1605,11 +1949,13 @@ Item {
         width: showAsSquircle ? 72 : 138
         height: showAsSquircle ? 72 : 66
         z: 200
-        scale: showAsSquircle ? 1.0 : 0.98
+        scale: (showAsSquircle ? 1.0 : 0.98) * root.trashSwallowScale
+        opacity: root.trashSwallowOpacity
+        rotation: root.trashSwallowRotation
 
-        Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-        Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on width { enabled: !root.trashDropping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on height { enabled: !root.trashDropping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        Behavior on scale { enabled: !root.trashDropping; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
         Rectangle {
             id: dragGhostSurface

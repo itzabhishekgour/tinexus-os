@@ -18,6 +18,7 @@
 #include <QtQuick/QQuickWindow>
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
+#include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
 #include <common/RuntimePaths.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
@@ -49,9 +50,9 @@ LauncherBridge::LauncherBridge(QObject* parent)
     m_builtInApps = {
         LauncherItem{"Tinexus Terminal", "tinexus-terminal", "Default Wayland GPU Terminal", resolveIcon("tinexus-terminal", "utilities-terminal"), "App", true},
         LauncherItem{"Firefox", "env MOZ_ENABLE_WAYLAND=1 firefox", "Mozilla Firefox Web Browser", resolveIcon("firefox", "firefox"), "App", false},
-        LauncherItem{"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", resolveIcon("tinexus-files", "system-file-manager"), "App", false},
+        LauncherItem{"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", resolveIcon("tinexus-files", "tinexus-files"), "App", false},
         LauncherItem{"Tinexus Settings", "tinexus-settings-ui", "System Configuration & Control Center", resolveIcon("tinexus-settings-ui", "tinexus-settings"), "App", false},
-        LauncherItem{"Activity Monitor", "tinexus-monitor", "Platform Resource & Process Monitor", resolveIcon("tinexus-monitor", "utilities-system-monitor"), "App", false},
+        LauncherItem{"Activity Monitor", "tinexus-monitor", "Platform Resource & Process Monitor", resolveIcon("tinexus-monitor", "tinexus-monitor"), "App", false},
         LauncherItem{"Foot Terminal", "foot", "Wayland Lightweight Terminal Emulator", resolveIcon("foot", "utilities-terminal"), "App", false},
 
         // System Power & Session Actions
@@ -260,87 +261,65 @@ void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool vi
 void LauncherBridge::scanDesktopApps() {
     m_allApps = m_builtInApps;
 
-    QStringList appDirs;
-    const QByteArray xdgDataHome = qgetenv("XDG_DATA_HOME");
-    if (!xdgDataHome.isEmpty()) {
-        const QString xdgDir = QString::fromUtf8(xdgDataHome);
-        appDirs << (xdgDir + QStringLiteral("/applications"))
-                << (xdgDir + QStringLiteral("/flatpak/exports/share/applications"));
-    } else {
-        const QString home = QDir::homePath();
-        appDirs << (home + QStringLiteral("/.local/share/applications"))
-                << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"));
-    }
-    appDirs << QStringLiteral("/var/lib/flatpak/exports/share/applications")
-            << QStringLiteral("/usr/local/share/applications")
-            << QStringLiteral("/usr/share/applications");
+    namespace fs = std::filesystem;
+    std::unordered_set<std::string> seenCanonicalPaths;
+    const auto appDirs = tinexus::common::desktop::standard_desktop_dirs();
 
     for (const auto& dirPath : appDirs) {
-        QDir appsDir(dirPath);
-        if (!appsDir.exists()) continue;
+        std::error_code ec;
+        if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec)) continue;
 
-        const auto entries = appsDir.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files);
-        for (const auto& info : entries) {
-            QFile file(info.absoluteFilePath());
-            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        std::vector<fs::directory_entry> entries;
+        for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
+            if (!ec) entries.push_back(entry);
+        }
+        std::sort(entries.begin(), entries.end(),
+                  [](const fs::directory_entry& a, const fs::directory_entry& b) {
+                      const std::string fa = a.path().filename().string();
+                      const std::string fb = b.path().filename().string();
+                      const bool ta = fa.rfind("tinexus-", 0) == 0;
+                      const bool tb = fb.rfind("tinexus-", 0) == 0;
+                      if (ta != tb) return ta;
+                      return fa < fb;
+                  });
 
-            QString name, exec, icon, comment;
-            bool noDisplay = false;
-            bool hidden = false;
-            bool isDesktopEntry = false;
-            bool terminal = false;
+        for (const auto& entry : entries) {
+            if (!entry.is_regular_file(ec) || entry.path().extension() != ".desktop") continue;
 
-            QTextStream in(&file);
-            while (!in.atEnd()) {
-                QString line = in.readLine().trimmed();
-                if (line == QStringLiteral("[Desktop Entry]")) {
-                    isDesktopEntry = true;
-                    continue;
-                }
-                if (line.startsWith(QLatin1Char('['))) {
-                    isDesktopEntry = false;
-                }
-                if (!isDesktopEntry) continue;
+            std::error_code canonEc;
+            const fs::path canon = fs::canonical(entry.path(), canonEc);
+            const std::string canonStr = canonEc ? entry.path().string() : canon.string();
+            if (!seenCanonicalPaths.insert(canonStr).second) continue;
 
-                if (line.startsWith(QStringLiteral("Name=")) && name.isEmpty()) {
-                    name = line.mid(5).trimmed();
-                } else if (line.startsWith(QStringLiteral("Exec=")) && exec.isEmpty()) {
-                    exec = line.mid(5).trimmed();
-                    exec.remove(QRegularExpression(QStringLiteral("%[a-zA-Z]")));
-                    exec = exec.trimmed();
-                } else if (line.startsWith(QStringLiteral("Icon=")) && icon.isEmpty()) {
-                    icon = line.mid(5).trimmed();
-                } else if (line.startsWith(QStringLiteral("Comment=")) && comment.isEmpty()) {
-                    comment = line.mid(8).trimmed();
-                } else if (line.startsWith(QStringLiteral("Terminal=true"))) {
-                    terminal = true;
-                } else if (line.startsWith(QStringLiteral("NoDisplay=true")) || line == QStringLiteral("NoDisplay=1")) {
-                    noDisplay = true;
-                } else if (line.startsWith(QStringLiteral("Hidden=true")) || line == QStringLiteral("Hidden=1")) {
-                    hidden = true;
+            auto parsed = tinexus::common::desktop::parse_desktop_entry(entry.path());
+            if (!parsed) continue;
+
+            const QString name = QString::fromStdString(parsed->name);
+            const QString exec = QString::fromStdString(parsed->exec);
+            const QString icon = parsed->icon.empty()
+                ? QStringLiteral("application-x-executable")
+                : QString::fromStdString(parsed->icon);
+            const QString comment = parsed->comment.empty()
+                ? QStringLiteral("Application")
+                : QString::fromStdString(parsed->comment);
+
+            bool duplicate = false;
+            for (const auto& app : m_allApps) {
+                if (app.name.compare(name, Qt::CaseInsensitive) == 0 ||
+                    app.exec.compare(exec, Qt::CaseInsensitive) == 0) {
+                    duplicate = true;
+                    break;
                 }
             }
-
-            if (!noDisplay && !hidden && !name.isEmpty() && !exec.isEmpty()) {
-                // Check if already in list
-                bool duplicate = false;
-                for (const auto& app : m_allApps) {
-                    if (app.name.compare(name, Qt::CaseInsensitive) == 0 ||
-                        app.exec.compare(exec, Qt::CaseInsensitive) == 0) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) {
-                    m_allApps.push_back(LauncherItem{
-                        name,
-                        exec,
-                        comment.isEmpty() ? QStringLiteral("Application") : comment,
-                        icon.isEmpty() ? QStringLiteral("application-x-executable") : icon,
-                        QStringLiteral("App"),
-                        terminal
-                    });
-                }
+            if (!duplicate) {
+                m_allApps.push_back(LauncherItem{
+                    name,
+                    exec,
+                    comment,
+                    icon,
+                    QStringLiteral("App"),
+                    parsed->terminal
+                });
             }
         }
     }
@@ -753,7 +732,7 @@ void LauncherBridge::refreshResults() {
         calcItem.name = QString::fromStdString(oss.str());
         calcItem.exec = calcItem.name;
         calcItem.description = QStringLiteral("Calculation: ") + trimmed;
-        calcItem.icon = QStringLiteral("accessories-calculator");
+        calcItem.icon = QStringLiteral("tinexus-calc");
         calcItem.kind = QStringLiteral("Calculator");
         calcItem.isTerminal = false;
         m_results.push_back(calcItem);

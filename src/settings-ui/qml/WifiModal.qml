@@ -4,25 +4,19 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "../../common/qml"
 
-Rectangle {
+BaseModal {
     id: root
     property bool modalOpen: false
     readonly property bool isOtherNetwork: targetSsid.length === 0
-    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
-    readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    opacity: modalOpen ? 1.0 : 0.0
-    visible: opacity > 0.01 || modalOpen
-    z: 200
-    color: Qt.rgba(0, 0, 0, isDark ? 0.62 : 0.36)
-    Behavior on opacity {
-        NumberAnimation {
-            duration: root.modalOpen ? 160 : 110
-            easing.type: root.modalOpen ? Easing.OutCubic : Easing.InCubic
-        }
-    }
-
     property string targetSsid: ""
+
+    open: modalOpen
+    z: 200
+    scrimOpacity: isDark ? 0.62 : 0.36
+    cardWidth: Math.min(390, Math.max(300, width - 40))
+    cardHeight: modalCol.implicitHeight + 40
+    initialFocusItem: isOtherNetwork ? ssidInput : passwordInput
+    onCloseRequested: root.closeModal()
 
     function openModal(ssid) {
         targetSsid = ssid || ""
@@ -30,10 +24,6 @@ Rectangle {
         passwordInput.text = ""
         modalOpen = true
         console.log("[Qt6-Settings-UI] >>> ACTION: WifiModal.openModal() invoked for SSID: \"" + targetSsid + "\"")
-        Qt.callLater(function() {
-            if (targetSsid.length === 0) ssidInput.forceActiveFocus()
-            else passwordInput.forceActiveFocus()
-        })
     }
 
     function closeModal() {
@@ -42,52 +32,11 @@ Rectangle {
         targetSsid = ""
     }
 
-    Keys.onEscapePressed: if (root.modalOpen) root.closeModal()
-
-    // Full-screen Scrim Blocker
-    MouseArea {
+    ColumnLayout {
+        id: modalCol
         anchors.fill: parent
-        visible: root.modalOpen
-        enabled: root.modalOpen
-        hoverEnabled: true
-        acceptedButtons: Qt.AllButtons
-        onClicked: root.closeModal()
-        onWheel: (wheel) => { wheel.accepted = true }
-    }
-
-    // Modal Card
-    Rectangle {
-        anchors.centerIn: parent
-        width: Math.min(390, Math.max(300, root.width - 40))
-        height: modalCol.implicitHeight + 40
-        radius: 14
-        color: root.pal.bgCard
-        border.color: root.pal.borderHairline
-        border.width: 1
-        scale: root.modalOpen ? 1.0 : 0.95
-        Behavior on scale {
-            NumberAnimation {
-                duration: root.modalOpen ? 160 : 110
-                easing.type: root.modalOpen ? Easing.OutCubic : Easing.InCubic
-            }
-        }
-
-        // Card Blocker
-        MouseArea {
-            anchors.fill: parent
-            visible: root.modalOpen
-            enabled: root.modalOpen
-            hoverEnabled: true
-            acceptedButtons: Qt.AllButtons
-            onClicked: {}
-            onWheel: (wheel) => { wheel.accepted = true }
-        }
-
-        ColumnLayout {
-            id: modalCol
-            anchors.fill: parent
-            anchors.margins: 20
-            spacing: 12
+        anchors.margins: 20
+        spacing: 12
 
             RowLayout {
                 Layout.fillWidth: true
@@ -296,4 +245,3 @@ Rectangle {
             }
         }
     }
-}

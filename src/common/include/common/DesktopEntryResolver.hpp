@@ -10,6 +10,7 @@
 // ============================================================================
 
 #include <common/AppId.hpp>
+#include <common/DesktopEntryFilter.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -48,17 +49,7 @@ public:
         m_by_key.clear();
         m_loaded = true;
 
-        std::vector<std::filesystem::path> dirs;
-        if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
-            dirs.emplace_back(std::filesystem::path(xdg_home) / "applications");
-            dirs.emplace_back(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
-        } else if (const char* home = std::getenv("HOME"); home && *home) {
-            dirs.emplace_back(std::filesystem::path(home) / ".local/share/applications");
-            dirs.emplace_back(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
-        }
-        dirs.emplace_back("/var/lib/flatpak/exports/share/applications");
-        dirs.emplace_back("/usr/local/share/applications");
-        dirs.emplace_back("/usr/share/applications");
+        const std::vector<std::filesystem::path> dirs = desktop::standard_desktop_dirs();
 
         std::error_code ec;
         for (const auto& dir : dirs) {
@@ -124,6 +115,7 @@ public:
         std::unordered_map<std::string, bool> seen;
         for (const auto& entry : m_entries) {
             if (entry.no_display || entry.exec.empty()) continue;
+            if (desktop::is_blocked_desktop_entry(entry.desktop_file_name, entry.name, entry.exec)) continue;
             if (seen.contains(entry.desktop_id)) continue;
 
             bool matched_exact = false;
@@ -166,6 +158,7 @@ public:
         std::unordered_map<std::string, bool> seen;
         for (const auto& entry : m_entries) {
             if (entry.no_display || entry.exec.empty()) continue;
+            if (desktop::is_blocked_desktop_entry(entry.desktop_file_name, entry.name, entry.exec)) continue;
             if (seen.contains(entry.desktop_id)) continue;
             seen[entry.desktop_id] = true;
             out.push_back(entry);
@@ -180,116 +173,42 @@ private:
     DesktopEntryResolver() = default;
 
     static std::string to_lower(std::string_view s) {
-        std::string out;
-        out.reserve(s.size());
-        for (char ch : s) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        return out;
+        return desktop::to_lower(s);
     }
 
     static std::string trim(std::string_view s) {
-        size_t a = 0;
-        while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-        size_t b = s.size();
-        while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
-        return std::string(s.substr(a, b - a));
+        return desktop::trim(s);
     }
 
     static std::string strip_desktop_suffix(std::string_view s) {
-        constexpr std::string_view kExt = ".desktop";
-        if (s.size() > kExt.size() && s.compare(s.size() - kExt.size(), kExt.size(), kExt) == 0) {
-            return std::string(s.substr(0, s.size() - kExt.size()));
-        }
-        return std::string(s);
-    }
-
-    static std::string clean_exec(std::string_view raw) {
-        std::string out;
-        out.reserve(raw.size());
-        for (size_t i = 0; i < raw.size(); ++i) {
-            if (raw[i] == '%' && i + 1 < raw.size()) {
-                ++i;
-                continue;
-            }
-            out.push_back(raw[i]);
-        }
-        return trim(out);
+        return desktop::strip_desktop_suffix(s);
     }
 
     static std::string extract_binary_name(std::string_view exec_line) {
-        std::string tok;
-        std::vector<std::string> tokens;
-        for (char ch : exec_line) {
-            if (std::isspace(static_cast<unsigned char>(ch))) {
-                if (!tok.empty()) {
-                    tokens.push_back(tok);
-                    tok.clear();
-                }
-            } else {
-                tok.push_back(ch);
-            }
-        }
-        if (!tok.empty()) tokens.push_back(tok);
-
-        for (size_t i = 0; i < tokens.size(); ++i) {
-            const std::string& t = tokens[i];
-            if (t == "env" || t == "sudo" || t == "-E") continue;
-            if (t.find('=') != std::string::npos) continue;
-            if (!t.empty() && t[0] == '-') continue;
-            auto slash = t.rfind('/');
-            return to_lower(slash == std::string::npos ? t : t.substr(slash + 1));
-        }
-        return {};
+        return desktop::extract_exec_binary(exec_line);
     }
 
     static std::optional<DesktopEntryInfo> parse_file(const std::filesystem::path& path) {
-        std::ifstream f(path);
-        if (!f.is_open()) return std::nullopt;
+        desktop::DesktopFilterOptions opts;
+        opts.check_try_exec = false;
+        opts.allow_no_display = true;
+        opts.apply_blocklist = false;
+        opts.require_exec = false;
 
-        DesktopEntryInfo info;
-        info.desktop_id = path.stem().string();
-        info.desktop_file_name = path.filename().string();
-        bool in_desktop_entry = false;
-        bool hidden = false;
-        std::string type;
-        std::string line;
-
-        while (std::getline(f, line)) {
-            std::string t = trim(line);
-            if (t.empty() || t[0] == '#') continue;
-            if (t.front() == '[') {
-                in_desktop_entry = (t == "[Desktop Entry]");
-                continue;
-            }
-            if (!in_desktop_entry) continue;
-
-            auto eq = t.find('=');
-            if (eq == std::string::npos) continue;
-            const std::string key = trim(t.substr(0, eq));
-            const std::string val = trim(t.substr(eq + 1));
-
-            if (key == "Type") type = val;
-            else if (key == "Hidden") hidden = (val == "true" || val == "1");
-            else if (key == "NoDisplay") info.no_display = (val == "true" || val == "1");
-            else if (key == "Name" && info.name.empty()) info.name = val;
-            else if (key == "Icon" && info.icon.empty()) info.icon = val;
-            else if (key == "Exec" && info.exec.empty()) info.exec = clean_exec(val);
-            else if (key == "StartupWMClass" && info.wm_class.empty()) info.wm_class = val;
-            else if (key == "MimeType" && !val.empty()) {
-                size_t start = 0;
-                while (start < val.size()) {
-                    size_t semi = val.find(';', start);
-                    std::string token = (semi == std::string::npos) ? val.substr(start) : val.substr(start, semi - start);
-                    token = to_lower(trim(token));
-                    if (!token.empty()) info.mime_types.push_back(std::move(token));
-                    if (semi == std::string::npos) break;
-                    start = semi + 1;
-                }
-            }
-        }
-
-        if (hidden || type != "Application" || info.name.empty()) {
+        auto parsed = desktop::parse_desktop_entry(path, opts);
+        if (!parsed || parsed->type != "Application") {
             return std::nullopt;
         }
+
+        DesktopEntryInfo info;
+        info.desktop_id = std::move(parsed->desktop_id);
+        info.desktop_file_name = std::move(parsed->desktop_file_name);
+        info.name = std::move(parsed->name);
+        info.icon = std::move(parsed->icon);
+        info.exec = std::move(parsed->exec);
+        info.wm_class = std::move(parsed->wm_class);
+        info.mime_types = std::move(parsed->mime_types);
+        info.no_display = parsed->no_display;
         return info;
     }
 

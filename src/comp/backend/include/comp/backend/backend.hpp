@@ -41,7 +41,10 @@ public:
     virtual bool restore_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool minimize_window_by_app_id(const std::string& app_id) noexcept { return false; }
     virtual bool move_window_to_workspace(uint64_t /*window_id*/, uint32_t /*target_workspace_id*/) noexcept { return false; }
+    virtual bool close_window_by_id(uint64_t /*window_id*/) noexcept { return false; }
     virtual void fill_workspace_windows_payload(tinexus::ipcd::protocol::WorkspaceWindowsPayload& /*out*/) const noexcept {}
+    virtual std::string get_thumb_shm_name() const noexcept { return {}; }
+    virtual void refresh_window_thumbnails(bool /*force*/) noexcept {}
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }
     virtual bool toggle_launcher() noexcept { return false; }
     virtual void update_dock_icon_position(const std::string& app_id, int32_t x, int32_t y,

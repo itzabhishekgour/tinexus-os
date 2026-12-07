@@ -371,9 +371,17 @@ fi
 if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.svg" ]; then
     cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.svg" "$DESK_DIR/usr/share/icons/hicolor/scalable/apps/tinexus-logo.svg"
 fi
-if [ -f "$PROJECT_DIR/assets/icons/tinexus-settings.svg" ]; then
-    cp -L "$PROJECT_DIR/assets/icons/tinexus-settings.svg" "$DESK_DIR/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg"
+if ls "$PROJECT_DIR"/assets/icons/tinexus-*.png >/dev/null 2>&1; then
+    mkdir -p "$DESK_DIR/usr/share/tinexus/icons" "$DESK_DIR/usr/share/pixmaps"
+    cp -L "$PROJECT_DIR"/assets/icons/tinexus-*.png "$DESK_DIR/usr/share/tinexus/icons/"
+    cp -L "$PROJECT_DIR"/assets/icons/tinexus-*.png "$DESK_DIR/usr/share/pixmaps/"
 fi
+for isz in 256x256 128x128 64x64 48x48; do
+    if [ -d "$PROJECT_DIR/assets/icons/apps/$isz" ]; then
+        mkdir -p "$DESK_DIR/usr/share/icons/hicolor/$isz/apps"
+        cp -L "$PROJECT_DIR/assets/icons/apps/$isz/"tinexus-*.png "$DESK_DIR/usr/share/icons/hicolor/$isz/apps/" 2>/dev/null || true
+    fi
+done
 if [ -d "$PROJECT_DIR/assets/icons/status" ]; then
     mkdir -p "$DESK_DIR/usr/share/tinexus/icons/status"
     cp -L "$PROJECT_DIR"/assets/icons/status/*.svg "$DESK_DIR/usr/share/tinexus/icons/status/" 2>/dev/null || true

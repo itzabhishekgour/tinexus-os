@@ -286,101 +286,69 @@ ApplicationWindow {
     // ── Wi-Fi Password Modal ───────────────────────────────────────────────
     WifiModal {
         id: wifiModal
-        anchors.fill: parent
         z: 200
     }
 
     // ── Native Tinexus Wallpaper Picker Modal ──────────────────────────────
     WallpaperPickerModal {
         id: wallpaperPickerModal
-        anchors.fill: parent
         z: 205
     }
 
     // ── System Report Sheet Modal ──────────────────────────────────────────
-    Rectangle {
+    BaseModal {
         id: reportModal
-        anchors.fill: parent
-        opacity: window.reportOpen ? 1.0 : 0.0
-        visible: opacity > 0.01 || window.reportOpen
-        color: Qt.rgba(0, 0, 0, 0.62)
-        z: 98
-        Behavior on opacity {
-            NumberAnimation {
-                duration: window.reportOpen ? 160 : 110
-                easing.type: window.reportOpen ? Easing.OutCubic : Easing.InCubic
-            }
-        }
+        open: window.reportOpen
+        z: 210
+        scrimOpacity: 0.62
+        cardWidth: Math.min(width - 64, 580)
+        cardHeight: Math.min(height - 64, 420)
+        cardRadius: 12
+        onCloseRequested: window.reportOpen = false
 
-        MouseArea {
+        ColumnLayout {
             anchors.fill: parent
-            visible: window.reportOpen
-            enabled: window.reportOpen
-            onClicked: window.reportOpen = false
-        }
+            anchors.margins: 18
+            spacing: 12
 
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 64, 580)
-            height: Math.min(parent.height - 64, 420)
-            radius: 12
-            color: window.pal.bgCard
-            border.color: window.pal.borderHairline
-            border.width: 1
-            scale: window.reportOpen ? 1.0 : 0.96
-            Behavior on scale {
-                NumberAnimation {
-                    duration: window.reportOpen ? 160 : 110
-                    easing.type: window.reportOpen ? Easing.OutCubic : Easing.InCubic
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "System Diagnostic Report"
+                    color: window.pal.textPrimary
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    Layout.fillWidth: true
+                }
+                TinexusButton {
+                    text: "Copy Report"
+                    primary: true
+                    onClicked: bridge.copySystemReport()
+                }
+                TinexusButton {
+                    text: "Close"
+                    onClicked: window.reportOpen = false
                 }
             }
 
-            MouseArea { anchors.fill: parent; visible: window.reportOpen; enabled: window.reportOpen }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: 8
+                color: window.pal.bgCanvas
+                border.color: window.pal.borderHairline
+                border.width: 1
 
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 18
-                spacing: 12
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "System Diagnostic Report"
+                ScrollView {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    TextArea {
+                        text: bridge.systemReportText
+                        readOnly: true
                         color: window.pal.textPrimary
-                        font.pixelSize: 15
-                        font.weight: Font.DemiBold
-                        Layout.fillWidth: true
-                    }
-                    TinexusButton {
-                        text: "Copy Report"
-                        primary: true
-                        onClicked: bridge.copySystemReport()
-                    }
-                    TinexusButton {
-                        text: "Close"
-                        onClicked: window.reportOpen = false
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    radius: 8
-                    color: window.pal.bgCanvas
-                    border.color: window.pal.borderHairline
-                    border.width: 1
-
-                    ScrollView {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        TextArea {
-                            text: bridge.systemReportText
-                            readOnly: true
-                            color: window.pal.textPrimary
-                            font.family: "JetBrains Mono"
-                            font.pixelSize: 11
-                            background: null
-                        }
+                        font.family: "JetBrains Mono"
+                        font.pixelSize: 11
+                        background: null
                     }
                 }
             }

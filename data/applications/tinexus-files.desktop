@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Files
+Comment=Tinexus File Manager
+Exec=/usr/bin/tinexus-files
+Icon=tinexus-files
+Terminal=false
+Type=Application
+Categories=System;Utility;Core;

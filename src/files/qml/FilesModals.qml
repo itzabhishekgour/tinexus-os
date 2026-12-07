@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Item {
     id: modalsRoot
@@ -14,17 +15,23 @@ Item {
     property alias renameInput: renameInput
 
     anchors.fill: parent
-    z: 110
+    z: 300
 
     // ── 3A. QuickLook Preview Modal (Space) ─────────────────────────
-    Rectangle {
+    BaseModal {
         id: quickLookModal
-        opacity: appWin.quickLookVisible ? 1.0 : 0.0
-        visible: opacity > 0.01 || appWin.quickLookVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.72)
-        z: 110
-        Behavior on opacity { NumberAnimation { duration: appWin.quickLookVisible ? 160 : 110; easing.type: appWin.quickLookVisible ? Easing.OutCubic : Easing.InCubic } }
+        open: appWin.quickLookVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 80, 620)
+        cardHeight: Math.min(height - 64, 460)
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.72
+        onCloseRequested: appWin.quickLookVisible = false
+        onClosed: zoomActual = false
 
         readonly property var details: (visible && typeof bridge !== "undefined" && appWin.quickLookTarget !== "")
                                        ? bridge.getFileDetails(appWin.quickLookTarget)
@@ -37,29 +44,8 @@ Item {
                                            ? bridge.readTextPreview(appWin.quickLookTarget, 16384)
                                            : ""
         property bool zoomActual: false
-        onVisibleChanged: if (!visible) zoomActual = false
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: appWin.quickLookVisible
-            acceptedButtons: Qt.AllButtons
-            onClicked: appWin.quickLookVisible = false
-        }
-
-        Rectangle {
-            width: Math.min(parent.width - 80, 620)
-            height: Math.min(parent.height - 64, 460)
-            anchors.centerIn: parent
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
-            scale: appWin.quickLookVisible ? 1.0 : 0.95
-            Behavior on scale { NumberAnimation { duration: appWin.quickLookVisible ? 160 : 110; easing.type: appWin.quickLookVisible ? Easing.OutCubic : Easing.InCubic } }
-
-            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
-
-            ColumnLayout {
+        ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 16
                 spacing: 12
@@ -208,44 +194,28 @@ Item {
                     }
                 }
             }
-        }
     }
 
     // ── 3B. Get Info Modal ──────────────────────────────────────────
-    Rectangle {
+    BaseModal {
         id: getInfoModal
-        opacity: appWin.getInfoVisible ? 1.0 : 0.0
-        visible: opacity > 0.01 || appWin.getInfoVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.65)
-        z: 110
-        Behavior on opacity { NumberAnimation { duration: appWin.getInfoVisible ? 160 : 110; easing.type: appWin.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
+        open: appWin.getInfoVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 396)
+        cardHeight: Math.min(height - 32, infoModalCol.implicitHeight + 32)
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.65
+        onCloseRequested: appWin.getInfoVisible = false
 
         readonly property var details: (visible && typeof bridge !== "undefined" && appWin.getInfoTarget !== "")
                                        ? (void(bridge.fileList), bridge.getFileDetails(appWin.getInfoTarget))
                                        : null
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: appWin.getInfoVisible
-            acceptedButtons: Qt.AllButtons
-            onClicked: appWin.getInfoVisible = false
-        }
-
-        Rectangle {
-            width: Math.min(parent.width - 32, 396)
-            height: Math.min(parent.height - 32, infoModalCol.implicitHeight + 32)
-            anchors.centerIn: parent
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
-            scale: appWin.getInfoVisible ? 1.0 : 0.95
-            Behavior on scale { NumberAnimation { duration: appWin.getInfoVisible ? 160 : 110; easing.type: appWin.getInfoVisible ? Easing.OutCubic : Easing.InCubic } }
-
-            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
-
-            Column {
+        Column {
                 id: infoModalCol
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -389,76 +359,73 @@ Item {
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.getInfoVisible = false }
                 }
             }
-        }
     }
 
     // ── 4. New Folder Dialog Modal ──────────────────────────────────
-    Rectangle {
-        visible: appWin.newFolderDialogVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.6)
-        z: 100
+    BaseModal {
+        id: newFolderModal
+        open: appWin.newFolderDialogVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 320)
+        cardHeight: 140
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.6
+        initialFocusItem: newFolderInput
+        onCloseRequested: appWin.newFolderDialogVisible = false
+        onOpened: newFolderInput.selectAll()
 
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 320)
-            height: 140
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
+        Column {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
 
-            Column {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 12
+            Text { text: "New Folder Name:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
 
-                Text { text: "New Folder Name:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
+            Rectangle {
+                width: parent.width
+                height: 32
+                radius: 6
+                color: appWin.inputBg
+                border.color: appWin.accentColor
+                border.width: 1
 
-                Rectangle {
-                    width: parent.width
-                    height: 32
-                    radius: 6
-                    color: appWin.inputBg
-                    border.color: appWin.accentColor
-                    border.width: 1
-
-                    TextInput {
-                        id: newFolderInput
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        color: appWin.textPrimary
-                        font.pixelSize: 13
-                        focus: appWin.newFolderDialogVisible
-                        text: "Untitled Folder"
-                        selectByMouse: true
-                        Keys.onReturnPressed: {
-                            if (typeof bridge !== "undefined") bridge.createNewFolder(text);
-                            appWin.newFolderDialogVisible = false;
-                        }
-                        Keys.onEscapePressed: appWin.newFolderDialogVisible = false
+                TextInput {
+                    id: newFolderInput
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    color: appWin.textPrimary
+                    font.pixelSize: 13
+                    text: "Untitled Folder"
+                    selectByMouse: true
+                    Keys.onReturnPressed: {
+                        if (typeof bridge !== "undefined") bridge.createNewFolder(text);
+                        appWin.newFolderDialogVisible = false;
                     }
                 }
+            }
 
-                Row {
-                    spacing: 10
-                    anchors.right: parent.right
+            Row {
+                spacing: 10
+                anchors.right: parent.right
 
-                    Rectangle {
-                        width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
-                        Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.newFolderDialogVisible = false }
-                    }
+                Rectangle {
+                    width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
+                    Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.newFolderDialogVisible = false }
+                }
 
-                    Rectangle {
-                        width: 70; height: 28; radius: 6; color: appWin.accentColor
-                        Text { anchors.centerIn: parent; text: "Create"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (typeof bridge !== "undefined") bridge.createNewFolder(newFolderInput.text);
-                                appWin.newFolderDialogVisible = false;
-                            }
+                Rectangle {
+                    width: 70; height: 28; radius: 6; color: appWin.accentColor
+                    Text { anchors.centerIn: parent; text: "Create"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") bridge.createNewFolder(newFolderInput.text);
+                            appWin.newFolderDialogVisible = false;
                         }
                     }
                 }
@@ -467,72 +434,70 @@ Item {
     }
 
     // ── 5. Rename Dialog Modal ──────────────────────────────────────
-    Rectangle {
-        visible: appWin.renameDialogVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.6)
-        z: 100
+    BaseModal {
+        id: renameModal
+        open: appWin.renameDialogVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 320)
+        cardHeight: 140
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.6
+        initialFocusItem: renameInput
+        onCloseRequested: appWin.renameDialogVisible = false
+        onOpened: renameInput.selectAll()
 
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 320)
-            height: 140
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
+        Column {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
 
-            Column {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 12
+            Text { text: "Rename Item:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
 
-                Text { text: "Rename Item:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
+            Rectangle {
+                width: parent.width
+                height: 32
+                radius: 6
+                color: appWin.inputBg
+                border.color: appWin.accentColor
+                border.width: 1
 
-                Rectangle {
-                    width: parent.width
-                    height: 32
-                    radius: 6
-                    color: appWin.inputBg
-                    border.color: appWin.accentColor
-                    border.width: 1
-
-                    TextInput {
-                        id: renameInput
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        color: appWin.textPrimary
-                        font.pixelSize: 13
-                        focus: appWin.renameDialogVisible
-                        text: appWin.renameTarget.split("/").pop()
-                        selectByMouse: true
-                        Keys.onReturnPressed: {
-                            if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, text);
-                            appWin.renameDialogVisible = false;
-                        }
-                        Keys.onEscapePressed: appWin.renameDialogVisible = false
+                TextInput {
+                    id: renameInput
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    color: appWin.textPrimary
+                    font.pixelSize: 13
+                    text: appWin.renameTarget.split("/").pop()
+                    selectByMouse: true
+                    Keys.onReturnPressed: {
+                        if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, text);
+                        appWin.renameDialogVisible = false;
                     }
                 }
+            }
 
-                Row {
-                    spacing: 10
-                    anchors.right: parent.right
+            Row {
+                spacing: 10
+                anchors.right: parent.right
 
-                    Rectangle {
-                        width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
-                        Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.renameDialogVisible = false }
-                    }
+                Rectangle {
+                    width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
+                    Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.renameDialogVisible = false }
+                }
 
-                    Rectangle {
-                        width: 70; height: 28; radius: 6; color: appWin.accentColor
-                        Text { anchors.centerIn: parent; text: "Rename"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
-                        MouseArea {
-                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, renameInput.text);
-                                appWin.renameDialogVisible = false;
-                            }
+                Rectangle {
+                    width: 70; height: 28; radius: 6; color: appWin.accentColor
+                    Text { anchors.centerIn: parent; text: "Rename"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, renameInput.text);
+                            appWin.renameDialogVisible = false;
                         }
                     }
                 }
@@ -541,32 +506,21 @@ Item {
     }
 
     // ── 5A. Permanent Delete / Empty Trash Confirmation Modal ────────
-    Rectangle {
+    BaseModal {
         id: confirmDestroyModal
-        visible: appWin.confirmDestroyVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.62)
-        z: 260
+        open: appWin.confirmDestroyVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 380)
+        cardHeight: Math.min(height - 32, confirmDestroyCol.implicitHeight + 36)
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.62
+        onCloseRequested: appWin.confirmDestroyVisible = false
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: appWin.confirmDestroyVisible
-            acceptedButtons: Qt.AllButtons
-            onClicked: appWin.confirmDestroyVisible = false
-        }
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 380)
-            height: Math.min(parent.height - 32, confirmDestroyCol.implicitHeight + 36)
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
-
-            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
-
-            ColumnLayout {
+        ColumnLayout {
                 id: confirmDestroyCol
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -653,35 +607,24 @@ Item {
                     }
                 }
             }
-        }
     }
 
     // ── 5B. Open With App Chooser Modal ─────────────────────────────
-    Rectangle {
+    BaseModal {
         id: openWithOverlay
-        visible: appWin.openWithDialogVisible
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.62)
-        z: 250
+        open: appWin.openWithDialogVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 390)
+        cardHeight: Math.min(height - 32, Math.min(460, openWithCol.implicitHeight + 32))
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.62
+        onCloseRequested: appWin.openWithDialogVisible = false
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: appWin.openWithDialogVisible
-            onClicked: appWin.openWithDialogVisible = false
-        }
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 390)
-            height: Math.min(parent.height - 32, Math.min(460, openWithCol.implicitHeight + 32))
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
-
-            MouseArea { anchors.fill: parent }
-
-            ColumnLayout {
+        ColumnLayout {
                 id: openWithCol
                 anchors.fill: parent
                 anchors.margins: 16
@@ -874,7 +817,6 @@ Item {
                     }
                 }
             }
-        }
     }
 
     // ── Phase 2A: Async File Operation Progress Toast / Card ────────────────
@@ -991,33 +933,21 @@ Item {
     // =========================================================================
     // PHASE 2B: INTERACTIVE CONFLICT RESOLUTION MODAL DIALOG
     // =========================================================================
-    Rectangle {
+    BaseModal {
         id: conflictModalOverlay
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.65)
-        visible: typeof bridge !== "undefined" && bridge.conflictDialogVisible
+        open: typeof bridge !== "undefined" && bridge.conflictDialogVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: false
+        cardWidth: Math.min(width - 32, 480)
+        cardHeight: Math.min(height - 32, cardContent.height + 40)
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.65
         z: 9999
 
-        // Consume mouse clicks so underlying window cannot be clicked
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            hoverEnabled: true
-            preventStealing: true
-        }
-
-        // Modal Dialog Card
-        Rectangle {
-            id: conflictCard
-            width: Math.min(parent.width - 32, 480)
-            height: Math.min(parent.height - 32, cardContent.height + 40)
-            radius: 12
-            color: appWin.modalBg
-            border.color: appWin.borderSubtle
-            border.width: 1
-            anchors.centerIn: parent
-
-            Column {
+        Column {
                 id: cardContent
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -1345,5 +1275,4 @@ Item {
                 }
             }
         }
-    }
 }

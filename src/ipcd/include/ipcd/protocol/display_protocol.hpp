@@ -27,7 +27,17 @@ enum class DisplayMessageType : uint16_t {
     APP_GRID_GESTURE_ACTION    = 0x0082, // comp -> shell: 3-finger gesture open/close/carousel step
     DISPLAY_SET_PROJECTION     = 0x0083, // settings-ui -> comp: apply Extend/Mirror/External/BuiltIn projection
     CLIPBOARD_PASTE_REQUEST    = 0x0084, // shell -> comp: restore target focus and synthesize Ctrl+V after history select
+    WINDOW_THUMB_SHM_INFO      = 0x0085, // comp -> shell: POSIX SHM name for live window preview thumbnails
+    CLOSE_WINDOW_REQUEST       = 0x0086, // shell -> comp: graceful close for window_id (drag-to-trash)
 };
+
+struct __attribute__((packed)) WindowThumbShmInfoPayload {
+    char     shm_name[64];
+    uint32_t slot_count;
+    uint32_t reserved;
+};
+
+static_assert(sizeof(WindowThumbShmInfoPayload) == 72, "WindowThumbShmInfoPayload size mismatch");
 
 struct __attribute__((packed)) AltTabSelectPayload {
     uint8_t index;
@@ -73,11 +83,13 @@ struct __attribute__((packed)) LauncherBlurRegionPayload {
 static_assert(sizeof(LauncherBlurRegionPayload) == 24, "LauncherBlurRegionPayload size mismatch");
 
 struct __attribute__((packed)) AltTabEntryPayload {
+    uint64_t window_id;
+    uint32_t thumb_rev;
     char app_id[48];
     char title[64];
 };
 
-static_assert(sizeof(AltTabEntryPayload) == 112, "AltTabEntryPayload size mismatch");
+static_assert(sizeof(AltTabEntryPayload) == 124, "AltTabEntryPayload size mismatch");
 
 struct __attribute__((packed)) AltTabStatePayload {
     uint8_t visible;
@@ -87,7 +99,7 @@ struct __attribute__((packed)) AltTabStatePayload {
     AltTabEntryPayload entries[8];
 };
 
-static_assert(sizeof(AltTabStatePayload) == 900, "AltTabStatePayload size mismatch");
+static_assert(sizeof(AltTabStatePayload) == 996, "AltTabStatePayload size mismatch");
 
 struct __attribute__((packed)) WorkspaceStatePayload {
     uint32_t active_id;
@@ -116,6 +128,7 @@ struct __attribute__((packed)) WorkspaceWindowEntry {
     int32_t  y;
     int32_t  width;
     int32_t  height;
+    uint32_t thumb_rev;
     uint8_t  is_focused;
     uint8_t  is_minimized;
     uint8_t  is_fullscreen;
@@ -124,7 +137,7 @@ struct __attribute__((packed)) WorkspaceWindowEntry {
     char     title[64];
 };
 
-static_assert(sizeof(WorkspaceWindowEntry) == 144, "WorkspaceWindowEntry size mismatch");
+static_assert(sizeof(WorkspaceWindowEntry) == 148, "WorkspaceWindowEntry size mismatch");
 
 struct __attribute__((packed)) WorkspaceWindowsPayload {
     uint32_t active_workspace_id;
@@ -135,7 +148,7 @@ struct __attribute__((packed)) WorkspaceWindowsPayload {
     WorkspaceWindowEntry entries[24];
 };
 
-static_assert(sizeof(WorkspaceWindowsPayload) == 16 + 24 * 144, "WorkspaceWindowsPayload size mismatch");
+static_assert(sizeof(WorkspaceWindowsPayload) == 16 + 24 * 148, "WorkspaceWindowsPayload size mismatch");
 
 struct __attribute__((packed)) MoveWindowWorkspacePayload {
     uint64_t window_id;
@@ -202,5 +215,11 @@ struct __attribute__((packed)) AppGridGesturePayload {
 };
 
 static_assert(sizeof(AppGridGesturePayload) == 4, "AppGridGesturePayload size mismatch");
+
+struct __attribute__((packed)) CloseWindowPayload {
+    uint64_t window_id;
+};
+
+static_assert(sizeof(CloseWindowPayload) == 8, "CloseWindowPayload size mismatch");
 
 } // namespace tinexus::ipcd::protocol

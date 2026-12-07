@@ -53,8 +53,7 @@ ScrollView {
         newAdminSwitch.checked = false
         showCreatePw.checked = false
         usernameManuallyEdited = false
-        addUserPopup.open()
-        Qt.callLater(function() { newFullNameInput.forceActiveFocus() })
+        addUserPopup.open = true
     }
 
     function openPasswordModal(userObj) {
@@ -66,11 +65,7 @@ ScrollView {
         newPwInput.text = ""
         confirmNewPwInput.text = ""
         showChangePw.checked = false
-        changePwPopup.open()
-        Qt.callLater(function() {
-            if (root.pwIsSelf) curPwInput.forceActiveFocus()
-            else newPwInput.forceActiveFocus()
-        })
+        changePwPopup.open = true
     }
 
     function openEditUserModal(userObj) {
@@ -80,15 +75,14 @@ ScrollView {
         editTargetAdmin = Boolean(userObj.isAdmin)
         editRealNameInput.text = userObj.realName || userObj.username
         editAdminSwitch.checked = Boolean(userObj.isAdmin)
-        editUserPopup.open()
-        Qt.callLater(function() { editRealNameInput.forceActiveFocus() })
+        editUserPopup.open = true
     }
 
     function openDeleteModal(userObj) {
         if (!userObj || userObj.isCurrent) return
         deleteTargetUser = userObj.username
         deleteTargetName = userObj.realName || userObj.username
-        deleteConfirmPopup.open()
+        deleteConfirmPopup.open = true
     }
 
     ColumnLayout {
@@ -340,27 +334,18 @@ ScrollView {
     }
 
     // ── Modal 1: Add Account ───────────────────────────────────────────────
-    Popup {
+    BaseModal {
         id: addUserPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(410, Math.max(300, root.width - 40))
-        height: addModalCol.implicitHeight + 36
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34) }
-        background: Rectangle {
-            color: root.pal.bgCard
-            radius: 14
-            border.color: root.pal.borderHairline
-            border.width: 1
-        }
+        open: false
+        cardWidth: Math.min(410, Math.max(300, width - 40))
+        cardHeight: addModalCol.implicitHeight + 36
+        initialFocusItem: newFullNameInput
+        onCloseRequested: addUserPopup.open = false
 
         readonly property bool pwValid: newPasswordInput.text.length >= 4 && newPasswordInput.text === newConfirmPwInput.text
         readonly property bool formValid: newUsernameInput.text.trim().length > 0 && pwValid
 
-        contentItem: ColumnLayout {
+        ColumnLayout {
             id: addModalCol
             anchors.fill: parent
             anchors.margins: 18
@@ -385,7 +370,7 @@ ScrollView {
                     }
                     MouseArea {
                         id: addCloseArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: addUserPopup.close()
+                        onClicked: addUserPopup.open = false
                     }
                 }
             }
@@ -511,7 +496,7 @@ ScrollView {
                 Layout.topMargin: 4
                 spacing: 8
                 Item { Layout.fillWidth: true }
-                TinexusButton { text: "Cancel"; onClicked: addUserPopup.close() }
+                TinexusButton { text: "Cancel"; onClicked: addUserPopup.open = false }
                 TinexusButton {
                     text: "Create Account"
                     primary: true
@@ -520,7 +505,7 @@ ScrollView {
                         if (typeof bridge !== "undefined") {
                             bridge.createUser(newUsernameInput.text, newFullNameInput.text, newPasswordInput.text, newAdminSwitch.checked)
                         }
-                        addUserPopup.close()
+                        addUserPopup.open = false
                     }
                 }
             }
@@ -528,24 +513,17 @@ ScrollView {
     }
 
     // ── Modal 2: Change Password ───────────────────────────────────────────
-    Popup {
+    BaseModal {
         id: changePwPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(400, Math.max(300, root.width - 40))
-        height: pwModalCol.implicitHeight + 36
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34) }
-        background: Rectangle {
-            color: root.pal.bgCard; radius: 14
-            border.color: root.pal.borderHairline; border.width: 1
-        }
+        open: false
+        cardWidth: Math.min(400, Math.max(300, width - 40))
+        cardHeight: pwModalCol.implicitHeight + 36
+        initialFocusItem: root.pwIsSelf ? curPwInput : newPwInput
+        onCloseRequested: changePwPopup.open = false
 
         readonly property bool canSubmit: newPwInput.text.length >= 4 && newPwInput.text === confirmNewPwInput.text
 
-        contentItem: ColumnLayout {
+        ColumnLayout {
             id: pwModalCol
             anchors.fill: parent
             anchors.margins: 18
@@ -656,7 +634,7 @@ ScrollView {
                 Layout.topMargin: 4
                 spacing: 8
                 Item { Layout.fillWidth: true }
-                TinexusButton { text: "Cancel"; onClicked: changePwPopup.close() }
+                TinexusButton { text: "Cancel"; onClicked: changePwPopup.open = false }
                 TinexusButton {
                     text: "Save Password"
                     primary: true
@@ -668,7 +646,7 @@ ScrollView {
                         curPwInput.text = ""
                         newPwInput.text = ""
                         confirmNewPwInput.text = ""
-                        changePwPopup.close()
+                        changePwPopup.open = false
                     }
                 }
             }
@@ -676,22 +654,15 @@ ScrollView {
     }
 
     // ── Modal 3: Edit Display Name / Admin Role ────────────────────────────
-    Popup {
+    BaseModal {
         id: editUserPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(390, Math.max(290, root.width - 40))
-        height: editModalCol.implicitHeight + 36
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        open: false
+        cardWidth: Math.min(390, Math.max(290, width - 40))
+        cardHeight: editModalCol.implicitHeight + 36
+        initialFocusItem: editRealNameInput
+        onCloseRequested: editUserPopup.open = false
 
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34) }
-        background: Rectangle {
-            color: root.pal.bgCard; radius: 14
-            border.color: root.pal.borderHairline; border.width: 1
-        }
-
-        contentItem: ColumnLayout {
+        ColumnLayout {
             id: editModalCol
             anchors.fill: parent
             anchors.margins: 18
@@ -735,7 +706,7 @@ ScrollView {
                 Layout.fillWidth: true
                 spacing: 8
                 Item { Layout.fillWidth: true }
-                TinexusButton { text: "Cancel"; onClicked: editUserPopup.close() }
+                TinexusButton { text: "Cancel"; onClicked: editUserPopup.open = false }
                 TinexusButton {
                     text: "Save"
                     primary: true
@@ -747,7 +718,7 @@ ScrollView {
                                 bridge.setUserAdmin(root.editTargetUser, editAdminSwitch.checked)
                             }
                         }
-                        editUserPopup.close()
+                        editUserPopup.open = false
                     }
                 }
             }
@@ -755,22 +726,14 @@ ScrollView {
     }
 
     // ── Modal 4: Confirm Delete Account ────────────────────────────────────
-    Popup {
+    BaseModal {
         id: deleteConfirmPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(380, Math.max(290, root.width - 40))
-        height: delModalCol.implicitHeight + 36
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        open: false
+        cardWidth: Math.min(380, Math.max(290, width - 40))
+        cardHeight: delModalCol.implicitHeight + 36
+        onCloseRequested: deleteConfirmPopup.open = false
 
-        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34) }
-        background: Rectangle {
-            color: root.pal.bgCard; radius: 14
-            border.color: root.pal.borderHairline; border.width: 1
-        }
-
-        contentItem: ColumnLayout {
+        ColumnLayout {
             id: delModalCol
             anchors.fill: parent
             anchors.margins: 18
@@ -799,14 +762,14 @@ ScrollView {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 6
                 spacing: 10
-                TinexusButton { text: "Cancel"; onClicked: deleteConfirmPopup.close() }
+                TinexusButton { text: "Cancel"; onClicked: deleteConfirmPopup.open = false }
                 TinexusButton {
                     text: "Delete Account"
                     destructive: true
                     iconName: "window-close-symbolic"
                     onClicked: {
                         if (typeof bridge !== "undefined") bridge.deleteUser(root.deleteTargetUser)
-                        deleteConfirmPopup.close()
+                        deleteConfirmPopup.open = false
                     }
                 }
             }

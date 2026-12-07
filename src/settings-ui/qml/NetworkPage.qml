@@ -64,7 +64,7 @@ ScrollView {
     }
 
     function closeDetailsPopup() {
-        detailsPopup.close()
+        detailsPopup.open = false
     }
 
     function wifiSignalIcon(bars) {
@@ -120,7 +120,7 @@ ScrollView {
                 { label: "BSSID", value: valOrDash(bssidHint), mono: true }
             ]
         }
-        detailsPopup.open()
+        detailsPopup.open = true
     }
 
     function openEthernetDetails(eth) {
@@ -147,7 +147,7 @@ ScrollView {
             { label: "Physical address (MAC)", value: valOrDash(eth.mac), mono: true },
             { label: "Traffic (RX / TX)", value: (eth.rxMb || 0) + " MB / " + (eth.txMb || 0) + " MB", mono: false }
         ]
-        detailsPopup.open()
+        detailsPopup.open = true
     }
 
     ColumnLayout {
@@ -1068,27 +1068,14 @@ ScrollView {
     }
 
     // ── Scrollable Network Properties Popup (All Dynamic Hardware & IP Fields)
-    Popup {
+    BaseModal {
         id: detailsPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(500, Math.max(320, root.width - 36))
-        height: Math.min(440, Math.max(260, root.height - 40))
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        open: false
+        cardWidth: Math.min(500, Math.max(320, width - 36))
+        cardHeight: Math.min(440, Math.max(260, height - 40))
+        onCloseRequested: detailsPopup.open = false
 
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, root.isDark ? 0.56 : 0.34)
-        }
-
-        background: Rectangle {
-            color: root.pal.bgCard
-            radius: 14
-            border.color: root.pal.borderHairline
-            border.width: 1
-        }
-
-        contentItem: ColumnLayout {
+        ColumnLayout {
             anchors.fill: parent
             anchors.margins: 18
             spacing: 10
@@ -1136,7 +1123,7 @@ ScrollView {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: detailsPopup.close()
+                        onClicked: detailsPopup.open = false
                     }
                 }
             }
@@ -1174,7 +1161,7 @@ ScrollView {
                                     text: modelData.label
                                     color: root.pal.textSecondary
                                     font.pixelSize: Theme.sp(11)
-                                    Layout.preferredWidth: Math.min(200, Math.round(detailsPopup.width * 0.42))
+                                    Layout.preferredWidth: Math.min(200, Math.round(detailsPopup.cardWidth * 0.42))
                                     wrapMode: Text.WordWrap
                                     Layout.alignment: Qt.AlignTop
                                 }
@@ -1218,7 +1205,7 @@ ScrollView {
                     iconName: "window-close-symbolic"
                     onClicked: {
                         if (typeof bridge !== "undefined") bridge.forgetWifi(root.detailsTitle)
-                        detailsPopup.close()
+                        detailsPopup.open = false
                     }
                 }
 
@@ -1227,7 +1214,7 @@ ScrollView {
                 TinexusButton {
                     text: "Done"
                     primary: true
-                    onClicked: detailsPopup.close()
+                    onClicked: detailsPopup.open = false
                 }
             }
         }
