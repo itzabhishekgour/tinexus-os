@@ -2539,6 +2539,10 @@ private:
         wrapper->backend = self;
 
         wrapper->scene_tree = wlr_scene_subsurface_tree_create(self->m_scene_tree_overlay, lock_surface->surface);
+        if (!wrapper->scene_tree) {
+            log::error("[SessionLock] wlr_scene_subsurface_tree_create returned null for lock surface");
+            return;
+        }
         lock_surface->data = wrapper.get();
 
         struct wlr_box box{0, 0, 0, 0};
