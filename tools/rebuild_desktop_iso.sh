@@ -706,14 +706,12 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/usr/share/tinexus-polkit-agent/qml /mnt/rootfs/usr/share/tinexus/polkit-agent/qml
     cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus-polkit-agent/qml/ 2>/dev/null || true
     cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus/polkit-agent/qml/ 2>/dev/null || true
-    if [ -f /workspace/data/pam/tinexus-session ]; then
-        cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
-        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
-    fi
-    if [ -f /workspace/data/pam/tinexus-lock ]; then
-        cp -f /workspace/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
-        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
-    fi
+    for pam_file in tinexus-session tinexus-lock greetd; do
+        if [ -f "/workspace/data/pam/$pam_file" ]; then
+            cp -f "/workspace/data/pam/$pam_file" "/mnt/rootfs/etc/pam.d/$pam_file"
+            chmod 0644 "/mnt/rootfs/etc/pam.d/$pam_file"
+        fi
+    done
     rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
     mkdir -p /mnt/rootfs/usr/share/tinexus-dock/qml /mnt/rootfs/usr/share/tinexus/dock/qml
     cp -rf /workspace/src/dock/qml/* /mnt/rootfs/usr/share/tinexus-dock/qml/ 2>/dev/null || true

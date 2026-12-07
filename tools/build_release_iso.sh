@@ -613,7 +613,7 @@ chooser_cmd=/usr/bin/tinexus-screencast-chooser
 EOF_PORTAL_WLR
     chmod 0644 "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
     mkdir -p "$ROOTFS_DIR/etc/pam.d"
-    for pam_file in tinexus-session tinexus-lock; do
+    for pam_file in tinexus-session tinexus-lock greetd; do
         if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
             cp -f "$PROJECT_DIR/data/pam/$pam_file" "$ROOTFS_DIR/etc/pam.d/$pam_file"
             chmod 0644 "$ROOTFS_DIR/etc/pam.d/$pam_file"

@@ -342,16 +342,13 @@ if [ -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf ]; then
     mkdir -p /mnt/rootfs/etc/dbus-1/system.d
     cp -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf /mnt/rootfs/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf
 fi
-if [ -f "$PROJECT_DIR"/data/pam/tinexus-session ]; then
-    mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f "$PROJECT_DIR"/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
-    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
-fi
-if [ -f "$PROJECT_DIR"/data/pam/tinexus-lock ]; then
-    mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f "$PROJECT_DIR"/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
-    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
-fi
+mkdir -p /mnt/rootfs/etc/pam.d
+for pam_file in tinexus-session tinexus-lock greetd; do
+    if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
+        cp -f "$PROJECT_DIR/data/pam/$pam_file" "/mnt/rootfs/etc/pam.d/$pam_file"
+        chmod 0644 "/mnt/rootfs/etc/pam.d/$pam_file"
+    fi
+done
 rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/tools/tinexus-session-prep ]; then
     cp -f "$PROJECT_DIR"/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep

@@ -438,32 +438,12 @@ if [ -d "$PROJECT_DIR/assets/sounds" ]; then
     cp -L "$PROJECT_DIR"/assets/sounds/* "$DESK_DIR/usr/share/sounds/tinexus/" 2>/dev/null || true
 fi
 
-# PAM configuration for tinexus-lock (real pam_unix authentication via common-auth)
-if [ -f "$PROJECT_DIR/data/pam/tinexus-lock" ]; then
-    cp -f "$PROJECT_DIR/data/pam/tinexus-lock" "$DESK_DIR/etc/pam.d/tinexus-lock"
-else
-    cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-lock"
-#%PAM-1.0
-@include common-auth
-auth      optional   pam_gnome_keyring.so
-@include common-account
-@include common-password
-@include common-session
-EOF
-fi
-chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-lock"
-
-cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-session"
-#%PAM-1.0
-auth      optional   pam_gnome_keyring.so
-auth      sufficient pam_permit.so
-account   sufficient pam_permit.so
-session   optional   pam_systemd.so
-session   required   pam_unix.so
-session   optional   pam_env.so readenv=1
-session   optional   pam_gnome_keyring.so auto_start
-EOF
-chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-session"
+# PAM configurations installed from single source of truth in data/pam/
+for pam_file in tinexus-lock tinexus-session greetd; do
+    [ -f "$PROJECT_DIR/data/pam/$pam_file" ] || fatal "Required PAM config missing: data/pam/$pam_file"
+    cp -f "$PROJECT_DIR/data/pam/$pam_file" "$DESK_DIR/etc/pam.d/$pam_file"
+    chmod 0644 "$DESK_DIR/etc/pam.d/$pam_file"
+done
 
 # Desktop and Autostart registration for tinexus-dock
 mkdir -p "$DESK_DIR/etc/xdg/autostart" "$DESK_DIR/usr/share/applications"
