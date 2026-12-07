@@ -2727,7 +2727,7 @@ private:
             const bool is_dock_ns = (std::strcmp(destroyed_ns, "dock") == 0 ||
                                      std::strcmp(destroyed_ns, "tinexus-dock") == 0);
             const bool matches_active_lock_surface =
-                (w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface);
+                (b && w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface);
             const bool was_lock_layer = b && b->m_is_locked && b->m_current_lock == nullptr && (
                 matches_active_lock_surface ||
                 (b->m_lock_surface == nullptr && is_lock_ns)
