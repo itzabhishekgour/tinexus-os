@@ -24,6 +24,7 @@ add_executable(tinexus-shell
     main.cpp
     ShellBridge.cpp
     ShellBridge.hpp
+    WindowThumbnailProvider.hpp
 )
 
 target_include_directories(tinexus-shell PRIVATE
@@ -142,6 +143,7 @@ add_executable(test-shell-render
     test_shell_render.cpp
     ShellBridge.cpp
     ShellBridge.hpp
+    WindowThumbnailProvider.hpp
 )
 
 target_include_directories(test-shell-render PRIVATE
@@ -173,6 +175,7 @@ add_executable(test-shell-live
     test_shell_live.cpp
     ShellBridge.cpp
     ShellBridge.hpp
+    WindowThumbnailProvider.hpp
 )
 target_include_directories(test-shell-live PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

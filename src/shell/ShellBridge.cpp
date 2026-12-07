@@ -4,6 +4,7 @@
 // ============================================================================
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
+#include "WindowThumbnailProvider.hpp"
 #include <common/AppearanceUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
@@ -11,6 +12,7 @@
 #include <common/NetUtils.hpp>
 #include <common/RuntimePaths.hpp>
 #include <common/AppId.hpp>
+#include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
@@ -441,6 +443,10 @@ void ShellBridge::setIconProviders(TinexusIconProvider* shellIcons,
     m_appIconProvider = appIcons;
 }
 
+void ShellBridge::setWindowThumbnailProvider(WindowThumbnailProvider* provider) {
+    m_windowThumbProvider = provider;
+}
+
 void ShellBridge::setupAppAndIconWatcher() {
     QStringList dirs = {
         QStringLiteral("/usr/share/applications"),
@@ -593,92 +599,7 @@ void ShellBridge::scanApplications() {
         std::vector<DesktopEntryRaw> scanned;
         std::unordered_set<std::string> seen_canonical_paths;
 
-        std::vector<std::string> dirs;
-        if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
-            dirs.push_back(std::string(xdg_home) + "/applications");
-            dirs.push_back(std::string(xdg_home) + "/flatpak/exports/share/applications");
-        } else if (const char* home = std::getenv("HOME"); home && *home) {
-            dirs.push_back(std::string(home) + "/.local/share/applications");
-            dirs.push_back(std::string(home) + "/.local/share/flatpak/exports/share/applications");
-        }
-        dirs.push_back("/var/lib/flatpak/exports/share/applications");
-        dirs.push_back("/usr/local/share/applications");
-        dirs.push_back("/usr/share/applications");
-
-        auto to_lower = [](std::string s) {
-            std::transform(s.begin(), s.end(), s.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return s;
-        };
-
-        auto list_contains_ci = [&](const std::string& semi_list, const char* target) {
-            std::string tgt = to_lower(target);
-            std::stringstream ss(semi_list);
-            std::string tok;
-            while (std::getline(ss, tok, ';')) {
-                while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
-                while (!tok.empty() && tok.back() == ' ') tok.pop_back();
-                if (to_lower(tok) == tgt) return true;
-            }
-            return false;
-        };
-
-        auto is_executable_available = [](const std::string& bin) {
-            if (bin.empty()) return false;
-            if (bin.find('/') != std::string::npos) {
-                return ::access(bin.c_str(), X_OK) == 0;
-            }
-            const char* path_env = std::getenv("PATH");
-            if (!path_env) path_env = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-            std::stringstream ss(path_env);
-            std::string dir;
-            while (std::getline(ss, dir, ':')) {
-                if (dir.empty()) continue;
-                std::string full = dir + "/" + bin;
-                if (::access(full.c_str(), X_OK) == 0) return true;
-            }
-            return false;
-        };
-
-        auto normalize_exec_key = [&](const std::string& raw_exec) {
-            std::string cleaned;
-            cleaned.reserve(raw_exec.size());
-            for (char c : raw_exec) {
-                if (c != '"' && c != '\'') cleaned.push_back(c);
-            }
-            std::istringstream iss(cleaned);
-            std::string tok;
-            while (iss >> tok) {
-                std::string low = to_lower(tok);
-                if (low == "env" || low == "sudo" || low == "pkexec" ||
-                    low == "sh" || low == "/bin/sh" || low == "bash" || low == "/bin/bash" ||
-                    low == "-c" || low == "-e") {
-                    continue;
-                }
-                if (!low.empty() && low[0] == '-') continue;
-                if (tok.find('=') != std::string::npos) continue;
-                auto slash = low.find_last_of('/');
-                if (slash != std::string::npos) low = low.substr(slash + 1);
-                return low;
-            }
-            return std::string{};
-        };
-
-        auto is_hidden_desktop_id = [](const std::string& filename) {
-            static const std::unordered_set<std::string> kHiddenIds = {
-                "tinexus-dock.desktop",
-                "tinexus-app-installer.desktop",
-                "footclient.desktop",
-                "foot-server.desktop",
-                "org.freedesktop.Xwayland.desktop",
-                "org.kde.kded6.desktop",
-                "org.kde.kiod6.desktop",
-                "org.kde.ksecretd.desktop",
-                "ktelnetservice6.desktop",
-                "python3.14.desktop"
-            };
-            return kHiddenIds.find(filename) != kHiddenIds.end();
-        };
+        const std::vector<fs::path> dirs = tinexus::common::desktop::standard_desktop_dirs();
 
         for (const auto& d : dirs) {
             std::error_code ec;
@@ -703,88 +624,27 @@ void ShellBridge::scanApplications() {
                 for (const auto& entry : dir_entries) {
                     if (!entry.is_regular_file(ec) || entry.path().extension() != ".desktop") continue;
                     const std::string base_id = entry.path().filename().string();
-                    if (is_hidden_desktop_id(base_id)) continue;
+                    if (tinexus::common::desktop::is_blocked_desktop_entry(base_id)) continue;
 
                     std::error_code canon_ec;
                     fs::path canon = fs::canonical(entry.path(), canon_ec);
                     std::string canon_str = canon_ec ? entry.path().string() : canon.string();
                     if (!seen_canonical_paths.insert(canon_str).second) continue;
 
-                    std::ifstream f(entry.path());
-                    if (!f.is_open()) continue;
+                    auto parsed = tinexus::common::desktop::parse_desktop_entry(entry.path());
+                    if (!parsed) continue;
 
-                    std::string line;
-                    std::string name;
-                    std::string exec;
-                    std::string try_exec;
-                    std::string icon;
-                    std::string comment;
-                    std::string categories;
-                    std::string type;
-                    std::string only_show_in;
-                    std::string not_show_in;
-                    bool no_display = false;
-                    bool hidden = false;
-                    bool is_desktop_entry = false;
-
-                    while (std::getline(f, line)) {
-                        if (!line.empty() && line.back() == '\r') line.pop_back();
-                        if (line == "[Desktop Entry]") { is_desktop_entry = true; continue; }
-                        if (!line.empty() && line[0] == '[' && is_desktop_entry) break;
-                        if (!is_desktop_entry) continue;
-
-                        if (line.rfind("Name=", 0) == 0 && name.empty()) {
-                            name = line.substr(5);
-                        } else if (line.rfind("Exec=", 0) == 0 && exec.empty()) {
-                            exec = line.substr(5);
-                        } else if (line.rfind("TryExec=", 0) == 0 && try_exec.empty()) {
-                            try_exec = line.substr(8);
-                        } else if (line.rfind("Icon=", 0) == 0 && icon.empty()) {
-                            icon = line.substr(5);
-                        } else if (line.rfind("Comment=", 0) == 0 && comment.empty()) {
-                            comment = line.substr(8);
-                        } else if (line.rfind("Categories=", 0) == 0 && categories.empty()) {
-                            categories = line.substr(11);
-                        } else if (line.rfind("Type=", 0) == 0 && type.empty()) {
-                            type = line.substr(5);
-                        } else if (line.rfind("OnlyShowIn=", 0) == 0 && only_show_in.empty()) {
-                            only_show_in = line.substr(11);
-                        } else if (line.rfind("NotShowIn=", 0) == 0 && not_show_in.empty()) {
-                            not_show_in = line.substr(10);
-                        } else if (line == "NoDisplay=true" || line == "NoDisplay=1") {
-                            no_display = true;
-                        } else if (line == "Hidden=true" || line == "Hidden=1") {
-                            hidden = true;
-                        }
-                    }
-
-                    if (no_display || hidden || name.empty() || exec.empty()) continue;
-                    if (!type.empty() && type != "Application") continue;
-                    if (!only_show_in.empty() && !list_contains_ci(only_show_in, "Tinexus")) continue;
-                    if (!not_show_in.empty() && list_contains_ci(not_show_in, "Tinexus")) continue;
-                    if (!try_exec.empty() && !is_executable_available(try_exec)) continue;
-
-                    size_t pct = exec.find('%');
-                    while (pct != std::string::npos) {
-                        if (pct + 1 < exec.size()) {
-                            exec.erase(pct, 2);
-                        } else {
-                            exec.erase(pct, 1);
-                        }
-                        pct = exec.find('%');
-                    }
-                    while (!exec.empty() && exec.back() == ' ') exec.pop_back();
-
-                    const std::string name_low = to_lower(name);
-                    const std::string exec_key = normalize_exec_key(exec);
+                    const std::string name_low = tinexus::common::desktop::to_lower(parsed->name);
+                    const std::string exec_key = parsed->exec_key;
                     const bool is_tinexus_entry = (base_id.rfind("tinexus-", 0) == 0);
 
                     bool dup = false;
                     for (auto& existing : scanned) {
-                        if (to_lower(existing.name) == name_low ||
+                        if (tinexus::common::desktop::to_lower(existing.name) == name_low ||
                             (!exec_key.empty() && existing.exec_key == exec_key)) {
                             if (is_tinexus_entry && !existing.is_tinexus) {
-                                existing = {name, exec, exec_key, icon, comment, categories, base_id, true};
+                                existing = {parsed->name, parsed->exec, exec_key, parsed->icon,
+                                            parsed->comment, parsed->categories_raw, base_id, true};
                             }
                             dup = true;
                             break;
@@ -792,16 +652,16 @@ void ShellBridge::scanApplications() {
                     }
                     if (dup) continue;
 
-                    scanned.push_back({std::move(name), std::move(exec), std::move(exec_key),
-                                       std::move(icon), std::move(comment), std::move(categories),
-                                       base_id, is_tinexus_entry});
+                    scanned.push_back({std::move(parsed->name), std::move(parsed->exec), std::move(exec_key),
+                                       std::move(parsed->icon), std::move(parsed->comment),
+                                       std::move(parsed->categories_raw), base_id, is_tinexus_entry});
                 }
             } catch (...) {}
         }
 
         bool has_firefox = false;
         for (const auto& existing : scanned) {
-            if (to_lower(existing.name).find("firefox") != std::string::npos ||
+            if (tinexus::common::desktop::to_lower(existing.name).find("firefox") != std::string::npos ||
                 existing.exec_key == "firefox") {
                 has_firefox = true;
                 break;
@@ -1424,6 +1284,7 @@ void ShellBridge::setNotificationsOpen(bool open) {
 void ShellBridge::setVolumeFlyoutOpen(bool open) {
     if (open) {
         closeAllFlyouts();
+        dismissToast();
         syncAudioState();
     }
     m_volumeFlyoutOpen = open;
@@ -1433,6 +1294,7 @@ void ShellBridge::setVolumeFlyoutOpen(bool open) {
 void ShellBridge::setBrightnessFlyoutOpen(bool open) {
     if (open) {
         closeAllFlyouts();
+        dismissToast();
         syncBrightnessState();
     }
     m_brightnessFlyoutOpen = open;
@@ -1442,6 +1304,7 @@ void ShellBridge::setBrightnessFlyoutOpen(bool open) {
 void ShellBridge::setWifiFlyoutOpen(bool open) {
     if (open) {
         closeAllFlyouts();
+        dismissToast();
         m_wifiErrorMessage.clear();
         if (!m_wifiInputActive && !m_wifiConnecting) {
             syncWifiState(true);
@@ -1546,6 +1409,7 @@ void ShellBridge::toggleVolume() {
     bool next = !m_volumeFlyoutOpen;
     closeAllFlyouts();
     if (next) {
+        dismissToast();
         syncAudioState();
     }
     m_volumeFlyoutOpen = next;
@@ -1556,6 +1420,7 @@ void ShellBridge::toggleBrightness() {
     bool next = !m_brightnessFlyoutOpen;
     closeAllFlyouts();
     if (next) {
+        dismissToast();
         syncBrightnessState();
     }
     m_brightnessFlyoutOpen = next;
@@ -1566,6 +1431,7 @@ void ShellBridge::toggleWifiFlyout() {
     bool next = !m_wifiFlyoutOpen;
     closeAllFlyouts();
     if (next) {
+        dismissToast();
         m_wifiErrorMessage.clear();
         if (!m_wifiInputActive && !m_wifiConnecting) {
             syncWifiState(true);
@@ -3269,7 +3135,8 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
@@ -3337,6 +3204,7 @@ void ShellBridge::onIpcdReadyRead() {
                 m_activeWorkspaceId = static_cast<int>(pld.active_workspace_id);
             }
             m_workspaceWindowsRaw.clear();
+            QVariantMap nextThumbRevs = m_thumbRevs;
             const int cnt = std::min<int>(pld.count, 24);
             for (int i = 0; i < cnt; ++i) {
                 const auto& ent = pld.entries[i];
@@ -3352,11 +3220,30 @@ void ShellBridge::onIpcdReadyRead() {
                         iconName = QString::fromStdString(resolved->icon);
                     }
                 }
-                if (iconName == appId && appId.toLower().contains(QStringLiteral("settings"))) {
-                    iconName = QStringLiteral("tinexus-settings");
+                if (iconName == appId) {
+                    const QString lowApp = appId.toLower();
+                    if (lowApp.contains(QStringLiteral("settings"))) {
+                        iconName = QStringLiteral("tinexus-settings");
+                    } else if (lowApp.contains(QStringLiteral("files"))) {
+                        iconName = QStringLiteral("tinexus-files");
+                    } else if (lowApp.contains(QStringLiteral("monitor"))) {
+                        iconName = QStringLiteral("tinexus-monitor");
+                    } else if (lowApp.contains(QStringLiteral("calc"))) {
+                        iconName = QStringLiteral("tinexus-calc");
+                    } else if (lowApp.contains(QStringLiteral("edit"))) {
+                        iconName = QStringLiteral("tinexus-edit");
+                    } else if (lowApp.contains(QStringLiteral("photos"))) {
+                        iconName = QStringLiteral("tinexus-photos");
+                    } else if (lowApp.contains(QStringLiteral("about"))) {
+                        iconName = QStringLiteral("tinexus-about");
+                    }
+                }
+                const QString winIdStr = QString::number(static_cast<qulonglong>(ent.window_id));
+                if (ent.thumb_rev > 0 && ent.window_id != 0) {
+                    nextThumbRevs[winIdStr] = static_cast<uint>(ent.thumb_rev);
                 }
                 QVariantMap wm;
-                wm[QStringLiteral("windowId")] = QString::number(static_cast<qulonglong>(ent.window_id));
+                wm[QStringLiteral("windowId")] = winIdStr;
                 wm[QStringLiteral("workspaceId")] = static_cast<int>(ent.workspace_id);
                 wm[QStringLiteral("x")] = ent.x;
                 wm[QStringLiteral("y")] = ent.y;
@@ -3370,14 +3257,19 @@ void ShellBridge::onIpcdReadyRead() {
                 wm[QStringLiteral("title")] = title.isEmpty() ? appId : title;
                 m_workspaceWindowsRaw.append(wm);
             }
+            if (m_thumbRevs != nextThumbRevs) {
+                m_thumbRevs = std::move(nextThumbRevs);
+                emit thumbRevsChanged();
+            }
             rebuildWorkspaceCards();
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AltTabStatePayload)) {
             tinexus::ipcd::protocol::AltTabStatePayload pld{};
             std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
-            m_alttabVisible = (pld.visible != 0 && pld.count > 0);
-            m_alttabIndex = static_cast<int>(pld.active_index);
-            m_alttabEntries.clear();
+            const bool nextVisible = (pld.visible != 0 && pld.count > 0);
+            const int nextIndex = static_cast<int>(pld.active_index);
+            QVariantList nextEntries;
+            QVariantMap nextThumbRevs = m_thumbRevs;
             auto resolveAltTabIconUrl = [](const QString& appId) -> QString {
                 QStringList candidates;
                 if (!appId.isEmpty()) {
@@ -3390,18 +3282,24 @@ void ShellBridge::onIpcdReadyRead() {
                     if (low.contains(QStringLiteral("terminal")) || low.contains(QStringLiteral("foot"))) {
                         candidates << QStringLiteral("utilities-terminal");
                     } else if (low.contains(QStringLiteral("files"))) {
-                        candidates << QStringLiteral("system-file-manager");
+                        candidates << QStringLiteral("tinexus-files") << QStringLiteral("system-file-manager");
                     } else if (low.contains(QStringLiteral("settings"))) {
                         candidates << QStringLiteral("tinexus-settings") << QStringLiteral("preferences-system");
                     } else if (low.contains(QStringLiteral("monitor"))) {
-                        candidates << QStringLiteral("utilities-system-monitor");
+                        candidates << QStringLiteral("tinexus-monitor") << QStringLiteral("utilities-system-monitor");
+                    } else if (low.contains(QStringLiteral("calc"))) {
+                        candidates << QStringLiteral("tinexus-calc") << QStringLiteral("accessories-calculator");
+                    } else if (low.contains(QStringLiteral("edit"))) {
+                        candidates << QStringLiteral("tinexus-edit") << QStringLiteral("accessories-text-editor");
+                    } else if (low.contains(QStringLiteral("photos"))) {
+                        candidates << QStringLiteral("tinexus-photos") << QStringLiteral("image-x-generic");
                     } else if (low.contains(QStringLiteral("firefox"))) {
                         candidates << QStringLiteral("firefox");
                     } else if (low.contains(QStringLiteral("store")) || low.contains(QStringLiteral("pkg")) ||
                                low.contains(QStringLiteral("installer"))) {
                         candidates << QStringLiteral("system-software-install");
                     } else if (low.contains(QStringLiteral("about"))) {
-                        candidates << QStringLiteral("tinexus-logo");
+                        candidates << QStringLiteral("tinexus-about") << QStringLiteral("tinexus-logo");
                     }
                     candidates << appId << low;
                 }
@@ -3420,13 +3318,40 @@ void ShellBridge::onIpcdReadyRead() {
                 std::memcpy(safeApp, pld.entries[i].app_id, sizeof(pld.entries[i].app_id));
                 std::memcpy(safeTitle, pld.entries[i].title, sizeof(pld.entries[i].title));
                 const QString appId = QString::fromUtf8(safeApp);
+                const QString winIdStr = QString::number(static_cast<qulonglong>(pld.entries[i].window_id));
+                if (pld.entries[i].thumb_rev > 0 && pld.entries[i].window_id != 0) {
+                    nextThumbRevs[winIdStr] = static_cast<uint>(pld.entries[i].thumb_rev);
+                }
                 QVariantMap row;
+                row[QStringLiteral("windowId")] = winIdStr;
                 row[QStringLiteral("appId")] = appId;
                 row[QStringLiteral("title")] = QString::fromUtf8(safeTitle);
                 row[QStringLiteral("iconUrl")] = resolveAltTabIconUrl(appId);
-                m_alttabEntries.append(row);
+                nextEntries.append(row);
             }
-            emit alttabChanged();
+            if (m_thumbRevs != nextThumbRevs) {
+                m_thumbRevs = std::move(nextThumbRevs);
+                emit thumbRevsChanged();
+            }
+            if (m_alttabVisible != nextVisible || m_alttabIndex != nextIndex || m_alttabEntries != nextEntries) {
+                m_alttabVisible = nextVisible;
+                m_alttabIndex = nextIndex;
+                m_alttabEntries = std::move(nextEntries);
+                emit alttabChanged();
+            }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::WindowThumbShmInfoPayload)) {
+            tinexus::ipcd::protocol::WindowThumbShmInfoPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            char safeName[65]{};
+            std::memcpy(safeName, pld.shm_name, sizeof(pld.shm_name));
+            if (m_windowThumbProvider && safeName[0] != '\0') {
+                if (m_windowThumbProvider->setShmName(QString::fromUtf8(safeName))) {
+                    tinexus::log::info("[Shell] Opened live window thumbnail SHM '{}'", safeName);
+                    ++m_thumbEpoch;
+                    emit thumbRevsChanged();
+                }
+            }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
@@ -3514,6 +3439,7 @@ void ShellBridge::rebuildWorkspaceCards() {
         for (const QVariant& v : m_workspaceWindowsRaw) {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
+            if (w.value(QStringLiteral("isMinimized")).toBool()) continue;
             QVariantMap item = w;
             const double rx = std::clamp(w.value(QStringLiteral("x")).toDouble() / outW, 0.02, 0.80);
             const double ry = std::clamp(w.value(QStringLiteral("y")).toDouble() / outH, 0.05, 0.80);
@@ -3584,6 +3510,25 @@ void ShellBridge::moveWindowToWorkspace(const QString& windowIdStr, int workspac
     pld.window_id = static_cast<uint64_t>(winId);
     pld.target_workspace_id = static_cast<uint32_t>(workspaceId);
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::MOVE_WINDOW_TO_WORKSPACE),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::closeWindow(const QString& windowIdStr) {
+    bool ok = false;
+    const quint64 winId = windowIdStr.toULongLong(&ok);
+    if (!ok || winId == 0) return;
+
+    for (int i = 0; i < m_workspaceWindowsRaw.size(); ++i) {
+        if (m_workspaceWindowsRaw[i].toMap().value(QStringLiteral("windowId")).toString() == windowIdStr) {
+            m_workspaceWindowsRaw.removeAt(i);
+            break;
+        }
+    }
+    rebuildWorkspaceCards();
+
+    tinexus::ipcd::protocol::CloseWindowPayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
                  &pld, sizeof(pld));
 }
 

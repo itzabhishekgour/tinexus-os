@@ -29,6 +29,7 @@ class AppIconProvider;
 namespace tinexus::shell {
 
 class TinexusIconProvider;
+class WindowThumbnailProvider;
 
 class ShellBridge : public QObject {
     Q_OBJECT
@@ -71,6 +72,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool fullscreenBarPeeking READ fullscreenBarPeeking WRITE setFullscreenBarPeeking NOTIFY fullscreenBarPeekingChanged)
     Q_PROPERTY(QString activeSpaceLabel READ activeSpaceLabel NOTIFY workspaceStateChanged)
     Q_PROPERTY(QVariantList workspaceCardsModel READ workspaceCardsModel NOTIFY workspaceCardsChanged)
+    Q_PROPERTY(QVariantMap thumbRevs READ thumbRevs NOTIFY thumbRevsChanged)
+    Q_PROPERTY(int thumbEpoch READ thumbEpoch NOTIFY thumbRevsChanged)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY appearanceChanged)
 
     // Flyout & Dialog Visibility States
@@ -132,6 +135,7 @@ public:
     void setShellWindow(QQuickWindow* window);
     void setAltTabWindow(QQuickWindow* window);
     void setIconProviders(TinexusIconProvider* shellIcons, tinexus::common::ui::AppIconProvider* appIcons);
+    void setWindowThumbnailProvider(WindowThumbnailProvider* provider);
     void syncBlurRegion(const QRegion& region);
 
     // Getters
@@ -173,6 +177,8 @@ public:
     Q_INVOKABLE void setFullscreenBarPeeking(bool peeking);
     QString activeSpaceLabel() const { return m_activeSpaceLabel; }
     QVariantList workspaceCardsModel() const { return m_workspaceCardsModel; }
+    QVariantMap thumbRevs() const { return m_thumbRevs; }
+    int thumbEpoch() const { return m_thumbEpoch; }
     QString wallpaperPath() const { return m_wallpaperPath; }
 
     bool logoMenuOpen() const { return m_logoMenuOpen; }
@@ -296,6 +302,7 @@ public:
     Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
     Q_INVOKABLE void moveWindowToWorkspace(const QString& windowIdStr, int workspaceId);
+    Q_INVOKABLE void closeWindow(const QString& windowIdStr);
     Q_INVOKABLE void launchAppInWorkspace(const QString& execCmd, int workspaceId);
     Q_INVOKABLE void requestWorkspaceSnapshot();
     Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);
@@ -337,6 +344,7 @@ signals:
     void workspaceStateChanged();
     void fullscreenBarPeekingChanged();
     void workspaceCardsChanged();
+    void thumbRevsChanged();
     void appGridGestureStep(int delta);
     void flyoutStateChanged();
     void clipboardHistoryChanged();
@@ -417,6 +425,8 @@ private:
     QString m_activeSpaceLabel{QStringLiteral("Desktop 1")};
     QVariantList m_workspaceWindowsRaw;
     QVariantList m_workspaceCardsModel;
+    QVariantMap  m_thumbRevs;
+    int          m_thumbEpoch{0};
     int     m_wsOutputW{1920};
     int     m_wsOutputH{1080};
 
@@ -519,6 +529,7 @@ private:
     QTimer  m_appWatchDebounceTimer;
     TinexusIconProvider* m_shellIconProvider{nullptr};
     tinexus::common::ui::AppIconProvider* m_appIconProvider{nullptr};
+    WindowThumbnailProvider* m_windowThumbProvider{nullptr};
 };
 
 } // namespace tinexus::shell

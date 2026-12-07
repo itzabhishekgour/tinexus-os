@@ -4,6 +4,7 @@
 // ============================================================================
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
+#include "WindowThumbnailProvider.hpp"
 #include <common/logger.hpp>
 #include <common/SingleInstance.hpp>
 #include <common/DBusNames.hpp>
@@ -37,8 +38,9 @@ protected:
     bool eventFilter(QObject* obj, QEvent* ev) override {
         if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::ActivationChange) {
             if (m_win && !m_win->isActive() && m_bridge) {
-                if ((m_bridge->clipboardHistoryOpen() || m_bridge->appGridOpen()) &&
-                    !m_win->property("allowFocusDismiss").toBool()) {
+                if (!m_win->property("flyoutFocusArmed").toBool() ||
+                    ((m_bridge->clipboardHistoryOpen() || m_bridge->appGridOpen()) &&
+                     !m_win->property("allowFocusDismiss").toBool())) {
                     return QObject::eventFilter(obj, ev);
                 }
                 bool anyOpen = m_bridge->logoMenuOpen() || m_bridge->appMenuOpen() ||
@@ -100,9 +102,12 @@ int main(int argc, char* argv[]) {
     QQmlApplicationEngine engine;
     auto* shellIcons = new tinexus::shell::TinexusIconProvider();
     auto* appIcons = new tinexus::common::ui::AppIconProvider();
+    auto* winThumbs = new tinexus::shell::WindowThumbnailProvider();
     bridge.setIconProviders(shellIcons, appIcons);
+    bridge.setWindowThumbnailProvider(winThumbs);
     engine.addImageProvider(QStringLiteral("icon"), shellIcons);
     engine.addImageProvider(QStringLiteral("tinexus"), appIcons);
+    engine.addImageProvider(QStringLiteral("windowthumb"), winThumbs);
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
@@ -165,9 +170,10 @@ int main(int argc, char* argv[]) {
         constexpr int kBarH = 32; // flat bar height (exclusive zone)
         int lastShellKbMode = 0;
         int lastExclusiveZone = kBarH;
+        int lastShellLayer = 0; // 0 = Top, 1 = Overlay (AppGrid active)
 
         // Lambda: compute and apply the exact compound mask for current state
-        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode, &lastExclusiveZone]() {
+        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode, &lastExclusiveZone, &lastShellLayer]() {
             int w  = window->width();
             int cx = w / 2;
             QRegion mask;
@@ -267,6 +273,15 @@ int main(int argc, char* argv[]) {
             }
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            const int desiredLayer = appGridVisible ? 1 : 0;
+            if (desiredLayer != lastShellLayer) {
+                lastShellLayer = desiredLayer;
+                if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                    lsShell->setLayer(appGridVisible
+                        ? LayerShellQt::Window::LayerOverlay
+                        : LayerShellQt::Window::LayerTop);
+                }
+            }
             const int desiredExcl = appGridVisible ? -1 : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
             if (desiredExcl != lastExclusiveZone) {
                 lastExclusiveZone = desiredExcl;
@@ -286,6 +301,11 @@ int main(int argc, char* argv[]) {
             const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
             if (kbMode != lastShellKbMode) {
                 lastShellKbMode = kbMode;
+                if (kbMode == 0) {
+                    window->setProperty("flyoutFocusArmed", false);
+                } else if (!window->isActive()) {
+                    window->setProperty("flyoutFocusArmed", false);
+                }
                 if (wantExclusiveKb) {
                     window->setProperty("allowFocusDismiss", false);
                     QTimer::singleShot(300, window, [window]() {
@@ -306,6 +326,7 @@ int main(int argc, char* argv[]) {
 #else
             Q_UNUSED(lastShellKbMode);
             Q_UNUSED(lastExclusiveZone);
+            Q_UNUSED(lastShellLayer);
 #endif
 
             window->setMask(mask);

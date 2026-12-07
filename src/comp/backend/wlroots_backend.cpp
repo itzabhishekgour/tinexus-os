@@ -2,7 +2,9 @@
 #include "common/logger.hpp"
 #include "common/RuntimePaths.hpp"
 #include "common/DBusNames.hpp"
+#include "common/DesktopEntryFilter.hpp"
 #include "common/DisplayUtils.hpp"
+#include "common/WindowThumbShm.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
 #include <array>
@@ -20,7 +22,10 @@ extern "C" {
 #include <wlr/util/log.h>
 #include <wlr/types/wlr_shm.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/render/pass.h>
 #include <wlr/render/egl.h>
+#include <drm_fourcc.h>
 #include <wlr/render/gles2.h>
 #include <wlr/render/pixman.h>
 #include <wlr/render/allocator.h>
@@ -901,13 +906,25 @@ public:
         reload_runtime_settings();
         if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
             m_idle_timer = wl_event_loop_add_timer(loop, handle_idle_timer, this);
+            if (m_thumb_timer) {
+                wl_event_source_remove(m_thumb_timer);
+                m_thumb_timer = nullptr;
+            }
+            if (m_thumb_scratch_buf) {
+                wlr_buffer_drop(m_thumb_scratch_buf);
+                m_thumb_scratch_buf = nullptr;
+            }
+            m_thumb_slots.clear();
+            m_thumb_shm.close();
             if (m_idle_timer) {
                 wl_event_source_timer_update(m_idle_timer, 1000);
             }
             m_cursor_shake_timer = wl_event_loop_add_timer(loop, handle_cursor_shake_timer, this);
             m_launch_cursor_timer = wl_event_loop_add_timer(loop, handle_launch_cursor_timer, this);
             m_paste_timer = wl_event_loop_add_timer(loop, handle_paste_timer, this);
+            m_thumb_timer = wl_event_loop_add_timer(loop, handle_thumb_timer, this);
         }
+        m_thumb_shm.init(tinexus::common::shm::make_window_thumb_shm_name(::getpid()));
 
         // Create wl_data_device_manager so Wayland clients (foot, etc.) can bind
         // clipboard / drag-and-drop protocol. Without this, clients report
@@ -1189,6 +1206,16 @@ public:
 
             TinexusDecorationManager::instance().shutdown();
 
+            if (m_thumb_timer) {
+                wl_event_source_remove(m_thumb_timer);
+                m_thumb_timer = nullptr;
+            }
+            if (m_thumb_scratch_buf) {
+                wlr_buffer_drop(m_thumb_scratch_buf);
+                m_thumb_scratch_buf = nullptr;
+            }
+            m_thumb_slots.clear();
+            m_thumb_shm.close();
             if (m_idle_timer) {
                 wl_event_source_remove(m_idle_timer);
                 m_idle_timer = nullptr;
@@ -1496,6 +1523,9 @@ public:
             }
 
             const bool is_dock_ns = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
+            if (is_dock_ns && m_shell_appgrid_blur_active) {
+                continue;
+            }
             if (is_dock_ns && m_has_dock_blur_rect) {
                 if (m_dock_blur_visible && m_dock_blur_w > 0 && m_dock_blur_h > 0) {
                     const int rx0 = std::max(0, m_dock_blur_x);
@@ -1742,13 +1772,31 @@ public:
 
     void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept override {
         const float clamped = std::clamp(opacity, 0.0f, 1.0f);
-        if (m_shell_appgrid_blur_active == app_grid_active &&
+        const bool active_changed = (m_shell_appgrid_blur_active != app_grid_active);
+        if (!active_changed &&
             std::fabs(m_shell_appgrid_blur_opacity - clamped) < 0.002f) {
             return;
         }
         m_shell_appgrid_blur_active = app_grid_active;
         m_shell_appgrid_blur_opacity = clamped;
+        if (active_changed) {
+            sync_dock_layer_visibility();
+            update_thumb_timer_state();
+            if (m_shell_appgrid_blur_active) {
+                if (capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_workspace_windows_state();
+                }
+            }
+        }
         mark_all_outputs_overlay_dirty(true);
+    }
+
+    std::string get_thumb_shm_name() const noexcept override {
+        return m_thumb_shm.shm_name();
+    }
+
+    void refresh_window_thumbnails(bool force) noexcept override {
+        capture_all_eligible_thumbnails(force);
     }
 
 
@@ -2107,6 +2155,87 @@ private:
     float   m_launcher_blur_radius{28.0f};
     bool    m_shell_appgrid_blur_active{false};
     float   m_shell_appgrid_blur_opacity{1.0f};
+
+    struct ThumbSlotEntry {
+        uint32_t slot_index{0};
+        uint32_t revision{0};
+        int64_t  last_capture_ms{0};
+    };
+    tinexus::common::shm::WindowThumbShmWriter m_thumb_shm;
+    std::unordered_map<uint64_t, ThumbSlotEntry> m_thumb_slots;
+    std::array<uint64_t, tinexus::common::shm::kMaxThumbSlots> m_thumb_slot_owners{};
+    struct wlr_buffer* m_thumb_scratch_buf{nullptr};
+    std::vector<uint8_t> m_thumb_pixel_buf;
+    struct wl_event_source* m_thumb_timer{nullptr};
+
+    static int64_t monotonic_ms_now() noexcept {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<int64_t>(ts.tv_sec) * 1000LL + static_cast<int64_t>(ts.tv_nsec) / 1000000LL;
+    }
+
+    static bool is_dock_layer_namespace(const char* ns) noexcept {
+        return ns && (std::strcmp(ns, "dock") == 0 ||
+                      std::strcmp(ns, "tinexus-dock") == 0 ||
+                      std::strcmp(ns, "dock-menu") == 0 ||
+                      std::strcmp(ns, "dock-stacks") == 0);
+    }
+
+    void sync_dock_layer_visibility() noexcept {
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->scene_layer || !lw->scene_layer->tree) continue;
+            const char* ns = lw->layer_surface->wl_namespace;
+            if (!is_dock_layer_namespace(ns)) continue;
+            const bool mapped = (lw->layer_surface->surface && lw->layer_surface->surface->mapped);
+            const bool show = mapped && !m_is_locked && !m_shell_appgrid_blur_active;
+            wlr_scene_node_set_enabled(&lw->scene_layer->tree->node, show);
+        }
+    }
+
+    uint32_t get_thumb_rev(uint64_t win_id) const noexcept {
+        auto it = m_thumb_slots.find(win_id);
+        return (it != m_thumb_slots.end()) ? it->second.revision : 0u;
+    }
+
+    void release_window_thumbnail(uint64_t win_id) noexcept {
+        auto it = m_thumb_slots.find(win_id);
+        if (it == m_thumb_slots.end()) return;
+        const uint32_t slot = it->second.slot_index;
+        m_thumb_slots.erase(it);
+        if (slot < tinexus::common::shm::kMaxThumbSlots) {
+            m_thumb_slot_owners[slot] = 0;
+            m_thumb_shm.clear_slot(slot);
+        }
+    }
+
+    void update_thumb_timer_state() noexcept {
+        if (!m_thumb_timer) return;
+        const bool active = !m_shutting_down && !m_is_locked &&
+                            (m_shell_appgrid_blur_active || !m_alttab_snapshot.empty());
+        wl_event_source_timer_update(m_thumb_timer, active ? 250 : 0);
+    }
+
+    struct WindowWrapperBase;
+    static int handle_thumb_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const bool need = !self->m_is_locked &&
+                          (self->m_shell_appgrid_blur_active || !self->m_alttab_snapshot.empty());
+        if (!need) {
+            self->update_thumb_timer_state();
+            return 0;
+        }
+        const bool changed = self->capture_all_eligible_thumbnails(false);
+        if (changed && TinexusServer::instance()) {
+            if (!self->m_alttab_snapshot.empty()) {
+                self->broadcast_alttab_state(true);
+            } else if (self->m_shell_appgrid_blur_active) {
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
+        }
+        self->update_thumb_timer_state();
+        return 0;
+    }
 
     // Snap preview spring state (0=hidden → 1=fully shown)
     SpringState m_snap_preview_spring;
@@ -2494,6 +2623,381 @@ private:
     bool m_in_alttab{false};
     std::vector<LayerSurfaceWrapper*> m_layer_surfaces;
     std::vector<PopupWrapper*> m_popups;
+
+    bool capture_window_thumbnail(WindowWrapperBase* base, bool force) noexcept {
+        if (m_shutting_down || !base || !m_thumb_shm.is_open() || !m_wlr_renderer) return false;
+        const uint64_t win_id = reinterpret_cast<uint64_t>(base);
+        const int64_t now_ms = monotonic_ms_now();
+        auto slot_it = m_thumb_slots.find(win_id);
+        if (!force && slot_it != m_thumb_slots.end() &&
+            (now_ms - slot_it->second.last_capture_ms) < 180) {
+            return false;
+        }
+
+        struct wlr_surface* root_surface = nullptr;
+        struct wlr_scene_tree* scene_tree = nullptr;
+        int32_t win_w = 0;
+        int32_t win_h = 0;
+        int32_t geom_x = 0;
+        int32_t geom_y = 0;
+
+        if (base->wrapper_type == WrapperType::NativeToplevel) {
+            auto* w = static_cast<ToplevelWrapper*>(base);
+            if (w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface ||
+                !w->toplevel->base->surface->mapped) {
+                return false;
+            }
+            root_surface = w->toplevel->base->surface;
+            scene_tree = w->scene_tree;
+            const int32_t gw = w->toplevel->base->current.geometry.width > 0
+                ? w->toplevel->base->current.geometry.width : w->saved_width;
+            const int32_t gh = w->toplevel->base->current.geometry.height > 0
+                ? w->toplevel->base->current.geometry.height : w->saved_height;
+            const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
+            win_w = gw + (has_ssd ? 2 : 0);
+            win_h = gh + (has_ssd ? 30 : 0);
+            if (!has_ssd && w->toplevel->base->current.geometry.width > 0) {
+                geom_x = w->toplevel->base->current.geometry.x;
+                geom_y = w->toplevel->base->current.geometry.y;
+            }
+        } else if (base->wrapper_type == WrapperType::Xwayland) {
+            auto* xw = static_cast<XwaylandWrapper*>(base);
+            if (xw->is_closing || !xw->xsurface || !xw->xsurface->surface ||
+                !xw->xsurface->surface->mapped) {
+                return false;
+            }
+            root_surface = xw->xsurface->surface;
+            scene_tree = xw->scene_tree;
+            const int32_t gw = xw->xsurface->width > 0 ? xw->xsurface->width : xw->saved_width;
+            const int32_t gh = xw->xsurface->height > 0 ? xw->xsurface->height : xw->saved_height;
+            const bool has_ssd = (xw->frame != nullptr && !xw->is_fullscreen);
+            win_w = gw + (has_ssd ? 2 : 0);
+            win_h = gh + (has_ssd ? 30 : 0);
+        }
+        if (!root_surface || win_w <= 0 || win_h <= 0) return false;
+
+        constexpr int32_t kTargetMaxW = 384;
+        constexpr int32_t kTargetMaxH = 240;
+        double scale = std::min(static_cast<double>(kTargetMaxW) / static_cast<double>(win_w),
+                                static_cast<double>(kTargetMaxH) / static_cast<double>(win_h));
+        if (scale > 1.0) scale = 1.0;
+        const uint16_t tw = static_cast<uint16_t>(std::clamp<int32_t>(
+            static_cast<int32_t>(std::lround(win_w * scale)), 32, static_cast<int32_t>(tinexus::common::shm::kMaxThumbW)));
+        const uint16_t th = static_cast<uint16_t>(std::clamp<int32_t>(
+            static_cast<int32_t>(std::lround(win_h * scale)), 24, static_cast<int32_t>(tinexus::common::shm::kMaxThumbH)));
+
+        struct ThumbBufItem {
+            struct wlr_buffer* buf{nullptr};
+            int32_t lx{0};
+            int32_t ly{0};
+            int32_t dw{0};
+            int32_t dh{0};
+            struct wlr_fbox src_box{};
+            enum wl_output_transform transform{WL_OUTPUT_TRANSFORM_NORMAL};
+            float opacity{1.0f};
+        };
+        struct CollectCtx {
+            std::vector<ThumbBufItem> items;
+            int32_t origin_x{0};
+            int32_t origin_y{0};
+        } collect_ctx;
+
+        if (scene_tree && scene_tree->node.enabled) {
+            int tree_lx = 0, tree_ly = 0;
+            wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly);
+            collect_ctx.origin_x = tree_lx + geom_x;
+            collect_ctx.origin_y = tree_ly + geom_y;
+            wlr_scene_node_for_each_buffer(&scene_tree->node,
+                [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                    auto* ctx = static_cast<CollectCtx*>(data);
+                    if (!sb || !sb->buffer) return;
+                    const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                    const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                    if (dw <= 0 || dh <= 0) return;
+                    ThumbBufItem it{};
+                    it.buf = sb->buffer;
+                    it.lx = sx - ctx->origin_x;
+                    it.ly = sy - ctx->origin_y;
+                    it.dw = dw;
+                    it.dh = dh;
+                    it.src_box = sb->src_box;
+                    it.transform = sb->transform;
+                    it.opacity = sb->opacity;
+                    ctx->items.push_back(it);
+                }, &collect_ctx);
+        } else {
+            collect_ctx.origin_x = geom_x;
+            collect_ctx.origin_y = geom_y;
+            wlr_surface_for_each_surface(root_surface,
+                [](struct wlr_surface* s, int sx, int sy, void* data) {
+                    auto* ctx = static_cast<CollectCtx*>(data);
+                    if (!s || !s->buffer || !s->mapped) return;
+                    const int32_t dw = s->current.width > 0 ? s->current.width : s->buffer->base.width;
+                    const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
+                    if (dw <= 0 || dh <= 0) return;
+                    ThumbBufItem it{};
+                    it.buf = &s->buffer->base;
+                    it.lx = sx - ctx->origin_x;
+                    it.ly = sy - ctx->origin_y;
+                    it.dw = dw;
+                    it.dh = dh;
+                    it.opacity = 1.0f;
+                    ctx->items.push_back(it);
+                }, &collect_ctx);
+        }
+
+        if (collect_ctx.items.empty()) {
+            return false;
+        }
+
+        const uint32_t dst_stride = static_cast<uint32_t>(tw) * 4u;
+        m_thumb_pixel_buf.resize(static_cast<size_t>(th) * dst_stride);
+        bool captured = false;
+
+        if (!m_thumb_scratch_buf && m_wlr_allocator && m_wlr_renderer) {
+            const struct wlr_drm_format_set* rfmts = wlr_renderer_get_texture_formats(
+                m_wlr_renderer, m_wlr_renderer->render_buffer_caps);
+            const struct wlr_drm_format* fmt = nullptr;
+            if (rfmts) {
+                for (uint32_t candidate : {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888,
+                                          DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888}) {
+                    fmt = wlr_drm_format_set_get(rfmts, candidate);
+                    if (fmt) break;
+                }
+            }
+            if (fmt) {
+                m_thumb_scratch_buf = wlr_allocator_create_buffer(
+                    m_wlr_allocator,
+                    static_cast<int>(tinexus::common::shm::kMaxThumbW),
+                    static_cast<int>(tinexus::common::shm::kMaxThumbH),
+                    fmt);
+            }
+        }
+
+        auto read_texture_as_argb8888 = [](struct wlr_texture* tex, uint16_t rw, uint16_t rh,
+                                           uint32_t stride_bytes, uint8_t* dst_bytes) -> bool {
+            if (!tex || !dst_bytes || rw == 0 || rh == 0) return false;
+            std::vector<uint32_t> fmts;
+            fmts.push_back(DRM_FORMAT_ARGB8888);
+            const uint32_t pref = wlr_texture_preferred_read_format(tex);
+            if (pref != 0 && pref != DRM_FORMAT_ARGB8888) {
+                fmts.push_back(pref);
+            }
+            for (uint32_t f : {DRM_FORMAT_ABGR8888, DRM_FORMAT_XBGR8888, DRM_FORMAT_XRGB8888}) {
+                if (std::find(fmts.begin(), fmts.end(), f) == fmts.end()) {
+                    fmts.push_back(f);
+                }
+            }
+            for (uint32_t fmt : fmts) {
+                if (fmt != DRM_FORMAT_ARGB8888 && fmt != DRM_FORMAT_XRGB8888 &&
+                    fmt != DRM_FORMAT_ABGR8888 && fmt != DRM_FORMAT_XBGR8888) {
+                    continue;
+                }
+                struct wlr_texture_read_pixels_options ropts{
+                    .data = dst_bytes,
+                    .format = fmt,
+                    .stride = stride_bytes,
+                    .dst_x = 0,
+                    .dst_y = 0,
+                    .src_box = {0, 0, rw, rh},
+                };
+                if (!wlr_texture_read_pixels(tex, &ropts)) {
+                    continue;
+                }
+                const bool swap_rb = (fmt == DRM_FORMAT_ABGR8888 || fmt == DRM_FORMAT_XBGR8888);
+                const bool force_opaque = (fmt == DRM_FORMAT_XRGB8888 || fmt == DRM_FORMAT_XBGR8888);
+                if (swap_rb || force_opaque) {
+                    uint32_t* px = reinterpret_cast<uint32_t*>(dst_bytes);
+                    const size_t total = static_cast<size_t>(rw) * rh;
+                    for (size_t i = 0; i < total; ++i) {
+                        uint32_t v = px[i];
+                        if (swap_rb) {
+                            v = (v & 0xFF00FF00u) | ((v & 0x000000FFu) << 16) | ((v & 0x00FF0000u) >> 16);
+                        }
+                        if (force_opaque) {
+                            v |= 0xFF000000u;
+                        }
+                        px[i] = v;
+                    }
+                }
+                return true;
+            }
+            return false;
+        };
+
+        if (m_thumb_scratch_buf && m_wlr_renderer) {
+            struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_wlr_renderer, m_thumb_scratch_buf, nullptr);
+            if (pass) {
+                struct wlr_render_rect_options bg{};
+                bg.box = {0, 0, tw, th};
+                bg.color = {0.09f, 0.09f, 0.11f, 1.0f};
+                bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                wlr_render_pass_add_rect(pass, &bg);
+
+                std::vector<struct wlr_texture*> drawn;
+                drawn.reserve(collect_ctx.items.size());
+                const double rx = static_cast<double>(tw) / static_cast<double>(win_w);
+                const double ry = static_cast<double>(th) / static_cast<double>(win_h);
+                for (const auto& it : collect_ctx.items) {
+                    struct wlr_texture* tex = wlr_texture_from_buffer(m_wlr_renderer, it.buf);
+                    if (!tex) continue;
+                    const int dx = static_cast<int>(std::lround(it.lx * rx));
+                    const int dy = static_cast<int>(std::lround(it.ly * ry));
+                    const int dw_px = std::max(1, static_cast<int>(std::lround((it.lx + it.dw) * rx)) - dx);
+                    const int dh_px = std::max(1, static_cast<int>(std::lround((it.ly + it.dh) * ry)) - dy);
+                    struct wlr_render_texture_options opts{};
+                    opts.texture = tex;
+                    opts.src_box = it.src_box;
+                    opts.dst_box = {dx, dy, dw_px, dh_px};
+                    opts.alpha = (it.opacity < 0.999f) ? &it.opacity : nullptr;
+                    opts.transform = it.transform;
+                    opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+                    opts.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+                    wlr_render_pass_add_texture(pass, &opts);
+                    drawn.push_back(tex);
+                }
+                const bool submitted = wlr_render_pass_submit(pass);
+                for (auto* t : drawn) {
+                    if (t) wlr_texture_destroy(t);
+                }
+
+                if (submitted) {
+                    struct wlr_texture* out_tex = wlr_texture_from_buffer(m_wlr_renderer, m_thumb_scratch_buf);
+                    if (out_tex) {
+                        captured = read_texture_as_argb8888(out_tex, tw, th, dst_stride, m_thumb_pixel_buf.data());
+                        wlr_texture_destroy(out_tex);
+                    }
+                }
+            }
+        }
+
+        // Software pixel readback fallback (Pixman/headless/unbuffered targets)
+        if (!captured) {
+            std::fill_n(reinterpret_cast<uint32_t*>(m_thumb_pixel_buf.data()),
+                        static_cast<size_t>(tw) * th, 0xFF17181Cu);
+            const double rx = static_cast<double>(tw) / static_cast<double>(win_w);
+            const double ry = static_cast<double>(th) / static_cast<double>(win_h);
+            for (const auto& it : collect_ctx.items) {
+                const int bw = it.buf->width;
+                const int bh = it.buf->height;
+                if (bw <= 0 || bh <= 0) continue;
+
+                std::vector<uint8_t> tmp;
+                const uint32_t* src_argb = nullptr;
+                size_t src_stride_px = 0;
+                uint32_t buf_fmt = DRM_FORMAT_ARGB8888;
+                void* ptr_data = nullptr;
+                size_t ptr_stride = 0;
+                bool end_access = false;
+
+                if (wlr_buffer_begin_data_ptr_access(it.buf, WLR_BUFFER_DATA_PTR_ACCESS_READ, &ptr_data, &buf_fmt, &ptr_stride) &&
+                    ptr_data && (buf_fmt == DRM_FORMAT_ARGB8888 || buf_fmt == DRM_FORMAT_XRGB8888)) {
+                    src_argb = static_cast<const uint32_t*>(ptr_data);
+                    src_stride_px = ptr_stride / 4u;
+                    end_access = true;
+                } else if (struct wlr_texture* tex = wlr_texture_from_buffer(m_wlr_renderer, it.buf)) {
+                    tmp.resize(static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u);
+                    if (bw <= UINT16_MAX && bh <= UINT16_MAX &&
+                        read_texture_as_argb8888(tex, static_cast<uint16_t>(bw), static_cast<uint16_t>(bh),
+                                                 static_cast<uint32_t>(bw) * 4u, tmp.data())) {
+                        src_argb = reinterpret_cast<const uint32_t*>(tmp.data());
+                        src_stride_px = static_cast<size_t>(bw);
+                        buf_fmt = DRM_FORMAT_ARGB8888;
+                    }
+                    wlr_texture_destroy(tex);
+                }
+
+                if (src_argb && src_stride_px > 0) {
+                    const int dx0 = std::max(0, static_cast<int>(std::lround(it.lx * rx)));
+                    const int dy0 = std::max(0, static_cast<int>(std::lround(it.ly * ry)));
+                    const int dx1 = std::min<int>(tw, static_cast<int>(std::lround((it.lx + it.dw) * rx)));
+                    const int dy1 = std::min<int>(th, static_cast<int>(std::lround((it.ly + it.dh) * ry)));
+                    uint32_t* dst_argb = reinterpret_cast<uint32_t*>(m_thumb_pixel_buf.data());
+                    const bool force_opaque = (buf_fmt == DRM_FORMAT_XRGB8888);
+                    for (int dy = dy0; dy < dy1; ++dy) {
+                        const double v = (dy1 > dy0) ? static_cast<double>(dy - dy0) / static_cast<double>(dy1 - dy0) : 0.0;
+                        const int sy = std::clamp(static_cast<int>(v * bh), 0, bh - 1);
+                        const uint32_t* srow = src_argb + static_cast<size_t>(sy) * src_stride_px;
+                        uint32_t* drow = dst_argb + static_cast<size_t>(dy) * tw;
+                        for (int dx = dx0; dx < dx1; ++dx) {
+                            const double u = (dx1 > dx0) ? static_cast<double>(dx - dx0) / static_cast<double>(dx1 - dx0) : 0.0;
+                            const int sx = std::clamp(static_cast<int>(u * bw), 0, bw - 1);
+                            uint32_t px = srow[sx];
+                            if (force_opaque) px |= 0xFF000000u;
+                            drow[dx] = px;
+                        }
+                    }
+                    captured = true;
+                }
+                if (end_access) {
+                    wlr_buffer_end_data_ptr_access(it.buf);
+                }
+            }
+        }
+
+        if (!captured) {
+            return false;
+        }
+
+        uint32_t slot_idx = 0;
+        uint32_t next_rev = 1;
+        if (slot_it != m_thumb_slots.end()) {
+            slot_idx = slot_it->second.slot_index;
+            next_rev = slot_it->second.revision + 1u;
+            if (next_rev == 0) next_rev = 1u;
+            slot_it->second.revision = next_rev;
+            slot_it->second.last_capture_ms = now_ms;
+        } else {
+            bool found_free = false;
+            for (uint32_t i = 0; i < tinexus::common::shm::kMaxThumbSlots; ++i) {
+                if (m_thumb_slot_owners[i] == 0) {
+                    slot_idx = i;
+                    found_free = true;
+                    break;
+                }
+            }
+            if (!found_free) {
+                int64_t oldest_ms = INT64_MAX;
+                for (const auto& [old_wid, entry] : m_thumb_slots) {
+                    if (entry.last_capture_ms < oldest_ms) {
+                        oldest_ms = entry.last_capture_ms;
+                        slot_idx = entry.slot_index;
+                    }
+                }
+                const uint64_t evicted_wid = m_thumb_slot_owners[slot_idx];
+                if (evicted_wid != 0) m_thumb_slots.erase(evicted_wid);
+            }
+            m_thumb_slot_owners[slot_idx] = win_id;
+            m_thumb_slots[win_id] = ThumbSlotEntry{slot_idx, next_rev, now_ms};
+        }
+
+        return m_thumb_shm.write_slot(slot_idx, win_id, next_rev, tw, th, dst_stride, m_thumb_pixel_buf.data());
+    }
+
+    bool capture_all_eligible_thumbnails(bool force) noexcept {
+        bool any_updated = false;
+        for (const auto& w : m_toplevels) {
+            if (!w || w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) continue;
+            if (!w->toplevel->base->surface->mapped || w->toplevel->base->surface == m_lock_surface) continue;
+            if (w->state_machine.state() == WindowState::Minimized && get_thumb_rev(reinterpret_cast<uint64_t>(w.get())) > 0) {
+                continue;
+            }
+            if (capture_window_thumbnail(w.get(), force)) {
+                any_updated = true;
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || xw->is_closing || !xw->xsurface || !xw->xsurface->surface) continue;
+            if (!xw->xsurface->surface->mapped) continue;
+            if (xw->state_machine.state() == WindowState::Minimized && get_thumb_rev(reinterpret_cast<uint64_t>(xw.get())) > 0) {
+                continue;
+            }
+            if (capture_window_thumbnail(xw.get(), force)) {
+                any_updated = true;
+            }
+        }
+        return any_updated;
+    }
 
     struct SessionLockSurfaceWrapper {
         struct wlr_session_lock_surface_v1* lock_surface{nullptr};
@@ -2922,6 +3426,10 @@ private:
                     strcmp(ns, "tinexus-dock") == 0 || strcmp(ns, "dock") == 0) {
                     w->backend->dismiss_splash_curtain(ns);
                 }
+                if (is_dock_layer_namespace(ns) && w->backend->m_shell_appgrid_blur_active &&
+                    w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                }
             }
 
             if (is_launcher) {
@@ -3199,6 +3707,7 @@ private:
     }
 
     void broadcast_alttab_state(bool visible) noexcept {
+        update_thumb_timer_state();
         if (!TinexusServer::instance()) return;
         tinexus::ipcd::protocol::AltTabStatePayload pld{};
         pld.visible = (visible && !m_alttab_snapshot.empty() && !m_is_locked) ? 1 : 0;
@@ -3210,6 +3719,7 @@ private:
             WindowWrapperBase* base = m_alttab_snapshot[i];
             std::string app_id;
             std::string title;
+            const uint64_t win_id = reinterpret_cast<uint64_t>(base);
             if (base && base->wrapper_type == WrapperType::NativeToplevel) {
                 auto* w = static_cast<ToplevelWrapper*>(base);
                 if (w->toplevel) {
@@ -3226,6 +3736,8 @@ private:
             }
             if (app_id.empty()) app_id = "application-x-executable";
             if (title.empty()) title = app_id;
+            pld.entries[i].window_id = win_id;
+            pld.entries[i].thumb_rev = get_thumb_rev(win_id);
             std::strncpy(pld.entries[i].app_id, app_id.c_str(), sizeof(pld.entries[i].app_id) - 1);
             std::strncpy(pld.entries[i].title, title.c_str(), sizeof(pld.entries[i].title) - 1);
         }
@@ -3269,9 +3781,12 @@ private:
             return;
         }
 
+        capture_all_eligible_thumbnails(false);
+
         if (m_alttab_snapshot.size() == 1) {
             m_alttab_index = 0;
             broadcast_alttab_state(true);
+            update_thumb_timer_state();
             return;
         }
 
@@ -3284,6 +3799,7 @@ private:
         // Keep focus & MRU untouched until Alt is released or HUD tile clicked so
         // mid-hold focus/restacking/workspace events cannot corrupt m_alttab_snapshot.
         broadcast_alttab_state(true);
+        update_thumb_timer_state();
     }
 
     void select_alttab_index(uint8_t index, bool commit) noexcept override {
@@ -3393,6 +3909,7 @@ private:
 
         if (minimized) {
             if (wrapper->state_machine.state() == WindowState::Minimized) return;
+            capture_window_thumbnail(wrapper, true);
             if (wrapper->state_machine.state() == WindowState::Normal &&
                 wrapper->state_machine.snap_mode() == SnapMode::None) {
                 wrapper->saved_x = wrapper->scene_tree->node.x;
@@ -3754,6 +4271,7 @@ private:
             ent.y = wy;
             ent.width = std::max<int32_t>(120, ww);
             ent.height = std::max<int32_t>(80, wh);
+            ent.thumb_rev = get_thumb_rev(win_id);
             ent.is_focused = focused ? 1 : 0;
             ent.is_minimized = minimized ? 1 : 0;
             ent.is_fullscreen = fullscreen ? 1 : 0;
@@ -3765,14 +4283,35 @@ private:
             }
         };
 
+        auto is_excluded_workspace_window = [](const char* raw_aid, const char* raw_ttl) -> bool {
+            auto is_excluded_token = [](const char* raw) -> bool {
+                if (!raw || !raw[0]) return false;
+                const std::string low = tinexus::common::desktop::strip_desktop_suffix(
+                    tinexus::common::desktop::to_lower(tinexus::common::desktop::trim_sv(raw)));
+                return low == "tinexus-launcher" ||
+                       low == "launcher" ||
+                       low == "io.tinexus.shell.launcher" ||
+                       low == "tinexus-dock" ||
+                       low == "dock" ||
+                       low == "io.tinexus.shell.dock" ||
+                       low == "restintray" ||
+                       low == "restintraywindow" ||
+                       low == "restintraypopupwindow" ||
+                       low == "tinexus-shell" ||
+                       low == "io.tinexus.shell" ||
+                       low == "io.tinexus.shell.topbar" ||
+                       low == "tinexus-polkit-agent";
+            };
+            return is_excluded_token(raw_aid) || is_excluded_token(raw_ttl);
+        };
+
         for (const auto& w : m_toplevels) {
             if (!w || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) continue;
             if (!w->toplevel->base->surface->mapped || w->is_closing) continue;
             if (w->toplevel->base->surface == m_lock_surface) continue;
             const char* raw_aid = w->toplevel->app_id ? w->toplevel->app_id : "";
-            if (std::string_view(raw_aid) == "tinexus-launcher" ||
-                std::string_view(raw_aid) == "launcher" ||
-                std::string_view(raw_aid) == tinexus::common::dbus::service::Launcher) {
+            const char* raw_ttl = w->toplevel->title ? w->toplevel->title : "";
+            if (is_excluded_workspace_window(raw_aid, raw_ttl)) {
                 continue;
             }
             const bool is_min = (w->state_machine.state() == WindowState::Minimized);
@@ -3785,7 +4324,7 @@ private:
                 ? w->toplevel->base->current.geometry.height
                 : (w->saved_height > 0 ? w->saved_height : 600);
             const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
-            const std::string ttl = (w->toplevel->title && w->toplevel->title[0]) ? w->toplevel->title : aid;
+            const std::string ttl = raw_ttl[0] ? raw_ttl : aid;
             uint32_t effective_ws = w->workspace_id;
             if (const Workspace* ws = ws_mgr.get_workspace(w->workspace_id)) {
                 if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
@@ -3799,6 +4338,11 @@ private:
         for (const auto& xw : m_xwayland_surfaces) {
             if (!xw || !xw->xsurface || !xw->xsurface->surface) continue;
             if (!xw->xsurface->surface->mapped || xw->is_closing) continue;
+            const char* raw_cls = xw->xsurface->c_class ? xw->xsurface->c_class : "";
+            const char* raw_ttl = xw->xsurface->title ? xw->xsurface->title : "";
+            if (is_excluded_workspace_window(raw_cls, raw_ttl)) {
+                continue;
+            }
             const bool is_min = (xw->state_machine.state() == WindowState::Minimized);
             const int32_t wx = xw->scene_tree ? xw->scene_tree->node.x : xw->xsurface->x;
             const int32_t wy = xw->scene_tree ? xw->scene_tree->node.y : xw->xsurface->y;
@@ -3879,6 +4423,27 @@ private:
             schedule_all_outputs_frame();
             log::info("[Workspace] Moved XWayland window {} from workspace {} to {}",
                       window_id, prev_ws, target_workspace_id);
+            return true;
+        }
+        return false;
+    }
+
+    bool close_window_by_id(uint64_t window_id) noexcept override {
+        if (m_is_locked || window_id == 0) {
+            return false;
+        }
+        for (const auto& w : m_toplevels) {
+            if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
+            if (w->is_closing || !w->toplevel) return false;
+            wlr_xdg_toplevel_send_close(w->toplevel);
+            log::info("[Workspace] Requested graceful close for native toplevel {}", window_id);
+            return true;
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || reinterpret_cast<uint64_t>(xw.get()) != window_id) continue;
+            if (xw->is_closing || !xw->xsurface) return false;
+            wlr_xwayland_surface_close(xw->xsurface);
+            log::info("[Workspace] Requested graceful close for XWayland window {}", window_id);
             return true;
         }
         return false;
@@ -6581,6 +7146,8 @@ private:
         if (minimize) {
             if (wrapper->state_machine.state() == WindowState::Minimized) return;
 
+            capture_window_thumbnail(wrapper, true);
+
             if (wrapper->state_machine.state() == WindowState::Normal &&
                 wrapper->state_machine.snap_mode() == SnapMode::None) {
                 wrapper->state_machine.update_floating_geometry(
@@ -8012,9 +8579,10 @@ private:
             backend->detach_ssd_frame(wrapper);
         }
 
-        // Clean up foreign toplevel handle
+        // Clean up foreign toplevel handle & SHM thumbnail slot
         if (backend) {
             backend->cleanup_foreign_toplevel_native(wrapper);
+            backend->release_window_thumbnail(reinterpret_cast<uint64_t>(wrapper));
         }
 
         // 1. Cancel/disarm timers (F-03 safety)
@@ -8438,6 +9006,7 @@ private:
 
         if (backend) {
             backend->cleanup_foreign_toplevel_xwayland(wrapper);
+            backend->release_window_thumbnail(reinterpret_cast<uint64_t>(wrapper));
         }
 
         std::string app_id_str = (wrapper->xsurface && wrapper->xsurface->c_class)

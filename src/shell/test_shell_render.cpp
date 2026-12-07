@@ -4,12 +4,14 @@
 // ============================================================================
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
+#include "WindowThumbnailProvider.hpp"
 #include <common/RuntimePaths.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QFontDatabase>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
+#include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QUrl>
 #include <QtGui/QImage>
@@ -48,7 +50,10 @@ int main(int argc, char* argv[]) {
     tinexus::shell::ShellBridge bridge;
 
     QQmlApplicationEngine engine;
+    auto* thumbProvider = new tinexus::shell::WindowThumbnailProvider();
+    bridge.setWindowThumbnailProvider(thumbProvider);
     engine.addImageProvider(QStringLiteral("icon"), new tinexus::shell::TinexusIconProvider());
+    engine.addImageProvider(QStringLiteral("windowthumb"), thumbProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
 
     QString qmlPath;
@@ -156,6 +161,26 @@ int main(int argc, char* argv[]) {
     bridge.toggleDarkMode();
     if (!save_frame(1920, 1080, "desktop_app_grid_dark.png")) return 1;
     bridge.closeAllFlyouts();
+
+    // ── 9. AltTabHudWindow QML Load & Offscreen Render Check ──────────────────
+    const QString altTabQml = QFileInfo(qmlPath).dir().filePath(QStringLiteral("AltTabHudWindow.qml"));
+    if (!QFileInfo::exists(altTabQml)) {
+        std::cerr << "FAIL: Could not locate AltTabHudWindow.qml" << std::endl;
+        return 1;
+    }
+    const qsizetype prevCount = engine.rootObjects().size();
+    engine.load(QUrl::fromLocalFile(altTabQml));
+    if (engine.rootObjects().size() <= prevCount) {
+        std::cerr << "FAIL: Failed to load AltTabHudWindow.qml" << std::endl;
+        return 1;
+    }
+    if (auto* altTabWin = qobject_cast<QQuickWindow*>(engine.rootObjects().last())) {
+        altTabWin->show();
+        for (int i = 0; i < 8; ++i) {
+            app.processEvents();
+            usleep(15000);
+        }
+    }
 
     std::cout << "[Visual Test] All shell visual tests passed." << std::endl;
     return 0;
