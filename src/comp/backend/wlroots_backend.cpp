@@ -1110,10 +1110,52 @@ public:
             }
             m_popups.clear();
 
+            for (auto& t : m_toplevels) {
+                if (!t) continue;
+                if (t->surface_id != 0) {
+                    SurfaceManager::instance().remove_surface(t->surface_id);
+                    t->surface_id = 0;
+                }
+                AnimationManager::instance().cancel_animation(reinterpret_cast<uint64_t>(t.get()));
+                if (t->frame && t->toplevel) {
+                    detach_ssd_frame(t.get());
+                }
+                cleanup_foreign_toplevel_native(t.get());
+                if (t->fade_timer != nullptr) {
+                    wl_event_source_remove(t->fade_timer);
+                    t->fade_timer = nullptr;
+                }
+                if (t->map.link.next) { wl_list_remove(&t->map.link); t->map.link.next = nullptr; }
+                if (t->commit.link.next) { wl_list_remove(&t->commit.link); t->commit.link.next = nullptr; }
+                if (t->set_app_id.link.next) { wl_list_remove(&t->set_app_id.link); t->set_app_id.link.next = nullptr; }
+                if (t->set_title.link.next) { wl_list_remove(&t->set_title.link); t->set_title.link.next = nullptr; }
+                if (t->set_parent.link.next) { wl_list_remove(&t->set_parent.link); t->set_parent.link.next = nullptr; }
+                if (t->destroy.link.next) { wl_list_remove(&t->destroy.link); t->destroy.link.next = nullptr; }
+                if (t->request_maximize.link.next) { wl_list_remove(&t->request_maximize.link); t->request_maximize.link.next = nullptr; }
+                if (t->request_fullscreen.link.next) { wl_list_remove(&t->request_fullscreen.link); t->request_fullscreen.link.next = nullptr; }
+                if (t->request_minimize.link.next) { wl_list_remove(&t->request_minimize.link); t->request_minimize.link.next = nullptr; }
+                if (t->request_move.link.next) { wl_list_remove(&t->request_move.link); t->request_move.link.next = nullptr; }
+                if (t->request_resize.link.next) { wl_list_remove(&t->request_resize.link); t->request_resize.link.next = nullptr; }
+            }
+            m_toplevels.clear();
+            m_active_toplevel = nullptr;
+            m_grabbed_toplevel = nullptr;
+            m_focus_mru.clear();
+            m_alttab_snapshot.clear();
+
             if (m_xwayland) {
                 if (m_xwayland_ready.link.next) { wl_list_remove(&m_xwayland_ready.link); m_xwayland_ready.link.next = nullptr; }
                 if (m_xwayland_new_surface.link.next) { wl_list_remove(&m_xwayland_new_surface.link); m_xwayland_new_surface.link.next = nullptr; }
                 for (auto& w : m_xwayland_surfaces) {
+                    if (!w) continue;
+                    if (w->surface_id != 0) {
+                        SurfaceManager::instance().remove_surface(w->surface_id);
+                        w->surface_id = 0;
+                    }
+                    if (w->frame && w->xsurface) {
+                        detach_xwayland_ssd_frame(w.get());
+                    }
+                    cleanup_foreign_toplevel_xwayland(w.get());
                     if (w->associate.link.next) { wl_list_remove(&w->associate.link); w->associate.link.next = nullptr; }
                     if (w->dissociate.link.next) { wl_list_remove(&w->dissociate.link); w->dissociate.link.next = nullptr; }
                     if (w->map.link.next) { wl_list_remove(&w->map.link); w->map.link.next = nullptr; }
@@ -1781,8 +1823,8 @@ private:
     struct wlr_xdg_shell* m_xdg_shell{nullptr};
     struct wlr_xwayland* m_xwayland{nullptr};
     bool m_xwayland_is_ready{false};
-    struct wl_listener m_xwayland_ready;
-    struct wl_listener m_xwayland_new_surface;
+    struct wl_listener m_xwayland_ready{};
+    struct wl_listener m_xwayland_new_surface{};
 
     struct wlr_scene* m_scene{nullptr};
     struct wlr_scene_output_layout* m_scene_output_layout{nullptr};
@@ -1834,16 +1876,16 @@ private:
     bool m_shutting_down{false};
     pid_t m_seatd_pid{-1};
 
-    struct wl_listener m_new_output_listener;
-    struct wl_listener m_new_input_listener;
-    struct wl_listener m_cursor_motion_listener;
-    struct wl_listener m_cursor_motion_absolute_listener;
-    struct wl_listener m_cursor_button_listener;
-    struct wl_listener m_cursor_axis_listener;
-    struct wl_listener m_cursor_frame_listener;
-    struct wl_listener m_cursor_swipe_begin_listener;
-    struct wl_listener m_cursor_swipe_update_listener;
-    struct wl_listener m_cursor_swipe_end_listener;
+    struct wl_listener m_new_output_listener{};
+    struct wl_listener m_new_input_listener{};
+    struct wl_listener m_cursor_motion_listener{};
+    struct wl_listener m_cursor_motion_absolute_listener{};
+    struct wl_listener m_cursor_button_listener{};
+    struct wl_listener m_cursor_axis_listener{};
+    struct wl_listener m_cursor_frame_listener{};
+    struct wl_listener m_cursor_swipe_begin_listener{};
+    struct wl_listener m_cursor_swipe_update_listener{};
+    struct wl_listener m_cursor_swipe_end_listener{};
     struct wlr_pointer_gestures_v1* m_pointer_gestures{nullptr};
     enum class SwipeAxis : uint8_t { Undecided = 0, Horizontal = 1, Vertical = 2 };
     bool m_active_swipe_gesture{false};
@@ -1853,11 +1895,11 @@ private:
     bool m_swipe_ws_engaged{false};
     double m_swipe_accum_dx{0.0};
     double m_swipe_accum_dy{0.0};
-    struct wl_listener m_new_layer_surface_listener;
-    struct wl_listener m_new_xdg_surface_listener;
-    struct wl_listener m_new_xdg_popup_listener;
-    struct wl_listener m_request_set_selection_listener;
-    struct wl_listener m_request_set_primary_selection_listener;
+    struct wl_listener m_new_layer_surface_listener{};
+    struct wl_listener m_new_xdg_surface_listener{};
+    struct wl_listener m_new_xdg_popup_listener{};
+    struct wl_listener m_request_set_selection_listener{};
+    struct wl_listener m_request_set_primary_selection_listener{};
     struct wl_listener m_request_start_drag_listener{};
     struct wl_listener m_start_drag_listener{};
     struct wl_listener m_drag_destroy_listener{};
@@ -2001,10 +2043,10 @@ private:
 
     struct wlr_session_lock_manager_v1* m_session_lock_mgr{nullptr};
     struct wlr_session_lock_v1* m_current_lock{nullptr};
-    struct wl_listener m_new_session_lock_listener;
-    struct wl_listener m_session_lock_new_surface_listener;
-    struct wl_listener m_session_lock_unlock_listener;
-    struct wl_listener m_session_lock_destroy_listener;
+    struct wl_listener m_new_session_lock_listener{};
+    struct wl_listener m_session_lock_new_surface_listener{};
+    struct wl_listener m_session_lock_unlock_listener{};
+    struct wl_listener m_session_lock_destroy_listener{};
 
     std::vector<std::unique_ptr<TinexusOutput>> m_outputs;
     struct XwaylandWrapper;
@@ -2015,9 +2057,9 @@ private:
     struct wlr_surface* m_lock_surface{nullptr};
 
     struct KeyboardWrapper {
-        struct wl_listener modifiers;
-        struct wl_listener key;
-        struct wl_listener destroy;
+        struct wl_listener modifiers{};
+        struct wl_listener key{};
+        struct wl_listener destroy{};
         struct wlr_keyboard* keyboard;
         WlrootsBackend* backend;
     };
@@ -2025,7 +2067,7 @@ private:
     struct wlr_keyboard* m_baseline_keyboard{nullptr};
 
     struct PointerWrapper {
-        struct wl_listener destroy;
+        struct wl_listener destroy{};
         struct wlr_input_device* device;
         WlrootsBackend* backend;
     };
@@ -2290,10 +2332,10 @@ private:
     struct LayerSurfaceWrapper {
         struct wlr_layer_surface_v1* layer_surface{nullptr};
         struct wlr_scene_layer_surface_v1* scene_layer{nullptr};
-        struct wl_listener destroy;
-        struct wl_listener commit;
-        struct wl_listener map;
-        struct wl_listener unmap;
+        struct wl_listener destroy{};
+        struct wl_listener commit{};
+        struct wl_listener map{};
+        struct wl_listener unmap{};
         WlrootsBackend* backend{nullptr};
         uint32_t surface_id{0};
         int32_t last_exclusive_zone{-999};
@@ -2333,14 +2375,14 @@ private:
         ToplevelWrapper() : WindowWrapperBase(WrapperType::NativeToplevel) {}
         struct wlr_xdg_toplevel* toplevel{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr}; // scene node for rendering
-        struct wl_listener map;     // fires when surface first gains a buffer
-        struct wl_listener commit;  // fires on every client commit (needed for initial configure in wlroots 0.19)
-        struct wl_listener destroy;
-        struct wl_listener request_maximize;
-        struct wl_listener request_fullscreen;
-        struct wl_listener request_minimize;
-        struct wl_listener request_move;
-        struct wl_listener request_resize;
+        struct wl_listener map{};     // fires when surface first gains a buffer
+        struct wl_listener commit{};  // fires on every client commit (needed for initial configure in wlroots 0.19)
+        struct wl_listener destroy{};
+        struct wl_listener request_maximize{};
+        struct wl_listener request_fullscreen{};
+        struct wl_listener request_minimize{};
+        struct wl_listener request_move{};
+        struct wl_listener request_resize{};
         struct wl_listener set_app_id{};
         struct wl_listener set_title{};
         struct wl_listener set_parent{};
@@ -2456,8 +2498,8 @@ private:
     struct SessionLockSurfaceWrapper {
         struct wlr_session_lock_surface_v1* lock_surface{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr};
-        struct wl_listener destroy;
-        struct wl_listener commit;
+        struct wl_listener destroy{};
+        struct wl_listener commit{};
         WlrootsBackend* backend{nullptr};
     };
     std::vector<std::unique_ptr<SessionLockSurfaceWrapper>> m_lock_surfaces;
@@ -2497,6 +2539,10 @@ private:
         wrapper->backend = self;
 
         wrapper->scene_tree = wlr_scene_subsurface_tree_create(self->m_scene_tree_overlay, lock_surface->surface);
+        if (!wrapper->scene_tree) {
+            log::error("[SessionLock] wlr_scene_subsurface_tree_create returned null for lock surface");
+            return;
+        }
         lock_surface->data = wrapper.get();
 
         struct wlr_box box{0, 0, 0, 0};
@@ -2685,7 +2731,7 @@ private:
             const bool is_dock_ns = (std::strcmp(destroyed_ns, "dock") == 0 ||
                                      std::strcmp(destroyed_ns, "tinexus-dock") == 0);
             const bool matches_active_lock_surface =
-                (w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface);
+                (b && w->layer_surface && w->layer_surface->surface && w->layer_surface->surface == b->m_lock_surface);
             const bool was_lock_layer = b && b->m_is_locked && b->m_current_lock == nullptr && (
                 matches_active_lock_surface ||
                 (b->m_lock_surface == nullptr && is_lock_ns)

@@ -36,36 +36,38 @@ Tinexus OS separates display compositing, background system services, desktop ch
    - `tinexus-clipd` skips clipboard offers flagged with password-manager hint MIME types (`x-kde-passwordmanagerhint`).
 6. **Configuration Storage:** Managed by `tinexus-settings` using TOML files written atomically (`*.tmp` -> `fsync()` -> `rename()`). Active config files include `settings.toml`, `shortcuts.toml`, `dock.toml`, `compositor.toml`, and `theme.toml`.
 
-## Planned `wlroots_backend.cpp` Modularization
+## Planned `wlroots_backend.cpp` Modularization *(split deferred, not started)*
 
-Currently [`src/comp/backend/wlroots_backend.cpp`](../src/comp/backend/wlroots_backend.cpp) (10,305 lines) concentrates compositor initialization, output compositing/blur, layer-shell/session-lock, native XDG windows, rootless XWayland, and seat/input/drag handling in one translation unit. Future refactoring will split it without changing runtime behavior as follows:
+Currently [`src/comp/backend/wlroots_backend.cpp`](../src/comp/backend/wlroots_backend.cpp) (~10,350 lines) concentrates compositor initialization, screenshots, animations, output compositing/blur, layer-shell/session-lock, native XDG windows, rootless XWayland, and seat/input/drag handling in one translation unit (**status: split deferred, not started** — only minimal teardown/null-safety hardening is in place; tracked unfixed findings are listed in [`docs/KNOWN_ISSUES.md`](KNOWN_ISSUES.md)).
 
-| Proposed File (`src/comp/backend/`) | Responsibilities | Current Line Ranges (approx.) |
+When modularization begins, split out-of-line member definitions of `WlrootsBackend` in dependency/coupling order from smallest and least coupled to most coupled, keeping all sources listed explicitly in [`src/comp/CMakeLists.txt`](../src/comp/CMakeLists.txt) and addressing compiler warnings per extracted TU (`-DTINEXUS_WARNINGS_AS_ERRORS=ON`):
+
+| Step & Proposed File (`src/comp/backend/`) | Responsibilities | Risk |
 |---|---|---|
-| `backend_internal.hpp` | Internal `WlrootsBackend` state struct and `Wrapper` declarations shared only across backend TUs | `152–2075` |
-| `wlroots_xwayland.cpp` | Rootless XWayland startup, managed/unmanaged map/configure/focus/SSD frames, X11 workareas | `2990–3073`, `3267–3463`, `5457–5474`, `5959–6317`, `6740–6790`, `7127–7372`, `8065–8630` |
-| `wlroots_layer_lock.cpp` | `ext-session-lock-v1` lock/unlock/surface handling and `wlr-layer-shell-v1` arrangement/exclusive zones | `2465–2989`, `3464–3481`, `5494–5548` |
-| `wlroots_input_seat.cpp` | Keyboard/pointer/switch setup, cursor visual/shake state, interactive move/resize drag, swipe gestures, selection/DnD | `4628–4693`, `8714–10305` |
-| `wlroots_composite.cpp` | `IOutputCompositeDelegate`, Dual-Kawase dock/launcher/AppGrid blur regions, animations, display config/projection, screenshots, background fill | `1246–1705`, `3966–4226`, `4723–5110`, `5211–5593` |
-| `wlroots_xdg_windows.cpp` | `xdg-shell` toplevels/popups, foreign-toplevel tracking, Alt-Tab MRU, workspaces, snap/maximize/minimize/fullscreen, SSD frames | `3074–3947`, `5111–5210`, `5594–7948` |
-| `wlroots_lifecycle.cpp` | `wl_display` / `wlr_backend` / `wlr_scene` setup and teardown, DPMS/sleep wakeups, splash curtain, settings reload | `198–1040`, `1882–2000`, `4227–4693` |
-
-**Extraction Order:**
-1. Extract `backend_internal.hpp` (keep all CMake sources listed explicitly in [`src/comp/CMakeLists.txt`](../src/comp/CMakeLists.txt)).
-2. Extract `wlroots_xwayland.cpp` (most isolated via `#ifdef` / XWayland listener callbacks).
-3. Extract `wlroots_layer_lock.cpp`.
-4. Extract `wlroots_input_seat.cpp`.
-5. Extract `wlroots_composite.cpp`.
-6. Extract `wlroots_xdg_windows.cpp`, leaving `wlroots_lifecycle.cpp` focused on startup/shutdown.
+| 1. `backend_internal.hpp` | Shared `WlrootsBackend` class/state declarations and nested `Wrapper` / `Output` structs across backend TUs (`wlroots_backend.cpp` lines `152–2463+`) | Low |
+| 2. `wlroots_screenshot.cpp` | `dump_screenshot()` framebuffer capture (read-only over `m_outputs`, `m_scene`, `m_wlr_renderer`) | Low |
+| 3. `wlroots_animations.cpp` | Global/overlay anim clocks, snap preview spring, window geometry morphs/fade helpers, and self-contained KMS splash curtain | Low |
+| 4. `wlroots_outputs.cpp` | `TinexusOutput` hotplug/unplug, `m_output_layout`, display config & projection (`Extend`/`Mirror`/`ExternalOnly`/`BuiltInOnly`), work areas, background fill | Medium |
+| 5. `wlroots_input_seat.cpp` | Keyboard/pointer/switch setup, cursor visual/shake state (`m_shake_*`), swipe gestures, interactive move/resize pointer handling, selection/DnD | Medium |
+| 6. `wlroots_xdg_windows.cpp` | `xdg-shell` toplevels/popups, foreign-toplevel tracking, Alt-Tab MRU, workspaces, snap/maximize/minimize/fullscreen, SSD frames | High |
+| 7. `wlroots_composite.cpp` | `IOutputCompositeDelegate::query_output_composite_info()` and Dual-Kawase dock/launcher/AppGrid blur regions | Medium |
+| 8. `wlroots_layer_lock.cpp` | `ext-session-lock-v1` lock/unlock/surface handling and `wlr-layer-shell-v1` arrangement/exclusive zones (`m_is_locked`, `m_lock_surface`) | High |
+| 9. `wlroots_xwayland.cpp` | Rootless XWayland startup, managed/unmanaged map/configure/focus/SSD frames, X11 workareas (shares focus/grab/Alt-Tab/lock state) | High |
+| 10. `wlroots_lifecycle.cpp` | `initialize()`, `start()`, `stop()`, `shutdown()`, tier fallback re-exec, `sd_bus` sleep/VT handlers, idle/settings timers | High |
 
 **Risks & Invariants to Preserve:**
 - `wl_container_of` pointer arithmetic requires `wl_listener` fields to stay directly inside the struct named in each macro.
-- Session-lock input gating (`m_is_locked` / `m_lock_surface`) crosses `wlroots_layer_lock.cpp` and `wlroots_input_seat.cpp`; verify input cannot leak during lock/hotplug transitions.
-- Teardown order across `m_scene`, `m_xwayland`, `m_current_lock`, and outputs must remain intact to prevent use-after-free on compositor exit.
+- Session-lock input gating (`m_is_locked` / `m_lock_surface`) touches 7–8 clusters across `wlroots_layer_lock.cpp`, `wlroots_input_seat.cpp`, `wlroots_xdg_windows.cpp`, `wlroots_composite.cpp`, and `wlroots_xwayland.cpp`; verify input cannot leak during lock/hotplug transitions.
+- Teardown order across `m_toplevels`, `m_layer_surfaces`, `m_lock_surfaces`, `m_xwayland_surfaces`, `m_pointers`, `m_cursor`, `m_scene`, and `m_wlr_backend` must preserve safe listener removal before freeing wrappers or wlroots objects.
 
 **Required Live Verification After Each Split:**
-- **Wayland:** open/resize/snap/maximize/minimize/close native apps, check popups and Dock foreign-toplevel state, and run `ctest` compositor integration/smoke suites.
-- **XWayland:** launch X11 windows and unmanaged popups/menus; verify focus, resize, workarea offsets, and clean window teardown.
-- **Session lock:** lock with `Super+L` (`tinexus-lock`), verify blocked background input, failed auth handling, PAM unlock, and multi-output lock behavior.
-- **Blur & overlay:** verify Dual-Kawase blur behind `tinexus-dock`, `tinexus-launcher` (`Alt+Space`), and `AppGridOverview` (`Super` tap).
-- **Drag & input:** test interactive window move drag with snap preview, resize edges, cross-client DnD (`tinexus-files` <-> desktop), and touchpad swipe gestures.
+- **Step 1 (`backend_internal.hpp`):** Strict `-DTINEXUS_WARNINGS_AS_ERRORS=ON` build, `ctest`, headless `tinexus-comp` startup.
+- **Step 2 (`wlroots_screenshot.cpp`):** `tools/test_grim_screencopy.sh` + FIFO screenshot PPM capture (`tools/test_visual_render.sh`).
+- **Step 3 (`wlroots_animations.cpp`):** Boot splash handover dismissal, window close fade, and snap preview visual render check.
+- **Step 4 (`wlroots_outputs.cpp`):** `tools/test_multi_output.sh` (`WLR_HEADLESS_OUTPUTS=3`) + output hot-unplug and projection mode switching.
+- **Step 5 (`wlroots_input_seat.cpp`):** Keyboard shortcuts / Alt-Tab, resize cursor shapes, move/resize drags, 3/4-finger trackpad swipes, clipboard & cross-client DnD.
+- **Step 6 (`wlroots_xdg_windows.cpp`):** `tools/test_window_management_runtime.sh`, `tools/test_native_app.sh`, `tests/qt6_popup_test/run_test.sh`.
+- **Step 7 (`wlroots_composite.cpp`):** `tools/test_dock_real_session.sh`, `tools/test_search_visual.sh`, `tools/test_conflict_visual.sh` (Dual-Kawase blur behind Dock/Launcher/AppGrid/Lock).
+- **Step 8 (`wlroots_layer_lock.cpp`):** `tools/run_session_lock_security_test.sh` + live `Super+L` lock, failed PAM auth retry, PAM unlock, and multi-output lock behavior.
+- **Step 9 (`wlroots_xwayland.cpp`):** `tools/test_x11_e2e.sh`, `tools/test_xeyes_window.sh`, `tools/test_vlc_window.sh` (managed/unmanaged X11 popups, SSD, resize, workarea offsets, clean teardown).
+- **Step 10 (`wlroots_lifecycle.cpp`):** ASAN/UBSAN SIGTERM shutdown with active native + XWayland windows, sleep/VT wake output restore.
