@@ -1781,8 +1781,8 @@ private:
     struct wlr_xdg_shell* m_xdg_shell{nullptr};
     struct wlr_xwayland* m_xwayland{nullptr};
     bool m_xwayland_is_ready{false};
-    struct wl_listener m_xwayland_ready;
-    struct wl_listener m_xwayland_new_surface;
+    struct wl_listener m_xwayland_ready{};
+    struct wl_listener m_xwayland_new_surface{};
 
     struct wlr_scene* m_scene{nullptr};
     struct wlr_scene_output_layout* m_scene_output_layout{nullptr};
@@ -1834,16 +1834,16 @@ private:
     bool m_shutting_down{false};
     pid_t m_seatd_pid{-1};
 
-    struct wl_listener m_new_output_listener;
-    struct wl_listener m_new_input_listener;
-    struct wl_listener m_cursor_motion_listener;
-    struct wl_listener m_cursor_motion_absolute_listener;
-    struct wl_listener m_cursor_button_listener;
-    struct wl_listener m_cursor_axis_listener;
-    struct wl_listener m_cursor_frame_listener;
-    struct wl_listener m_cursor_swipe_begin_listener;
-    struct wl_listener m_cursor_swipe_update_listener;
-    struct wl_listener m_cursor_swipe_end_listener;
+    struct wl_listener m_new_output_listener{};
+    struct wl_listener m_new_input_listener{};
+    struct wl_listener m_cursor_motion_listener{};
+    struct wl_listener m_cursor_motion_absolute_listener{};
+    struct wl_listener m_cursor_button_listener{};
+    struct wl_listener m_cursor_axis_listener{};
+    struct wl_listener m_cursor_frame_listener{};
+    struct wl_listener m_cursor_swipe_begin_listener{};
+    struct wl_listener m_cursor_swipe_update_listener{};
+    struct wl_listener m_cursor_swipe_end_listener{};
     struct wlr_pointer_gestures_v1* m_pointer_gestures{nullptr};
     enum class SwipeAxis : uint8_t { Undecided = 0, Horizontal = 1, Vertical = 2 };
     bool m_active_swipe_gesture{false};
@@ -1853,11 +1853,11 @@ private:
     bool m_swipe_ws_engaged{false};
     double m_swipe_accum_dx{0.0};
     double m_swipe_accum_dy{0.0};
-    struct wl_listener m_new_layer_surface_listener;
-    struct wl_listener m_new_xdg_surface_listener;
-    struct wl_listener m_new_xdg_popup_listener;
-    struct wl_listener m_request_set_selection_listener;
-    struct wl_listener m_request_set_primary_selection_listener;
+    struct wl_listener m_new_layer_surface_listener{};
+    struct wl_listener m_new_xdg_surface_listener{};
+    struct wl_listener m_new_xdg_popup_listener{};
+    struct wl_listener m_request_set_selection_listener{};
+    struct wl_listener m_request_set_primary_selection_listener{};
     struct wl_listener m_request_start_drag_listener{};
     struct wl_listener m_start_drag_listener{};
     struct wl_listener m_drag_destroy_listener{};
@@ -2001,10 +2001,10 @@ private:
 
     struct wlr_session_lock_manager_v1* m_session_lock_mgr{nullptr};
     struct wlr_session_lock_v1* m_current_lock{nullptr};
-    struct wl_listener m_new_session_lock_listener;
-    struct wl_listener m_session_lock_new_surface_listener;
-    struct wl_listener m_session_lock_unlock_listener;
-    struct wl_listener m_session_lock_destroy_listener;
+    struct wl_listener m_new_session_lock_listener{};
+    struct wl_listener m_session_lock_new_surface_listener{};
+    struct wl_listener m_session_lock_unlock_listener{};
+    struct wl_listener m_session_lock_destroy_listener{};
 
     std::vector<std::unique_ptr<TinexusOutput>> m_outputs;
     struct XwaylandWrapper;
@@ -2015,9 +2015,9 @@ private:
     struct wlr_surface* m_lock_surface{nullptr};
 
     struct KeyboardWrapper {
-        struct wl_listener modifiers;
-        struct wl_listener key;
-        struct wl_listener destroy;
+        struct wl_listener modifiers{};
+        struct wl_listener key{};
+        struct wl_listener destroy{};
         struct wlr_keyboard* keyboard;
         WlrootsBackend* backend;
     };
@@ -2025,7 +2025,7 @@ private:
     struct wlr_keyboard* m_baseline_keyboard{nullptr};
 
     struct PointerWrapper {
-        struct wl_listener destroy;
+        struct wl_listener destroy{};
         struct wlr_input_device* device;
         WlrootsBackend* backend;
     };
@@ -2290,10 +2290,10 @@ private:
     struct LayerSurfaceWrapper {
         struct wlr_layer_surface_v1* layer_surface{nullptr};
         struct wlr_scene_layer_surface_v1* scene_layer{nullptr};
-        struct wl_listener destroy;
-        struct wl_listener commit;
-        struct wl_listener map;
-        struct wl_listener unmap;
+        struct wl_listener destroy{};
+        struct wl_listener commit{};
+        struct wl_listener map{};
+        struct wl_listener unmap{};
         WlrootsBackend* backend{nullptr};
         uint32_t surface_id{0};
         int32_t last_exclusive_zone{-999};
@@ -2333,14 +2333,14 @@ private:
         ToplevelWrapper() : WindowWrapperBase(WrapperType::NativeToplevel) {}
         struct wlr_xdg_toplevel* toplevel{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr}; // scene node for rendering
-        struct wl_listener map;     // fires when surface first gains a buffer
-        struct wl_listener commit;  // fires on every client commit (needed for initial configure in wlroots 0.19)
-        struct wl_listener destroy;
-        struct wl_listener request_maximize;
-        struct wl_listener request_fullscreen;
-        struct wl_listener request_minimize;
-        struct wl_listener request_move;
-        struct wl_listener request_resize;
+        struct wl_listener map{};     // fires when surface first gains a buffer
+        struct wl_listener commit{};  // fires on every client commit (needed for initial configure in wlroots 0.19)
+        struct wl_listener destroy{};
+        struct wl_listener request_maximize{};
+        struct wl_listener request_fullscreen{};
+        struct wl_listener request_minimize{};
+        struct wl_listener request_move{};
+        struct wl_listener request_resize{};
         struct wl_listener set_app_id{};
         struct wl_listener set_title{};
         struct wl_listener set_parent{};
@@ -2456,8 +2456,8 @@ private:
     struct SessionLockSurfaceWrapper {
         struct wlr_session_lock_surface_v1* lock_surface{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr};
-        struct wl_listener destroy;
-        struct wl_listener commit;
+        struct wl_listener destroy{};
+        struct wl_listener commit{};
         WlrootsBackend* backend{nullptr};
     };
     std::vector<std::unique_ptr<SessionLockSurfaceWrapper>> m_lock_surfaces;
