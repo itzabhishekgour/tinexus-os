@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "common/logger.hpp"
+#include "common/RuntimePaths.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/AudioUtils.hpp"
 #include "common/BacklightUtils.hpp"
@@ -69,7 +70,7 @@ static pid_t launch_component(const std::string& name) {
         setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
 
         // Hardware GPU acceleration configuration based on active compositor renderer
-        std::string rend_path = "/run/tinexus/renderer";
+        std::string rend_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/renderer";
         std::string active_renderer;
         if (fs::exists(rend_path)) {
             std::ifstream rf(rend_path);

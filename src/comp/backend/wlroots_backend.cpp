@@ -641,7 +641,7 @@ public:
             log::info("[Renderer] wlroots active renderer: Hardware Autocreated (GLES2/Vulkan)");
         }
 
-        // Publish live active renderer state to runtime dir and /run/tinexus/renderer so UI profilers
+        // Publish live active renderer state to runtime dir so UI profilers
         // (About Tinexus, Settings, Monitor) can authoritatively read live compositor state
         try {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
@@ -650,11 +650,6 @@ public:
             std::ofstream rf(run_path);
             if (rf.is_open()) {
                 rf << active_renderer_str << "\n";
-            }
-            std::filesystem::create_directories("/run/tinexus");
-            std::ofstream rf_legacy("/run/tinexus/renderer");
-            if (rf_legacy.is_open()) {
-                rf_legacy << active_renderer_str << "\n";
             }
             const std::string gpu_label = (active_renderer_str == "pixman")
                 ? "Pixman Software Rasterizer"
