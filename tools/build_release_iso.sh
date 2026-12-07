@@ -638,13 +638,9 @@ pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 EOF_SYSFF
     cp -f "$ROOTFS_DIR/etc/firefox/firefox.js" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences/syspref.js" 2>/dev/null || true
 
-    # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches & userns sysctl inside rootfs
+    # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
-    if [ -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" ]; then
-        mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
-        cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
-        chmod 0644 "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
-    fi
+    rm -f "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
     if ! grep -q '^GLYCIN_NO_SANDBOX=' "$ROOTFS_DIR/etc/environment" 2>/dev/null; then
         printf '\nGLYCIN_NO_SANDBOX=1\n' >> "$ROOTFS_DIR/etc/environment"
     fi
@@ -868,7 +864,7 @@ EOF_PROFILE
         tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
         chmod 0755 "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
     fi
-    if [ -d "$PROJECT_DIR/data/sysctl" ]; then
+    if [ -d "$PROJECT_DIR/data/sysctl" ] && ls "$PROJECT_DIR/data/sysctl/"*.conf >/dev/null 2>&1; then
         mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
         cp -f "$PROJECT_DIR/data/sysctl/"*.conf "$ROOTFS_DIR/etc/sysctl.d/" 2>/dev/null || true
     fi

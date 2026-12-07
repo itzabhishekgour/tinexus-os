@@ -782,11 +782,7 @@ EOF_TTYS0
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list 2>/dev/null || true
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-    if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
-        mkdir -p /mnt/rootfs/etc/sysctl.d
-        cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-        chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-    fi
+    rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
     if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
         printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
     fi

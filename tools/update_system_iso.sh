@@ -489,11 +489,7 @@ if [ -f "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf ]; then
     chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
 fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then
-    mkdir -p /mnt/rootfs/etc/sysctl.d
-    cp -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-    chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-fi
+rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
 rm -f /mnt/rootfs/etc/sysctl.d/20-quiet-printk.conf 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/data/sysctl/90-quiet-printk.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d

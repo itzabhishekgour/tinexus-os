@@ -49,10 +49,6 @@ chmod 0700 "/run/user/$TARGET_UID"
 chown root:root /run/tinexus
 chmod 0755 /run/tinexus
 
-# Ensure unprivileged user namespaces are enabled for bwrap (glycin-svg) & browser sandboxes
-sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
-sysctl -w kernel.unprivileged_userns_clone=1 >/dev/null 2>&1 || true
-
 cat > /run/tinexus/session-user.env.tmp << EOF
 USER=$TARGET_USER
 LOGNAME=$TARGET_USER
