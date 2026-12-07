@@ -227,14 +227,10 @@ public:
         log::info("[Backend] Initializing 4-tier wlroots backend + renderer pipeline (execv fallback enabled)...");
 
         const std::string user_tier_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/fallback_tier";
-        const std::string sys_tier_path = "/run/tinexus/fallback_tier";
 
         auto clear_fallback_tier = [&]() {
             std::error_code ec;
             std::filesystem::remove(user_tier_path, ec);
-            if (::geteuid() == 0) {
-                std::filesystem::remove(sys_tier_path, ec);
-            }
         };
 
         auto read_fallback_tier = [&]() -> int {
@@ -657,8 +653,6 @@ public:
             if (!gpu_label.empty()) {
                 std::ofstream gf(tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
                 if (gf.is_open()) gf << gpu_label << "\n";
-                std::ofstream gf_legacy("/run/tinexus/gpu");
-                if (gf_legacy.is_open()) gf_legacy << gpu_label << "\n";
             }
             if (active_renderer_str == "pixman") {
                 std::ofstream sf("/run/tinexus/safe_graphics_mode");
@@ -5376,7 +5370,6 @@ private:
         TinexusOutput::publish_primary_display_state(get_primary_output());
         try {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
-            std::filesystem::create_directories("/run/tinexus");
             const std::string user_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
             auto write_outputs = [&](const std::string& path) {
                 std::ofstream out(path);
@@ -5461,7 +5454,6 @@ private:
                 out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
             };
             write_outputs(user_path);
-            write_outputs("/run/tinexus/outputs");
         } catch (...) {}
     }
 

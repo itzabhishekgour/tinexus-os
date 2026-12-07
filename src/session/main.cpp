@@ -221,12 +221,10 @@ static void load_compositor_env_vars(const fs::path& runtime_dir) {
 
 static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms = 5000) {
     auto start = std::chrono::steady_clock::now();
-    const fs::path sys_display = "/run/tinexus/display";
     const fs::path user_display = runtime_dir / "tinexus" / "display";
     while (true) {
         std::error_code ec;
-        if ((fs::exists(sys_display, ec) && fs::file_size(sys_display, ec) > 0) ||
-            (fs::exists(user_display, ec) && fs::file_size(user_display, ec) > 0)) {
+        if (fs::exists(user_display, ec) && fs::file_size(user_display, ec) > 0) {
             return true;
         }
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -374,9 +372,9 @@ int main(int argc, char* argv[]) {
 
     // 1b. Wait for TinexusOutput mode/renderer initialization before mapping fullscreen lock overlay
     if (wait_for_display_ready(runtime_dir, 5000)) {
-        log::info("[Session] Compositor output mode is ready (/run/tinexus/display).");
+        log::info("[Session] Compositor output mode is ready ({}/tinexus/display).", runtime_dir.string());
     } else {
-        log::warn("[Session] Timeout waiting for /run/tinexus/display; proceeding with session startup.");
+        log::warn("[Session] Timeout waiting for {}/tinexus/display; proceeding with session startup.", runtime_dir.string());
     }
 
     // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated user runtime env

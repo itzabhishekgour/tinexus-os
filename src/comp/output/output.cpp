@@ -198,7 +198,6 @@ void TinexusOutput::publish_primary_display_state(const struct wlr_output* outpu
     try {
         tinexus::common::RuntimePaths::ensure_runtime_dir();
         const std::string run_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/display";
-        std::filesystem::create_directories("/run/tinexus");
 
         auto write_file = [&](const std::string& path) {
             std::ofstream df(path);
@@ -231,7 +230,6 @@ void TinexusOutput::publish_primary_display_state(const struct wlr_output* outpu
         };
 
         write_file(run_path);
-        write_file("/run/tinexus/display");
     } catch (...) {}
 }
 

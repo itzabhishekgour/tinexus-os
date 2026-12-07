@@ -103,16 +103,13 @@ int main(int argc, char** argv) {
     }
 
     int boot_tier = 1;
-    for (const std::string& p : {
-             std::string("/run/tinexus/fallback_tier"),
-             tinexus::common::RuntimePaths::get_runtime_dir() + "/fallback_tier"}) {
-        std::ifstream tf(p);
+    {
+        std::ifstream tf(tinexus::common::RuntimePaths::get_runtime_dir() + "/fallback_tier");
         if (tf.is_open()) {
             int val = 1;
             if (tf >> val && val >= 1 && val <= 4) {
                 boot_tier = val;
             }
-            break;
         }
     }
     tinexus::log::info("Starting tinexus-comp v{} - Wayland Compositor (tier={})",
@@ -135,7 +132,6 @@ int main(int argc, char** argv) {
 
     if (!server.initialize()) {
         std::error_code ec;
-        std::filesystem::remove("/run/tinexus/fallback_tier", ec);
         std::filesystem::remove(tinexus::common::RuntimePaths::get_runtime_dir() + "/fallback_tier", ec);
         tinexus::log::error("Failed to initialize Tinexus Compositor Server");
         return 1;
