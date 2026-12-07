@@ -1110,6 +1110,39 @@ public:
             }
             m_popups.clear();
 
+            for (auto& t : m_toplevels) {
+                if (!t) continue;
+                if (t->surface_id != 0) {
+                    SurfaceManager::instance().remove_surface(t->surface_id);
+                    t->surface_id = 0;
+                }
+                AnimationManager::instance().cancel_animation(reinterpret_cast<uint64_t>(t.get()));
+                if (t->frame && t->toplevel) {
+                    detach_ssd_frame(t.get());
+                }
+                cleanup_foreign_toplevel_native(t.get());
+                if (t->fade_timer != nullptr) {
+                    wl_event_source_remove(t->fade_timer);
+                    t->fade_timer = nullptr;
+                }
+                if (t->map.link.next) { wl_list_remove(&t->map.link); t->map.link.next = nullptr; }
+                if (t->commit.link.next) { wl_list_remove(&t->commit.link); t->commit.link.next = nullptr; }
+                if (t->set_app_id.link.next) { wl_list_remove(&t->set_app_id.link); t->set_app_id.link.next = nullptr; }
+                if (t->set_title.link.next) { wl_list_remove(&t->set_title.link); t->set_title.link.next = nullptr; }
+                if (t->set_parent.link.next) { wl_list_remove(&t->set_parent.link); t->set_parent.link.next = nullptr; }
+                if (t->destroy.link.next) { wl_list_remove(&t->destroy.link); t->destroy.link.next = nullptr; }
+                if (t->request_maximize.link.next) { wl_list_remove(&t->request_maximize.link); t->request_maximize.link.next = nullptr; }
+                if (t->request_fullscreen.link.next) { wl_list_remove(&t->request_fullscreen.link); t->request_fullscreen.link.next = nullptr; }
+                if (t->request_minimize.link.next) { wl_list_remove(&t->request_minimize.link); t->request_minimize.link.next = nullptr; }
+                if (t->request_move.link.next) { wl_list_remove(&t->request_move.link); t->request_move.link.next = nullptr; }
+                if (t->request_resize.link.next) { wl_list_remove(&t->request_resize.link); t->request_resize.link.next = nullptr; }
+            }
+            m_toplevels.clear();
+            m_active_toplevel = nullptr;
+            m_grabbed_toplevel = nullptr;
+            m_focus_mru.clear();
+            m_alttab_snapshot.clear();
+
             if (m_xwayland) {
                 if (m_xwayland_ready.link.next) { wl_list_remove(&m_xwayland_ready.link); m_xwayland_ready.link.next = nullptr; }
                 if (m_xwayland_new_surface.link.next) { wl_list_remove(&m_xwayland_new_surface.link); m_xwayland_new_surface.link.next = nullptr; }
