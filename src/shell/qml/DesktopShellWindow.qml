@@ -61,31 +61,45 @@ Window {
 
     // Auto-dismiss open flyouts when shell window loses focus to an application window
     // (Exempt active APT update dialog so Polkit password prompts do not close it,
-    //  and avoid dismissing clipboardHistoryOpen / appGridOpen during initial activation handoff.)
-    property bool clipboardFocusArmed: false
+    //  and avoid dismissing any flyout before the shell window gains active focus.)
+    property bool flyoutFocusArmed: false
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
-            if (bridge.clipboardHistoryOpen || bridge.appGridOpen) {
-                rootWindow.clipboardFocusArmed = false;
-                clipboardArmTimer.restart();
+            if (!rootWindow.anyFlyoutOpen) {
+                rootWindow.flyoutFocusArmed = false;
+                exclusiveFocusArmTimer.stop();
+            } else if (bridge.clipboardHistoryOpen || bridge.appGridOpen) {
+                rootWindow.flyoutFocusArmed = false;
+                exclusiveFocusArmTimer.restart();
+            } else if (rootWindow.active) {
+                rootWindow.flyoutFocusArmed = true;
+                exclusiveFocusArmTimer.stop();
             } else {
-                rootWindow.clipboardFocusArmed = false;
-                clipboardArmTimer.stop();
+                rootWindow.flyoutFocusArmed = false;
+                exclusiveFocusArmTimer.stop();
             }
         }
     }
     Timer {
-        id: clipboardArmTimer
+        id: exclusiveFocusArmTimer
         interval: 300
-        onTriggered: rootWindow.clipboardFocusArmed = true
+        onTriggered: {
+            if (rootWindow.anyFlyoutOpen && rootWindow.active) {
+                rootWindow.flyoutFocusArmed = true;
+            }
+        }
     }
     onActiveChanged: {
-        if (active && typeof bridge !== "undefined" && (bridge.clipboardHistoryOpen || bridge.appGridOpen)) {
-            clipboardFocusArmed = true;
+        if (active && anyFlyoutOpen && typeof bridge !== "undefined") {
+            if (!(bridge.clipboardHistoryOpen || bridge.appGridOpen)) {
+                flyoutFocusArmed = true;
+            } else if (!exclusiveFocusArmTimer.running) {
+                flyoutFocusArmed = true;
+            }
         }
         if (!active && anyFlyoutOpen && typeof bridge !== "undefined" && !bridge.aptUpdateOpen) {
-            if ((bridge.clipboardHistoryOpen || bridge.appGridOpen) && !clipboardFocusArmed) {
+            if (!flyoutFocusArmed) {
                 return;
             }
             bridge.closeAllFlyouts();
@@ -104,6 +118,7 @@ Window {
         property real fadeOpacity: 0.0
         property real animScale: 0.97
         property real animOffsetY: -6.0
+        readonly property real cardPad: (loader.item && loader.item.shadowPad !== undefined) ? loader.item.shadowPad : 0
 
         width: loader.item ? loader.item.width : 0
         height: loader.item ? loader.item.height : 0
@@ -218,6 +233,19 @@ Window {
             function onHeightChanged() { host.scheduleGeometrySync(); }
         }
 
+        // Card-level input absorber: prevent internal card clicks/wheels from falling through to the z:-1 backdrop
+        MouseArea {
+            x: host.cardPad
+            y: host.cardPad
+            width: Math.max(0, host.width - host.cardPad * 2)
+            height: Math.max(0, host.height - host.cardPad * 2)
+            enabled: host.open
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onPressed: (mouse) => { mouse.accepted = true; }
+            onWheel: (wheel) => { wheel.accepted = true; }
+        }
+
         Loader {
             id: loader
             active: false
@@ -234,6 +262,7 @@ Window {
         property real fadeOpacity: 0.0
         property real slideOffsetX: hiddenSlideX
         readonly property real hiddenSlideX: Math.max(360.0, (width > 0 ? width : 380.0) + 16.0)
+        readonly property real cardPad: (drawerLoader.item && drawerLoader.item.shadowPad !== undefined) ? drawerLoader.item.shadowPad : 0
 
         width: drawerLoader.item ? drawerLoader.item.width : 0
         height: drawerLoader.item ? drawerLoader.item.height : 0
@@ -332,6 +361,19 @@ Window {
             target: drawerLoader.item
             function onWidthChanged() { drawerHost.scheduleGeometrySync(); }
             function onHeightChanged() { drawerHost.scheduleGeometrySync(); }
+        }
+
+        // Card-level input absorber: prevent internal drawer clicks/wheels from falling through to the z:-1 backdrop
+        MouseArea {
+            x: drawerHost.cardPad
+            y: drawerHost.cardPad
+            width: Math.max(0, drawerHost.width - drawerHost.cardPad * 2)
+            height: Math.max(0, drawerHost.height - drawerHost.cardPad * 2)
+            enabled: drawerHost.open
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onPressed: (mouse) => { mouse.accepted = true; }
+            onWheel: (wheel) => { wheel.accepted = true; }
         }
 
         Loader {

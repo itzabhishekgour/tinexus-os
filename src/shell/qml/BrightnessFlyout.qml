@@ -137,38 +137,38 @@ Item {
                         scale: sliderMouseArea.pressed ? 1.08 : 1.0
                         Behavior on scale { SpringAnimation { spring: 6.5; damping: 0.72 } }
                     }
+                }
 
-                    MouseArea {
-                        id: sliderMouseArea
-                        anchors.fill: parent
-                        preventStealing: true
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                MouseArea {
+                    id: sliderMouseArea
+                    anchors.fill: parent
+                    preventStealing: true
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
 
-                        function applyFromMouse(mx) {
-                            var pad = 14
-                            var usable = Math.max(1, sliderTrack.width - pad * 2)
-                            var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
-                            var pct = Math.max(5, Math.min(100, Math.round(5 + norm * 95)))
-                            root.localBrightness = pct
-                            if (typeof bridge !== "undefined") {
-                                bridge.brightness = pct
-                            }
+                    function applyFromMouse(mx) {
+                        var pad = 14
+                        var usable = Math.max(1, sliderTrack.width - pad * 2)
+                        var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
+                        var pct = Math.max(5, Math.min(100, Math.round(5 + norm * 95)))
+                        root.localBrightness = pct
+                        if (typeof bridge !== "undefined") {
+                            bridge.brightness = pct
                         }
+                    }
 
-                        onPressed: function(mouse) {
-                            if (typeof bridge !== "undefined") bridge.beginBrightnessDrag()
-                            applyFromMouse(mouse.x)
-                        }
-                        onPositionChanged: function(mouse) {
-                            if (pressed) applyFromMouse(mouse.x)
-                        }
-                        onReleased: {
-                            if (typeof bridge !== "undefined") bridge.endBrightnessDrag()
-                        }
-                        onCanceled: {
-                            if (typeof bridge !== "undefined") bridge.endBrightnessDrag()
-                        }
+                    onPressed: function(mouse) {
+                        if (typeof bridge !== "undefined") bridge.beginBrightnessDrag()
+                        applyFromMouse(mouse.x)
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (pressed) applyFromMouse(mouse.x)
+                    }
+                    onReleased: {
+                        if (typeof bridge !== "undefined") bridge.endBrightnessDrag()
+                    }
+                    onCanceled: {
+                        if (typeof bridge !== "undefined") bridge.endBrightnessDrag()
                     }
                 }
             }
