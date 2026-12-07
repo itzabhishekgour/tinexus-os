@@ -91,6 +91,9 @@ Window {
     property string openWithSelectedExec: ""
     property string openWithSelectedDesktop: ""
     property bool confirmDestroyVisible: false
+    readonly property bool isModalOpen: confirmDestroyVisible || quickLookVisible || getInfoVisible ||
+                                        openWithDialogVisible || newFolderDialogVisible || renameDialogVisible ||
+                                        (typeof bridge !== "undefined" && bridge.conflictDialogVisible)
     property string confirmDestroyMode: "" // "empty_trash" | "perm_single" | "perm_selected"
     property string confirmDestroyTarget: ""
     property string confirmDestroyTitle: ""
@@ -420,10 +423,10 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        enabled: rootWindow.confirmDestroyVisible || rootWindow.quickLookVisible || rootWindow.getInfoVisible || rootWindow.openWithDialogVisible ||
+        enabled: !rootWindow.isModalOpen && (
                  rootWindow.contextMenuVisible || rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible ||
                  rootWindow.breadcrumbPopupVisible || toolbarBar.compactSearchOpen || rootWindow.typeJumpBuffer !== "" ||
-                 (typeof bridge !== "undefined" && (bridge.isSearching || bridge.inlineRenamePath !== "")) || rootWindow.addressBarEditMode
+                 (typeof bridge !== "undefined" && (bridge.isSearching || bridge.inlineRenamePath !== "")) || rootWindow.addressBarEditMode)
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.inlineRenamePath !== "") {
                 bridge.cancelInlineRename();
@@ -437,22 +440,6 @@ Window {
             }
             if (rootWindow.toolbarSortMenuVisible || rootWindow.toolbarOverflowVisible || rootWindow.breadcrumbPopupVisible) {
                 rootWindow.closeAllToolbarPopups();
-                return;
-            }
-            if (rootWindow.confirmDestroyVisible) {
-                rootWindow.confirmDestroyVisible = false;
-                return;
-            }
-            if (rootWindow.quickLookVisible) {
-                rootWindow.quickLookVisible = false;
-                return;
-            }
-            if (rootWindow.getInfoVisible) {
-                rootWindow.getInfoVisible = false;
-                return;
-            }
-            if (rootWindow.openWithDialogVisible) {
-                rootWindow.openWithDialogVisible = false;
                 return;
             }
             if (rootWindow.contextMenuVisible) {
@@ -1342,8 +1329,6 @@ Window {
         FilesModals {
             id: modalsLayer
             appWin: rootWindow
-            z: (rootWindow.confirmDestroyVisible || rootWindow.openWithDialogVisible ||
-                (typeof bridge !== "undefined" && (bridge.isOperating || bridge.conflictDialogVisible))) ? 300 : 110
         }
     }
 }

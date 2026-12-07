@@ -43,6 +43,7 @@ add_custom_command(TARGET tinexus-edit POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/BaseModal.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-edit QML files to ${TINEXUS_EDITOR_QML_DEST}"
@@ -57,6 +58,7 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/BaseModal.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
     DESTINATION share/tinexus/common/qml
 )

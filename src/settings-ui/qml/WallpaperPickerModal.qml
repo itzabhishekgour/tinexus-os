@@ -5,24 +5,21 @@ import QtQuick.Layouts
 import "../../common/qml"
 
 // In-app Tinexus-styled image file browser replacing the legacy QtWidgets QFileDialog.
-Rectangle {
+BaseModal {
     id: root
     readonly property bool isOpen: (typeof bridge !== "undefined") ? bridge.wallpaperPickerOpen : false
-    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
-    readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
     property string selectedPath: ""
     property string selectedName: ""
 
-    anchors.fill: parent
-    color: Qt.rgba(0, 0, 0, 0.48)
-    opacity: isOpen ? 1.0 : 0.0
-    visible: opacity > 0.01 || isOpen
-
-    Behavior on opacity {
-        NumberAnimation { duration: isOpen ? 150 : 110; easing.type: Easing.OutCubic }
-    }
+    open: isOpen
+    z: 205
+    scrimOpacity: 0.48
+    cardWidth: Math.min(width - 48, 640)
+    cardHeight: Math.min(height - 48, 430)
+    cardRadius: 12
+    clipContent: true
+    onCloseRequested: if (typeof bridge !== "undefined") bridge.closeWallpaperPicker()
 
     onIsOpenChanged: {
         if (!isOpen) {
@@ -39,38 +36,9 @@ Rectangle {
         }
     }
 
-    MouseArea {
+    ColumnLayout {
         anchors.fill: parent
-        visible: root.isOpen
-        enabled: root.isOpen
-        onClicked: if (typeof bridge !== "undefined") bridge.closeWallpaperPicker()
-    }
-
-    Rectangle {
-        id: dialogCard
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 48, 640)
-        height: Math.min(parent.height - 48, 430)
-        radius: 12
-        color: root.pal.bgCard
-        border.color: root.pal.borderHairline
-        border.width: 1
-        clip: true
-        scale: root.isOpen ? 1.0 : 0.96
-
-        Behavior on scale {
-            NumberAnimation { duration: root.isOpen ? 150 : 110; easing.type: Easing.OutCubic }
-        }
-
-        // Absorb clicks inside modal frame
-        MouseArea {
-            anchors.fill: parent
-            enabled: root.isOpen
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 0
+        spacing: 0
 
             // ── Top Toolbar (matching Tinexus Files header) ─────────────
             Rectangle {
@@ -475,4 +443,3 @@ Rectangle {
             }
         }
     }
-}

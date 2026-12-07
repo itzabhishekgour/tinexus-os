@@ -136,16 +136,6 @@ Window {
 
         Keys.onPressed: function(event) {
             if (event.key === Qt.Key_Escape) {
-                if (monitorBridge.killModalOpen) {
-                    monitorBridge.closeKillDialog()
-                    event.accepted = true
-                    return
-                }
-                if (monitorBridge.inspectModalOpen) {
-                    monitorBridge.closeInspectModal()
-                    event.accepted = true
-                    return
-                }
                 if (rootWindow.contextMenuVisible) {
                     rootWindow.contextMenuVisible = false
                     event.accepted = true

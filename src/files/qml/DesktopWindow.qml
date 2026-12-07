@@ -53,6 +53,7 @@ Window {
 
     readonly property bool isInputFocused: (typeof bridge !== "undefined" && bridge.inlineRenamePath !== "") ||
                                            newFolderInput.activeFocus
+    readonly property bool isModalOpen: confirmDestroyVisible || newFolderModalVisible || propertiesVisible
 
     function extractDropPaths(dragObj) {
         if (!dragObj || typeof bridge === "undefined") return [];
@@ -128,16 +129,13 @@ Window {
 
     Shortcut {
         sequence: "Escape"
-        enabled: desktopWin.contextMenuVisible || desktopWin.confirmDestroyVisible || desktopWin.newFolderModalVisible || desktopWin.propertiesVisible || (typeof bridge !== "undefined" && (bridge.inlineRenamePath !== "" || bridge.selectedCount > 0))
+        enabled: !desktopWin.isModalOpen && (desktopWin.contextMenuVisible || (typeof bridge !== "undefined" && (bridge.inlineRenamePath !== "" || bridge.selectedCount > 0)))
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.inlineRenamePath !== "") {
                 bridge.cancelInlineRename();
                 return;
             }
             if (desktopWin.contextMenuVisible) { desktopWin.contextMenuVisible = false; return; }
-            if (desktopWin.confirmDestroyVisible) { desktopWin.confirmDestroyVisible = false; return; }
-            if (desktopWin.newFolderModalVisible) { desktopWin.newFolderModalVisible = false; return; }
-            if (desktopWin.propertiesVisible) { desktopWin.propertiesVisible = false; return; }
             if (typeof bridge !== "undefined") bridge.clearSelection();
         }
     }
@@ -635,84 +633,81 @@ Window {
     }
 
     // New Folder Modal
-    Rectangle {
-        anchors.fill: parent
-        z: 120
-        visible: desktopWin.newFolderModalVisible
-        color: Qt.rgba(0, 0, 0, 0.5)
-        MouseArea { anchors.fill: parent; onClicked: desktopWin.newFolderModalVisible = false }
-        Rectangle {
-            anchors.centerIn: parent
-            width: 320
-            height: 130
-            radius: 12
-            color: desktopWin.modalBg
-            border.color: desktopWin.borderSubtle
-            border.width: 1
-            MouseArea { anchors.fill: parent }
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 12
-                Text { text: "New Folder"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true }
-                Rectangle {
-                    Layout.fillWidth: true; height: 32; radius: 7
-                    color: Qt.rgba(0, 0, 0, 0.25); border.color: desktopWin.accentColor; border.width: 1
-                    TextInput {
-                        id: newFolderInput
-                        anchors.fill: parent; anchors.margins: 8
-                        color: desktopWin.textPrimary; font.pixelSize: 13
-                        Keys.onReturnPressed: { if (typeof bridge !== "undefined") bridge.createNewFolder(text); desktopWin.newFolderModalVisible = false; }
-                        Keys.onEscapePressed: desktopWin.newFolderModalVisible = false
-                    }
+    BaseModal {
+        id: desktopNewFolderModal
+        open: desktopWin.newFolderModalVisible
+        darkMode: desktopWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: 320
+        cardHeight: 130
+        cardRadius: 12
+        cardColor: desktopWin.modalBg
+        cardBorderColor: desktopWin.borderSubtle
+        scrimOpacity: 0.5
+        initialFocusItem: newFolderInput
+        onCloseRequested: desktopWin.newFolderModalVisible = false
+        onOpened: newFolderInput.selectAll()
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 12
+            Text { text: "New Folder"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true }
+            Rectangle {
+                Layout.fillWidth: true; height: 32; radius: 7
+                color: Qt.rgba(0, 0, 0, 0.25); border.color: desktopWin.accentColor; border.width: 1
+                TextInput {
+                    id: newFolderInput
+                    anchors.fill: parent; anchors.margins: 8
+                    color: desktopWin.textPrimary; font.pixelSize: 13
+                    Keys.onReturnPressed: { if (typeof bridge !== "undefined") bridge.createNewFolder(text); desktopWin.newFolderModalVisible = false; }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    Button { text: "Cancel"; onClicked: desktopWin.newFolderModalVisible = false }
-                    Button { text: "Create"; onClicked: { if (typeof bridge !== "undefined") bridge.createNewFolder(newFolderInput.text); desktopWin.newFolderModalVisible = false; } }
-                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: "Cancel"; onClicked: desktopWin.newFolderModalVisible = false }
+                Button { text: "Create"; onClicked: { if (typeof bridge !== "undefined") bridge.createNewFolder(newFolderInput.text); desktopWin.newFolderModalVisible = false; } }
             }
         }
     }
 
     // Permanent Delete Confirmation Modal (never silently delete permanently)
-    Rectangle {
-        anchors.fill: parent
-        z: 130
-        visible: desktopWin.confirmDestroyVisible
-        color: Qt.rgba(0, 0, 0, 0.55)
-        MouseArea { anchors.fill: parent; onClicked: desktopWin.confirmDestroyVisible = false }
-        Rectangle {
-            anchors.centerIn: parent
-            width: 360
-            height: 148
-            radius: 12
-            color: desktopWin.modalBg
-            border.color: desktopWin.errorColor
-            border.width: 1
-            MouseArea { anchors.fill: parent }
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 10
-                Text { text: "Delete Permanently?"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true }
-                Text {
-                    Layout.fillWidth: true
-                    text: "This cannot be undone (" + desktopWin.confirmDestroyPaths.length + " item" + (desktopWin.confirmDestroyPaths.length === 1 ? "" : "s") + ")."
-                    color: desktopWin.textSecondary; font.pixelSize: 12; wrapMode: Text.Wrap
-                }
-                Item { Layout.fillHeight: true }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    Button { text: "Cancel"; onClicked: desktopWin.confirmDestroyVisible = false }
-                    Button {
-                        text: "Delete Permanently"
-                        onClicked: {
-                            desktopWin.confirmDestroyVisible = false;
-                            if (typeof bridge !== "undefined") bridge.deleteSelected(true);
-                        }
+    BaseModal {
+        id: desktopConfirmDestroyModal
+        open: desktopWin.confirmDestroyVisible
+        darkMode: desktopWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        cardWidth: 360
+        cardHeight: 148
+        cardRadius: 12
+        cardColor: desktopWin.modalBg
+        cardBorderColor: desktopWin.errorColor
+        scrimOpacity: 0.55
+        onCloseRequested: desktopWin.confirmDestroyVisible = false
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 10
+            Text { text: "Delete Permanently?"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true }
+            Text {
+                Layout.fillWidth: true
+                text: "This cannot be undone (" + desktopWin.confirmDestroyPaths.length + " item" + (desktopWin.confirmDestroyPaths.length === 1 ? "" : "s") + ")."
+                color: desktopWin.textSecondary; font.pixelSize: 12; wrapMode: Text.Wrap
+            }
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: "Cancel"; onClicked: desktopWin.confirmDestroyVisible = false }
+                Button {
+                    text: "Delete Permanently"
+                    onClicked: {
+                        desktopWin.confirmDestroyVisible = false;
+                        if (typeof bridge !== "undefined") bridge.deleteSelected(true);
                     }
                 }
             }
@@ -720,36 +715,34 @@ Window {
     }
 
     // Simple Desktop Properties Dialog
-    Rectangle {
-        anchors.fill: parent
-        z: 125
-        visible: desktopWin.propertiesVisible && desktopWin.propertiesDetails !== null
-        color: Qt.rgba(0, 0, 0, 0.5)
-        MouseArea { anchors.fill: parent; onClicked: desktopWin.propertiesVisible = false }
-        Rectangle {
-            anchors.centerIn: parent
-            width: 340
-            height: 210
-            radius: 12
-            color: desktopWin.modalBg
-            border.color: desktopWin.borderSubtle
-            border.width: 1
-            MouseArea { anchors.fill: parent }
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 8
-                Text { text: desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.name || "Properties") : "Properties"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
-                Text { text: "Kind: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.kind || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
-                Text { text: "Size: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.sizeStr || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
-                Text { text: "Modified: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.modified || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
-                Text { text: "Location: " + desktopWin.propertiesTarget; color: desktopWin.textMuted; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
-                Item { Layout.fillHeight: true }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    Button { text: "Close"; onClicked: desktopWin.propertiesVisible = false }
-                }
+    BaseModal {
+        id: desktopPropertiesModal
+        open: desktopWin.propertiesVisible && desktopWin.propertiesDetails !== null
+        darkMode: desktopWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: 340
+        cardHeight: 210
+        cardRadius: 12
+        cardColor: desktopWin.modalBg
+        cardBorderColor: desktopWin.borderSubtle
+        scrimOpacity: 0.5
+        onCloseRequested: desktopWin.propertiesVisible = false
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 8
+            Text { text: desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.name || "Properties") : "Properties"; color: desktopWin.textPrimary; font.pixelSize: 14; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true }
+            Text { text: "Kind: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.kind || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
+            Text { text: "Size: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.sizeStr || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
+            Text { text: "Modified: " + (desktopWin.propertiesDetails ? (desktopWin.propertiesDetails.modified || "") : ""); color: desktopWin.textSecondary; font.pixelSize: 12 }
+            Text { text: "Location: " + desktopWin.propertiesTarget; color: desktopWin.textMuted; font.pixelSize: 11; elide: Text.ElideMiddle; Layout.fillWidth: true }
+            Item { Layout.fillHeight: true }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: "Close"; onClicked: desktopWin.propertiesVisible = false }
             }
         }
     }

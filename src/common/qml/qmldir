@@ -4,3 +4,4 @@ JellyFluid 1.0 JellyFluid.qml
 WindowControls 1.0 WindowControls.qml
 TinexusSlider 1.0 TinexusSlider.qml
 RoundedWindowFrame 1.0 RoundedWindowFrame.qml
+BaseModal 1.0 BaseModal.qml

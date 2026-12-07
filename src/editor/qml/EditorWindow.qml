@@ -621,37 +621,24 @@ ApplicationWindow {
         }
 
         // ── Unsaved Changes Confirmation Overlay ──────────────────────
-        Rectangle {
+        BaseModal {
             id: confirmCloseOverlay
-            anchors.fill: parent
-            visible: rootWindow.pendingCloseTabIndex >= 0
-            color: Qt.rgba(0, 0, 0, 0.45)
-            z: 50
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: {
-                    rootWindow.pendingCloseTabIndex = -1
-                    rootWindow.pendingCloseWindow = false
-                    codeEditor.forceActiveFocus()
-                }
+            open: rootWindow.pendingCloseTabIndex >= 0
+            z: 200
+            scrimOpacity: 0.45
+            cardWidth: 380
+            cardHeight: 164
+            cardRadius: 12
+            onCloseRequested: {
+                rootWindow.pendingCloseTabIndex = -1
+                rootWindow.pendingCloseWindow = false
             }
+            onClosed: codeEditor.forceActiveFocus()
 
-            Rectangle {
-                anchors.centerIn: parent
-                width: 380
-                height: 164
-                radius: 12
-                color: rootWindow.pal.bgCard
-                border.color: rootWindow.pal.borderHairline
-                border.width: 1
-
-                MouseArea { anchors.fill: parent }
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    spacing: 10
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 10
 
                     Text {
                         text: "Save changes to \"" + rootWindow.pendingCloseTabTitle + "\"?"
@@ -763,7 +750,6 @@ ApplicationWindow {
                             }
                         }
                     }
-                }
             }
         }
     }

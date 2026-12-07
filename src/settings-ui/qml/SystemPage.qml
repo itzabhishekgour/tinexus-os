@@ -539,26 +539,15 @@ ScrollView {
         Item { height: 14 }
     }
 
-    Popup {
+    BaseModal {
         id: systemPowerConfirmPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(380, Math.max(280, root.width - 40))
-        height: 176
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        visible: root.pendingPowerAct.length > 0
-        onClosed: root.pendingPowerAct = ""
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, root.isDark ? 0.52 : 0.30)
-        }
-        background: Rectangle {
-            radius: 14
-            color: root.pal.bgCard
-            border.color: root.pal.borderHairline
-            border.width: 1
-        }
-        contentItem: ColumnLayout {
+        open: root.pendingPowerAct.length > 0
+        cardWidth: Math.min(380, Math.max(280, width - 40))
+        cardHeight: 176
+        scrimOpacity: root.isDark ? 0.52 : 0.30
+        onCloseRequested: root.pendingPowerAct = ""
+
+        ColumnLayout {
             anchors.fill: parent
             anchors.margins: 18
             spacing: 10
