@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "UsersController.hpp"
+#include "settings/PasswordPolicy.hpp"
 #include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
@@ -245,11 +246,15 @@ void UsersController::createUser(const QString& username, const QString& fullNam
         emit toastRequested(QStringLiteral("Account '@%1' already exists").arg(uname), true);
         return;
     }
-    if (password.size() < 4 ||
+    if (password.size() < tinexus::settings_ui::kMinPasswordLength ||
+        password == uname ||
         password.contains(QLatin1Char('\n')) ||
         password.contains(QLatin1Char('\r')) ||
         password.contains(QLatin1Char('\0'))) {
-        emit toastRequested(QStringLiteral("Password must be at least 4 characters and single-line"), true);
+        emit toastRequested(
+            QStringLiteral("Password must be at least %1 characters, single-line, and not match the username")
+                .arg(tinexus::settings_ui::kMinPasswordLength),
+            true);
         return;
     }
 
@@ -319,11 +324,15 @@ void UsersController::changePassword(const QString& username,
                                      const QString& newPassword) {
     const QString uname = username.trimmed();
     if (!isValidUnixUsername(uname) ||
-        newPassword.size() < 4 ||
+        newPassword.size() < tinexus::settings_ui::kMinPasswordLength ||
+        newPassword == uname ||
         newPassword.contains(QLatin1Char('\n')) ||
         newPassword.contains(QLatin1Char('\r')) ||
         newPassword.contains(QLatin1Char('\0'))) {
-        emit toastRequested(QStringLiteral("New password must be at least 4 characters"), true);
+        emit toastRequested(
+            QStringLiteral("New password must be at least %1 characters and not match the username")
+                .arg(tinexus::settings_ui::kMinPasswordLength),
+            true);
         return;
     }
 

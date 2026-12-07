@@ -175,6 +175,7 @@ set_target_properties(test-wifi-backend-contracts PROPERTIES
 add_executable(tinexus-user-admin
     UsersAdminHelper.cpp
 )
+target_include_directories(tinexus-user-admin PRIVATE include)
 target_link_libraries(tinexus-user-admin PRIVATE
     tinexus_warnings
 )

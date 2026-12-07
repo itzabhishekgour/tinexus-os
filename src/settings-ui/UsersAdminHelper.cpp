@@ -3,6 +3,7 @@
 // UsersAdminHelper.cpp — Atomic Pure-C++20 Root User Management Helper
 // Invoked cleanly by Settings via sudo -n / pkexec (zero /bin/sh, zero Qt).
 // ============================================================================
+#include "settings/PasswordPolicy.hpp"
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -176,12 +177,16 @@ bool read_chpasswd_stdin(const std::string& expected_user, std::string& payload_
     }
     const std::string user_part = raw.substr(0, colon);
     const std::string pass_part = raw.substr(colon + 1);
-    if (user_part != expected_user || pass_part.size() < 4 ||
+    if (user_part != expected_user ||
+        pass_part.size() < static_cast<size_t>(tinexus::settings_ui::kMinPasswordLength) ||
+        pass_part == expected_user ||
         pass_part.find('\n') != std::string::npos ||
         pass_part.find('\r') != std::string::npos ||
         pass_part.find('\0') != std::string::npos) {
         ::explicit_bzero(raw.data(), raw.size());
-        err_out = "Password must be single-line and at least 4 characters";
+        err_out = "Password must be single-line, at least " +
+                  std::to_string(tinexus::settings_ui::kMinPasswordLength) +
+                  " characters, and must not equal the username";
         return false;
     }
     payload_out = raw + "\n";

@@ -342,7 +342,7 @@ ScrollView {
         initialFocusItem: newFullNameInput
         onCloseRequested: addUserPopup.open = false
 
-        readonly property bool pwValid: newPasswordInput.text.length >= 4 && newPasswordInput.text === newConfirmPwInput.text
+        readonly property bool pwValid: newPasswordInput.text.length >= 8 && newPasswordInput.text !== newUsernameInput.text.trim().toLowerCase() && newPasswordInput.text === newConfirmPwInput.text
         readonly property bool formValid: newUsernameInput.text.trim().length > 0 && pwValid
 
         ColumnLayout {
@@ -432,7 +432,7 @@ ScrollView {
                     echoMode: showCreatePw.checked ? TextInput.Normal : TextInput.Password
                     Text {
                         anchors.fill: parent; verticalAlignment: TextInput.AlignVCenter
-                        text: "Password (min 4 characters)"
+                        text: "Password (min 8 characters)"
                         color: root.pal.textSecondary; font.pixelSize: Theme.sp(12)
                         visible: !newPasswordInput.text && !newPasswordInput.activeFocus
                     }
@@ -521,7 +521,7 @@ ScrollView {
         initialFocusItem: root.pwIsSelf ? curPwInput : newPwInput
         onCloseRequested: changePwPopup.open = false
 
-        readonly property bool canSubmit: newPwInput.text.length >= 4 && newPwInput.text === confirmNewPwInput.text
+        readonly property bool canSubmit: newPwInput.text.length >= 8 && newPwInput.text !== root.pwTargetUser && newPwInput.text === confirmNewPwInput.text
 
         ColumnLayout {
             id: pwModalCol
@@ -582,7 +582,7 @@ ScrollView {
                     echoMode: showChangePw.checked ? TextInput.Normal : TextInput.Password
                     Text {
                         anchors.fill: parent; verticalAlignment: TextInput.AlignVCenter
-                        text: "New Password (min 4 characters)"
+                        text: "New Password (min 8 characters)"
                         color: root.pal.textSecondary; font.pixelSize: Theme.sp(12)
                         visible: !newPwInput.text && !newPwInput.activeFocus
                     }
