@@ -2,8 +2,12 @@
 #include <iostream>
 #include <cassert>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <sys/wait.h>
+#include <unistd.h>
 #include "common/logger.hpp"
+#include "common/DesktopEntryFilter.hpp"
 #include "indexer/desktop_entry.hpp"
 #include "indexer/ram_snapshot.hpp"
 #include "searchd/normalizer.hpp"
@@ -20,6 +24,71 @@ void test_desktop_parser_sanitize() {
     std::string sanitized = tinexus::indexer::DesktopParser::sanitize_exec(raw_exec);
     assert(sanitized == "firefox   --new-window" || sanitized == "firefox --new-window");
     std::cout << "[PASS] test_desktop_parser_sanitize\n";
+}
+
+void test_desktop_parser_filtering_and_blocklist() {
+    namespace fs = std::filesystem;
+    using tinexus::indexer::DesktopParser;
+
+    const fs::path tmp_dir = fs::temp_directory_path() / ("tx_desktop_filter_test_" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(tmp_dir, ec);
+    fs::create_directories(tmp_dir, ec);
+
+    auto write_desktop = [&](const std::string& filename, const std::string& body) -> fs::path {
+        const fs::path p = tmp_dir / filename;
+        std::ofstream ofs(p);
+        ofs << body;
+        return p;
+    };
+
+    // Valid visible Tinexus application (trimmed keys/values, OnlyShowIn matches Tinexus)
+    const fs::path valid = write_desktop("sample-app.desktop",
+        "[Desktop Entry]\n"
+        "Type = Application \n"
+        "Name = Sample Viewer\n"
+        "Exec = /bin/true %U\n"
+        "TryExec = /bin/true\n"
+        "OnlyShowIn = GNOME; Tinexus ;\n"
+        "NoDisplay = false\n"
+        "Hidden = false\n");
+    auto parsed_valid = DesktopParser::parse_file(valid);
+    assert(parsed_valid.has_value());
+    assert(parsed_valid->name == "Sample Viewer");
+    assert(parsed_valid->exec == "/bin/true");
+
+    // Whitespace-padded NoDisplay=true and Hidden=1 must be hidden
+    assert(!DesktopParser::parse_file(write_desktop("nodisp.desktop",
+        "[Desktop Entry]\nType=Application\nName=HiddenByNoDisplay\nExec=/bin/true\nNoDisplay = true \n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("hidden.desktop",
+        "[Desktop Entry]\nType=Application\nName=HiddenByFlag\nExec=/bin/true\nHidden = 1\n")).has_value());
+
+    // OnlyShowIn / NotShowIn / Type / TryExec enforcement
+    assert(!DesktopParser::parse_file(write_desktop("other-de.desktop",
+        "[Desktop Entry]\nType=Application\nName=KDEOnly\nExec=/bin/true\nOnlyShowIn=KDE;\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("not-tinexus.desktop",
+        "[Desktop Entry]\nType=Application\nName=NotTinexus\nExec=/bin/true\nNotShowIn=Tinexus;\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("link.desktop",
+        "[Desktop Entry]\nType=Link\nName=Docs\nExec=/bin/true\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("bad-tryexec.desktop",
+        "[Desktop Entry]\nType=Application\nName=MissingBin\nExec=/bin/true\nTryExec=/nonexistent/tx_missing_bin\n")).has_value());
+
+    // Blocklisted IDs and Exec binaries (e.g. restintray, tinexus-dock, platform services)
+    assert(!DesktopParser::parse_file(write_desktop("restintray.desktop",
+        "[Desktop Entry]\nType=Application\nName=RestInTray\nExec=/bin/true\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("tinexus-dock.desktop",
+        "[Desktop Entry]\nType=Application\nName=Dock\nExec=/bin/true\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("custom-alias.desktop",
+        "[Desktop Entry]\nType=Application\nName=Custom Tray\nExec=/usr/bin/tinexus-dock --tray\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("custom-polkit.desktop",
+        "[Desktop Entry]\nType=Application\nName=Auth Agent\nExec=tinexus-polkit-agent\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("custom-name.desktop",
+        "[Desktop Entry]\nType=Application\nName=restintray\nExec=/bin/true\n")).has_value());
+    assert(!DesktopParser::parse_file(write_desktop("io.tinexus.shell.Dock.desktop",
+        "[Desktop Entry]\nType=Application\nName=Dock Reverse DNS\nExec=/bin/true\n")).has_value());
+
+    fs::remove_all(tmp_dir, ec);
+    std::cout << "[PASS] test_desktop_parser_filtering_and_blocklist\n";
 }
 
 void test_query_normalizer() {
@@ -170,6 +239,7 @@ int main() {
     tinexus::log::info("Running unit test suite for tinexus-searchd and indexer...");
 
     test_desktop_parser_sanitize();
+    test_desktop_parser_filtering_and_blocklist();
     test_query_normalizer();
     test_intent_detector();
     test_calculator_provider();
