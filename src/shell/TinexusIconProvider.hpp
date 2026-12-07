@@ -31,6 +31,7 @@ public:
         // Standard XDG and project asset search paths
         m_searchDirs = {
             QStringLiteral("/usr/share/tinexus/icons/status"),
+            QStringLiteral("/usr/share/tinexus/icons"),
             QStringLiteral("/usr/share/icons/Papirus/24x24/panel"),
             QStringLiteral("/usr/share/icons/Papirus/22x22/panel"),
             QStringLiteral("/usr/share/icons/Papirus/16x16/panel"),
@@ -67,8 +68,11 @@ public:
             QStringLiteral("/usr/share/tinexus"),
             QStringLiteral("/usr/share/tinexus/logo"),
             QStringLiteral("/usr/share/pixmaps"),
+            QDir::currentPath() + QStringLiteral("/assets/icons"),
             QDir::currentPath() + QStringLiteral("/assets/logo"),
             QDir::currentPath() + QStringLiteral("/assets"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/icons"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/icons"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../share/tinexus")

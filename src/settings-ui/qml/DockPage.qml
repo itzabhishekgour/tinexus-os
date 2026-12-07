@@ -93,9 +93,9 @@ ScrollView {
 
                     Repeater {
                         model: [
-                            { iconId: "utilities-terminal",       title: "Terminal — bash", badge: 0, hovered: true },
-                            { iconId: "system-file-manager",      title: "Files",           badge: 2, hovered: false },
-                            { iconId: "utilities-system-monitor", title: "Monitor",         badge: 0, hovered: false }
+                            { iconId: "utilities-terminal", title: "Terminal — bash", badge: 0, hovered: true },
+                            { iconId: "tinexus-files",      title: "Files",           badge: 2, hovered: false },
+                            { iconId: "tinexus-monitor",    title: "Monitor",         badge: 0, hovered: false }
                         ]
 
                         delegate: Item {

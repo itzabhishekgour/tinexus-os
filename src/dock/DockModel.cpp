@@ -453,11 +453,19 @@ QUrl DockModel::resolveIconUrl(const QString& appId, const QString& iconType, co
     } else if (iconType == QStringLiteral("terminal") || low.contains(QStringLiteral("terminal")) || low.contains(QStringLiteral("foot"))) {
         candidates << QStringLiteral("utilities-terminal");
     } else if (iconType == QStringLiteral("folder") || low.contains(QStringLiteral("files"))) {
-        candidates << QStringLiteral("system-file-manager");
+        candidates << QStringLiteral("tinexus-files") << QStringLiteral("system-file-manager");
     } else if (iconType == QStringLiteral("gear") || low.contains(QStringLiteral("settings"))) {
         candidates << QStringLiteral("tinexus-settings") << QStringLiteral("preferences-system");
     } else if (iconType == QStringLiteral("barchart") || low.contains(QStringLiteral("monitor"))) {
-        candidates << QStringLiteral("utilities-system-monitor");
+        candidates << QStringLiteral("tinexus-monitor") << QStringLiteral("utilities-system-monitor");
+    } else if (low.contains(QStringLiteral("calc"))) {
+        candidates << QStringLiteral("tinexus-calc") << QStringLiteral("accessories-calculator");
+    } else if (low.contains(QStringLiteral("edit"))) {
+        candidates << QStringLiteral("tinexus-edit") << QStringLiteral("accessories-text-editor");
+    } else if (low.contains(QStringLiteral("photos"))) {
+        candidates << QStringLiteral("tinexus-photos") << QStringLiteral("image-x-generic");
+    } else if (low.contains(QStringLiteral("about"))) {
+        candidates << QStringLiteral("tinexus-about") << QStringLiteral("tinexus-logo");
     } else if (iconType == QStringLiteral("firefox") || low.contains(QStringLiteral("firefox"))) {
         candidates << QStringLiteral("firefox");
     } else if (low.contains(QStringLiteral("store")) || low.contains(QStringLiteral("pkg"))) {

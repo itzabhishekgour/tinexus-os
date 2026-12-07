@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Activity Monitor
+Comment=Platform Resource and Process Monitor
+Exec=/usr/bin/tinexus-monitor
+Icon=tinexus-monitor
+Terminal=false
+Type=Application
+Categories=System;Monitor;Core;

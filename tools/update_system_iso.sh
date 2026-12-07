@@ -363,15 +363,22 @@ for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start
         chmod 0755 "/mnt/rootfs/usr/bin/$sess_bin"
     fi
 done
-if [ -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg ]; then
-    mkdir -p /mnt/rootfs/usr/share/icons/hicolor/scalable/apps /mnt/rootfs/usr/share/pixmaps /mnt/rootfs/usr/share/tinexus
-    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg
-    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg
-    cp -f "$PROJECT_DIR"/assets/icons/tinexus-settings.svg /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
-    chmod 0644 /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg \
-               /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg \
-               /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg
+rm -f /mnt/rootfs/usr/share/icons/hicolor/scalable/apps/tinexus-settings.svg \
+      /mnt/rootfs/usr/share/pixmaps/tinexus-settings.svg \
+      /mnt/rootfs/usr/share/tinexus/tinexus-settings.svg 2>/dev/null || true
+if ls "$PROJECT_DIR"/assets/icons/tinexus-*.png >/dev/null 2>&1; then
+    mkdir -p /mnt/rootfs/usr/share/tinexus/icons /mnt/rootfs/usr/share/pixmaps
+    cp -f "$PROJECT_DIR"/assets/icons/tinexus-*.png /mnt/rootfs/usr/share/tinexus/icons/
+    cp -f "$PROJECT_DIR"/assets/icons/tinexus-*.png /mnt/rootfs/usr/share/pixmaps/
+    chmod 0644 /mnt/rootfs/usr/share/tinexus/icons/tinexus-*.png /mnt/rootfs/usr/share/pixmaps/tinexus-*.png
 fi
+for isz in 256x256 128x128 64x64 48x48; do
+    if [ -d "$PROJECT_DIR/assets/icons/apps/$isz" ]; then
+        mkdir -p "/mnt/rootfs/usr/share/icons/hicolor/$isz/apps"
+        cp -f "$PROJECT_DIR/assets/icons/apps/$isz/"*.png "/mnt/rootfs/usr/share/icons/hicolor/$isz/apps/" 2>/dev/null || true
+        chmod 0644 "/mnt/rootfs/usr/share/icons/hicolor/$isz/apps/"tinexus-*.png 2>/dev/null || true
+    fi
+done
 if [ -d "$PROJECT_DIR"/assets/icons/status ]; then
     mkdir -p /mnt/rootfs/usr/share/tinexus/icons/status
     cp -f "$PROJECT_DIR"/assets/icons/status/*.svg /mnt/rootfs/usr/share/tinexus/icons/status/ 2>/dev/null || true
@@ -391,26 +398,13 @@ if [ -d "$PROJECT_DIR"/assets/icons/tinexus-monitor-icons ]; then
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type d -exec chmod 0755 {} + 2>/dev/null || true
     find /mnt/rootfs/usr/share/tinexus/icons/tinexus-monitor-icons -type f -exec chmod 0644 {} + 2>/dev/null || true
 fi
-if [ -f "$PROJECT_DIR"/data/applications/tinexus-settings.desktop ]; then
-    mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f "$PROJECT_DIR"/data/applications/tinexus-settings.desktop /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
-    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-settings.desktop
-fi
-if [ -f "$PROJECT_DIR"/data/applications/tinexus-edit.desktop ]; then
-    mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f "$PROJECT_DIR"/data/applications/tinexus-edit.desktop /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
-    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-edit.desktop
-fi
-if [ -f "$PROJECT_DIR"/data/applications/tinexus-photos.desktop ]; then
-    mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f "$PROJECT_DIR"/data/applications/tinexus-photos.desktop /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
-    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-photos.desktop
-fi
-if [ -f "$PROJECT_DIR"/data/applications/tinexus-calc.desktop ]; then
-    mkdir -p /mnt/rootfs/usr/share/applications
-    cp -f "$PROJECT_DIR"/data/applications/tinexus-calc.desktop /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
-    chmod 0644 /mnt/rootfs/usr/share/applications/tinexus-calc.desktop
-fi
+mkdir -p /mnt/rootfs/usr/share/applications
+for df in tinexus-settings.desktop tinexus-edit.desktop tinexus-photos.desktop tinexus-calc.desktop tinexus-files.desktop tinexus-monitor.desktop tinexus-about.desktop; do
+    if [ -f "$PROJECT_DIR/data/applications/$df" ]; then
+        cp -f "$PROJECT_DIR/data/applications/$df" "/mnt/rootfs/usr/share/applications/$df"
+        chmod 0644 "/mnt/rootfs/usr/share/applications/$df"
+    fi
+done
 if [ -f "$PROJECT_DIR"/data/applications/mimeapps.list ]; then
     mkdir -p /mnt/rootfs/etc/xdg /mnt/rootfs/usr/share/applications
     cp -f "$PROJECT_DIR"/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list
