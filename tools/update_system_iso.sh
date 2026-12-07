@@ -36,6 +36,24 @@ else
     NEW_SQUASHFS="/dev/shm/rootfs.squashfs"
 fi
 
+echo "[INFO] Resolving Release/RelWithDebInfo build directory (no Debug binaries allowed)..."
+RELEASE_OUT_DIR=""
+for cand_build in "$BUILD_DIR/release" "$BUILD_DIR/relwithdebinfo" "$BUILD_DIR/release_iso"; do
+    if [ -f "$cand_build/CMakeCache.txt" ] && grep -Eq '^CMAKE_BUILD_TYPE:(STRING|UNINITIALIZED)=(Release|RelWithDebInfo)$' "$cand_build/CMakeCache.txt"; then
+        if ls "$cand_build/lib"/libtinexus_common.so* >/dev/null 2>&1; then
+            RELEASE_OUT_DIR="$cand_build"
+            break
+        fi
+    fi
+done
+if [ -z "$RELEASE_OUT_DIR" ]; then
+    echo "[FATAL] No Release or RelWithDebInfo build directory found under $BUILD_DIR/{release,relwithdebinfo,release_iso}." >&2
+    echo "        Configure and build first: cmake --preset release -DTINEXUS_BUILD_QT_APPS=ON && cmake --build build/release -j\$(nproc)" >&2
+    exit 1
+fi
+RESOLVED_BUILD_TYPE="$(sed -n 's/^CMAKE_BUILD_TYPE:[^=]*=//p' "$RELEASE_OUT_DIR/CMakeCache.txt" | head -n 1)"
+echo "[INFO] Using binaries/libs from $RELEASE_OUT_DIR (CMAKE_BUILD_TYPE=$RESOLVED_BUILD_TYPE)"
+
 echo "[INFO] Installing updated binaries into rootfs..."
 CORE_BINARIES=(
     "tinexus-settings"
@@ -75,41 +93,33 @@ done
 rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/share/applications/tinexus-app-installer.desktop 2>/dev/null || true
 
 for b in "${CORE_BINARIES[@]}"; do
-    SRC_BIN=""
-    for bin_dir in "$BUILD_DIR/clean_cmake/bin" "$BUILD_DIR/debug/bin" "$BUILD_DIR/bin"; do
-        if [ -f "$bin_dir/$b" ]; then
-            SRC_BIN="$bin_dir/$b"
-            break
-        fi
-    done
-    if [ -n "$SRC_BIN" ]; then
-        echo "[INFO] Syncing $b -> /mnt/rootfs/usr/bin/$b"
-        rm -f "/mnt/rootfs/usr/bin/$b"
-        cp -f "$SRC_BIN" "/mnt/rootfs/usr/bin/$b"
-        chmod 755 "/mnt/rootfs/usr/bin/$b"
-        chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
+    SRC_BIN="$RELEASE_OUT_DIR/bin/$b"
+    if [ ! -f "$SRC_BIN" ]; then
+        echo "[FATAL] Required Release binary missing: $SRC_BIN" >&2
+        exit 1
     fi
+    echo "[INFO] Syncing $b -> /mnt/rootfs/usr/bin/$b"
+    rm -f "/mnt/rootfs/usr/bin/$b"
+    cp -f "$SRC_BIN" "/mnt/rootfs/usr/bin/$b"
+    chmod 755 "/mnt/rootfs/usr/bin/$b"
+    chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
 done
 if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
     chown root:root /mnt/rootfs/usr/bin/tinexus-switch-login
     chmod 4755 /mnt/rootfs/usr/bin/tinexus-switch-login
 fi
 
-LIB_SRC_DIR=""
-for cand_lib in "$BUILD_DIR/clean_cmake/lib" "$BUILD_DIR/debug/lib" "$BUILD_DIR/lib"; do
-    if ls "$cand_lib"/libtinexus_common.so* >/dev/null 2>&1; then
-        LIB_SRC_DIR="$cand_lib"
-        break
-    fi
-done
-if [ -n "$LIB_SRC_DIR" ]; then
-    echo "[INFO] Syncing libtinexus_common.so* from $LIB_SRC_DIR -> /mnt/rootfs/usr/lib/"
-    cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
-    cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
-    chroot /mnt/rootfs /sbin/ldconfig 2>/dev/null || true
-    if [ -e /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0.0.0 ]; then
-        ln -sf libxcb-xfixes.so.0.0.0 /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0
-    fi
+LIB_SRC_DIR="$RELEASE_OUT_DIR/lib"
+if ! ls "$LIB_SRC_DIR"/libtinexus_common.so* >/dev/null 2>&1; then
+    echo "[FATAL] libtinexus_common.so* missing in $LIB_SRC_DIR" >&2
+    exit 1
+fi
+echo "[INFO] Syncing libtinexus_common.so* from $LIB_SRC_DIR -> /mnt/rootfs/usr/lib/"
+cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/x86_64-linux-gnu/ 2>/dev/null || true
+cp -av "$LIB_SRC_DIR"/libtinexus_common.so* /mnt/rootfs/usr/lib/ 2>/dev/null || true
+chroot /mnt/rootfs /sbin/ldconfig 2>/dev/null || true
+if [ -e /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0.0.0 ]; then
+    ln -sf libxcb-xfixes.so.0.0.0 /mnt/rootfs/usr/lib/x86_64-linux-gnu/libxcb-xfixes.so.0
 fi
 
 echo "[INFO] Syncing updated QML files into rootfs..."

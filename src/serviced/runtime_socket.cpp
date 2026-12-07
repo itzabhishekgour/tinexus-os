@@ -197,7 +197,14 @@ void RuntimeControlSocket::process_command(int client_fd, std::string_view cmd) 
     }
 
     std::string out = reply.str();
-    write(client_fd, out.data(), out.size());
+    size_t sent = 0;
+    while (sent < out.size()) {
+        ssize_t written = write(client_fd, out.data() + sent, out.size() - sent);
+        if (written <= 0) {
+            break;
+        }
+        sent += static_cast<size_t>(written);
+    }
 }
 
 } // namespace tinexus::serviced

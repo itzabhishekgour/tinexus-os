@@ -17,6 +17,10 @@ if [ -n "$TARGET_USER" ]; then
     fi
     rm -f "$TARGET_HOME/.config/tinexus/hardware.toml"
     chown -R "$TARGET_UID:$TARGET_GID" "$TARGET_HOME"
+    # Guarantee the chosen installed user belongs to sudo and uses password authentication
+    if ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -Fxq sudo; then
+        usermod -aG sudo "$TARGET_USER"
+    fi
     if [ "$TARGET_USER" != "tinexus" ]; then
         rm -f /var/lib/systemd/linger/tinexus
         rm -rf /home/tinexus
@@ -24,6 +28,10 @@ if [ -n "$TARGET_USER" ]; then
 fi
 # Always remove live-ISO passwordless sudo, ttyS0 serial autologin, and lock root on installed disks
 rm -f /etc/sudoers.d/tinexus-live /etc/sudoers.d/tinexus
+if [ -f /etc/sudoers.d/10-installer ]; then
+    sed -i 's/NOPASSWD://g' /etc/sudoers.d/10-installer
+    chmod 0440 /etc/sudoers.d/10-installer
+fi
 rm -f /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
 rmdir /etc/systemd/system/serial-getty@ttyS0.service.d 2>/dev/null || true
 passwd -l root >/dev/null 2>&1 || true

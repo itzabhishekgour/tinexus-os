@@ -39,7 +39,16 @@ int main(int argc, char** argv) {
     }
 
     cmd += "\n";
-    write(client_fd, cmd.c_str(), cmd.size());
+    size_t sent = 0;
+    while (sent < cmd.size()) {
+        ssize_t n = write(client_fd, cmd.data() + sent, cmd.size() - sent);
+        if (n <= 0) {
+            std::cerr << "[-] Failed writing command to tinexus-serviced\n";
+            close(client_fd);
+            return 1;
+        }
+        sent += static_cast<size_t>(n);
+    }
 
     char buffer[4096];
     ssize_t bytes = read(client_fd, buffer, sizeof(buffer) - 1);

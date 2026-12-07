@@ -904,7 +904,7 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
             msg.hdr.version = TINEXUS_IPC_VERSION_1;
             msg.hdr.msg_type = static_cast<uint16_t>(DockMessageType::DOCK_NOTIFY_FOCUS_CHANGED);
             msg.hdr.payload_len = sizeof(msg.pld);
-            strncpy(msg.pld.app_id, p->app_id, sizeof(msg.pld.app_id)-1);
+            snprintf(msg.pld.app_id, sizeof(msg.pld.app_id), "%s", p->app_id);
             msg.pld.is_focused = 1;
             send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
         }

@@ -95,7 +95,9 @@ private:
         hdr.sequence_id = seq_id;
         hdr.payload_len = 0;
         
-        write(m_fd, &hdr, sizeof(hdr));
+        if (write(m_fd, &hdr, sizeof(hdr)) != static_cast<ssize_t>(sizeof(hdr))) {
+            log::warn("[serviced-ipc] Failed to write full reply header");
+        }
     }
 
     void run_loop() {

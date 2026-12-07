@@ -104,7 +104,9 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
         setsid();
 
         if (!req.working_dir.empty()) {
-            chdir(req.working_dir.c_str());
+            if (chdir(req.working_dir.c_str()) != 0) {
+                _exit(126);
+            }
         }
 
         // 1. Resolve target user identity (defaults to tinexus: 1000:1000)
