@@ -22,6 +22,7 @@
 #include "ipcd/protocol/display_protocol.hpp"
 
 #include <QtCore/QProcess>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QUrl>
@@ -2478,6 +2479,23 @@ void ShellBridge::launchApp(const QString& execCmd) {
     }
     if (!fs::exists("/run/tinexus/safe_graphics_mode")) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
+    }
+    if (!env.contains(QStringLiteral("DISPLAY")) || !env.contains(QStringLiteral("WAYLAND_DISPLAY"))) {
+        QFile envFile(QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/env"));
+        if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            while (!envFile.atEnd()) {
+                QByteArray line = envFile.readLine().trimmed();
+                if (line.isEmpty() || line.startsWith('#')) continue;
+                const qsizetype eq = line.indexOf('=');
+                if (eq > 0) {
+                    QString k = QString::fromUtf8(line.left(eq));
+                    QString v = QString::fromUtf8(line.mid(eq + 1));
+                    if (!env.contains(k)) {
+                        env.insert(k, v);
+                    }
+                }
+            }
+        }
     }
     QString pathEnv = env.value(QStringLiteral("PATH"));
     if (pathEnv.isEmpty()) {
