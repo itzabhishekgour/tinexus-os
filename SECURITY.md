@@ -6,15 +6,15 @@ Security fixes are prioritized for the active main branch and the latest release
 
 | Version | Supported |
 |---|---|
-| `0.1.0` (`cleanup/public-readiness` / active development) | Yes |
+| `latest main / 0.1.0` | Yes |
 
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability in **Tinexus OS** (for example in `tinexus-lock`, `tinexus-polkit-agent`, `tinexus-comp`, `tinexus-clipd`, PAM configuration, or privilege escalation boundaries), please **do not open a public GitHub issue**.
 
-Report it privately to the **Tinexus-HQ** security team:
-- Email: `security@tinexus.org`
-- GitHub Security Advisories: `https://github.com/itzabhishekgour/TinexusShell/security/advisories/new`
+Report vulnerabilities privately through either channel:
+1. GitHub private vulnerability reporting / Security Advisories: `https://github.com/itzabhishekgour/TinexusShell/security/advisories/new`
+2. Email: `security@tinexus.in`
 
 Please include:
 1. Affected component(s) and commit hash or ISO version.

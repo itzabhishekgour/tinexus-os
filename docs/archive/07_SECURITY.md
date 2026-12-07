@@ -595,7 +595,7 @@ Tinexus Shell does NOT embed a terminal emulator in the compositor. Terminal emu
 
 Tinexus Shell follows **Coordinated Vulnerability Disclosure (CVD)**:
 
-1. Researcher reports vulnerability privately to `security@tinexus.org` (see `SECURITY.md`)
+1. Researcher reports vulnerability privately to `security@tinexus.in` (see `SECURITY.md`)
 2. Security team acknowledges within **48 hours**
 3. Team investigates, patches, and releases fix cleanly before public advisory
 4. CVE requested via MITRE for CRITICAL and HIGH issues

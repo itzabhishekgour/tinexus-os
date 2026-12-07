@@ -68,7 +68,51 @@ License: Apache-2.0
 Files: assets/fonts/*
 Copyright: 2016-2023 The Inter Project Authors <rasmus@notion.se>
 License: OFL-1.1
- See /usr/share/doc/$pkg_name/FONT-OFL-1.1.txt (or assets/fonts/LICENSE.txt).
+ Inter typeface — Copyright (c) 2016-2023 The Inter Project Authors <rasmus@notion.se>
+ Source: https://github.com/rsms/inter
+ .
+ This Font Software is licensed under the SIL Open Font License, Version 1.1
+ (copied in /usr/share/doc/$pkg_name/FONT-OFL-1.1.txt and assets/fonts/LICENSE.txt).
+
+Files: src/third_party/stb/*
+Copyright: 2017 Sean Barrett
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+Files: libvterm (FetchContent fallback in src/terminal/CMakeLists.txt)
+Copyright: 2008 Paul Evans <leonerd@leonerd.org.uk>
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
 
 Files: third-party-runtime-dependencies
 Copyright: Upstream Authors (Qt Group / KDE LayerShellQt / wlroots / OpenSSL / Mesa / libvterm / stb)
@@ -94,7 +138,7 @@ Section: base
 Priority: required
 Architecture: amd64
 Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38)
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Platform Core Supervisor and IPC Broker
  Provides PID 1 runtime manager (tinexus-serviced), central IPC broker
  (tinexus-ipcd), desktop session supervisor (tinexus-session), and core
@@ -233,7 +277,7 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Wayland Compositor (wlroots based)
  Provides tinexus-comp compositor, hardware probe tools, and early splash.
 EOF
@@ -279,7 +323,7 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, qml6-module-qtquick, liblayershellqtinterface6, layer-shell-qt, foot, fonts-dejavu-core
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
   - tinexus-shell: AuraStatusCapsule top bar, notification center, control center
@@ -453,7 +497,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Depends: tinexus-desktop (= ${VERSION}), calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
-Maintainer: Tinexus Engineering Team <team@tinexus.org>
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
  Terminal Emulator, Text Editor, Photo Viewer, and Calculator.

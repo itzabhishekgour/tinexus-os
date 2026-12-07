@@ -1566,9 +1566,11 @@ generate_grub_config() {
         rm -rf "$ISO_TREE/boot/grub/themes/tinexus"
         mkdir -p "$ISO_TREE/boot/grub/themes/tinexus"
         cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ISO_TREE/boot/grub/themes/tinexus/"
+        cp -f "$PROJECT_DIR/data/grub/themes/tinexus/LICENSE.txt" "$ISO_TREE/boot/grub/themes/tinexus/LICENSE.txt"
         rm -rf "$ROOTFS_DIR/boot/grub/themes/tinexus"
         mkdir -p "$ROOTFS_DIR/boot/grub/themes/tinexus"
         cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ROOTFS_DIR/boot/grub/themes/tinexus/"
+        cp -f "$PROJECT_DIR/data/grub/themes/tinexus/LICENSE.txt" "$ROOTFS_DIR/boot/grub/themes/tinexus/LICENSE.txt"
         info "Staged Tinexus GRUB theme into ISO and rootfs."
     fi
 
