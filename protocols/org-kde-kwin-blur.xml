@@ -6,40 +6,23 @@
 
     SPDX-License-Identifier: LGPL-2.1-or-later
   ]]></copyright>
-
   <interface name="org_kde_kwin_blur_manager" version="1">
-    <description summary="blur behind window manager">
-      This interface allows clients to request background blurring for windows.
-    </description>
-
-    <request name="create">
-      <description summary="creates a blur object for a surface"/>
-      <arg name="id" type="new_id" interface="org_kde_kwin_blur"/>
-      <arg name="surface" type="object" interface="wl_surface"/>
-    </request>
-
-    <request name="unset">
-      <description summary="unsets blur for a surface"/>
-      <arg name="surface" type="object" interface="wl_surface"/>
-    </request>
+      <request name="create">
+          <arg name="id" type="new_id" interface="org_kde_kwin_blur"/>
+          <arg name="surface" type="object" interface="wl_surface"/>
+      </request>
+      <request name="unset">
+          <arg name="surface" type="object" interface="wl_surface"/>
+      </request>
   </interface>
-
   <interface name="org_kde_kwin_blur" version="1">
-    <description summary="blur object for a surface">
-      Allows setting a region to be blurred behind the surface.
-    </description>
-
-    <request name="commit">
-      <description summary="commit the blur changes"/>
-    </request>
-
-    <request name="set_region">
-      <description summary="set the blur region"/>
-      <arg name="region" type="object" interface="wl_region" allow-null="true"/>
-    </request>
-
-    <request name="release" type="destructor">
-      <description summary="destroys the blur object"/>
-    </request>
+      <request name="commit">
+      </request>
+      <request name="set_region">
+        <arg name="region" type="object" interface="wl_region" allow-null="true"/>
+      </request>
+      <request name="release" type="destructor">
+        <description summary="release the blur object"/>
+      </request>
   </interface>
 </protocol>
