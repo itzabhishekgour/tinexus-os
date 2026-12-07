@@ -205,7 +205,7 @@ During the line-by-line codebase & ISO audit, the following compliance items wer
 1. **Resolved -- Stale `wlr-screencopy-unstable-v1.xml` placeholder removed:**
    - Inspection showed `protocols/wlr-screencopy-unstable-v1.xml` was never compiled by `protocols/CMakeLists.txt` and contained an accidental web challenge HTML capture rather than Wayland XML. It has been removed; compositor screencopy uses `wlroots-0.19` (`wlr_screencopy_v1.h`) directly.
 2. **Resolved -- Added `assets/icons/status/LICENSE.txt`:**
-   - Git provenance (`ba8b97c8`, `0a2f145b`) confirms the 66 symbolic 24x24 SVGs under `assets/icons/status/` were authored custom for Tinexus using freedesktop icon names, and `assets/icons/status/LICENSE.txt` now documents their `GPL-2.0-or-later` status alongside `LICENSE`.
+   - Git provenance (`ba8b97c8`, `0a2f145b`) confirms the 77 symbolic 24x24 SVGs under `assets/icons/status/` were authored custom for Tinexus using freedesktop icon names, and `assets/icons/status/LICENSE.txt` now documents their `GPL-2.0-or-later` status alongside `LICENSE`.
 3. **Add attribution notices for vendored `stb_image.h` / `stb_truetype.h`, `libvterm`, and `fonts-*` to `.deb` packages (`tools/package_tinexus_debs.sh`):**
    - When packaging `tinexus-core`, `tinexus-desktop`, and `tinexus-apps`, Debian packaging best practices (and MIT/OFL attribution clauses) expect `/usr/share/doc/tinexus-*/copyright` containing root `LICENSE`, `assets/fonts/LICENSE.txt` (`Inter` OFL 1.1), and MIT notices for `libvterm` and `stb_image.h`/`stb_truetype.h`.
 4. **Clean residual third-party UI identifiers in code & scripts:**
