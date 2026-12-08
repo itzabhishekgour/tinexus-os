@@ -998,11 +998,7 @@ int main(int argc, char* argv[]) {
                 state.restart_count++;
                 state.last_crash = now;
                 
-                if (state.name == "lock" && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                    log::info("[Session] Component 'lock' exited cleanly (session unlocked). Not restarting.");
-                } else if (state.name == "lock" && state.restart_count >= 3) {
-                    log::error("[Session] Component 'lock' crashed {} times rapidly. ABORTING RESTART to prevent session lockout.", state.restart_count);
-                } else if (state.restart_count > 5) {
+                if (state.restart_count > 5) {
                     log::error("[Session] Component '{}' crashed {} times rapidly. ABORTING RESTART to prevent crash loop.", state.name, state.restart_count);
                 } else {
                     state.backoff_ms = state.restart_count == 1 ? 500 : state.backoff_ms * 2;
