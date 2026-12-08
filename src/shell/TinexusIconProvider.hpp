@@ -73,8 +73,10 @@ public:
             QDir::currentPath() + QStringLiteral("/assets"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/icons"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/icons"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/logo"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/logo"),
             QCoreApplication::applicationDirPath() + QStringLiteral("/../share/tinexus")
         };
 

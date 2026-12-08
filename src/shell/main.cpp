@@ -115,6 +115,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../src/shell/qml/DesktopShellWindow.qml"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/shell/qml/DesktopShellWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../../src/shell/qml/DesktopShellWindow.qml"),
         QStringLiteral("src/shell/qml/DesktopShellWindow.qml"),
         QStringLiteral("/usr/share/tinexus/shell/qml/DesktopShellWindow.qml")
     };
