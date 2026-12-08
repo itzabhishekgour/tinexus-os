@@ -54,13 +54,13 @@ Upstream-Name: Tinexus OS ("Aura")
 Source: https://github.com/itzabhishekgour/TinexusShell
 
 Files: *
-Copyright: 2026 Tinexus Contributors
+Copyright: 2026 Abhishek Gour and Tinexus contributors
 License: GPL-2.0-or-later
  On Debian systems, the complete text of the GNU General Public License
  version 2 can be found in \`/usr/share/common-licenses/GPL-2'.
 
 Files: sdk/* src/common/* src/indexer/* protocols/tinexus-*-v1.xml
-Copyright: 2026 Tinexus Contributors
+Copyright: 2026 Abhishek Gour and Tinexus contributors
 License: Apache-2.0
  On Debian systems, the complete text of the Apache License 2.0
  can be found in \`/usr/share/common-licenses/Apache-2.0'.
