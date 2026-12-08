@@ -264,7 +264,7 @@ if root and os.path.isdir(root):
                     PRESERVE_AND_USB_ROOTS+=("$(basename "$ko_file" .ko)")
                 done
             fi
-            GPU_TOPLEVEL_MODULES=(i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs)
+            GPU_TOPLEVEL_MODULES=(i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs)
             ZSTD_CHROOT=""
             [ -d "/mnt/rootfs/usr/bin" ] && ZSTD_CHROOT="/mnt/rootfs"
             stage_modules_from_closure "$MOD_SRC_BASE/$KVER_DIR" "$WORK_DIR/extracted" "$KVER_DIR" "$ZSTD_CHROOT" "" "${PRESERVE_AND_USB_ROOTS[@]}"
@@ -288,7 +288,7 @@ if root and os.path.isdir(root):
         print "        load_mod \"$m\" || true"
         print "    done < /etc/gpu-modules.order"
         print "else"
-        print "    for m in i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs; do"
+        print "    for m in i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs; do"
         print "        load_mod \"$m\" || true"
         print "    done"
         print "fi"

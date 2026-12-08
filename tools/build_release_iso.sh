@@ -1090,7 +1090,7 @@ EOF
             i2c-hid i2c-hid-acpi hid-multitouch psmouse
         )
         local -a GPU_TOPLEVEL_MODULES=(
-            i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs
+            i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs
         )
         stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "" "${BASE_INITRD_MODULES[@]}"
         stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "$init_staging/etc/gpu-modules.order" "${GPU_TOPLEVEL_MODULES[@]}"
@@ -1202,7 +1202,7 @@ if [ -f /etc/gpu-modules.order ]; then
         load_mod "$m" || true
     done < /etc/gpu-modules.order
 else
-    for m in i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs; do
+    for m in i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs; do
         load_mod "$m" || true
     done
 fi
