@@ -365,12 +365,9 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy desktop shell and session binaries
-for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-switch-login tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
     stage_bin "$b" "$DESK_DIR/usr/bin"
 done
-if [ -f "$DESK_DIR/usr/bin/tinexus-switch-login" ]; then
-    chmod 4755 "$DESK_DIR/usr/bin/tinexus-switch-login"
-fi
 
 # Copy desktop shell QML components
 for comp in common dock shell launcher lock polkit-agent screencast-chooser; do

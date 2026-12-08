@@ -73,7 +73,6 @@ CORE_BINARIES=(
     "tinexus-wallpaper"
     "tinexus-hardware-probe"
     "tinexus-lock"
-    "tinexus-switch-login"
     "tinexus-terminal"
     "tinexus-serviced"
     "tinexus-ipcd"
@@ -87,7 +86,7 @@ CORE_BINARIES=(
     "tinexus-calc"
 )
 
-for stale_b in tinexus-store tinexus-app-installer tinexus-clipboard tinexus-drm-info tinexus-iso tinexus-pkg tinexus-displayd tinexus-login tinexus-liveusb tinexus-release tinexus-indexerd; do
+for stale_b in tinexus-store tinexus-app-installer tinexus-clipboard tinexus-drm-info tinexus-iso tinexus-pkg tinexus-displayd tinexus-login tinexus-liveusb tinexus-release tinexus-indexerd tinexus-switch-login; do
     rm -f "/mnt/rootfs/usr/bin/$stale_b" 2>/dev/null || true
 done
 rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/share/applications/tinexus-app-installer.desktop 2>/dev/null || true
@@ -104,10 +103,6 @@ for b in "${CORE_BINARIES[@]}"; do
     chmod 755 "/mnt/rootfs/usr/bin/$b"
     chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
 done
-if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
-    chown root:root /mnt/rootfs/usr/bin/tinexus-switch-login
-    chmod 4755 /mnt/rootfs/usr/bin/tinexus-switch-login
-fi
 
 LIB_SRC_DIR="$RELEASE_OUT_DIR/lib"
 if ! ls "$LIB_SRC_DIR"/libtinexus_common.so* >/dev/null 2>&1; then

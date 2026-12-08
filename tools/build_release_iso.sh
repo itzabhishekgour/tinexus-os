@@ -619,10 +619,7 @@ EOF_PORTAL_WLR
             chmod 0644 "$ROOTFS_DIR/etc/pam.d/$pam_file"
         fi
     done
-    if [ -f "$ROOTFS_DIR/usr/bin/tinexus-switch-login" ]; then
-        chown root:root "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
-        chmod 4755 "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
-    fi
+    rm -f "$ROOTFS_DIR/usr/bin/tinexus-switch-login" 2>/dev/null || true
     if [ -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" ]; then
         mkdir -p "$ROOTFS_DIR/usr/share/polkit-1/actions"
         cp -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" "$ROOTFS_DIR/usr/share/polkit-1/actions/io.tinexus.users.policy"

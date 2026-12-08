@@ -159,67 +159,14 @@ bool LockBridge::verifyPam(const std::string& targetUser,
         return false;
     }
 
-    // Cross-UID verification: Debian/Ubuntu /sbin/unix_chkpwd refuses getuid() != target_uid
-    // unless caller is root. Delegate strictly to privileged root-PAM helper tinexus-switch-login.
+    // Lock screen mode only verifies the owning session UID directly (no setuid helper);
+    // switching accounts delegates to the Display Manager greeter on its VT.
     if (::geteuid() != 0 && pwdResult->pw_uid != ::getuid()) {
-        const QString helperPath = QStringLiteral("/usr/bin/tinexus-switch-login");
-        struct stat st{};
-        if (!QFileInfo::exists(helperPath) || ::stat("/usr/bin/tinexus-switch-login", &st) != 0) {
-            const QString msg = QStringLiteral("Cross-user authentication helper missing (/usr/bin/tinexus-switch-login)");
-            tinexus::log::error("[lock] {}", msg.toStdString());
-            if (infraErrorOut) *infraErrorOut = msg;
-            return false;
+        tinexus::log::warn("[lock] Cross-user unlock rejected for '{}' (uid={}, caller uid={}); use Display Manager greeter",
+                           user, static_cast<unsigned>(pwdResult->pw_uid), static_cast<unsigned>(::getuid()));
+        if (infraErrorOut) {
+            *infraErrorOut = QStringLiteral("Cross-user authentication requires switching via the login greeter");
         }
-        if (st.st_uid != 0 || (st.st_mode & S_ISUID) == 0) {
-            const QString msg = QStringLiteral("Cross-user helper lacks root setuid permissions");
-            tinexus::log::error("[lock] {}", msg.toStdString());
-            if (infraErrorOut) *infraErrorOut = msg;
-            return false;
-        }
-
-        QProcess helper;
-        helper.start(helperPath,
-                     {QStringLiteral("--mode"), QStringLiteral("check"),
-                      QStringLiteral("--username"), QString::fromUtf8(user)});
-        if (!helper.waitForStarted(2000)) {
-            const QString msg = QStringLiteral("Failed to launch cross-user authentication helper");
-            tinexus::log::error("[lock] {}", msg.toStdString());
-            if (infraErrorOut) *infraErrorOut = msg;
-            return false;
-        }
-
-        QByteArray pwBytes = QByteArray(password.data(), static_cast<qsizetype>(password.size()));
-        pwBytes.append('\n');
-        helper.write(pwBytes);
-        helper.closeWriteChannel();
-        if (!pwBytes.isEmpty()) {
-            ::explicit_bzero(pwBytes.data(), static_cast<size_t>(pwBytes.size()));
-            pwBytes.clear();
-        }
-
-        if (!helper.waitForFinished(8000) || helper.exitStatus() != QProcess::NormalExit) {
-            const QString msg = QStringLiteral("Cross-user authentication helper crashed or timed out");
-            tinexus::log::error("[lock] {}", msg.toStdString());
-            if (infraErrorOut) *infraErrorOut = msg;
-            return false;
-        }
-
-        const int exitCode = helper.exitCode();
-        const QString hErr = QString::fromUtf8(helper.readAllStandardError()).trimmed();
-        if (exitCode == 0) {
-            tinexus::log::info("[lock] Cross-user PAM authentication result for '{}': SUCCESS", user);
-            return true;
-        }
-        if (!hErr.isEmpty()) {
-            tinexus::log::warn("[lock] Cross-user PAM helper failed for '{}' (rc={}): {}",
-                               user, exitCode, hErr.toStdString());
-        }
-        if (infraErrorOut && (exitCode != 1 || hErr.contains(QStringLiteral("root privileges"), Qt::CaseInsensitive))) {
-            *infraErrorOut = hErr.isEmpty()
-                ? QStringLiteral("Cross-user helper error (exit code %1)").arg(exitCode)
-                : hErr;
-        }
-        tinexus::log::info("[lock] Cross-user PAM authentication result for '{}': FAIL", user);
         return false;
     }
 
@@ -494,29 +441,6 @@ void LockBridge::authenticate(const QString& password) {
     m_isAuthenticating = false;
     emit authStateChanged();
 
-    if (success && m_username != m_sessionUser) {
-        m_authFailed = false;
-        m_actionError.clear();
-        emit authFailedChanged();
-        emit actionErrorChanged();
-
-        const LogindSeat0Sessions snap = query_seat0_sessions(m_username, resolve_current_session_id());
-        if (activate_logind_session(snap.targetUserSessionId)) {
-            return;
-        }
-        if (activate_logind_session(snap.greeterSessionId)) {
-            return;
-        }
-        if (switch_to_display_manager_greeter()) {
-            return;
-        }
-
-        m_actionError = QStringLiteral("Authenticated '%1'. No background session or Display Manager seat available for multi-VT switch.")
-                            .arg(m_username);
-        emit actionErrorChanged();
-        return;
-    }
-
     if (success) {
         m_authFailed = false;
         m_actionError.clear();
@@ -704,6 +628,9 @@ void LockBridge::setSwitchUserMode(bool enabled) {
 }
 
 void LockBridge::selectLocalUser(const QString& username) {
+    if (!m_greeterMode) {
+        return;
+    }
     const QString trimmed = username.trimmed();
     if (!trimmed.isEmpty() && m_username != trimmed) {
         m_username = trimmed;
@@ -736,16 +663,8 @@ void LockBridge::switchUser() {
     emit actionErrorChanged();
 
     if (!m_greeterMode) {
-        const LogindSeat0Sessions snap = query_seat0_sessions(QString(), resolve_current_session_id());
-        if (activate_logind_session(snap.greeterSessionId)) {
-            return;
-        }
-        // Only jump straight to greeter when no other active session exists on seat0.
-        // If another user session is already active, open the inline switcher so users
-        // can pick either an active session or "Sign In Other User" via greeter.
-        if (snap.otherUserSessionId.isEmpty() && switch_to_display_manager_greeter()) {
-            return;
-        }
+        switchToGreeter();
+        return;
     }
 
     loadLocalUsers();
