@@ -243,6 +243,16 @@ if [ "$1" = "configure" ]; then
     if command -v systemd-tmpfiles >/dev/null 2>&1; then
         systemd-tmpfiles --create tinexus.conf >/dev/null 2>&1 || true
     fi
+    if command -v setcap >/dev/null 2>&1; then
+        for net_bin in /usr/sbin/dhclient /usr/sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /usr/sbin/iw /usr/bin/busybox; do
+            if [ -f "$net_bin" ]; then
+                setcap -r "$net_bin" >/dev/null 2>&1 || true
+            fi
+        done
+    fi
+    if [ -d /var/lib/dhcp ]; then
+        chmod 0755 /var/lib/dhcp >/dev/null 2>&1 || true
+    fi
 fi
 exit 0
 EOF_POSTINST

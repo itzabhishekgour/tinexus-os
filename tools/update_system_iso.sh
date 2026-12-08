@@ -507,6 +507,15 @@ fi
 if [ -f /mnt/rootfs/etc/environment ]; then
     sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
 fi
+for raw_bin in /usr/sbin/dhclient /usr/sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /usr/sbin/iw /usr/bin/busybox; do
+    if [ -f "/mnt/rootfs$raw_bin" ] && [ ! -L "/mnt/rootfs$raw_bin" ]; then
+        chroot /mnt/rootfs setcap -r "$raw_bin" 2>/dev/null || true
+    fi
+done
+if [ -d /mnt/rootfs/var/lib/dhcp ]; then
+    chmod 0755 /mnt/rootfs/var/lib/dhcp
+fi
+rm -f /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
 if [ -f "$PROJECT_DIR"/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
     chroot /mnt/rootfs /bin/bash -c '
         if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then

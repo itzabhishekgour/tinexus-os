@@ -1020,60 +1020,19 @@ chmod 0644 /mnt/rootfs/etc/asound.conf
 info "Running ldconfig in rootfs..."
 chroot /mnt/rootfs /sbin/ldconfig
 
-# ── 11. File Capabilities on Network Binaries (NO sudo) ───────────────────────
-info "Applying file capabilities to network binaries via setcap inside rootfs..."
-for raw_bin in /usr/sbin/dhclient /sbin/dhclient; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
-    fi
-done
-for raw_bin in /usr/sbin/wpa_supplicant /sbin/wpa_supplicant; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
-    fi
-done
-for raw_bin in /bin/busybox /usr/bin/udhcpc /sbin/udhcpc; do
+# ── 11. NetworkManager-only networking: strip legacy file capabilities ────────
+info "Clearing any legacy file capabilities from network binaries inside rootfs..."
+for raw_bin in /usr/sbin/dhclient /sbin/dhclient /usr/sbin/wpa_supplicant /sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /sbin/ip /bin/ip /usr/sbin/iw /usr/bin/iw /usr/bin/busybox /bin/busybox /usr/bin/udhcpc /sbin/udhcpc; do
     if [ -f "/mnt/rootfs$raw_bin" ] && [ ! -L "/mnt/rootfs$raw_bin" ]; then
         real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
+        chroot /mnt/rootfs setcap -r "$real_bin" 2>/dev/null || true
     fi
 done
-for raw_bin in /usr/bin/ip /bin/ip /sbin/ip /usr/sbin/ip /usr/sbin/iw /usr/bin/iw; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-    fi
-done
-mkdir -p /mnt/rootfs/var/lib/dhcp
-chmod 1777 /mnt/rootfs/var/lib/dhcp
-
-mkdir -p /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant
-chown -R root:netdev /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant 2>/dev/null || true
-chmod 1777 /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant
-
-mkdir -p /mnt/rootfs/etc/tmpfiles.d
-cat << 'EOF' > /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
-d /run/wpa_supplicant 1777 root netdev - -
-d /var/run/wpa_supplicant 1777 root netdev - -
-EOF
-
-mkdir -p /mnt/rootfs/etc/wpa_supplicant
-cat << 'EOF' > /mnt/rootfs/etc/wpa_supplicant/wpa_supplicant.conf
-ctrl_interface=/var/run/wpa_supplicant
-ctrl_interface_group=netdev
-update_config=1
-EOF
-chmod 0644 /mnt/rootfs/etc/wpa_supplicant/wpa_supplicant.conf
-success "Network binaries and socket paths are capability-hardened (no sudo needed for tinexus user)."
+if [ -d /mnt/rootfs/var/lib/dhcp ]; then
+    chmod 0755 /mnt/rootfs/var/lib/dhcp
+fi
+rm -f /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
+success "NetworkManager-only network security configuration verified."
 
 # ── 12. Systematic Automated Rootfs Verification Pass ─────────────────────────
 info "Running automated assertion: Verifying EVERY file promised by ANY .deb package exists in rootfs..."

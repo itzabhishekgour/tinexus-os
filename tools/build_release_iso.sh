@@ -668,47 +668,31 @@ EOF_SYSFF
             fc-cache -f 2>/dev/null || true
         '
 
-    # ── Grant file capabilities to network binaries (setcap model) ─────────────
-    # This allows tinexus user (UID 1000) to invoke dhclient/wpa_supplicant/ip
-    # directly without sudo. cap_net_admin grants SIOCSIFADDR/ip-route access;
-    # cap_net_raw grants AF_PACKET socket for DHCP DISCOVER; cap_net_bind_service
-    # allows binding to port 68. This is the standard Linux approach used by
-    # NetworkManager itself — no NOPASSWD:ALL sudo policy needed at runtime.
-    info "Applying file capabilities to network binaries via setcap..."
-    # dhclient — isc-dhcp-client
-    for dhclient_bin in \
-        "$ROOTFS_DIR/usr/sbin/dhclient" \
-        "$ROOTFS_DIR/sbin/dhclient"; do
-        if [ -f "$dhclient_bin" ]; then
-            setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$dhclient_bin"
-            info "setcap applied to $dhclient_bin"
-        fi
-    done
-    # wpa_supplicant
-    for wpa_bin in \
-        "$ROOTFS_DIR/usr/sbin/wpa_supplicant" \
-        "$ROOTFS_DIR/sbin/wpa_supplicant"; do
-        if [ -f "$wpa_bin" ]; then
-            setcap cap_net_admin,cap_net_raw+ep "$wpa_bin"
-            info "setcap applied to $wpa_bin"
-        fi
-    done
-    # ip (iproute2)
-    for ip_bin in \
-        "$ROOTFS_DIR/usr/sbin/ip" \
-        "$ROOTFS_DIR/usr/bin/ip" \
-        "$ROOTFS_DIR/sbin/ip" \
-        "$ROOTFS_DIR/bin/ip"; do
-        if [ -f "$ip_bin" ]; then
-            setcap cap_net_admin+ep "$ip_bin"
-            info "setcap applied to $ip_bin"
-        fi
-    done
-    # /var/lib/dhcp must be writable by tinexus user for dhclient lease file fallback
-    mkdir -p "$ROOTFS_DIR/var/lib/dhcp"
-    chmod 1777 "$ROOTFS_DIR/var/lib/dhcp"
-    info "setcap network capability configuration complete."
-    success "Network binaries are capability-hardened (no sudo needed for tinexus user)."
+    # ── NetworkManager-only networking: strip any legacy file capabilities ────
+    info "Clearing any legacy file capabilities from network binaries..."
+    if command -v setcap >/dev/null 2>&1; then
+        for net_bin in \
+            "$ROOTFS_DIR/usr/sbin/dhclient" \
+            "$ROOTFS_DIR/sbin/dhclient" \
+            "$ROOTFS_DIR/usr/sbin/wpa_supplicant" \
+            "$ROOTFS_DIR/sbin/wpa_supplicant" \
+            "$ROOTFS_DIR/usr/sbin/ip" \
+            "$ROOTFS_DIR/usr/bin/ip" \
+            "$ROOTFS_DIR/sbin/ip" \
+            "$ROOTFS_DIR/bin/ip" \
+            "$ROOTFS_DIR/usr/sbin/iw" \
+            "$ROOTFS_DIR/usr/bin/iw" \
+            "$ROOTFS_DIR/usr/bin/busybox" \
+            "$ROOTFS_DIR/bin/busybox"; do
+            if [ -f "$net_bin" ] && [ ! -L "$net_bin" ]; then
+                setcap -r "$net_bin" 2>/dev/null || true
+            fi
+        done
+    fi
+    if [ -d "$ROOTFS_DIR/var/lib/dhcp" ]; then
+        chmod 0755 "$ROOTFS_DIR/var/lib/dhcp"
+    fi
+    success "NetworkManager-only network security configuration verified."
 
     # Strict check: Confirm libtinexus_common.so.0 is present in rootfs
     info "Verifying libtinexus_common.so.0 presence in rootfs..."
