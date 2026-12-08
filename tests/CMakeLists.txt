@@ -50,6 +50,18 @@ target_link_libraries(unit_test_wifi_contracts PRIVATE
 
 add_test(NAME unit_test_wifi_contracts COMMAND unit_test_wifi_contracts)
 
+add_executable(unit_test_wifi_connect_spec
+    unit/test_wifi_connect_spec.cpp
+)
+
+target_link_libraries(unit_test_wifi_connect_spec PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_wifi_connect_spec COMMAND unit_test_wifi_connect_spec)
+
 add_executable(unit_test_searchd
     unit/test_searchd.cpp
     ${CMAKE_SOURCE_DIR}/src/indexer/desktop_parser.cpp

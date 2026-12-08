@@ -105,6 +105,33 @@ struct IfaceIpDetails {
     std::string link_speed;
 };
 
+enum class WifiKeyMgmt {
+    None,
+    WpaPsk,
+    Sae
+};
+
+struct WifiConnectionSpec {
+    std::string id;
+    std::string uuid;
+    std::string type{"802-11-wireless"};
+    std::vector<uint8_t> ssid_bytes;
+    std::string mode{"infrastructure"};
+    bool has_security{false};
+    WifiKeyMgmt key_mgmt{WifiKeyMgmt::None};
+    std::string key_mgmt_str;
+    std::string ipv4_method{"auto"};
+    std::string ipv6_method{"auto"};
+};
+
+std::string wifi_key_mgmt_to_string(WifiKeyMgmt mgmt);
+std::vector<WifiKeyMgmt> wifi_key_mgmt_attempts(bool has_password);
+std::string generate_uuid_v4();
+WifiConnectionSpec build_wifi_connection_spec(const std::string& ssid,
+                                              bool has_password,
+                                              WifiKeyMgmt key_mgmt,
+                                              const std::string& uuid = {});
+
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms = 5000, int* exit_code_out = nullptr);
 std::vector<std::string> split_nmcli_escaped(const std::string& line);
 bool nmcli_connect_wifi(const std::string& ssid,
