@@ -50,3 +50,7 @@ Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the AS
 
 - AppArmor unprivileged userns restriction is off: the ISO ships no apparmor package or profiles; enabling it without profiles breaks Firefox/bwrap/AppImages. Plan: install apparmor + profiles, test each bundled app, then enable.
 - polkit `50-tinexus-network.rules` and `50-tinexus-power.rules` reference user `'tinexus'`; reviewed in Round 2.
+
+## Graphics & Hardware Compatibility
+
+- **P2:** GraphicsProbe prefers Intel i915 and ignores discrete NVIDIA (0x10DE); NVIDIA-only/hybrid laptops may fall back to Pixman. To test on non-Intel hardware.
