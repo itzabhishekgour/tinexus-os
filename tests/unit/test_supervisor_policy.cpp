@@ -30,14 +30,22 @@ void test_dbus_policy_xml() {
 
     QXmlStreamReader xml(&f);
     bool seen_busconfig = false;
-    bool allow_tinexus = false;
-    bool allow_root = false;
-    bool allow_console = false;
+    bool seen_user_tinexus = false;
+    bool root_allow_own = false;
+    bool root_allow_send = false;
+    bool root_allow_recv = false;
+    bool console_allow_own = false;
+    bool console_send_supervisor = false;
+    bool console_send_introspectable = false;
+    bool console_send_properties = false;
+    bool console_send_peer = false;
+    bool console_allow_recv = false;
     bool default_seen = false;
     bool default_deny_own = false;
     bool default_deny_send = false;
     bool default_has_allow = false;
 
+    const auto sup = QLatin1String("io.tinexus.shell.Supervisor");
     QString current_policy_kind;
     while (!xml.atEnd()) {
         xml.readNext();
@@ -49,6 +57,9 @@ void test_dbus_policy_xml() {
                 const auto attrs = xml.attributes();
                 if (attrs.hasAttribute(QLatin1String("user"))) {
                     current_policy_kind = QStringLiteral("user:") + attrs.value(QLatin1String("user")).toString();
+                    if (current_policy_kind == QLatin1String("user:tinexus")) {
+                        seen_user_tinexus = true;
+                    }
                 } else if (attrs.hasAttribute(QLatin1String("at_console")) &&
                            attrs.value(QLatin1String("at_console")) == QLatin1String("true")) {
                     current_policy_kind = QStringLiteral("at_console");
@@ -64,25 +75,32 @@ void test_dbus_policy_xml() {
                 const auto attrs = xml.attributes();
                 const auto own_val = attrs.value(QLatin1String("own"));
                 const auto send_val = attrs.value(QLatin1String("send_destination"));
-                const bool targets_sup =
-                    (own_val == QLatin1String("io.tinexus.shell.Supervisor") ||
-                     send_val == QLatin1String("io.tinexus.shell.Supervisor"));
+                const auto iface_val = attrs.value(QLatin1String("send_interface"));
+                const auto recv_val = attrs.value(QLatin1String("receive_sender"));
+
                 if (current_policy_kind == QLatin1String("context:default")) {
                     default_has_allow = true;
-                } else if (targets_sup && current_policy_kind == QLatin1String("user:tinexus")) {
-                    allow_tinexus = true;
-                } else if (targets_sup && current_policy_kind == QLatin1String("user:root")) {
-                    allow_root = true;
-                } else if (targets_sup && current_policy_kind == QLatin1String("at_console")) {
-                    allow_console = true;
+                } else if (current_policy_kind == QLatin1String("user:root")) {
+                    if (own_val == sup) root_allow_own = true;
+                    if (send_val == sup) root_allow_send = true;
+                    if (recv_val == sup) root_allow_recv = true;
+                } else if (current_policy_kind == QLatin1String("at_console")) {
+                    if (own_val == sup) console_allow_own = true;
+                    if (send_val == sup) {
+                        if (iface_val == sup) console_send_supervisor = true;
+                        else if (iface_val == QLatin1String("org.freedesktop.DBus.Introspectable")) console_send_introspectable = true;
+                        else if (iface_val == QLatin1String("org.freedesktop.DBus.Properties")) console_send_properties = true;
+                        else if (iface_val == QLatin1String("org.freedesktop.DBus.Peer")) console_send_peer = true;
+                    }
+                    if (recv_val == sup) console_allow_recv = true;
                 }
             } else if (name == QLatin1String("deny") &&
                        current_policy_kind == QLatin1String("context:default")) {
                 const auto attrs = xml.attributes();
-                if (attrs.value(QLatin1String("own")) == QLatin1String("io.tinexus.shell.Supervisor")) {
+                if (attrs.value(QLatin1String("own")) == sup) {
                     default_deny_own = true;
                 }
-                if (attrs.value(QLatin1String("send_destination")) == QLatin1String("io.tinexus.shell.Supervisor")) {
+                if (attrs.value(QLatin1String("send_destination")) == sup) {
                     default_deny_send = true;
                 }
             }
@@ -93,9 +111,16 @@ void test_dbus_policy_xml() {
 
     TEST_CHECK(!xml.hasError());
     TEST_CHECK(seen_busconfig);
-    TEST_CHECK(allow_tinexus);
-    TEST_CHECK(allow_root);
-    TEST_CHECK(allow_console);
+    TEST_CHECK(!seen_user_tinexus);
+    TEST_CHECK(root_allow_own);
+    TEST_CHECK(root_allow_send);
+    TEST_CHECK(root_allow_recv);
+    TEST_CHECK(!console_allow_own);
+    TEST_CHECK(console_send_supervisor);
+    TEST_CHECK(console_send_introspectable);
+    TEST_CHECK(console_send_properties);
+    TEST_CHECK(console_send_peer);
+    TEST_CHECK(console_allow_recv);
     TEST_CHECK(default_seen);
     TEST_CHECK(default_deny_own);
     TEST_CHECK(default_deny_send);
