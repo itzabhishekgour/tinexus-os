@@ -56,3 +56,9 @@ Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the AS
 ## Graphics & Hardware Compatibility
 
 - **P2:** GraphicsProbe prefers Intel i915 and ignores discrete NVIDIA (0x10DE); NVIDIA-only/hybrid laptops may fall back to Pixman. To test on non-Intel hardware.
+- **P2:** Early boot logs `'udf: Unknown symbol crc_itu_t'`; `udf` dependency missing from initramfs, boot unaffected. Check whether pre-existing.
+- **P2:** `amdgpu` path verified only up to module load (no AMD GPU on the test machine).
+
+## Authentication Rate-Limiting
+
+- **P2:** Lock screen has no attempt counter/lockout; planned: in-process delay in `LockBridge` + `pam_faildelay` in `tinexus-lock` PAM file (not `pam_faillock`, lock client is unprivileged).
