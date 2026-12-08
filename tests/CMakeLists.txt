@@ -77,6 +77,21 @@ target_link_libraries(unit_test_lock_state_machine PRIVATE
 
 add_test(NAME unit_test_lock_state_machine COMMAND unit_test_lock_state_machine)
 
+add_executable(unit_test_attempt_limiter
+    unit/test_attempt_limiter.cpp
+)
+
+target_include_directories(unit_test_attempt_limiter PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/lock
+)
+
+target_link_libraries(unit_test_attempt_limiter PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_attempt_limiter COMMAND unit_test_attempt_limiter)
+
 add_executable(unit_test_searchd
     unit/test_searchd.cpp
     ${CMAKE_SOURCE_DIR}/src/indexer/desktop_parser.cpp
