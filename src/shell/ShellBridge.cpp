@@ -565,6 +565,7 @@ void ShellBridge::resolveLogoUrl() {
         QStringLiteral("../../assets/logo/tinexus-logo-32.png"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/logo/tinexus-logo-32.png"),
         QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/logo/tinexus-logo-32.png"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/logo/tinexus-logo-32.png"),
         QStringLiteral("assets/logo/tinexus-logo.svg")
     };
 
