@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (c) 2026 Abhishek Gour
+# SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 
 RAW_DISK="/mnt/host/d/tinexus-target.raw"

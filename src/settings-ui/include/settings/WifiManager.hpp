@@ -51,14 +51,6 @@ public:
     std::string get_active_interface() const;
     int get_connected_signal_bars() const;
 
-    // Testable command builders for headless verification
-    static std::vector<std::string> build_wpa_network_commands(const std::string& net_id,
-                                                               const std::string& ssid,
-                                                               const std::string& password);
-    static std::vector<std::string> build_dhcp_client_args(const std::string& iface,
-                                                           const std::string& hostname);
-    static std::string build_wpa_supplicant_config();
-
 private:
     std::atomic<bool> m_wifi_enabled{true};
     std::atomic<bool> m_is_scanning{false};

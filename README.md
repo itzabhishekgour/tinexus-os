@@ -16,6 +16,17 @@
 
 ---
 
+## Status and Known Limitations
+
+- **Release status:** Experimental, source-only (`0.1.0`); no binary ISO image or `.deb` packages are distributed yet (see [`LICENSE`](LICENSE) and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md#release-blockers)).
+- **Target environment:** Built and tested only on Ubuntu 26.04-class (`Resolute`) `x86_64`.
+- **Lock screen threat model:** Protects against physical access to a locked session, not against malware running as the same user; the active lock client (`tinexus-lock`) uses layer-shell rather than `ext-session-lock-v1` (see [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md)).
+- **Sandboxing:** AppArmor unprivileged user-namespace restriction is off (`apparmor` and profiles are not shipped).
+- **AI-assisted asset origins:** Several visual and audio asset sets were created with AI assistance as disclosed in [`assets/logo/LICENSE.txt`](assets/logo/LICENSE.txt), [`assets/wallpaper/LICENSE.txt`](assets/wallpaper/LICENSE.txt), [`assets/sounds/LICENSE.txt`](assets/sounds/LICENSE.txt), [`assets/icons/tinexus-file-icons/LICENSE.txt`](assets/icons/tinexus-file-icons/LICENSE.txt), and [`assets/icons/tinexus-monitor-icons/LICENSE.txt`](assets/icons/tinexus-monitor-icons/LICENSE.txt).
+- **Security & full issue list:** Report vulnerabilities privately per [`SECURITY.md`](SECURITY.md) rather than public issues, and see [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for the complete list of known limitations.
+
+---
+
 ## Overview
 
 **"Everything starts with simplicity."**
