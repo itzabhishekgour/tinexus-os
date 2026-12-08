@@ -132,8 +132,12 @@ Window {
         Connections {
             target: typeof bridge !== "undefined" ? bridge : null
             function onUnlockSuccess() {
+                if (bridge && bridge.isGreeterMode) {
+                    rootItem.opacity = 0.0;
+                }
+            }
+            function onUnlockApproved() {
                 rootItem.opacity = 0.0;
-                exitTimer.restart();
             }
             function onAuthFailedChanged() {
                 if (bridge.authFailed) {
@@ -142,12 +146,6 @@ Window {
                     passwordField.forceActiveFocus();
                 }
             }
-        }
-
-        Timer {
-            id: exitTimer
-            interval: 360
-            onTriggered: Qt.quit()
         }
 
         // ── Top: Clock & Date ───────────────────────────────────────

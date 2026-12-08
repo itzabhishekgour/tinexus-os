@@ -19,9 +19,11 @@
 #include <QtDBus/QDBusPendingCall>
 #include <QtDBus/QDBusPendingCallWatcher>
 #include <QtDBus/QDBusPendingReply>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
+#include <QtNetwork/QLocalSocket>
 
 #include <algorithm>
 #include <cstdlib>
@@ -856,6 +858,78 @@ void LockBridge::reloadAppearance() {
             onWallpaperPathReceived(resolvedWall);
         }
     }
+}
+
+bool LockBridge::sendCompositorUnlockRequest(const QString& sockPath,
+                                             int timeoutMs,
+                                             QString* errOut) {
+    if (errOut) errOut->clear();
+    if (sockPath.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("Compositor lock-ctl socket path is empty");
+        return false;
+    }
+
+    QLocalSocket sock;
+    QElapsedTimer timer;
+    timer.start();
+    sock.connectToServer(sockPath);
+    if (!sock.waitForConnected(qMax(1, timeoutMs))) {
+        if (errOut) {
+            *errOut = QStringLiteral("Unable to contact compositor lock-ctl socket: %1")
+                          .arg(sock.errorString());
+        }
+        return false;
+    }
+
+    const QByteArray payload = QByteArrayLiteral("unlock\n");
+    if (sock.write(payload) != payload.size()) {
+        if (errOut) *errOut = QStringLiteral("Failed to write unlock request to compositor");
+        return false;
+    }
+    const int writeRem = qMax(50, timeoutMs - static_cast<int>(timer.elapsed()));
+    if (sock.bytesToWrite() > 0 && !sock.waitForBytesWritten(writeRem)) {
+        if (errOut) *errOut = QStringLiteral("Timed out sending unlock request to compositor");
+        return false;
+    }
+
+    QByteArray response;
+    while (response.indexOf('\n') < 0) {
+        const int remaining = timeoutMs - static_cast<int>(timer.elapsed());
+        if (remaining <= 0) {
+            break;
+        }
+        if (sock.bytesAvailable() <= 0 && !sock.waitForReadyRead(remaining)) {
+            break;
+        }
+        response.append(sock.readAll());
+        if (response.size() > 128) {
+            break;
+        }
+    }
+
+    const qsizetype nlIdx = response.indexOf('\n');
+    const QByteArray firstLine = (nlIdx >= 0) ? response.left(nlIdx).trimmed() : response.trimmed();
+    if (nlIdx >= 0 && firstLine == QByteArrayLiteral("ok")) {
+        return true;
+    }
+
+    if (errOut) {
+        *errOut = firstLine.isEmpty()
+            ? QStringLiteral("Timed out waiting for compositor unlock confirmation")
+            : QStringLiteral("Compositor rejected unlock: %1").arg(QString::fromUtf8(firstLine));
+    }
+    return false;
+}
+
+void LockBridge::reportUnlockDenied(const QString& reason) {
+    m_isAuthenticating = false;
+    m_authFailed = false;
+    m_actionError = reason.isEmpty()
+        ? QStringLiteral("Compositor unlock confirmation failed; session remains locked.")
+        : reason;
+    emit authStateChanged();
+    emit authFailedChanged();
+    emit actionErrorChanged();
 }
 
 } // namespace tinexus::lock

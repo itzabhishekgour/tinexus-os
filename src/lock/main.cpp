@@ -107,9 +107,27 @@ int main(int argc, char* argv[]) {
         window->raise();
     }
 
-    QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&app]() {
-        tinexus::log::info("[lock] Authentication successful — fading out lock screen cleanly.");
-        QTimer::singleShot(500, &app, &QGuiApplication::quit);
+    QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&app, &bridge]() {
+        if (bridge.isGreeterMode()) {
+            tinexus::log::info("[lock] Greeter authentication successful — fading out greeter cleanly.");
+            QTimer::singleShot(500, &app, &QGuiApplication::quit);
+            return;
+        }
+
+        const QString ctlSock = QString::fromStdString(
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/lock-ctl.sock");
+        QString err;
+        if (!tinexus::lock::LockBridge::sendCompositorUnlockRequest(ctlSock, 1000, &err)) {
+            tinexus::log::error("[lock] Compositor unlock confirmation failed ({}); staying locked.",
+                                err.toStdString());
+            bridge.reportUnlockDenied(err);
+            return;
+        }
+
+        tinexus::log::info("[lock] Compositor confirmed unlock on '{}' — exiting lock screen.",
+                           ctlSock.toStdString());
+        emit bridge.unlockApproved();
+        app.quit();
     });
 
     return app.exec();
