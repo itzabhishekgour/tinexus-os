@@ -29,6 +29,8 @@ set -e -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-$(dirname "$SCRIPT_DIR")}"
+# shellcheck source=initramfs_module_closure.sh
+source "$SCRIPT_DIR/initramfs_module_closure.sh"
 BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
 RELEASE_BUILD_DIR="$BUILD_DIR/release_iso"
 RELEASE_BIN_DIR="$RELEASE_BUILD_DIR/bin"
@@ -1075,37 +1077,23 @@ EOF
         success "Staged $(ls "$init_staging/lib/firmware/i915" | wc -l) Intel i915 firmware files into initramfs."
     fi
 
-    mkdir -p "$init_staging/lib/modules/$KVER" "$init_staging/lib/modules"
-    if [ -d "/lib/modules/$KVER" ]; then
-        find "/lib/modules/$KVER" -type f \( \
-            -name "isofs.ko*" -o -name "udf.ko*" \
-            -o -name "nls_utf8.ko*" -o -name "nls_iso8859-1.ko*" -o -name "nls_cp437.ko*" -o -name "nls_ascii.ko*" \
-            -o -name "ahci.ko*" -o -name "libahci.ko*" \
-            -o -name "nvme.ko*" -o -name "nvme-core.ko*" -o -name "nvme-auth.ko*" -o -name "nvme-keyring.ko*" -o -name "hkdf.ko*" \
-            -o -name "uas.ko*" -o -name "usb-storage.ko*" \
-            -o -name "xhci-pci.ko*" -o -name "xhci-hcd.ko*" -o -name "ehci-pci.ko*" -o -name "ehci-hcd.ko*" \
-            -o -name "virtio.ko*" -o -name "virtio_ring.ko*" -o -name "virtio_pci.ko*" -o -name "virtio_pci_modern_dev.ko*" \
-            -o -name "virtio_blk.ko*" -o -name "virtio_scsi.ko*" \
-            -o -name "overlay.ko*" \
-            -o -name "i915.ko*" -o -name "drm_display_helper.ko*" -o -name "ttm.ko*" -o -name "video.ko*" \
-            -o -name "drm_buddy.ko*" -o -name "cec.ko*" -o -name "rc-core.ko*" -o -name "i2c-algo-bit.ko*" -o -name "wmi.ko*" -o -name "intel-gtt.ko*" \
-            -o -name "virtio-gpu.ko*" -o -name "virtio_dma_buf.ko*" -o -name "bochs.ko*" \
-            -o -name "virtio_input.ko*" \
-            -o -name "evdev.ko*" \
-            -o -name "hid.ko*" -o -name "hid-generic.ko*" -o -name "usbhid.ko*" \
-            -o -name "pinctrl-*.ko*" \
-            -o -name "intel-lpss.ko*" -o -name "intel-lpss-pci.ko*" \
-            -o -name "i2c-core.ko*" -o -name "i2c-algo-bit.ko*" \
-            -o -name "i2c-designware-core.ko*" -o -name "i2c-designware-pci.ko*" -o -name "i2c-designware-platform.ko*" \
-            -o -name "i2c-hid.ko*" -o -name "i2c-hid-acpi.ko*" \
-            -o -name "hid-multitouch.ko*" -o -name "psmouse.ko*" \
-        \) | while read -r mod; do
-            cp -L "$mod" "$init_staging/lib/modules/$KVER/"
-            cp -L "$mod" "$init_staging/lib/modules/"
-        done
-        for compressed in "$init_staging/lib/modules/$KVER"/*.zst "$init_staging/lib/modules"/*.zst; do
-            [ -f "$compressed" ] && zstd -d --rm "$compressed" 2>/dev/null || true
-        done
+    mkdir -p "$init_staging/lib/modules/$KVER" "$init_staging/lib/modules" "$init_staging/etc"
+    if [ -d "/lib/modules/$KVER" ] && [ -f "/lib/modules/$KVER/modules.dep" ]; then
+        local -a BASE_INITRD_MODULES=(
+            isofs udf nls_utf8 nls_iso8859-1 nls_cp437 nls_ascii
+            ahci libahci nvme nvme-core nvme-auth nvme-keyring hkdf
+            uas usb-storage xhci-pci xhci-hcd ehci-pci ehci-hcd
+            virtio virtio_ring virtio_pci virtio_pci_modern_dev virtio_blk virtio_scsi
+            overlay virtio_input evdev hid hid-generic usbhid
+            "pinctrl-*" intel-lpss intel-lpss-pci
+            i2c-core i2c-algo-bit i2c-designware-core i2c-designware-pci i2c-designware-platform
+            i2c-hid i2c-hid-acpi hid-multitouch psmouse
+        )
+        local -a GPU_TOPLEVEL_MODULES=(
+            i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs
+        )
+        stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "" "${BASE_INITRD_MODULES[@]}"
+        stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "$init_staging/etc/gpu-modules.order" "${GPU_TOPLEVEL_MODULES[@]}"
         cp /lib/modules/"$KVER"/modules.order "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
         cp /lib/modules/"$KVER"/modules.builtin* "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
         if [ -f "/usr/sbin/depmod" ]; then
@@ -1207,11 +1195,17 @@ for m in psmouse hid hid-generic usbhid evdev i2c-hid i2c-hid-acpi hid-multitouc
     load_mod "$m" || true
 done
 
-# 3. Graphics display drivers (Early display / splash fallback)
-for m in rc-core cec drm_display_helper wmi video ttm drm_buddy \
-         i2c-algo-bit i915 virtio_dma_buf virtio-gpu bochs; do
-    load_mod "$m" || true
-done
+# 3. Graphics display drivers (dependency-ordered closure from /etc/gpu-modules.order)
+if [ -f /etc/gpu-modules.order ]; then
+    while IFS= read -r m || [ -n "$m" ]; do
+        [ -n "$m" ] || continue
+        load_mod "$m" || true
+    done < /etc/gpu-modules.order
+else
+    for m in i915 xe amdgpu radeon nouveau virtio_dma_buf virtio-gpu bochs; do
+        load_mod "$m" || true
+    done
+fi
 
 # 4. Wait briefly only if block devices haven't enumerated yet
 for _w in 1 2 3 4 5 6 7 8; do
