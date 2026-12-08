@@ -294,11 +294,6 @@ void WifiManager::disconnect() {
     }
 }
 
-// Retained for legacy unit-test contract compatibility until test_wifi_backend_contracts migrates to NM/D-Bus.
-std::string WifiManager::build_wpa_supplicant_config() {
-    return "ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev\nupdate_config=1\n";
-}
-
 void WifiManager::refresh_status_internal() {
     if (!is_nm_running()) {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -480,35 +475,6 @@ void WifiManager::scan_worker_once() {
         tinexus::log::error("[WifiManager] Unknown exception in scan_worker");
     }
     m_is_scanning.store(false);
-}
-
-// Retained for legacy unit-test contract compatibility until test_wifi_backend_contracts migrates to NM/D-Bus.
-std::vector<std::string> WifiManager::build_wpa_network_commands(const std::string& net_id,
-                                                                 const std::string& ssid,
-                                                                 const std::string& password) {
-    std::vector<std::string> cmds;
-    cmds.push_back("SET_NETWORK " + net_id + " ssid \"" + ssid + "\"");
-    if (!password.empty()) {
-        cmds.push_back("SET_NETWORK " + net_id + " psk \"" + password + "\"");
-        cmds.push_back("SET_NETWORK " + net_id + " key_mgmt WPA-PSK WPA-PSK-SHA256 SAE");
-        cmds.push_back("SET_NETWORK " + net_id + " ieee80211w 1"); // 1 = optional PMF (WPA3 transition mode compliant)
-        cmds.push_back("SET_NETWORK " + net_id + " proto RSN WPA");
-        cmds.push_back("SET_NETWORK " + net_id + " pairwise CCMP"); // CCMP ONLY (Strictly zero TKIP in pairwise!)
-        cmds.push_back("SET_NETWORK " + net_id + " group CCMP TKIP"); // Group cipher legacy fallback
-    } else {
-        cmds.push_back("SET_NETWORK " + net_id + " key_mgmt NONE");
-    }
-    return cmds;
-}
-
-std::vector<std::string> WifiManager::build_dhcp_client_args(const std::string& iface,
-                                                             const std::string& hostname) {
-    return {
-        "-i", iface,
-        "-s", "/usr/share/udhcpc/default.script",
-        "-x", "hostname:" + hostname,
-        "-q", "-n"
-    };
 }
 
 void WifiManager::connect_worker(std::string ssid, std::string password) {

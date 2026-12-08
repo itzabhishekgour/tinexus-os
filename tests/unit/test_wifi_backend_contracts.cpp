@@ -1,134 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "settings/WifiManager.hpp"
 #include "common/NetUtils.hpp"
 #include <iostream>
-#include <vector>
 #include <string>
 #include <filesystem>
 #include <fstream>
 
-using namespace tinexus::settings_ui;
 namespace fs = std::filesystem;
 
 int main() {
     std::cout << "[Contract Test] Starting Wi-Fi backend contract assertions..." << std::endl;
 
-    // ── Contract 1: WPA2/WPA3 Personal Transition Mode Cipher & PMF Contract ─
-    {
-        std::cout << "[Contract Test] 1. Asserting WPA2/WPA3 transition mode command sequence..." << std::endl;
-        auto cmds = WifiManager::build_wpa_network_commands("0", "Tinexus-TestNet-5G", "TestWpaPassword123");
-
-        bool has_pairwise_ccmp_only = false;
-        bool has_forbidden_pairwise_tkip = false;
-        bool has_pmf_optional = false;
-        bool has_sae_key_mgmt = false;
-        bool has_rsn_proto = false;
-        bool has_group_fallback = false;
-
-        for (const auto& cmd : cmds) {
-            std::cout << "  -> Generated: " << cmd << std::endl;
-            if (cmd == "SET_NETWORK 0 pairwise CCMP") {
-                has_pairwise_ccmp_only = true;
-            }
-            if (cmd.find("pairwise") != std::string::npos && cmd.find("TKIP") != std::string::npos) {
-                has_forbidden_pairwise_tkip = true;
-            }
-            if (cmd == "SET_NETWORK 0 ieee80211w 1") {
-                has_pmf_optional = true;
-            }
-            if (cmd == "SET_NETWORK 0 key_mgmt WPA-PSK WPA-PSK-SHA256 SAE") {
-                has_sae_key_mgmt = true;
-            }
-            if (cmd == "SET_NETWORK 0 proto RSN WPA") {
-                has_rsn_proto = true;
-            }
-            if (cmd == "SET_NETWORK 0 group CCMP TKIP") {
-                has_group_fallback = true;
-            }
-        }
-
-        if (!has_pairwise_ccmp_only) {
-            std::cerr << "FAILURE: Pairwise cipher must be strictly CCMP!" << std::endl;
-            return 1;
-        }
-        if (has_forbidden_pairwise_tkip) {
-            std::cerr << "FAILURE: TKIP is strictly prohibited alongside PMF in pairwise ciphers!" << std::endl;
-            return 1;
-        }
-        if (!has_pmf_optional) {
-            std::cerr << "FAILURE: Protected Management Frames (ieee80211w 1) must be enabled!" << std::endl;
-            return 1;
-        }
-        if (!has_sae_key_mgmt) {
-            std::cerr << "FAILURE: Key management must support SAE + WPA-PSK!" << std::endl;
-            return 1;
-        }
-        if (!has_rsn_proto) {
-            std::cerr << "FAILURE: Proto RSN WPA must be enabled!" << std::endl;
-            return 1;
-        }
-        if (!has_group_fallback) {
-            std::cerr << "FAILURE: Group cipher fallback CCMP TKIP must be enabled!" << std::endl;
-            return 1;
-        }
-        std::cout << "[Contract Test] PASS: WPA2/WPA3 transition mode contracts verified." << std::endl;
-    }
-
-    // ── Contract 2: Open Network Security Contract ───────────────────────────
-    {
-        std::cout << "[Contract Test] 2. Asserting Open network command sequence..." << std::endl;
-        auto cmds = WifiManager::build_wpa_network_commands("1", "Public_Airport", "");
-
-        bool has_key_mgmt_none = false;
-        bool has_psk = false;
-
-        for (const auto& cmd : cmds) {
-            if (cmd == "SET_NETWORK 1 key_mgmt NONE") has_key_mgmt_none = true;
-            if (cmd.find("psk") != std::string::npos) has_psk = true;
-        }
-
-        if (!has_key_mgmt_none) {
-            std::cerr << "FAILURE: Open network must configure key_mgmt NONE!" << std::endl;
-            return 1;
-        }
-        if (has_psk) {
-            std::cerr << "FAILURE: Open network must not transmit PSK command!" << std::endl;
-            return 1;
-        }
-        std::cout << "[Contract Test] PASS: Open network contracts verified." << std::endl;
-    }
-
-    // ── Contract 3: DHCP Client Hostname Option 12 Contract ──────────────────
-    {
-        std::cout << "[Contract Test] 3. Asserting udhcpc Option 12 Hostname arguments (-x hostname:Tinexus-Desktop)..." << std::endl;
-        auto args = WifiManager::build_dhcp_client_args("wlo1", "Tinexus-Desktop");
-
-        bool has_x_flag = false;
-        bool has_option12_hostname = false;
-        bool has_interface_wlo1 = false;
-
-        for (size_t i = 0; i < args.size(); ++i) {
-            if (args[i] == "-x" && i + 1 < args.size() && args[i + 1] == "hostname:Tinexus-Desktop") {
-                has_x_flag = true;
-                has_option12_hostname = true;
-            }
-            if (args[i] == "-i" && i + 1 < args.size() && args[i + 1] == "wlo1") {
-                has_interface_wlo1 = true;
-            }
-        }
-
-        if (!has_x_flag || !has_option12_hostname) {
-            std::cerr << "FAILURE: udhcpc must be invoked with -x hostname:Tinexus-Desktop (Option 12)!" << std::endl;
-            return 1;
-        }
-        if (!has_interface_wlo1) {
-            std::cerr << "FAILURE: udhcpc interface must be passed correctly (wlo1)!" << std::endl;
-            return 1;
-        }
-        std::cout << "[Contract Test] PASS: DHCP client Option 12 hostname contracts verified." << std::endl;
-    }
-
-    // ── Contract 4: Centralized Sysfs NetUtils & Hardware Probing ─────────────
+    // ── Centralized Sysfs NetUtils & Hardware Probing ─────────────────────────
     {
         std::cout << "[Contract Test] 4. Testing centralized NetUtils sysfs probing with mock fixtures..." << std::endl;
         fs::path fixture_root = "/tmp/tx_test_sysfs";
@@ -239,17 +121,6 @@ int main() {
 
         fs::remove_all(fixture_root);
         std::cout << "[Contract Test] PASS: Centralized sysfs NetUtils contracts verified." << std::endl;
-    }
-
-    // ── Contract 5: wpa_supplicant Control Interface Group Contract ───────────
-    {
-        std::cout << "[Contract Test] 5. Asserting wpa_supplicant GROUP=netdev configuration contract..." << std::endl;
-        const std::string cfg = WifiManager::build_wpa_supplicant_config();
-        if (cfg.find("ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev") == std::string::npos) {
-            std::cerr << "FAILURE: wpa_supplicant.conf must use DIR=/var/run/wpa_supplicant GROUP=netdev!" << std::endl;
-            return 1;
-        }
-        std::cout << "[Contract Test] PASS: wpa_supplicant group contract verified (no world-writable directory required)." << std::endl;
     }
 
     std::cout << "\n==================================================" << std::endl;
