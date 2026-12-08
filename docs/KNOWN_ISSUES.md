@@ -15,6 +15,8 @@ Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the AS
 
 ## Session Lock & Startup Recovery Behavior
 
+- **P2:** Lock client is a layer-shell client, not `ext-session-lock-v1`; a fake lock screen from another app of the same user is still possible.
+- **P2:** Any client can create an `OVERLAY` surface with exclusive keyboard focus; to be restricted to first-party binaries after testing.
 - `handle_session_lock_destroy()` (`L2617-L2633`) preserves `m_is_locked = true` per `ext-session-lock-v1` if the lock client dies without unlocking; no lock supervisor respawns `tinexus-lock` after double-fork and `handle_keyboard_key()` (`L8838-L8954`) has no `wlr_session_change_vt()` VT-switch handler.
 - `reexec_for_tier()` (`L264-L322`) destroys caller-owned `m_display` (`wl_display_destroy(m_display)` at `L282`) intentionally right before `::execv()`, which leaves `TinexusServer::m_wl_display` dangling only if `execv` fails (`L318-L321`).
 
