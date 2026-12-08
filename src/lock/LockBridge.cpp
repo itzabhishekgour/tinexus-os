@@ -26,6 +26,7 @@
 #include <QtNetwork/QLocalSocket>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -104,6 +105,7 @@ LockBridge::LockBridge(QObject* parent)
     updateClock();
     connect(&m_clockTimer, &QTimer::timeout, this, &LockBridge::updateClock);
     m_clockTimer.start(1000);
+    connect(&m_lockoutTimer, &QTimer::timeout, this, &LockBridge::refreshLockoutCountdown);
 
     reloadAppearance();
 
@@ -395,8 +397,64 @@ bool switch_to_display_manager_greeter() {
 }
 } // namespace
 
+static int64_t steadyNowMs() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void LockBridge::refreshLockoutCountdown() {
+    if (m_greeterMode) {
+        if (m_lockoutTimer.isActive()) m_lockoutTimer.stop();
+        if (m_remainingLockoutSeconds != 0) {
+            m_remainingLockoutSeconds = 0;
+            emit remainingLockoutSecondsChanged();
+        }
+        return;
+    }
+
+    const int rem = m_attemptLimiter.remaining_seconds(steadyNowMs());
+    if (rem <= 0) {
+        if (m_lockoutTimer.isActive()) {
+            m_lockoutTimer.stop();
+        }
+        const bool wasBlocked = (m_remainingLockoutSeconds != 0);
+        if (wasBlocked) {
+            m_remainingLockoutSeconds = 0;
+            emit remainingLockoutSecondsChanged();
+        }
+        if (wasBlocked && !m_actionError.isEmpty()) {
+            m_actionError.clear();
+            emit actionErrorChanged();
+        }
+        if (wasBlocked && m_authFailed) {
+            m_authFailed = false;
+            emit authFailedChanged();
+        }
+        return;
+    }
+
+    const QString msg = QStringLiteral("Too many failed attempts. Try again in %1 s.").arg(rem);
+    const bool secChanged = (m_remainingLockoutSeconds != rem);
+    const bool msgChanged = (m_actionError != msg);
+    m_remainingLockoutSeconds = rem;
+    m_actionError = msg;
+    if (secChanged) emit remainingLockoutSecondsChanged();
+    if (msgChanged) emit actionErrorChanged();
+}
+
 void LockBridge::authenticate(const QString& password) {
     if (m_isAuthenticating) return;
+
+    if (!m_greeterMode) {
+        const int64_t nowMs = steadyNowMs();
+        if (!m_attemptLimiter.can_attempt(nowMs)) {
+            if (!m_lockoutTimer.isActive()) {
+                m_lockoutTimer.start(250);
+            }
+            refreshLockoutCountdown();
+            return;
+        }
+    }
 
     m_isAuthenticating = true;
     m_actionError.clear();
@@ -444,6 +502,14 @@ void LockBridge::authenticate(const QString& password) {
     emit authStateChanged();
 
     if (success) {
+        m_attemptLimiter.record_success();
+        if (m_lockoutTimer.isActive()) {
+            m_lockoutTimer.stop();
+        }
+        if (m_remainingLockoutSeconds != 0) {
+            m_remainingLockoutSeconds = 0;
+            emit remainingLockoutSecondsChanged();
+        }
         m_authFailed = false;
         m_actionError.clear();
         emit authFailedChanged();
@@ -455,9 +521,15 @@ void LockBridge::authenticate(const QString& password) {
         emit authFailedChanged();
         emit actionErrorChanged();
     } else {
-        m_actionError.clear();
+        const int64_t delayMs = m_attemptLimiter.record_failure(steadyNowMs());
         m_authFailed = true;
-        emit actionErrorChanged();
+        if (delayMs > 0) {
+            m_lockoutTimer.start(250);
+            refreshLockoutCountdown();
+        } else {
+            m_actionError.clear();
+            emit actionErrorChanged();
+        }
         emit authFailedChanged();
     }
 }

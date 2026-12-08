@@ -112,10 +112,24 @@ int main(int argc, char* argv[]) {
     });
     bridge.selectLocalUser(QStringLiteral("nonexistent_test_user_999"));
     TINEXUS_CHECK(bridge.username() == initialUser);
+    TINEXUS_CHECK(bridge.remainingLockoutSeconds() == 0);
     bridge.authenticate(QStringLiteral("test_password_1234"));
     TINEXUS_CHECK(bridge.authFailed());
     TINEXUS_CHECK(!unknownUnlockFired);
     std::cout << "  -> PASS: Lock mode blocks cross-user selection and rejects invalid credentials (" << bridge.localUsers().size() << " accounts listed)." << std::endl;
+
+    // 5b. In-process rate-limit verification after 3rd consecutive failure
+    std::cout << "\n[TEST 5b] Verifying In-Process Rate Limiter on 3rd Failure..." << std::endl;
+    TINEXUS_CHECK(bridge.remainingLockoutSeconds() == 2);
+    TINEXUS_CHECK(bridge.actionError().contains(QStringLiteral("Try again in 2 s")));
+    QElapsedTimer blockedTimer;
+    blockedTimer.start();
+    bridge.authenticate(QStringLiteral("blocked_attempt_no_pam"));
+    TINEXUS_CHECK(blockedTimer.elapsed() < 500);
+    TINEXUS_CHECK(!bridge.isAuthenticating());
+    TINEXUS_CHECK(bridge.remainingLockoutSeconds() > 0 && bridge.remainingLockoutSeconds() <= 2);
+    TINEXUS_CHECK(bridge.actionError().contains(QStringLiteral("Try again in")));
+    std::cout << "  -> PASS: Blocked attempt rejected immediately without invoking PAM (" << blockedTimer.elapsed() << " ms)." << std::endl;
 
     // 6. Greetd IPC Client native 4-byte length-prefixed JSON protocol check
     std::cout << "\n[TEST 6] Verifying GreetdClient 4-byte Length-Prefixed IPC Protocol..." << std::endl;
@@ -191,6 +205,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
     TINEXUS_CHECK(greeterBridge.authFailed());
+    TINEXUS_CHECK(greeterBridge.remainingLockoutSeconds() == 0);
     TINEXUS_CHECK(!greeterUnlocked);
 
     seenTypes.clear();

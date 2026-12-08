@@ -103,7 +103,9 @@ extern "C" {
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
+#include <systemd/sd-journal.h>
 #include <systemd/sd-login.h>
+#include <syslog.h>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -1335,6 +1337,91 @@ public:
 
     bool is_locked() const noexcept override { return m_is_locked; }
 
+    static void append_lock_log_file(log::Level lvl, std::string_view msg) noexcept {
+        static constexpr size_t kMaxLockLogBytes = 256 * 1024;
+        static constexpr size_t kKeepTailBytes   = 128 * 1024;
+        const std::string rt = tinexus::common::RuntimePaths::get_runtime_dir();
+        if (!tinexus::common::RuntimePaths::ensure_private_dir(rt)) {
+            return;
+        }
+        const std::string log_path = rt + "/lock.log";
+        const char* lvl_str = (lvl == log::Level::Warn) ? "WARN"
+                            : (lvl == log::Level::Error) ? "ERROR" : "INFO";
+        const auto now_s = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const std::string line = std::format("[{}] [{}] {}\n", now_s, lvl_str, msg);
+
+        struct stat st{};
+        if (::lstat(log_path.c_str(), &st) == 0) {
+            if (S_ISLNK(st.st_mode) || st.st_uid != ::getuid()) {
+                ::unlink(log_path.c_str());
+            } else if (S_ISREG(st.st_mode) &&
+                       static_cast<size_t>(st.st_size) + line.size() > kMaxLockLogBytes) {
+                std::string tail;
+                int rfd = ::open(log_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+                if (rfd >= 0) {
+                    const off_t skip = (st.st_size > static_cast<off_t>(kKeepTailBytes))
+                        ? (st.st_size - static_cast<off_t>(kKeepTailBytes)) : 0;
+                    if (skip == 0 || ::lseek(rfd, skip, SEEK_SET) >= 0) {
+                        char buf[4096];
+                        ssize_t n = 0;
+                        while ((n = ::read(rfd, buf, sizeof(buf))) > 0) {
+                            tail.append(buf, static_cast<size_t>(n));
+                        }
+                        if (skip > 0) {
+                            const auto nl = tail.find('\n');
+                            if (nl != std::string::npos) {
+                                tail.erase(0, nl + 1);
+                            }
+                        }
+                    }
+                    ::close(rfd);
+                }
+                const std::string tmp = log_path + ".tmp";
+                ::unlink(tmp.c_str());
+                int wfd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+                if (wfd >= 0) {
+                    const std::string payload = tail + line;
+                    ssize_t written = 0;
+                    while (written < static_cast<ssize_t>(payload.size())) {
+                        ssize_t w = ::write(wfd, payload.data() + written,
+                                            payload.size() - static_cast<size_t>(written));
+                        if (w > 0) written += w;
+                        else if (errno == EINTR) continue;
+                        else break;
+                    }
+                    ::fsync(wfd);
+                    ::close(wfd);
+                    ::rename(tmp.c_str(), log_path.c_str());
+                    return;
+                }
+            }
+        }
+
+        int fd = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            ::fchmod(fd, 0600);
+            ssize_t written = 0;
+            while (written < static_cast<ssize_t>(line.size())) {
+                ssize_t w = ::write(fd, line.data() + written, line.size() - static_cast<size_t>(written));
+                if (w > 0) written += w;
+                else if (errno == EINTR) continue;
+                else break;
+            }
+            ::close(fd);
+        }
+    }
+
+    template <typename... Args>
+    static void log_lock_ctl(log::Level lvl, std::format_string<Args...> fmt, Args&&... args) noexcept {
+        std::string msg = std::format(fmt, std::forward<Args>(args)...);
+        log::write_log(lvl, msg);
+        const int prio = (lvl == log::Level::Error) ? LOG_ERR
+                       : (lvl == log::Level::Warn)  ? LOG_WARNING : LOG_INFO;
+        ::sd_journal_print(prio, "%s", msg.c_str());
+        append_lock_log_file(lvl, msg);
+    }
+
     static std::string canonicalize_exe_path(const std::string& p) noexcept {
         std::error_code ec;
         std::filesystem::path can = std::filesystem::weakly_canonical(p, ec);
@@ -1359,12 +1446,12 @@ public:
         for (const auto& cand : candidates) {
             if (::access(cand.c_str(), X_OK) == 0) {
                 m_lock_bin_path = canonicalize_exe_path(cand);
-                log::info("[LockCtl] Resolved lock client binary: '{}'", m_lock_bin_path);
+                log_lock_ctl(log::Level::Info, "[LockCtl] Resolved lock client binary: '{}'", m_lock_bin_path);
                 return;
             }
         }
         m_lock_bin_path = "/usr/bin/tinexus-lock";
-        log::warn("[LockCtl] Defaulting lock client binary path to '{}'", m_lock_bin_path);
+        log_lock_ctl(log::Level::Warn, "[LockCtl] Defaulting lock client binary path to '{}'", m_lock_bin_path);
     }
 
     void update_lock_cover_geometry() noexcept {
@@ -1401,17 +1488,17 @@ public:
         socklen_t len = sizeof(cred);
         if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 ||
             len != sizeof(cred)) {
-            log::warn("[LockCtl] SO_PEERCRED failed: {}", std::strerror(errno));
+            log_lock_ctl(log::Level::Warn, "[LockCtl] SO_PEERCRED failed: {}", std::strerror(errno));
             return false;
         }
         if (cred.uid != ::getuid() || cred.pid <= 0) {
-            log::warn("[LockCtl] Peer uid={} pid={} rejected (expected uid={})",
-                      cred.uid, cred.pid, ::getuid());
+            log_lock_ctl(log::Level::Warn, "[LockCtl] Peer uid={} pid={} rejected (expected uid={})",
+                         cred.uid, cred.pid, ::getuid());
             return false;
         }
         const pid_t tracked = m_lock_sm.tracked_pid();
         if (tracked <= 0 || cred.pid != tracked) {
-            log::warn("[LockCtl] Peer pid={} != tracked lock pid={}", cred.pid, tracked);
+            log_lock_ctl(log::Level::Warn, "[LockCtl] Peer pid={} != tracked lock pid={}", cred.pid, tracked);
             return false;
         }
         char proc_exe[64]{};
@@ -1419,7 +1506,7 @@ public:
         char exe_buf[4096]{};
         ssize_t n = ::readlink(proc_exe, exe_buf, sizeof(exe_buf) - 1);
         if (n <= 0) {
-            log::warn("[LockCtl] readlink({}) failed: {}", proc_exe, std::strerror(errno));
+            log_lock_ctl(log::Level::Warn, "[LockCtl] readlink({}) failed: {}", proc_exe, std::strerror(errno));
             return false;
         }
         exe_buf[n] = '\0';
@@ -1428,14 +1515,14 @@ public:
         if (exe_path.size() >= sizeof(kDeletedSuffix) - 1 &&
             exe_path.compare(exe_path.size() - (sizeof(kDeletedSuffix) - 1),
                              sizeof(kDeletedSuffix) - 1, kDeletedSuffix) == 0) {
-            log::warn("[LockCtl] Rejecting peer pid={} with deleted executable '{}'",
-                      cred.pid, exe_path);
+            log_lock_ctl(log::Level::Warn, "[LockCtl] Rejecting peer pid={} with deleted executable '{}'",
+                         cred.pid, exe_path);
             return false;
         }
         const std::string canon_exe = canonicalize_exe_path(exe_path);
         if (exe_path != m_lock_bin_path && canon_exe != m_lock_bin_path) {
-            log::warn("[LockCtl] Peer pid={} exe '{}' does not match '{}'",
-                      cred.pid, exe_path, m_lock_bin_path);
+            log_lock_ctl(log::Level::Warn, "[LockCtl] Peer pid={} exe '{}' does not match '{}'",
+                         cred.pid, exe_path, m_lock_bin_path);
             return false;
         }
         out_pid = cred.pid;
@@ -1515,7 +1602,7 @@ public:
         pid_t peer_pid = -1;
         if (cmd == "unlock" && self->verify_lock_peer(fd, peer_pid)) {
             if (self->m_lock_sm.unlock_request(peer_pid, monotonic_ms())) {
-                log::info("[LockCtl] Authenticated unlock accepted for pid={}", peer_pid);
+                log_lock_ctl(log::Level::Info, "[LockCtl] Authenticated unlock accepted for pid={}", peer_pid);
                 send_lock_ctl_reply(fd, "ok\n");
                 if (self->m_lock_unlock_timeout_timer) {
                     wl_event_source_timer_update(self->m_lock_unlock_timeout_timer, 1500);
@@ -1530,7 +1617,7 @@ public:
                 return 0;
             }
         }
-        log::warn("[LockCtl] Denied control request cmd='{}'", cmd);
+        log_lock_ctl(log::Level::Warn, "[LockCtl] Denied control request cmd='{}'", cmd);
         send_lock_ctl_reply(fd, "denied\n");
         self->close_lock_ctl_client(conn);
         return 0;
@@ -1569,32 +1656,32 @@ public:
         if (m_lock_ctl_listen_fd >= 0) return;
         const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
         if (!tinexus::common::RuntimePaths::ensure_private_dir(runtime_dir)) {
-            log::error("[LockCtl] Failed to ensure private runtime dir '{}'", runtime_dir);
+            log_lock_ctl(log::Level::Error, "[LockCtl] Failed to ensure private runtime dir '{}'", runtime_dir);
             return;
         }
         m_lock_ctl_sock_path = runtime_dir + "/lock-ctl.sock";
         struct sockaddr_un addr{};
         if (m_lock_ctl_sock_path.size() >= sizeof(addr.sun_path)) {
-            log::error("[LockCtl] Socket path too long: '{}'", m_lock_ctl_sock_path);
+            log_lock_ctl(log::Level::Error, "[LockCtl] Socket path too long: '{}'", m_lock_ctl_sock_path);
             m_lock_ctl_sock_path.clear();
             return;
         }
         ::unlink(m_lock_ctl_sock_path.c_str());
         int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (fd < 0) {
-            log::error("[LockCtl] socket() failed: {}", std::strerror(errno));
+            log_lock_ctl(log::Level::Error, "[LockCtl] socket() failed: {}", std::strerror(errno));
             return;
         }
         addr.sun_family = AF_UNIX;
         std::strncpy(addr.sun_path, m_lock_ctl_sock_path.c_str(), sizeof(addr.sun_path) - 1);
         if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-            log::error("[LockCtl] bind({}) failed: {}", m_lock_ctl_sock_path, std::strerror(errno));
+            log_lock_ctl(log::Level::Error, "[LockCtl] bind({}) failed: {}", m_lock_ctl_sock_path, std::strerror(errno));
             ::close(fd);
             return;
         }
         ::chmod(m_lock_ctl_sock_path.c_str(), 0600);
         if (::listen(fd, 8) != 0) {
-            log::error("[LockCtl] listen() failed: {}", std::strerror(errno));
+            log_lock_ctl(log::Level::Error, "[LockCtl] listen() failed: {}", std::strerror(errno));
             ::close(fd);
             ::unlink(m_lock_ctl_sock_path.c_str());
             return;
@@ -1606,7 +1693,7 @@ public:
         }
         m_lock_ctl_listen_fd = fd;
         m_lock_ctl_listen_src = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, handle_lock_ctl_accept, this);
-        log::info("[LockCtl] Listening on '{}' (0600)", m_lock_ctl_sock_path);
+        log_lock_ctl(log::Level::Info, "[LockCtl] Listening on '{}' (0600)", m_lock_ctl_sock_path);
     }
 
     void clear_lock_process_monitors() noexcept {
@@ -1636,7 +1723,7 @@ public:
         restore_top_window_focus();
         mark_all_outputs_overlay_dirty(true);
         schedule_all_outputs_frame();
-        log::info("[LockCtl] Session transitioned cleanly to UNLOCKED");
+        log_lock_ctl(log::Level::Info, "[LockCtl] Session transitioned cleanly to UNLOCKED");
     }
 
     void schedule_lock_respawn(int delay_ms = 150) noexcept {
@@ -1668,8 +1755,9 @@ public:
         schedule_all_outputs_frame();
         if (respawn.should_respawn) {
             const int delay = (respawn.backoff_ms > 0) ? respawn.backoff_ms : 250;
-            log::warn("[LockCtl] tinexus-lock (pid={}) exited unexpectedly (status={}) while LOCKED; respawning in {}ms",
-                      pid, status, delay);
+            log_lock_ctl(log::Level::Warn,
+                         "[LockCtl] tinexus-lock (pid={}) exited unexpectedly (status={}) while LOCKED; respawning in {}ms",
+                         pid, status, delay);
             schedule_lock_respawn(delay);
         }
     }
@@ -1722,7 +1810,7 @@ public:
         if (self->m_lock_sm.should_force_unlock_timeout(monotonic_ms())) {
             const pid_t pid = self->m_lock_sm.tracked_pid();
             if (pid > 0) {
-                log::warn("[LockCtl] Unlock grace timeout expired for pid={}, sending SIGKILL", pid);
+                log_lock_ctl(log::Level::Warn, "[LockCtl] Unlock grace timeout expired for pid={}, sending SIGKILL", pid);
                 if (::kill(pid, SIGKILL) != 0 && errno == ESRCH) {
                     int st = 0;
                     ::waitpid(pid, &st, WNOHANG);
@@ -1749,8 +1837,9 @@ public:
         clear_lock_process_monitors();
         pid_t pid = ::fork();
         if (pid < 0) {
-            log::error("[LockCtl] fork() failed while locked: {}; keeping black cover and scheduling retry",
-                       std::strerror(errno));
+            log_lock_ctl(log::Level::Error,
+                         "[LockCtl] fork() failed while locked: {}; keeping black cover and scheduling retry",
+                         std::strerror(errno));
             schedule_lock_respawn(150);
             return false;
         }
@@ -1796,7 +1885,7 @@ public:
                 }
             }
         }
-        log::info("[LockCtl] Spawned tracked lock client '{}' (pid={})", bin_path, pid);
+        log_lock_ctl(log::Level::Info, "[LockCtl] Spawned tracked lock client '{}' (pid={})", bin_path, pid);
         return true;
     }
 
@@ -1809,7 +1898,7 @@ public:
         if (!transitioned) {
             return true;
         }
-        log::info("[LockCtl] Session entering fail-closed LOCKED state");
+        log_lock_ctl(log::Level::Info, "[LockCtl] Session entering fail-closed LOCKED state");
         m_lock_surface = nullptr;
         set_layer_surfaces_enabled(false);
         update_lock_cover_geometry();

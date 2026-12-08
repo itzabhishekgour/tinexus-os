@@ -6,6 +6,7 @@
 // ============================================================================
 #pragma once
 
+#include "AttemptLimiter.hpp"
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
@@ -37,6 +38,7 @@ class LockBridge : public QObject {
     Q_PROPERTY(bool isGreeterMode READ isGreeterMode CONSTANT)
     Q_PROPERTY(QString promptMessage READ promptMessage NOTIFY promptMessageChanged)
     Q_PROPERTY(bool promptIsVisible READ promptIsVisible NOTIFY promptMessageChanged)
+    Q_PROPERTY(int remainingLockoutSeconds READ remainingLockoutSeconds NOTIFY remainingLockoutSecondsChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
@@ -58,6 +60,7 @@ public:
     bool    isGreeterMode() const { return m_greeterMode; }
     QString promptMessage() const { return m_promptMessage; }
     bool    promptIsVisible() const { return m_promptIsVisible; }
+    int     remainingLockoutSeconds() const { return m_remainingLockoutSeconds; }
     void    setSwitchUserMode(bool enabled);
 
     Q_INVOKABLE void authenticate(const QString& password);
@@ -89,6 +92,7 @@ signals:
     void switchUserModeChanged();
     void localUsersChanged();
     void promptMessageChanged();
+    void remainingLockoutSecondsChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
@@ -98,6 +102,7 @@ public slots:
 
 private slots:
     void updateClock();
+    void refreshLockoutCountdown();
     void onGreetdAuthMessage(int authMessageType, const QString& prompt);
     void onGreetdAuthSucceeded();
     void onGreetdSessionStarted();
@@ -125,6 +130,9 @@ private:
     bool    m_switchUserMode{false};
     bool    m_isAuthenticating{false};
     bool    m_authFailed{false};
+    AttemptLimiter m_attemptLimiter;
+    int     m_remainingLockoutSeconds{0};
+    QTimer  m_lockoutTimer;
     QTimer  m_clockTimer;
     bool    m_darkMode{true};
     QString m_accentColor{QStringLiteral("#4E88EB")};

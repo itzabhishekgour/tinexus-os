@@ -28,6 +28,7 @@ add_executable(tinexus-lock
     main.cpp
     LockBridge.cpp
     LockBridge.hpp
+    AttemptLimiter.hpp
     GreetdClient.cpp
     GreetdClient.h
 )
@@ -70,6 +71,7 @@ add_executable(test-lock-live
     test_lock_live.cpp
     LockBridge.cpp
     LockBridge.hpp
+    AttemptLimiter.hpp
     GreetdClient.cpp
     GreetdClient.h
 )
