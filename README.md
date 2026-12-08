@@ -11,8 +11,24 @@
 
 ---
 
-<!-- TODO: Add a real desktop screenshot captured from a booted Tinexus OS ISO -->
-> **Screenshot Pending:** `<!-- TODO: Replace with a real desktop screenshot from a booted Tinexus OS ISO -->`
+<p align="center">
+  <img src="assets/screenshots/desktop-overview.png" alt="Tinexus OS (Aura) live Wayland desktop session running Files, Activity Monitor, Settings, About Tinexus, and Tinexus Terminal" width="100%" />
+</p>
+<p align="center">
+  <em>Live ISO session running on <code>tinexus-comp</code> (<code>wlroots-0.19</code>) &amp; Qt 6 / QML (<code>JellyFluid</code>) — Files, Activity Monitor, Settings, About Tinexus, and Tinexus Terminal.</em>
+</p>
+
+<details>
+<summary>More Live ISO Screenshots (App Grid, TopBar Menu, Launcher, First-Party Apps)</summary>
+
+| | |
+|---|---|
+| <img src="assets/screenshots/app-grid-overview.png" alt="App Grid and Workspace Overview" /><br/>**Workspace &amp; App Grid Overview (`Super`)** | <img src="assets/screenshots/desktop-logo-menu.png" alt="Desktop TopBar and Tinexus Logo Menu" /><br/>**TopBar &amp; Tinexus Logo Menu** |
+| <img src="assets/screenshots/launcher.png" alt="Tinexus Search Command Palette" /><br/>**Command Palette (`Alt+Space`)** | <img src="assets/screenshots/files.png" alt="Tinexus Files in Miller Columns View" /><br/>**Tinexus Files (Miller Columns)** |
+| <img src="assets/screenshots/settings-displays.png" alt="Tinexus Settings Displays Page" /><br/>**Tinexus Settings (Displays)** | <img src="assets/screenshots/activity-monitor.png" alt="Tinexus Activity Monitor CPU View" /><br/>**Activity Monitor (CPU Telemetry)** |
+| <img src="assets/screenshots/polkit-auth.png" alt="Tinexus Polkit Authentication Dialog" /><br/>**Polkit Authentication Agent** | |
+
+</details>
 
 ---
 
