@@ -130,8 +130,7 @@ int main(int argc, char** argv) {
         "org.freedesktop.NetworkManager.enable-disable-wifi",
         "org.freedesktop.NetworkManager.network-control",
         "org.freedesktop.NetworkManager.wifi.scan",
-        "org.freedesktop.NetworkManager.settings.modify.own",
-        "org.freedesktop.NetworkManager.settings.modify.system"
+        "org.freedesktop.NetworkManager.settings.modify.own"
     };
     for (const char* act : allowed_nm) {
         TEST_CHECK(evaluate_rule(netEngine, QString::fromLatin1(act), "alice", true, true, {}) == "YES");
@@ -140,6 +139,7 @@ int main(int argc, char** argv) {
     }
 
     const char* restricted_nm[] = {
+        "org.freedesktop.NetworkManager.settings.modify.system",
         "org.freedesktop.NetworkManager.settings.modify.hostname",
         "org.freedesktop.NetworkManager.settings.modify.global-dns",
         "org.freedesktop.NetworkManager.checkpoint-rollback",
