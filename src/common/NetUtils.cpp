@@ -343,18 +343,6 @@ std::string format_band_channel(int freq_mhz, int chan_hint) {
     if (ch > 0) return std::string(band) + " (" + std::to_string(ch) + ")";
     return std::string(band);
 }
-
-std::string parse_bitrate_mbps(const std::string& line) {
-    // Expected e.g. "rx bitrate: 433.3 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 1"
-    const auto pos = line.find("bitrate:");
-    if (pos == std::string::npos) return {};
-    std::istringstream ss(line.substr(pos + 8));
-    double mbps = 0.0;
-    if (ss >> mbps && mbps > 0.0) {
-        return std::to_string(static_cast<int>(mbps + 0.5));
-    }
-    return {};
-}
 } // namespace
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms, int* exit_code_out) {
@@ -1148,72 +1136,75 @@ IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wirele
         }
     }
 
-    // 5. Wireless Link / Protocol / Channel / Speed via `iw dev <iface> link` & `info`
+    // 5. Wireless Link / Channel / Speed via NetworkManager sd-bus (Device.Wireless + ActiveAccessPoint)
     if (query_wireless) {
-        int iwrc = 1;
-        std::string iw_raw = run_tool_capture("/usr/sbin/iw", {"dev", device, "link"}, 800, &iwrc);
-        if (iwrc != 0) {
-            iw_raw = run_tool_capture("/sbin/iw", {"dev", device, "link"}, 800, &iwrc);
-        }
-        int freq_mhz = 0;
-        std::string rx_mbps, tx_mbps, proto;
-        if (iwrc == 0) {
-            std::istringstream iwiss(iw_raw);
-            std::string iline;
-            while (std::getline(iwiss, iline)) {
-                const std::string t = trim_nm(iline);
-                if (t.rfind("freq:", 0) == 0) {
-                    try { freq_mhz = std::stoi(trim_nm(t.substr(5))); } catch (...) {}
-                } else if (t.rfind("rx bitrate:", 0) == 0) {
-                    rx_mbps = parse_bitrate_mbps(t);
-                    if (t.find("EHT-MCS") != std::string::npos) proto = "Wi-Fi 7 (802.11be)";
-                    else if (t.find("HE-MCS") != std::string::npos) proto = "Wi-Fi 6 (802.11ax)";
-                    else if (t.find("VHT-MCS") != std::string::npos) proto = "Wi-Fi 5 (802.11ac)";
-                    else if (t.find("MCS") != std::string::npos && proto.empty()) proto = "Wi-Fi 4 (802.11n)";
-                } else if (t.rfind("tx bitrate:", 0) == 0) {
-                    tx_mbps = parse_bitrate_mbps(t);
-                    if (proto.empty()) {
-                        if (t.find("EHT-MCS") != std::string::npos) proto = "Wi-Fi 7 (802.11be)";
-                        else if (t.find("HE-MCS") != std::string::npos) proto = "Wi-Fi 6 (802.11ax)";
-                        else if (t.find("VHT-MCS") != std::string::npos) proto = "Wi-Fi 5 (802.11ac)";
-                        else if (t.find("MCS") != std::string::npos) proto = "Wi-Fi 4 (802.11n)";
+        sd_bus* bus = nullptr;
+        if (sd_bus_open_system(&bus) >= 0 && bus) {
+            const std::string dev_path = nm_find_wifi_device_path(bus, device);
+            if (!dev_path.empty()) {
+                constexpr const char* kNmWirelessIface = "org.freedesktop.NetworkManager.Device.Wireless";
+                constexpr const char* kNmApIface = "org.freedesktop.NetworkManager.AccessPoint";
+
+                uint32_t dev_bitrate_kbps = 0;
+                sd_bus_error berr = SD_BUS_ERROR_NULL;
+                (void)sd_bus_get_property_trivial(bus, kNmService, dev_path.c_str(),
+                                                  kNmWirelessIface, "Bitrate",
+                                                  &berr, 'u', &dev_bitrate_kbps);
+                sd_bus_error_free(&berr);
+
+                std::string ap_path;
+                sd_bus_error aperr = SD_BUS_ERROR_NULL;
+                sd_bus_message* ap_reply = nullptr;
+                if (sd_bus_get_property(bus, kNmService, dev_path.c_str(),
+                                        kNmWirelessIface, "ActiveAccessPoint",
+                                        &aperr, &ap_reply, "o") >= 0 && ap_reply) {
+                    const char* ap_cstr = nullptr;
+                    if (sd_bus_message_read_basic(ap_reply, 'o', &ap_cstr) >= 0 && ap_cstr) {
+                        ap_path = ap_cstr;
+                    }
+                }
+                if (ap_reply) sd_bus_message_unref(ap_reply);
+                sd_bus_error_free(&aperr);
+
+                uint32_t freq_mhz = 0;
+                uint8_t strength_pct = 0;
+                uint32_t ap_max_bitrate_kbps = 0;
+                if (!ap_path.empty() && ap_path != "/") {
+                    sd_bus_error ferr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "Frequency",
+                                                      &ferr, 'u', &freq_mhz);
+                    sd_bus_error_free(&ferr);
+
+                    sd_bus_error sterr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "Strength",
+                                                      &sterr, 'y', &strength_pct);
+                    sd_bus_error_free(&sterr);
+                    (void)strength_pct;
+
+                    sd_bus_error merr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "MaxBitrate",
+                                                      &merr, 'u', &ap_max_bitrate_kbps);
+                    sd_bus_error_free(&merr);
+                }
+
+                if (freq_mhz > 0) {
+                    details.band_channel = format_band_channel(static_cast<int>(freq_mhz), 0);
+                }
+                const uint32_t eff_kbps = (dev_bitrate_kbps > 0) ? dev_bitrate_kbps : ap_max_bitrate_kbps;
+                if (eff_kbps > 0) {
+                    const uint32_t mbps = (eff_kbps + 500U) / 1000U;
+                    if (mbps > 0) {
+                        details.link_speed = std::to_string(mbps) + " (Mbps)";
                     }
                 }
             }
+            sd_bus_flush_close_unref(bus);
         }
-        int chan_hint = 0;
-        if (freq_mhz <= 0) {
-            int irc = 1;
-            std::string info_raw = run_tool_capture("/usr/sbin/iw", {"dev", device, "info"}, 700, &irc);
-            if (irc == 0) {
-                std::istringstream iiss(info_raw);
-                std::string line2;
-                while (std::getline(iiss, line2)) {
-                    const std::string t = trim_nm(line2);
-                    if (t.rfind("channel ", 0) == 0) {
-                        // channel 149 (5745 MHz)
-                        std::istringstream cs(t.substr(8));
-                        cs >> chan_hint;
-                        const auto paren = t.find('(');
-                        if (paren != std::string::npos) {
-                            try { freq_mhz = std::stoi(t.substr(paren + 1)); } catch (...) {}
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        details.band_channel = format_band_channel(freq_mhz, chan_hint);
-        if (proto.empty() && freq_mhz > 0) {
-            proto = (freq_mhz >= 5000) ? "802.11a" : "802.11g/n";
-        }
-        details.protocol = proto;
-        if (!rx_mbps.empty() && !tx_mbps.empty()) {
-            details.link_speed = rx_mbps + "/" + tx_mbps + " (Mbps)";
-        } else if (!rx_mbps.empty() || !tx_mbps.empty()) {
-            const std::string s = rx_mbps.empty() ? tx_mbps : rx_mbps;
-            details.link_speed = s + " (Mbps)";
-        }
+        // NetworkManager D-Bus does not report PHY protocol generation (802.11ac/ax); leave empty.
+        details.protocol.clear();
     }
 
     return details;

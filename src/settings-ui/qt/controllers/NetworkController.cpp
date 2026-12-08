@@ -281,7 +281,9 @@ void NetworkController::refreshNetworkInterfaces() {
         QVariantMap wifiDetMap;
         wifiDetMap[QStringLiteral("ssid")] = QString::fromStdString(curSsid);
         wifiDetMap[QStringLiteral("interface")] = QString::fromStdString(wifiIface);
-        wifiDetMap[QStringLiteral("protocol")] = QString::fromStdString(wifiDetails.protocol);
+        wifiDetMap[QStringLiteral("protocol")] = wifiDetails.protocol.empty()
+            ? QStringLiteral("-")
+            : QString::fromStdString(wifiDetails.protocol);
         wifiDetMap[QStringLiteral("security")] = QString::fromStdString(curSecurity);
         wifiDetMap[QStringLiteral("manufacturer")] = QString::fromStdString(wifiDetails.manufacturer);
         wifiDetMap[QStringLiteral("description")] = QString::fromStdString(wifiDetails.description);
