@@ -115,6 +115,7 @@ struct WifiConnectionSpec {
     std::string id;
     std::string uuid;
     std::string type{"802-11-wireless"};
+    std::vector<std::string> permissions;
     std::vector<uint8_t> ssid_bytes;
     std::string mode{"infrastructure"};
     bool has_security{false};
@@ -127,10 +128,15 @@ struct WifiConnectionSpec {
 std::string wifi_key_mgmt_to_string(WifiKeyMgmt mgmt);
 std::vector<WifiKeyMgmt> wifi_key_mgmt_attempts(bool has_password);
 std::string generate_uuid_v4();
-WifiConnectionSpec build_wifi_connection_spec(const std::string& ssid,
-                                              bool has_password,
-                                              WifiKeyMgmt key_mgmt,
-                                              const std::string& uuid = {});
+bool wifi_permissions_contain_user(const std::vector<std::string>& permissions,
+                                   const std::string& username);
+bool build_wifi_connection_spec(const std::string& ssid,
+                                bool has_password,
+                                WifiKeyMgmt key_mgmt,
+                                const std::string& username,
+                                WifiConnectionSpec& out_spec,
+                                std::string& out_error,
+                                const std::string& uuid = {});
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms = 5000, int* exit_code_out = nullptr);
 std::vector<std::string> split_nmcli_escaped(const std::string& line);

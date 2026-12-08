@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "common/NetUtils.hpp"
+#include "common/logger.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <thread>
 #include <algorithm>
 #include <cstring>
+#include <pwd.h>
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -415,6 +417,37 @@ int append_sv_bytes(sd_bus_message* m, const char* key, const std::vector<uint8_
     return sd_bus_message_close_container(m);
 }
 
+int append_sv_strv(sd_bus_message* m, const char* key, const std::vector<std::string>& vals) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r < 0) return r;
+    r = sd_bus_message_append_basic(m, 's', key);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'v', "as");
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'a', "s");
+    if (r < 0) return r;
+    for (const auto& v : vals) {
+        r = sd_bus_message_append_basic(m, 's', v.c_str());
+        if (r < 0) return r;
+    }
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    return sd_bus_message_close_container(m);
+}
+
+std::string resolve_current_username() {
+    struct passwd pwd{};
+    struct passwd* res = nullptr;
+    std::array<char, 4096> buf{};
+    if (::getpwuid_r(::getuid(), &pwd, buf.data(), buf.size(), &res) != 0 ||
+        !res || !res->pw_name || res->pw_name[0] == '\0') {
+        return {};
+    }
+    return std::string(res->pw_name);
+}
+
 int build_add_and_activate_message(sd_bus* bus,
                                    const WifiConnectionSpec& spec,
                                    const std::string& password,
@@ -439,6 +472,7 @@ int build_add_and_activate_message(sd_bus* bus,
     if ((r = append_sv_str(m, "id", spec.id.c_str())) < 0) return abort_msg();
     if ((r = append_sv_str(m, "type", spec.type.c_str())) < 0) return abort_msg();
     if ((r = append_sv_str(m, "uuid", spec.uuid.c_str())) < 0) return abort_msg();
+    if ((r = append_sv_strv(m, "permissions", spec.permissions)) < 0) return abort_msg();
     if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
     if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
 
@@ -554,12 +588,19 @@ void nm_delete_connection(sd_bus* bus, const std::string& conn_path) {
     if (!bus || conn_path.empty()) return;
     sd_bus_error err = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
-    (void)sd_bus_call_method(bus, kNmService, conn_path.c_str(), kNmConnIface, "Delete", &err, &reply, "");
+    const int r = sd_bus_call_method(bus, kNmService, conn_path.c_str(), kNmConnIface, "Delete", &err, &reply, "");
+    if (r < 0) {
+        tinexus::log::warn("[NetUtils] Skipping NM profile delete for '{}' ({}): {}",
+                           conn_path,
+                           err.name ? err.name : "dbus_error",
+                           err.message ? err.message : std::strerror(-r));
+    }
     if (reply) sd_bus_message_unref(reply);
     sd_bus_error_free(&err);
 }
 
-void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid) {
+void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid, const std::string& username) {
+    if (username.empty()) return;
     sd_bus_error err = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
     if (sd_bus_call_method(bus, kNmService, kNmSettingsPath, kNmSettingsIface, "ListConnections", &err, &reply, "") < 0 || !reply) {
@@ -591,6 +632,7 @@ void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid) {
         std::string con_type;
         std::string con_id;
         std::string prof_ssid;
+        std::vector<std::string> con_permissions;
 
         if (sd_bus_message_enter_container(greply, 'a', "{sa{sv}}") >= 0) {
             while (sd_bus_message_enter_container(greply, 'e', "sa{sv}") > 0) {
@@ -609,6 +651,18 @@ void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid) {
                                         if (sd_bus_message_read_basic(greply, 's', &val) >= 0 && val) {
                                             if (std::strcmp(key, "type") == 0) con_type = val;
                                             else con_id = val;
+                                        }
+                                        sd_bus_message_exit_container(greply);
+                                    }
+                                } else if (in_conn && std::strcmp(key, "permissions") == 0 &&
+                                           sd_bus_message_verify_type(greply, 'v', "as") > 0) {
+                                    if (sd_bus_message_enter_container(greply, 'v', "as") >= 0) {
+                                        if (sd_bus_message_enter_container(greply, 'a', "s") >= 0) {
+                                            const char* perm = nullptr;
+                                            while (sd_bus_message_read_basic(greply, 's', &perm) > 0) {
+                                                if (perm && *perm != '\0') con_permissions.emplace_back(perm);
+                                            }
+                                            sd_bus_message_exit_container(greply);
                                         }
                                         sd_bus_message_exit_container(greply);
                                     }
@@ -640,7 +694,9 @@ void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid) {
         sd_bus_message_unref(greply);
         sd_bus_error_free(&gerr);
 
+        // Only delete profiles owned by the caller; never touch system-wide profiles.
         if (con_type == "802-11-wireless" &&
+            wifi_permissions_contain_user(con_permissions, username) &&
             (con_id == ssid || con_id == ("Auto " + ssid) || prof_ssid == ssid)) {
             nm_delete_connection(bus, cpath);
         }
@@ -799,14 +855,41 @@ std::string generate_uuid_v4() {
     return std::string(buf);
 }
 
-WifiConnectionSpec build_wifi_connection_spec(const std::string& ssid,
-                                              bool has_password,
-                                              WifiKeyMgmt key_mgmt,
-                                              const std::string& uuid) {
+bool wifi_permissions_contain_user(const std::vector<std::string>& permissions,
+                                   const std::string& username) {
+    if (username.empty()) return false;
+    const std::string exact_colon = "user:" + username + ":";
+    const std::string exact_bare = "user:" + username;
+    for (const auto& entry : permissions) {
+        if (entry == exact_bare || entry.rfind(exact_colon, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool build_wifi_connection_spec(const std::string& ssid,
+                                bool has_password,
+                                WifiKeyMgmt key_mgmt,
+                                const std::string& username,
+                                WifiConnectionSpec& out_spec,
+                                std::string& out_error,
+                                const std::string& uuid) {
+    out_error.clear();
+    if (ssid.empty()) {
+        out_error = "Network name (SSID) is required.";
+        return false;
+    }
+    if (username.empty() || username.find(':') != std::string::npos) {
+        out_error = "Unable to resolve current user account for per-user Wi-Fi profile.";
+        return false;
+    }
+
     WifiConnectionSpec spec;
     spec.id = ssid;
     spec.uuid = uuid.empty() ? generate_uuid_v4() : uuid;
     spec.type = "802-11-wireless";
+    spec.permissions = {"user:" + username + ":"};
     spec.ssid_bytes.assign(ssid.begin(), ssid.end());
     spec.mode = "infrastructure";
     if (has_password && key_mgmt != WifiKeyMgmt::None) {
@@ -820,7 +903,8 @@ WifiConnectionSpec build_wifi_connection_spec(const std::string& ssid,
     }
     spec.ipv4_method = "auto";
     spec.ipv6_method = "auto";
-    return spec;
+    out_spec = std::move(spec);
+    return true;
 }
 
 bool nmcli_connect_wifi(const std::string& ssid,
@@ -831,6 +915,12 @@ bool nmcli_connect_wifi(const std::string& ssid,
     out_error.clear();
     if (ssid.empty()) {
         out_error = "Network name (SSID) is required.";
+        return false;
+    }
+
+    const std::string username = resolve_current_username();
+    if (username.empty()) {
+        out_error = "Unable to resolve current user account for Wi-Fi connection.";
         return false;
     }
 
@@ -847,11 +937,19 @@ bool nmcli_connect_wifi(const std::string& ssid,
         return false;
     }
 
-    // Delete any conflicting saved profiles matching this SSID by name or 802-11-wireless.ssid
-    nm_delete_matching_wifi_profiles(bus, ssid);
+    // Delete only per-user conflicting profiles owned by this caller; leave system-wide profiles intact.
+    nm_delete_matching_wifi_profiles(bus, ssid, username);
 
     const std::vector<WifiKeyMgmt> attempts = wifi_key_mgmt_attempts(!password.empty());
     for (WifiKeyMgmt km : attempts) {
+        WifiConnectionSpec spec;
+        std::string spec_err;
+        if (!build_wifi_connection_spec(ssid, !password.empty(), km, username, spec, spec_err)) {
+            out_error = spec_err;
+            sd_bus_flush_close_unref(bus);
+            return false;
+        }
+
         ActiveConnWaitCtx wait_ctx;
         sd_bus_slot* match_slot = nullptr;
         const int mr = sd_bus_add_match(
@@ -866,7 +964,6 @@ bool nmcli_connect_wifi(const std::string& ssid,
             return false;
         }
 
-        const WifiConnectionSpec spec = build_wifi_connection_spec(ssid, !password.empty(), km);
         sd_bus_message* call = nullptr;
         if (build_add_and_activate_message(bus, spec, password, device_path, &call) < 0 || !call) {
             sd_bus_slot_unref(match_slot);
