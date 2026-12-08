@@ -12,8 +12,12 @@
 #include <QtCore/QTimer>
 #include <QtNetwork/QLocalServer>
 #include <QtNetwork/QLocalSocket>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <cstring>
 #include <iostream>
+#include <thread>
 
 #define TINEXUS_CHECK(cond)                                                       \
     do {                                                                          \
@@ -205,6 +209,66 @@ int main(int argc, char* argv[]) {
     server.close();
     QLocalServer::removeServer(mockSock);
     std::cout << "  -> PASS: GreetdClient auth_error + protocol flow verified (" << seenTypes.join(QStringLiteral(" -> ")).toStdString() << ")." << std::endl;
+
+    // 7. LockBridge::sendCompositorUnlockRequest handshake verification (missing / ok / denied / timeout)
+    std::cout << "\n[TEST 7] Verifying lock-ctl.sock Unlock Handshake..." << std::endl;
+    {
+        const QString missingSock = QStringLiteral("/tmp/tinexus-test-lock-missing.sock");
+        ::unlink(missingSock.toUtf8().constData());
+        QString err;
+        TINEXUS_CHECK(!tinexus::lock::LockBridge::sendCompositorUnlockRequest(missingSock, 150, &err));
+        TINEXUS_CHECK(!err.isEmpty());
+
+        const QString ctlSock = QStringLiteral("/tmp/tinexus-test-lock-ctl.sock");
+        auto runSingleMock = [&](const char* reply, int delayMs, std::string& gotCmd) -> bool {
+            ::unlink(ctlSock.toUtf8().constData());
+            int sfd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+            if (sfd < 0) return false;
+            struct sockaddr_un addr{};
+            addr.sun_family = AF_UNIX;
+            std::strncpy(addr.sun_path, ctlSock.toUtf8().constData(), sizeof(addr.sun_path) - 1);
+            if (::bind(sfd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0 ||
+                ::listen(sfd, 1) != 0) {
+                ::close(sfd);
+                return false;
+            }
+            std::thread srv([sfd, reply, delayMs, &gotCmd]() {
+                int cfd = ::accept(sfd, nullptr, nullptr);
+                if (cfd >= 0) {
+                    char buf[64]{};
+                    ssize_t n = ::read(cfd, buf, sizeof(buf) - 1);
+                    if (n > 0) gotCmd.assign(buf, static_cast<size_t>(n));
+                    if (delayMs > 0) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+                    }
+                    if (reply) {
+                        ssize_t ignored = ::write(cfd, reply, std::strlen(reply));
+                        (void)ignored;
+                    }
+                    ::close(cfd);
+                }
+                ::close(sfd);
+            });
+            err.clear();
+            const bool res = tinexus::lock::LockBridge::sendCompositorUnlockRequest(ctlSock, 200, &err);
+            srv.join();
+            ::unlink(ctlSock.toUtf8().constData());
+            return res;
+        };
+
+        std::string gotCmd;
+        TINEXUS_CHECK(runSingleMock("ok\n", 0, gotCmd));
+        TINEXUS_CHECK(gotCmd == "unlock\n");
+
+        gotCmd.clear();
+        TINEXUS_CHECK(!runSingleMock("denied\n", 0, gotCmd));
+        TINEXUS_CHECK(gotCmd == "unlock\n");
+        TINEXUS_CHECK(!err.isEmpty());
+
+        gotCmd.clear();
+        TINEXUS_CHECK(!runSingleMock("ok\n", 350, gotCmd));
+    }
+    std::cout << "  -> PASS: lock-ctl.sock handshake verified (missing, ok, denied, timeout)." << std::endl;
 
     std::cout << "\n>>> ALL LOCK UNIT & PAM CONTRACT VERIFICATIONS PASSED! <<<" << std::endl;
     return 0;
