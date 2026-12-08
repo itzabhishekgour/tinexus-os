@@ -143,6 +143,13 @@ Window {
                 if (bridge.authFailed) {
                     shakeAnim.restart();
                     passwordField.text = "";
+                    if (bridge.isGreeterMode || bridge.remainingLockoutSeconds <= 0) {
+                        passwordField.forceActiveFocus();
+                    }
+                }
+            }
+            function onRemainingLockoutSecondsChanged() {
+                if (bridge && !bridge.isGreeterMode && bridge.remainingLockoutSeconds <= 0) {
                     passwordField.forceActiveFocus();
                 }
             }
@@ -294,18 +301,20 @@ Window {
                             selectionColor: rootWindow.acc.selected_tint
                             font.family: "Inter"
                             font.pixelSize: 14
+                            enabled: typeof bridge === "undefined" || bridge.isGreeterMode || bridge.remainingLockoutSeconds <= 0
+                            opacity: enabled ? 1.0 : 0.45
                             focus: true
                             Component.onCompleted: forceActiveFocus()
 
                             Keys.onReturnPressed: (event) => {
-                                if (typeof bridge !== "undefined") {
+                                if (typeof bridge !== "undefined" && (bridge.isGreeterMode || bridge.remainingLockoutSeconds <= 0)) {
                                     bridge.authenticate(passwordField.text);
                                 }
                                 event.accepted = true;
                             }
 
                             Keys.onEnterPressed: (event) => {
-                                if (typeof bridge !== "undefined") {
+                                if (typeof bridge !== "undefined" && (bridge.isGreeterMode || bridge.remainingLockoutSeconds <= 0)) {
                                     bridge.authenticate(passwordField.text);
                                 }
                                 event.accepted = true;
@@ -314,11 +323,13 @@ Window {
                             Text {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
-                                text: (typeof bridge !== "undefined" && bridge.promptMessage && bridge.promptMessage.length > 0)
-                                      ? bridge.promptMessage
-                                      : ((typeof bridge !== "undefined" && bridge.isGreeterMode)
-                                         ? "Enter password to sign in"
-                                         : "Enter password to unlock")
+                                text: (typeof bridge !== "undefined" && !bridge.isGreeterMode && bridge.remainingLockoutSeconds > 0)
+                                      ? ("Try again in " + bridge.remainingLockoutSeconds + " s")
+                                      : ((typeof bridge !== "undefined" && bridge.promptMessage && bridge.promptMessage.length > 0)
+                                         ? bridge.promptMessage
+                                         : ((typeof bridge !== "undefined" && bridge.isGreeterMode)
+                                            ? "Enter password to sign in"
+                                            : "Enter password to unlock"))
                                 color: rootWindow.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
@@ -327,7 +338,7 @@ Window {
                             }
 
                             onAccepted: {
-                                if (typeof bridge !== "undefined") {
+                                if (typeof bridge !== "undefined" && (bridge.isGreeterMode || bridge.remainingLockoutSeconds <= 0)) {
                                     bridge.authenticate(passwordField.text);
                                 }
                             }
@@ -406,7 +417,11 @@ Window {
                         anchors.right: parent.right
                         anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: submitMouse.containsMouse ? rootWindow.acc.hover : rootWindow.acc.primary
+                        readonly property bool isRateLimited: typeof bridge !== "undefined" && !bridge.isGreeterMode && bridge.remainingLockoutSeconds > 0
+                        color: isRateLimited
+                               ? rootWindow.pal.hoverFill
+                               : (submitMouse.containsMouse ? rootWindow.acc.hover : rootWindow.acc.primary)
+                        opacity: isRateLimited ? 0.5 : 1.0
                         border.color: rootWindow.pal.borderSubtle
                         border.width: 1
 
@@ -416,20 +431,23 @@ Window {
 
                         Text {
                             anchors.centerIn: parent
-                            text: (typeof bridge !== "undefined" && bridge.isAuthenticating) ? "⋯" : "→"
-                            color: rootWindow.acc.btn_text
+                            text: submitBtn.isRateLimited
+                                  ? (bridge.remainingLockoutSeconds + "s")
+                                  : ((typeof bridge !== "undefined" && bridge.isAuthenticating) ? "⋯" : "→")
+                            color: submitBtn.isRateLimited ? rootWindow.pal.textSecondary : rootWindow.acc.btn_text
                             font.family: "Inter"
-                            font.pixelSize: 14
+                            font.pixelSize: submitBtn.isRateLimited ? 11 : 14
                             font.bold: true
                         }
 
                         MouseArea {
                             id: submitMouse
                             anchors.fill: parent
+                            enabled: !submitBtn.isRateLimited
                             hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ForbiddenCursor
                             onClicked: {
-                                if (typeof bridge !== "undefined") {
+                                if (typeof bridge !== "undefined" && !submitBtn.isRateLimited) {
                                     bridge.authenticate(passwordField.text);
                                 }
                             }
@@ -441,14 +459,16 @@ Window {
                 Text {
                     id: errorText
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: (typeof bridge !== "undefined" && bridge.actionError && bridge.actionError.length > 0)
-                          ? bridge.actionError
-                          : "Incorrect password. Try again."
+                    text: (typeof bridge !== "undefined" && !bridge.isGreeterMode && bridge.remainingLockoutSeconds > 0)
+                          ? ("Too many failed attempts. Try again in " + bridge.remainingLockoutSeconds + " s.")
+                          : ((typeof bridge !== "undefined" && bridge.actionError && bridge.actionError.length > 0)
+                             ? bridge.actionError
+                             : "Incorrect password. Try again.")
                     color: rootWindow.pal.error
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    opacity: (typeof bridge !== "undefined" && (bridge.authFailed || (bridge.actionError && bridge.actionError.length > 0))) ? 1.0 : 0.0
+                    opacity: (typeof bridge !== "undefined" && (bridge.authFailed || (!bridge.isGreeterMode && bridge.remainingLockoutSeconds > 0) || (bridge.actionError && bridge.actionError.length > 0))) ? 1.0 : 0.0
                     visible: opacity > 0.01
                     Behavior on opacity {
                         NumberAnimation { duration: 150 }
