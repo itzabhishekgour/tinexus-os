@@ -45,3 +45,8 @@ Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the AS
 ## Legacy Systemd Units
 
 - Legacy units `tinexus-{shell,dock,desktop}.service` hardcode `User=tinexus` and `XDG_RUNTIME_DIR=/run/user/1000`; only correct for UID 1000. Active SDDM path (`tinexus-session-start`) is not affected.
+
+## Security Baseline & Multi-User Polkit
+
+- AppArmor unprivileged userns restriction is off: the ISO ships no apparmor package or profiles; enabling it without profiles breaks Firefox/bwrap/AppImages. Plan: install apparmor + profiles, test each bundled app, then enable.
+- polkit `50-tinexus-network.rules` and `50-tinexus-power.rules` reference user `'tinexus'`; reviewed in Round 2.
