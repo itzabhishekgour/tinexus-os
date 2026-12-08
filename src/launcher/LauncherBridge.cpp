@@ -590,6 +590,10 @@ void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
         QStringList args = QProcess::splitCommand(execCmd);
         if (!args.isEmpty()) {
             QString prog = args.takeFirst();
+            if (prog == QStringLiteral("tinexus-lock") || prog == QStringLiteral("/usr/bin/tinexus-lock")) {
+                tinexus::common::RuntimePaths::request_compositor_lock();
+                return;
+            }
             QProcess process;
             process.setProgram(prog);
             process.setArguments(args);

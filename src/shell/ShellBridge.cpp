@@ -2447,6 +2447,12 @@ void ShellBridge::launchApp(const QString& execCmd) {
     QStringList parts = QProcess::splitCommand(execCmd);
     if (parts.isEmpty()) return;
     QString prog = parts.takeFirst();
+    if (prog == QStringLiteral("tinexus-lock") || prog == QStringLiteral("/usr/bin/tinexus-lock")) {
+        if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+            tinexus::log::warn("[Shell] Failed to request lock via compositor FIFO.");
+        }
+        return;
+    }
 
     // Resolve full path if binary is in /usr/bin or /usr/local/bin
     if (!prog.startsWith('/')) {
@@ -2650,9 +2656,10 @@ void ShellBridge::powerShutdown() {
 void ShellBridge::powerSleep() {
     tinexus::log::info("[Shell] Executing system Suspend");
     closeAllFlyouts();
-    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled() &&
-        std::filesystem::exists("/usr/bin/tinexus-lock")) {
-        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled()) {
+        if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+            tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO.");
+        }
         QThread::msleep(200);
     }
     bool dbusSuccess = false;
@@ -2679,12 +2686,10 @@ void ShellBridge::powerSleep() {
 }
 
 void ShellBridge::powerLock() {
-    tinexus::log::info("[Shell] Locking session immediately");
+    tinexus::log::info("[Shell] Locking session via compositor FIFO");
     closeAllFlyouts();
-    if (std::filesystem::exists("/usr/bin/tinexus-lock")) {
-        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
-    } else {
-        launchApp(QStringLiteral("tinexus-lock"));
+    if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+        tinexus::log::warn("[Shell] Failed to request lock via compositor FIFO.");
     }
 }
 

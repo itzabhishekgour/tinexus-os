@@ -135,26 +135,13 @@ void SleepInhibitor::ensure_lock_screen_active() {
         return;
     }
 
-    log::info("[SleepInhibitor] Launching tinexus-lock prior to suspend...");
-    pid_t pid = ::fork();
-    if (pid == 0) {
-        ::setsid();
-        ::setenv("QT_QPA_PLATFORM", "wayland", 1);
-        ::setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
-        ::setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
-        ::setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-        ::setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-        ::execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);
-        ::execlp("tinexus-lock", "tinexus-lock", nullptr);
-        _exit(127);
-    }
-
-    if (pid < 0) {
-        log::error("[SleepInhibitor] fork() failed for tinexus-lock");
+    log::info("[SleepInhibitor] Requesting lock screen via compositor FIFO prior to suspend...");
+    if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+        log::error("[SleepInhibitor] Failed to send lock request to compositor FIFO.");
         return;
     }
 
-    // Wait up to 1500 ms for tinexus-lock to acquire its lock file and map its Wayland overlay frame
+    // Wait up to 1500 ms for the compositor-managed lock screen to acquire its lock file and map
     for (int i = 0; i < 60; ++i) {
         if (is_tinexus_lock_held(m_runtime_dir)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -162,7 +149,7 @@ void SleepInhibitor::ensure_lock_screen_active() {
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
-    log::warn("[SleepInhibitor] Timed out waiting for tinexus-lock startup prior to suspend.");
+    log::warn("[SleepInhibitor] Timed out waiting for compositor-managed lock screen startup prior to suspend.");
 }
 
 void SleepInhibitor::handle_prepare_for_sleep(bool suspending) {

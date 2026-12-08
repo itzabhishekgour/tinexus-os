@@ -804,57 +804,27 @@ int main(int argc, char* argv[]) {
     if (skip_initial_lock) {
         log::info("[Session] Session started via Display Manager — launching desktop UI directly.");
     } else {
-        log::info("[Session] Presenting tinexus-lock...");
-        pid_t lock_pid = launch_component("lock");
-
-    // Bounded gating on tinexus-lock with exponential backoff & retry limit
-    constexpr int kMaxLockRetries = 3;
-    int lock_retries = 0;
-    int backoff_ms = 500;
-
-    while (lock_retries < kMaxLockRetries) {
-        int status = 0;
-        pid_t p = waitpid(lock_pid, &status, 0);
-        if (p == lock_pid) {
-            if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-                log::info("[Session] Component 'lock' exited cleanly (session unlocked). Not restarting.");
-                g_managed_components.erase(lock_pid);
+        log::info("[Session] Requesting initial fail-closed lock from compositor...");
+        bool lock_requested = false;
+        for (int attempt = 0; attempt < 25; ++attempt) {
+            if (tinexus::common::RuntimePaths::request_compositor_lock()) {
+                lock_requested = true;
                 break;
-            } else {
-                lock_retries++;
-                g_managed_components.erase(lock_pid);
-
-                if (WIFSIGNALED(status)) {
-                    log::warn("[Session] Component 'lock' killed by signal {} (attempt {}/{})",
-                              WTERMSIG(status), lock_retries, kMaxLockRetries);
-                } else {
-                    log::warn("[Session] Component 'lock' exited abnormally with code {} (attempt {}/{})",
-                              WEXITSTATUS(status), lock_retries, kMaxLockRetries);
-                }
-
-                if (lock_retries >= kMaxLockRetries) {
-                    log::error("[Session] CRITICAL: tinexus-lock failed {} consecutive times. "
-                               "Bypassing lock screen to prevent session lockout. Falling back to unlocked desktop.",
-                               lock_retries);
-                    try {
-                        fs::create_directories(runtime_dir / "tinexus");
-                        std::ofstream warn_file(runtime_dir / "tinexus" / "lock_failure.warning");
-                        warn_file << "Lock screen failed to start after 3 attempts. Session started unlocked.\n";
-                    } catch (...) {}
-                    break;
-                }
-
-                log::info("[Session] Waiting {} ms before respawning lock (attempt {}/{})...",
-                          backoff_ms, lock_retries + 1, kMaxLockRetries);
-                std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
-                backoff_ms *= 2;
-                lock_pid = launch_component("lock");
             }
-        } else if (p == -1 && errno == ECHILD) {
-            log::warn("[Session] Lock process already reaped or missing.");
-            break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-    }
+
+        if (!lock_requested) {
+            log::error("[Session] CRITICAL: Failed to request initial session lock from compositor; "
+                       "refusing to start an unlocked desktop.");
+            try {
+                tinexus::common::RuntimePaths::ensure_runtime_dir();
+                std::ofstream warn_file(runtime_dir / "tinexus" / "lock_failure.warning");
+                warn_file << "Compositor lock request failed. Session refused unlocked desktop startup.\n";
+            } catch (...) {}
+            sleep_inhibitor.stop();
+            return 1;
+        }
     }
 
     // 5. Spawn desktop UI components without delay (wallpaper already warmed up)

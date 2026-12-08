@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SystemController.hpp"
 #include <common/DBusNames.hpp>
+#include <common/RuntimePaths.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QMetaObject>
@@ -469,14 +470,16 @@ void SystemController::clearClipboardHistory() {
 }
 
 void SystemController::sessionLock() {
-    if (fs::exists("/usr/bin/tinexus-lock")) {
-        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+    if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+        log::warn("[Settings] Failed to request lock via compositor FIFO.");
     }
 }
 
 void SystemController::sessionSuspend() {
-    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled() && fs::exists("/usr/bin/tinexus-lock")) {
-        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-lock"), {});
+    if (tinexus::common::dbus_power::is_lock_on_sleep_enabled()) {
+        if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
+            log::warn("[Settings] Failed to request pre-sleep lock via compositor FIFO.");
+        }
         QThread::msleep(200);
     }
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),

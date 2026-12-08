@@ -152,6 +152,28 @@ public:
     }
 
     /**
+     * @brief Requests the active compositor to enter fail-closed lock state via comp-cmd.fifo.
+     */
+    static inline bool request_compositor_lock() noexcept {
+        const std::string fifo = get_comp_fifo_path();
+        if (fifo.empty()) {
+            return false;
+        }
+        struct stat st{};
+        if (::lstat(fifo.c_str(), &st) != 0 || !S_ISFIFO(st.st_mode) || st.st_uid != ::getuid()) {
+            return false;
+        }
+        int fd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) {
+            return false;
+        }
+        static constexpr const char kCmd[] = "lock\n";
+        const ssize_t n = ::write(fd, kCmd, sizeof(kCmd) - 1);
+        ::close(fd);
+        return n == static_cast<ssize_t>(sizeof(kCmd) - 1);
+    }
+
+    /**
      * @brief Opens a regular file atomically with O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC.
      */
     static inline int open_exclusive_file(const std::string& path,
