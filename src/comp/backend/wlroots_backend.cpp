@@ -4909,7 +4909,7 @@ private:
     }
 
     static void signal_boot_splash_handover() noexcept {
-        for (const char* pid_path : {"/run/tinexus-splash.pid", "/tmp/tinexus-splash.pid"}) {
+        for (const char* pid_path : {"/run/tinexus-splash.pid", "/run/tinexus-splash/splash.pid"}) {
             std::ifstream pf(pid_path);
             if (!pf.is_open()) continue;
             pid_t pid = 0;
