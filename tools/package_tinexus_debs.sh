@@ -51,7 +51,7 @@ stage_deb_copyright() {
     cat > "$doc_dir/copyright" << EOF_CPY
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Tinexus OS ("Aura")
-Source: https://github.com/itzabhishekgour/TinexusShell
+Source: https://github.com/itzabhishekgour/tinexus-os
 
 Files: *
 Copyright: 2026 Abhishek Gour and Tinexus contributors

@@ -4,7 +4,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Tinexus OS</vendor>
-  <vendor_url>https://github.com/itzabhishekgour/TinexusShell</vendor_url>
+  <vendor_url>https://github.com/itzabhishekgour/tinexus-os</vendor_url>
 
   <action id="io.tinexus.users.manage">
     <description>Manage local user accounts and passwords</description>

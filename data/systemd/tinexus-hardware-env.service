@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Hardware Environment Probe
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 # Runs once at session start, after udev has settled and DRM nodes exist.
 # Publishes /run/tinexus/hardware.env with WLR_RENDERER and WLR_DRM_DEVICES so that
 # tinexus-comp.service picks them up via EnvironmentFile=.

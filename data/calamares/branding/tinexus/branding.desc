@@ -17,10 +17,10 @@ strings:
     versionedName:       "Tinexus OS 1.0"
     shortVersionedName:  "Tinexus 1.0"
     bootloaderEntryName: "Tinexus"
-    productUrl:          "https://github.com/itzabhishekgour/TinexusShell"
-    supportUrl:          "https://github.com/itzabhishekgour/TinexusShell/issues"
-    knownIssuesUrl:      "https://github.com/itzabhishekgour/TinexusShell/issues"
-    releaseNotesUrl:     "https://github.com/itzabhishekgour/TinexusShell"
+    productUrl:          "https://github.com/itzabhishekgour/tinexus-os"
+    supportUrl:          "https://github.com/itzabhishekgour/tinexus-os/issues"
+    knownIssuesUrl:      "https://github.com/itzabhishekgour/tinexus-os/issues"
+    releaseNotesUrl:     "https://github.com/itzabhishekgour/tinexus-os"
 
 images:
     productLogo:         "tinexus-logo.png"

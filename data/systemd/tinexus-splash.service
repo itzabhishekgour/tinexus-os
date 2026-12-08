@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Boot Splash Screen (/dev/fb0)
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 # Splash runs directly on /dev/fb0 before the compositor is ready.
 # It is stopped automatically the moment tinexus-comp.service reaches active state.
 After=local-fs.target

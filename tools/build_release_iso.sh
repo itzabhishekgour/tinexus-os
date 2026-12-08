@@ -778,7 +778,7 @@ VERSION_CODENAME=aura
 ID=tinexus
 ID_LIKE=ubuntu
 PRETTY_NAME="Tinexus OS 1.0 (Aura)"
-HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
+HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
 EOF_OS
 
     echo "tinexus-desktop" > "$ROOTFS_DIR/etc/hostname"

@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Shell (AuraStatusCapsule, Notification Center, Status Bar)
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 After=tinexus-comp.service
 BindsTo=tinexus-comp.service
 PartOf=tinexus-session.target

@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Dynamic Session User & Runtime Prep
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 DefaultDependencies=no
 After=local-fs.target
 Before=tinexus-hardware-env.service tinexus-comp.service tinexus-serviced.service tinexus-session.target

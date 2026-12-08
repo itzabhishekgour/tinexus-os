@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Platform Session Watchdog (tinexus-serviced)
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 # serviced no longer manages hardware init (udev, modprobe, networking).
 # It only starts after the compositor is up and the Wayland socket exists.
 After=tinexus-session-prep.service tinexus-comp.service dbus.service systemd-user-sessions.service
