@@ -535,9 +535,13 @@ cat > /mnt/rootfs/etc/NetworkManager/conf.d/10-tinexus-managed.conf << 'EOF_NM_M
 unmanaged-devices=none
 EOF_NM_MAN
 printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /mnt/rootfs/etc/modules-load.d/tinexus-usbnet.conf
-if [ -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules ]; then
+if [ -d "$PROJECT_DIR"/data/polkit ]; then
     mkdir -p /mnt/rootfs/etc/polkit-1/rules.d
-    cp -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
+    for prule in "$PROJECT_DIR"/data/polkit/*.rules; do
+        [ -f "$prule" ] || continue
+        tr -d '\r' < "$prule" > "/mnt/rootfs/etc/polkit-1/rules.d/$(basename "$prule")"
+        chmod 0644 "/mnt/rootfs/etc/polkit-1/rules.d/$(basename "$prule")"
+    done
 fi
 if [ -f "$PROJECT_DIR"/data/polkit/io.tinexus.users.policy ]; then
     mkdir -p /mnt/rootfs/usr/share/polkit-1/actions
@@ -694,6 +698,45 @@ ls -lh /mnt/rootfs/usr/bin/tinexus-settings \
        /mnt/rootfs/usr/bin/tinexus-calc \
        /mnt/rootfs/usr/bin/tinexus-files \
        /mnt/rootfs/usr/bin/tinexus-desktop
+
+echo "[INFO] Running pre-pack security verification inside mounted rootfs..."
+chroot /mnt/rootfs /bin/bash -c '
+    echo "=== pre-pack: tinexus-switch-login ==="
+    if ls -la /usr/bin/tinexus-switch-login 2>&1; then
+        echo "[FATAL] /usr/bin/tinexus-switch-login still exists in rootfs!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: getcap -r /usr ==="
+    caps_out="$(getcap -r /usr 2>/dev/null || true)"
+    printf "%s\n" "$caps_out"
+    if printf "%s\n" "$caps_out" | grep -qE "/(ip|iw|dhclient|wpa_supplicant|busybox)([[:space:]]|$)"; then
+        echo "[FATAL] Unexpected file capabilities on network/busybox binaries!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: /etc/pam.d/tinexus-session ==="
+    cat /etc/pam.d/tinexus-session
+    if grep -q "pam_permit" /etc/pam.d/tinexus-session; then
+        echo "[FATAL] pam_permit found in /etc/pam.d/tinexus-session!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: sysctl userns/apparmor ==="
+    ls /etc/sysctl.d /usr/lib/sysctl.d 2>/dev/null | grep -i -E "userns|apparmor" || echo "(none)"
+    echo "=== pre-pack: /etc/polkit-1/rules.d/50-tinexus-network.rules ==="
+    cat /etc/polkit-1/rules.d/50-tinexus-network.rules
+    if grep -q "settings.modify.system" /etc/polkit-1/rules.d/50-tinexus-network.rules; then
+        echo "[FATAL] settings.modify.system present in 50-tinexus-network.rules!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: GLYCIN_NO_SANDBOX in /etc/environment ==="
+    if grep -n GLYCIN_NO_SANDBOX /etc/environment 2>/dev/null; then
+        echo "[FATAL] GLYCIN_NO_SANDBOX found in /etc/environment!" >&2
+        exit 1
+    else
+        echo "(empty)"
+    fi
+    echo "=== pre-pack: load-env.sh and tmpfiles.d/tinexus.conf ==="
+    ls -la /usr/lib/tinexus/load-env.sh /usr/lib/tmpfiles.d/tinexus.conf
+'
 
 echo "[INFO] Unmounting chroot bind mounts before squashfs..."
 umount -l /mnt/rootfs/mnt/rootfs/workspace 2>/dev/null || true
