@@ -1,64 +1,72 @@
-# Known Issues — `src/comp/backend/wlroots_backend.cpp` Audit
+# Known Issues
 
-Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the ASAN/LSAN-reproduced teardown issues plus `L2542`/`L2730` null guards):
+**Version:** `0.1.0` (experimental, source-only)
 
-## Unreproduced Teardown & Lifetime Hazards
+**Threat model:** The lock screen protects against someone with physical access to a locked session, not against malware running as the same user. Security vulnerabilities should be reported privately per [SECURITY.md](../SECURITY.md).
 
-- `WlrootsBackend::shutdown()` destroys `m_cursor` before `wlr_backend_destroy(m_wlr_backend)` (`L1247`, `L1264`), which would call `wlr_cursor_detach_input_device(self->m_cursor, ...)` in `handle_pointer_destroy()` (`L8974`) if pointer devices exist (not reproduced under headless `WLR_LIBINPUT_NO_DEVICES=1`).
-- `WlrootsBackend::shutdown()` destroys `m_output_layout` (`L1248`) before `m_outputs.clear()` (`L1255`) and leaves `m_cursor`, `m_output_layout`, and 19 manager/scene-tree pointers non-null after display teardown (not reproduced).
-- `WlrootsBackend::shutdown()` omits `w->map` listener removal in the `m_layer_surfaces` teardown loop (`L1098-L1100`, registered at `L2821`) — not reproduced without an open layer-shell client.
-- `WlrootsBackend::shutdown()` clears `m_lock_surfaces` (`L1075`) without first detaching `SessionLockSurfaceWrapper::destroy` / `commit` listeners (`L2579`, `L2592`) — not reproduced without an active `ext-session-lock-v1` client.
-- Process-global singletons retain raw `[this]` callbacks after `shutdown()`: `WorkspaceManager::set_frame_scheduler` (`L743`), `WorkspaceManager::set_scene_tree_destroy_callback` (`L750`), `FocusManager::set_pointer_client_changed_callback` (`L815`), and `AnimationManager::set_frame_scheduler` (`L1009`) — not reproduced in single-instance exit.
-- `apply_display_config()` captures raw `[this, target]` into an async callback (`L4995`) without backend cancellation tracking.
-- `m_lock_surface` (`L2015`), `m_snap_preview_output` (`L2072`), `LayerSurfaceWrapper::layer_surface->output`, and `WindowStateMachine` `assigned_output` are stored as raw `wlroots` pointers without per-object destroy listeners.
-- `TinexusServer::~TinexusServer()` (`src/comp/server/server.cpp:106-109`) calls `wl_display_destroy()` without `wl_display_destroy_clients()`, leaving connected client sockets/resources flagged by LeakSanitizer on exit (`server.cpp:131,160,590`).
+**Status legend:**
+- `Open` — confirmed limitation or audit finding with no merged fix on `main`
+- `Planned` — concrete follow-up documented in the repository or planned for a future release (no date promised)
+- `Needs testing` — behavior not yet verified on matching hardware or configuration
+- `Needs review` — current policy decision requires security or UX review
+- `Won't fix` — known behavior accepted by design
 
-## Session Lock & Startup Recovery Behavior
+> **Note on compositor audit items:** Unfixed entries below from the `src/comp/backend/wlroots_backend.cpp` audit retain the Tier 6a baseline scope (Tier 6a fixed only the ASAN/LSAN-reproduced teardown issues plus `L2542`/`L2730` null checks).
 
-- **P2:** Lock client is a layer-shell client, not `ext-session-lock-v1`; a fake lock screen from another app of the same user is still possible.
-- **P2:** Any client can create an `OVERLAY` surface with exclusive keyboard focus; to be restricted to first-party binaries after testing.
-- `handle_session_lock_destroy()` (`L2617-L2633`) preserves `m_is_locked = true` per `ext-session-lock-v1` if the lock client dies without unlocking; no lock supervisor respawns `tinexus-lock` after double-fork and `handle_keyboard_key()` (`L8838-L8954`) has no `wlr_session_change_vt()` VT-switch handler.
-- `reexec_for_tier()` (`L264-L322`) destroys caller-owned `m_display` (`wl_display_destroy(m_display)` at `L282`) intentionally right before `::execv()`, which leaves `TinexusServer::m_wl_display` dangling only if `execv` fails (`L318-L321`).
+---
 
-## Unchecked Return Values & Null Dereference Risks
+## Security Limitations
 
-- `initialize()` does not null-check `wlr_subcompositor_create` (`L683`), `wlr_output_layout_create` (`L695`), `wlr_scene_create` (`L707`, `L710`), or all 8 `wlr_scene_tree_create` calls (`L713-L720`) before dereferencing them.
-- `initialize()` does not null-check `wlr_seat_create` (`L760`, used at `L764`) or `wlr_cursor_create` (`L784`, used at `L785`).
-- `initialize()` does not null-check `wlr_layer_shell_v1_create` (`L824`), `wlr_session_lock_manager_v1_create` (`L829`), or `wlr_xdg_shell_create` (`L833`) before attaching listeners.
-- `setup_keyboard()` does not null-check `xkb_context_new()` or `xkb_keymap_new_from_names()` (`L8809-L8814`) before passing them to wlroots/xkbcommon.
-- `handle_pointer_destroy()` (`L8969-L8983`) does not null-check `self` or `wrapper->device->name` before logging/detaching, and calls unguarded `wl_list_remove(&wrapper->destroy.link)`.
-- `handle_keyboard_destroy()` (`L8985-L9001`) calls `wl_list_remove()` on `modifiers`, `key`, and `destroy` without `.link.next` guards or null resets.
-- `handle_new_output()` (`L8688`, `L8693`, `L8701`, `L8756`) logs `wlr_out->name` without checking for null.
+| ID | Area | Severity | Impact today | Workaround | Status |
+|---|---|---|---|---|---|
+| KI-001 | Lock screen protocol (`tinexus-lock`, P2) | Security | The lock client is a layer-shell client rather than an `ext-session-lock-v1` client, so another process running as the same user can draw a fake lock screen over it. | Do not run untrusted software inside the active user session. | Planned |
+| KI-002 | Layer-shell keyboard focus (`tinexus-comp`, P2) | Security | Any Wayland client can create an `OVERLAY` surface with exclusive keyboard focus because first-party binary restriction is deferred until testing completes. | Avoid running untrusted Wayland clients inside the session. | Planned |
+| KI-003 | Sandboxing & AppArmor user namespaces | Security | AppArmor unprivileged user-namespace restriction is off because the ISO ships no `apparmor` package or profiles, and enabling it without profiles breaks Firefox, `bwrap`, and AppImages (plan: install `apparmor` and profiles, test each bundled app, then enable). | `none` | Planned |
+| KI-004 | Lock attempt rate-limiting (`tinexus-lock`, P2) | Security | On `main`, the lock screen has no attempt counter or lockout yet, and the documented in-process limiter in `LockBridge` (plus `pam_faildelay`, since `pam_faillock` cannot be used by an unprivileged lock client) resets if the lock client restarts. | `none` | Open |
+| KI-005 | Polkit power policy (`data/polkit/50-tinexus-power.rules`) | Security | Local active sessions are allowed to run `org.freedesktop.login1` `*-multiple-sessions` and `*-ignore-inhibit` actions without a Polkit prompt (legacy `'tinexus'` username checks in `50-tinexus-power.rules` and `50-tinexus-network.rules` were reviewed in Round 2). | Edit `/etc/polkit-1/rules.d/50-tinexus-power.rules` locally to require authentication. | Needs review |
+| KI-006 | `ext-session-lock-v1` client disconnect (`tinexus-comp`) | Security | If an `ext-session-lock-v1` lock client dies without unlocking, `handle_session_lock_destroy()` preserves `m_is_locked = true` without respawning that client in `handle_session_lock_destroy()`, whereas the active layer-shell `tinexus-lock` path respawns via `LockStateMachine` and supports `wlr_session_change_vt()` VT switching. | Switch to a TTY (`Ctrl+Alt+F2`–`F6`) to recover an orphaned `ext-session-lock-v1` lock session. | Open |
 
-## Silent Exception Handlers (`catch (...)`)
+---
 
-- `L261` (`write_fallback_tier` in `initialize`), `L672` (renderer runtime file writes in `initialize`), and `L3083` (`propagate_display_env`) swallow exceptions via empty `catch (...) {}`.
-- `L4474`, `L4476`, `L4478`, `L4507`, and `L4536` (`reload_runtime_settings` / `is_system_on_battery`) swallow `std::stoi` / filesystem / parse exceptions silently.
-- `L4837`, `L4859`, `L4963`, `L4999`, and `L5152` (`publish_display_telemetry`, `finish_apply_display_config`, `apply_display_config`, `apply_display_projection`) swallow exceptions cleanly or return `false` without diagnostic logging.
+## Compatibility & Hardware
 
-## Build Warnings & Test Coverage Gaps
+| ID | Area | Severity | Impact today | Workaround | Status |
+|---|---|---|---|---|---|
+| KI-007 | Wired Ethernet Polkit policy (`data/polkit/50-tinexus-network.rules`) | Compatibility | Creating a system-wide wired Ethernet connection profile may trigger a Polkit authentication prompt because `org.freedesktop.NetworkManager.settings.modify.system` is no longer granted without authentication (not yet tested). | Authenticate at the prompt or use a user-scoped profile (`settings.modify.own`). | Needs testing |
+| KI-008 | Early boot initramfs (`udf`, P2) | Compatibility | Early boot logs `udf: Unknown symbol crc_itu_t` because a `udf` module dependency is missing from the initramfs, with normal boot unaffected and whether it predated recent initramfs changes unchecked. | `none` | Open |
+| KI-009 | AMD GPU support (`amdgpu`, P2) | Compatibility | The `amdgpu` initramfs path is verified only up to module load because the test machine has no AMD GPU, leaving real AMD display bring-up unverified. | Boot with `nomodeset` (`Pixman` fallback) if AMD modesetting fails. | Needs testing |
+| KI-010 | NVIDIA & hybrid GPU probing (`GraphicsProbe`, P2) | Compatibility | `GraphicsProbe` prefers Intel `i915` and ignores discrete NVIDIA (`0x10DE`), so NVIDIA-only or hybrid laptops can fall back to CPU `Pixman` rendering. | Pass `WLR_RENDERER=pixman` explicitly if automatic GPU probing fails. | Needs testing |
+| KI-011 | Legacy systemd user services (`tinexus-{shell,dock,desktop}.service`) | Compatibility | Legacy systemd units hardcode `User=tinexus` and `XDG_RUNTIME_DIR=/run/user/1000`, so they fail for any account whose UID is not `1000`. | Use the active SDDM session path (`tinexus-session-start`), which is unaffected. | Open |
+| KI-012 | Tier re-exec error path (`reexec_for_tier()`) | Compatibility | `reexec_for_tier()` destroys caller-owned `m_display` (`wl_display_destroy(m_display)`) right before `::execv()`, leaving `TinexusServer::m_wl_display` dangling if `::execv()` fails. | `none` | Open |
+| KI-013 | Pointer teardown order (`WlrootsBackend::shutdown()`) | Compatibility | `WlrootsBackend::shutdown()` destroys `m_cursor` before `wlr_backend_destroy(m_wlr_backend)`, which can call `wlr_cursor_detach_input_device(self->m_cursor, ...)` on freed cursor memory inside `handle_pointer_destroy()` when pointer devices exist (unreproduced under headless `WLR_LIBINPUT_NO_DEVICES=1`). | `none` | Open |
+| KI-014 | Output layout & pointer state on teardown (`WlrootsBackend::shutdown()`) | Compatibility | `WlrootsBackend::shutdown()` destroys `m_output_layout` before `m_outputs.clear()` and leaves `m_cursor`, `m_output_layout`, and 19 manager/scene-tree pointers non-null after display teardown (not reproduced). | `none` | Open |
+| KI-015 | Layer-surface `map` listener cleanup (`WlrootsBackend::shutdown()`) | Compatibility | `WlrootsBackend::shutdown()` omits `w->map` listener removal in the `m_layer_surfaces` teardown loop (not reproduced without an open layer-shell client). | `none` | Open |
+| KI-016 | Session-lock surface listener cleanup (`WlrootsBackend::shutdown()`) | Compatibility | `WlrootsBackend::shutdown()` clears `m_lock_surfaces` without first detaching `SessionLockSurfaceWrapper::destroy` and `commit` listeners (not reproduced without an active `ext-session-lock-v1` client). | `none` | Open |
+| KI-017 | Singleton `[this]` callbacks after shutdown (`wlroots_backend.cpp`) | Compatibility | Process-global singletons retain raw `[this]` callbacks after `shutdown()` (`WorkspaceManager::set_frame_scheduler`, `WorkspaceManager::set_scene_tree_destroy_callback`, `FocusManager::set_pointer_client_changed_callback`, `AnimationManager::set_frame_scheduler`), which is hazardous outside single-instance process exit. | `none` | Open |
+| KI-018 | Async display-config callback lifetime (`apply_display_config()`) | Compatibility | `apply_display_config()` captures raw `[this, target]` into an async callback without backend cancellation tracking, risking a use-after-free if the backend shuts down before completion. | `none` | Open |
+| KI-019 | Untracked raw `wlroots` pointers (`wlroots_backend.cpp`) | Compatibility | `m_lock_surface`, `m_snap_preview_output`, `LayerSurfaceWrapper::layer_surface->output`, and `WindowStateMachine::assigned_output` hold raw `wlroots` pointers without per-object destroy listeners, risking dangling-pointer access on hot-unplug or unlock. | `none` | Open |
+| KI-020 | Client socket cleanup on exit (`TinexusServer::~TinexusServer()`) | Compatibility | `TinexusServer::~TinexusServer()` (`src/comp/server/server.cpp`) calls `wl_display_destroy()` without `wl_display_destroy_clients()`, leaving connected client sockets/resources flagged by LeakSanitizer on exit. | `none` | Open |
+| KI-021 | Unchecked `wlroots` object creation in `initialize()` | Compatibility | `initialize()` does not null-check `wlr_subcompositor_create`, `wlr_output_layout_create`, `wlr_scene_create`, the 8 `wlr_scene_tree_create` calls, `wlr_seat_create`, `wlr_cursor_create`, `wlr_layer_shell_v1_create`, `wlr_session_lock_manager_v1_create`, or `wlr_xdg_shell_create`, which can crash compositor startup if allocation fails. | `none` | Open |
+| KI-022 | Unchecked XKB, input-destroy, and output logging paths (`wlroots_backend.cpp`) | Compatibility | `setup_keyboard()` omits null checks on `xkb_context_new()` and `xkb_keymap_new_from_names()`, `handle_pointer_destroy()` omits null checks on `self` and `wrapper->device->name` before `wl_list_remove(&wrapper->destroy.link)`, `handle_keyboard_destroy()` calls `wl_list_remove()` on `modifiers`/`key`/`destroy` without `.link.next` guards or null resets, and `handle_new_output()` logs `wlr_out->name` without checking for null. | `none` | Open |
+| KI-023 | Silent `catch (...)` exception handlers (`wlroots_backend.cpp`) | Compatibility | Silent `catch (...)` blocks swallow exceptions without diagnostics in `write_fallback_tier`, `initialize` renderer runtime file writes, `propagate_display_env`, `reload_runtime_settings`, `is_system_on_battery` (`std::stoi`/filesystem/parse), `publish_display_telemetry`, `finish_apply_display_config`, `apply_display_config`, and `apply_display_projection`, hiding config, battery, and display errors. | `none` | Open |
+| KI-024 | Disabled & unbuilt compositor tests (`tests/`, `tools/`) | Compatibility | Zero active CTest targets exercise `wlroots_backend.cpp` (`integration_test_wayland_session` and `integration_test_first_client` are disabled behind `TINEXUS_ENABLE_LEGACY_COMP_TESTS=OFF` in `tests/CMakeLists.txt`, and `tools/test_session_lock_security.c` / `tools/test_x11_client.c` are unbuilt in `tools/CMakeLists.txt`), causing `tools/run_session_lock_security_test.sh` and `tools/test_x11_e2e.sh` to fail with missing binaries. | Run manual headless or live-session compositor checks after edits to `src/comp/`. | Open |
+| KI-025 | Uncovered compositor functional clusters & log-grep regression (`tools/`) | Compatibility | `tools/run_full_platform_regression.sh` sections 4, 5, and 7 grep historical `build/comp_*.log` files instead of launching `tinexus-comp`, and all 10 functional clusters in `wlroots_backend.cpp` lack automated CTest assertions covering cursor shake, DnD/paste synthesis, trackpad swipe gestures, display projection switching, output hot-unplug, and `shutdown()` ordering. | Validate affected compositor interactions manually during live testing. | Open |
 
-- `src/comp/CMakeLists.txt:66-68` suppresses `-Wconversion`, `-Wsign-conversion`, `-Wshadow`, `-Wdouble-promotion`, and `-Wextra` exclusively on `backend/wlroots_backend.cpp`.
-- Zero active CTest targets exercise `wlroots_backend.cpp` (`integration_test_wayland_session` and `integration_test_first_client` are disabled behind `TINEXUS_ENABLE_LEGACY_COMP_TESTS=OFF` in `tests/CMakeLists.txt:9`).
-- Standalone C test sources `tools/test_session_lock_security.c` and `tools/test_x11_client.c` are unbuilt in `tools/CMakeLists.txt`, causing `tools/run_session_lock_security_test.sh` and `tools/test_x11_e2e.sh` to fail with missing binaries.
-- `tools/run_full_platform_regression.sh` sections 4, 5, and 7 grep historical `build/comp_*.log` files rather than running a live `tinexus-comp` instance.
-- All 10 functional clusters in `wlroots_backend.cpp` lack automated CTest assertions covering cursor shake, DnD/paste synthesis, trackpad swipe gestures, display projection switching, output hot-unplug, and `shutdown()` ordering.
+---
 
-## Legacy Systemd Units
+## Cosmetic
 
-- Legacy units `tinexus-{shell,dock,desktop}.service` hardcode `User=tinexus` and `XDG_RUNTIME_DIR=/run/user/1000`; only correct for UID 1000. Active SDDM path (`tinexus-session-start`) is not affected.
+| ID | Area | Severity | Impact today | Workaround | Status |
+|---|---|---|---|---|---|
+| KI-026 | Wi-Fi details (`tinexus-settings-ui`) | Cosmetic | Wi-Fi connection details display `"-"` for the 802.11 protocol, and reported frequency and signal values come only from NetworkManager. | Run `nmcli dev wifi` or `iw dev` in a terminal to inspect link details. | Open |
+| KI-027 | Compositor compiler warning suppressions (`src/comp/CMakeLists.txt`) | Cosmetic | `src/comp/CMakeLists.txt` suppresses `-Wconversion`, `-Wsign-conversion`, `-Wshadow`, `-Wdouble-promotion`, and `-Wextra` exclusively on `backend/wlroots_backend.cpp`, hiding compiler warnings during builds. | `none` | Open |
 
-## Security Baseline & Multi-User Polkit
+---
 
-- AppArmor unprivileged userns restriction is off: the ISO ships no apparmor package or profiles; enabling it without profiles breaks Firefox/bwrap/AppImages. Plan: install apparmor + profiles, test each bundled app, then enable.
-- polkit `50-tinexus-network.rules` and `50-tinexus-power.rules` reference user `'tinexus'`; reviewed in Round 2.
+## Release Blockers
 
-## Graphics & Hardware Compatibility
+The items below block public binary or ISO distribution of `0.1.0` (experimental, source-only):
 
-- **P2:** GraphicsProbe prefers Intel i915 and ignores discrete NVIDIA (0x10DE); NVIDIA-only/hybrid laptops may fall back to Pixman. To test on non-Intel hardware.
-- **P2:** Early boot logs `'udf: Unknown symbol crc_itu_t'`; `udf` dependency missing from initramfs, boot unaffected. Check whether pre-existing.
-- **P2:** `amdgpu` path verified only up to module load (no AMD GPU on the test machine).
-
-## Authentication Rate-Limiting
-
-- **P2:** Lock screen has no attempt counter/lockout; planned: in-process delay in `LockBridge` + `pam_faildelay` in `tinexus-lock` PAM file (not `pam_faillock`, lock client is unprivileged).
+- **No published ISO or `.deb` artifacts:** No binary ISO image (`Tinexus-x86_64.iso`) or `.deb` packages are published yet; repository artifacts remain source-only.
+- **Incomplete `.deb` packaging lifecycle & conffiles:** `tools/package_tinexus_debs.sh` generates `DEBIAN/postinst` only (for `tinexus-core`) and does not provide package uninstall scripts (`prerm` / `postrm`) or `DEBIAN/conffiles` declarations for installed configuration files.
+- **GPL corresponding-source obligations for ISO distribution:** Public ISO distribution requires offering Complete Corresponding Source for GPL-licensed components (`GPL-2.0-or-later` / `GPL-3.0+`), including capturing the exact `dpkg-query -W` chroot package manifest and archiving or offering matching Ubuntu, Mozilla, and Tinexus source packages per [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
