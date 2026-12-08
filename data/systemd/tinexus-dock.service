@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Dock (JellyFluid Layer-Shell Dock)
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 After=tinexus-comp.service tinexus-shell.service
 BindsTo=tinexus-comp.service
 PartOf=tinexus-session.target

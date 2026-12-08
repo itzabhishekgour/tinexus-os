@@ -665,7 +665,7 @@ Window {
                                 { title: "Platform Architecture Spec", sub: "docs/03_SYSTEM_ARCHITECTURE.md" },
                                 { title: "Wayland Protocols & Layer Shell", sub: "docs/14_WAYLAND_PROTOCOLS.md" },
                                 { title: "Performance Guidelines & Budgets", sub: "docs/08_PERFORMANCE.md" },
-                                { title: "Source Code Repository", sub: "github.com/itzabhishekgour/TinexusShell" },
+                                { title: "Source Code Repository", sub: "github.com/itzabhishekgour/tinexus-os" },
                                 { title: "Open-Source Licenses", sub: "GNU GPL v2.0 (Core) & Apache 2.0 (SDK)" }
                             ]
 

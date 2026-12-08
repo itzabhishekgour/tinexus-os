@@ -294,7 +294,7 @@ VERSION_CODENAME=aura
 ID=tinexus
 ID_LIKE=ubuntu
 PRETTY_NAME="Tinexus OS 1.0 (Aura)"
-HOME_URL="https://github.com/itzabhishekgour/TinexusShell"
+HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
 EOF_OS
 
 if [ -d "$PROJECT_DIR"/data/calamares ]; then

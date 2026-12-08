@@ -8,7 +8,7 @@ string(STRIP "${TINEXUS_VERSION_RAW}" TINEXUS_VERSION)
 project(TinexusPlatform
     VERSION ${TINEXUS_VERSION}
     DESCRIPTION "Tinexus Wayland Desktop Platform"
-    HOMEPAGE_URL "https://github.com/itzabhishekgour/TinexusShell"
+    HOMEPAGE_URL "https://github.com/itzabhishekgour/tinexus-os"
     LANGUAGES C CXX
 )
 

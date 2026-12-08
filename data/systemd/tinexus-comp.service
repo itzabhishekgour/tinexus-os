@@ -1,6 +1,6 @@
 [Unit]
 Description=Tinexus Wayland Compositor (tinexus-comp)
-Documentation=https://github.com/itzabhishekgour/TinexusShell
+Documentation=https://github.com/itzabhishekgour/tinexus-os
 # Compositor must start after the graphics stack and input devices are probed.
 # systemd-udev-settle.service ensures DRM nodes (/dev/dri/card*) exist.
 After=dbus.service tinexus-hardware-env.service

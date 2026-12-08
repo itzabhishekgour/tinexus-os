@@ -69,7 +69,7 @@ Root `CMakeLists.txt` probes `wlroots` globally (`pkg_check_modules`) and delega
 
 ## 4. Monorepo CMake Hierarchy (`CMakeLists.txt` & `src/`)
 
-Root `CMakeLists.txt` (`project(TinexusPlatform ... HOMEPAGE_URL "https://github.com/itzabhishekgour/TinexusShell")`) reads `VERSION` (`0.1.0`) and loads:
+Root `CMakeLists.txt` (`project(TinexusPlatform ... HOMEPAGE_URL "https://github.com/itzabhishekgour/tinexus-os")`) reads `VERSION` (`0.1.0`) and loads:
 1. `protocols/` (`tinexus_protocols`, `tinexus_protocols_client`)
 2. `src/` (29 subdirectories across core infrastructure, shell UI, and desktop applications)
 3. `sdk/` (`tinexus-sdk`, `hello_sdk`)
