@@ -10,6 +10,7 @@
 #include <common/AppId.hpp>
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RuntimePaths.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -22,8 +23,9 @@ static std::filesystem::path getDockConfigPath() {
     if (xdgConfig && *xdgConfig) {
         return std::filesystem::path(xdgConfig) / "tinexus" / "dock.toml";
     }
-    const char* home = std::getenv("HOME");
-    return std::filesystem::path(home ? home : "/tmp") / ".config" / "tinexus" / "dock.toml";
+    const std::string home = tinexus::common::RuntimePaths::get_home_dir();
+    if (home.empty()) return {};
+    return std::filesystem::path(home) / ".config" / "tinexus" / "dock.toml";
 }
 
 DockModel::DockModel(QObject* parent)

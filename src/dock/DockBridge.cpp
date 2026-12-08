@@ -52,8 +52,9 @@ static fs::path getDockConfigPath() {
     if (xdgConfig && *xdgConfig) {
         return fs::path(xdgConfig) / "tinexus" / "dock.toml";
     }
-    const char* home = std::getenv("HOME");
-    return fs::path(home ? home : "/tmp") / ".config" / "tinexus" / "dock.toml";
+    const std::string home = tinexus::common::RuntimePaths::get_home_dir();
+    if (home.empty()) return {};
+    return fs::path(home) / ".config" / "tinexus" / "dock.toml";
 }
 
 static fs::path getSettingsConfigPath() {
@@ -61,8 +62,9 @@ static fs::path getSettingsConfigPath() {
     if (xdgConfig && *xdgConfig) {
         return fs::path(xdgConfig) / "tinexus" / "settings.toml";
     }
-    const char* home = std::getenv("HOME");
-    return fs::path(home ? home : "/tmp") / ".config" / "tinexus" / "settings.toml";
+    const std::string home = tinexus::common::RuntimePaths::get_home_dir();
+    if (home.empty()) return {};
+    return fs::path(home) / ".config" / "tinexus" / "settings.toml";
 }
 
 DockBridge::DockBridge(QObject* parent)

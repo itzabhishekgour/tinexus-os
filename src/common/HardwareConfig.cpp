@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "common/HardwareConfig.hpp"
+#include "common/RuntimePaths.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <cstdlib>
+#include <pwd.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -14,12 +16,9 @@ namespace fs = std::filesystem;
 namespace tinexus::hardware {
 
 std::string HardwareConfig::default_config_path() {
-    const char* home = std::getenv("HOME");
-    if (home && fs::exists(home)) {
+    const std::string home = tinexus::common::RuntimePaths::get_home_dir();
+    if (!home.empty() && fs::exists(home)) {
         return (fs::path(home) / ".config" / "tinexus" / "hardware.toml").string();
-    }
-    if (fs::exists("/home/tinexus/.config")) {
-        return "/home/tinexus/.config/tinexus/hardware.toml";
     }
     return "/etc/tinexus/hardware.toml";
 }
@@ -134,12 +133,37 @@ bool HardwareConfig::save(const HardwareSettings& settings, const std::string& c
             return false;
         }
 
-        // Ensure permissive ownership for tinexus user if written as root
+        // If invoked as root and writing inside a user's home directory, chown to that user.
         struct stat st;
-        if (::stat(target_path.c_str(), &st) == 0 && st.st_uid == 0 && fs::exists("/home/tinexus")) {
-            if (::chown(target_path.c_str(), 1000, 1000) != 0) {
-                // Non-critical, ignore
+        if (::geteuid() == 0 && ::stat(target_path.c_str(), &st) == 0 && st.st_uid == 0) {
+            std::error_code norm_ec;
+            std::string target_norm = fs::weakly_canonical(target_path, norm_ec).string();
+            if (norm_ec || target_norm.empty()) {
+                target_norm = fs::path(target_path).lexically_normal().string();
             }
+            ::setpwent();
+            while (struct passwd* pw = ::getpwent()) {
+                if (pw->pw_uid == 0 || !pw->pw_dir || pw->pw_dir[0] != '/') continue;
+                std::string dir_str = pw->pw_dir;
+                while (dir_str.size() > 1 && dir_str.back() == '/') {
+                    dir_str.pop_back();
+                }
+                std::error_code home_ec;
+                std::string home_norm = fs::weakly_canonical(dir_str, home_ec).string();
+                if (home_ec || home_norm.empty()) {
+                    home_norm = fs::path(dir_str).lexically_normal().string();
+                }
+                if (!home_norm.empty() && home_norm != "/" &&
+                    target_norm.size() > home_norm.size() &&
+                    target_norm.compare(0, home_norm.size(), home_norm) == 0 &&
+                    target_norm[home_norm.size()] == '/') {
+                    if (::chown(target_path.c_str(), pw->pw_uid, pw->pw_gid) != 0) {
+                        // Non-critical, ignore
+                    }
+                    break;
+                }
+            }
+            ::endpwent();
         }
 
         return true;

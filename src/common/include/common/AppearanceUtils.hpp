@@ -79,8 +79,9 @@ inline std::string settings_toml_path() {
     if (xdg && *xdg != '\0') {
         return (std::filesystem::path(xdg) / "tinexus" / "settings.toml").string();
     }
-    const char* home = std::getenv("HOME");
-    return (std::filesystem::path(home && *home ? home : "/tmp") / ".config" / "tinexus" / "settings.toml").string();
+    const std::string home = RuntimePaths::get_home_dir();
+    if (home.empty()) return {};
+    return (std::filesystem::path(home) / ".config" / "tinexus" / "settings.toml").string();
 }
 
 struct AccentVariantTokens {
