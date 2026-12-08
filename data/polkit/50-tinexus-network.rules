@@ -1,9 +1,17 @@
 // /etc/polkit-1/rules.d/50-tinexus-network.rules
-// Allow active local desktop sessions to toggle Wi-Fi, scan, and manage NetworkManager connections
+// Allow active local desktop sessions to manage Wi-Fi, scan, control interfaces,
+// and save/delete NetworkManager connection profiles without password prompts.
 
 polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
-        subject.local && subject.active) {
+    if (!subject.local || !subject.active) {
+        return;
+    }
+
+    if (action.id === "org.freedesktop.NetworkManager.enable-disable-wifi" ||
+        action.id === "org.freedesktop.NetworkManager.network-control" ||
+        action.id === "org.freedesktop.NetworkManager.wifi.scan" ||
+        action.id === "org.freedesktop.NetworkManager.settings.modify.own" ||
+        action.id === "org.freedesktop.NetworkManager.settings.modify.system") {
         return polkit.Result.YES;
     }
 });

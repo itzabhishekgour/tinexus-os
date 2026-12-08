@@ -102,6 +102,54 @@ int main(int argc, char** argv) {
     TEST_CHECK(evaluate_rule(engine, "org.freedesktop.login1.power-off", "alice", true, true, {}) == "YES");
     TEST_CHECK(evaluate_rule(engine, "net.hadess.PowerProfiles.switch-profile", "tinexus", true, true, {"tinexus"}) == "YES");
 
+    // Verify narrowed NetworkManager policy rules (50-tinexus-network.rules)
+    QFile netRuleFile(QStringLiteral(TINEXUS_SOURCE_DIR "/data/polkit/50-tinexus-network.rules"));
+    TEST_CHECK(netRuleFile.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString netRuleText = QString::fromUtf8(netRuleFile.readAll());
+    TEST_CHECK(!netRuleText.contains(QStringLiteral("\"tinexus\"")));
+
+    QJSEngine netEngine;
+    const QString netHarness = QStringLiteral(
+        "var __rules = [];"
+        "var polkit = { Result: { YES: 'YES', AUTH_ADMIN: 'AUTH_ADMIN' }, "
+        "addRule: function(fn) { __rules.push(fn); } };"
+        "function __evalPolkitRule(action, subject) {"
+        "  for (var i = 0; i < __rules.length; ++i) {"
+        "    var r = __rules[i](action, subject);"
+        "    if (r !== undefined) return r;"
+        "  }"
+        "  return undefined;"
+        "}\n") + netRuleText;
+    QJSValue netLoadRes = netEngine.evaluate(netHarness);
+    if (netLoadRes.isError()) {
+        std::cerr << "Polkit NM JS error: " << netLoadRes.toString().toStdString() << "\n";
+        return 1;
+    }
+
+    const char* allowed_nm[] = {
+        "org.freedesktop.NetworkManager.enable-disable-wifi",
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.wifi.scan",
+        "org.freedesktop.NetworkManager.settings.modify.own",
+        "org.freedesktop.NetworkManager.settings.modify.system"
+    };
+    for (const char* act : allowed_nm) {
+        TEST_CHECK(evaluate_rule(netEngine, QString::fromLatin1(act), "alice", true, true, {}) == "YES");
+        TEST_CHECK(evaluate_rule(netEngine, QString::fromLatin1(act), "tinexus", false, true, {"netdev", "sudo"}).isEmpty());
+        TEST_CHECK(evaluate_rule(netEngine, QString::fromLatin1(act), "tinexus", true, false, {"netdev", "sudo"}).isEmpty());
+    }
+
+    const char* restricted_nm[] = {
+        "org.freedesktop.NetworkManager.settings.modify.hostname",
+        "org.freedesktop.NetworkManager.settings.modify.global-dns",
+        "org.freedesktop.NetworkManager.checkpoint-rollback",
+        "org.freedesktop.NetworkManager.reload",
+        "org.freedesktop.NetworkManager.sleep-wake"
+    };
+    for (const char* act : restricted_nm) {
+        TEST_CHECK(evaluate_rule(netEngine, QString::fromLatin1(act), "alice", true, true, {}).isEmpty());
+    }
+
     std::cout << "[PASS] unit_test_polkit_rules\n";
     return 0;
 }
