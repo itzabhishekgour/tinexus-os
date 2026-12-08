@@ -103,8 +103,8 @@ fi
 
 echo ""
 echo "─── [6/7] LIVE DISPLAY & RENDERER DIAGNOSTICS ───────────────────────"
-if [ -f "/run/tinexus/renderer" ]; then
-    echo "  Live Renderer (/run/tinexus/renderer): $(cat /run/tinexus/renderer)"
+if [ -f "${XDG_RUNTIME_DIR}/tinexus/renderer" ]; then
+    echo "  Live Renderer (${XDG_RUNTIME_DIR}/tinexus/renderer): $(cat "${XDG_RUNTIME_DIR}/tinexus/renderer")"
 fi
 if [ -f "${XDG_RUNTIME_DIR}/tinexus/display" ]; then
     echo "  Live Display (${XDG_RUNTIME_DIR}/tinexus/display):"

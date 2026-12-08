@@ -466,7 +466,7 @@ Window {
             width: 356
             height: Math.min(380, 124 + ((typeof bridge !== "undefined" && bridge.localUsers) ? bridge.localUsers.length : 1) * 58)
             anchors.centerIn: parent
-            visible: typeof bridge !== "undefined" && bridge.switchUserMode
+            visible: typeof bridge !== "undefined" && bridge.isGreeterMode && bridge.switchUserMode
             z: 2
 
             JellyFluid {

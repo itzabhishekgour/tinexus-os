@@ -78,11 +78,7 @@ private:
     std::thread m_connect_thread;
 
     bool has_wifi_hardware() const noexcept;
-    bool ensure_wpa_supplicant_running();
-    std::string send_wpa_command(const std::string& cmd);
     void refresh_status_internal();
-    void parse_scan_results(const std::string& raw);
-    void parse_iw_scan_results(const std::string& iface);
     void scan_worker();
     void scan_worker_once();
     void connect_worker(std::string ssid, std::string password);

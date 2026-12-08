@@ -287,8 +287,11 @@ void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
 
     const QString dataHome = QString::fromLocal8Bit(
         std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
-    const QString homeDir = QString::fromLocal8Bit(
-        std::getenv("HOME") ? std::getenv("HOME") : "/home/tinexus");
+    const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+    if (dataHome.isEmpty() && homeDir.isEmpty()) {
+        emit toastRequested(QStringLiteral("Unable to determine user data directory"), true);
+        return;
+    }
     const QString destDir = (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
                           + QStringLiteral("/tinexus/wallpapers");
     QDir().mkpath(destDir);
@@ -461,18 +464,20 @@ void PersonalizationController::scanWallpapers() {
     std::unordered_set<std::string> seenNames;
     const QString dataHome = QString::fromLocal8Bit(
         std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
-    const QString homeDir = QString::fromLocal8Bit(std::getenv("HOME") ? std::getenv("HOME") : "/home/tinexus");
-    const QString localWallDir = (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
-                               + QStringLiteral("/tinexus/wallpapers");
+    const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+    const QString localWallDir = !dataHome.isEmpty()
+        ? (dataHome + QStringLiteral("/tinexus/wallpapers"))
+        : (!homeDir.isEmpty() ? (homeDir + QStringLiteral("/.local/share/tinexus/wallpapers")) : QString());
 
-    const QStringList searchDirs = {
-        localWallDir,
-        homeDir + QStringLiteral("/Pictures/Wallpapers"),
-        homeDir + QStringLiteral("/Pictures"),
-        QStringLiteral("/usr/share/tinexus/wallpapers"),
-        QStringLiteral("/usr/share/backgrounds"),
-        QStringLiteral("assets/wallpaper"),
-    };
+    QStringList searchDirs;
+    if (!localWallDir.isEmpty()) searchDirs << localWallDir;
+    if (!homeDir.isEmpty()) {
+        searchDirs << (homeDir + QStringLiteral("/Pictures/Wallpapers"))
+                   << (homeDir + QStringLiteral("/Pictures"));
+    }
+    searchDirs << QStringLiteral("/usr/share/tinexus/wallpapers")
+               << QStringLiteral("/usr/share/backgrounds")
+               << QStringLiteral("assets/wallpaper");
     const QStringList filters = {
         QStringLiteral("*.png"), QStringLiteral("*.jpg"),
         QStringLiteral("*.jpeg"), QStringLiteral("*.webp")

@@ -1,5 +1,5 @@
 // /etc/polkit-1/rules.d/50-tinexus-power.rules
-// Allow active local desktop sessions and tinexus/sudo/wheel users to manage power & profiles,
+// Allow active local desktop sessions (and sudo/wheel admins) to manage power & profiles,
 // and allow only active local session users to mount/eject removable drives via UDisks2.
 
 polkit.addRule(function(action, subject) {
@@ -18,7 +18,6 @@ polkit.addRule(function(action, subject) {
     }
 
     var authorizedUser = (subject.local && subject.active) ||
-                         subject.isInGroup("tinexus") ||
                          subject.isInGroup("sudo") ||
                          subject.isInGroup("wheel");
     if (!authorizedUser) {

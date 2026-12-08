@@ -1,12 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Load hardware probe environment (WLR_RENDERER, WLR_DRM_DEVICES, WLR_DRM_NO_ATOMIC, etc.)
-if [ -f /run/tinexus/env ]; then
-    set -a
+# Load hardware probe environment safely (root-owned hardware.env)
+if [ -r /usr/lib/tinexus/load-env.sh ]; then
     # shellcheck disable=SC1091
-    . /run/tinexus/env
-    set +a
+    . /usr/lib/tinexus/load-env.sh
+    tinexus_load_env /run/tinexus/hardware.env 0 || true
 fi
 
 export LIBSEAT_BACKEND="logind"

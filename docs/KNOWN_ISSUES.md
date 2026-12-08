@@ -41,3 +41,16 @@ Unfixed findings from the `wlroots_backend.cpp` audit (Tier 6a fixed only the AS
 - Standalone C test sources `tools/test_session_lock_security.c` and `tools/test_x11_client.c` are unbuilt in `tools/CMakeLists.txt`, causing `tools/run_session_lock_security_test.sh` and `tools/test_x11_e2e.sh` to fail with missing binaries.
 - `tools/run_full_platform_regression.sh` sections 4, 5, and 7 grep historical `build/comp_*.log` files rather than running a live `tinexus-comp` instance.
 - All 10 functional clusters in `wlroots_backend.cpp` lack automated CTest assertions covering cursor shake, DnD/paste synthesis, trackpad swipe gestures, display projection switching, output hot-unplug, and `shutdown()` ordering.
+
+## Legacy Systemd Units
+
+- Legacy units `tinexus-{shell,dock,desktop}.service` hardcode `User=tinexus` and `XDG_RUNTIME_DIR=/run/user/1000`; only correct for UID 1000. Active SDDM path (`tinexus-session-start`) is not affected.
+
+## Security Baseline & Multi-User Polkit
+
+- AppArmor unprivileged userns restriction is off: the ISO ships no apparmor package or profiles; enabling it without profiles breaks Firefox/bwrap/AppImages. Plan: install apparmor + profiles, test each bundled app, then enable.
+- polkit `50-tinexus-network.rules` and `50-tinexus-power.rules` reference user `'tinexus'`; reviewed in Round 2.
+
+## Graphics & Hardware Compatibility
+
+- **P2:** GraphicsProbe prefers Intel i915 and ignores discrete NVIDIA (0x10DE); NVIDIA-only/hybrid laptops may fall back to Pixman. To test on non-Intel hardware.

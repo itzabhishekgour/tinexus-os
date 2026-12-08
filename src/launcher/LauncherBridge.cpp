@@ -502,20 +502,28 @@ static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {
     if (!env.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")) || env.value(QStringLiteral("QT_QPA_PLATFORMTHEME")).isEmpty()) {
         env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("qt5ct"));
     }
-    if (!QFile::exists(QStringLiteral("/run/tinexus/safe_graphics_mode"))) {
+    if (!QFile::exists(QString::fromStdString(
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode"))) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
     }
     if (!env.contains(QStringLiteral("DISPLAY")) || !env.contains(QStringLiteral("WAYLAND_DISPLAY"))) {
-        QFile envFile(QStringLiteral("/run/tinexus/env"));
-        if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            while (!envFile.atEnd()) {
-                QByteArray line = envFile.readLine().trimmed();
-                const qsizetype eq = line.indexOf('=');
-                if (eq > 0) {
-                    QString k = QString::fromUtf8(line.left(eq));
-                    QString v = QString::fromUtf8(line.mid(eq + 1));
-                    if (!env.contains(k)) {
-                        env.insert(k, v);
+        const QStringList envPaths = {
+            QStringLiteral("/run/tinexus/hardware.env"),
+            QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/env"),
+        };
+        for (const QString& envPath : envPaths) {
+            QFile envFile(envPath);
+            if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                while (!envFile.atEnd()) {
+                    QByteArray line = envFile.readLine().trimmed();
+                    if (line.isEmpty() || line.startsWith('#')) continue;
+                    const qsizetype eq = line.indexOf('=');
+                    if (eq > 0) {
+                        QString k = QString::fromUtf8(line.left(eq));
+                        QString v = QString::fromUtf8(line.mid(eq + 1));
+                        if (!env.contains(k)) {
+                            env.insert(k, v);
+                        }
                     }
                 }
             }

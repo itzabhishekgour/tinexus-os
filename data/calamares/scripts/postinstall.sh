@@ -48,6 +48,18 @@ elif [ -f /lib/systemd/system/sddm.service ]; then
 fi
 mkdir -p /etc/X11 && echo '/usr/bin/sddm' > /etc/X11/default-display-manager
 
+# 2.5. Ensure legacy network binaries hold no elevated file capabilities (NetworkManager only)
+if command -v setcap >/dev/null 2>&1; then
+    for net_bin in /usr/sbin/dhclient /usr/sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /usr/sbin/iw /usr/bin/busybox; do
+        if [ -f "$net_bin" ]; then
+            setcap -r "$net_bin" >/dev/null 2>&1 || true
+        fi
+    done
+fi
+if [ -d /var/lib/dhcp ]; then
+    chmod 0755 /var/lib/dhcp >/dev/null 2>&1 || true
+fi
+
 # 3. Preserve universal Intel DSP / SOF audio priority configuration
 mkdir -p /etc/modprobe.d
 printf 'options snd-intel-dspcfg dsp_driver=0\nsoftdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_pci_intel_tgl snd_sof_pci_intel_mtl snd_sof_intel_hda_generic\nsoftdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp\n' > /etc/modprobe.d/sof-priority.conf

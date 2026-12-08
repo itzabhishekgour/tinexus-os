@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "common/NetUtils.hpp"
+#include "common/logger.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <array>
 #include <chrono>
+#include <cstdio>
+#include <random>
 #include <thread>
 #include <algorithm>
 #include <cstring>
+#include <pwd.h>
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <net/if.h>
@@ -17,6 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <unordered_set>
+#include <systemd/sd-bus.h>
 
 namespace fs = std::filesystem;
 
@@ -339,18 +345,6 @@ std::string format_band_channel(int freq_mhz, int chan_hint) {
     if (ch > 0) return std::string(band) + " (" + std::to_string(ch) + ")";
     return std::string(band);
 }
-
-std::string parse_bitrate_mbps(const std::string& line) {
-    // Expected e.g. "rx bitrate: 433.3 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 1"
-    const auto pos = line.find("bitrate:");
-    if (pos == std::string::npos) return {};
-    std::istringstream ss(line.substr(pos + 8));
-    double mbps = 0.0;
-    if (ss >> mbps && mbps > 0.0) {
-        return std::to_string(static_cast<int>(mbps + 0.5));
-    }
-    return {};
-}
 } // namespace
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms, int* exit_code_out) {
@@ -378,6 +372,541 @@ std::vector<std::string> split_nmcli_escaped(const std::string& line) {
     return cols;
 }
 
+namespace {
+
+constexpr const char* kNmService = "org.freedesktop.NetworkManager";
+constexpr const char* kNmPath = "/org/freedesktop/NetworkManager";
+constexpr const char* kNmIface = "org.freedesktop.NetworkManager";
+constexpr const char* kNmSettingsPath = "/org/freedesktop/NetworkManager/Settings";
+constexpr const char* kNmSettingsIface = "org.freedesktop.NetworkManager.Settings";
+constexpr const char* kNmConnIface = "org.freedesktop.NetworkManager.Settings.Connection";
+constexpr const char* kNmActiveConnIface = "org.freedesktop.NetworkManager.Connection.Active";
+constexpr const char* kNmDeviceIface = "org.freedesktop.NetworkManager.Device";
+
+constexpr uint32_t kNmDeviceTypeWifi = 2;
+constexpr uint32_t kNmDeviceStateUnmanaged = 10;
+constexpr uint32_t kNmActiveStateActivated = 2;
+constexpr uint32_t kNmActiveStateDeactivating = 3;
+constexpr uint32_t kNmActiveStateDeactivated = 4;
+
+int append_sv_str(sd_bus_message* m, const char* key, const char* val) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r < 0) return r;
+    r = sd_bus_message_append_basic(m, 's', key);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'v', "s");
+    if (r < 0) return r;
+    r = sd_bus_message_append_basic(m, 's', val);
+    if (r < 0) return r;
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    return sd_bus_message_close_container(m);
+}
+
+int append_sv_bytes(sd_bus_message* m, const char* key, const std::vector<uint8_t>& bytes) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r < 0) return r;
+    r = sd_bus_message_append_basic(m, 's', key);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'v', "ay");
+    if (r < 0) return r;
+    r = sd_bus_message_append_array(m, 'y', bytes.data(), bytes.size());
+    if (r < 0) return r;
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    return sd_bus_message_close_container(m);
+}
+
+int append_sv_strv(sd_bus_message* m, const char* key, const std::vector<std::string>& vals) {
+    int r = sd_bus_message_open_container(m, 'e', "sv");
+    if (r < 0) return r;
+    r = sd_bus_message_append_basic(m, 's', key);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'v', "as");
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(m, 'a', "s");
+    if (r < 0) return r;
+    for (const auto& v : vals) {
+        r = sd_bus_message_append_basic(m, 's', v.c_str());
+        if (r < 0) return r;
+    }
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    r = sd_bus_message_close_container(m);
+    if (r < 0) return r;
+    return sd_bus_message_close_container(m);
+}
+
+std::string resolve_current_username() {
+    struct passwd pwd{};
+    struct passwd* res = nullptr;
+    std::array<char, 4096> buf{};
+    if (::getpwuid_r(::getuid(), &pwd, buf.data(), buf.size(), &res) != 0 ||
+        !res || !res->pw_name || res->pw_name[0] == '\0') {
+        return {};
+    }
+    return std::string(res->pw_name);
+}
+
+int build_add_and_activate_message(sd_bus* bus,
+                                   const WifiConnectionSpec& spec,
+                                   const std::string& password,
+                                   const std::string& device_path,
+                                   sd_bus_message** out_msg) {
+    sd_bus_message* m = nullptr;
+    int r = sd_bus_message_new_method_call(bus, &m, kNmService, kNmPath, kNmIface, "AddAndActivateConnection2");
+    if (r < 0) return r;
+
+    auto abort_msg = [&]() {
+        sd_bus_message_unref(m);
+        return r;
+    };
+
+    // connection settings: a{sa{sv}}
+    if ((r = sd_bus_message_open_container(m, 'a', "{sa{sv}}")) < 0) return abort_msg();
+
+    // "connection" section
+    if ((r = sd_bus_message_open_container(m, 'e', "sa{sv}")) < 0) return abort_msg();
+    if ((r = sd_bus_message_append_basic(m, 's', "connection")) < 0) return abort_msg();
+    if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "id", spec.id.c_str())) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "type", spec.type.c_str())) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "uuid", spec.uuid.c_str())) < 0) return abort_msg();
+    if ((r = append_sv_strv(m, "permissions", spec.permissions)) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    // "802-11-wireless" section
+    if ((r = sd_bus_message_open_container(m, 'e', "sa{sv}")) < 0) return abort_msg();
+    if ((r = sd_bus_message_append_basic(m, 's', "802-11-wireless")) < 0) return abort_msg();
+    if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+    if ((r = append_sv_bytes(m, "ssid", spec.ssid_bytes)) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "mode", spec.mode.c_str())) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    // "802-11-wireless-security" section (omitted cleanly for open networks)
+    if (spec.has_security) {
+        if ((r = sd_bus_message_open_container(m, 'e', "sa{sv}")) < 0) return abort_msg();
+        if ((r = sd_bus_message_append_basic(m, 's', "802-11-wireless-security")) < 0) return abort_msg();
+        if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+        if ((r = append_sv_str(m, "key-mgmt", spec.key_mgmt_str.c_str())) < 0) return abort_msg();
+        if ((r = append_sv_str(m, "psk", password.c_str())) < 0) return abort_msg();
+        if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+        if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+    }
+
+    // "ipv4" section
+    if ((r = sd_bus_message_open_container(m, 'e', "sa{sv}")) < 0) return abort_msg();
+    if ((r = sd_bus_message_append_basic(m, 's', "ipv4")) < 0) return abort_msg();
+    if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "method", spec.ipv4_method.c_str())) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    // "ipv6" section
+    if ((r = sd_bus_message_open_container(m, 'e', "sa{sv}")) < 0) return abort_msg();
+    if ((r = sd_bus_message_append_basic(m, 's', "ipv6")) < 0) return abort_msg();
+    if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+    if ((r = append_sv_str(m, "method", spec.ipv6_method.c_str())) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    // device object path, specific_object ("/"), empty options a{sv}
+    if ((r = sd_bus_message_append_basic(m, 'o', device_path.c_str())) < 0) return abort_msg();
+    if ((r = sd_bus_message_append_basic(m, 'o', "/")) < 0) return abort_msg();
+    if ((r = sd_bus_message_open_container(m, 'a', "{sv}")) < 0) return abort_msg();
+    if ((r = sd_bus_message_close_container(m)) < 0) return abort_msg();
+
+    *out_msg = m;
+    return 0;
+}
+
+std::string nm_find_wifi_device_path(sd_bus* bus, const std::string& preferred_iface) {
+    if (!preferred_iface.empty()) {
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        sd_bus_message* reply = nullptr;
+        int r = sd_bus_call_method(bus, kNmService, kNmPath, kNmIface, "GetDeviceByIpIface",
+                                   &err, &reply, "s", preferred_iface.c_str());
+        if (r >= 0 && reply) {
+            const char* dev_path = nullptr;
+            if (sd_bus_message_read_basic(reply, 'o', &dev_path) >= 0 && dev_path && *dev_path != '\0') {
+                std::string res(dev_path);
+                sd_bus_message_unref(reply);
+                sd_bus_error_free(&err);
+                return res;
+            }
+        }
+        if (reply) sd_bus_message_unref(reply);
+        sd_bus_error_free(&err);
+        return {};
+    }
+
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message* reply = nullptr;
+    int r = sd_bus_call_method(bus, kNmService, kNmPath, kNmIface, "GetDevices", &err, &reply, "");
+    if (r < 0 || !reply) {
+        if (reply) sd_bus_message_unref(reply);
+        sd_bus_error_free(&err);
+        return {};
+    }
+
+    std::vector<std::string> devices;
+    if (sd_bus_message_enter_container(reply, 'a', "o") >= 0) {
+        const char* p = nullptr;
+        while (sd_bus_message_read_basic(reply, 'o', &p) > 0) {
+            if (p && *p != '\0') devices.emplace_back(p);
+        }
+        sd_bus_message_exit_container(reply);
+    }
+    sd_bus_message_unref(reply);
+    sd_bus_error_free(&err);
+
+    for (const auto& dpath : devices) {
+        uint32_t dev_type = 0;
+        uint32_t dev_state = 0;
+        sd_bus_error p_err = SD_BUS_ERROR_NULL;
+        if (sd_bus_get_property_trivial(bus, kNmService, dpath.c_str(), kNmDeviceIface, "DeviceType",
+                                        &p_err, 'u', &dev_type) < 0 || dev_type != kNmDeviceTypeWifi) {
+            sd_bus_error_free(&p_err);
+            continue;
+        }
+        sd_bus_error_free(&p_err);
+        if (sd_bus_get_property_trivial(bus, kNmService, dpath.c_str(), kNmDeviceIface, "State",
+                                        &p_err, 'u', &dev_state) >= 0 && dev_state != kNmDeviceStateUnmanaged) {
+            sd_bus_error_free(&p_err);
+            return dpath;
+        }
+        sd_bus_error_free(&p_err);
+    }
+    return {};
+}
+
+void nm_delete_connection(sd_bus* bus, const std::string& conn_path) {
+    if (!bus || conn_path.empty()) return;
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message* reply = nullptr;
+    const int r = sd_bus_call_method(bus, kNmService, conn_path.c_str(), kNmConnIface, "Delete", &err, &reply, "");
+    if (r < 0) {
+        tinexus::log::warn("[NetUtils] Skipping NM profile delete for '{}' ({}): {}",
+                           conn_path,
+                           err.name ? err.name : "dbus_error",
+                           err.message ? err.message : std::strerror(-r));
+    }
+    if (reply) sd_bus_message_unref(reply);
+    sd_bus_error_free(&err);
+}
+
+void nm_delete_matching_wifi_profiles(sd_bus* bus, const std::string& ssid, const std::string& username) {
+    if (username.empty()) return;
+    sd_bus_error err = SD_BUS_ERROR_NULL;
+    sd_bus_message* reply = nullptr;
+    if (sd_bus_call_method(bus, kNmService, kNmSettingsPath, kNmSettingsIface, "ListConnections", &err, &reply, "") < 0 || !reply) {
+        if (reply) sd_bus_message_unref(reply);
+        sd_bus_error_free(&err);
+        return;
+    }
+
+    std::vector<std::string> conn_paths;
+    if (sd_bus_message_enter_container(reply, 'a', "o") >= 0) {
+        const char* p = nullptr;
+        while (sd_bus_message_read_basic(reply, 'o', &p) > 0) {
+            if (p && *p != '\0') conn_paths.emplace_back(p);
+        }
+        sd_bus_message_exit_container(reply);
+    }
+    sd_bus_message_unref(reply);
+    sd_bus_error_free(&err);
+
+    for (const auto& cpath : conn_paths) {
+        sd_bus_error gerr = SD_BUS_ERROR_NULL;
+        sd_bus_message* greply = nullptr;
+        if (sd_bus_call_method(bus, kNmService, cpath.c_str(), kNmConnIface, "GetSettings", &gerr, &greply, "") < 0 || !greply) {
+            if (greply) sd_bus_message_unref(greply);
+            sd_bus_error_free(&gerr);
+            continue;
+        }
+
+        std::string con_type;
+        std::string con_id;
+        std::string prof_ssid;
+        std::vector<std::string> con_permissions;
+
+        if (sd_bus_message_enter_container(greply, 'a', "{sa{sv}}") >= 0) {
+            while (sd_bus_message_enter_container(greply, 'e', "sa{sv}") > 0) {
+                const char* sec = nullptr;
+                if (sd_bus_message_read_basic(greply, 's', &sec) >= 0 && sec &&
+                    (std::strcmp(sec, "connection") == 0 || std::strcmp(sec, "802-11-wireless") == 0)) {
+                    const bool in_conn = (std::strcmp(sec, "connection") == 0);
+                    if (sd_bus_message_enter_container(greply, 'a', "{sv}") >= 0) {
+                        while (sd_bus_message_enter_container(greply, 'e', "sv") > 0) {
+                            const char* key = nullptr;
+                            if (sd_bus_message_read_basic(greply, 's', &key) >= 0 && key) {
+                                if (in_conn && (std::strcmp(key, "type") == 0 || std::strcmp(key, "id") == 0) &&
+                                    sd_bus_message_verify_type(greply, 'v', "s") > 0) {
+                                    if (sd_bus_message_enter_container(greply, 'v', "s") >= 0) {
+                                        const char* val = nullptr;
+                                        if (sd_bus_message_read_basic(greply, 's', &val) >= 0 && val) {
+                                            if (std::strcmp(key, "type") == 0) con_type = val;
+                                            else con_id = val;
+                                        }
+                                        sd_bus_message_exit_container(greply);
+                                    }
+                                } else if (in_conn && std::strcmp(key, "permissions") == 0 &&
+                                           sd_bus_message_verify_type(greply, 'v', "as") > 0) {
+                                    if (sd_bus_message_enter_container(greply, 'v', "as") >= 0) {
+                                        if (sd_bus_message_enter_container(greply, 'a', "s") >= 0) {
+                                            const char* perm = nullptr;
+                                            while (sd_bus_message_read_basic(greply, 's', &perm) > 0) {
+                                                if (perm && *perm != '\0') con_permissions.emplace_back(perm);
+                                            }
+                                            sd_bus_message_exit_container(greply);
+                                        }
+                                        sd_bus_message_exit_container(greply);
+                                    }
+                                } else if (!in_conn && std::strcmp(key, "ssid") == 0 &&
+                                           sd_bus_message_verify_type(greply, 'v', "ay") > 0) {
+                                    if (sd_bus_message_enter_container(greply, 'v', "ay") >= 0) {
+                                        const void* ptr = nullptr;
+                                        size_t len = 0;
+                                        if (sd_bus_message_read_array(greply, 'y', &ptr, &len) >= 0 && ptr && len > 0) {
+                                            prof_ssid.assign(static_cast<const char*>(ptr), len);
+                                        }
+                                        sd_bus_message_exit_container(greply);
+                                    }
+                                } else {
+                                    sd_bus_message_skip(greply, "v");
+                                }
+                            }
+                            sd_bus_message_exit_container(greply);
+                        }
+                        sd_bus_message_exit_container(greply);
+                    }
+                } else {
+                    sd_bus_message_skip(greply, "a{sv}");
+                }
+                sd_bus_message_exit_container(greply);
+            }
+            sd_bus_message_exit_container(greply);
+        }
+        sd_bus_message_unref(greply);
+        sd_bus_error_free(&gerr);
+
+        // Only delete profiles owned by the caller; never touch system-wide profiles.
+        if (con_type == "802-11-wireless" &&
+            wifi_permissions_contain_user(con_permissions, username) &&
+            (con_id == ssid || con_id == ("Auto " + ssid) || prof_ssid == ssid)) {
+            nm_delete_connection(bus, cpath);
+        }
+    }
+}
+
+struct ActiveConnWaitCtx {
+    std::string target_path;
+    uint32_t state{0};
+    uint32_t reason{0};
+    bool terminal{false};
+};
+
+int on_active_conn_state_changed(sd_bus_message* m, void* userdata, sd_bus_error*) {
+    auto* ctx = static_cast<ActiveConnWaitCtx*>(userdata);
+    if (!ctx || ctx->target_path.empty()) return 0;
+    const char* mpath = sd_bus_message_get_path(m);
+    if (!mpath || ctx->target_path != mpath) return 0;
+
+    uint32_t st = 0;
+    uint32_t rsn = 0;
+    if (sd_bus_message_read(m, "uu", &st, &rsn) >= 0) {
+        ctx->state = st;
+        ctx->reason = rsn;
+        if (st == kNmActiveStateActivated || st == kNmActiveStateDeactivated) {
+            ctx->terminal = true;
+        }
+    }
+    return 0;
+}
+
+bool wait_for_active_connection(sd_bus* bus,
+                                ActiveConnWaitCtx& ctx,
+                                int timeout_ms,
+                                std::string& out_error) {
+    uint32_t initial_state = 0;
+    sd_bus_error serr = SD_BUS_ERROR_NULL;
+    if (sd_bus_get_property_trivial(bus, kNmService, ctx.target_path.c_str(), kNmActiveConnIface,
+                                    "State", &serr, 'u', &initial_state) < 0) {
+        sd_bus_error_free(&serr);
+        if (!ctx.terminal) {
+            out_error = "Wi-Fi connection failed to initialize.";
+            return false;
+        }
+    } else {
+        sd_bus_error_free(&serr);
+        ctx.state = initial_state;
+        if (initial_state == kNmActiveStateActivated) {
+            return true;
+        }
+        if (initial_state == kNmActiveStateDeactivated) {
+            out_error = "Incorrect password or connection rejected.";
+            return false;
+        }
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1000, timeout_ms));
+    while (!ctx.terminal) {
+        while (sd_bus_process(bus, nullptr) > 0) {
+            if (ctx.terminal) break;
+        }
+        if (ctx.terminal) break;
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            out_error = "Connection timed out";
+            return false;
+        }
+        const auto rem_us = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now).count();
+        const uint64_t wait_us = static_cast<uint64_t>(std::min<int64_t>(rem_us, 1000000LL));
+        int wr = sd_bus_wait(bus, wait_us);
+        if (wr < 0 && wr != -EINTR) {
+            out_error = "Failed while waiting for NetworkManager activation";
+            return false;
+        }
+        if (wr == 0) {
+            // Re-check property only on idle 1s slice in case ActiveConnection vanished without DEACTIVATED signal
+            uint32_t polled_state = 0;
+            sd_bus_error perr = SD_BUS_ERROR_NULL;
+            if (sd_bus_get_property_trivial(bus, kNmService, ctx.target_path.c_str(), kNmActiveConnIface,
+                                            "State", &perr, 'u', &polled_state) < 0) {
+                sd_bus_error_free(&perr);
+                break;
+            }
+            sd_bus_error_free(&perr);
+            ctx.state = polled_state;
+            if (polled_state == kNmActiveStateActivated) {
+                return true;
+            }
+            if (polled_state == kNmActiveStateDeactivated ||
+                (polled_state == kNmActiveStateDeactivating && ctx.reason != 0)) {
+                break;
+            }
+        }
+    }
+
+    if (ctx.state == kNmActiveStateActivated) {
+        return true;
+    }
+    if (out_error.empty()) {
+        out_error = "Incorrect password or connection timed out";
+    }
+    return false;
+}
+
+} // namespace
+
+std::string wifi_key_mgmt_to_string(WifiKeyMgmt mgmt) {
+    switch (mgmt) {
+        case WifiKeyMgmt::WpaPsk: return "wpa-psk";
+        case WifiKeyMgmt::Sae:    return "sae";
+        case WifiKeyMgmt::None:   return {};
+    }
+    return {};
+}
+
+std::vector<WifiKeyMgmt> wifi_key_mgmt_attempts(bool has_password) {
+    if (!has_password) {
+        return {WifiKeyMgmt::None};
+    }
+    return {WifiKeyMgmt::WpaPsk, WifiKeyMgmt::Sae};
+}
+
+std::string generate_uuid_v4() {
+    std::array<uint8_t, 16> bytes{};
+    bool seeded = false;
+    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        size_t total = 0;
+        while (total < bytes.size()) {
+            ssize_t n = ::read(fd, bytes.data() + total, bytes.size() - total);
+            if (n > 0) total += static_cast<size_t>(n);
+            else if (n < 0 && errno == EINTR) continue;
+            else break;
+        }
+        ::close(fd);
+        seeded = (total == bytes.size());
+    }
+    if (!seeded) {
+        std::random_device rd;
+        std::mt19937_64 gen(rd());
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            bytes[i] = static_cast<uint8_t>(gen() & 0xFFU);
+        }
+    }
+    bytes[6] = static_cast<uint8_t>((bytes[6] & 0x0FU) | 0x40U);
+    bytes[8] = static_cast<uint8_t>((bytes[8] & 0x3FU) | 0x80U);
+
+    char buf[37]{};
+    std::snprintf(buf, sizeof(buf),
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  bytes[0], bytes[1], bytes[2], bytes[3],
+                  bytes[4], bytes[5], bytes[6], bytes[7],
+                  bytes[8], bytes[9], bytes[10], bytes[11],
+                  bytes[12], bytes[13], bytes[14], bytes[15]);
+    return std::string(buf);
+}
+
+bool wifi_permissions_contain_user(const std::vector<std::string>& permissions,
+                                   const std::string& username) {
+    if (username.empty()) return false;
+    const std::string exact_colon = "user:" + username + ":";
+    const std::string exact_bare = "user:" + username;
+    for (const auto& entry : permissions) {
+        if (entry == exact_bare || entry.rfind(exact_colon, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool build_wifi_connection_spec(const std::string& ssid,
+                                bool has_password,
+                                WifiKeyMgmt key_mgmt,
+                                const std::string& username,
+                                WifiConnectionSpec& out_spec,
+                                std::string& out_error,
+                                const std::string& uuid) {
+    out_error.clear();
+    if (ssid.empty()) {
+        out_error = "Network name (SSID) is required.";
+        return false;
+    }
+    if (username.empty() || username.find(':') != std::string::npos) {
+        out_error = "Unable to resolve current user account for per-user Wi-Fi profile.";
+        return false;
+    }
+
+    WifiConnectionSpec spec;
+    spec.id = ssid;
+    spec.uuid = uuid.empty() ? generate_uuid_v4() : uuid;
+    spec.type = "802-11-wireless";
+    spec.permissions = {"user:" + username + ":"};
+    spec.ssid_bytes.assign(ssid.begin(), ssid.end());
+    spec.mode = "infrastructure";
+    if (has_password && key_mgmt != WifiKeyMgmt::None) {
+        spec.has_security = true;
+        spec.key_mgmt = key_mgmt;
+        spec.key_mgmt_str = wifi_key_mgmt_to_string(key_mgmt);
+    } else {
+        spec.has_security = false;
+        spec.key_mgmt = WifiKeyMgmt::None;
+        spec.key_mgmt_str.clear();
+    }
+    spec.ipv4_method = "auto";
+    spec.ipv6_method = "auto";
+    out_spec = std::move(spec);
+    return true;
+}
+
 bool nmcli_connect_wifi(const std::string& ssid,
                         const std::string& password,
                         const std::string& preferred_iface,
@@ -389,88 +918,110 @@ bool nmcli_connect_wifi(const std::string& ssid,
         return false;
     }
 
-    int rc = 1;
-    std::string ifname = preferred_iface;
-    if (ifname.empty()) {
-        std::string devs = run_nmcli({"-t", "-f", "DEVICE,TYPE,STATE", "dev"}, 1500, &rc);
-        std::istringstream dss(devs);
-        std::string line;
-        while (std::getline(dss, line)) {
-            auto cols = split_nmcli_escaped(line);
-            if (cols.size() >= 3 && cols[1] == "wifi" && cols[2] != "unmanaged") {
-                ifname = cols[0];
-                break;
-            }
-        }
-    }
-
-    if (password.empty()) {
-        std::vector<std::string> args = {"--wait", "20", "dev", "wifi", "connect", ssid};
-        if (!ifname.empty()) {
-            args.push_back("ifname");
-            args.push_back(ifname);
-        }
-        std::string res = trim_nm(run_nmcli(args, timeout_ms, &rc));
-        if (rc == 0) return true;
-        out_error = res.empty() ? "Connection failed" : res;
+    const std::string username = resolve_current_username();
+    if (username.empty()) {
+        out_error = "Unable to resolve current user account for Wi-Fi connection.";
         return false;
     }
 
-    // Delete any conflicting saved profiles matching this SSID by name or 802-11-wireless.ssid
-    std::string cons = run_nmcli({"-t", "-f", "UUID,NAME,TYPE", "con", "show"}, 2000, nullptr);
-    std::istringstream css(cons);
-    std::string cline;
-    while (std::getline(css, cline)) {
-        auto cols = split_nmcli_escaped(cline);
-        if (cols.size() < 3 || cols[2] != "802-11-wireless") continue;
-        const std::string& uuid = cols[0];
-        const std::string& cname = cols[1];
-        bool match = (cname == ssid || cname == ("Auto " + ssid));
-        if (!match && !uuid.empty()) {
-            std::string prof_ssid = trim_nm(run_nmcli({"-g", "802-11-wireless.ssid", "con", "show", "uuid", uuid}, 1200, nullptr));
-            if (prof_ssid == ssid) match = true;
-        }
-        if (match && !uuid.empty()) {
-            (void)run_nmcli({"con", "delete", "uuid", uuid}, 2000, nullptr);
-        }
+    sd_bus* bus = nullptr;
+    if (sd_bus_open_system(&bus) < 0 || !bus) {
+        out_error = "NetworkManager system D-Bus is unavailable.";
+        return false;
     }
 
-    if (ifname.empty()) {
+    const std::string device_path = nm_find_wifi_device_path(bus, preferred_iface);
+    if (device_path.empty()) {
+        sd_bus_flush_close_unref(bus);
         out_error = "No wireless adapter found";
         return false;
     }
 
-    // Create explicit NetworkManager connection profile (safe key/value properties — no positional password parsing)
-    std::vector<std::string> add_args = {
-        "con", "add",
-        "type", "wifi",
-        "ifname", ifname,
-        "con-name", ssid,
-        "ssid", ssid,
-        "wifi-sec.key-mgmt", "wpa-psk",
-        "wifi-sec.psk", password
-    };
-    std::string res = trim_nm(run_nmcli(add_args, 4000, &rc));
-    if (rc != 0) {
-        out_error = res.empty() ? "Failed to create Wi-Fi profile" : res;
-        return false;
+    // Delete only per-user conflicting profiles owned by this caller; leave system-wide profiles intact.
+    nm_delete_matching_wifi_profiles(bus, ssid, username);
+
+    const std::vector<WifiKeyMgmt> attempts = wifi_key_mgmt_attempts(!password.empty());
+    for (WifiKeyMgmt km : attempts) {
+        WifiConnectionSpec spec;
+        std::string spec_err;
+        if (!build_wifi_connection_spec(ssid, !password.empty(), km, username, spec, spec_err)) {
+            out_error = spec_err;
+            sd_bus_flush_close_unref(bus);
+            return false;
+        }
+
+        ActiveConnWaitCtx wait_ctx;
+        sd_bus_slot* match_slot = nullptr;
+        const int mr = sd_bus_add_match(
+            bus, &match_slot,
+            "type='signal',sender='org.freedesktop.NetworkManager',"
+            "interface='org.freedesktop.NetworkManager.Connection.Active',"
+            "member='StateChanged'",
+            on_active_conn_state_changed, &wait_ctx);
+        if (mr < 0) {
+            out_error = "Failed to subscribe to NetworkManager activation events.";
+            sd_bus_flush_close_unref(bus);
+            return false;
+        }
+
+        sd_bus_message* call = nullptr;
+        if (build_add_and_activate_message(bus, spec, password, device_path, &call) < 0 || !call) {
+            sd_bus_slot_unref(match_slot);
+            out_error = "Failed to build Wi-Fi D-Bus connection request.";
+            sd_bus_flush_close_unref(bus);
+            return false;
+        }
+
+        sd_bus_error call_err = SD_BUS_ERROR_NULL;
+        sd_bus_message* reply = nullptr;
+        const int cr = sd_bus_call(bus, call, 15000000ULL, &call_err, &reply);
+        sd_bus_message_unref(call);
+
+        if (cr < 0 || !reply) {
+            std::string msg = (call_err.message && *call_err.message) ? call_err.message : "Failed to create Wi-Fi profile";
+            if (reply) sd_bus_message_unref(reply);
+            sd_bus_error_free(&call_err);
+            sd_bus_slot_unref(match_slot);
+            out_error = std::move(msg);
+            continue;
+        }
+
+        const char* settings_cstr = nullptr;
+        const char* active_cstr = nullptr;
+        std::string settings_path;
+        std::string active_path;
+        if (sd_bus_message_read(reply, "oo", &settings_cstr, &active_cstr) >= 0) {
+            if (settings_cstr) settings_path = settings_cstr;
+            if (active_cstr) active_path = active_cstr;
+        }
+        sd_bus_message_unref(reply);
+        sd_bus_error_free(&call_err);
+
+        if (active_path.empty()) {
+            sd_bus_slot_unref(match_slot);
+            if (!settings_path.empty()) nm_delete_connection(bus, settings_path);
+            out_error = "NetworkManager returned an invalid active connection path.";
+            continue;
+        }
+
+        wait_ctx.target_path = active_path;
+        std::string attempt_err;
+        const bool ok = wait_for_active_connection(bus, wait_ctx, timeout_ms, attempt_err);
+        sd_bus_slot_unref(match_slot);
+
+        if (ok) {
+            sd_bus_flush_close_unref(bus);
+            return true;
+        }
+
+        // Remove failed profile before retrying next key-mgmt or returning error
+        if (!settings_path.empty()) {
+            nm_delete_connection(bus, settings_path);
+        }
+        out_error = attempt_err.empty() ? "Incorrect password or connection timed out" : attempt_err;
     }
 
-    res = trim_nm(run_nmcli({"--wait", "25", "con", "up", "id", ssid}, timeout_ms, &rc));
-    if (rc == 0) return true;
-
-    // Retry once with WPA3-Personal (SAE) key-mgmt if AP rejected WPA2-PSK
-    int mod_rc = 1;
-    (void)run_nmcli({"con", "modify", "id", ssid, "wifi-sec.key-mgmt", "sae", "wifi-sec.psk", password}, 2000, &mod_rc);
-    if (mod_rc == 0) {
-        std::string res_sae = trim_nm(run_nmcli({"--wait", "25", "con", "up", "id", ssid}, timeout_ms, &rc));
-        if (rc == 0) return true;
-        if (!res_sae.empty()) res = res_sae;
-    }
-
-    // Remove half-configured broken profile on failed authentication so retry starts clean
-    (void)run_nmcli({"con", "delete", "id", ssid}, 2000, nullptr);
-    out_error = res.empty() ? "Incorrect password or connection timed out" : res;
+    sd_bus_flush_close_unref(bus);
     return false;
 }
 
@@ -682,72 +1233,75 @@ IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wirele
         }
     }
 
-    // 5. Wireless Link / Protocol / Channel / Speed via `iw dev <iface> link` & `info`
+    // 5. Wireless Link / Channel / Speed via NetworkManager sd-bus (Device.Wireless + ActiveAccessPoint)
     if (query_wireless) {
-        int iwrc = 1;
-        std::string iw_raw = run_tool_capture("/usr/sbin/iw", {"dev", device, "link"}, 800, &iwrc);
-        if (iwrc != 0) {
-            iw_raw = run_tool_capture("/sbin/iw", {"dev", device, "link"}, 800, &iwrc);
-        }
-        int freq_mhz = 0;
-        std::string rx_mbps, tx_mbps, proto;
-        if (iwrc == 0) {
-            std::istringstream iwiss(iw_raw);
-            std::string iline;
-            while (std::getline(iwiss, iline)) {
-                const std::string t = trim_nm(iline);
-                if (t.rfind("freq:", 0) == 0) {
-                    try { freq_mhz = std::stoi(trim_nm(t.substr(5))); } catch (...) {}
-                } else if (t.rfind("rx bitrate:", 0) == 0) {
-                    rx_mbps = parse_bitrate_mbps(t);
-                    if (t.find("EHT-MCS") != std::string::npos) proto = "Wi-Fi 7 (802.11be)";
-                    else if (t.find("HE-MCS") != std::string::npos) proto = "Wi-Fi 6 (802.11ax)";
-                    else if (t.find("VHT-MCS") != std::string::npos) proto = "Wi-Fi 5 (802.11ac)";
-                    else if (t.find("MCS") != std::string::npos && proto.empty()) proto = "Wi-Fi 4 (802.11n)";
-                } else if (t.rfind("tx bitrate:", 0) == 0) {
-                    tx_mbps = parse_bitrate_mbps(t);
-                    if (proto.empty()) {
-                        if (t.find("EHT-MCS") != std::string::npos) proto = "Wi-Fi 7 (802.11be)";
-                        else if (t.find("HE-MCS") != std::string::npos) proto = "Wi-Fi 6 (802.11ax)";
-                        else if (t.find("VHT-MCS") != std::string::npos) proto = "Wi-Fi 5 (802.11ac)";
-                        else if (t.find("MCS") != std::string::npos) proto = "Wi-Fi 4 (802.11n)";
+        sd_bus* bus = nullptr;
+        if (sd_bus_open_system(&bus) >= 0 && bus) {
+            const std::string dev_path = nm_find_wifi_device_path(bus, device);
+            if (!dev_path.empty()) {
+                constexpr const char* kNmWirelessIface = "org.freedesktop.NetworkManager.Device.Wireless";
+                constexpr const char* kNmApIface = "org.freedesktop.NetworkManager.AccessPoint";
+
+                uint32_t dev_bitrate_kbps = 0;
+                sd_bus_error berr = SD_BUS_ERROR_NULL;
+                (void)sd_bus_get_property_trivial(bus, kNmService, dev_path.c_str(),
+                                                  kNmWirelessIface, "Bitrate",
+                                                  &berr, 'u', &dev_bitrate_kbps);
+                sd_bus_error_free(&berr);
+
+                std::string ap_path;
+                sd_bus_error aperr = SD_BUS_ERROR_NULL;
+                sd_bus_message* ap_reply = nullptr;
+                if (sd_bus_get_property(bus, kNmService, dev_path.c_str(),
+                                        kNmWirelessIface, "ActiveAccessPoint",
+                                        &aperr, &ap_reply, "o") >= 0 && ap_reply) {
+                    const char* ap_cstr = nullptr;
+                    if (sd_bus_message_read_basic(ap_reply, 'o', &ap_cstr) >= 0 && ap_cstr) {
+                        ap_path = ap_cstr;
+                    }
+                }
+                if (ap_reply) sd_bus_message_unref(ap_reply);
+                sd_bus_error_free(&aperr);
+
+                uint32_t freq_mhz = 0;
+                uint8_t strength_pct = 0;
+                uint32_t ap_max_bitrate_kbps = 0;
+                if (!ap_path.empty() && ap_path != "/") {
+                    sd_bus_error ferr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "Frequency",
+                                                      &ferr, 'u', &freq_mhz);
+                    sd_bus_error_free(&ferr);
+
+                    sd_bus_error sterr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "Strength",
+                                                      &sterr, 'y', &strength_pct);
+                    sd_bus_error_free(&sterr);
+                    (void)strength_pct;
+
+                    sd_bus_error merr = SD_BUS_ERROR_NULL;
+                    (void)sd_bus_get_property_trivial(bus, kNmService, ap_path.c_str(),
+                                                      kNmApIface, "MaxBitrate",
+                                                      &merr, 'u', &ap_max_bitrate_kbps);
+                    sd_bus_error_free(&merr);
+                }
+
+                if (freq_mhz > 0) {
+                    details.band_channel = format_band_channel(static_cast<int>(freq_mhz), 0);
+                }
+                const uint32_t eff_kbps = (dev_bitrate_kbps > 0) ? dev_bitrate_kbps : ap_max_bitrate_kbps;
+                if (eff_kbps > 0) {
+                    const uint32_t mbps = (eff_kbps + 500U) / 1000U;
+                    if (mbps > 0) {
+                        details.link_speed = std::to_string(mbps) + " (Mbps)";
                     }
                 }
             }
+            sd_bus_flush_close_unref(bus);
         }
-        int chan_hint = 0;
-        if (freq_mhz <= 0) {
-            int irc = 1;
-            std::string info_raw = run_tool_capture("/usr/sbin/iw", {"dev", device, "info"}, 700, &irc);
-            if (irc == 0) {
-                std::istringstream iiss(info_raw);
-                std::string line2;
-                while (std::getline(iiss, line2)) {
-                    const std::string t = trim_nm(line2);
-                    if (t.rfind("channel ", 0) == 0) {
-                        // channel 149 (5745 MHz)
-                        std::istringstream cs(t.substr(8));
-                        cs >> chan_hint;
-                        const auto paren = t.find('(');
-                        if (paren != std::string::npos) {
-                            try { freq_mhz = std::stoi(t.substr(paren + 1)); } catch (...) {}
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        details.band_channel = format_band_channel(freq_mhz, chan_hint);
-        if (proto.empty() && freq_mhz > 0) {
-            proto = (freq_mhz >= 5000) ? "802.11a" : "802.11g/n";
-        }
-        details.protocol = proto;
-        if (!rx_mbps.empty() && !tx_mbps.empty()) {
-            details.link_speed = rx_mbps + "/" + tx_mbps + " (Mbps)";
-        } else if (!rx_mbps.empty() || !tx_mbps.empty()) {
-            const std::string s = rx_mbps.empty() ? tx_mbps : rx_mbps;
-            details.link_speed = s + " (Mbps)";
-        }
+        // NetworkManager D-Bus does not report PHY protocol generation (802.11ac/ax); leave empty.
+        details.protocol.clear();
     }
 
     return details;

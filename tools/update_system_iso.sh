@@ -73,7 +73,6 @@ CORE_BINARIES=(
     "tinexus-wallpaper"
     "tinexus-hardware-probe"
     "tinexus-lock"
-    "tinexus-switch-login"
     "tinexus-terminal"
     "tinexus-serviced"
     "tinexus-ipcd"
@@ -87,7 +86,7 @@ CORE_BINARIES=(
     "tinexus-calc"
 )
 
-for stale_b in tinexus-store tinexus-app-installer tinexus-clipboard tinexus-drm-info tinexus-iso tinexus-pkg tinexus-displayd tinexus-login tinexus-liveusb tinexus-release tinexus-indexerd; do
+for stale_b in tinexus-store tinexus-app-installer tinexus-clipboard tinexus-drm-info tinexus-iso tinexus-pkg tinexus-displayd tinexus-login tinexus-liveusb tinexus-release tinexus-indexerd tinexus-switch-login; do
     rm -f "/mnt/rootfs/usr/bin/$stale_b" 2>/dev/null || true
 done
 rm -f /mnt/rootfs/usr/share/applications/tinexus-store.desktop /mnt/rootfs/usr/share/applications/tinexus-app-installer.desktop 2>/dev/null || true
@@ -104,10 +103,6 @@ for b in "${CORE_BINARIES[@]}"; do
     chmod 755 "/mnt/rootfs/usr/bin/$b"
     chroot /mnt/rootfs /usr/bin/strip "/usr/bin/$b" 2>/dev/null || true
 done
-if [ -f "/mnt/rootfs/usr/bin/tinexus-switch-login" ]; then
-    chown root:root /mnt/rootfs/usr/bin/tinexus-switch-login
-    chmod 4755 /mnt/rootfs/usr/bin/tinexus-switch-login
-fi
 
 LIB_SRC_DIR="$RELEASE_OUT_DIR/lib"
 if ! ls "$LIB_SRC_DIR"/libtinexus_common.so* >/dev/null 2>&1; then
@@ -342,20 +337,27 @@ if [ -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf ]; then
     mkdir -p /mnt/rootfs/etc/dbus-1/system.d
     cp -f "$PROJECT_DIR"/data/dbus/io.tinexus.shell.Supervisor.conf /mnt/rootfs/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf
 fi
-if [ -f "$PROJECT_DIR"/data/pam/tinexus-session ]; then
-    mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f "$PROJECT_DIR"/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
-    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
-fi
-if [ -f "$PROJECT_DIR"/data/pam/tinexus-lock ]; then
-    mkdir -p /mnt/rootfs/etc/pam.d
-    cp -f "$PROJECT_DIR"/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
-    chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
-fi
+mkdir -p /mnt/rootfs/etc/pam.d
+for pam_file in tinexus-session tinexus-lock greetd; do
+    if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
+        cp -f "$PROJECT_DIR/data/pam/$pam_file" "/mnt/rootfs/etc/pam.d/$pam_file"
+        chmod 0644 "/mnt/rootfs/etc/pam.d/$pam_file"
+    fi
+done
 rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/tools/tinexus-session-prep ]; then
     cp -f "$PROJECT_DIR"/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
+fi
+if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tinexus
+    tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > /mnt/rootfs/usr/lib/tinexus/load-env.sh
+    chmod 0755 /mnt/rootfs/usr/lib/tinexus/load-env.sh
+fi
+if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tmpfiles.d
+    tr -d '\r' < "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" > /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+    chmod 0644 /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
 fi
 for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
     if [ -f "$PROJECT_DIR/tools/$sess_bin" ]; then
@@ -482,11 +484,7 @@ if [ -f "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf ]; then
     chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
 fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then
-    mkdir -p /mnt/rootfs/etc/sysctl.d
-    cp -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-    chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-fi
+rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
 rm -f /mnt/rootfs/etc/sysctl.d/20-quiet-printk.conf 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/data/sysctl/90-quiet-printk.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d
@@ -501,9 +499,18 @@ if [ -f "$PROJECT_DIR"/data/systemd/10-quiet-console.conf ]; then
     tr -d '\r' < "$PROJECT_DIR"/data/systemd/10-quiet-console.conf > /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
     chmod 0644 /mnt/rootfs/etc/systemd/system.conf.d/10-quiet-console.conf
 fi
-if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
-    printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+if [ -f /mnt/rootfs/etc/environment ]; then
+    sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
 fi
+for raw_bin in /usr/sbin/dhclient /usr/sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /usr/sbin/iw /usr/bin/busybox; do
+    if [ -f "/mnt/rootfs$raw_bin" ] && [ ! -L "/mnt/rootfs$raw_bin" ]; then
+        chroot /mnt/rootfs setcap -r "$raw_bin" 2>/dev/null || true
+    fi
+done
+if [ -d /mnt/rootfs/var/lib/dhcp ]; then
+    chmod 0755 /mnt/rootfs/var/lib/dhcp
+fi
+rm -f /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
 if [ -f "$PROJECT_DIR"/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
     chroot /mnt/rootfs /bin/bash -c '
         if [ ! -e /usr/bin/bwrap.real ] && ! dpkg-divert --list /usr/bin/bwrap | grep -q bwrap.real; then
@@ -528,9 +535,13 @@ cat > /mnt/rootfs/etc/NetworkManager/conf.d/10-tinexus-managed.conf << 'EOF_NM_M
 unmanaged-devices=none
 EOF_NM_MAN
 printf 'usbnet\ncdc_ether\ncdc_ncm\ncdc_eem\nrndis_host\nipheth\n' > /mnt/rootfs/etc/modules-load.d/tinexus-usbnet.conf
-if [ -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules ]; then
+if [ -d "$PROJECT_DIR"/data/polkit ]; then
     mkdir -p /mnt/rootfs/etc/polkit-1/rules.d
-    cp -f "$PROJECT_DIR"/data/polkit/50-tinexus-power.rules /mnt/rootfs/etc/polkit-1/rules.d/50-tinexus-power.rules
+    for prule in "$PROJECT_DIR"/data/polkit/*.rules; do
+        [ -f "$prule" ] || continue
+        tr -d '\r' < "$prule" > "/mnt/rootfs/etc/polkit-1/rules.d/$(basename "$prule")"
+        chmod 0644 "/mnt/rootfs/etc/polkit-1/rules.d/$(basename "$prule")"
+    done
 fi
 if [ -f "$PROJECT_DIR"/data/polkit/io.tinexus.users.policy ]; then
     mkdir -p /mnt/rootfs/usr/share/polkit-1/actions
@@ -687,6 +698,45 @@ ls -lh /mnt/rootfs/usr/bin/tinexus-settings \
        /mnt/rootfs/usr/bin/tinexus-calc \
        /mnt/rootfs/usr/bin/tinexus-files \
        /mnt/rootfs/usr/bin/tinexus-desktop
+
+echo "[INFO] Running pre-pack security verification inside mounted rootfs..."
+chroot /mnt/rootfs /bin/bash -c '
+    echo "=== pre-pack: tinexus-switch-login ==="
+    if ls -la /usr/bin/tinexus-switch-login 2>&1; then
+        echo "[FATAL] /usr/bin/tinexus-switch-login still exists in rootfs!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: getcap -r /usr ==="
+    caps_out="$(getcap -r /usr 2>/dev/null || true)"
+    printf "%s\n" "$caps_out"
+    if printf "%s\n" "$caps_out" | grep -qE "/(ip|iw|dhclient|wpa_supplicant|busybox)([[:space:]]|$)"; then
+        echo "[FATAL] Unexpected file capabilities on network/busybox binaries!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: /etc/pam.d/tinexus-session ==="
+    cat /etc/pam.d/tinexus-session
+    if grep -q "pam_permit" /etc/pam.d/tinexus-session; then
+        echo "[FATAL] pam_permit found in /etc/pam.d/tinexus-session!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: sysctl userns/apparmor ==="
+    ls /etc/sysctl.d /usr/lib/sysctl.d 2>/dev/null | grep -i -E "userns|apparmor" || echo "(none)"
+    echo "=== pre-pack: /etc/polkit-1/rules.d/50-tinexus-network.rules ==="
+    cat /etc/polkit-1/rules.d/50-tinexus-network.rules
+    if grep -q "settings.modify.system" /etc/polkit-1/rules.d/50-tinexus-network.rules; then
+        echo "[FATAL] settings.modify.system present in 50-tinexus-network.rules!" >&2
+        exit 1
+    fi
+    echo "=== pre-pack: GLYCIN_NO_SANDBOX in /etc/environment ==="
+    if grep -n GLYCIN_NO_SANDBOX /etc/environment 2>/dev/null; then
+        echo "[FATAL] GLYCIN_NO_SANDBOX found in /etc/environment!" >&2
+        exit 1
+    else
+        echo "(empty)"
+    fi
+    echo "=== pre-pack: load-env.sh and tmpfiles.d/tinexus.conf ==="
+    ls -la /usr/lib/tinexus/load-env.sh /usr/lib/tmpfiles.d/tinexus.conf
+'
 
 echo "[INFO] Unmounting chroot bind mounts before squashfs..."
 umount -l /mnt/rootfs/mnt/rootfs/workspace 2>/dev/null || true

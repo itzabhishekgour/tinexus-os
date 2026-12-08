@@ -227,14 +227,10 @@ public:
         log::info("[Backend] Initializing 4-tier wlroots backend + renderer pipeline (execv fallback enabled)...");
 
         const std::string user_tier_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/fallback_tier";
-        const std::string sys_tier_path = "/run/tinexus/fallback_tier";
 
         auto clear_fallback_tier = [&]() {
             std::error_code ec;
             std::filesystem::remove(user_tier_path, ec);
-            if (::geteuid() == 0) {
-                std::filesystem::remove(sys_tier_path, ec);
-            }
         };
 
         auto read_fallback_tier = [&]() -> int {
@@ -641,19 +637,15 @@ public:
             log::info("[Renderer] wlroots active renderer: Hardware Autocreated (GLES2/Vulkan)");
         }
 
-        // Publish live active renderer state to runtime dir and /run/tinexus/renderer so UI profilers
+        // Publish live active renderer state to runtime dir so UI profilers
         // (About Tinexus, Settings, Monitor) can authoritatively read live compositor state
         try {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
+            clear_user_runtime_env_keys({"DISPLAY", "WAYLAND_DISPLAY"});
             std::string run_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/renderer";
             std::ofstream rf(run_path);
             if (rf.is_open()) {
                 rf << active_renderer_str << "\n";
-            }
-            std::filesystem::create_directories("/run/tinexus");
-            std::ofstream rf_legacy("/run/tinexus/renderer");
-            if (rf_legacy.is_open()) {
-                rf_legacy << active_renderer_str << "\n";
             }
             const std::string gpu_label = (active_renderer_str == "pixman")
                 ? "Pixman Software Rasterizer"
@@ -661,18 +653,17 @@ public:
             if (!gpu_label.empty()) {
                 std::ofstream gf(tinexus::common::RuntimePaths::get_runtime_dir() + "/gpu");
                 if (gf.is_open()) gf << gpu_label << "\n";
-                std::ofstream gf_legacy("/run/tinexus/gpu");
-                if (gf_legacy.is_open()) gf_legacy << gpu_label << "\n";
             }
+            const std::string safe_mode_path =
+                tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode";
             if (active_renderer_str == "pixman") {
-                std::ofstream sf("/run/tinexus/safe_graphics_mode");
+                std::ofstream sf(safe_mode_path);
                 if (sf.is_open()) {
                     sf << "1\n";
                 }
             } else {
                 std::error_code ec;
-                std::filesystem::remove("/run/tinexus/safe_graphics_mode", ec);
-                std::filesystem::remove(tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode", ec);
+                std::filesystem::remove(safe_mode_path, ec);
             }
         } catch (...) {}
 
@@ -3541,16 +3532,84 @@ private:
         return out;
     }
 
+    static void write_user_runtime_env_atomic(const std::vector<std::string>& lines) {
+        if (!tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+            return;
+        }
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        const std::string tmp_path = env_path + ".tmp";
+        int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) return;
+
+        std::string payload;
+        for (const auto& l : lines) {
+            payload += l;
+            payload += '\n';
+        }
+        size_t written = 0;
+        bool ok = true;
+        while (written < payload.size()) {
+            ssize_t n = ::write(fd, payload.data() + written, payload.size() - written);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += static_cast<size_t>(n);
+        }
+        if (ok) {
+            ::fchmod(fd, 0600);
+            ::fsync(fd);
+        }
+        ::close(fd);
+        std::error_code ec;
+        if (ok) {
+            std::filesystem::rename(tmp_path, env_path, ec);
+            if (ec) {
+                std::filesystem::remove(tmp_path, ec);
+            }
+        } else {
+            std::filesystem::remove(tmp_path, ec);
+        }
+    }
+
+    static void clear_user_runtime_env_keys(const std::vector<std::string>& keys_to_drop) {
+        const std::string env_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
+        std::error_code ec;
+        if (!std::filesystem::exists(env_path, ec)) return;
+        std::vector<std::string> lines;
+        std::ifstream in(env_path);
+        if (!in.is_open()) return;
+        std::string line;
+        bool changed = false;
+        while (std::getline(in, line)) {
+            bool drop = false;
+            for (const auto& k : keys_to_drop) {
+                if (line.rfind(k + "=", 0) == 0) {
+                    drop = true;
+                    changed = true;
+                    break;
+                }
+            }
+            if (!drop) lines.push_back(line);
+        }
+        in.close();
+        if (changed) {
+            write_user_runtime_env_atomic(lines);
+        }
+    }
+
     void propagate_display_env(const char* display_name) {
         if (!display_name || !*display_name) return;
         setenv("DISPLAY", display_name, 1);
         log::info("[XWayland] DISPLAY set to '{}' in compositor process.", display_name);
 
-        // 1. Atomically update /run/tinexus/env
+        // 1. Atomically update per-user $XDG_RUNTIME_DIR/tinexus/env (mode 0600)
         try {
-            std::filesystem::create_directories("/run/tinexus");
+            tinexus::common::RuntimePaths::ensure_runtime_dir();
+            const std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
             std::vector<std::string> lines;
-            std::ifstream in("/run/tinexus/env");
+            std::ifstream in(user_env);
             if (in.is_open()) {
                 std::string line;
                 while (std::getline(in, line)) {
@@ -3561,34 +3620,11 @@ private:
                 in.close();
             }
             lines.push_back(std::string("DISPLAY=") + display_name);
-
-            std::string tmp_path = "/run/tinexus/env.tmp";
-            std::ofstream out(tmp_path);
-            if (out.is_open()) {
-                for (const auto& l : lines) {
-                    out << l << "\n";
-                }
-                out.flush();
-                out.close();
-                int fd = open(tmp_path.c_str(), O_RDONLY);
-                if (fd >= 0) {
-                    fsync(fd);
-                    close(fd);
-                }
-                std::filesystem::rename(tmp_path, "/run/tinexus/env");
-                log::info("[XWayland] Propagated DISPLAY='{}' to /run/tinexus/env", display_name);
-            }
+            write_user_runtime_env_atomic(lines);
+            log::info("[XWayland] Propagated DISPLAY='{}' to {}", display_name, user_env);
         } catch (const std::exception& e) {
-            log::warn("[XWayland] Failed to write DISPLAY to /run/tinexus/env: {}", e.what());
+            log::warn("[XWayland] Failed to write DISPLAY to user runtime env: {}", e.what());
         }
-
-        try {
-            std::string user_env = tinexus::common::RuntimePaths::get_runtime_dir() + "/env";
-            std::ofstream uout(user_env, std::ios::app);
-            if (uout.is_open()) {
-                uout << "DISPLAY=" << display_name << "\n";
-            }
-        } catch (...) {}
 
         // 2. Propagate to systemd user manager via sd_bus SetEnvironment
         sd_bus* bus = nullptr;
@@ -4491,9 +4527,9 @@ private:
         bool signaled = false;
 
         // 1. First attempt to signal running launcher instance via local socket
-        std::vector<std::string> candidates;
-        candidates.push_back(tinexus::common::RuntimePaths::get_user_runtime_dir() + "/tinexus-launcher-single");
-        candidates.push_back("/tmp/tinexus-launcher-single");
+        const std::vector<std::string> candidates = {
+            tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single",
+        };
 
         for (const auto& sock_path : candidates) {
             int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -4873,7 +4909,7 @@ private:
     }
 
     static void signal_boot_splash_handover() noexcept {
-        for (const char* pid_path : {"/run/tinexus-splash.pid", "/tmp/tinexus-splash.pid"}) {
+        for (const char* pid_path : {"/run/tinexus-splash.pid", "/run/tinexus-splash/splash.pid"}) {
             std::ifstream pf(pid_path);
             if (!pf.is_open()) continue;
             pid_t pid = 0;
@@ -5335,7 +5371,6 @@ private:
         TinexusOutput::publish_primary_display_state(get_primary_output());
         try {
             tinexus::common::RuntimePaths::ensure_runtime_dir();
-            std::filesystem::create_directories("/run/tinexus");
             const std::string user_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
             auto write_outputs = [&](const std::string& path) {
                 std::ofstream out(path);
@@ -5420,7 +5455,6 @@ private:
                 out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
             };
             write_outputs(user_path);
-            write_outputs("/run/tinexus/outputs");
         } catch (...) {}
     }
 

@@ -22,6 +22,7 @@
 #include "ipcd/protocol/display_protocol.hpp"
 
 #include <QtCore/QProcess>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QUrl>
@@ -2476,8 +2477,25 @@ void ShellBridge::launchApp(const QString& execCmd) {
     if (!env.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")) || env.value(QStringLiteral("QT_QPA_PLATFORMTHEME")).isEmpty()) {
         env.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("qt5ct"));
     }
-    if (!fs::exists("/run/tinexus/safe_graphics_mode")) {
+    if (!fs::exists(tinexus::common::RuntimePaths::get_runtime_dir() + "/safe_graphics_mode")) {
         env.remove(QStringLiteral("LIBGL_ALWAYS_SOFTWARE"));
+    }
+    if (!env.contains(QStringLiteral("DISPLAY")) || !env.contains(QStringLiteral("WAYLAND_DISPLAY"))) {
+        QFile envFile(QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/env"));
+        if (envFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            while (!envFile.atEnd()) {
+                QByteArray line = envFile.readLine().trimmed();
+                if (line.isEmpty() || line.startsWith('#')) continue;
+                const qsizetype eq = line.indexOf('=');
+                if (eq > 0) {
+                    QString k = QString::fromUtf8(line.left(eq));
+                    QString v = QString::fromUtf8(line.mid(eq + 1));
+                    if (!env.contains(k)) {
+                        env.insert(k, v);
+                    }
+                }
+            }
+        }
     }
     QString pathEnv = env.value(QStringLiteral("PATH"));
     if (pathEnv.isEmpty()) {
@@ -2540,7 +2558,8 @@ void ShellBridge::toggleLauncher() {
 void ShellBridge::onNotchCenterClicked() {
     tinexus::log::info("[Shell] Apps/Launcher trigger clicked -> toggling launcher");
     QLocalSocket socket;
-    socket.connectToServer(QStringLiteral("tinexus-launcher-single"));
+    socket.connectToServer(QString::fromStdString(
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single"));
     if (socket.waitForConnected(250)) {
         socket.write("toggle\n");
         socket.waitForBytesWritten(250);

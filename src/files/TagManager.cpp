@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "files/TagManager.hpp"
 #include "common/logger.hpp"
+#include "common/RuntimePaths.hpp"
 #include <fstream>
 #include <sstream>
 #include <cstdlib>
@@ -41,8 +42,14 @@ TagColor TagManager::tag_color(const std::string& tag_name) {
 
 std::filesystem::path TagManager::config_file_path() const {
     const char* xdg_config = std::getenv("XDG_CONFIG_HOME");
-    std::filesystem::path base = (xdg_config && *xdg_config) ? std::filesystem::path(xdg_config)
-                                                            : (std::filesystem::path(std::getenv("HOME") ? std::getenv("HOME") : "/home/tinexus") / ".config");
+    std::filesystem::path base;
+    if (xdg_config && *xdg_config) {
+        base = std::filesystem::path(xdg_config);
+    } else {
+        const std::string home = tinexus::common::RuntimePaths::get_home_dir();
+        if (home.empty()) return {};
+        base = std::filesystem::path(home) / ".config";
+    }
     return base / "tinexus" / "tags.json";
 }
 
@@ -79,6 +86,7 @@ void TagManager::remove_tag(const std::filesystem::path& path) {
 void TagManager::load() {
     m_path_to_tag.clear();
     auto conf = config_file_path();
+    if (conf.empty()) return;
     std::error_code ec;
     if (!std::filesystem::exists(conf, ec)) {
         return;
@@ -114,6 +122,7 @@ void TagManager::load() {
 
 void TagManager::save() const {
     auto conf = config_file_path();
+    if (conf.empty()) return;
     std::error_code ec;
     std::filesystem::create_directories(conf.parent_path(), ec);
 

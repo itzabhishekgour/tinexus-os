@@ -2,8 +2,18 @@
 #include "session/env_bootstrap.hpp"
 #include "common/logger.hpp"
 #include <cstdlib>
+#include <sys/vfs.h>
 
 namespace tinexus::session {
+
+bool is_overlayfs_root() noexcept {
+    struct statfs st{};
+    if (::statfs("/", &st) != 0) {
+        return false;
+    }
+    constexpr unsigned long kOverlayFsSuperMagic = 0x794c7630UL;
+    return static_cast<unsigned long>(st.f_type) == kOverlayFsSuperMagic;
+}
 
 EnvironmentBootstrapper& EnvironmentBootstrapper::instance() noexcept {
     static EnvironmentBootstrapper s_instance;
@@ -16,14 +26,17 @@ bool EnvironmentBootstrapper::bootstrap_environment() {
 
 std::unordered_map<std::string, std::string> EnvironmentBootstrapper::get_environment_map() const {
     const char* cur_wl = std::getenv("WAYLAND_DISPLAY");
-    return {
+    std::unordered_map<std::string, std::string> env = {
         {"XDG_SESSION_TYPE", "wayland"},
         {"XDG_CURRENT_DESKTOP", "Tinexus:wlroots"},
         {"DESKTOP_SESSION", "tinexus"},
-        {"GLYCIN_NO_SANDBOX", "1"},
         {"QT_QPA_PLATFORMTHEME", "qt5ct"},
         {"WAYLAND_DISPLAY", (cur_wl && *cur_wl) ? cur_wl : "wayland-0"}
     };
+    if (is_overlayfs_root()) {
+        env.emplace("GLYCIN_NO_SANDBOX", "1");
+    }
+    return env;
 }
 
 void EnvironmentBootstrapper::print_environment() const {
@@ -45,7 +58,11 @@ bool EnvBootstrap::apply_environment() {
     }
     setenv("XDG_SESSION_CLASS", "user", 1);
     setenv("XDG_SESSION_DESKTOP", "tinexus", 1);
-    setenv("GLYCIN_NO_SANDBOX", "1", 1);
+    if (is_overlayfs_root()) {
+        setenv("GLYCIN_NO_SANDBOX", "1", 1);
+    } else {
+        unsetenv("GLYCIN_NO_SANDBOX");
+    }
     setenv("QT_QPA_PLATFORMTHEME", "qt5ct", 0);
 
     log::info("EnvBootstrap: Environment exported (XDG_SESSION_TYPE=wayland, XDG_CURRENT_DESKTOP=Tinexus:wlroots)");

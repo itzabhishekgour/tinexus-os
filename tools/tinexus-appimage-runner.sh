@@ -26,10 +26,14 @@ if [ "$REPLY" != "y" ] && [ "$REPLY" != "Y" ]; then
     exit 1
 fi
 
-# 2. XDG_RUNTIME_DIR Fallback
-if [ -z "$XDG_RUNTIME_DIR" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
-    export XDG_RUNTIME_DIR="/tmp"
-    echo "[tx-appimage] XDG_RUNTIME_DIR missing or invalid. Falling back to /tmp"
+# 2. XDG_RUNTIME_DIR Validation (never fall back to shared /tmp)
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+    XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    export XDG_RUNTIME_DIR
+    if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+        echo "[tx-appimage] ERROR: Runtime directory '$XDG_RUNTIME_DIR' does not exist (refusing /tmp fallback)." >&2
+        exit 1
+    fi
 fi
 
 # Check if FUSE is available

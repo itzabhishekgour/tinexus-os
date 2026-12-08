@@ -51,37 +51,31 @@ int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("launcher");
     tinexus::log::info("tinexus-launcher starting (Qt6)...");
 
-    const QString socketName = QStringLiteral("tinexus-launcher-single");
-
     tinexus::common::RuntimePaths::ensure_runtime_dir();
     if (!qEnvironmentVariableIsSet("XDG_RUNTIME_DIR") || qEnvironmentVariable("XDG_RUNTIME_DIR").isEmpty()) {
         qputenv("XDG_RUNTIME_DIR", QByteArray::fromStdString(tinexus::common::RuntimePaths::get_user_runtime_dir()));
     }
+    const std::string socketPathStr =
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single";
+    const QString socketName = QString::fromStdString(socketPathStr);
+
     std::string lock_path = tinexus::common::RuntimePaths::get_app_lock_path("tinexus-launcher");
     int lock_fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock_fd >= 0) {
         int res = ::flock(lock_fd, LOCK_EX | LOCK_NB);
         if (res != 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
             // Existing primary instance is running -> signal it via UNIX domain socket and exit
-            std::vector<std::string> sock_candidates = {
-                tinexus::common::RuntimePaths::get_user_runtime_dir() + "/tinexus-launcher-single",
-                tinexus::common::RuntimePaths::get_runtime_dir() + "/tinexus-launcher-single"
-            };
-            for (const auto& sock_path : sock_candidates) {
-                int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-                if (s >= 0) {
-                    struct sockaddr_un addr{};
-                    addr.sun_family = AF_UNIX;
-                    std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
-                    if (::connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                        const char* msg = "toggle\n";
-                        ssize_t wres = ::write(s, msg, std::strlen(msg));
-                        (void)wres;
-                        ::close(s);
-                        break;
-                    }
-                    ::close(s);
+            int s = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (s >= 0) {
+                struct sockaddr_un addr{};
+                addr.sun_family = AF_UNIX;
+                std::strncpy(addr.sun_path, socketPathStr.c_str(), sizeof(addr.sun_path) - 1);
+                if (::connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                    const char* msg = "toggle\n";
+                    ssize_t wres = ::write(s, msg, std::strlen(msg));
+                    (void)wres;
                 }
+                ::close(s);
             }
             ::close(lock_fd);
             tinexus::log::info("[Launcher] Existing instance detected via flock; sent toggle request and exiting.");

@@ -109,21 +109,36 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
             }
         }
 
-        // 1. Resolve target user identity (defaults to tinexus: 1000:1000)
-        uid_t target_uid = 1000;
-        gid_t target_gid = 1000;
-        std::string home_dir = "/home/tinexus";
-        std::string user_name = "tinexus";
+        // 1. Resolve target user identity from current session user (falls back with warning only if getpwuid_r fails)
+        uid_t target_uid = ::getuid();
+        gid_t target_gid = ::getgid();
+        std::string home_dir;
+        std::string user_name;
 
-        struct passwd* pw = getpwnam("tinexus");
-        if (!pw) {
-            pw = getpwuid(1000);
-        }
-        if (pw) {
+        struct passwd pwd{};
+        struct passwd* pw = nullptr;
+        char pw_buf[4096]{};
+        if (::getpwuid_r(target_uid, &pwd, pw_buf, sizeof(pw_buf), &pw) == 0 && pw) {
             target_uid = pw->pw_uid;
             target_gid = pw->pw_gid;
             if (pw->pw_dir && pw->pw_dir[0] != '\0') home_dir = pw->pw_dir;
             if (pw->pw_name && pw->pw_name[0] != '\0') user_name = pw->pw_name;
+        } else {
+            log::warn("LaunchAuthority: getpwuid_r({}) failed; falling back to legacy defaults",
+                      static_cast<unsigned>(target_uid));
+            target_uid = 1000;
+            target_gid = 1000;
+            home_dir = "/home/tinexus";
+            user_name = "tinexus";
+        }
+        if (home_dir.empty()) {
+            const char* env_home = std::getenv("HOME");
+            home_dir = (env_home && *env_home != '\0') ? std::string(env_home)
+                                                       : ("/home/" + (user_name.empty() ? std::string("user") : user_name));
+        }
+        if (user_name.empty()) {
+            const char* env_user = std::getenv("USER");
+            user_name = (env_user && *env_user != '\0') ? std::string(env_user) : std::to_string(target_uid);
         }
 
         std::string runtime_dir = "/run/user/" + std::to_string(target_uid);
@@ -207,7 +222,7 @@ pid_t LaunchAuthority::execute_action(const ActionRequest& req) {
 #endif
 
         // 4. Strict Privilege Drop Sequence (One-way, only if running as root)
-        if (getuid() == 0) {
+        if (::getuid() == 0 || ::geteuid() == 0) {
             // Clear root supplementary groups (Security Critical)
             if (setgroups(0, nullptr) != 0) {
                 log::error("LaunchAuthority: FATAL: setgroups failed");

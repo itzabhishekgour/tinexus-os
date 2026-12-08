@@ -176,6 +176,22 @@ if [ -f "$PROJECT_DIR/tools/tinexus-session-prep" ]; then
     cp -L "$PROJECT_DIR/tools/tinexus-session-prep" "$CORE_DIR/usr/bin/tinexus-session-prep"
     chmod 0755 "$CORE_DIR/usr/bin/tinexus-session-prep"
 fi
+for sess_bin in tinexus-greeter-comp tinexus-greeter-start tinexus-session-start; do
+    if [ -f "$PROJECT_DIR/tools/$sess_bin" ]; then
+        tr -d '\r' < "$PROJECT_DIR/tools/$sess_bin" > "$CORE_DIR/usr/bin/$sess_bin"
+        chmod 0755 "$CORE_DIR/usr/bin/$sess_bin"
+    fi
+done
+if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+    mkdir -p "$CORE_DIR/usr/lib/tinexus"
+    tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$CORE_DIR/usr/lib/tinexus/load-env.sh"
+    chmod 0755 "$CORE_DIR/usr/lib/tinexus/load-env.sh"
+fi
+if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+    mkdir -p "$CORE_DIR/usr/lib/tmpfiles.d"
+    tr -d '\r' < "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" > "$CORE_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+    chmod 0644 "$CORE_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+fi
 [ -f "$CORE_DIR/usr/bin/tinexus-serviced" ] || fatal "tinexus-serviced missing from $BIN_DIR"
 
 # Copy shared libraries
@@ -223,6 +239,19 @@ set -e
 if [ "$1" = "configure" ]; then
     if command -v ldconfig >/dev/null 2>&1; then
         ldconfig
+    fi
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create tinexus.conf >/dev/null 2>&1 || true
+    fi
+    if command -v setcap >/dev/null 2>&1; then
+        for net_bin in /usr/sbin/dhclient /usr/sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /usr/sbin/iw /usr/bin/busybox; do
+            if [ -f "$net_bin" ]; then
+                setcap -r "$net_bin" >/dev/null 2>&1 || true
+            fi
+        done
+    fi
+    if [ -d /var/lib/dhcp ]; then
+        chmod 0755 /var/lib/dhcp >/dev/null 2>&1 || true
     fi
 fi
 exit 0
@@ -336,12 +365,9 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy desktop shell and session binaries
-for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-switch-login tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
     stage_bin "$b" "$DESK_DIR/usr/bin"
 done
-if [ -f "$DESK_DIR/usr/bin/tinexus-switch-login" ]; then
-    chmod 4755 "$DESK_DIR/usr/bin/tinexus-switch-login"
-fi
 
 # Copy desktop shell QML components
 for comp in common dock shell launcher lock polkit-agent screencast-chooser; do
@@ -438,32 +464,12 @@ if [ -d "$PROJECT_DIR/assets/sounds" ]; then
     cp -L "$PROJECT_DIR"/assets/sounds/* "$DESK_DIR/usr/share/sounds/tinexus/" 2>/dev/null || true
 fi
 
-# PAM configuration for tinexus-lock (real pam_unix authentication via common-auth)
-if [ -f "$PROJECT_DIR/data/pam/tinexus-lock" ]; then
-    cp -f "$PROJECT_DIR/data/pam/tinexus-lock" "$DESK_DIR/etc/pam.d/tinexus-lock"
-else
-    cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-lock"
-#%PAM-1.0
-@include common-auth
-auth      optional   pam_gnome_keyring.so
-@include common-account
-@include common-password
-@include common-session
-EOF
-fi
-chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-lock"
-
-cat << 'EOF' > "$DESK_DIR/etc/pam.d/tinexus-session"
-#%PAM-1.0
-auth      optional   pam_gnome_keyring.so
-auth      sufficient pam_permit.so
-account   sufficient pam_permit.so
-session   optional   pam_systemd.so
-session   required   pam_unix.so
-session   optional   pam_env.so readenv=1
-session   optional   pam_gnome_keyring.so auto_start
-EOF
-chmod 0644 "$DESK_DIR/etc/pam.d/tinexus-session"
+# PAM configurations installed from single source of truth in data/pam/
+for pam_file in tinexus-lock tinexus-session greetd; do
+    [ -f "$PROJECT_DIR/data/pam/$pam_file" ] || fatal "Required PAM config missing: data/pam/$pam_file"
+    cp -f "$PROJECT_DIR/data/pam/$pam_file" "$DESK_DIR/etc/pam.d/$pam_file"
+    chmod 0644 "$DESK_DIR/etc/pam.d/$pam_file"
+done
 
 # Desktop and Autostart registration for tinexus-dock
 mkdir -p "$DESK_DIR/etc/xdg/autostart" "$DESK_DIR/usr/share/applications"

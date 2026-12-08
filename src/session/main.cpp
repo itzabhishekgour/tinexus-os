@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "common/logger.hpp"
+#include "common/RuntimePaths.hpp"
 #include "common/AppearanceUtils.hpp"
 #include "common/AudioUtils.hpp"
 #include "common/BacklightUtils.hpp"
@@ -69,7 +70,7 @@ static pid_t launch_component(const std::string& name) {
         setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
 
         // Hardware GPU acceleration configuration based on active compositor renderer
-        std::string rend_path = "/run/tinexus/renderer";
+        std::string rend_path = tinexus::common::RuntimePaths::get_runtime_dir() + "/renderer";
         std::string active_renderer;
         if (fs::exists(rend_path)) {
             std::ifstream rf(rend_path);
@@ -214,18 +215,16 @@ static void load_compositor_env_vars(const fs::path& runtime_dir) {
             }
         }
     };
-    apply_file("/run/tinexus/env");
+    apply_file("/run/tinexus/hardware.env");
     apply_file(runtime_dir / "env");
 }
 
 static bool wait_for_display_ready(const fs::path& runtime_dir, int timeout_ms = 5000) {
     auto start = std::chrono::steady_clock::now();
-    const fs::path sys_display = "/run/tinexus/display";
     const fs::path user_display = runtime_dir / "tinexus" / "display";
     while (true) {
         std::error_code ec;
-        if ((fs::exists(sys_display, ec) && fs::file_size(sys_display, ec) > 0) ||
-            (fs::exists(user_display, ec) && fs::file_size(user_display, ec) > 0)) {
+        if (fs::exists(user_display, ec) && fs::file_size(user_display, ec) > 0) {
             return true;
         }
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -373,12 +372,12 @@ int main(int argc, char* argv[]) {
 
     // 1b. Wait for TinexusOutput mode/renderer initialization before mapping fullscreen lock overlay
     if (wait_for_display_ready(runtime_dir, 5000)) {
-        log::info("[Session] Compositor output mode is ready (/run/tinexus/display).");
+        log::info("[Session] Compositor output mode is ready ({}/tinexus/display).", runtime_dir.string());
     } else {
-        log::warn("[Session] Timeout waiting for /run/tinexus/display; proceeding with session startup.");
+        log::warn("[Session] Timeout waiting for {}/tinexus/display; proceeding with session startup.", runtime_dir.string());
     }
 
-    // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated /run/tinexus/env
+    // 1c. Refresh WAYLAND_DISPLAY and XWayland DISPLAY once compositor has propagated user runtime env
     for (int i = 0; i < 40; ++i) {
         load_compositor_env_vars(runtime_dir);
         const char* xdisp = std::getenv("DISPLAY");
@@ -488,7 +487,9 @@ int main(int argc, char* argv[]) {
             args.push_back("XDG_RUNTIME_DIR");
             args.push_back("DBUS_SESSION_BUS_ADDRESS");
             args.push_back("PULSE_SERVER");
-            args.push_back("GLYCIN_NO_SANDBOX");
+            if (tinexus::session::is_overlayfs_root() && std::getenv("GLYCIN_NO_SANDBOX")) {
+                args.push_back("GLYCIN_NO_SANDBOX");
+            }
             args.push_back("QT_QPA_PLATFORMTHEME");
             const char* gk_ctrl = std::getenv("GNOME_KEYRING_CONTROL");
             if (gk_ctrl && *gk_ctrl) args.push_back("GNOME_KEYRING_CONTROL");

@@ -94,13 +94,12 @@ int main(int argc, char* argv[]) {
     TINEXUS_CHECK(!emptyUnlockFired);
     std::cout << "  -> PASS: Real PAM rejected empty password for password-protected account!" << std::endl;
 
-    // 5. Crash-free Switch User inline account switcher & unknown-account PAM guard
-    std::cout << "\n[TEST 5] Verifying Crash-Free Switch User Inline Switcher..." << std::endl;
+    // 5. Lock-mode Switch User delegates to greeter (never opens inline cross-user prompt) & unknown-account select guard
+    std::cout << "\n[TEST 5] Verifying Lock Mode Disallows Cross-User Selection..." << std::endl;
     TINEXUS_CHECK(!bridge.switchUserMode());
     TINEXUS_CHECK(!bridge.localUsers().isEmpty());
+    const QString initialUser = bridge.username();
     bridge.switchUser();
-    TINEXUS_CHECK(bridge.switchUserMode());
-    bridge.cancelSwitchUser();
     TINEXUS_CHECK(!bridge.switchUserMode());
 
     bool unknownUnlockFired = false;
@@ -108,10 +107,11 @@ int main(int argc, char* argv[]) {
         unknownUnlockFired = true;
     });
     bridge.selectLocalUser(QStringLiteral("nonexistent_test_user_999"));
+    TINEXUS_CHECK(bridge.username() == initialUser);
     bridge.authenticate(QStringLiteral("test_password_1234"));
     TINEXUS_CHECK(bridge.authFailed());
     TINEXUS_CHECK(!unknownUnlockFired);
-    std::cout << "  -> PASS: Switch User inline account switcher & PAM guard verified (" << bridge.localUsers().size() << " accounts)." << std::endl;
+    std::cout << "  -> PASS: Lock mode blocks cross-user selection and rejects invalid credentials (" << bridge.localUsers().size() << " accounts listed)." << std::endl;
 
     // 6. Greetd IPC Client native 4-byte length-prefixed JSON protocol check
     std::cout << "\n[TEST 6] Verifying GreetdClient 4-byte Length-Prefixed IPC Protocol..." << std::endl;

@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -eo pipefail
 
-mkdir -p /tmp/wlr_run /run/tinexus
-chmod 700 /tmp/wlr_run
+mkdir -p /tmp/wlr_run/tinexus
+chmod 700 /tmp/wlr_run /tmp/wlr_run/tinexus
 export XDG_RUNTIME_DIR=/tmp/wlr_run
 export WAYLAND_DISPLAY=wayland-0
 export WLR_BACKENDS=headless
 export WLR_RENDERER=pixman
 export WLR_LIBINPUT_NO_DEVICES=1
 
-rm -f /tmp/x11_capture.png /tmp/comp_x11.log /tmp/x11_client.log /run/tinexus/env /workspace/x11_screencopy_verified.png
+rm -f /tmp/x11_capture.png /tmp/comp_x11.log /tmp/x11_client.log "$XDG_RUNTIME_DIR/tinexus/env" /workspace/x11_screencopy_verified.png
 
 echo "[STEP 1] Starting headless tinexus-comp..."
 /workspace/build/bin/tinexus-comp > /tmp/comp_x11.log 2>&1 &
@@ -25,25 +25,28 @@ cleanup() {
 trap cleanup EXIT
 
 # Wait up to 10 seconds for tinexus-comp and Xwayland socket to initialize
-echo "[STEP 2] Waiting for Wayland display socket and /run/tinexus/env..."
+echo "[STEP 2] Waiting for Wayland display socket and $XDG_RUNTIME_DIR/tinexus/env..."
 for i in $(seq 1 20); do
-    if [ -S /tmp/wlr_run/wayland-0 ] && [ -f /run/tinexus/env ]; then
-        echo "Compositor ready and /run/tinexus/env created in ${i}00ms!"
+    if [ -S /tmp/wlr_run/wayland-0 ] && [ -f "$XDG_RUNTIME_DIR/tinexus/env" ]; then
+        echo "Compositor ready and $XDG_RUNTIME_DIR/tinexus/env created in ${i}00ms!"
         break
     fi
     sleep 0.5
 done
 
-if [ ! -f /run/tinexus/env ]; then
-    echo "[ERROR] /run/tinexus/env was not created!"
+if [ ! -f "$XDG_RUNTIME_DIR/tinexus/env" ]; then
+    echo "[ERROR] $XDG_RUNTIME_DIR/tinexus/env was not created!"
     cat /tmp/comp_x11.log
     exit 1
 fi
 
-echo "[STEP 3] Verifying /run/tinexus/env contents..."
-cat /run/tinexus/env
-# Source environment as Dock/Launcher runtime helper does
-export $(cat /run/tinexus/env | xargs)
+echo "[STEP 3] Verifying $XDG_RUNTIME_DIR/tinexus/env contents..."
+cat "$XDG_RUNTIME_DIR/tinexus/env"
+# Load environment safely without xargs/eval
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/tinexus-load-env"
+tinexus_load_env "$XDG_RUNTIME_DIR/tinexus/env" "$(id -u)"
 echo "Inherited DISPLAY: $DISPLAY"
 
 if [ -z "$DISPLAY" ]; then

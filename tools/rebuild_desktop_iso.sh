@@ -445,6 +445,16 @@ if [ -f /workspace/tools/tinexus-session-prep ]; then
     cp -f /workspace/tools/tinexus-session-prep /mnt/rootfs/usr/bin/tinexus-session-prep
     chmod 0755 /mnt/rootfs/usr/bin/tinexus-session-prep
 fi
+if [ -f /workspace/tools/tinexus-load-env ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tinexus
+    tr -d '\r' < /workspace/tools/tinexus-load-env > /mnt/rootfs/usr/lib/tinexus/load-env.sh
+    chmod 0755 /mnt/rootfs/usr/lib/tinexus/load-env.sh
+fi
+if [ -f /workspace/data/tmpfiles.d/tinexus.conf ]; then
+    mkdir -p /mnt/rootfs/usr/lib/tmpfiles.d
+    tr -d '\r' < /workspace/data/tmpfiles.d/tinexus.conf > /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+    chmod 0644 /mnt/rootfs/usr/lib/tmpfiles.d/tinexus.conf
+fi
 
 # 8b. tinexus-launcher
 info "Compiling tinexus-launcher via compile_launcher.sh..."
@@ -706,14 +716,12 @@ EOF_TTYS0
     mkdir -p /mnt/rootfs/usr/share/tinexus-polkit-agent/qml /mnt/rootfs/usr/share/tinexus/polkit-agent/qml
     cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus-polkit-agent/qml/ 2>/dev/null || true
     cp -rf /workspace/src/polkit-agent/qml/* /mnt/rootfs/usr/share/tinexus/polkit-agent/qml/ 2>/dev/null || true
-    if [ -f /workspace/data/pam/tinexus-session ]; then
-        cp -f /workspace/data/pam/tinexus-session /mnt/rootfs/etc/pam.d/tinexus-session
-        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-session
-    fi
-    if [ -f /workspace/data/pam/tinexus-lock ]; then
-        cp -f /workspace/data/pam/tinexus-lock /mnt/rootfs/etc/pam.d/tinexus-lock
-        chmod 0644 /mnt/rootfs/etc/pam.d/tinexus-lock
-    fi
+    for pam_file in tinexus-session tinexus-lock greetd; do
+        if [ -f "/workspace/data/pam/$pam_file" ]; then
+            cp -f "/workspace/data/pam/$pam_file" "/mnt/rootfs/etc/pam.d/$pam_file"
+            chmod 0644 "/mnt/rootfs/etc/pam.d/$pam_file"
+        fi
+    done
     rm -f /mnt/rootfs/usr/bin/lxpolkit /mnt/rootfs/etc/xdg/autostart/lxpolkit.desktop 2>/dev/null || true
     mkdir -p /mnt/rootfs/usr/share/tinexus-dock/qml /mnt/rootfs/usr/share/tinexus/dock/qml
     cp -rf /workspace/src/dock/qml/* /mnt/rootfs/usr/share/tinexus-dock/qml/ 2>/dev/null || true
@@ -774,13 +782,9 @@ EOF_TTYS0
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list 2>/dev/null || true
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-    if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
-        mkdir -p /mnt/rootfs/etc/sysctl.d
-        cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-        chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
-    fi
-    if ! grep -q '^GLYCIN_NO_SANDBOX=' /mnt/rootfs/etc/environment 2>/dev/null; then
-        printf '\nGLYCIN_NO_SANDBOX=1\n' >> /mnt/rootfs/etc/environment
+    rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    if [ -f /mnt/rootfs/etc/environment ]; then
+        sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
     fi
     if [ -f /workspace/tools/tinexus-bwrap-shim ] && [ -x /mnt/rootfs/usr/bin/bwrap ]; then
         chroot /mnt/rootfs /bin/bash -c '
@@ -1016,60 +1020,19 @@ chmod 0644 /mnt/rootfs/etc/asound.conf
 info "Running ldconfig in rootfs..."
 chroot /mnt/rootfs /sbin/ldconfig
 
-# ── 11. File Capabilities on Network Binaries (NO sudo) ───────────────────────
-info "Applying file capabilities to network binaries via setcap inside rootfs..."
-for raw_bin in /usr/sbin/dhclient /sbin/dhclient; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
-    fi
-done
-for raw_bin in /usr/sbin/wpa_supplicant /sbin/wpa_supplicant; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
-    fi
-done
-for raw_bin in /bin/busybox /usr/bin/udhcpc /sbin/udhcpc; do
+# ── 11. NetworkManager-only networking: strip legacy file capabilities ────────
+info "Clearing any legacy file capabilities from network binaries inside rootfs..."
+for raw_bin in /usr/sbin/dhclient /sbin/dhclient /usr/sbin/wpa_supplicant /sbin/wpa_supplicant /usr/sbin/ip /usr/bin/ip /sbin/ip /bin/ip /usr/sbin/iw /usr/bin/iw /usr/bin/busybox /bin/busybox /usr/bin/udhcpc /sbin/udhcpc; do
     if [ -f "/mnt/rootfs$raw_bin" ] && [ ! -L "/mnt/rootfs$raw_bin" ]; then
         real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-        chroot /mnt/rootfs getcap "$real_bin" || true
+        chroot /mnt/rootfs setcap -r "$real_bin" 2>/dev/null || true
     fi
 done
-for raw_bin in /usr/bin/ip /bin/ip /sbin/ip /usr/sbin/ip /usr/sbin/iw /usr/bin/iw; do
-    if [ -f "/mnt/rootfs$raw_bin" ]; then
-        real_bin="$(chroot /mnt/rootfs realpath "$raw_bin" 2>/dev/null || echo "$raw_bin")"
-        chroot /mnt/rootfs setcap cap_net_admin,cap_net_raw+ep "$real_bin" || true
-        info "setcap applied to $real_bin"
-    fi
-done
-mkdir -p /mnt/rootfs/var/lib/dhcp
-chmod 1777 /mnt/rootfs/var/lib/dhcp
-
-mkdir -p /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant
-chown -R root:netdev /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant 2>/dev/null || true
-chmod 1777 /mnt/rootfs/var/run/wpa_supplicant /mnt/rootfs/run/wpa_supplicant
-
-mkdir -p /mnt/rootfs/etc/tmpfiles.d
-cat << 'EOF' > /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
-d /run/wpa_supplicant 1777 root netdev - -
-d /var/run/wpa_supplicant 1777 root netdev - -
-EOF
-
-mkdir -p /mnt/rootfs/etc/wpa_supplicant
-cat << 'EOF' > /mnt/rootfs/etc/wpa_supplicant/wpa_supplicant.conf
-ctrl_interface=/var/run/wpa_supplicant
-ctrl_interface_group=netdev
-update_config=1
-EOF
-chmod 0644 /mnt/rootfs/etc/wpa_supplicant/wpa_supplicant.conf
-success "Network binaries and socket paths are capability-hardened (no sudo needed for tinexus user)."
+if [ -d /mnt/rootfs/var/lib/dhcp ]; then
+    chmod 0755 /mnt/rootfs/var/lib/dhcp
+fi
+rm -f /mnt/rootfs/etc/tmpfiles.d/wpa_supplicant.conf
+success "NetworkManager-only network security configuration verified."
 
 # ── 12. Systematic Automated Rootfs Verification Pass ─────────────────────────
 info "Running automated assertion: Verifying EVERY file promised by ANY .deb package exists in rootfs..."

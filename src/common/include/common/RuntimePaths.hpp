@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <fcntl.h>
+#include <pwd.h>
 #include <string>
 #include <string_view>
 #include <cstdlib>
@@ -15,6 +16,24 @@ namespace tinexus::common {
 
 class RuntimePaths {
 public:
+    /**
+     * @brief Resolve the current effective user's home directory via HOME or getpwuid_r().
+     */
+    static inline std::string get_home_dir() noexcept {
+        const char* home = ::getenv("HOME");
+        if (home && *home != '\0') {
+            return std::string(home);
+        }
+        struct passwd pwd{};
+        struct passwd* res = nullptr;
+        char buf[4096]{};
+        if (::getpwuid_r(::geteuid(), &pwd, buf, sizeof(buf), &res) == 0 && res &&
+            res->pw_dir && res->pw_dir[0] != '\0') {
+            return std::string(res->pw_dir);
+        }
+        return {};
+    }
+
     /**
      * @brief Get the user runtime directory ($XDG_RUNTIME_DIR or /run/user/<uid>).
      */

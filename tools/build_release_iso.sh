@@ -613,16 +613,13 @@ chooser_cmd=/usr/bin/tinexus-screencast-chooser
 EOF_PORTAL_WLR
     chmod 0644 "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
     mkdir -p "$ROOTFS_DIR/etc/pam.d"
-    for pam_file in tinexus-session tinexus-lock; do
+    for pam_file in tinexus-session tinexus-lock greetd; do
         if [ -f "$PROJECT_DIR/data/pam/$pam_file" ]; then
             cp -f "$PROJECT_DIR/data/pam/$pam_file" "$ROOTFS_DIR/etc/pam.d/$pam_file"
             chmod 0644 "$ROOTFS_DIR/etc/pam.d/$pam_file"
         fi
     done
-    if [ -f "$ROOTFS_DIR/usr/bin/tinexus-switch-login" ]; then
-        chown root:root "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
-        chmod 4755 "$ROOTFS_DIR/usr/bin/tinexus-switch-login"
-    fi
+    rm -f "$ROOTFS_DIR/usr/bin/tinexus-switch-login" 2>/dev/null || true
     if [ -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" ]; then
         mkdir -p "$ROOTFS_DIR/usr/share/polkit-1/actions"
         cp -f "$PROJECT_DIR/data/polkit/io.tinexus.users.policy" "$ROOTFS_DIR/usr/share/polkit-1/actions/io.tinexus.users.policy"
@@ -638,15 +635,11 @@ pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
 EOF_SYSFF
     cp -f "$ROOTFS_DIR/etc/firefox/firefox.js" "$ROOTFS_DIR/usr/lib/firefox/browser/defaults/preferences/syspref.js" 2>/dev/null || true
 
-    # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches & userns sysctl inside rootfs
+    # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
-    if [ -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" ]; then
-        mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
-        cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
-        chmod 0644 "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
-    fi
-    if ! grep -q '^GLYCIN_NO_SANDBOX=' "$ROOTFS_DIR/etc/environment" 2>/dev/null; then
-        printf '\nGLYCIN_NO_SANDBOX=1\n' >> "$ROOTFS_DIR/etc/environment"
+    rm -f "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+    if [ -f "$ROOTFS_DIR/etc/environment" ]; then
+        sed -i '/^GLYCIN_NO_SANDBOX=/d' "$ROOTFS_DIR/etc/environment" 2>/dev/null || true
     fi
     if [ -f "$PROJECT_DIR/tools/tinexus-bwrap-shim" ] && [ -x "$ROOTFS_DIR/usr/bin/bwrap" ]; then
         chroot "$ROOTFS_DIR" env -i \
@@ -672,47 +665,31 @@ EOF_SYSFF
             fc-cache -f 2>/dev/null || true
         '
 
-    # ── Grant file capabilities to network binaries (setcap model) ─────────────
-    # This allows tinexus user (UID 1000) to invoke dhclient/wpa_supplicant/ip
-    # directly without sudo. cap_net_admin grants SIOCSIFADDR/ip-route access;
-    # cap_net_raw grants AF_PACKET socket for DHCP DISCOVER; cap_net_bind_service
-    # allows binding to port 68. This is the standard Linux approach used by
-    # NetworkManager itself — no NOPASSWD:ALL sudo policy needed at runtime.
-    info "Applying file capabilities to network binaries via setcap..."
-    # dhclient — isc-dhcp-client
-    for dhclient_bin in \
-        "$ROOTFS_DIR/usr/sbin/dhclient" \
-        "$ROOTFS_DIR/sbin/dhclient"; do
-        if [ -f "$dhclient_bin" ]; then
-            setcap cap_net_admin,cap_net_raw,cap_net_bind_service+ep "$dhclient_bin"
-            info "setcap applied to $dhclient_bin"
-        fi
-    done
-    # wpa_supplicant
-    for wpa_bin in \
-        "$ROOTFS_DIR/usr/sbin/wpa_supplicant" \
-        "$ROOTFS_DIR/sbin/wpa_supplicant"; do
-        if [ -f "$wpa_bin" ]; then
-            setcap cap_net_admin,cap_net_raw+ep "$wpa_bin"
-            info "setcap applied to $wpa_bin"
-        fi
-    done
-    # ip (iproute2)
-    for ip_bin in \
-        "$ROOTFS_DIR/usr/sbin/ip" \
-        "$ROOTFS_DIR/usr/bin/ip" \
-        "$ROOTFS_DIR/sbin/ip" \
-        "$ROOTFS_DIR/bin/ip"; do
-        if [ -f "$ip_bin" ]; then
-            setcap cap_net_admin+ep "$ip_bin"
-            info "setcap applied to $ip_bin"
-        fi
-    done
-    # /var/lib/dhcp must be writable by tinexus user for dhclient lease file fallback
-    mkdir -p "$ROOTFS_DIR/var/lib/dhcp"
-    chmod 1777 "$ROOTFS_DIR/var/lib/dhcp"
-    info "setcap network capability configuration complete."
-    success "Network binaries are capability-hardened (no sudo needed for tinexus user)."
+    # ── NetworkManager-only networking: strip any legacy file capabilities ────
+    info "Clearing any legacy file capabilities from network binaries..."
+    if command -v setcap >/dev/null 2>&1; then
+        for net_bin in \
+            "$ROOTFS_DIR/usr/sbin/dhclient" \
+            "$ROOTFS_DIR/sbin/dhclient" \
+            "$ROOTFS_DIR/usr/sbin/wpa_supplicant" \
+            "$ROOTFS_DIR/sbin/wpa_supplicant" \
+            "$ROOTFS_DIR/usr/sbin/ip" \
+            "$ROOTFS_DIR/usr/bin/ip" \
+            "$ROOTFS_DIR/sbin/ip" \
+            "$ROOTFS_DIR/bin/ip" \
+            "$ROOTFS_DIR/usr/sbin/iw" \
+            "$ROOTFS_DIR/usr/bin/iw" \
+            "$ROOTFS_DIR/usr/bin/busybox" \
+            "$ROOTFS_DIR/bin/busybox"; do
+            if [ -f "$net_bin" ] && [ ! -L "$net_bin" ]; then
+                setcap -r "$net_bin" 2>/dev/null || true
+            fi
+        done
+    fi
+    if [ -d "$ROOTFS_DIR/var/lib/dhcp" ]; then
+        chmod 0755 "$ROOTFS_DIR/var/lib/dhcp"
+    fi
+    success "NetworkManager-only network security configuration verified."
 
     # Strict check: Confirm libtinexus_common.so.0 is present in rootfs
     info "Verifying libtinexus_common.so.0 presence in rootfs..."
@@ -858,7 +835,17 @@ EOF_PROFILE
         mkdir -p "$ROOTFS_DIR/etc/udev/rules.d"
         cp -f "$PROJECT_DIR/data/udev/"*.rules "$ROOTFS_DIR/etc/udev/rules.d/" 2>/dev/null || true
     fi
-    if [ -d "$PROJECT_DIR/data/sysctl" ]; then
+    if [ -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/tmpfiles.d"
+        cp -f "$PROJECT_DIR/data/tmpfiles.d/tinexus.conf" "$ROOTFS_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/tmpfiles.d/tinexus.conf"
+    fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-load-env" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/tinexus"
+        tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
+        chmod 0755 "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
+    fi
+    if [ -d "$PROJECT_DIR/data/sysctl" ] && ls "$PROJECT_DIR/data/sysctl/"*.conf >/dev/null 2>&1; then
         mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
         cp -f "$PROJECT_DIR/data/sysctl/"*.conf "$ROOTFS_DIR/etc/sysctl.d/" 2>/dev/null || true
     fi

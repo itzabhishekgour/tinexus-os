@@ -62,21 +62,18 @@ tinexus::serviced::ProcessManager* g_pm{nullptr};
 // Sweep on session start to prevent OOM accumulation across reboots.
 void sweep_stale_appimage_dirs() {
     std::string user_run = tinexus::common::RuntimePaths::get_user_runtime_dir();
-    std::vector<std::string> paths = {"/tmp", user_run};
-    for (const auto& path : paths) {
-        if (!std::filesystem::exists(path)) continue;
-        try {
-            for (const auto& entry : std::filesystem::directory_iterator(path)) {
-                if (entry.is_directory() &&
-                    entry.path().filename().string().starts_with("appimage_extract_")) {
-                    tinexus::log::warn("Sweeping stale AppImage extract dir: {}",
-                                       entry.path().string());
-                    std::filesystem::remove_all(entry.path());
-                }
+    if (user_run.empty() || !std::filesystem::exists(user_run)) return;
+    try {
+        for (const auto& entry : std::filesystem::directory_iterator(user_run)) {
+            if (entry.is_directory() &&
+                entry.path().filename().string().starts_with("appimage_extract_")) {
+                tinexus::log::warn("Sweeping stale AppImage extract dir: {}",
+                                   entry.path().string());
+                std::filesystem::remove_all(entry.path());
             }
-        } catch (const std::exception& e) {
-            tinexus::log::error("AppImage sweep error at {}: {}", path, e.what());
         }
+    } catch (const std::exception& e) {
+        tinexus::log::error("AppImage sweep error at {}: {}", user_run, e.what());
     }
 }
 

@@ -1,9 +1,16 @@
 // /etc/polkit-1/rules.d/50-tinexus-network.rules
-// Allow Tinexus desktop users to toggle Wi-Fi, scan, and manage NetworkManager connections without password prompts
+// Allow active local desktop sessions to manage Wi-Fi, scan, control interfaces,
+// and save/delete their own user-scoped NetworkManager connection profiles.
 
 polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
-        (subject.isInGroup("netdev") || subject.isInGroup("sudo") || subject.user === "tinexus")) {
+    if (!subject.local || !subject.active) {
+        return;
+    }
+
+    if (action.id === "org.freedesktop.NetworkManager.enable-disable-wifi" ||
+        action.id === "org.freedesktop.NetworkManager.network-control" ||
+        action.id === "org.freedesktop.NetworkManager.wifi.scan" ||
+        action.id === "org.freedesktop.NetworkManager.settings.modify.own") {
         return polkit.Result.YES;
     }
 });
