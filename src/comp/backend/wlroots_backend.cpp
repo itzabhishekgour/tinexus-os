@@ -74,6 +74,7 @@ extern "C" {
 #include <libinput.h>
 }
 
+#include "comp/LockStateMachine.hpp"
 #include "comp/input/seat_manager.hpp"
 #include "comp/input/shortcut_engine.hpp"
 #include "comp/cursor/cursor_manager.hpp"
@@ -103,7 +104,11 @@ extern "C" {
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
 #include <systemd/sd-login.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <fcntl.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -715,6 +720,19 @@ public:
         m_scene_tree_overlay    = wlr_scene_tree_create(&m_overlay_scene->tree);
         m_drag_icons_tree       = wlr_scene_tree_create(&m_overlay_scene->tree);
 
+        const char* greeter_env = std::getenv("TINEXUS_GREETER_MODE");
+        const char* session_class = std::getenv("XDG_SESSION_CLASS");
+        const char* greetd_sock = std::getenv("GREETD_SOCK");
+        m_greeter_mode =
+            (greeter_env && std::strcmp(greeter_env, "1") == 0) ||
+            (session_class && std::strcmp(session_class, "greeter") == 0) ||
+            (greetd_sock && *greetd_sock != '\0');
+        log::info("[Backend] Session mode: {}", m_greeter_mode ? "GREETER" : "USER_SESSION");
+        resolve_lock_binary_path();
+        if (!m_greeter_mode) {
+            setup_lock_ctl_socket();
+        }
+
         // Initialize per-workspace scene trees under m_scene_tree_normal
         auto& ws_mgr = WorkspaceManager::instance();
         const auto& workspaces = ws_mgr.get_all_workspaces();
@@ -1047,6 +1065,7 @@ public:
 
     void shutdown() override {
         m_shutting_down = true;
+        cleanup_lock_control();
         if (m_idle_timer) {
             wl_event_source_remove(m_idle_timer);
             m_idle_timer = nullptr;
@@ -1296,12 +1315,533 @@ public:
 
     BackendType type() const noexcept override { return BackendType::Wlroots; }
 
-    void set_locked(bool locked) noexcept {
-        m_is_locked = locked;
-        log::info("[Backend] Session lock state: {}", locked ? "LOCKED" : "UNLOCKED");
+    void sync_locked_flag() noexcept {
+        m_is_locked = m_ext_session_locked || m_lock_sm.is_locked() || (m_greeter_mode && m_greeter_locked);
     }
 
-    bool is_locked() const noexcept { return m_is_locked; }
+    void set_locked(bool locked) noexcept override {
+        if (m_greeter_mode) {
+            m_greeter_locked = locked;
+            sync_locked_flag();
+            log::info("[Backend] Greeter lock state: {}", m_is_locked ? "LOCKED" : "UNLOCKED");
+            return;
+        }
+        if (locked) {
+            request_lock();
+        } else {
+            log::warn("[Backend] Ignoring unauthenticated set_locked(false) in user session mode");
+        }
+    }
+
+    bool is_locked() const noexcept override { return m_is_locked; }
+
+    static std::string canonicalize_exe_path(const std::string& p) noexcept {
+        std::error_code ec;
+        std::filesystem::path can = std::filesystem::weakly_canonical(p, ec);
+        if (!ec && !can.empty()) {
+            return can.string();
+        }
+        return p;
+    }
+
+    void resolve_lock_binary_path() noexcept {
+        std::vector<std::string> candidates;
+        char self_buf[4096]{};
+        ssize_t self_len = ::readlink("/proc/self/exe", self_buf, sizeof(self_buf) - 1);
+        if (self_len > 0) {
+            self_buf[self_len] = '\0';
+            std::filesystem::path self_dir = std::filesystem::path(self_buf).parent_path();
+            if (self_dir != "/usr/bin") {
+                candidates.push_back((self_dir / "tinexus-lock").string());
+            }
+        }
+        candidates.push_back("/usr/bin/tinexus-lock");
+        for (const auto& cand : candidates) {
+            if (::access(cand.c_str(), X_OK) == 0) {
+                m_lock_bin_path = canonicalize_exe_path(cand);
+                log::info("[LockCtl] Resolved lock client binary: '{}'", m_lock_bin_path);
+                return;
+            }
+        }
+        m_lock_bin_path = "/usr/bin/tinexus-lock";
+        log::warn("[LockCtl] Defaulting lock client binary path to '{}'", m_lock_bin_path);
+    }
+
+    void update_lock_cover_geometry() noexcept {
+        if (!m_scene_tree_overlay || !m_output_layout) return;
+        const bool should_show = !m_greeter_mode && m_lock_sm.is_locked() && !m_shutting_down;
+        if (!should_show) {
+            if (m_lock_cover_rect) {
+                wlr_scene_node_set_enabled(&m_lock_cover_rect->node, false);
+            }
+            return;
+        }
+        struct wlr_box layout_box{};
+        wlr_output_layout_get_box(m_output_layout, nullptr, &layout_box);
+        if (layout_box.width <= 0 || layout_box.height <= 0) {
+            return;
+        }
+        if (m_lock_cover_rect) {
+            wlr_scene_node_destroy(&m_lock_cover_rect->node);
+            m_lock_cover_rect = nullptr;
+        }
+        const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        m_lock_cover_rect = wlr_scene_rect_create(
+            m_scene_tree_overlay, layout_box.width, layout_box.height, black);
+        if (m_lock_cover_rect) {
+            wlr_scene_node_set_position(&m_lock_cover_rect->node, layout_box.x, layout_box.y);
+            wlr_scene_node_set_enabled(&m_lock_cover_rect->node, true);
+            wlr_scene_node_lower_to_bottom(&m_lock_cover_rect->node);
+        }
+    }
+
+    bool verify_lock_peer(int client_fd, pid_t& out_pid) const noexcept {
+        out_pid = -1;
+        struct ucred cred{};
+        socklen_t len = sizeof(cred);
+        if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0 ||
+            len != sizeof(cred)) {
+            log::warn("[LockCtl] SO_PEERCRED failed: {}", std::strerror(errno));
+            return false;
+        }
+        if (cred.uid != ::getuid() || cred.pid <= 0) {
+            log::warn("[LockCtl] Peer uid={} pid={} rejected (expected uid={})",
+                      cred.uid, cred.pid, ::getuid());
+            return false;
+        }
+        const pid_t tracked = m_lock_sm.tracked_pid();
+        if (tracked <= 0 || cred.pid != tracked) {
+            log::warn("[LockCtl] Peer pid={} != tracked lock pid={}", cred.pid, tracked);
+            return false;
+        }
+        char proc_exe[64]{};
+        std::snprintf(proc_exe, sizeof(proc_exe), "/proc/%d/exe", static_cast<int>(cred.pid));
+        char exe_buf[4096]{};
+        ssize_t n = ::readlink(proc_exe, exe_buf, sizeof(exe_buf) - 1);
+        if (n <= 0) {
+            log::warn("[LockCtl] readlink({}) failed: {}", proc_exe, std::strerror(errno));
+            return false;
+        }
+        exe_buf[n] = '\0';
+        std::string exe_path(exe_buf);
+        static constexpr const char kDeletedSuffix[] = " (deleted)";
+        if (exe_path.size() >= sizeof(kDeletedSuffix) - 1 &&
+            exe_path.compare(exe_path.size() - (sizeof(kDeletedSuffix) - 1),
+                             sizeof(kDeletedSuffix) - 1, kDeletedSuffix) == 0) {
+            log::warn("[LockCtl] Rejecting peer pid={} with deleted executable '{}'",
+                      cred.pid, exe_path);
+            return false;
+        }
+        const std::string canon_exe = canonicalize_exe_path(exe_path);
+        if (exe_path != m_lock_bin_path && canon_exe != m_lock_bin_path) {
+            log::warn("[LockCtl] Peer pid={} exe '{}' does not match '{}'",
+                      cred.pid, exe_path, m_lock_bin_path);
+            return false;
+        }
+        out_pid = cred.pid;
+        return true;
+    }
+
+    struct LockCtlClientConn {
+        int fd{-1};
+        struct wl_event_source* src{nullptr};
+        WlrootsBackend* backend{nullptr};
+        std::string buf{};
+    };
+
+    void close_lock_ctl_client(LockCtlClientConn* conn) noexcept {
+        if (!conn) return;
+        if (conn->src) {
+            wl_event_source_remove(conn->src);
+            conn->src = nullptr;
+        }
+        if (conn->fd >= 0) {
+            ::close(conn->fd);
+            conn->fd = -1;
+        }
+        auto it = std::find_if(m_lock_ctl_clients.begin(), m_lock_ctl_clients.end(),
+            [conn](const auto& p) { return p.get() == conn; });
+        if (it != m_lock_ctl_clients.end()) {
+            m_lock_ctl_clients.erase(it);
+        }
+    }
+
+    static void send_lock_ctl_reply(int fd, std::string_view msg) noexcept {
+        ssize_t sent = 0;
+        while (sent < static_cast<ssize_t>(msg.size())) {
+            ssize_t w = ::send(fd, msg.data() + sent,
+                               msg.size() - static_cast<size_t>(sent), MSG_NOSIGNAL);
+            if (w > 0) {
+                sent += w;
+            } else if (errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
+        }
+    }
+
+    static int handle_lock_ctl_client_fd(int fd, uint32_t mask, void* data) {
+        auto* conn = static_cast<LockCtlClientConn*>(data);
+        if (!conn || !conn->backend) return 0;
+        WlrootsBackend* self = conn->backend;
+        if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+            self->close_lock_ctl_client(conn);
+            return 0;
+        }
+        char buf[64]{};
+        ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n <= 0) {
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                return 0;
+            }
+            self->close_lock_ctl_client(conn);
+            return 0;
+        }
+        conn->buf.append(buf, static_cast<size_t>(n));
+        if (conn->buf.size() > 64) {
+            send_lock_ctl_reply(fd, "denied\n");
+            self->close_lock_ctl_client(conn);
+            return 0;
+        }
+        auto nl = conn->buf.find('\n');
+        if (nl == std::string::npos) {
+            return 0;
+        }
+        std::string cmd = conn->buf.substr(0, nl);
+        while (!cmd.empty() && cmd.back() == '\r') {
+            cmd.pop_back();
+        }
+        pid_t peer_pid = -1;
+        if (cmd == "unlock" && self->verify_lock_peer(fd, peer_pid)) {
+            if (self->m_lock_sm.unlock_request(peer_pid, monotonic_ms())) {
+                log::info("[LockCtl] Authenticated unlock accepted for pid={}", peer_pid);
+                send_lock_ctl_reply(fd, "ok\n");
+                if (self->m_lock_unlock_timeout_timer) {
+                    wl_event_source_timer_update(self->m_lock_unlock_timeout_timer, 1500);
+                } else if (struct wl_event_loop* loop = wl_display_get_event_loop(self->m_display)) {
+                    self->m_lock_unlock_timeout_timer =
+                        wl_event_loop_add_timer(loop, handle_lock_unlock_timeout, self);
+                    if (self->m_lock_unlock_timeout_timer) {
+                        wl_event_source_timer_update(self->m_lock_unlock_timeout_timer, 1500);
+                    }
+                }
+                self->close_lock_ctl_client(conn);
+                return 0;
+            }
+        }
+        log::warn("[LockCtl] Denied control request cmd='{}'", cmd);
+        send_lock_ctl_reply(fd, "denied\n");
+        self->close_lock_ctl_client(conn);
+        return 0;
+    }
+
+    static int handle_lock_ctl_accept(int listen_fd, uint32_t mask, void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) return 0;
+        struct wl_event_loop* loop = wl_display_get_event_loop(self->m_display);
+        if (!loop) return 0;
+        for (;;) {
+            int cfd = ::accept4(listen_fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (cfd < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (self->m_lock_ctl_clients.size() >= 16) {
+                ::close(cfd);
+                continue;
+            }
+            auto conn = std::make_unique<LockCtlClientConn>();
+            conn->fd = cfd;
+            conn->backend = self;
+            conn->src = wl_event_loop_add_fd(loop, cfd, WL_EVENT_READABLE, handle_lock_ctl_client_fd, conn.get());
+            if (!conn->src) {
+                ::close(cfd);
+                continue;
+            }
+            self->m_lock_ctl_clients.push_back(std::move(conn));
+        }
+        return 0;
+    }
+
+    void setup_lock_ctl_socket() noexcept {
+        if (m_lock_ctl_listen_fd >= 0) return;
+        const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
+        if (!tinexus::common::RuntimePaths::ensure_private_dir(runtime_dir)) {
+            log::error("[LockCtl] Failed to ensure private runtime dir '{}'", runtime_dir);
+            return;
+        }
+        m_lock_ctl_sock_path = runtime_dir + "/lock-ctl.sock";
+        struct sockaddr_un addr{};
+        if (m_lock_ctl_sock_path.size() >= sizeof(addr.sun_path)) {
+            log::error("[LockCtl] Socket path too long: '{}'", m_lock_ctl_sock_path);
+            m_lock_ctl_sock_path.clear();
+            return;
+        }
+        ::unlink(m_lock_ctl_sock_path.c_str());
+        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) {
+            log::error("[LockCtl] socket() failed: {}", std::strerror(errno));
+            return;
+        }
+        addr.sun_family = AF_UNIX;
+        std::strncpy(addr.sun_path, m_lock_ctl_sock_path.c_str(), sizeof(addr.sun_path) - 1);
+        if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+            log::error("[LockCtl] bind({}) failed: {}", m_lock_ctl_sock_path, std::strerror(errno));
+            ::close(fd);
+            return;
+        }
+        ::chmod(m_lock_ctl_sock_path.c_str(), 0600);
+        if (::listen(fd, 8) != 0) {
+            log::error("[LockCtl] listen() failed: {}", std::strerror(errno));
+            ::close(fd);
+            ::unlink(m_lock_ctl_sock_path.c_str());
+            return;
+        }
+        struct wl_event_loop* loop = wl_display_get_event_loop(m_display);
+        if (!loop) {
+            ::close(fd);
+            return;
+        }
+        m_lock_ctl_listen_fd = fd;
+        m_lock_ctl_listen_src = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, handle_lock_ctl_accept, this);
+        log::info("[LockCtl] Listening on '{}' (0600)", m_lock_ctl_sock_path);
+    }
+
+    void clear_lock_process_monitors() noexcept {
+        if (m_lock_pidfd_src) {
+            wl_event_source_remove(m_lock_pidfd_src);
+            m_lock_pidfd_src = nullptr;
+        }
+        if (m_lock_pidfd >= 0) {
+            ::close(m_lock_pidfd);
+            m_lock_pidfd = -1;
+        }
+        if (m_lock_reap_poll_timer) {
+            wl_event_source_remove(m_lock_reap_poll_timer);
+            m_lock_reap_poll_timer = nullptr;
+        }
+        if (m_lock_unlock_timeout_timer) {
+            wl_event_source_remove(m_lock_unlock_timeout_timer);
+            m_lock_unlock_timeout_timer = nullptr;
+        }
+    }
+
+    void finish_unlock_transition() noexcept {
+        m_lock_surface = nullptr;
+        sync_locked_flag();
+        update_lock_cover_geometry();
+        set_layer_surfaces_enabled(true);
+        restore_top_window_focus();
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+        log::info("[LockCtl] Session transitioned cleanly to UNLOCKED");
+    }
+
+    void schedule_lock_respawn(int delay_ms = 150) noexcept {
+        if (m_shutting_down || m_greeter_mode) return;
+        struct wl_event_loop* loop = m_display ? wl_display_get_event_loop(m_display) : nullptr;
+        if (!loop) return;
+        if (!m_lock_respawn_timer) {
+            m_lock_respawn_timer = wl_event_loop_add_timer(loop, handle_lock_respawn_timer, this);
+        }
+        if (m_lock_respawn_timer) {
+            wl_event_source_timer_update(m_lock_respawn_timer, delay_ms);
+        }
+    }
+
+    void handle_lock_process_exited(pid_t pid, int status) noexcept {
+        const bool was_expected = (m_lock_sm.state() == LockState::UNLOCKING);
+        clear_lock_process_monitors();
+        const auto respawn = m_lock_sm.lock_client_exited(pid, was_expected);
+        sync_locked_flag();
+        if (respawn.finished_unlock || m_lock_sm.state() == LockState::UNLOCKED) {
+            finish_unlock_transition();
+            return;
+        }
+        m_lock_surface = nullptr;
+        FocusManager::instance().set_keyboard_focus(nullptr);
+        FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
+        update_lock_cover_geometry();
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+        if (respawn.should_respawn) {
+            const int delay = (respawn.backoff_ms > 0) ? respawn.backoff_ms : 250;
+            log::warn("[LockCtl] tinexus-lock (pid={}) exited unexpectedly (status={}) while LOCKED; respawning in {}ms",
+                      pid, status, delay);
+            schedule_lock_respawn(delay);
+        }
+    }
+
+    static int handle_lock_pidfd(int /*fd*/, uint32_t /*mask*/, void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self) return 0;
+        const pid_t pid = self->m_lock_sm.tracked_pid();
+        int status = 0;
+        if (pid > 0) {
+            pid_t w = ::waitpid(pid, &status, WNOHANG);
+            if (w == 0) return 0;
+        }
+        self->handle_lock_process_exited(pid, status);
+        return 0;
+    }
+
+    static int handle_lock_reap_poll(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self) return 0;
+        const pid_t pid = self->m_lock_sm.tracked_pid();
+        if (pid <= 0) {
+            self->clear_lock_process_monitors();
+            return 0;
+        }
+        int status = 0;
+        pid_t w = ::waitpid(pid, &status, WNOHANG);
+        if (w == 0) {
+            if (self->m_lock_reap_poll_timer) {
+                wl_event_source_timer_update(self->m_lock_reap_poll_timer, 200);
+            }
+            return 0;
+        }
+        self->handle_lock_process_exited(pid, status);
+        return 0;
+    }
+
+    static int handle_lock_respawn_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || self->m_greeter_mode) return 0;
+        if (self->m_lock_sm.state() == LockState::LOCKED && self->m_lock_sm.tracked_pid() <= 0) {
+            self->spawn_tracked_lock_client();
+        }
+        return 0;
+    }
+
+    static int handle_lock_unlock_timeout(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        if (self->m_lock_sm.should_force_unlock_timeout(monotonic_ms())) {
+            const pid_t pid = self->m_lock_sm.tracked_pid();
+            if (pid > 0) {
+                log::warn("[LockCtl] Unlock grace timeout expired for pid={}, sending SIGKILL", pid);
+                if (::kill(pid, SIGKILL) != 0 && errno == ESRCH) {
+                    int st = 0;
+                    ::waitpid(pid, &st, WNOHANG);
+                    self->handle_lock_process_exited(pid, st);
+                }
+            }
+        }
+        return 0;
+    }
+
+    bool spawn_tracked_lock_client() noexcept {
+        if (m_greeter_mode || m_shutting_down) return false;
+        if (m_lock_sm.tracked_pid() > 0) return true;
+        if (m_lock_bin_path.empty()) resolve_lock_binary_path();
+
+        const std::string rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
+        std::string wayland_disp = m_wayland_socket;
+        if (wayland_disp.empty()) {
+            const char* wd = std::getenv("WAYLAND_DISPLAY");
+            wayland_disp = (wd && *wd) ? wd : "wayland-0";
+        }
+        const std::string bin_path = m_lock_bin_path;
+
+        clear_lock_process_monitors();
+        pid_t pid = ::fork();
+        if (pid < 0) {
+            log::error("[LockCtl] fork() failed while locked: {}; keeping black cover and scheduling retry",
+                       std::strerror(errno));
+            schedule_lock_respawn(150);
+            return false;
+        }
+        if (pid == 0) {
+            std::signal(SIGCHLD, SIG_DFL);
+            std::signal(SIGPIPE, SIG_DFL);
+            long open_max = ::sysconf(_SC_OPEN_MAX);
+            int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
+            for (int fd = 3; fd < max_fd; ++fd) {
+                ::close(fd);
+            }
+            ::setenv("XDG_RUNTIME_DIR", rundir_str.c_str(), 1);
+            ::setenv("WAYLAND_DISPLAY", wayland_disp.c_str(), 1);
+            ::setenv("QT_QPA_PLATFORM", "wayland", 1);
+            ::setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
+            ::setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
+            ::setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
+            ::setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
+            ::setsid();
+            const char* const argv[] = { bin_path.c_str(), nullptr };
+            ::execv(bin_path.c_str(), const_cast<char* const*>(argv));
+            ::_exit(127);
+        }
+
+        m_lock_sm.lock_client_started(pid);
+        sync_locked_flag();
+        struct wl_event_loop* loop = m_display ? wl_display_get_event_loop(m_display) : nullptr;
+        if (loop) {
+            int pfd = static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));
+            if (pfd >= 0) {
+                ::fcntl(pfd, F_SETFD, FD_CLOEXEC);
+                m_lock_pidfd = pfd;
+                m_lock_pidfd_src = wl_event_loop_add_fd(loop, pfd, WL_EVENT_READABLE, handle_lock_pidfd, this);
+            } else if (errno == ESRCH) {
+                int st = 0;
+                ::waitpid(pid, &st, WNOHANG);
+                handle_lock_process_exited(pid, st);
+                return false;
+            } else {
+                m_lock_reap_poll_timer = wl_event_loop_add_timer(loop, handle_lock_reap_poll, this);
+                if (m_lock_reap_poll_timer) {
+                    wl_event_source_timer_update(m_lock_reap_poll_timer, 200);
+                }
+            }
+        }
+        log::info("[LockCtl] Spawned tracked lock client '{}' (pid={})", bin_path, pid);
+        return true;
+    }
+
+    bool request_lock() noexcept override {
+        if (m_greeter_mode || m_shutting_down) {
+            return false;
+        }
+        const bool transitioned = m_lock_sm.request_lock();
+        sync_locked_flag();
+        if (!transitioned) {
+            return true;
+        }
+        log::info("[LockCtl] Session entering fail-closed LOCKED state");
+        m_lock_surface = nullptr;
+        set_layer_surfaces_enabled(false);
+        update_lock_cover_geometry();
+        FocusManager::instance().set_keyboard_focus(nullptr);
+        FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+        return spawn_tracked_lock_client();
+    }
+
+    void cleanup_lock_control() noexcept {
+        clear_lock_process_monitors();
+        if (m_lock_respawn_timer) {
+            wl_event_source_remove(m_lock_respawn_timer);
+            m_lock_respawn_timer = nullptr;
+        }
+        while (!m_lock_ctl_clients.empty()) {
+            close_lock_ctl_client(m_lock_ctl_clients.back().get());
+        }
+        if (m_lock_ctl_listen_src) {
+            wl_event_source_remove(m_lock_ctl_listen_src);
+            m_lock_ctl_listen_src = nullptr;
+        }
+        if (m_lock_ctl_listen_fd >= 0) {
+            ::close(m_lock_ctl_listen_fd);
+            m_lock_ctl_listen_fd = -1;
+        }
+        if (!m_lock_ctl_sock_path.empty()) {
+            ::unlink(m_lock_ctl_sock_path.c_str());
+            m_lock_ctl_sock_path.clear();
+        }
+    }
 
     // ── IOutputCompositeDelegate ──────────────────────────────────────────────
     void mark_all_outputs_overlay_dirty(bool schedule_frame = false) {
@@ -1368,7 +1908,7 @@ public:
         }
 
         // Modal / visible overlay check
-        if (m_is_locked && m_lock_surface != nullptr) {
+        if (m_is_locked) {
             out_info.has_modal_overlay   = true;
             out_info.has_visible_overlay = true;
         }
@@ -2115,6 +2655,21 @@ private:
     // Session lock state — when true, ALL global shortcuts are suppressed
     // and keyboard input goes exclusively to the lock client
     bool m_is_locked{false};
+    bool m_greeter_mode{false};
+    bool m_greeter_locked{false};
+    bool m_ext_session_locked{false};
+    LockStateMachine m_lock_sm{};
+    struct wlr_scene_rect* m_lock_cover_rect{nullptr};
+    std::string m_lock_bin_path{};
+    std::string m_lock_ctl_sock_path{};
+    int m_lock_ctl_listen_fd{-1};
+    struct wl_event_source* m_lock_ctl_listen_src{nullptr};
+    int m_lock_pidfd{-1};
+    struct wl_event_source* m_lock_pidfd_src{nullptr};
+    struct wl_event_source* m_lock_reap_poll_timer{nullptr};
+    struct wl_event_source* m_lock_respawn_timer{nullptr};
+    struct wl_event_source* m_lock_unlock_timeout_timer{nullptr};
+    std::vector<std::unique_ptr<LockCtlClientConn>> m_lock_ctl_clients{};
     bool m_dark_mode{true};
     bool m_super_tap_candidate{false};
     struct timespec m_last_global_anim_time{0, 0};
@@ -3010,7 +3565,8 @@ private:
 
         log::info("[SessionLock] ext-session-lock-v1: lock requested (lock={})", static_cast<void*>(lock));
         self->m_current_lock = lock;
-        self->m_is_locked = true;
+        self->m_ext_session_locked = true;
+        self->sync_locked_flag();
         self->set_layer_surfaces_enabled(false);
 
         self->m_session_lock_new_surface_listener.notify = handle_session_lock_new_surface;
@@ -3093,7 +3649,8 @@ private:
     static void handle_session_lock_unlock(struct wl_listener* listener, void* /*data*/) {
         WlrootsBackend* self = wl_container_of(listener, self, m_session_lock_unlock_listener);
         log::info("[SessionLock] Session UNLOCKED by authorized protocol client");
-        self->m_is_locked = false;
+        self->m_ext_session_locked = false;
+        self->sync_locked_flag();
         self->m_lock_surface = nullptr;
         self->set_layer_surfaces_enabled(true);
         self->mark_all_outputs_overlay_dirty(true);
@@ -3270,10 +3827,23 @@ private:
             }
 
             if (was_lock_layer && b && b->m_is_locked) {
-                log::info("[LayerShell] Lock screen layer destroyed — marking session UNLOCKED atomically");
-                b->m_is_locked = false;
+                if (b->m_greeter_mode) {
+                    log::info("[LayerShell] Greeter lock layer destroyed — marking greeter UNLOCKED");
+                    b->m_greeter_locked = false;
+                    b->sync_locked_flag();
+                    b->m_lock_surface = nullptr;
+                    b->set_layer_surfaces_enabled(true);
+                } else {
+                    log::warn("[LayerShell] Lock screen layer destroyed while locked — keeping session LOCKED");
+                    b->m_lock_surface = nullptr;
+                    b->m_lock_sm.surface_destroyed();
+                    b->sync_locked_flag();
+                    b->update_lock_cover_geometry();
+                }
+            } else if (matches_active_lock_surface && b) {
                 b->m_lock_surface = nullptr;
-                b->set_layer_surfaces_enabled(true);
+                b->m_lock_sm.surface_destroyed();
+                b->update_lock_cover_geometry();
             }
 
             if (b && (was_lock_layer || had_kb_focus) && !b->m_is_locked) {
@@ -3297,12 +3867,23 @@ private:
                                             std::strcmp(ns, "lock") == 0 ||
                                             std::strcmp(ns, "lockscreen") == 0));
             bool allow_enable = !w->backend->m_is_locked;
-            if (!allow_enable && is_lock_ns && w->layer_surface->surface) {
-                if (w->backend->m_lock_surface == nullptr ||
-                    w->backend->m_lock_surface == w->layer_surface->surface ||
-                    wl_resource_get_client(w->backend->m_lock_surface->resource) ==
-                        wl_resource_get_client(w->layer_surface->surface->resource)) {
-                    allow_enable = true;
+            if (is_lock_ns && w->layer_surface->surface) {
+                if (w->backend->m_greeter_mode) {
+                    if (w->backend->m_lock_surface == nullptr ||
+                        w->backend->m_lock_surface == w->layer_surface->surface ||
+                        wl_resource_get_client(w->backend->m_lock_surface->resource) ==
+                            wl_resource_get_client(w->layer_surface->surface->resource)) {
+                        allow_enable = true;
+                    }
+                } else {
+                    pid_t client_pid = -1;
+                    if (w->layer_surface->surface->resource) {
+                        if (struct wl_client* cl = wl_resource_get_client(w->layer_surface->surface->resource)) {
+                            wl_client_get_credentials(cl, &client_pid, nullptr, nullptr);
+                        }
+                    }
+                    const pid_t expected_pid = w->backend->m_lock_sm.tracked_pid();
+                    allow_enable = w->backend->m_lock_sm.is_locked() && expected_pid > 0 && client_pid == expected_pid;
                 }
             }
             if (w->scene_layer && w->scene_layer->tree) {
@@ -3386,32 +3967,67 @@ private:
                                       strcmp(ns, "lockscreen") == 0));
 
             if (is_lock_ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
-                if (w->backend->m_is_locked && w->backend->m_lock_surface != nullptr &&
-                    w->backend->m_lock_surface != w->layer_surface->surface) {
-                    struct wl_client* existing_client = wl_resource_get_client(w->backend->m_lock_surface->resource);
-                    struct wl_client* incoming_client = wl_resource_get_client(w->layer_surface->surface->resource);
-                    if (existing_client != incoming_client) {
-                        log::warn("[LayerShell] Rejecting unauthorized lock-namespace surface while session already locked");
+                if (!w->backend->m_greeter_mode) {
+                    pid_t client_pid = -1;
+                    if (w->layer_surface->surface->resource) {
+                        if (struct wl_client* cl = wl_resource_get_client(w->layer_surface->surface->resource)) {
+                            wl_client_get_credentials(cl, &client_pid, nullptr, nullptr);
+                        }
+                    }
+                    const pid_t expected_pid = w->backend->m_lock_sm.tracked_pid();
+                    if (!w->backend->m_lock_sm.is_locked() || expected_pid <= 0 || client_pid != expected_pid) {
+                        log::warn("[LayerShell] Rejecting unauthorized lock-namespace surface '{}' from pid={} (tracked_pid={})",
+                                  ns ? ns : "", client_pid, expected_pid);
                         if (w->scene_layer && w->scene_layer->tree) {
                             wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
                         }
                         return;
                     }
+                    const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
+                    w->backend->m_lock_sm.lock_surface_mapped();
+                    w->backend->sync_locked_flag();
+                    w->backend->m_lock_surface = w->layer_surface->surface;
+                    if (need_hide_layers) {
+                        w->backend->set_layer_surfaces_enabled(false);
+                    }
+                    w->backend->update_lock_cover_geometry();
+                    if (w->scene_layer && w->scene_layer->tree) {
+                        wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
+                        wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                    }
+                    if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                        FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
+                    }
+                    w->backend->dismiss_splash_curtain("layer-lock");
+                } else {
+                    if (w->backend->m_is_locked && w->backend->m_lock_surface != nullptr &&
+                        w->backend->m_lock_surface != w->layer_surface->surface) {
+                        struct wl_client* existing_client = wl_resource_get_client(w->backend->m_lock_surface->resource);
+                        struct wl_client* incoming_client = wl_resource_get_client(w->layer_surface->surface->resource);
+                        if (existing_client != incoming_client) {
+                            log::warn("[LayerShell] Rejecting unauthorized lock-namespace surface while session already locked");
+                            if (w->scene_layer && w->scene_layer->tree) {
+                                wlr_scene_node_set_enabled(&w->scene_layer->tree->node, false);
+                            }
+                            return;
+                        }
+                    }
+                    const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
+                    w->backend->m_greeter_locked = true;
+                    w->backend->sync_locked_flag();
+                    w->backend->m_lock_surface = w->layer_surface->surface;
+                    if (need_hide_layers) {
+                        w->backend->set_layer_surfaces_enabled(false);
+                    }
+                    if (w->scene_layer && w->scene_layer->tree) {
+                        wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
+                        wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                    }
+                    if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                        FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
+                    }
+                    w->backend->dismiss_splash_curtain("layer-lock");
                 }
-                const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
-                w->backend->m_is_locked = true;
-                w->backend->m_lock_surface = w->layer_surface->surface;
-                if (need_hide_layers) {
-                    w->backend->set_layer_surfaces_enabled(false);
-                }
-                if (w->scene_layer && w->scene_layer->tree) {
-                    wlr_scene_node_set_enabled(&w->scene_layer->tree->node, true);
-                    wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
-                }
-                if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
-                    FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
-                }
-                w->backend->dismiss_splash_curtain("layer-lock");
             } else if (!w->backend->m_is_locked && ns && w->layer_surface->surface && w->layer_surface->surface->mapped) {
                 if (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "shell") == 0 ||
                     strcmp(ns, "tinexus-dock") == 0 || strcmp(ns, "dock") == 0) {
@@ -3863,7 +4479,7 @@ private:
     }
 
     void focus_xwayland(XwaylandWrapper* wrapper) {
-        if (m_is_locked && m_lock_surface != nullptr) {
+        if (m_is_locked) {
             return;
         }
         if (m_active_toplevel != nullptr) {
@@ -4090,9 +4706,9 @@ private:
             return;
         }
 
-        if (m_is_locked && m_lock_surface != nullptr) {
+        if (m_is_locked) {
             // When locked, ONLY the lock surface pointer is permitted to receive focus
-            if (wrapper->toplevel->base->surface != m_lock_surface) {
+            if (m_lock_surface == nullptr || wrapper->toplevel->base->surface != m_lock_surface) {
                 return;
             }
         }
@@ -4771,6 +5387,7 @@ private:
         log::info("[Backend] Output layout canvas synchronized: {}x{} at ({}, {})",
                   layout_box.width, layout_box.height, layout_box.x, layout_box.y);
         ensure_splash_curtain(layout_box);
+        update_lock_cover_geometry();
     }
 
     struct TouchpadPreferences {
@@ -5140,45 +5757,9 @@ private:
     }
 
     void trigger_session_lock_if_enabled() noexcept {
-        if (!m_lock_on_sleep || m_is_locked) return;
+        if (!m_lock_on_sleep || m_greeter_mode || is_locked()) return;
         log::info("[Power] Locking session before blank/sleep");
-        m_is_locked = true;
-        pid_t pid = fork();
-        if (pid < 0) {
-            m_is_locked = false;
-            return;
-        }
-        if (pid == 0) {
-            pid_t grandchild = fork();
-            if (grandchild < 0) _exit(1);
-            if (grandchild == 0) {
-                long open_max = ::sysconf(_SC_OPEN_MAX);
-                int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
-                for (int fd = 3; fd < max_fd; ++fd) ::close(fd);
-                std::string rundir_str;
-                const char* rundir = getenv("XDG_RUNTIME_DIR");
-                if (!rundir || !*rundir) {
-                    rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
-                    rundir = rundir_str.c_str();
-                }
-                setenv("XDG_RUNTIME_DIR", rundir, 1);
-                if (!m_wayland_socket.empty()) {
-                    setenv("WAYLAND_DISPLAY", m_wayland_socket.c_str(), 1);
-                }
-                setenv("QT_QPA_PLATFORM", "wayland", 1);
-                setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
-                setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
-                setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-                setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-                setsid();
-                execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);
-                execlp("tinexus-lock", "tinexus-lock", nullptr);
-                _exit(127);
-            }
-            _exit(0);
-        }
-        int status = 0;
-        waitpid(pid, &status, 0);
+        request_lock();
     }
 
     static bool request_logind_suspend() noexcept {
@@ -8644,10 +9225,19 @@ private:
 
         const bool was_lock = (surface && surface == backend->m_lock_surface);
         if (was_lock) {
-            log::info("[XDGShell] Lock screen destroyed — marking session UNLOCKED atomically");
-            backend->m_is_locked = false;
-            backend->m_lock_surface = nullptr;
-            backend->set_layer_surfaces_enabled(true);
+            if (backend->m_greeter_mode) {
+                log::info("[XDGShell] Greeter lock screen destroyed — marking greeter UNLOCKED");
+                backend->m_greeter_locked = false;
+                backend->sync_locked_flag();
+                backend->m_lock_surface = nullptr;
+                backend->set_layer_surfaces_enabled(true);
+            } else {
+                log::warn("[XDGShell] Lock screen toplevel destroyed while locked — keeping session LOCKED");
+                backend->m_lock_surface = nullptr;
+                backend->m_lock_sm.surface_destroyed();
+                backend->sync_locked_flag();
+                backend->update_lock_cover_geometry();
+            }
         }
 
         // 4. Remove compositor registries / focus references
@@ -9464,6 +10054,18 @@ private:
             log::warn("[Keyboard] xkb_state is NULL! Cannot resolve keycode {}", keycode);
         }
 
+        // VT switching (Ctrl+Alt+F1..F12): must work regardless of lock state
+        if (is_pressed &&
+            primary_sym >= XKB_KEY_XF86Switch_VT_1 &&
+            primary_sym <= XKB_KEY_XF86Switch_VT_12) {
+            unsigned int vt = static_cast<unsigned int>(primary_sym - XKB_KEY_XF86Switch_VT_1 + 1);
+            if (wrapper->backend && wrapper->backend->m_wlr_session) {
+                log::info("[Keyboard] Switching to VT {}", vt);
+                wlr_session_change_vt(wrapper->backend->m_wlr_session, vt);
+            }
+            return;
+        }
+
         // Commit Alt+Tab MRU choice once Alt modifier key is released
         const bool is_alt_release = !is_pressed && (
             event->keycode == 56 || event->keycode == 100 ||
@@ -9540,9 +10142,14 @@ private:
             }
         } else {
             wrapper->backend->m_super_tap_candidate = false;
-            // Lock mode safety: ensure focus is strictly on lock surface
-            if (wrapper->backend->m_lock_surface != nullptr &&
-                FocusManager::instance().keyboard_focus() != wrapper->backend->m_lock_surface) {
+            // Lock mode safety: ensure focus is strictly on lock surface, or cleared if none
+            if (wrapper->backend->m_lock_surface == nullptr) {
+                if (FocusManager::instance().keyboard_focus() != nullptr) {
+                    FocusManager::instance().set_keyboard_focus(nullptr);
+                }
+                return;
+            }
+            if (FocusManager::instance().keyboard_focus() != wrapper->backend->m_lock_surface) {
                 log::warn("[Keyboard] Session locked but keyboard focus lost! Re-asserting lock surface focus.");
                 FocusManager::instance().set_keyboard_focus(wrapper->backend->m_lock_surface);
             }
@@ -10474,16 +11081,36 @@ private:
         }
 
         // [3D.3] Scene-graph hit-test → FocusManager handles pointer enter/motion/leave
-        const PickResult pick = FocusManager::instance().pick_surface(
-            m_cursor->x, m_cursor->y);
-        if (!FocusManager::instance().update_grabbed_pointer_motion(
-                m_cursor->x, m_cursor->y, pick, time)) {
+        PickResult pick{nullptr, 0.0, 0.0};
+        if (m_is_locked) {
+            if (m_lock_surface != nullptr) {
+                const PickResult raw_pick = FocusManager::instance().pick_surface(
+                    m_cursor->x, m_cursor->y);
+                if (raw_pick.surface == m_lock_surface ||
+                    (raw_pick.surface && raw_pick.surface->resource && m_lock_surface->resource &&
+                     wl_resource_get_client(raw_pick.surface->resource) ==
+                         wl_resource_get_client(m_lock_surface->resource))) {
+                    pick = raw_pick;
+                }
+            }
             FocusManager::instance().update_pointer_focus(pick, time);
+        } else {
+            pick = FocusManager::instance().pick_surface(
+                m_cursor->x, m_cursor->y);
+            if (!FocusManager::instance().update_grabbed_pointer_motion(
+                    m_cursor->x, m_cursor->y, pick, time)) {
+                FocusManager::instance().update_pointer_focus(pick, time);
+            }
         }
 
         // Update SSD window control hover state and CSD/SSD resize edge cursor when in passthrough
         const bool in_drag = (m_seat && m_seat->drag != nullptr);
-        if (in_drag) {
+        if (m_is_locked) {
+            if (m_current_cursor_name != "default") {
+                m_current_cursor_name = "default";
+                apply_active_cursor_visual();
+            }
+        } else if (in_drag) {
             // Preserve drag-source cursor or compositor DnD feedback without resetting to "default"
             if (!m_drag_source_set_cursor || !m_client_cursor_surface) {
                 set_cursor_shape_xcursor(resolve_dnd_cursor_name());
@@ -10556,8 +11183,14 @@ private:
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
             self->m_super_tap_candidate = false;
             FocusManager::instance().set_skip_overlay_tree(nullptr);
-            if (self->m_is_locked && self->m_lock_surface != nullptr) {
-                FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
+            if (self->m_is_locked) {
+                if (self->m_lock_surface != nullptr) {
+                    FocusManager::instance().set_keyboard_focus(self->m_lock_surface);
+                } else {
+                    FocusManager::instance().set_keyboard_focus(nullptr);
+                    FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, event->time_msec);
+                    return;
+                }
             } else {
                 const bool blocked_by_ov = self->is_point_blocked_by_overlay(self->m_cursor->x, self->m_cursor->y, false);
                 const bool exclusive_overlay = self->has_exclusive_overlay_surface();
@@ -10718,14 +11351,31 @@ private:
             }
         }
 
+        auto filter_locked_pick = [self](const PickResult& raw) -> PickResult {
+            if (!self->m_is_locked) return raw;
+            if (self->m_lock_surface != nullptr && raw.surface != nullptr &&
+                (raw.surface == self->m_lock_surface ||
+                 (raw.surface->resource && self->m_lock_surface->resource &&
+                  wl_resource_get_client(raw.surface->resource) ==
+                      wl_resource_get_client(self->m_lock_surface->resource)))) {
+                return raw;
+            }
+            return PickResult{nullptr, 0.0, 0.0};
+        };
+
         if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
             // Refresh pointer enter/motion at current cursor coords before delivering press,
             // so newly mapped overlay modals under a stationary cursor receive button clicks.
             if (!FocusManager::instance().has_pointer_grab()) {
-                const PickResult pick = FocusManager::instance().pick_surface(self->m_cursor->x, self->m_cursor->y);
+                const PickResult pick = filter_locked_pick(
+                    FocusManager::instance().pick_surface(self->m_cursor->x, self->m_cursor->y));
                 FocusManager::instance().update_pointer_focus(pick, event->time_msec);
             }
             FocusManager::instance().handle_pointer_button(self->m_cursor->x, self->m_cursor->y, true);
+        }
+
+        if (self->m_is_locked && self->m_lock_surface == nullptr) {
+            return;
         }
 
         SeatManager::instance().notify_button(
@@ -10735,7 +11385,8 @@ private:
         if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
             FocusManager::instance().handle_pointer_button(self->m_cursor->x, self->m_cursor->y, false);
             if (!FocusManager::instance().has_pointer_grab()) {
-                const PickResult pick = FocusManager::instance().pick_surface(self->m_cursor->x, self->m_cursor->y);
+                const PickResult pick = filter_locked_pick(
+                    FocusManager::instance().pick_surface(self->m_cursor->x, self->m_cursor->y));
                 FocusManager::instance().update_pointer_focus(pick, event->time_msec);
             }
         }
@@ -10746,6 +11397,9 @@ private:
         auto* event = static_cast<struct wlr_pointer_axis_event*>(data);
         self->note_user_activity();
         self->process_cursor_motion(event->time_msec);
+        if (self->m_is_locked && self->m_lock_surface == nullptr) {
+            return;
+        }
         SeatManager::instance().notify_axis(
             event->time_msec,
             static_cast<uint32_t>(event->orientation),

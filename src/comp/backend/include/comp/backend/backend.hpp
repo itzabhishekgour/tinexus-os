@@ -77,6 +77,7 @@ public:
     // Session lock state — must be implemented by concrete backends
     virtual void set_locked(bool locked) noexcept = 0;
     [[nodiscard]] virtual bool is_locked() const noexcept = 0;
+    virtual bool request_lock() noexcept { return false; }
 
     // Test environment screendump & cursor automation
     virtual bool dump_screenshot(const std::string& path) { return false; }

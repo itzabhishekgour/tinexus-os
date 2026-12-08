@@ -62,6 +62,21 @@ target_link_libraries(unit_test_wifi_connect_spec PRIVATE
 
 add_test(NAME unit_test_wifi_connect_spec COMMAND unit_test_wifi_connect_spec)
 
+add_executable(unit_test_lock_state_machine
+    unit/test_lock_state_machine.cpp
+)
+
+target_include_directories(unit_test_lock_state_machine PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/include
+)
+
+target_link_libraries(unit_test_lock_state_machine PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_lock_state_machine COMMAND unit_test_lock_state_machine)
+
 add_executable(unit_test_searchd
     unit/test_searchd.cpp
     ${CMAKE_SOURCE_DIR}/src/indexer/desktop_parser.cpp

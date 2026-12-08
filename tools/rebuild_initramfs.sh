@@ -4,9 +4,13 @@
 # ==============================================================================
 set -euo pipefail
 
-PROJECT_DIR="/workspace"
-BUILD_DIR="$PROJECT_DIR/build"
-ORIG_ISO="$BUILD_DIR/Tinexus-x86_64.iso"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=initramfs_module_closure.sh
+source "$SCRIPT_DIR/initramfs_module_closure.sh"
+
+PROJECT_DIR="${PROJECT_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+BUILD_DIR="${BUILD_DIR:-$PROJECT_DIR/build}"
+ORIG_ISO="${ORIG_ISO:-$BUILD_DIR/Tinexus-x86_64.iso}"
 if mountpoint -q /mnt/rootfs/tmp 2>/dev/null; then
     WORK_DIR="/mnt/rootfs/tmp/initramfs_rebuild"
     CHROOT_WORK_DIR="/tmp/initramfs_rebuild"
@@ -23,7 +27,7 @@ rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/extracted" "$WORK_DIR/isomnt_init"
 
 echo "[INFO] Ensuring rootfs overlay mounts before staging firmware/modules..."
-bash /workspace/tools/ensure_mounts.sh >/dev/null 2>&1 || true
+bash "$SCRIPT_DIR/ensure_mounts.sh" >/dev/null 2>&1 || true
 
 echo "[INFO] Mounting original ISO to obtain base initramfs..."
 mount -o loop,ro "$ORIG_ISO" "$WORK_DIR/isomnt_init"
@@ -243,7 +247,7 @@ if root and os.path.isdir(root):
 " 2>/dev/null || true
     fi
 
-    # Stage matching GPU kernel modules (i915, xe, amdgpu, radeon, helper deps) if present in rootfs
+    # Stage matching GPU kernel modules and full transitive modules.dep closures
     MOD_SRC_BASE=""
     if [ -d "/mnt/rootfs/lib/modules" ]; then
         MOD_SRC_BASE="/mnt/rootfs/lib/modules"
@@ -252,25 +256,19 @@ if root and os.path.isdir(root):
     fi
     if [ -n "$MOD_SRC_BASE" ]; then
         KVER_DIR="$(ls -1 "$MOD_SRC_BASE" 2>/dev/null | head -n 1)"
-        if [ -n "$KVER_DIR" ] && [ -d "$MOD_SRC_BASE/$KVER_DIR" ]; then
-            mkdir -p "$WORK_DIR/extracted/lib/modules/$KVER_DIR" "$WORK_DIR/extracted/lib/modules"
-            for mod_name in i915.ko xe.ko amdgpu.ko radeon.ko drm_suballoc_helper.ko drm_exec.ko gpu-sched.ko usbnet.ko cdc_ether.ko cdc_ncm.ko cdc_eem.ko rndis_host.ko ipheth.ko; do
-                found_mod="$(find "$MOD_SRC_BASE/$KVER_DIR" -type f \( -name "$mod_name" -o -name "${mod_name}.zst" \) | head -n 1 || true)"
-                if [ -n "$found_mod" ]; then
-                    if [[ "$found_mod" == *.zst ]]; then
-                        if command -v zstd >/dev/null 2>&1; then
-                            zstd -d -f -c "$found_mod" > "$WORK_DIR/extracted/lib/modules/$KVER_DIR/$mod_name" 2>/dev/null || true
-                        elif [ -n "$CHROOT_WORK_DIR" ] && [ -x "/mnt/rootfs/usr/bin/zstd" ]; then
-                            rel_mod="${found_mod#/mnt/rootfs}"
-                            chroot /mnt/rootfs /usr/bin/zstd -d -f -c "$rel_mod" > "$WORK_DIR/extracted/lib/modules/$KVER_DIR/$mod_name" 2>/dev/null || true
-                        fi
-                        [ -s "$WORK_DIR/extracted/lib/modules/$KVER_DIR/$mod_name" ] && cp -f "$WORK_DIR/extracted/lib/modules/$KVER_DIR/$mod_name" "$WORK_DIR/extracted/lib/modules/$mod_name" 2>/dev/null || true
-                    else
-                        cp -L "$found_mod" "$WORK_DIR/extracted/lib/modules/$KVER_DIR/$mod_name" 2>/dev/null || true
-                        cp -L "$found_mod" "$WORK_DIR/extracted/lib/modules/$mod_name" 2>/dev/null || true
-                    fi
-                fi
-            done
+        if [ -n "$KVER_DIR" ] && [ -d "$MOD_SRC_BASE/$KVER_DIR" ] && [ -f "$MOD_SRC_BASE/$KVER_DIR/modules.dep" ]; then
+            declare -a PRESERVE_AND_USB_ROOTS=(usbnet cdc_ether cdc_ncm cdc_eem rndis_host ipheth)
+            if [ -d "$WORK_DIR/extracted/lib/modules/$KVER_DIR" ]; then
+                for ko_file in "$WORK_DIR/extracted/lib/modules/$KVER_DIR"/*.ko; do
+                    [ -f "$ko_file" ] || continue
+                    PRESERVE_AND_USB_ROOTS+=("$(basename "$ko_file" .ko)")
+                done
+            fi
+            GPU_TOPLEVEL_MODULES=(i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs)
+            ZSTD_CHROOT=""
+            [ -d "/mnt/rootfs/usr/bin" ] && ZSTD_CHROOT="/mnt/rootfs"
+            stage_modules_from_closure "$MOD_SRC_BASE/$KVER_DIR" "$WORK_DIR/extracted" "$KVER_DIR" "$ZSTD_CHROOT" "" "${PRESERVE_AND_USB_ROOTS[@]}"
+            stage_modules_from_closure "$MOD_SRC_BASE/$KVER_DIR" "$WORK_DIR/extracted" "$KVER_DIR" "$ZSTD_CHROOT" "$WORK_DIR/extracted/etc/gpu-modules.order" "${GPU_TOPLEVEL_MODULES[@]}"
             if command -v depmod >/dev/null 2>&1; then
                 depmod -b "$WORK_DIR/extracted" "$KVER_DIR" 2>/dev/null || true
             elif [ -n "$CHROOT_WORK_DIR" ]; then
@@ -279,8 +277,34 @@ if root and os.path.isdir(root):
         fi
     fi
 
-    # Also ensure /init loads xe / amdgpu / radeon cleanly if hardware is present (ignoring absent modules)
-    sed -i 's/i915 virtio_dma_buf virtio-gpu bochs/i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs/g' init 2>/dev/null || true
+    # Update /init graphics loading section to consume /etc/gpu-modules.order cleanly
+    awk '
+    BEGIN { in_gpu = 0; replaced = 0 }
+    /^# 3\. Graphics display drivers/ {
+        print "# 3. Graphics display drivers (dependency-ordered closure from /etc/gpu-modules.order)"
+        print "if [ -f /etc/gpu-modules.order ]; then"
+        print "    while IFS= read -r m || [ -n \"$m\" ]; do"
+        print "        [ -n \"$m\" ] || continue"
+        print "        load_mod \"$m\" || true"
+        print "    done < /etc/gpu-modules.order"
+        print "else"
+        print "    for m in i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs; do"
+        print "        load_mod \"$m\" || true"
+        print "    done"
+        print "fi"
+        in_gpu = 1
+        replaced = 1
+        next
+    }
+    in_gpu == 1 {
+        if (/^done$/) {
+            in_gpu = 0
+        }
+        next
+    }
+    { print $0 }
+    ' init > init.gpu.tmp && mv init.gpu.tmp init
+    chmod 0755 init
 
     echo "[INFO] Verifying Alder Lake & AMD GPU firmware staged in initramfs:"
     ls -lh "$WORK_DIR/extracted/lib/firmware/i915/adlp_guc_70.bin" "$WORK_DIR/extracted/lib/firmware/i915/adlp_dmc.bin"
@@ -304,6 +328,6 @@ mkdir -p "$WORK_DIR/verify"
 gzip -dc "$OUTPUT_INITRAMFS" | run_cpio_extract "$WORK_DIR/verify" init 2>/dev/null
 grep -n -C 3 "switch_root" "$WORK_DIR/verify/init"
 
-cd /workspace
+cd "$PROJECT_DIR"
 rm -rf "$WORK_DIR"
 echo "[SUCCESS] Initramfs rebuild & verification complete."

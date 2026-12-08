@@ -70,12 +70,18 @@ public:
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
 
+    static bool sendCompositorUnlockRequest(const QString& sockPath,
+                                            int timeoutMs = 1000,
+                                            QString* errOut = nullptr);
+    void reportUnlockDenied(const QString& reason);
+
 signals:
     void activeUserChanged();
     void timeChanged();
     void authStateChanged();
     void authFailedChanged();
     void unlockSuccess();
+    void unlockApproved();
     // Emitted when io.tinexus.shell.Wallpaper broadcasts a new wallpaper via D-Bus
     void wallpaperPathChanged();
     void appearanceChanged();

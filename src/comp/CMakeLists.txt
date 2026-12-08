@@ -45,6 +45,7 @@ add_executable(tinexus-comp
 )
 
 target_include_directories(tinexus-comp PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/server/include
     ${CMAKE_CURRENT_SOURCE_DIR}/backend/include
     ${CMAKE_CURRENT_SOURCE_DIR}/output/include
