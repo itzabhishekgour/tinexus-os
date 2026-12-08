@@ -63,6 +63,9 @@ static int handle_cmd_fifo(int fd, uint32_t mask, void* data) {
             } else if (cmd.starts_with("fullscreen")) {
                 tinexus::log::info("[Server] Fullscreen toggle via FIFO");
                 backend->fullscreen_active_window();
+            } else if (cmd.starts_with("lock")) {
+                tinexus::log::info("[Server] Lock requested via FIFO");
+                backend->request_lock();
             } else if (cmd.starts_with("screenshot ")) {
                 std::string path = cmd.substr(11);
                 while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' ')) {
@@ -299,54 +302,9 @@ bool TinexusServer::initialize() {
 
             // ── Lock screen: Super+L ─────────────────────────────────────────
             if (shortcut_name == "lock_screen") {
-                if (m_backend->is_locked()) {
-                    log::info("[Server] Already locked.");
-                    return;
+                if (!m_backend->request_lock()) {
+                    log::warn("[Server] Super+L: request_lock() rejected or failed");
                 }
-                log::info("[Server] Super+L: spawning tinexus-lock, marking session LOCKED");
-                m_backend->set_locked(true);
-                pid_t pid = fork();
-                if (pid < 0) { log::error("[Server] fork() failed for lock"); m_backend->set_locked(false); return; }
-                if (pid == 0) {
-                    pid_t grandchild = fork();
-                    if (grandchild < 0) { _exit(1); }
-                    if (grandchild == 0) {
-                        // Close inherited file descriptors to prevent socket/DRM leaks
-                        long open_max = ::sysconf(_SC_OPEN_MAX);
-                        int max_fd = (open_max > 3 && open_max <= 4096) ? static_cast<int>(open_max) : 1024;
-                        for (int fd = 3; fd < max_fd; ++fd) {
-                            ::close(fd);
-                        }
-                        std::string rundir_str;
-                        const char* rundir = getenv("XDG_RUNTIME_DIR");
-                        if (!rundir || !*rundir) {
-                            rundir_str = tinexus::common::RuntimePaths::get_user_runtime_dir();
-                            rundir = rundir_str.c_str();
-                        }
-                        setenv("XDG_RUNTIME_DIR", rundir, 1);
-                        setenv("WAYLAND_DISPLAY", m_display_socket.c_str(), 1);
-                        setenv("QT_QPA_PLATFORM", "wayland", 1);
-                        setenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell", 1);
-                        setenv("QT_PLUGIN_PATH", "/usr/lib/x86_64-linux-gnu/qt6/plugins", 0);
-                        setenv("QML_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-                        setenv("QML2_IMPORT_PATH", "/usr/lib/x86_64-linux-gnu/qt6/qml:/usr/share/tinexus", 0);
-                        const char* home = std::getenv("HOME");
-                        if (home) {
-                            std::string lib_path = std::string(home) + "/tinexus/build/debug/src/common";
-                            const char* old_ld = std::getenv("LD_LIBRARY_PATH");
-                            std::string new_ld = old_ld ? lib_path + ":" + old_ld : lib_path;
-                            setenv("LD_LIBRARY_PATH", new_ld.c_str(), 0);
-                        }
-                        setsid();
-                        execlp("tinexus-lock", "tinexus-lock", nullptr);
-                        execl("/usr/bin/tinexus-lock", "tinexus-lock", nullptr);
-                        _exit(127);
-                    }
-                    _exit(0);
-                }
-                // Wait for the intermediate child; the grandchild (lock) is now orphaned
-                int status = 0;
-                waitpid(pid, &status, 0);
                 return;
             }
 
