@@ -366,7 +366,7 @@ EOF_POLICY
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get install -y --no-install-recommends \
-            systemd systemd-sysv libpam-systemd \
+            systemd systemd-sysv libpam-systemd systemd-coredump \
             udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping \
             network-manager wpasupplicant iw rfkill curl ca-certificates \
