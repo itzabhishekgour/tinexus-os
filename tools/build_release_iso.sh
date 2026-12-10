@@ -837,7 +837,7 @@ EOF_PROFILE
     info "Staging Tinexus systemd services, targets, and presets..."
     mkdir -p "$ROOTFS_DIR/etc/systemd/system" "$ROOTFS_DIR/etc/systemd/logind.conf.d" "$ROOTFS_DIR/lib/systemd/system-preset" "$ROOTFS_DIR/etc/systemd/system-preset"
     if [ -d "$PROJECT_DIR/data/systemd" ]; then
-        cp -L "$PROJECT_DIR/data/systemd/"* "$ROOTFS_DIR/etc/systemd/system/"
+        cp -rL "$PROJECT_DIR/data/systemd/"* "$ROOTFS_DIR/etc/systemd/system/"
         if [ -f "$ROOTFS_DIR/etc/systemd/system/10-tinexus-power.conf" ]; then
             mv -f "$ROOTFS_DIR/etc/systemd/system/10-tinexus-power.conf" "$ROOTFS_DIR/etc/systemd/logind.conf.d/10-tinexus-power.conf"
         fi
