@@ -86,23 +86,24 @@ void dispatch_message(int sender_fd,
     using MT = protocol::MessageType;
     using DM = protocol::DockMessageType;
     using DSM = protocol::DisplayMessageType;
-    if ((hdr.msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
-         hdr.msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
-        (hdr.msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
-         hdr.msg_type <= static_cast<uint16_t>(DSM::CLOSE_WINDOW_REQUEST))) {
-        auto subscribers = broker::PubSubBroker::instance().get_subscribers(hdr.msg_type);
+    const uint16_t raw_msg_type = hdr.msg_type;
+    if ((raw_msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
+         raw_msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
+        (raw_msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
+         raw_msg_type <= static_cast<uint16_t>(DSM::CLOSE_WINDOW_REQUEST))) {
+        auto subscribers = broker::PubSubBroker::instance().get_subscribers(raw_msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;
-            send_frame(sub_fd, static_cast<MT>(hdr.msg_type), hdr.sequence_id,
+            send_frame(sub_fd, static_cast<MT>(raw_msg_type), hdr.sequence_id,
                        payload.empty() ? nullptr : payload.data(),
                        static_cast<uint32_t>(payload.size()));
         }
         tinexus::log::debug("[ipcd] Routed msg_type=0x{:04x} to {} subscriber(s)",
-                            hdr.msg_type, subscribers.size());
+                            raw_msg_type, subscribers.size());
         return;
     }
 
-    auto msg_type = static_cast<MT>(hdr.msg_type);
+    auto msg_type = static_cast<MT>(raw_msg_type);
 
     switch (msg_type) {
 
@@ -267,7 +268,7 @@ void dispatch_message(int sender_fd,
                        static_cast<uint32_t>(payload.size()));
         }
         tinexus::log::debug("[ipcd] Broadcast msg_type={} to {} subscribers",
-                            hdr.msg_type, subscribers.size());
+                            raw_msg_type, subscribers.size());
         break;
     }
 
@@ -358,8 +359,8 @@ void dispatch_message(int sender_fd,
                                       : "/usr/bin/tinexus-files";
         if (!peer || peer->executable_path != expected_binary) {
             tinexus::log::error("[ipcd] Rejected MSG_TYPE {}: Unauthorized binary '{}'", 
-                                hdr.msg_type, peer ? peer->executable_path : "unknown");
-            MT err_type = (hdr.msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) 
+                                raw_msg_type, peer ? peer->executable_path : "unknown");
+            MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) 
                           ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
             send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
             break;
@@ -371,13 +372,13 @@ void dispatch_message(int sender_fd,
             tinexus::ipcd::protocol::Header fwd_hdr = hdr;
             fwd_hdr.flags = static_cast<uint16_t>(sender_fd & 0xFFFF);
             if (!send_frame(svc->provider_fd, static_cast<MT>(fwd_hdr.msg_type), fwd_hdr.sequence_id, payload.data(), static_cast<uint32_t>(payload.size()), fds)) {
-                tinexus::log::warn("[ipcd] Failed to forward MSG_TYPE {}", hdr.msg_type);
-                MT err_type = (hdr.msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
+                tinexus::log::warn("[ipcd] Failed to forward MSG_TYPE {}", raw_msg_type);
+                MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
                 send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
             }
         } else {
-            tinexus::log::warn("[ipcd] MSG_TYPE {} received but 'supervisor' not registered", hdr.msg_type);
-            MT err_type = (hdr.msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
+            tinexus::log::warn("[ipcd] MSG_TYPE {} received but 'supervisor' not registered", raw_msg_type);
+            MT err_type = (raw_msg_type == static_cast<uint16_t>(MT::SYS_INSTALL_REQUEST)) ? MT::SYS_INSTALL_FAILED : MT::SYS_UNINSTALL_FAILED;
             send_frame(sender_fd, err_type, hdr.sequence_id, nullptr, 0);
         }
         break;
@@ -392,7 +393,7 @@ void dispatch_message(int sender_fd,
         break;
 
     default:
-        tinexus::log::debug("[ipcd] Unhandled msg_type={} from fd={}", hdr.msg_type, sender_fd);
+        tinexus::log::debug("[ipcd] Unhandled msg_type={} from fd={}", raw_msg_type, sender_fd);
         break;
     }
 }
@@ -439,9 +440,10 @@ void handle_client_data(int fd,
             }
 
             // Guard against absurdly large payloads (4 MB limit)
-            if (state.hdr.payload_len > 4u * 1024u * 1024u) {
+            const uint32_t payload_len = state.hdr.payload_len;
+            if (payload_len > 4u * 1024u * 1024u) {
                 tinexus::log::warn("[ipcd] Payload too large ({} bytes) from fd={}",
-                                   state.hdr.payload_len, fd);
+                                   payload_len, fd);
                 loop.unregister_fd(fd);
                 for (int pfd : state.pending_fds) close(pfd);
                 g_client_states.erase(fd);
