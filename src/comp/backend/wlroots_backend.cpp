@@ -337,6 +337,17 @@ public:
                 srv->clear_fds_after_reexec_close();
             }
 
+#if defined(TINEXUS_CI_TEST_HOOKS) && !defined(NDEBUG)
+            if (const char* fail_exec = ::getenv("TINEXUS_TEST_FAIL_EXEC");
+                fail_exec && std::strcmp(fail_exec, "1") == 0) {
+                errno = ENOENT;
+                log::error("[Backend] CRITICAL: execv('/proc/self/exe') failed during Tier-{} fallback: {} (TINEXUS_TEST_FAIL_EXEC=1)",
+                           next_tier, std::strerror(errno));
+                clear_fallback_tier();
+                return false;
+            }
+#endif
+
             ::execv("/proc/self/exe", c_argv.data());
             log::error("[Backend] CRITICAL: execv('/proc/self/exe') failed during Tier-{} fallback: {}",
                        next_tier, std::strerror(errno));

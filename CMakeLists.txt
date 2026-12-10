@@ -74,6 +74,9 @@ if(TINEXUS_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_link_options(tinexus_sanitizers INTERFACE
         -fsanitize=address,undefined
     )
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+        target_compile_definitions(tinexus_sanitizers INTERFACE TINEXUS_CI_TEST_HOOKS=1)
+    endif()
 endif()
 
 # Subdirectories according to monorepo layout in docs/COMPONENTS.md
