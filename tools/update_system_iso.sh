@@ -285,7 +285,7 @@ for uhome in /mnt/rootfs/root /mnt/rootfs/home/tinexus; do
 done
 [ -d /mnt/rootfs/home/tinexus ] && chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 
-# Sync branding (/etc/os-release), Calamares grubcfg, and compositor unit into rootfs
+# Sync branding (/etc/os-release, /etc/tinexus-release), Calamares grubcfg, and compositor unit into rootfs
 cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
 NAME="Tinexus OS"
 VERSION="1.0 (Aura)"
@@ -296,6 +296,16 @@ ID_LIKE=ubuntu
 PRETTY_NAME="Tinexus OS 1.0 (Aura)"
 HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
 EOF_OS
+
+tinexus_build_commit="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+tinexus_build_branch="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
+tinexus_build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+cat > /mnt/rootfs/etc/tinexus-release << EOF_TINEXUS_REL
+COMMIT=$tinexus_build_commit
+BRANCH=$tinexus_build_branch
+BUILD_DATE=$tinexus_build_date
+EOF_TINEXUS_REL
+chmod 0644 /mnt/rootfs/etc/tinexus-release
 
 if [ -d "$PROJECT_DIR"/data/calamares ]; then
     mkdir -p /mnt/rootfs/etc/calamares
