@@ -781,6 +781,16 @@ PRETTY_NAME="Tinexus OS 1.0 (Aura)"
 HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
 EOF_OS
 
+    tinexus_build_commit="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+    tinexus_build_branch="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
+    tinexus_build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    cat > "$ROOTFS_DIR/etc/tinexus-release" << EOF_TINEXUS_REL
+COMMIT=$tinexus_build_commit
+BRANCH=$tinexus_build_branch
+BUILD_DATE=$tinexus_build_date
+EOF_TINEXUS_REL
+    chmod 0644 "$ROOTFS_DIR/etc/tinexus-release"
+
     echo "tinexus-desktop" > "$ROOTFS_DIR/etc/hostname"
     cat > "$ROOTFS_DIR/etc/hosts" << 'EOF_HOSTS'
 127.0.0.1 localhost
