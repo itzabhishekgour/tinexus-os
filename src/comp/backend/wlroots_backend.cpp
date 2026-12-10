@@ -1374,9 +1374,6 @@ public:
             }
             m_keyboards.clear();
             m_cursor_mgr = nullptr;
-            if (m_cursor) wlr_cursor_destroy(m_cursor);
-            if (m_output_layout) wlr_output_layout_destroy(m_output_layout);
-
             set_snap_preview_output(nullptr);
             for (auto& out : m_outputs) {
                 if (out) {
@@ -1384,6 +1381,15 @@ public:
                 }
             }
             m_outputs.clear();
+
+            if (m_cursor) {
+                wlr_cursor_destroy(m_cursor);
+                m_cursor = nullptr;
+            }
+            if (m_output_layout) {
+                wlr_output_layout_destroy(m_output_layout);
+                m_output_layout = nullptr;
+            }
             if (m_wlr_allocator) {
                 wlr_allocator_destroy(m_wlr_allocator);
                 m_wlr_allocator = nullptr;
