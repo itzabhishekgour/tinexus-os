@@ -685,7 +685,10 @@ public:
             return false;
         }
 
-        wlr_subcompositor_create(m_display);
+        if (!wlr_subcompositor_create(m_display)) {
+            log::error("[Backend] Failed to create wlroots subcompositor.");
+            return false;
+        }
 
         // 5. Create wlr_shm with renderer (critical for SHM buffer type recognition)
         // wl_display_init_shm alone doesn't register renderer-supported formats
@@ -698,6 +701,10 @@ public:
         log::info("[Backend] Backend initialized successfully.");
 
         m_output_layout = wlr_output_layout_create(m_display);
+        if (!m_output_layout) {
+            log::error("[Backend] Failed to create wlroots output layout.");
+            return false;
+        }
         wlr_xdg_output_manager_v1_create(m_display, m_output_layout);
         m_foreign_toplevel_mgr = wlr_foreign_toplevel_manager_v1_create(m_display);
         m_ext_foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
@@ -710,9 +717,17 @@ public:
         // Create wlr_scene (base world) and m_overlay_scene (composited glass overlays)
         // and link both to output layout for multi-monitor synchronization.
         m_scene = wlr_scene_create();
+        if (!m_scene) {
+            log::error("[Backend] Failed to create primary wlr_scene.");
+            return false;
+        }
         m_scene_output_layout = wlr_scene_attach_output_layout(m_scene, m_output_layout);
 
         m_overlay_scene = wlr_scene_create();
+        if (!m_overlay_scene) {
+            log::error("[Backend] Failed to create overlay wlr_scene.");
+            return false;
+        }
         m_overlay_scene_layout = wlr_scene_attach_output_layout(m_overlay_scene, m_output_layout);
 
         m_scene_tree_background = wlr_scene_tree_create(&m_scene->tree);
@@ -723,6 +738,12 @@ public:
         m_scene_tree_fullscreen = wlr_scene_tree_create(&m_scene->tree);
         m_scene_tree_overlay    = wlr_scene_tree_create(&m_overlay_scene->tree);
         m_drag_icons_tree       = wlr_scene_tree_create(&m_overlay_scene->tree);
+        if (!m_scene_tree_background || !m_scene_tree_bottom || !m_scene_tree_normal ||
+            !m_scene_tree_top || !m_scene_tree_popup || !m_scene_tree_fullscreen ||
+            !m_scene_tree_overlay || !m_drag_icons_tree) {
+            log::error("[Backend] Failed to create one or more primary scene layer trees.");
+            return false;
+        }
 
         const char* greeter_env = std::getenv("TINEXUS_GREETER_MODE");
         const char* session_class = std::getenv("XDG_SESSION_CLASS");
@@ -743,6 +764,10 @@ public:
 
         for (const auto& ws : workspaces) {
             struct wlr_scene_tree* ws_tree = wlr_scene_tree_create(m_scene_tree_normal);
+            if (!ws_tree) {
+                log::error("[Backend] Failed to create workspace scene tree for workspace {}.", ws.id);
+                return false;
+            }
             ws_mgr.set_workspace_scene_tree(ws.id, ws_tree);
 
             // Off-screen workspaces are initially disabled to eliminate redundant damage & cursor checks
@@ -776,6 +801,10 @@ public:
         // Actual bind happens after m_seat is assigned (see below).
 
         m_seat = wlr_seat_create(m_display, "seat0");
+        if (!m_seat) {
+            log::error("[Backend] Failed to create wlroots seat 'seat0'.");
+            return false;
+        }
         SeatManager::instance().bind_seat(m_seat, "seat0");
 
         // Advertise seat capabilities early so clients know keyboard and pointer exist
@@ -800,6 +829,10 @@ public:
         }
 
         m_cursor = wlr_cursor_create();
+        if (!m_cursor) {
+            log::error("[Backend] Failed to create wlroots cursor.");
+            return false;
+        }
         wlr_cursor_attach_output_layout(m_cursor, m_output_layout);
         m_cursor_scale = 1.0f;
         const char* xcursor_env = std::getenv("XCURSOR_THEME");
@@ -840,15 +873,27 @@ public:
             });
 
         m_layer_shell = wlr_layer_shell_v1_create(m_display, 4);
+        if (!m_layer_shell) {
+            log::error("[Backend] Failed to create wlr_layer_shell_v1.");
+            return false;
+        }
 
         m_new_layer_surface_listener.notify = handle_new_layer_surface;
         wl_signal_add(&m_layer_shell->events.new_surface, &m_new_layer_surface_listener);
 
         m_session_lock_mgr = wlr_session_lock_manager_v1_create(m_display);
+        if (!m_session_lock_mgr) {
+            log::error("[Backend] Failed to create wlr_session_lock_manager_v1.");
+            return false;
+        }
         m_new_session_lock_listener.notify = handle_new_session_lock;
         wl_signal_add(&m_session_lock_mgr->events.new_lock, &m_new_session_lock_listener);
 
         m_xdg_shell = wlr_xdg_shell_create(m_display, 5);
+        if (!m_xdg_shell) {
+            log::error("[Backend] Failed to create wlr_xdg_shell.");
+            return false;
+        }
         m_new_xdg_surface_listener.notify = handle_new_xdg_toplevel;
         wl_signal_add(&m_xdg_shell->events.new_toplevel, &m_new_xdg_surface_listener);
 
