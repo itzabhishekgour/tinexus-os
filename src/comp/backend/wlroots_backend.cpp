@@ -10131,6 +10131,8 @@ private:
     static void handle_new_output(struct wl_listener* listener, void* data) {
         WlrootsBackend* self = wl_container_of(listener, self, m_new_output_listener);
         auto* wlr_out = static_cast<struct wlr_output*>(data);
+        if (!self || !wlr_out) return;
+        const char* out_name = wlr_out->name ? wlr_out->name : "unknown";
 
         auto output = std::make_unique<TinexusOutput>(wlr_out, self->m_wlr_allocator, self->m_wlr_renderer, self->m_scene);
         if (output->initialize()) {
@@ -10139,12 +10141,12 @@ private:
             // CRITICAL: Register this output with the scene graph and link layout positioning.
             struct wlr_scene_output* scene_out = wlr_scene_output_create(self->m_scene, wlr_out);
             if (!scene_out) {
-                log::error("[Backend] Failed to create scene output for '{}'", wlr_out->name);
+                log::error("[Backend] Failed to create scene output for '{}'", out_name);
             } else {
                 if (self->m_scene_output_layout && lo) {
                     wlr_scene_output_layout_add_output(self->m_scene_output_layout, lo, scene_out);
                 }
-                log::info("[Backend] Scene output registered and layout-linked for '{}'", wlr_out->name);
+                log::info("[Backend] Scene output registered and layout-linked for '{}'", out_name);
             }
 
             // Register overlay scene output for composite delegate rendering
@@ -10152,7 +10154,7 @@ private:
                 struct wlr_scene_output* ov_scene_out = wlr_scene_output_create(self->m_overlay_scene, wlr_out);
                 if (ov_scene_out && self->m_overlay_scene_layout && lo) {
                     wlr_scene_output_layout_add_output(self->m_overlay_scene_layout, lo, ov_scene_out);
-                    log::info("[Backend] Overlay scene output registered for '{}'", wlr_out->name);
+                    log::info("[Backend] Overlay scene output registered for '{}'", out_name);
                 }
             }
 
@@ -10207,7 +10209,7 @@ private:
                 }
             }
         } else {
-            log::error("[Backend] Failed to initialize TinexusOutput for '{}'", wlr_out->name);
+            log::error("[Backend] Failed to initialize TinexusOutput for '{}'", out_name);
         }
     }
 
@@ -10255,17 +10257,28 @@ private:
     }
 
     void setup_keyboard(struct wlr_input_device* device) {
+        if (!device) return;
         auto* keyboard = wlr_keyboard_from_input_device(device);
+        if (!keyboard) return;
         auto wrapper = std::make_unique<KeyboardWrapper>();
         wrapper->keyboard = keyboard;
         wrapper->backend = this;
 
         struct xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-        struct xkb_keymap* keymap = xkb_keymap_new_from_names(context, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS);
-
-        wlr_keyboard_set_keymap(keyboard, keymap);
-        xkb_keymap_unref(keymap);
-        xkb_context_unref(context);
+        if (context) {
+            struct xkb_keymap* keymap = xkb_keymap_new_from_names(context, nullptr, XKB_KEYMAP_COMPILE_NO_FLAGS);
+            if (keymap) {
+                wlr_keyboard_set_keymap(keyboard, keymap);
+                xkb_keymap_unref(keymap);
+            } else {
+                log::warn("[Input] Failed to compile XKB keymap for keyboard '{}'",
+                          device->name ? device->name : "unknown");
+            }
+            xkb_context_unref(context);
+        } else {
+            log::warn("[Input] Failed to create XKB context for keyboard '{}'",
+                      device->name ? device->name : "unknown");
+        }
         wlr_keyboard_set_repeat_info(keyboard, 25, 600);
 
         wrapper->modifiers.notify = handle_keyboard_modifiers;
@@ -10439,27 +10452,46 @@ private:
 
     static void handle_pointer_destroy(struct wl_listener* listener, void* data) {
         PointerWrapper* wrapper = wl_container_of(listener, wrapper, destroy);
+        if (!wrapper) return;
         WlrootsBackend* self = wrapper->backend;
 
-        log::info("[Input] Pointer device destroyed: '{}'", wrapper->device->name);
-        wlr_cursor_detach_input_device(self->m_cursor, wrapper->device);
-        wl_list_remove(&wrapper->destroy.link);
+        const char* dev_name = (wrapper->device && wrapper->device->name) ? wrapper->device->name : "unknown";
+        log::info("[Input] Pointer device destroyed: '{}'", dev_name);
+        if (self && self->m_cursor && wrapper->device) {
+            wlr_cursor_detach_input_device(self->m_cursor, wrapper->device);
+        }
+        if (wrapper->destroy.link.next) {
+            wl_list_remove(&wrapper->destroy.link);
+            wrapper->destroy.link.next = nullptr;
+        }
 
-        for (auto it = self->m_pointers.begin(); it != self->m_pointers.end(); ++it) {
-            if (it->get() == wrapper) {
-                self->m_pointers.erase(it);
-                break;
+        if (self) {
+            for (auto it = self->m_pointers.begin(); it != self->m_pointers.end(); ++it) {
+                if (it->get() == wrapper) {
+                    self->m_pointers.erase(it);
+                    break;
+                }
             }
         }
     }
 
     static void handle_keyboard_destroy(struct wl_listener* listener, void* data) {
         KeyboardWrapper* wrapper = wl_container_of(listener, wrapper, destroy);
+        if (!wrapper) return;
         WlrootsBackend* self = wrapper->backend;
 
-        wl_list_remove(&wrapper->modifiers.link);
-        wl_list_remove(&wrapper->key.link);
-        wl_list_remove(&wrapper->destroy.link);
+        if (wrapper->modifiers.link.next) {
+            wl_list_remove(&wrapper->modifiers.link);
+            wrapper->modifiers.link.next = nullptr;
+        }
+        if (wrapper->key.link.next) {
+            wl_list_remove(&wrapper->key.link);
+            wrapper->key.link.next = nullptr;
+        }
+        if (wrapper->destroy.link.next) {
+            wl_list_remove(&wrapper->destroy.link);
+            wrapper->destroy.link.next = nullptr;
+        }
 
         if (self) {
             for (auto it = self->m_keyboards.begin(); it != self->m_keyboards.end(); ++it) {
