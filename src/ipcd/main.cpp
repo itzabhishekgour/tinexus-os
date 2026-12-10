@@ -12,6 +12,7 @@
 #include "ipcd/protocol/dock_protocol.hpp"
 #include "ipcd/protocol/display_protocol.hpp"
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -38,8 +39,17 @@ std::unordered_map<int, ClientState> g_client_states;
 std::mutex g_state_mutex;
 
 std::atomic<bool> g_running{true};
+volatile sig_atomic_t g_wake_fd{-1};
 
-void signal_handler(int) { g_running = false; }
+void signal_handler(int) {
+    g_running = false;
+    const int fd = static_cast<int>(g_wake_fd);
+    if (fd >= 0) {
+        const uint64_t one = 1;
+        ssize_t n = ::write(fd, &one, sizeof(one));
+        (void)n;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // send_frame — write a complete protocol frame (header + payload) to a fd
@@ -504,6 +514,13 @@ int main(int argc, char** argv) {
     tinexus::log::info("Starting tinexus-ipcd v{} — Full IPC Broker & Message Dispatch Engine",
                        tinexus::VERSION_STRING);
 
+    const int wake_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (wake_fd < 0) {
+        tinexus::log::error("[ipcd] Fatal: Failed to create signal wake eventfd");
+        return 1;
+    }
+    g_wake_fd = wake_fd;
+
     std::signal(SIGINT,  signal_handler);
     std::signal(SIGTERM, signal_handler);
     std::signal(SIGPIPE, SIG_IGN); // Never crash on broken pipe
@@ -513,12 +530,28 @@ int main(int argc, char** argv) {
     tinexus::ipcd::transport::UnixSocketServer server(socket_path);
     if (!server.bind_and_listen()) {
         tinexus::log::error("[ipcd] Fatal: Failed to start IPC server at {}", socket_path);
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        g_wake_fd = -1;
+        ::close(wake_fd);
         return 1;
     }
 
     tinexus::ipcd::transport::EpollLoop loop;
     if (!loop.register_fd(server.get_fd(), EPOLLIN, (void*)(intptr_t)server.get_fd())) {
         tinexus::log::error("[ipcd] Fatal: Failed to register server fd with epoll");
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        g_wake_fd = -1;
+        ::close(wake_fd);
+        return 1;
+    }
+    if (!loop.register_fd(wake_fd, EPOLLIN, (void*)(intptr_t)wake_fd)) {
+        tinexus::log::error("[ipcd] Fatal: Failed to register signal wake fd with epoll");
+        std::signal(SIGINT, SIG_DFL);
+        std::signal(SIGTERM, SIG_DFL);
+        g_wake_fd = -1;
+        ::close(wake_fd);
         return 1;
     }
 
@@ -528,13 +561,20 @@ int main(int argc, char** argv) {
                        (tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1 >> 8) & 0xFF,
                        tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1 & 0xFF);
 
-    loop.run([&server, &loop](const epoll_event& ev) {
+    loop.run([&server, &loop, wake_fd](const epoll_event& ev) {
+        int fd = (int)(intptr_t)ev.data.ptr;
+
+        if (fd == wake_fd) {
+            uint64_t val = 0;
+            while (::read(wake_fd, &val, sizeof(val)) > 0) {}
+            g_running = false;
+            loop.stop();
+            return;
+        }
         if (!g_running) {
             loop.stop();
             return;
         }
-
-        int fd = (int)(intptr_t)ev.data.ptr;
 
         if (fd == server.get_fd()) {
             // Accept new connections (may arrive in burst on edge-triggered)
@@ -586,7 +626,16 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        if (!g_running) {
+            loop.stop();
+        }
     });
+
+    std::signal(SIGINT, SIG_DFL);
+    std::signal(SIGTERM, SIG_DFL);
+    g_wake_fd = -1;
+    loop.unregister_fd(wake_fd);
+    ::close(wake_fd);
 
     tinexus::log::info("[ipcd] Broker shutdown complete.");
     return 0;
