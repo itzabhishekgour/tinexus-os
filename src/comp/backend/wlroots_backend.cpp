@@ -1167,6 +1167,18 @@ public:
             if (m_session_lock_unlock_listener.link.next) { wl_list_remove(&m_session_lock_unlock_listener.link); m_session_lock_unlock_listener.link.next = nullptr; }
             if (m_session_lock_destroy_listener.link.next) { wl_list_remove(&m_session_lock_destroy_listener.link); m_session_lock_destroy_listener.link.next = nullptr; }
             set_lock_surface(nullptr);
+            for (auto& ls : m_lock_surfaces) {
+                if (!ls) continue;
+                if (ls->destroy.link.next) {
+                    wl_list_remove(&ls->destroy.link);
+                    ls->destroy.link.next = nullptr;
+                }
+                if (ls->commit.link.next) {
+                    wl_list_remove(&ls->commit.link);
+                    ls->commit.link.next = nullptr;
+                }
+                ls->scene_tree = nullptr;
+            }
             m_lock_surfaces.clear();
             m_current_lock = nullptr;
             if (m_new_xdg_surface_listener.link.next) { wl_list_remove(&m_new_xdg_surface_listener.link); m_new_xdg_surface_listener.link.next = nullptr; }
