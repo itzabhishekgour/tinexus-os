@@ -106,6 +106,19 @@ TinexusServer::~TinexusServer() {
         m_backend.reset();
     }
 
+    if (m_sig_pipe_source) {
+        wl_event_source_remove(m_sig_pipe_source);
+        m_sig_pipe_source = nullptr;
+    }
+    if (m_cmd_fifo_source) {
+        wl_event_source_remove(m_cmd_fifo_source);
+        m_cmd_fifo_source = nullptr;
+    }
+    if (m_cmd_fifo_fd >= 0) {
+        ::close(m_cmd_fifo_fd);
+        m_cmd_fifo_fd = -1;
+    }
+
     if (m_wl_display) {
         wl_display_destroy(m_wl_display);
         m_wl_display = nullptr;
@@ -131,7 +144,7 @@ bool TinexusServer::initialize() {
     }
 
     if (::pipe2(m_sig_pipe, O_NONBLOCK | O_CLOEXEC) == 0) {
-        wl_event_loop_add_fd(m_wl_loop, m_sig_pipe[0], WL_EVENT_READABLE, handle_signal_fd, this);
+        m_sig_pipe_source = wl_event_loop_add_fd(m_wl_loop, m_sig_pipe[0], WL_EVENT_READABLE, handle_signal_fd, this);
     }
 
     // 1. Initialize workspaces before backend so per-workspace scene trees are created
@@ -158,9 +171,9 @@ bool TinexusServer::initialize() {
     std::string fifo_path = tinexus::common::RuntimePaths::get_comp_fifo_path();
     unlink(fifo_path.c_str());
     mkfifo(fifo_path.c_str(), 0600);
-    int fifo_fd = open(fifo_path.c_str(), O_RDWR | O_NONBLOCK);
-    if (fifo_fd >= 0) {
-        wl_event_loop_add_fd(m_wl_loop, fifo_fd, WL_EVENT_READABLE, handle_cmd_fifo, m_backend.get());
+    m_cmd_fifo_fd = open(fifo_path.c_str(), O_RDWR | O_NONBLOCK);
+    if (m_cmd_fifo_fd >= 0) {
+        m_cmd_fifo_source = wl_event_loop_add_fd(m_wl_loop, m_cmd_fifo_fd, WL_EVENT_READABLE, handle_cmd_fifo, m_backend.get());
     }
 
     // Ensure XDG_RUNTIME_DIR is properly configured and directory exists with mode 0700

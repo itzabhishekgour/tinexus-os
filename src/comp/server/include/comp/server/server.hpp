@@ -65,6 +65,9 @@ private:
     int m_ipc_retry_count{0};
     struct wl_event_source* m_ipc_retry_timer{nullptr};
     int m_sig_pipe[2]{-1, -1};
+    struct wl_event_source* m_sig_pipe_source{nullptr};
+    int m_cmd_fifo_fd{-1};
+    struct wl_event_source* m_cmd_fifo_source{nullptr};
     static int handle_ipc_fd(int fd, uint32_t mask, void* data);
     static int handle_ipc_retry_timer(void* data);
     static int handle_signal_fd(int fd, uint32_t mask, void* data);
