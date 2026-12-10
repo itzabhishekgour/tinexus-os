@@ -300,12 +300,22 @@ EOF_OS
 tinexus_build_commit="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 tinexus_build_branch="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
 tinexus_build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+tinexus_build_kernel=""
+if [ -f /mnt/isomnt/boot/vmlinuz ]; then
+    tinexus_build_kernel="$(file -b /mnt/isomnt/boot/vmlinuz 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p' || true)"
+fi
+if [ -z "$tinexus_build_kernel" ] && [ -d /mnt/rootfs/lib/modules ]; then
+    tinexus_build_kernel="$(find /mnt/rootfs/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V -r | head -n 1 || true)"
+fi
+tinexus_build_kernel="${tinexus_build_kernel:-unknown}"
 cat > /mnt/rootfs/etc/tinexus-release << EOF_TINEXUS_REL
 COMMIT=$tinexus_build_commit
 BRANCH=$tinexus_build_branch
 BUILD_DATE=$tinexus_build_date
+KERNEL=$tinexus_build_kernel
 EOF_TINEXUS_REL
 chmod 0644 /mnt/rootfs/etc/tinexus-release
+[ -s /mnt/rootfs/etc/tinexus-release ] || { echo "[FATAL] Build identity file missing in rootfs: /mnt/rootfs/etc/tinexus-release" >&2; exit 1; }
 
 if [ -d "$PROJECT_DIR"/data/calamares ]; then
     mkdir -p /mnt/rootfs/etc/calamares

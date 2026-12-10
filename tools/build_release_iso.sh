@@ -814,6 +814,7 @@ EOF_OS
 COMMIT=$tinexus_build_commit
 BRANCH=$tinexus_build_branch
 BUILD_DATE=$tinexus_build_date
+KERNEL=$KVER
 EOF_TINEXUS_REL
     chmod 0644 "$ROOTFS_DIR/etc/tinexus-release"
     [ -s "$ROOTFS_DIR/etc/tinexus-release" ] || fatal "Build identity file missing in rootfs: $ROOTFS_DIR/etc/tinexus-release"
