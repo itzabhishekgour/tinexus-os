@@ -1132,6 +1132,10 @@ public:
     void shutdown() override {
         if (m_shutting_down) return;
         m_shutting_down = true;
+        if (m_alive_token) {
+            *m_alive_token = false;
+            m_alive_token.reset();
+        }
         WorkspaceManager::instance().set_frame_scheduler({});
         WorkspaceManager::instance().set_scene_tree_destroy_callback({});
         FocusManager::instance().set_pointer_client_changed_callback({});
@@ -2689,6 +2693,7 @@ private:
     };
     std::vector<std::unique_ptr<SwitchWrapper>> m_switches;
     bool m_shutting_down{false};
+    std::shared_ptr<bool> m_alive_token{std::make_shared<bool>(true)};
     pid_t m_seatd_pid{-1};
 
     struct wl_listener m_new_output_listener{};
@@ -6555,9 +6560,12 @@ private:
             }
             if (!target_out || !target) return false;
 
+            std::weak_ptr<bool> weak_alive = m_alive_token;
             return target_out->request_display_config(
                 width, height, refresh_mhz, scale, vrr_enabled, night_light, flags,
-                [this, target, vrr_enabled, night_light, night_light_temp](bool ok) {
+                [this, weak_alive, target, vrr_enabled, night_light, night_light_temp](bool ok) {
+                    auto alive = weak_alive.lock();
+                    if (!alive || !*alive || m_shutting_down) return;
                     finish_apply_display_config(target, vrr_enabled, night_light, night_light_temp, ok);
                 },
                 night_light_temp);
