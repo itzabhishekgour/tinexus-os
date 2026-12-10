@@ -58,6 +58,16 @@ SESSION_START_PID_FILE="$XDG_RUNTIME_DIR/tinexus/session-start.pid"
 CLEANED_UP=0
 printf '%s\n' "$$" > "$SESSION_START_PID_FILE"
 
+log_process_exit() {
+    local proc_name="$1"
+    local proc_pid="$2"
+    local proc_rc=0
+    wait "$proc_pid" 2>/dev/null || proc_rc=$?
+    if command -v logger >/dev/null 2>&1; then
+        logger -t tinexus-session-start "$proc_name (PID=$proc_pid) exited with status $proc_rc" 2>/dev/null || true
+    fi
+}
+
 cleanup_session() {
     if [ "$CLEANED_UP" -eq 1 ]; then
         return 0
@@ -97,6 +107,7 @@ for _ in $(seq 1 100); do
         break
     fi
     if ! kill -0 "$COMP_PID" 2>/dev/null; then
+        log_process_exit "tinexus-comp" "$COMP_PID"
         exit 1
     fi
     sleep 0.05
@@ -113,5 +124,11 @@ SERV_PID=$!
 while kill -0 "$COMP_PID" 2>/dev/null && kill -0 "$SERV_PID" 2>/dev/null; do
     sleep 0.25
 done
+if ! kill -0 "$COMP_PID" 2>/dev/null; then
+    log_process_exit "tinexus-comp" "$COMP_PID"
+fi
+if ! kill -0 "$SERV_PID" 2>/dev/null; then
+    log_process_exit "tinexus-serviced" "$SERV_PID"
+fi
 cleanup_session
 exit 0
