@@ -846,6 +846,12 @@ EOF_PROFILE
             cp -f "$PROJECT_DIR/data/systemd/90-tinexus.preset" "$ROOTFS_DIR/etc/systemd/system-preset/" 2>/dev/null || true
         fi
     fi
+    if [ -d "$PROJECT_DIR/data/systemd/sddm.service.d" ] && [ ! -f "$ROOTFS_DIR/etc/systemd/system/sddm.service.d/10-tinexus.conf" ]; then
+        fatal "Required sddm drop-in missing in rootfs: $ROOTFS_DIR/etc/systemd/system/sddm.service.d/10-tinexus.conf"
+    fi
+    if [ -d "$PROJECT_DIR/data/systemd/greetd.service.d" ] && [ ! -f "$ROOTFS_DIR/etc/systemd/system/greetd.service.d/10-tinexus.conf" ]; then
+        fatal "Required greetd drop-in missing in rootfs: $ROOTFS_DIR/etc/systemd/system/greetd.service.d/10-tinexus.conf"
+    fi
     if [ -d "$PROJECT_DIR/data/udev" ]; then
         mkdir -p "$ROOTFS_DIR/etc/udev/rules.d"
         cp -f "$PROJECT_DIR/data/udev/"*.rules "$ROOTFS_DIR/etc/udev/rules.d/" 2>/dev/null || true
