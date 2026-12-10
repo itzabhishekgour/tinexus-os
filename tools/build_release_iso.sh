@@ -791,6 +791,7 @@ BRANCH=$tinexus_build_branch
 BUILD_DATE=$tinexus_build_date
 EOF_TINEXUS_REL
     chmod 0644 "$ROOTFS_DIR/etc/tinexus-release"
+    [ -s "$ROOTFS_DIR/etc/tinexus-release" ] || fatal "Build identity file missing in rootfs: $ROOTFS_DIR/etc/tinexus-release"
 
     echo "tinexus-desktop" > "$ROOTFS_DIR/etc/hostname"
     cat > "$ROOTFS_DIR/etc/hosts" << 'EOF_HOSTS'
