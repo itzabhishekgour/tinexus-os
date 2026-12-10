@@ -63,6 +63,7 @@ private:
 
     int m_ipc_socket{-1};
     int m_ipc_retry_count{0};
+    struct wl_event_source* m_ipc_source{nullptr};
     struct wl_event_source* m_ipc_retry_timer{nullptr};
     int m_sig_pipe[2]{-1, -1};
     struct wl_event_source* m_sig_pipe_source{nullptr};
@@ -72,6 +73,8 @@ private:
     static int handle_ipc_retry_timer(void* data);
     static int handle_signal_fd(int fd, uint32_t mask, void* data);
     void setup_ipc_connection();
+    void close_ipc_connection() noexcept;
+    void schedule_ipc_reconnect() noexcept;
     void send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType msg_type);
     void process_ipc_message(uint16_t msg_type, const void* payload, uint32_t payload_len);
 };

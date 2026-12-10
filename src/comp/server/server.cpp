@@ -106,6 +106,7 @@ TinexusServer::~TinexusServer() {
         m_backend.reset();
     }
 
+    close_ipc_connection();
     if (m_sig_pipe_source) {
         wl_event_source_remove(m_sig_pipe_source);
         m_sig_pipe_source = nullptr;
@@ -624,7 +625,29 @@ int TinexusServer::handle_ipc_retry_timer(void* data) {
     return 0;
 }
 
+void TinexusServer::close_ipc_connection() noexcept {
+    if (m_ipc_source) {
+        wl_event_source_remove(m_ipc_source);
+        m_ipc_source = nullptr;
+    }
+    if (m_ipc_socket >= 0) {
+        ::close(m_ipc_socket);
+        m_ipc_socket = -1;
+    }
+}
+
+void TinexusServer::schedule_ipc_reconnect() noexcept {
+    if (!m_ipc_retry_timer && m_wl_loop) {
+        m_ipc_retry_count = 0;
+        m_ipc_retry_timer = wl_event_loop_add_timer(m_wl_loop, handle_ipc_retry_timer, this);
+        if (m_ipc_retry_timer) {
+            wl_event_source_timer_update(m_ipc_retry_timer, 500);
+        }
+    }
+}
+
 void TinexusServer::setup_ipc_connection() {
+    close_ipc_connection();
     m_ipc_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (m_ipc_socket >= 0) {
         struct sockaddr_un addr;
@@ -633,7 +656,14 @@ void TinexusServer::setup_ipc_connection() {
         std::string sock_path = tinexus::common::RuntimePaths::get_ipc_socket_path();
         strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
         if (connect(m_ipc_socket, (struct sockaddr*)&addr, sizeof(addr)) == 0 || errno == EINPROGRESS) {
-            wl_event_loop_add_fd(m_wl_loop, m_ipc_socket, WL_EVENT_READABLE, handle_ipc_fd, this);
+            if (m_wl_loop) {
+                m_ipc_source = wl_event_loop_add_fd(m_wl_loop, m_ipc_socket, WL_EVENT_READABLE, handle_ipc_fd, this);
+            }
+            if (!m_ipc_source) {
+                close_ipc_connection();
+                log::warn("[Server] Failed to register ipcd event source");
+                return;
+            }
             log::info("[Server] Connected to ipcd at {}", addr.sun_path);
             
             // Subscribe to dock & display control messages
@@ -672,8 +702,7 @@ void TinexusServer::setup_ipc_connection() {
             notify_window_thumb_shm_info();
             notify_workspace_state();
         } else {
-            close(m_ipc_socket);
-            m_ipc_socket = -1;
+            close_ipc_connection();
             log::warn("[Server] Failed to connect to ipcd persistent socket");
         }
     }
@@ -683,19 +712,15 @@ int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
     auto* srv = static_cast<TinexusServer*>(data);
     if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) {
         log::warn("[Server] IPC socket error/hangup — closing and scheduling reconnect");
-        if (fd >= 0) {
-            close(fd);
-        }
         if (srv) {
-            srv->m_ipc_socket = -1;
-            if (!srv->m_ipc_retry_timer && srv->m_wl_loop) {
-                srv->m_ipc_retry_count = 0;
-                srv->m_ipc_retry_timer = wl_event_loop_add_timer(srv->m_wl_loop, handle_ipc_retry_timer, srv);
-                if (srv->m_ipc_retry_timer) {
-                    wl_event_source_timer_update(srv->m_ipc_retry_timer, 500);
-                }
-            }
+            srv->close_ipc_connection();
+            srv->schedule_ipc_reconnect();
+        } else if (fd >= 0) {
+            ::close(fd);
         }
+        return 0;
+    }
+    if (!srv) {
         return 0;
     }
     
@@ -719,15 +744,9 @@ int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
 
     } else if (n <= 0 && errno != EAGAIN) {
         log::warn("[Server] IPC socket closed — scheduling reconnect");
-        close(fd);
-        srv->m_ipc_socket = -1;
-        if (!srv->m_ipc_retry_timer && srv->m_wl_loop) {
-            srv->m_ipc_retry_count = 0;
-            srv->m_ipc_retry_timer = wl_event_loop_add_timer(srv->m_wl_loop, handle_ipc_retry_timer, srv);
-            if (srv->m_ipc_retry_timer) {
-                wl_event_source_timer_update(srv->m_ipc_retry_timer, 500);
-            }
-        }
+        srv->close_ipc_connection();
+        srv->schedule_ipc_reconnect();
+        return 0;
     }
     return 1;
 }
