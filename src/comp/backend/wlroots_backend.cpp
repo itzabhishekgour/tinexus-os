@@ -293,8 +293,14 @@ public:
             }
             if (m_display) {
                 // Destroying wl_display invokes wl_event_loop destroy listeners -> wlr_session_destroy -> libseat_close_seat
-                wl_display_destroy(m_display);
+                if (auto* srv = TinexusServer::instance()) {
+                    srv->release_display_for_reexec();
+                } else {
+                    wl_display_destroy_clients(m_display);
+                    wl_display_destroy(m_display);
+                }
                 m_display = nullptr;
+                m_wlr_session = nullptr;
             }
 
             std::vector<std::string> cmd_args;
@@ -326,6 +332,9 @@ public:
 
             for (int fd = 3; fd < 1024; ++fd) {
                 ::close(fd);
+            }
+            if (auto* srv = TinexusServer::instance()) {
+                srv->clear_fds_after_reexec_close();
             }
 
             ::execv("/proc/self/exe", c_argv.data());

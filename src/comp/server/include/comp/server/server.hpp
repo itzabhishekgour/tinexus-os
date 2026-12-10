@@ -27,6 +27,8 @@ public:
     bool run();
     void stop();
     void request_async_shutdown() noexcept;
+    void release_display_for_reexec() noexcept;
+    void clear_fds_after_reexec_close() noexcept;
     
     void notify_window_minimized(const std::string& app_id);
     void notify_window_restored(const std::string& app_id);

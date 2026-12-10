@@ -130,6 +130,41 @@ TinexusServer::~TinexusServer() {
     if (m_sig_pipe[1] >= 0) { ::close(m_sig_pipe[1]); m_sig_pipe[1] = -1; }
 }
 
+void TinexusServer::release_display_for_reexec() noexcept {
+    if (m_ipc_retry_timer) {
+        wl_event_source_remove(m_ipc_retry_timer);
+        m_ipc_retry_timer = nullptr;
+    }
+    close_ipc_connection();
+    if (m_sig_pipe_source) {
+        wl_event_source_remove(m_sig_pipe_source);
+        m_sig_pipe_source = nullptr;
+    }
+    if (m_cmd_fifo_source) {
+        wl_event_source_remove(m_cmd_fifo_source);
+        m_cmd_fifo_source = nullptr;
+    }
+    if (m_cmd_fifo_fd >= 0) {
+        ::close(m_cmd_fifo_fd);
+        m_cmd_fifo_fd = -1;
+    }
+    if (m_wl_display) {
+        wl_display_destroy_clients(m_wl_display);
+        wl_display_destroy(m_wl_display);
+        m_wl_display = nullptr;
+    }
+    m_wl_loop = nullptr;
+    if (m_sig_pipe[0] >= 0) { ::close(m_sig_pipe[0]); m_sig_pipe[0] = -1; }
+    if (m_sig_pipe[1] >= 0) { ::close(m_sig_pipe[1]); m_sig_pipe[1] = -1; }
+}
+
+void TinexusServer::clear_fds_after_reexec_close() noexcept {
+    m_ipc_socket = -1;
+    m_cmd_fifo_fd = -1;
+    m_sig_pipe[0] = -1;
+    m_sig_pipe[1] = -1;
+}
+
 bool TinexusServer::initialize() {
     log::info("Initializing Tinexus Compositor Server Subsystems...");
 
