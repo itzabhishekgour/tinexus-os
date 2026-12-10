@@ -39,7 +39,19 @@ fi
 
 unset DISPLAY WAYLAND_DISPLAY
 
-/usr/bin/tinexus-comp &
+if command -v systemd-cat >/dev/null 2>&1 && [ -S /run/systemd/journal/stdout ]; then
+    systemd-cat -t tinexus-comp --level-prefix=false /usr/bin/tinexus-comp &
+else
+    COMP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tinexus"
+    (
+        umask 0077
+        mkdir -p "$COMP_STATE_DIR"
+        : > "$COMP_STATE_DIR/comp.log"
+    )
+    chmod 0700 "$COMP_STATE_DIR"
+    chmod 0600 "$COMP_STATE_DIR/comp.log"
+    /usr/bin/tinexus-comp >"$COMP_STATE_DIR/comp.log" 2>&1 &
+fi
 COMP_PID=$!
 SERV_PID=""
 SESSION_START_PID_FILE="$XDG_RUNTIME_DIR/tinexus/session-start.pid"
