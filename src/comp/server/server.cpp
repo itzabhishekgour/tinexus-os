@@ -121,6 +121,7 @@ TinexusServer::~TinexusServer() {
     }
 
     if (m_wl_display) {
+        wl_display_destroy_clients(m_wl_display);
         wl_display_destroy(m_wl_display);
         m_wl_display = nullptr;
     }
