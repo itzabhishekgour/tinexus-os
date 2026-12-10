@@ -315,6 +315,33 @@ EOF_APT
     # Blank out legacy sources.list
     > "$ROOTFS_DIR/etc/apt/sources.list"
 
+    # Prevent daemons from auto-starting during apt install
+    cat > "$ROOTFS_DIR/usr/sbin/policy-rc.d" << 'EOF_POLICY'
+#!/bin/sh
+exit 101
+EOF_POLICY
+    chmod +x "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+
+    # Bind mount virtual filesystems for chroot before installing ca-certificates
+    info "Mounting proc, sys, dev into rootfs chroot..."
+    mount --bind /proc "$ROOTFS_DIR/proc"
+    mount --bind /sys "$ROOTFS_DIR/sys"
+    mount --bind /dev "$ROOTFS_DIR/dev"
+    mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
+
+    # Install ca-certificates before adding HTTPS apt repositories (minbase has none)
+    info "Bootstrapping ca-certificates inside chroot before HTTPS repos..."
+    chroot "$ROOTFS_DIR" env -i \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        apt-get update
+    chroot "$ROOTFS_DIR" env -i \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        apt-get install -y --no-install-recommends ca-certificates
+    [ -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt" ] || \
+        fatal "ca-certificates bootstrap failed: $ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt missing"
+
     # ── Mozilla Firefox APT Repository (native deb, no snap) ────────────────
     # Per Mozilla's official Ubuntu installation guide: packages.mozilla.org
     # Download and verify against Mozilla's pinned signing key fingerprint before trusting.
@@ -357,28 +384,18 @@ Suites: mozilla
 Components: main
 Signed-By: /usr/share/keyrings/mozilla.gpg
 EOF_MOZ
-        # Pin Firefox from Mozilla repo above Ubuntu universe to avoid snap redirect
-        mkdir -p "$ROOTFS_DIR/etc/apt/preferences.d"
-        cat > "$ROOTFS_DIR/etc/apt/preferences.d/mozilla-firefox" << 'EOF_PIN'
+    # Pin Firefox from Mozilla repo above Ubuntu and block Ubuntu's transitional snap stub
+    mkdir -p "$ROOTFS_DIR/etc/apt/preferences.d"
+    cat > "$ROOTFS_DIR/etc/apt/preferences.d/mozilla-firefox" << 'EOF_PIN'
 Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1001
+
+Package: firefox*
+Pin: release o=Ubuntu
+Pin-Priority: -1
 EOF_PIN
-        info "Mozilla Firefox APT repository configured (fingerprint verified: $MOZILLA_KEY_FPR)."
-
-    # Prevent daemons from auto-starting during apt install
-    cat > "$ROOTFS_DIR/usr/sbin/policy-rc.d" << 'EOF_POLICY'
-#!/bin/sh
-exit 101
-EOF_POLICY
-    chmod +x "$ROOTFS_DIR/usr/sbin/policy-rc.d"
-
-    # Bind mount virtual filesystems for chroot
-    info "Mounting proc, sys, dev into rootfs chroot..."
-    mount --bind /proc "$ROOTFS_DIR/proc"
-    mount --bind /sys "$ROOTFS_DIR/sys"
-    mount --bind /dev "$ROOTFS_DIR/dev"
-    mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
+    info "Mozilla Firefox APT repository configured (fingerprint verified: $MOZILLA_KEY_FPR)."
 
     # APT package list to install inside chroot
     info "Running apt-get update and installing runtime packages inside chroot..."
@@ -426,7 +443,29 @@ EOF_POLICY
             udisks2 udiskie exfatprogs ntfs-3g \
             gvfs gvfs-backends gvfs-fuse mtp-tools \
             gnome-keyring libpam-gnome-keyring \
-            firefox || true
+            firefox
+
+    # Verify native Mozilla Firefox package is installed (reject Ubuntu snap stub)
+    local ff_status ff_ver
+    ff_status="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dpkg -s firefox 2>/dev/null || true)"
+    echo "$ff_status" | grep -q '^Status: install ok installed$' || \
+        fatal "firefox package is not installed in rootfs!"
+    ff_ver="$(printf '%s\n' "$ff_status" | awk -F': ' '/^Version:/ {print $2; exit}')"
+    [ -n "$ff_ver" ] || fatal "Could not determine installed firefox version from dpkg -s firefox!"
+    case "$ff_ver" in
+        *snap*)
+            fatal "Ubuntu snap-stub firefox installed (Version: $ff_ver); refusing non-Mozilla firefox package!"
+            ;;
+    esac
+    if printf '%s\n' "$ff_status" | grep -qiE '^Maintainer:.*ubuntu'; then
+        fatal "firefox package appears to be from Ubuntu instead of Mozilla (Version: $ff_ver)!"
+    fi
+    [ -e "$ROOTFS_DIR/usr/bin/firefox" ] || fatal "/usr/bin/firefox is missing in rootfs!"
+    if grep -IqiE 'snap|snap install firefox|/snap/bin/firefox' "$ROOTFS_DIR/usr/bin/firefox" 2>/dev/null; then
+        fatal "/usr/bin/firefox is the Ubuntu snap stub script!"
+    fi
+    info "Verified native Mozilla Firefox installed: $ff_ver"
 
     # Install optional multimedia codecs and Secure Boot signed bootloader packages if available
     chroot "$ROOTFS_DIR" env -i \
