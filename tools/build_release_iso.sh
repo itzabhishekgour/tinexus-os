@@ -512,13 +512,14 @@ EOF_FFDESKTOP
     info "Installing Tinexus packages inside chroot..."
     mkdir -p "$ROOTFS_DIR/tmp/debs"
     cp "$PROJECT_DIR/build/debs"/*.deb "$ROOTFS_DIR/tmp/debs/"
+    TINEXUS_DEB_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        dpkg -i --force-overwrite /tmp/debs/tinexus-core_1.0.0_amd64.deb \
-                /tmp/debs/tinexus-compositor_1.0.0_amd64.deb \
-                /tmp/debs/tinexus-desktop_1.0.0_amd64.deb \
-                /tmp/debs/tinexus-apps_1.0.0_amd64.deb
+        dpkg -i --force-overwrite "/tmp/debs/tinexus-core_${TINEXUS_DEB_VERSION}_amd64.deb" \
+                "/tmp/debs/tinexus-compositor_${TINEXUS_DEB_VERSION}_amd64.deb" \
+                "/tmp/debs/tinexus-desktop_${TINEXUS_DEB_VERSION}_amd64.deb" \
+                "/tmp/debs/tinexus-apps_${TINEXUS_DEB_VERSION}_amd64.deb"
     rm -rf "$ROOTFS_DIR/tmp/debs"
 
     # Ensure xdg-desktop-portal, PAM, wallpapers, and Firefox system theme configuration are in place
