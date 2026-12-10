@@ -118,7 +118,19 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
 fi
 
-/usr/bin/tinexus-serviced &
+if command -v systemd-cat >/dev/null 2>&1 && [ -S /run/systemd/journal/stdout ]; then
+    systemd-cat -t tinexus-serviced --level-prefix=false /usr/bin/tinexus-serviced &
+else
+    SERV_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tinexus"
+    (
+        umask 0077
+        mkdir -p "$SERV_STATE_DIR"
+        : > "$SERV_STATE_DIR/serviced.log"
+    )
+    chmod 0700 "$SERV_STATE_DIR"
+    chmod 0600 "$SERV_STATE_DIR/serviced.log"
+    /usr/bin/tinexus-serviced >"$SERV_STATE_DIR/serviced.log" 2>&1 &
+fi
 SERV_PID=$!
 
 while kill -0 "$COMP_PID" 2>/dev/null && kill -0 "$SERV_PID" 2>/dev/null; do
