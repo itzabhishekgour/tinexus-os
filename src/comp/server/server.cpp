@@ -742,7 +742,7 @@ int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
             srv->process_ipc_message(hdr.msg_type, buf.data() + sizeof(hdr), hdr.payload_len);
         }
 
-    } else if (n <= 0 && errno != EAGAIN) {
+    } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
         log::warn("[Server] IPC socket closed — scheduling reconnect");
         srv->close_ipc_connection();
         srv->schedule_ipc_reconnect();
