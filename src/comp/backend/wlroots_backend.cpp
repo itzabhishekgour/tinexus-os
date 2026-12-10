@@ -268,7 +268,11 @@ public:
                         ::close(fd);
                     }
                 }
-            } catch (...) {}
+            } catch (const std::exception& e) {
+                log::warn("[Renderer] Failed to write fallback tier '{}': {}", user_tier_path, e.what());
+            } catch (...) {
+                log::warn("[Renderer] Failed to write fallback tier '{}': unknown exception", user_tier_path);
+            }
         };
 
         auto reexec_for_tier = [&](int next_tier) -> bool {
@@ -674,7 +678,11 @@ public:
                 std::error_code ec;
                 std::filesystem::remove(safe_mode_path, ec);
             }
-        } catch (...) {}
+        } catch (const std::exception& e) {
+            log::warn("[Renderer] Failed to write runtime renderer state: {}", e.what());
+        } catch (...) {
+            log::warn("[Renderer] Failed to write runtime renderer state: unknown exception");
+        }
 
         wlr_renderer_init_wl_display(m_wlr_renderer, m_display);
 
@@ -5945,11 +5953,29 @@ private:
                     const std::string k = trim(line.substr(0, eq));
                     const std::string v = trim(line.substr(eq + 1));
                     if (k == "screen_timeout_min") {
-                        try { m_screen_timeout_min = std::clamp(std::stoi(v), 1, 180); } catch (...) {}
+                        try {
+                            m_screen_timeout_min = std::clamp(std::stoi(v), 1, 180);
+                        } catch (const std::exception& e) {
+                            log::warn("[Power] Invalid screen_timeout_min '{}': {}", v, e.what());
+                        } catch (...) {
+                            log::warn("[Power] Invalid screen_timeout_min '{}': unknown exception", v);
+                        }
                     } else if (k == "sleep_after_min") {
-                        try { m_sleep_after_min = std::clamp(std::stoi(v), 5, 360); } catch (...) {}
+                        try {
+                            m_sleep_after_min = std::clamp(std::stoi(v), 5, 360);
+                        } catch (const std::exception& e) {
+                            log::warn("[Power] Invalid sleep_after_min '{}': {}", v, e.what());
+                        } catch (...) {
+                            log::warn("[Power] Invalid sleep_after_min '{}': unknown exception", v);
+                        }
                     } else if (k == "power_profile_idx") {
-                        try { m_power_profile_idx = std::clamp(std::stoi(v), 0, 2); } catch (...) {}
+                        try {
+                            m_power_profile_idx = std::clamp(std::stoi(v), 0, 2);
+                        } catch (const std::exception& e) {
+                            log::warn("[Power] Invalid power_profile_idx '{}': {}", v, e.what());
+                        } catch (...) {
+                            log::warn("[Power] Invalid power_profile_idx '{}': unknown exception", v);
+                        }
                     } else if (k == "lock_on_sleep") {
                         m_lock_on_sleep = (v == "true" || v == "1");
                     }
@@ -5978,7 +6004,11 @@ private:
             update_background_fill();
             mark_all_outputs_overlay_dirty(true);
             schedule_all_outputs_frame();
-        } catch (...) {}
+        } catch (const std::exception& e) {
+            log::warn("[Power] Failed to reload runtime settings: {}", e.what());
+        } catch (...) {
+            log::warn("[Power] Failed to reload runtime settings: unknown exception");
+        }
     }
 
     static bool is_system_on_battery() noexcept {
@@ -6007,7 +6037,11 @@ private:
                 }
             }
             return saw_battery && discharging;
+        } catch (const std::exception& e) {
+            log::warn("[Power] Failed to probe battery state: {}", e.what());
+            return false;
         } catch (...) {
+            log::warn("[Power] Failed to probe battery state: unknown exception");
             return false;
         }
     }
@@ -6271,7 +6305,11 @@ private:
                                             uniq_wh.emplace_back(mw, mh);
                                         }
                                     }
-                                } catch (...) {}
+                                } catch (const std::exception& e) {
+                                    log::warn("[DisplayTelemetry] Failed to parse output mode '{}': {}", mline, e.what());
+                                } catch (...) {
+                                    log::warn("[DisplayTelemetry] Failed to parse output mode '{}': unknown exception", mline);
+                                }
                             }
                             break;
                         }
@@ -6292,7 +6330,11 @@ private:
                 out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
             };
             write_outputs(user_path);
-        } catch (...) {}
+        } catch (const std::exception& e) {
+            log::warn("[DisplayTelemetry] Failed to publish display telemetry: {}", e.what());
+        } catch (...) {
+            log::warn("[DisplayTelemetry] Failed to publish display telemetry: unknown exception");
+        }
     }
 
     void finish_apply_display_config(struct wlr_output* target,
@@ -6396,7 +6438,11 @@ private:
                 log::warn("[DisplayConfig] Compositor rejected output commit on '{}'",
                           target->name ? target->name : "Unknown");
             }
-        } catch (...) {}
+        } catch (const std::exception& e) {
+            log::warn("[DisplayConfig] Exception in finish_apply_display_config: {}", e.what());
+        } catch (...) {
+            log::warn("[DisplayConfig] Unknown exception in finish_apply_display_config");
+        }
     }
 
     bool apply_display_config(const std::string& connector,
@@ -6432,7 +6478,11 @@ private:
                     finish_apply_display_config(target, vrr_enabled, night_light, night_light_temp, ok);
                 },
                 night_light_temp);
+        } catch (const std::exception& e) {
+            log::warn("[DisplayConfig] Exception in apply_display_config: {}", e.what());
+            return false;
         } catch (...) {
+            log::warn("[DisplayConfig] Unknown exception in apply_display_config");
             return false;
         }
     }
@@ -6585,7 +6635,11 @@ private:
             log::info("[DisplayProjection] Applied projection mode={} ({} connected outputs)",
                       static_cast<int>(m_projection_mode), m_outputs.size());
             return true;
+        } catch (const std::exception& e) {
+            log::warn("[DisplayProjection] Exception in apply_display_projection: {}", e.what());
+            return false;
         } catch (...) {
+            log::warn("[DisplayProjection] Unknown exception in apply_display_projection");
             return false;
         }
     }
