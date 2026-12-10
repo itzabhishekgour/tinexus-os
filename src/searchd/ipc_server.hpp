@@ -28,6 +28,10 @@
 #include <string>
 #include <vector>
 #include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <algorithm>
+#include <cerrno>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -36,6 +40,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <poll.h>
 #include <fcntl.h>
 
 namespace tinexus::searchd {
@@ -91,63 +96,120 @@ public:
     // Returns true if connected successfully.
     // -----------------------------------------------------------------------
     bool start() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_running || m_thread.joinable()) {
+            return true;
+        }
         uid_t uid = getuid();
         m_socket_path = "/run/user/" + std::to_string(uid) + "/tinexus/ipc.sock";
 
-        m_fd = connect_to_ipcd(m_socket_path);
-        if (m_fd == -1) {
-            log::warn("[searchd-ipc] ipcd not available at {} — running without IPC",
-                      m_socket_path);
-            return false;
-        }
-
-        // Register ourselves as "searchd"
-        if (!register_service("searchd")) {
-            log::error("[searchd-ipc] Failed to register with ipcd");
-            close(m_fd);
-            m_fd = -1;
-            return false;
-        }
-
-        log::info("[searchd-ipc] Registered as 'searchd' with tinexus-ipcd");
         m_running = true;
         m_thread  = std::thread(&IpcServer::run_loop, this);
         return true;
     }
 
     void stop() {
-        m_running = false;
-        if (m_fd != -1) {
-            shutdown(m_fd, SHUT_RDWR);
-            close(m_fd);
-            m_fd = -1;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_running = false;
+            if (m_fd != -1) {
+                ::shutdown(m_fd, SHUT_RDWR);
+            }
         }
+        m_cv.notify_all();
         if (m_thread.joinable()) m_thread.join();
+        close_connection();
     }
 
     bool is_running() const noexcept { return m_running.load(); }
 
 private:
-    // -----------------------------------------------------------------------
-    // Connect to the ipcd Unix socket
-    // -----------------------------------------------------------------------
-    static int connect_to_ipcd(const std::string& path) {
-        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    void close_connection() noexcept {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_fd != -1) {
+            ::close(m_fd);
+            m_fd = -1;
+        }
+    }
+
+    int try_connect_once(const std::string& path) {
+        int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd == -1) return -1;
 
         struct sockaddr_un addr{};
         addr.sun_family = AF_UNIX;
-        strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+        std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
 
-        // Retry up to 3 seconds for ipcd to start
-        for (int attempt = 0; attempt < 30; ++attempt) {
-            if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                return fd;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+            ::close(fd);
+            return -1;
         }
-        close(fd);
-        return -1;
+
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!m_running) {
+            ::close(fd);
+            return -1;
+        }
+        m_fd = fd;
+        return fd;
+    }
+
+    bool wait_backoff(int delay_ms) {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return !m_cv.wait_for(lock, std::chrono::milliseconds(delay_ms), [this]() {
+            return !m_running.load();
+        });
+    }
+
+    static bool send_all(int fd, const void* data, size_t len) noexcept {
+        const auto* ptr = static_cast<const uint8_t*>(data);
+        size_t sent = 0;
+        while (sent < len) {
+            const ssize_t n = ::send(fd, ptr + sent, len - sent, MSG_NOSIGNAL);
+            if (n > 0) {
+                sent += static_cast<size_t>(n);
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool read_exact_timeout(int fd, void* dst, size_t len, int timeout_ms) noexcept {
+        auto* out = static_cast<uint8_t*>(dst);
+        size_t got = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (got < len && m_running) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) return false;
+            const int rem_ms = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+            struct pollfd pfd{};
+            pfd.fd = fd;
+            pfd.events = POLLIN;
+            const int pr = ::poll(&pfd, 1, std::max(1, rem_ms));
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (pr == 0) {
+                return false;
+            }
+            if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) && !(pfd.revents & POLLIN)) {
+                return false;
+            }
+            const ssize_t n = ::read(fd, out + got, len - got);
+            if (n > 0) {
+                got += static_cast<size_t>(n);
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return got == len;
     }
 
     // -----------------------------------------------------------------------
@@ -167,15 +229,15 @@ private:
         hdr.payload_len = payload_len;
         hdr.checksum    = 0;
 
-        if (write(m_fd, &hdr, sizeof(hdr)) != static_cast<ssize_t>(sizeof(hdr))) return false;
+        if (!send_all(m_fd, &hdr, sizeof(hdr))) return false;
         if (payload_len > 0 && payload) {
-            if (write(m_fd, payload, payload_len) != static_cast<ssize_t>(payload_len)) return false;
+            if (!send_all(m_fd, payload, payload_len)) return false;
         }
         return true;
     }
 
     // -----------------------------------------------------------------------
-    // Send SYS_REGISTER_SERVICE("searchd") and wait for ACK
+    // Send SYS_REGISTER_SERVICE("searchd") and wait for ACK (with 2 s timeout)
     // -----------------------------------------------------------------------
     bool register_service(const std::string& name) {
         const auto* data = reinterpret_cast<const uint8_t*>(name.data());
@@ -185,56 +247,110 @@ private:
         }
         // Read ACK (SYS_SERVICE_EVENT with 1-byte payload '1' for success)
         proto::Header ack_hdr{};
-        ssize_t n = read(m_fd, &ack_hdr, sizeof(ack_hdr));
-        if (n != static_cast<ssize_t>(sizeof(ack_hdr))) return false;
+        if (!read_exact_timeout(m_fd, &ack_hdr, sizeof(ack_hdr), 2000)) {
+            return false;
+        }
+        if (ack_hdr.magic != proto::MAGIC || ack_hdr.payload_len > 65536u) {
+            return false;
+        }
         if (ack_hdr.payload_len > 0) {
             std::vector<uint8_t> ack_payload(ack_hdr.payload_len);
-            ssize_t pn = read(m_fd, ack_payload.data(), ack_hdr.payload_len);
-            if (pn != static_cast<ssize_t>(ack_hdr.payload_len)) return false;
+            if (!read_exact_timeout(m_fd, ack_payload.data(), ack_hdr.payload_len, 2000)) {
+                return false;
+            }
             return !ack_payload.empty() && ack_payload[0] == 1;
         }
         return true;
     }
 
     // -----------------------------------------------------------------------
-    // run_loop — blocking read loop, dispatch SEARCH_QUERY messages
+    // run_loop — connect/reconnect with backoff, dispatch SEARCH_QUERY messages
     // -----------------------------------------------------------------------
     void run_loop() {
-        std::vector<uint8_t> buf;
-        buf.reserve(8192);
+        constexpr int kMinBackoffMs = 500;
+        constexpr int kMaxBackoffMs = 5000;
+        int backoff_ms = kMinBackoffMs;
+        bool warned_unavailable = false;
 
         while (m_running) {
-            // Read until we have a complete header
-            uint8_t tmp[4096];
-            ssize_t n = read(m_fd, tmp, sizeof(tmp));
-            if (n <= 0) {
+            const int fd = try_connect_once(m_socket_path);
+            if (fd == -1) {
                 if (!m_running) break;
-                log::warn("[searchd-ipc] Connection to ipcd lost, stopping IPC loop");
-                m_running = false;
-                break;
+                if (!warned_unavailable) {
+                    log::warn("[searchd-ipc] ipcd not available at {} — retrying in background", m_socket_path);
+                    warned_unavailable = true;
+                }
+                if (!wait_backoff(backoff_ms)) break;
+                backoff_ms = std::min(backoff_ms * 2, kMaxBackoffMs);
+                continue;
             }
-            buf.insert(buf.end(), tmp, tmp + n);
 
-            // Drain all complete messages
-            while (buf.size() >= sizeof(proto::Header)) {
-                proto::Header hdr{};
-                std::memcpy(&hdr, buf.data(), sizeof(hdr));
+            if (!register_service("searchd")) {
+                close_connection();
+                if (!m_running) break;
+                if (!warned_unavailable) {
+                    log::warn("[searchd-ipc] Failed to register with ipcd — retrying");
+                    warned_unavailable = true;
+                }
+                if (!wait_backoff(backoff_ms)) break;
+                backoff_ms = std::min(backoff_ms * 2, kMaxBackoffMs);
+                continue;
+            }
 
-                if (hdr.magic != proto::MAGIC) {
-                    log::error("[searchd-ipc] Bad magic 0x{:08X} — discarding connection", hdr.magic);
-                    m_running = false;
+            backoff_ms = kMinBackoffMs;
+            warned_unavailable = false;
+            log::info("[searchd-ipc] Registered as 'searchd' with tinexus-ipcd");
+
+            std::vector<uint8_t> buf;
+            buf.reserve(8192);
+
+            while (m_running) {
+                // Read until we have a complete header
+                uint8_t tmp[4096];
+                ssize_t n = ::read(fd, tmp, sizeof(tmp));
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n <= 0) {
+                    if (m_running) {
+                        log::warn("[searchd-ipc] Connection to ipcd lost — reconnecting");
+                    }
                     break;
                 }
+                buf.insert(buf.end(), tmp, tmp + n);
 
-                size_t total_needed = sizeof(hdr) + hdr.payload_len;
-                if (buf.size() < total_needed) break; // wait for more data
+                // Drain all complete messages
+                bool bad_frame = false;
+                while (buf.size() >= sizeof(proto::Header)) {
+                    proto::Header hdr{};
+                    std::memcpy(&hdr, buf.data(), sizeof(hdr));
 
-                std::vector<uint8_t> payload(buf.begin() + static_cast<ptrdiff_t>(sizeof(hdr)),
-                                             buf.begin() + static_cast<ptrdiff_t>(total_needed));
-                buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(total_needed));
+                    if (hdr.magic != proto::MAGIC || hdr.payload_len > 4u * 1024u * 1024u) {
+                        log::error("[searchd-ipc] Bad IPC frame (magic=0x{:08X}, len={}) — reconnecting",
+                                   hdr.magic, hdr.payload_len);
+                        bad_frame = true;
+                        break;
+                    }
 
-                handle_message(hdr, payload);
+                    size_t total_needed = sizeof(hdr) + hdr.payload_len;
+                    if (buf.size() < total_needed) break; // wait for more data
+
+                    std::vector<uint8_t> payload(buf.begin() + static_cast<ptrdiff_t>(sizeof(hdr)),
+                                                 buf.begin() + static_cast<ptrdiff_t>(total_needed));
+                    buf.erase(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(total_needed));
+
+                    handle_message(hdr, payload);
+                }
+                if (bad_frame) {
+                    break;
+                }
             }
+
+            close_connection();
+            if (!m_running) break;
+            warned_unavailable = true;
+            if (!wait_backoff(backoff_ms)) break;
+            backoff_ms = std::min(backoff_ms * 2, kMaxBackoffMs);
         }
 
         log::info("[searchd-ipc] IPC loop exited");
@@ -327,6 +443,8 @@ private:
 
     int             m_fd{-1};
     std::string     m_socket_path;
+    std::mutex      m_mutex;
+    std::condition_variable m_cv;
     std::atomic<bool> m_running{false};
     std::thread     m_thread;
 };
