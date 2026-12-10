@@ -1121,6 +1121,7 @@ public:
     }
 
     void shutdown() override {
+        if (m_shutting_down) return;
         m_shutting_down = true;
         cleanup_lock_control();
         if (m_idle_timer) {
