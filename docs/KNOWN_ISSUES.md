@@ -56,6 +56,7 @@
 | KI-022 | Unchecked XKB, input-destroy, and output logging paths (`wlroots_backend.cpp`) | Compatibility | Fix merged and compiles under `ci` preset (ASan/UBSan); failure and hotplug-destroy paths are untested. | none known | Needs testing |
 | KI-023 | Silent `catch (...)` exception handlers (`wlroots_backend.cpp`) | Compatibility | Fix merged and compiles under `ci` preset (ASan/UBSan) (`propagate_display_env` already logged `std::exception`; `is_system_on_battery` uses `std::filesystem`/stream reads rather than `std::stoi`); exception/failure paths are untested. | none known | Needs testing |
 | KI-027 | Compositor compiler warning suppressions (`src/comp/CMakeLists.txt`) | Cosmetic | No user-visible impact known; found by static review or sanitizers. **Details:** `src/comp/CMakeLists.txt` suppresses `-Wconversion`, `-Wsign-conversion`, `-Wshadow`, `-Wdouble-promotion`, and `-Wextra` exclusively on `backend/wlroots_backend.cpp`. | none known | Open |
+| KI-028 | `ipcd` event source hangup loop & teardown (`TinexusServer`, `src/comp/server/server.cpp`) | Compatibility | Fix merged on branch (`m_ipc_source` tracked via `close_ipc_connection()`, removing `wl_event_source` before closing `m_ipc_socket` on disconnect/hangup/teardown and scheduling `m_ipc_retry_timer` reconnect); uncompiled and unverified against a live `ipcd` disconnect repro. | none known | Needs testing |
 
 ---
 
