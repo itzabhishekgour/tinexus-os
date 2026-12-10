@@ -18,6 +18,7 @@ cp -r "$SRC_DIR/data" "$DST_DIR/"
 cp "$SRC_DIR/CMakeLists.txt" "$DST_DIR/"
 cp "$SRC_DIR/CMakePresets.json" "$DST_DIR/"
 cp "$SRC_DIR/VERSION" "$DST_DIR/"
+cp "$SRC_DIR/KERNEL_VERSION" "$DST_DIR/"
 find "$DST_DIR/src" "$DST_DIR/include" "$DST_DIR/tests" -type f -exec touch {} +
 
 sudo chown -R "$(id -u):$(id -g)" "$DST_DIR/build" 2>/dev/null || true

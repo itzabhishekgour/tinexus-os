@@ -161,43 +161,66 @@ verify_env() {
     [ -d "$GRUB_EFI_MODS" ] || fatal "GRUB EFI module directory missing: $GRUB_EFI_MODS"
     [ -d "$GRUB_BIOS_MODS" ] || fatal "GRUB BIOS module directory missing: $GRUB_BIOS_MODS"
 
-    # Deterministically resolve ONE kernel version from installed kernels in build environment/chroot
+    # Resolve kernel version: pinned via KERNEL_VERSION file/env, or KERNEL_VERSION=latest for dev builds
+    local kernel_spec=""
+    if [ -n "${KERNEL_VERSION:-}" ]; then
+        kernel_spec="$KERNEL_VERSION"
+    elif [ -f "$PROJECT_DIR/KERNEL_VERSION" ]; then
+        kernel_spec="$(tr -d '[:space:]' < "$PROJECT_DIR/KERNEL_VERSION" 2>/dev/null || true)"
+    fi
+    [ -n "$kernel_spec" ] || fatal "KERNEL_VERSION not specified (missing $PROJECT_DIR/KERNEL_VERSION and KERNEL_VERSION env var)"
+
     export KVER
-    if [ -z "${KVER:-}" ]; then
-        # Check installed modules under /lib/modules and match with /boot/vmlinuz-*
-        local resolved_kver=""
-        if [ -d "/lib/modules" ]; then
-            for mod_dir in $(ls -d /lib/modules/* 2>/dev/null | sort -V -r); do
-                local cand
-                cand="$(basename "$mod_dir")"
-                if [ -f "/boot/vmlinuz-$cand" ]; then
-                    resolved_kver="$cand"
-                    break
+    if [ "$kernel_spec" = "latest" ]; then
+        if [ -z "${KVER:-}" ]; then
+            # Check installed modules under /lib/modules and match with /boot/vmlinuz-*
+            local resolved_kver=""
+            if [ -d "/lib/modules" ]; then
+                for mod_dir in $(ls -d /lib/modules/* 2>/dev/null | sort -V -r); do
+                    local cand
+                    cand="$(basename "$mod_dir")"
+                    if [ -f "/boot/vmlinuz-$cand" ]; then
+                        resolved_kver="$cand"
+                        break
+                    fi
+                done
+            fi
+            if [ -n "$resolved_kver" ]; then
+                KVER="$resolved_kver"
+                info "Deterministically resolved installed kernel version: $KVER"
+                mkdir -p "$KERNEL_DIR"
+                if [ ! -f "$KERNEL_DIR/vmlinuz" ] || [ "$(file -b "$KERNEL_DIR/vmlinuz" 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p')" != "$KVER" ]; then
+                    if [ -r "/boot/vmlinuz-$KVER" ]; then
+                        cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
+                    fi
                 fi
-            done
-        fi
-        if [ -n "$resolved_kver" ]; then
-            KVER="$resolved_kver"
-            info "Deterministically resolved installed kernel version: $KVER"
-            mkdir -p "$KERNEL_DIR"
-            if [ ! -f "$KERNEL_DIR/vmlinuz" ] || [ "$(file -b "$KERNEL_DIR/vmlinuz" 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p')" != "$KVER" ]; then
-                if [ -r "/boot/vmlinuz-$KVER" ]; then
+            elif [ -f "$KERNEL_DIR/vmlinuz" ]; then
+                KVER="$(file -b "$KERNEL_DIR/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')"
+            else
+                KVER="$(uname -r 2>/dev/null || echo '')"
+                if [ -f "/boot/vmlinuz-$KVER" ] && [ -r "/boot/vmlinuz-$KVER" ]; then
+                    mkdir -p "$KERNEL_DIR"
                     cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
                 fi
             fi
-        elif [ -f "$KERNEL_DIR/vmlinuz" ]; then
-            KVER="$(file -b "$KERNEL_DIR/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')"
-        else
-            KVER="$(uname -r 2>/dev/null || echo '')"
-            if [ -f "/boot/vmlinuz-$KVER" ] && [ -r "/boot/vmlinuz-$KVER" ]; then
-                mkdir -p "$KERNEL_DIR"
+        fi
+    else
+        if [ -n "${KVER:-}" ] && [ "$KVER" != "$kernel_spec" ]; then
+            fatal "Conflicting kernel versions: KVER='$KVER' != pinned KERNEL_VERSION='$kernel_spec'"
+        fi
+        KVER="$kernel_spec"
+        info "Using pinned ISO kernel version (KERNEL_VERSION): $KVER"
+        [ -d "/lib/modules/$KVER" ] || fatal "Host module directory missing for pinned kernel '$KVER': /lib/modules/$KVER (install linux-image-$KVER and linux-modules-$KVER on the build host, or set KERNEL_VERSION=latest for dev builds)"
+        mkdir -p "$KERNEL_DIR"
+        if [ ! -f "$KERNEL_DIR/vmlinuz" ] || [ "$(file -b "$KERNEL_DIR/vmlinuz" 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p')" != "$KVER" ]; then
+            if [ -r "/boot/vmlinuz-$KVER" ]; then
                 cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
             fi
         fi
     fi
 
     export VMLINUZ="$KERNEL_DIR/vmlinuz"
-    [ -f "$VMLINUZ" ] || fatal "Tinexus kernel not found at: $VMLINUZ"
+    [ -f "$VMLINUZ" ] || fatal "Tinexus kernel not found at: $VMLINUZ (expected version $KVER)"
     if file -b "$VMLINUZ" | grep -qi "ASCII\|text"; then
         fatal "$VMLINUZ appears to be a text file, not a real kernel."
     fi
@@ -211,9 +234,11 @@ verify_env() {
             info "Syncing vmlinuz to match KVER ($KVER)..."
             cp -L "/boot/vmlinuz-$KVER" "$VMLINUZ"
             vmlinuz_ver="$KVER"
-        else
+        elif [ "$kernel_spec" = "latest" ]; then
             warn "KVER ($KVER) differed from $VMLINUZ ($vmlinuz_ver); synchronizing KVER to $vmlinuz_ver"
             KVER="$vmlinuz_ver"
+        else
+            fatal "Kernel mismatch in pinned mode: expected '$KVER' (from KERNEL_VERSION), found '$vmlinuz_ver' in $VMLINUZ (and /boot/vmlinuz-$KVER is absent)"
         fi
     fi
 
