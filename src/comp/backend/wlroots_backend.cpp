@@ -1355,6 +1355,24 @@ public:
                     mgr = nullptr;
                 }
             }
+            for (auto& pw : m_pointers) {
+                if (!pw) continue;
+                if (pw->destroy.link.next) {
+                    wl_list_remove(&pw->destroy.link);
+                    pw->destroy.link.next = nullptr;
+                }
+                if (m_cursor && pw->device) {
+                    wlr_cursor_detach_input_device(m_cursor, pw->device);
+                }
+            }
+            m_pointers.clear();
+            for (auto& kw : m_keyboards) {
+                if (!kw) continue;
+                if (kw->modifiers.link.next) { wl_list_remove(&kw->modifiers.link); kw->modifiers.link.next = nullptr; }
+                if (kw->key.link.next) { wl_list_remove(&kw->key.link); kw->key.link.next = nullptr; }
+                if (kw->destroy.link.next) { wl_list_remove(&kw->destroy.link); kw->destroy.link.next = nullptr; }
+            }
+            m_keyboards.clear();
             m_cursor_mgr = nullptr;
             if (m_cursor) wlr_cursor_destroy(m_cursor);
             if (m_output_layout) wlr_output_layout_destroy(m_output_layout);
