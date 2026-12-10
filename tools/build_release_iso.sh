@@ -379,7 +379,7 @@ EOF_POLICY
             libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 \
             libxkbcommon0 libpixman-1-0 libinput10 libseat1 \
             libwlroots-0.19 libliftoff0 liblayershellqtinterface6 layer-shell-qt \
-            libxcb-errors0 libxcb-ewmh2 libxcb-icccm4 \
+            libxcb-errors0 libxcb-ewmh2 libxcb-icccm4 libvterm0 \
             qt6-wayland libqt6core6t64 libqt6gui6 libqt6qml6 libqt6quick6 libqt6opengl6 \
             libqt6quicktemplates2-6 libqt6quickcontrols2-6 \
             qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
