@@ -1316,12 +1316,23 @@ public:
             if (m_scene) {
                 wlr_scene_node_destroy(&m_scene->tree.node);
                 m_scene = nullptr;
+                m_scene_output_layout = nullptr;
+                m_scene_tree_background = nullptr;
+                m_scene_tree_bottom = nullptr;
+                m_scene_tree_normal = nullptr;
+                m_scene_tree_popup = nullptr;
+                m_scene_tree_fullscreen = nullptr;
+                m_bg_rect = nullptr;
             }
 
             if (m_overlay_scene) {
                 wlr_scene_node_destroy(&m_overlay_scene->tree.node);
                 m_overlay_scene = nullptr;
                 m_overlay_scene_layout = nullptr;
+                m_scene_tree_top = nullptr;
+                m_scene_tree_overlay = nullptr;
+                m_drag_icons_tree = nullptr;
+                m_lock_cover_rect = nullptr;
             }
             BlurManager::instance().shutdown();
 
@@ -1400,6 +1411,28 @@ public:
             }
             wlr_backend_destroy(m_wlr_backend);
             m_wlr_backend = nullptr;
+            m_wlr_session = nullptr;
+            m_wlr_compositor = nullptr;
+            m_wlr_shm = nullptr;
+            m_data_device_manager = nullptr;
+            m_data_control_manager = nullptr;
+            m_primary_selection_manager = nullptr;
+            m_screencopy_manager = nullptr;
+            m_ext_image_copy_capture_mgr = nullptr;
+            m_ext_output_capture_src_mgr = nullptr;
+            m_ext_foreign_toplevel_list = nullptr;
+            m_linux_dmabuf = nullptr;
+            m_seat = nullptr;
+            m_applied_client_cursor = nullptr;
+            m_layer_shell = nullptr;
+            m_xdg_shell = nullptr;
+            m_session_lock_mgr = nullptr;
+            m_fractional_scale_mgr = nullptr;
+            m_presentation = nullptr;
+            m_foreign_toplevel_mgr = nullptr;
+            m_pointer_gestures = nullptr;
+            m_active_xwayland = nullptr;
+            m_grab_xwayland = nullptr;
         }
         if (m_seatd_pid > 0) {
             ::kill(m_seatd_pid, SIGTERM);
