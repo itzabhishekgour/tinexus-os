@@ -11,13 +11,14 @@ usage() {
     cat <<EOF
 Usage: bash "$0" [KERNEL_VERSION]
 
-Downloads linux-image-<ver>, linux-modules-<ver>, and linux-firmware .deb
-packages into KERNEL_ARCHIVE_DIR (default: \$HOME/kernel-archive/<ver>) and
-generates/verifies SHA256SUMS.
+Downloads linux-image-<ver>, linux-modules-<ver>, linux-image-generic, and
+firmware .deb packages into KERNEL_ARCHIVE_DIR (default: \$HOME/kernel-archive/<ver>)
+and generates/verifies SHA256SUMS.
 
 Options:
   KERNEL_VERSION        Kernel release string (default: \$KVER or \$PROJECT_DIR/KERNEL_VERSION)
   KERNEL_ARCHIVE_DIR    Destination directory outside repo (default: \$HOME/kernel-archive/<ver>)
+  KERNEL_FIRMWARE_PKGS  Space-separated override for firmware package list
   -h, --help            Show this help message
 EOF
 }
@@ -52,10 +53,31 @@ mkdir -p "$ARCHIVE_DIR"
 
 echo "[INFO] Archiving kernel packages for '$KVER' into '$ARCHIVE_DIR'..."
 
+DEFAULT_FIRMWARE_PKGS=(
+    "linux-firmware"
+    "linux-firmware-intel-graphics"
+    "linux-firmware-intel-misc"
+    "linux-firmware-intel-wireless"
+    "linux-firmware-mediatek"
+    "linux-firmware-nvidia-graphics"
+    "linux-firmware-realtek"
+    "linux-firmware-amd-graphics"
+    "linux-firmware-amd-misc"
+    "linux-firmware-broadcom-wireless"
+    "linux-firmware-misc"
+)
+
+if [ -n "${KERNEL_FIRMWARE_PKGS:-}" ]; then
+    read -r -a FIRMWARE_PKGS <<< "$KERNEL_FIRMWARE_PKGS"
+else
+    FIRMWARE_PKGS=("${DEFAULT_FIRMWARE_PKGS[@]}")
+fi
+
 PKGS=(
     "linux-image-$KVER"
     "linux-modules-$KVER"
-    "linux-firmware"
+    "linux-image-generic"
+    "${FIRMWARE_PKGS[@]}"
 )
 
 (
