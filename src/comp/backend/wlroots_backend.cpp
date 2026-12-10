@@ -1132,6 +1132,10 @@ public:
     void shutdown() override {
         if (m_shutting_down) return;
         m_shutting_down = true;
+        WorkspaceManager::instance().set_frame_scheduler({});
+        WorkspaceManager::instance().set_scene_tree_destroy_callback({});
+        FocusManager::instance().set_pointer_client_changed_callback({});
+        AnimationManager::instance().set_frame_scheduler({});
         cleanup_lock_control();
         if (m_idle_timer) {
             wl_event_source_remove(m_idle_timer);
