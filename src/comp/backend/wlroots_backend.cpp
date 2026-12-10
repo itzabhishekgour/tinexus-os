@@ -1103,6 +1103,7 @@ public:
             if (m_session_lock_new_surface_listener.link.next) { wl_list_remove(&m_session_lock_new_surface_listener.link); m_session_lock_new_surface_listener.link.next = nullptr; }
             if (m_session_lock_unlock_listener.link.next) { wl_list_remove(&m_session_lock_unlock_listener.link); m_session_lock_unlock_listener.link.next = nullptr; }
             if (m_session_lock_destroy_listener.link.next) { wl_list_remove(&m_session_lock_destroy_listener.link); m_session_lock_destroy_listener.link.next = nullptr; }
+            set_lock_surface(nullptr);
             m_lock_surfaces.clear();
             m_current_lock = nullptr;
             if (m_new_xdg_surface_listener.link.next) { wl_list_remove(&m_new_xdg_surface_listener.link); m_new_xdg_surface_listener.link.next = nullptr; }
@@ -1128,7 +1129,10 @@ public:
                 }
                 if (w->commit.link.next)  { wl_list_remove(&w->commit.link);  w->commit.link.next  = nullptr; }
                 if (w->destroy.link.next) { wl_list_remove(&w->destroy.link); w->destroy.link.next = nullptr; }
+                if (w->map.link.next)     { wl_list_remove(&w->map.link);     w->map.link.next     = nullptr; }
                 if (w->unmap.link.next)   { wl_list_remove(&w->unmap.link);   w->unmap.link.next   = nullptr; }
+                if (w->output_destroy.link.next) { wl_list_remove(&w->output_destroy.link); w->output_destroy.link.next = nullptr; }
+                w->tracked_output = nullptr;
                 delete w;
             }
             m_layer_surfaces.clear();
@@ -1167,6 +1171,8 @@ public:
                 if (t->request_minimize.link.next) { wl_list_remove(&t->request_minimize.link); t->request_minimize.link.next = nullptr; }
                 if (t->request_move.link.next) { wl_list_remove(&t->request_move.link); t->request_move.link.next = nullptr; }
                 if (t->request_resize.link.next) { wl_list_remove(&t->request_resize.link); t->request_resize.link.next = nullptr; }
+                if (t->assigned_output_destroy.link.next) { wl_list_remove(&t->assigned_output_destroy.link); t->assigned_output_destroy.link.next = nullptr; }
+                t->tracked_assigned_output = nullptr;
             }
             m_toplevels.clear();
             m_active_toplevel = nullptr;
@@ -1201,6 +1207,8 @@ public:
                     if (w->request_activate.link.next) { wl_list_remove(&w->request_activate.link); w->request_activate.link.next = nullptr; }
                     if (w->set_title.link.next) { wl_list_remove(&w->set_title.link); w->set_title.link.next = nullptr; }
                     if (w->set_class.link.next) { wl_list_remove(&w->set_class.link); w->set_class.link.next = nullptr; }
+                    if (w->assigned_output_destroy.link.next) { wl_list_remove(&w->assigned_output_destroy.link); w->assigned_output_destroy.link.next = nullptr; }
+                    w->tracked_assigned_output = nullptr;
                 }
                 m_xwayland_surfaces.clear();
                 for (auto& u : m_xwayland_unmanaged) {
@@ -1288,6 +1296,7 @@ public:
             if (m_cursor) wlr_cursor_destroy(m_cursor);
             if (m_output_layout) wlr_output_layout_destroy(m_output_layout);
 
+            set_snap_preview_output(nullptr);
             for (auto& out : m_outputs) {
                 if (out) {
                     out->set_destroy_callback({});
@@ -1718,7 +1727,7 @@ public:
     }
 
     void finish_unlock_transition() noexcept {
-        m_lock_surface = nullptr;
+        set_lock_surface(nullptr);
         sync_locked_flag();
         update_lock_cover_geometry();
         set_layer_surfaces_enabled(true);
@@ -1749,7 +1758,7 @@ public:
             finish_unlock_transition();
             return;
         }
-        m_lock_surface = nullptr;
+        set_lock_surface(nullptr);
         FocusManager::instance().set_keyboard_focus(nullptr);
         FocusManager::instance().update_pointer_focus(PickResult{nullptr, 0.0, 0.0}, 0);
         update_lock_cover_geometry();
@@ -1901,7 +1910,7 @@ public:
             return true;
         }
         log_lock_ctl(log::Level::Info, "[LockCtl] Session entering fail-closed LOCKED state");
-        m_lock_surface = nullptr;
+        set_lock_surface(nullptr);
         set_layer_surfaces_enabled(false);
         update_lock_cover_geometry();
         FocusManager::instance().set_keyboard_focus(nullptr);
@@ -1956,7 +1965,7 @@ public:
                 }
                 m_snap_preview_visible   = true;
                 m_snap_preview_mode      = new_snap;
-                m_snap_preview_output    = out;
+                set_snap_preview_output(out);
                 m_snap_preview_animating = true;
                 mark_all_outputs_overlay_dirty(true);
             }
@@ -2336,7 +2345,7 @@ public:
             if (!m_snap_preview_visible && settled) {
                 m_snap_preview_spring.value = 0.0;
                 m_snap_preview_mode = SnapMode::None;
-                m_snap_preview_output = nullptr;
+                set_snap_preview_output(nullptr);
             }
             mark_all_outputs_overlay_dirty(settled);
         }
@@ -2725,6 +2734,27 @@ private:
     XwaylandWrapper* m_active_xwayland{nullptr};
     XwaylandWrapper* m_grab_xwayland{nullptr};
     struct wlr_surface* m_lock_surface{nullptr};
+    struct wl_listener m_lock_surface_destroy_listener{};
+
+    void set_lock_surface(struct wlr_surface* surface) noexcept {
+        if (m_lock_surface == surface) return;
+        if (m_lock_surface_destroy_listener.link.next) {
+            wl_list_remove(&m_lock_surface_destroy_listener.link);
+            m_lock_surface_destroy_listener.link.next = nullptr;
+        }
+        m_lock_surface = surface;
+        if (m_lock_surface) {
+            m_lock_surface_destroy_listener.notify = [](struct wl_listener* l, void*) {
+                WlrootsBackend* b = wl_container_of(l, b, m_lock_surface_destroy_listener);
+                if (b->m_lock_surface_destroy_listener.link.next) {
+                    wl_list_remove(&b->m_lock_surface_destroy_listener.link);
+                    b->m_lock_surface_destroy_listener.link.next = nullptr;
+                }
+                b->m_lock_surface = nullptr;
+            };
+            wl_signal_add(&m_lock_surface->events.destroy, &m_lock_surface_destroy_listener);
+        }
+    }
 
     struct KeyboardWrapper {
         struct wl_listener modifiers{};
@@ -2878,6 +2908,31 @@ private:
     SpringState m_snap_preview_spring;
     SnapMode m_snap_preview_mode{SnapMode::None};
     struct wlr_output* m_snap_preview_output{nullptr};
+    struct wl_listener m_snap_preview_output_destroy_listener{};
+
+    void set_snap_preview_output(struct wlr_output* out) noexcept {
+        if (m_snap_preview_output == out) return;
+        if (m_snap_preview_output_destroy_listener.link.next) {
+            wl_list_remove(&m_snap_preview_output_destroy_listener.link);
+            m_snap_preview_output_destroy_listener.link.next = nullptr;
+        }
+        m_snap_preview_output = out;
+        if (m_snap_preview_output) {
+            m_snap_preview_output_destroy_listener.notify = [](struct wl_listener* l, void*) {
+                WlrootsBackend* b = wl_container_of(l, b, m_snap_preview_output_destroy_listener);
+                if (b->m_snap_preview_output_destroy_listener.link.next) {
+                    wl_list_remove(&b->m_snap_preview_output_destroy_listener.link);
+                    b->m_snap_preview_output_destroy_listener.link.next = nullptr;
+                }
+                b->m_snap_preview_output = nullptr;
+                b->m_snap_preview_visible = false;
+                b->m_snap_preview_mode = SnapMode::None;
+                b->m_snap_preview_animating = false;
+                b->m_snap_preview_spring.reset(0.0, 0.0);
+            };
+            wl_signal_add(&m_snap_preview_output->events.destroy, &m_snap_preview_output_destroy_listener);
+        }
+    }
     bool m_snap_preview_visible{false};
     bool m_snap_preview_animating{false};
     uint32_t m_cascade_index{0};
@@ -3098,15 +3153,73 @@ private:
     struct LayerSurfaceWrapper {
         struct wlr_layer_surface_v1* layer_surface{nullptr};
         struct wlr_scene_layer_surface_v1* scene_layer{nullptr};
+        struct wlr_output* tracked_output{nullptr};
         struct wl_listener destroy{};
         struct wl_listener commit{};
         struct wl_listener map{};
         struct wl_listener unmap{};
+        struct wl_listener output_destroy{};
         WlrootsBackend* backend{nullptr};
         uint32_t surface_id{0};
         int32_t last_exclusive_zone{-999};
         enum zwlr_layer_shell_v1_layer last_layer{ZWLR_LAYER_SHELL_V1_LAYER_TOP};
     };
+
+    static void set_layer_surface_output(LayerSurfaceWrapper* w, struct wlr_output* out) noexcept {
+        if (!w) return;
+        if (w->tracked_output == out && (!w->layer_surface || w->layer_surface->output == out)) {
+            return;
+        }
+        if (w->output_destroy.link.next) {
+            wl_list_remove(&w->output_destroy.link);
+            w->output_destroy.link.next = nullptr;
+        }
+        w->tracked_output = out;
+        if (w->layer_surface) {
+            w->layer_surface->output = out;
+        }
+        if (out) {
+            w->output_destroy.notify = [](struct wl_listener* l, void*) {
+                LayerSurfaceWrapper* lw = wl_container_of(l, lw, output_destroy);
+                if (lw->output_destroy.link.next) {
+                    wl_list_remove(&lw->output_destroy.link);
+                    lw->output_destroy.link.next = nullptr;
+                }
+                lw->tracked_output = nullptr;
+                if (lw->layer_surface) {
+                    lw->layer_surface->output = nullptr;
+                }
+            };
+            wl_signal_add(&out->events.destroy, &w->output_destroy);
+        }
+    }
+
+    template <typename WrapperT>
+    static void set_wrapper_assigned_output(WrapperT* w, struct wlr_output* out) noexcept {
+        if (!w) return;
+        if (w->tracked_assigned_output == out &&
+            w->state_machine.geometry().assigned_output == out) {
+            return;
+        }
+        if (w->assigned_output_destroy.link.next) {
+            wl_list_remove(&w->assigned_output_destroy.link);
+            w->assigned_output_destroy.link.next = nullptr;
+        }
+        w->tracked_assigned_output = out;
+        w->state_machine.set_assigned_output(out);
+        if (out) {
+            w->assigned_output_destroy.notify = [](struct wl_listener* l, void*) {
+                WrapperT* wrap = wl_container_of(l, wrap, assigned_output_destroy);
+                if (wrap->assigned_output_destroy.link.next) {
+                    wl_list_remove(&wrap->assigned_output_destroy.link);
+                    wrap->assigned_output_destroy.link.next = nullptr;
+                }
+                wrap->tracked_assigned_output = nullptr;
+                wrap->state_machine.set_assigned_output(nullptr);
+            };
+            wl_signal_add(&out->events.destroy, &w->assigned_output_destroy);
+        }
+    }
 
     struct wlr_scene_tree* scene_tree_for_layer(enum zwlr_layer_shell_v1_layer layer) const noexcept {
         struct wlr_scene_tree* parent = m_scene_tree_top;
@@ -3152,6 +3265,8 @@ private:
         struct wl_listener set_app_id{};
         struct wl_listener set_title{};
         struct wl_listener set_parent{};
+        struct wlr_output* tracked_assigned_output{nullptr};
+        struct wl_listener assigned_output_destroy{};
         WlrootsBackend* backend{nullptr};
         TinexusWindowFrame* frame{nullptr};
         uint32_t workspace_id{1};
@@ -3212,6 +3327,8 @@ private:
         struct wl_listener request_activate{};
         struct wl_listener set_title{};
         struct wl_listener set_class{};
+        struct wlr_output* tracked_assigned_output{nullptr};
+        struct wl_listener assigned_output_destroy{};
         WlrootsBackend* backend{nullptr};
         TinexusWindowFrame* frame{nullptr};
         uint32_t workspace_id{1};
@@ -3704,7 +3821,7 @@ private:
             if (!wrap || !wrap->backend) return;
             WlrootsBackend* b = wrap->backend;
             if (wrap->lock_surface && b->m_lock_surface == wrap->lock_surface->surface) {
-                b->m_lock_surface = nullptr;
+                b->set_lock_surface(nullptr);
             }
             if (wrap->destroy.link.next) { wl_list_remove(&wrap->destroy.link); wrap->destroy.link.next = nullptr; }
             if (wrap->commit.link.next)  { wl_list_remove(&wrap->commit.link);  wrap->commit.link.next  = nullptr; }
@@ -3725,7 +3842,7 @@ private:
             if (!wrap || !wrap->backend || !wrap->lock_surface) return;
             struct wlr_surface* surface = wrap->lock_surface->surface;
             if (surface && surface->mapped) {
-                wrap->backend->m_lock_surface = surface;
+                wrap->backend->set_lock_surface(surface);
                 FocusManager::instance().set_keyboard_focus(surface);
                 wrap->backend->dismiss_splash_curtain("ext-session-lock");
                 wrap->backend->mark_all_outputs_overlay_dirty(true);
@@ -3742,7 +3859,7 @@ private:
         log::info("[SessionLock] Session UNLOCKED by authorized protocol client");
         self->m_ext_session_locked = false;
         self->sync_locked_flag();
-        self->m_lock_surface = nullptr;
+        self->set_lock_surface(nullptr);
         self->set_layer_surfaces_enabled(true);
         self->mark_all_outputs_overlay_dirty(true);
 
@@ -3839,6 +3956,7 @@ private:
         wrapper->scene_layer = scene_layer;
         wrapper->backend = self;
         wrapper->last_layer = layer_surface->pending.layer;
+        set_layer_surface_output(wrapper, layer_surface->output);
 
         // Register layer surface with SurfaceManager to track lifecycle
         pid_t client_pid = -1;
@@ -3910,6 +4028,8 @@ private:
             if (w->commit.link.next)  { wl_list_remove(&w->commit.link);  w->commit.link.next  = nullptr; }
             if (w->map.link.next)     { wl_list_remove(&w->map.link);     w->map.link.next     = nullptr; }
             if (w->unmap.link.next)   { wl_list_remove(&w->unmap.link);   w->unmap.link.next   = nullptr; }
+            if (w->output_destroy.link.next) { wl_list_remove(&w->output_destroy.link); w->output_destroy.link.next = nullptr; }
+            w->tracked_output = nullptr;
             delete w;
 
             if (is_dock_ns && b) {
@@ -3922,17 +4042,17 @@ private:
                     log::info("[LayerShell] Greeter lock layer destroyed — marking greeter UNLOCKED");
                     b->m_greeter_locked = false;
                     b->sync_locked_flag();
-                    b->m_lock_surface = nullptr;
+                    b->set_lock_surface(nullptr);
                     b->set_layer_surfaces_enabled(true);
                 } else {
                     log::warn("[LayerShell] Lock screen layer destroyed while locked — keeping session LOCKED");
-                    b->m_lock_surface = nullptr;
+                    b->set_lock_surface(nullptr);
                     b->m_lock_sm.surface_destroyed();
                     b->sync_locked_flag();
                     b->update_lock_cover_geometry();
                 }
             } else if (matches_active_lock_surface && b) {
-                b->m_lock_surface = nullptr;
+                b->set_lock_surface(nullptr);
                 b->m_lock_sm.surface_destroyed();
                 b->update_lock_cover_geometry();
             }
@@ -4030,7 +4150,7 @@ private:
             }
             if (w->layer_surface->initial_commit || w->layer_surface->current.committed != 0) {
                 if (!w->layer_surface->output) {
-                    w->layer_surface->output = w->backend->resolve_output_for_layer_surface();
+                    set_layer_surface_output(w, w->backend->resolve_output_for_layer_surface());
                 }
                 if (w->layer_surface->output) {
                     w->backend->rearrange_layers(w->layer_surface->output);
@@ -4077,7 +4197,7 @@ private:
                     const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
                     w->backend->m_lock_sm.lock_surface_mapped();
                     w->backend->sync_locked_flag();
-                    w->backend->m_lock_surface = w->layer_surface->surface;
+                    w->backend->set_lock_surface(w->layer_surface->surface);
                     if (need_hide_layers) {
                         w->backend->set_layer_surfaces_enabled(false);
                     }
@@ -4106,7 +4226,7 @@ private:
                     const bool need_hide_layers = (w->backend->m_lock_surface != w->layer_surface->surface);
                     w->backend->m_greeter_locked = true;
                     w->backend->sync_locked_flag();
-                    w->backend->m_lock_surface = w->layer_surface->surface;
+                    w->backend->set_lock_surface(w->layer_surface->surface);
                     if (need_hide_layers) {
                         w->backend->set_layer_surfaces_enabled(false);
                     }
@@ -6347,7 +6467,7 @@ private:
                     if (!layer_w || !layer_w->layer_surface) continue;
                     if (!layer_w->layer_surface->output || !layer_w->layer_surface->output->enabled ||
                         !wlr_output_layout_get(m_output_layout, layer_w->layer_surface->output)) {
-                        layer_w->layer_surface->output = primary;
+                        set_layer_surface_output(layer_w, primary);
                     }
                 }
                 for (TinexusOutput* out_ptr : ordered) {
@@ -6365,7 +6485,7 @@ private:
                         needs_rehome = true;
                     }
                     if (needs_rehome) {
-                        top->state_machine.set_assigned_output(primary);
+                        set_wrapper_assigned_output(top.get(), primary);
                         if (top->is_fullscreen) {
                             WindowBox fb = out_geom.full_box();
                             wlr_scene_node_set_position(&top->scene_tree->node, fb.x, fb.y);
@@ -6398,7 +6518,7 @@ private:
                     struct wlr_output* assigned = static_cast<struct wlr_output*>(xw->state_machine.geometry().assigned_output);
                     bool needs_rehome = !assigned || !assigned->enabled || !wlr_output_layout_get(m_output_layout, assigned);
                     if (needs_rehome && wa.width > 0 && wa.height > 0) {
-                        xw->state_machine.set_assigned_output(primary);
+                        set_wrapper_assigned_output(xw.get(), primary);
                         int32_t cw = xw->xsurface->width > 0 ? xw->xsurface->width : 800;
                         int32_t ch = xw->xsurface->height > 0 ? xw->xsurface->height : 600;
                         int32_t nx = std::clamp(xw->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
@@ -6436,7 +6556,7 @@ private:
         wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
         wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
         if (out) {
-            wrapper->state_machine.set_assigned_output(out);
+            set_wrapper_assigned_output(wrapper, out);
             if (wrapper->toplevel && wrapper->toplevel->base && wrapper->toplevel->base->surface) {
                 wlr_fractional_scale_v1_notify_scale(wrapper->toplevel->base->surface, out->scale);
             }
@@ -6535,7 +6655,7 @@ private:
             wlr_output_layout_remove(m_output_layout, dead_wlr);
         }
         if (m_snap_preview_output == dead_wlr) {
-            m_snap_preview_output = nullptr;
+            set_snap_preview_output(nullptr);
             m_snap_preview_visible = false;
             m_snap_preview_mode = SnapMode::None;
             m_snap_preview_animating = false;
@@ -6562,8 +6682,9 @@ private:
             fallback = rem;
         }
         for (auto* layer_w : m_layer_surfaces) {
-            if (layer_w && layer_w->layer_surface && layer_w->layer_surface->output == dead_wlr) {
-                layer_w->layer_surface->output = fallback;
+            if (layer_w && layer_w->layer_surface &&
+                (layer_w->layer_surface->output == dead_wlr || layer_w->layer_surface->output == nullptr)) {
+                set_layer_surface_output(layer_w, fallback);
             }
         }
         for (auto& ls : m_lock_surfaces) {
@@ -6586,7 +6707,7 @@ private:
                                 (m_output_layout && !wlr_output_layout_output_at(m_output_layout,
                                     top->scene_tree->node.x + 16, top->scene_tree->node.y + 16));
                 if (orphaned) {
-                    top->state_machine.set_assigned_output(fallback);
+                    set_wrapper_assigned_output(top.get(), fallback);
                     if (top->is_fullscreen) {
                         WindowBox fb = out_geom.full_box();
                         wlr_scene_node_set_position(&top->scene_tree->node, fb.x, fb.y);
@@ -6621,7 +6742,7 @@ private:
                                 (m_output_layout && !wlr_output_layout_output_at(m_output_layout,
                                     xw->scene_tree->node.x + 16, xw->scene_tree->node.y + 16));
                 if (orphaned) {
-                    xw->state_machine.set_assigned_output(fallback);
+                    set_wrapper_assigned_output(xw.get(), fallback);
                     if (xw->is_fullscreen) {
                         WindowBox fb = out_geom.full_box();
                         wlr_scene_node_set_position(&xw->scene_tree->node, fb.x, fb.y);
@@ -7120,7 +7241,7 @@ private:
                 start_box = prev_anim->current_geom;
             }
 
-            wrapper->state_machine.set_assigned_output(out);
+            set_wrapper_assigned_output(wrapper, out);
             wrapper->state_machine.request_maximize(work_area);
             wrapper->is_maximized = true;
             if (wrapper->frame && !animate) {
@@ -7569,7 +7690,7 @@ private:
             );
         }
 
-        wrapper->state_machine.set_assigned_output(out);
+        set_wrapper_assigned_output(wrapper, out);
         wrapper->state_machine.request_snap(mode, work_area);
 
         WindowBox snap_box = wrapper->state_machine.geometry().snap_geom;
@@ -7677,7 +7798,7 @@ private:
             start_box = prev_anim->current_geom;
         }
 
-        wrapper->state_machine.set_assigned_output(out);
+        set_wrapper_assigned_output(wrapper, out);
         wrapper->state_machine.request_snap(mode, work_area);
 
         WindowBox snap_box = wrapper->state_machine.geometry().snap_geom;
@@ -8833,7 +8954,7 @@ private:
         } else {
             struct wlr_output* spawn_out = self->get_preferred_spawn_output();
             if (spawn_out) {
-                wrapper->state_machine.set_assigned_output(spawn_out);
+                set_wrapper_assigned_output(wrapper.get(), spawn_out);
             }
         }
 
@@ -9042,7 +9163,7 @@ private:
                 out = wrapper->backend->get_output_for_toplevel(wrapper);
             }
             if (out && wrapper->backend) {
-                wrapper->state_machine.set_assigned_output(out);
+                set_wrapper_assigned_output(wrapper, out);
                 WorkArea wa = wrapper->backend->get_output_work_area(out);
                 if (wa.width > 0 && wa.height > 0 && wrapper->scene_tree) {
                     if (!wrapper->is_maximized && !wrapper->is_fullscreen &&
@@ -9076,7 +9197,7 @@ private:
             out = wrapper->backend->get_output_for_toplevel(wrapper);
         }
         if (out) {
-            wrapper->state_machine.set_assigned_output(out);
+            set_wrapper_assigned_output(wrapper, out);
             wlr_fractional_scale_v1_notify_scale(surface, out->scale);
         }
 
@@ -9320,11 +9441,11 @@ private:
                 log::info("[XDGShell] Greeter lock screen destroyed — marking greeter UNLOCKED");
                 backend->m_greeter_locked = false;
                 backend->sync_locked_flag();
-                backend->m_lock_surface = nullptr;
+                backend->set_lock_surface(nullptr);
                 backend->set_layer_surfaces_enabled(true);
             } else {
                 log::warn("[XDGShell] Lock screen toplevel destroyed while locked — keeping session LOCKED");
-                backend->m_lock_surface = nullptr;
+                backend->set_lock_surface(nullptr);
                 backend->m_lock_sm.surface_destroyed();
                 backend->sync_locked_flag();
                 backend->update_lock_cover_geometry();
@@ -9353,6 +9474,8 @@ private:
         if (wrapper->request_minimize.link.next != nullptr) { wl_list_remove(&wrapper->request_minimize.link); wrapper->request_minimize.link.next = nullptr; }
         if (wrapper->request_move.link.next != nullptr) { wl_list_remove(&wrapper->request_move.link); wrapper->request_move.link.next = nullptr; }
         if (wrapper->request_resize.link.next != nullptr) { wl_list_remove(&wrapper->request_resize.link); wrapper->request_resize.link.next = nullptr; }
+        if (wrapper->assigned_output_destroy.link.next != nullptr) { wl_list_remove(&wrapper->assigned_output_destroy.link); wrapper->assigned_output_destroy.link.next = nullptr; }
+        wrapper->tracked_assigned_output = nullptr;
 
         // 5. Demote any Dedicated Fullscreen Space and remove from list
         const uint64_t win_id = reinterpret_cast<uint64_t>(wrapper);
@@ -9469,7 +9592,7 @@ private:
 
         struct wlr_output* out = wrapper->backend->get_output_for_xwayland(wrapper);
         if (out) {
-            wrapper->state_machine.set_assigned_output(out);
+            set_wrapper_assigned_output(wrapper, out);
             WorkArea wa = wrapper->backend->get_output_work_area(out);
             if (wa.width > 0 && wa.height > 0) {
                 int32_t cur_x = xsurface->x;
@@ -9765,6 +9888,8 @@ private:
         if (wrapper->request_activate.link.next) { wl_list_remove(&wrapper->request_activate.link); wrapper->request_activate.link.next = nullptr; }
         if (wrapper->set_title.link.next) { wl_list_remove(&wrapper->set_title.link); wrapper->set_title.link.next = nullptr; }
         if (wrapper->set_class.link.next) { wl_list_remove(&wrapper->set_class.link); wrapper->set_class.link.next = nullptr; }
+        if (wrapper->assigned_output_destroy.link.next) { wl_list_remove(&wrapper->assigned_output_destroy.link); wrapper->assigned_output_destroy.link.next = nullptr; }
+        wrapper->tracked_assigned_output = nullptr;
 
         if (backend) {
             auto& list = backend->m_xwayland_surfaces;
@@ -10006,7 +10131,7 @@ private:
             for (auto* layer_w : self->m_layer_surfaces) {
                 if (!layer_w || !layer_w->layer_surface) continue;
                 if (!layer_w->layer_surface->output) {
-                    layer_w->layer_surface->output = wlr_out;
+                    set_layer_surface_output(layer_w, wlr_out);
                 }
             }
             self->rearrange_layers(wlr_out);
