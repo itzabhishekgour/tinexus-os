@@ -272,15 +272,11 @@ int main(int argc, char** argv) {
 
     tinexus::serviced::PowerProfileService::instance().start();
 
+    sweep_stale_appimage_dirs();
+    restore_hardware_state();
+
     tinexus::log::info("Platform Watchdog ready. Starting supervised session tree...");
     pm.start_all_services();
-
-    // Defer slow ALSA / AppImage cleanup off the critical boot path so tinexus-session
-    // launches immediately while audio codec initialization runs concurrently.
-    std::thread([]() {
-        sweep_stale_appimage_dirs();
-        restore_hardware_state();
-    }).detach();
 
     tinexus::serviced::IpcdClient::instance().start();
 
