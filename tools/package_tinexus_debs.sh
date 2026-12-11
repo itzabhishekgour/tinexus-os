@@ -283,6 +283,11 @@ cat << 'EOF' > "$CORE_DIR/etc/dbus-1/system.d/tinexus-logind.conf"
     <allow send_destination="org.freedesktop.login1"/>
     <allow receive_sender="org.freedesktop.login1"/>
   </policy>
+  <policy user="tinexus">
+    <allow own="org.freedesktop.login1"/>
+    <allow send_destination="org.freedesktop.login1"/>
+    <allow receive_sender="org.freedesktop.login1"/>
+  </policy>
   <policy context="default">
     <allow send_destination="org.freedesktop.login1"/>
     <allow receive_sender="org.freedesktop.login1"/>

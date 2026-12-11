@@ -980,8 +980,12 @@ EOF_PROFILE
     fi
     if [ -d "$PROJECT_DIR/data/dbus" ]; then
         mkdir -p "$ROOTFS_DIR/etc/dbus-1/system.d"
-        cp -f "$PROJECT_DIR/data/dbus/"*.conf "$ROOTFS_DIR/etc/dbus-1/system.d/" 2>/dev/null || true
+        cp -f "$PROJECT_DIR/data/dbus/"*.conf "$ROOTFS_DIR/etc/dbus-1/system.d/"
     fi
+    [ -s "$ROOTFS_DIR/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf" ] || \
+        fatal "Missing D-Bus system policy in rootfs: $ROOTFS_DIR/etc/dbus-1/system.d/io.tinexus.shell.Supervisor.conf"
+    [ -s "$ROOTFS_DIR/etc/dbus-1/system.d/tinexus-logind.conf" ] || \
+        fatal "Missing D-Bus system policy in rootfs: $ROOTFS_DIR/etc/dbus-1/system.d/tinexus-logind.conf"
 
     # Configure serial autologin on ttyS0 for headless diagnostics and mask getty@tty1 so GUI owns tty1 cleanly
     info "Configuring serial autologin on ttyS0 and masking getty@tty1..."
