@@ -411,7 +411,7 @@ EOF_PIN
             systemd systemd-sysv libpam-systemd systemd-coredump \
             udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping \
-            network-manager wpasupplicant iw rfkill curl ca-certificates \
+            network-manager wpasupplicant iw rfkill wireless-regdb curl ca-certificates \
             bluez upower power-profiles-daemon usbmuxd usb-modeswitch usb-modeswitch-data \
             pkexec libpolkit-qt6-1-1 \
             fuse3 libfuse3-4 busybox sudo locales \
@@ -437,7 +437,7 @@ EOF_PIN
             calamares calamares-settings-ubuntu-common \
             linux-firmware \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
-            pipewire pipewire-pulse pipewire-alsa pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
+            pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
             grim slurp wl-clipboard libnotify-bin xwayland \
             vlc 7zip unzip zip xz-utils zstd \
             udisks2 udiskie exfatprogs ntfs-3g \
@@ -466,6 +466,13 @@ EOF_PIN
         fatal "/usr/bin/firefox is the Ubuntu snap stub script!"
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
+
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera; do
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
+            fatal "Required package not installed in rootfs: $req_pkg"
+    done
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, and libspa-0.2-libcamera installed."
 
     # Install optional multimedia codecs and Secure Boot signed bootloader packages if available
     chroot "$ROOTFS_DIR" env -i \
