@@ -46,6 +46,10 @@
 #include <fstream>
 #include <csignal>
 #include <cstdlib>
+#include <cerrno>
+#include <chrono>
+#include <thread>
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -74,6 +78,77 @@ void sweep_stale_appimage_dirs() {
         }
     } catch (const std::exception& e) {
         tinexus::log::error("AppImage sweep error at {}: {}", user_run, e.what());
+    }
+}
+
+// Bounded non-shell subprocess helper (fork/execv + SIGKILL on timeout)
+// so a hung hardware tool cannot block pm.start_all_services().
+bool run_command_with_timeout(const std::vector<const char*>& candidates,
+                              const std::vector<const char*>& args,
+                              int timeout_ms) {
+    const char* resolved_bin = nullptr;
+    for (const char* cand : candidates) {
+        if (cand && ::access(cand, X_OK) == 0) {
+            resolved_bin = cand;
+            break;
+        }
+    }
+    if (!resolved_bin) {
+        return false;
+    }
+
+    std::vector<char*> c_args;
+    c_args.reserve(args.size() + 2);
+    c_args.push_back(const_cast<char*>(resolved_bin));
+    for (const char* a : args) {
+        c_args.push_back(const_cast<char*>(a));
+    }
+    c_args.push_back(nullptr);
+
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        tinexus::log::warn("fork() failed for {}: errno={}", resolved_bin, errno);
+        return false;
+    }
+    if (pid == 0) {
+        int devnull = ::open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDIN_FILENO);
+            ::dup2(devnull, STDOUT_FILENO);
+            ::dup2(devnull, STDERR_FILENO);
+            if (devnull > 2) ::close(devnull);
+        }
+        ::execv(resolved_bin, c_args.data());
+        _exit(127);
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (true) {
+        int status = 0;
+        pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid) {
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            // SIGCHLD signal_handler() may reap short-lived children via waitpid(-1, ..., WNOHANG).
+            if (errno == ECHILD) return true;
+            return false;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            tinexus::log::warn("{} timed out after {} ms (pid={}); sending SIGKILL",
+                               resolved_bin, timeout_ms, pid);
+            ::kill(pid, SIGKILL);
+            const auto kill_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            while (std::chrono::steady_clock::now() < kill_deadline) {
+                pid_t kr = ::waitpid(pid, &status, WNOHANG);
+                if (kr == pid || (kr < 0 && errno == ECHILD)) break;
+                if (kr < 0 && errno != EINTR) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
@@ -132,35 +207,20 @@ void setup_default_audio_routing() {
         tinexus::log::debug("/etc/asound.conf managed by root package; skipping non-root rewrite.");
     }
 
-    // alsactl init — initialize hardware codecs
-    if (std::filesystem::exists("/usr/sbin/alsactl")) {
-        pid_t ap = fork();
-        if (ap == 0) {
-            execl("/usr/sbin/alsactl", "alsactl", "init", "-q", nullptr);
-            _exit(0);
-        }
-        if (ap > 0) waitpid(ap, nullptr, 0);
-    }
-
-    auto run_amixer = [](const std::vector<const char*>& args) {
-        pid_t p = fork();
-        if (p == 0) {
-            std::vector<char*> c_args;
-            c_args.push_back(const_cast<char*>("/usr/bin/amixer"));
-            for (auto* a : args) c_args.push_back(const_cast<char*>(a));
-            c_args.push_back(nullptr);
-            execv("/usr/bin/amixer", c_args.data());
-            execv("/bin/amixer", c_args.data());
-            _exit(0);
-        }
-        if (p > 0) waitpid(p, nullptr, 0);
-    };
+    // alsactl init — initialize hardware codecs (hard timeout so a hung driver cannot block boot)
+    (void)run_command_with_timeout({"/usr/sbin/alsactl", "/sbin/alsactl"},
+                                   {"init", "-q"},
+                                   5000);
 
     std::string cid_str = std::to_string(card_id);
     for (const char* ctrl : {"Master", "Speaker", "Headphone", "PCM", "Front", "Line Out"}) {
-        run_amixer({"-c", cid_str.c_str(), "sset", ctrl, "unmute", "-q"});
+        (void)run_command_with_timeout({"/usr/bin/amixer", "/bin/amixer"},
+                                       {"-c", cid_str.c_str(), "sset", ctrl, "unmute", "-q"},
+                                       2000);
         if (std::string(ctrl) != "Master") {
-            run_amixer({"-c", cid_str.c_str(), "sset", ctrl, "100%", "unmute", "-q"});
+            (void)run_command_with_timeout({"/usr/bin/amixer", "/bin/amixer"},
+                                           {"-c", cid_str.c_str(), "sset", ctrl, "100%", "unmute", "-q"},
+                                           2000);
         }
     }
 }
@@ -187,13 +247,9 @@ void restore_hardware_state() {
         tinexus::hardware::AudioUtils::set_volume_percent(v_pct, /*persist=*/false, /*throttle=*/false);
 
         const char* mute_arg = is_muted ? "mute" : "unmute";
-        pid_t p = fork();
-        if (p == 0) {
-            execl("/usr/bin/amixer", "amixer", "-c", card_str.c_str(),
-                  "sset", ctrl.c_str(), mute_arg, "-q", nullptr);
-            _exit(0);
-        }
-        if (p > 0) waitpid(p, nullptr, 0);
+        (void)run_command_with_timeout({"/usr/bin/amixer", "/bin/amixer"},
+                                       {"-c", card_str.c_str(), "sset", ctrl.c_str(), mute_arg, "-q"},
+                                       2000);
         tinexus::log::info("Applied audio volume: {}% on card {} (muted={})",
                            v_pct, card_id, is_muted);
     }
