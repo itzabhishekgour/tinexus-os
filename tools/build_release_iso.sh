@@ -932,6 +932,24 @@ EOF_PROFILE
         tr -d '\r' < "$PROJECT_DIR/tools/tinexus-load-env" > "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
         chmod 0755 "$ROOTFS_DIR/usr/lib/tinexus/load-env.sh"
     fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-audio-recovery" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/tinexus"
+        tr -d '\r' < "$PROJECT_DIR/tools/tinexus-audio-recovery" > "$ROOTFS_DIR/usr/lib/tinexus/audio-recovery.sh"
+        chmod 0755 "$ROOTFS_DIR/usr/lib/tinexus/audio-recovery.sh"
+    fi
+    if [ -f "$PROJECT_DIR/data/systemd-user/tinexus-audio-recovery.service" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib/systemd/user" "$ROOTFS_DIR/etc/systemd/user/default.target.wants"
+        cp -f "$PROJECT_DIR/data/systemd-user/tinexus-audio-recovery.service" "$ROOTFS_DIR/usr/lib/systemd/user/tinexus-audio-recovery.service"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/systemd/user/tinexus-audio-recovery.service"
+        ln -sf /usr/lib/systemd/user/tinexus-audio-recovery.service \
+            "$ROOTFS_DIR/etc/systemd/user/default.target.wants/tinexus-audio-recovery.service"
+    fi
+    [ -x "$ROOTFS_DIR/usr/lib/tinexus/audio-recovery.sh" ] || \
+        fatal "Missing audio recovery script in rootfs: $ROOTFS_DIR/usr/lib/tinexus/audio-recovery.sh"
+    [ -f "$ROOTFS_DIR/usr/lib/systemd/user/tinexus-audio-recovery.service" ] || \
+        fatal "Missing audio recovery user unit in rootfs: $ROOTFS_DIR/usr/lib/systemd/user/tinexus-audio-recovery.service"
+    [ -L "$ROOTFS_DIR/etc/systemd/user/default.target.wants/tinexus-audio-recovery.service" ] || \
+        fatal "Missing audio recovery user unit enablement symlink in rootfs: $ROOTFS_DIR/etc/systemd/user/default.target.wants/tinexus-audio-recovery.service"
     if [ -d "$PROJECT_DIR/data/sysctl" ] && ls "$PROJECT_DIR/data/sysctl/"*.conf >/dev/null 2>&1; then
         mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
         cp -f "$PROJECT_DIR/data/sysctl/"*.conf "$ROOTFS_DIR/etc/sysctl.d/" 2>/dev/null || true

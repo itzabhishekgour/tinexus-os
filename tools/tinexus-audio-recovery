@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Cold-boot audio safety net for KI-045: if PipeWire only exposes auto_null/Dummy
+# while an ALSA playback card exists, restart wireplumber.service once.
+
+set -euo pipefail
+
+TAG="tinexus-audio-recovery"
+
+log_msg() {
+    local msg="$1"
+    printf '[%s] %s\n' "$TAG" "$msg"
+    if command -v logger >/dev/null 2>&1; then
+        logger -t "$TAG" "$msg" 2>/dev/null || true
+    fi
+}
+
+has_real_sink() {
+    local sinks=""
+    sinks="$(pactl list short sinks 2>/dev/null || true)"
+    [ -n "$sinks" ] || return 1
+    printf '%s\n' "$sinks" | grep -viE 'auto_null|dummy' | grep -q '.'
+}
+
+has_alsa_card() {
+    aplay -l 2>/dev/null | grep -q '^card '
+}
+
+if ! command -v pactl >/dev/null 2>&1 || ! command -v aplay >/dev/null 2>&1; then
+    exit 0
+fi
+
+# Wait up to ~10 s for PipeWire/WirePlumber to expose a non-dummy sink
+for _ in $(seq 1 10); do
+    if has_real_sink; then
+        exit 0
+    fi
+    sleep 1
+done
+
+# One-shot recovery after settling window: never loop
+if ! has_real_sink && has_alsa_card; then
+    sinks_now="$(pactl list short sinks 2>/dev/null | tr '\n' ';')"
+    log_msg "Cold-boot audio check: ALSA card present but sinks=[${sinks_now:-none}]; restarting wireplumber.service once."
+    rc=0
+    systemctl --user restart wireplumber.service || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        sleep 2
+        sinks_after="$(pactl list short sinks 2>/dev/null | tr '\n' ';')"
+        log_msg "Restarted wireplumber.service; sinks=[${sinks_after:-none}]."
+    else
+        log_msg "WARNING: systemctl --user restart wireplumber.service failed (status=$rc)."
+    fi
+fi
+
+exit 0

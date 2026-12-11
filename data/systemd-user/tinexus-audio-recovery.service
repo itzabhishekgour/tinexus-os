@@ -1,0 +1,12 @@
+[Unit]
+Description=Tinexus Cold-Boot Audio Recovery Check
+After=pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/tinexus/audio-recovery.sh
+SyslogIdentifier=tinexus-audio-recovery
+
+[Install]
+WantedBy=default.target
