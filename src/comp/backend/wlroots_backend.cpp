@@ -1498,6 +1498,7 @@ public:
     }
 
     bool is_locked() const noexcept override { return m_is_locked; }
+    bool is_greeter_mode() const noexcept override { return m_greeter_mode; }
 
     static void append_lock_log_file(log::Level lvl, std::string_view msg) noexcept {
         static constexpr size_t kMaxLockLogBytes = 256 * 1024;
@@ -10509,7 +10510,8 @@ private:
         }
 
         // Interactive Alt+Tab HUD navigation with Left/Right/Up/Down arrows, Enter, and Escape
-        if (!wrapper->backend->m_is_locked && !wrapper->backend->m_alttab_snapshot.empty() && is_pressed) {
+        if (!wrapper->backend->m_is_locked && !wrapper->backend->m_greeter_mode &&
+            !wrapper->backend->m_alttab_snapshot.empty() && is_pressed) {
             if (primary_sym == XKB_KEY_Right || primary_sym == XKB_KEY_Down ||
                 event->keycode == 106 /* KEY_RIGHT */ || event->keycode == 108 /* KEY_DOWN */) {
                 wrapper->backend->cycle_focus(false);
@@ -10536,8 +10538,10 @@ private:
             }
         }
 
-        // ── Global shortcut interception (Ctrl+K → launcher, single Super tap → AppGridOverview) ──
-        // SECURITY: when locked, ALL shortcuts are suppressed — keys go to lock client only
+        // ── Global shortcut interception (Alt+Space → launcher, single Super tap → AppGridOverview) ──
+        // SECURITY: when locked, ALL shortcuts are suppressed — keys go to lock client only.
+        // In greeter mode (SDDM xdg-shell login), block all desktop/session shortcuts while
+        // preserving hardware volume/brightness keys and typing into the greeter password box.
         if (!wrapper->backend->m_is_locked) {
             uint32_t wlr_mods = wlr_keyboard_get_modifiers(wrapper->keyboard);
             const uint32_t non_super_mods =
@@ -10547,7 +10551,9 @@ private:
                  primary_sym == XKB_KEY_Meta_L  || primary_sym == XKB_KEY_Meta_R  ||
                  event->keycode == 125 /* KEY_LEFTMETA */ || event->keycode == 126 /* KEY_RIGHTMETA */);
 
-            if (is_pressed) {
+            if (wrapper->backend->m_greeter_mode) {
+                wrapper->backend->m_super_tap_candidate = false;
+            } else if (is_pressed) {
                 if (is_super_key) {
                     if (non_super_mods == 0) {
                         wrapper->backend->m_super_tap_candidate = true;
@@ -10565,7 +10571,8 @@ private:
                 }
             }
 
-            if (ShortcutEngine::instance().process_key_event(wlr_mods, event->keycode, is_pressed, primary_sym)) {
+            if (ShortcutEngine::instance().process_key_event(
+                    wlr_mods, event->keycode, is_pressed, primary_sym, wrapper->backend->m_greeter_mode)) {
                 wrapper->backend->m_super_tap_candidate = false;
                 log::info("[Keyboard] Global shortcut intercepted — swallowing key event.");
                 return;

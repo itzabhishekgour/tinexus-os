@@ -293,6 +293,16 @@ bool TinexusServer::initialize() {
     // ── Global shortcut handler ───────────────────────────────────────────────
     ShortcutEngine::instance().set_shortcut_callback(
         [this](const std::string& shortcut_name) {
+            const bool is_hw_media =
+                (shortcut_name == "volume_up" || shortcut_name == "volume_down" ||
+                 shortcut_name == "volume_mute" || shortcut_name == "brightness_up" ||
+                 shortcut_name == "brightness_down");
+            if (!is_hw_media && (m_backend->is_locked() || m_backend->is_greeter_mode())) {
+                log::warn("[Server] Shortcut '{}' blocked — {} active.",
+                          shortcut_name,
+                          m_backend->is_locked() ? "session locked" : "greeter mode");
+                return;
+            }
 
             if (shortcut_name == "launcher_toggle") {
                 // SECURITY: never spawn launcher while screen is locked

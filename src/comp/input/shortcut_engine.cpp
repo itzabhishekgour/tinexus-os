@@ -352,7 +352,8 @@ bool ShortcutEngine::load_from_toml(const std::string& custom_path) {
     return loaded_overrides > 0;
 }
 
-bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, bool is_pressed, uint32_t keysym) {
+bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, bool is_pressed,
+                                       uint32_t keysym, bool hardware_only) {
     if (!is_pressed || !m_callback) return false;
 
     // Hardware media & brightness keys are always handled
@@ -382,7 +383,7 @@ bool ShortcutEngine::process_key_event(uint32_t modifiers, uint32_t keycode, boo
         return true;
     }
 
-    if (m_inhibited) {
+    if (hardware_only || m_inhibited) {
         return false;
     }
 

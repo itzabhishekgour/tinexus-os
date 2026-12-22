@@ -33,7 +33,8 @@ public:
 
     void reset_defaults();
     bool load_from_toml(const std::string& custom_path = "");
-    bool process_key_event(uint32_t modifiers, uint32_t keycode, bool is_pressed, uint32_t keysym = 0);
+    bool process_key_event(uint32_t modifiers, uint32_t keycode, bool is_pressed,
+                           uint32_t keysym = 0, bool hardware_only = false);
 
 private:
     ShortcutCallback m_callback{nullptr};

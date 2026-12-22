@@ -145,6 +145,23 @@ target_link_libraries(unit_test_serviced PRIVATE
 
 add_test(NAME unit_test_serviced COMMAND unit_test_serviced)
 
+add_executable(unit_test_shortcut_engine
+    unit/test_shortcut_engine.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/input/shortcut_engine.cpp
+)
+
+target_include_directories(unit_test_shortcut_engine PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/input/include
+)
+
+target_link_libraries(unit_test_shortcut_engine PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_shortcut_engine COMMAND unit_test_shortcut_engine)
+
 if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp
     unit/test_comp.cpp
