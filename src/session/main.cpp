@@ -410,8 +410,7 @@ int main(int argc, char* argv[]) {
     }
     setenv("DBUS_SESSION_BUS_ADDRESS", dbus_addr.c_str(), 1);
 
-    // Launch IPC Daemon first, while immediately kicking off searchd/settings in parallel
-    launch_component("ipcd");
+    // Wait for tinexus-serviced-owned ipcd socket, while kicking off searchd/settings in parallel
     launch_component("searchd");
     launch_component("settings");
     fs::path ipcd_sock = runtime_dir / "tinexus" / "ipc.sock";

@@ -39,20 +39,7 @@ fi
 
 unset DISPLAY WAYLAND_DISPLAY
 
-if command -v systemd-cat >/dev/null 2>&1 && [ -S /run/systemd/journal/stdout ]; then
-    systemd-cat -t tinexus-comp --level-prefix=false /usr/bin/tinexus-comp &
-else
-    COMP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tinexus"
-    (
-        umask 0077
-        mkdir -p "$COMP_STATE_DIR"
-        : > "$COMP_STATE_DIR/comp.log"
-    )
-    chmod 0700 "$COMP_STATE_DIR"
-    chmod 0600 "$COMP_STATE_DIR/comp.log"
-    /usr/bin/tinexus-comp >"$COMP_STATE_DIR/comp.log" 2>&1 &
-fi
-COMP_PID=$!
+COMP_PID=""
 SERV_PID=""
 SESSION_START_PID_FILE="$XDG_RUNTIME_DIR/tinexus/session-start.pid"
 CLEANED_UP=0
@@ -75,7 +62,7 @@ cleanup_session() {
     CLEANED_UP=1
 
     # Release DRM master / VT immediately before SDDM restarts the greeter
-    if kill -0 "$COMP_PID" 2>/dev/null; then
+    if [ -n "${COMP_PID:-}" ] && kill -0 "$COMP_PID" 2>/dev/null; then
         kill -TERM "$COMP_PID" 2>/dev/null || true
         for _ in $(seq 1 40); do
             kill -0 "$COMP_PID" 2>/dev/null || break
@@ -86,7 +73,7 @@ cleanup_session() {
         fi
         wait "$COMP_PID" 2>/dev/null || true
     fi
-    if [ -n "$SERV_PID" ] && kill -0 "$SERV_PID" 2>/dev/null; then
+    if [ -n "${SERV_PID:-}" ] && kill -0 "$SERV_PID" 2>/dev/null; then
         kill -TERM "$SERV_PID" 2>/dev/null || true
         for _ in $(seq 1 20); do
             kill -0 "$SERV_PID" 2>/dev/null || break
@@ -102,22 +89,9 @@ cleanup_session() {
 trap cleanup_session EXIT
 trap 'cleanup_session; exit 0' INT TERM HUP
 
-for _ in $(seq 1 100); do
-    if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
-        break
-    fi
-    if ! kill -0 "$COMP_PID" 2>/dev/null; then
-        log_process_exit "tinexus-comp" "$COMP_PID"
-        exit 1
-    fi
-    sleep 0.05
-done
-
-export WAYLAND_DISPLAY="wayland-0"
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
-fi
-
+# Start serviced (single owner of tinexus-ipcd) before tinexus-comp so ipc.sock
+# is bound before the compositor tries to connect.
+rm -f "$XDG_RUNTIME_DIR/tinexus/ipc.sock" "$XDG_RUNTIME_DIR/wayland-0" "$XDG_RUNTIME_DIR/wayland-0.lock" 2>/dev/null || true
 if command -v systemd-cat >/dev/null 2>&1 && [ -S /run/systemd/journal/stdout ]; then
     systemd-cat -t tinexus-serviced --level-prefix=false /usr/bin/tinexus-serviced &
 else
@@ -132,6 +106,52 @@ else
     /usr/bin/tinexus-serviced >"$SERV_STATE_DIR/serviced.log" 2>&1 &
 fi
 SERV_PID=$!
+
+for _ in $(seq 1 120); do
+    if [ -S "$XDG_RUNTIME_DIR/tinexus/ipc.sock" ]; then
+        break
+    fi
+    if ! kill -0 "$SERV_PID" 2>/dev/null; then
+        log_process_exit "tinexus-serviced" "$SERV_PID"
+        exit 1
+    fi
+    sleep 0.05
+done
+
+if command -v systemd-cat >/dev/null 2>&1 && [ -S /run/systemd/journal/stdout ]; then
+    systemd-cat -t tinexus-comp --level-prefix=false /usr/bin/tinexus-comp &
+else
+    COMP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/tinexus"
+    (
+        umask 0077
+        mkdir -p "$COMP_STATE_DIR"
+        : > "$COMP_STATE_DIR/comp.log"
+    )
+    chmod 0700 "$COMP_STATE_DIR"
+    chmod 0600 "$COMP_STATE_DIR/comp.log"
+    /usr/bin/tinexus-comp >"$COMP_STATE_DIR/comp.log" 2>&1 &
+fi
+COMP_PID=$!
+
+for _ in $(seq 1 100); do
+    if [ -S "$XDG_RUNTIME_DIR/wayland-0" ]; then
+        break
+    fi
+    if ! kill -0 "$COMP_PID" 2>/dev/null; then
+        log_process_exit "tinexus-comp" "$COMP_PID"
+        exit 1
+    fi
+    if ! kill -0 "$SERV_PID" 2>/dev/null; then
+        log_process_exit "tinexus-serviced" "$SERV_PID"
+        exit 1
+    fi
+    sleep 0.05
+done
+
+export WAYLAND_DISPLAY="wayland-0"
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE QT_QPA_PLATFORMTHEME LIBSEAT_BACKEND XDG_SEAT_PATH XDG_SESSION_PATH 2>/dev/null || true
+fi
 
 while kill -0 "$COMP_PID" 2>/dev/null && kill -0 "$SERV_PID" 2>/dev/null; do
     sleep 0.25

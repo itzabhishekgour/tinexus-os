@@ -293,10 +293,17 @@ int main(int argc, char** argv) {
 
     tinexus::serviced::DependencyGraph graph;
 
+    tinexus::serviced::DaemonSpec ipcd;
+    ipcd.id         = "ipcd";
+    ipcd.executable = "tinexus-ipcd";
+    ipcd.critical   = true;
+    graph.add_service(ipcd);
+
     tinexus::serviced::DaemonSpec session;
-    session.id         = "session";
-    session.executable = "tinexus-session";
-    session.critical   = true;
+    session.id                = "session";
+    session.executable        = "tinexus-session";
+    session.hard_dependencies = {"ipcd"};
+    session.critical          = true;
     graph.add_service(session);
 
     if (graph.has_cycle()) {

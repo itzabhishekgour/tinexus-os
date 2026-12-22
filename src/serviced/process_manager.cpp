@@ -193,7 +193,16 @@ bool ProcessManager::start_all_services() {
     auto startup_order = m_graph.get_startup_order();
     for (const auto& id : startup_order) {
         start_service(id);
-        
+
+        if (id == "ipcd") {
+            const std::string ipc_sock = common::RuntimePaths::get_ipc_socket_path();
+            int retries = 0;
+            while (!std::filesystem::exists(ipc_sock) && retries < 40) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                retries++;
+            }
+        }
+
         if (id == "comp") {
             log::info("Waiting for Wayland socket (wayland-0)...");
             int retries = 0;
