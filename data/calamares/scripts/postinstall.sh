@@ -68,7 +68,9 @@ printf 'options snd-intel-dspcfg dsp_driver=0\nsoftdep snd_hda_intel pre: snd_so
 systemd-machine-id-setup
 
 # 5. Rebuild target initramfs, enable os-prober for Windows dual-boot detection, and update GRUB
-update-initramfs -u -k all 2>/dev/null || true
+if command -v dracut >/dev/null 2>&1; then
+    dracut --force --no-hostonly --regenerate-all 2>/dev/null || true
+fi
 grep -q '^GRUB_DISABLE_OS_PROBER=' /etc/default/grub 2>/dev/null && sed -i 's/^GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' /etc/default/grub || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /etc/default/grub
 sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/;s/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/;s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"/' /etc/default/grub 2>/dev/null || true
 update-grub 2>/dev/null || true

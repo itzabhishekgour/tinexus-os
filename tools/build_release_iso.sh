@@ -161,105 +161,26 @@ verify_env() {
     [ -d "$GRUB_EFI_MODS" ] || fatal "GRUB EFI module directory missing: $GRUB_EFI_MODS"
     [ -d "$GRUB_BIOS_MODS" ] || fatal "GRUB BIOS module directory missing: $GRUB_BIOS_MODS"
 
-    # Resolve kernel version: pinned via KERNEL_VERSION file/env, or KERNEL_VERSION=latest for dev builds
-    local kernel_spec=""
+    # Resolve kernel version: pinned via KERNEL_VERSION file/env, or KERNEL_VERSION=latest for dev builds.
+    # Actual kernel/modules/initrd are installed via apt inside the target rootfs (linux-image-generic + dracut).
+    export KERNEL_SPEC=""
     if [ -n "${KERNEL_VERSION:-}" ]; then
-        kernel_spec="$KERNEL_VERSION"
+        KERNEL_SPEC="$KERNEL_VERSION"
     elif [ -f "$PROJECT_DIR/KERNEL_VERSION" ]; then
-        kernel_spec="$(tr -d '[:space:]' < "$PROJECT_DIR/KERNEL_VERSION" 2>/dev/null || true)"
+        KERNEL_SPEC="$(tr -d '[:space:]' < "$PROJECT_DIR/KERNEL_VERSION" 2>/dev/null || true)"
     fi
-    [ -n "$kernel_spec" ] || fatal "KERNEL_VERSION not specified (missing $PROJECT_DIR/KERNEL_VERSION and KERNEL_VERSION env var)"
+    [ -n "$KERNEL_SPEC" ] || fatal "KERNEL_VERSION not specified (missing $PROJECT_DIR/KERNEL_VERSION and KERNEL_VERSION env var)"
 
     export KVER
-    if [ "$kernel_spec" = "latest" ]; then
-        if [ -z "${KVER:-}" ]; then
-            # Check installed modules under /lib/modules and match with /boot/vmlinuz-*
-            local resolved_kver=""
-            if [ -d "/lib/modules" ]; then
-                for mod_dir in $(ls -d /lib/modules/* 2>/dev/null | sort -V -r); do
-                    local cand
-                    cand="$(basename "$mod_dir")"
-                    if [ -f "/boot/vmlinuz-$cand" ]; then
-                        resolved_kver="$cand"
-                        break
-                    fi
-                done
-            fi
-            if [ -n "$resolved_kver" ]; then
-                KVER="$resolved_kver"
-                info "Deterministically resolved installed kernel version: $KVER"
-                mkdir -p "$KERNEL_DIR"
-                if [ ! -f "$KERNEL_DIR/vmlinuz" ] || [ "$(file -b "$KERNEL_DIR/vmlinuz" 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p')" != "$KVER" ]; then
-                    if [ -r "/boot/vmlinuz-$KVER" ]; then
-                        cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
-                    fi
-                fi
-            elif [ -f "$KERNEL_DIR/vmlinuz" ]; then
-                KVER="$(file -b "$KERNEL_DIR/vmlinuz" | sed -n 's/.*version \([^ ]*\).*/\1/p')"
-            else
-                KVER="$(uname -r 2>/dev/null || echo '')"
-                if [ -f "/boot/vmlinuz-$KVER" ] && [ -r "/boot/vmlinuz-$KVER" ]; then
-                    mkdir -p "$KERNEL_DIR"
-                    cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
-                fi
-            fi
+    if [ "$KERNEL_SPEC" != "latest" ]; then
+        if [ -n "${KVER:-}" ] && [ "$KVER" != "$KERNEL_SPEC" ]; then
+            fatal "Conflicting kernel versions: KVER='$KVER' != pinned KERNEL_VERSION='$KERNEL_SPEC'"
         fi
+        KVER="$KERNEL_SPEC"
+        info "Using strict pinned ISO kernel version (KERNEL_VERSION): $KVER (will be installed via apt in rootfs)"
     else
-        if [ -n "${KVER:-}" ] && [ "$KVER" != "$kernel_spec" ]; then
-            fatal "Conflicting kernel versions: KVER='$KVER' != pinned KERNEL_VERSION='$kernel_spec'"
-        fi
-        KVER="$kernel_spec"
-        info "Using pinned ISO kernel version (KERNEL_VERSION): $KVER"
-        [ -d "/lib/modules/$KVER" ] || fatal "Host module directory missing for pinned kernel '$KVER': /lib/modules/$KVER (install linux-image-$KVER and linux-modules-$KVER on the build host, or set KERNEL_VERSION=latest for dev builds)"
-        mkdir -p "$KERNEL_DIR"
-        if [ ! -f "$KERNEL_DIR/vmlinuz" ] || [ "$(file -b "$KERNEL_DIR/vmlinuz" 2>/dev/null | sed -n 's/.*version \([^ ]*\).*/\1/p')" != "$KVER" ]; then
-            if [ -r "/boot/vmlinuz-$KVER" ]; then
-                cp -L "/boot/vmlinuz-$KVER" "$KERNEL_DIR/vmlinuz"
-            fi
-        fi
-    fi
-
-    export VMLINUZ="$KERNEL_DIR/vmlinuz"
-    [ -f "$VMLINUZ" ] || fatal "Tinexus kernel not found at: $VMLINUZ (expected version $KVER)"
-    if file -b "$VMLINUZ" | grep -qi "ASCII\|text"; then
-        fatal "$VMLINUZ appears to be a text file, not a real kernel."
-    fi
-
-    # Verify that VMLINUZ's actual version matches KVER exactly
-    local vmlinuz_ver
-    vmlinuz_ver="$(file -b "$VMLINUZ" | sed -n 's/.*version \([^ ]*\).*/\1/p')"
-    [ -n "$vmlinuz_ver" ] || fatal "Could not detect kernel version from $VMLINUZ"
-    if [ -n "$KVER" ] && [ "$KVER" != "$vmlinuz_ver" ]; then
-        if [ -f "/boot/vmlinuz-$KVER" ] && [ -r "/boot/vmlinuz-$KVER" ]; then
-            info "Syncing vmlinuz to match KVER ($KVER)..."
-            cp -L "/boot/vmlinuz-$KVER" "$VMLINUZ"
-            vmlinuz_ver="$KVER"
-        elif [ "$kernel_spec" = "latest" ]; then
-            warn "KVER ($KVER) differed from $VMLINUZ ($vmlinuz_ver); synchronizing KVER to $vmlinuz_ver"
-            KVER="$vmlinuz_ver"
-        else
-            fatal "Kernel mismatch in pinned mode: expected '$KVER' (from KERNEL_VERSION), found '$vmlinuz_ver' in $VMLINUZ (and /boot/vmlinuz-$KVER is absent)"
-        fi
-    fi
-
-    [ -d "/lib/modules/$KVER" ] || fatal "Host module directory missing for kernel: /lib/modules/$KVER"
-    info "Target kernel release synchronized: $KVER"
-
-    # Verify vermagic of host modules against detected KVER
-    local test_mod
-    test_mod="$(find "/lib/modules/$KVER" -name "isofs.ko*" | head -n 1)"
-    if [ -n "$test_mod" ]; then
-        local vmag
-        vmag="$(modinfo -F vermagic "$test_mod" 2>/dev/null | awk '{print $1}')"
-        if [ -n "$vmag" ] && [ "$vmag" != "$KVER" ]; then
-            fatal "Kernel vermagic mismatch: $test_mod has '$vmag' but expected '$KVER'"
-        fi
-        info "Verified module vermagic matches kernel: $vmag"
-    fi
-
-    # Check for SOF audio firmware package
-    if [ ! -d "/lib/firmware/intel/sof-tplg" ] && [ ! -d "/usr/lib/firmware/intel/sof-tplg" ]; then
-        warn "SOF audio firmware topology directory (/lib/firmware/intel/sof-tplg) not found on host.\nInstall: sudo apt install firmware-sof-signed"
+        KVER=""
+        info "Using KERNEL_VERSION=latest (dev mode; version will resolve from rootfs apt linux-image-generic)"
     fi
 
     success "Toolchain & Environment OK."
@@ -334,11 +255,11 @@ EOF_POLICY
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get update
+        apt-get -o Dpkg::Use-Pty=false update </dev/null
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get install -y --no-install-recommends ca-certificates
+        apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends ca-certificates </dev/null
     [ -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt" ] || \
         fatal "ca-certificates bootstrap failed: $ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt missing"
 
@@ -402,12 +323,12 @@ EOF_PIN
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get update
+        apt-get -o Dpkg::Use-Pty=false update </dev/null
 
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get install -y --no-install-recommends \
+        apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends \
             systemd systemd-sysv libpam-systemd systemd-coredump \
             udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping \
@@ -435,7 +356,7 @@ EOF_PIN
             isc-dhcp-client procps libcap2-bin \
             parted e2fsprogs dosfstools squashfs-tools rsync efibootmgr btrfs-progs grub-efi-amd64-bin grub-pc-bin \
             calamares calamares-settings-ubuntu-common \
-            linux-firmware \
+            linux-image-generic dracut linux-firmware firmware-sof-signed \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
             grim slurp wl-clipboard libnotify-bin xwayland \
@@ -443,7 +364,7 @@ EOF_PIN
             udisks2 udiskie exfatprogs ntfs-3g \
             gvfs gvfs-backends gvfs-fuse mtp-tools \
             gnome-keyring libpam-gnome-keyring \
-            firefox
+            firefox </dev/null
 
     # Verify native Mozilla Firefox package is installed (reject Ubuntu snap stub)
     local ff_status ff_ver
@@ -467,20 +388,66 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera linux-image-generic dracut firmware-sof-signed; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, and libspa-0.2-libcamera installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, linux-image-generic, dracut, and firmware-sof-signed installed."
+
+    # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
+    local -a rootfs_kvers=()
+    if [ -d "$ROOTFS_DIR/lib/modules" ]; then
+        while IFS= read -r kdir; do
+            [ -n "$kdir" ] && rootfs_kvers+=("$(basename "$kdir")")
+        done < <(find "$ROOTFS_DIR/lib/modules" -mindepth 1 -maxdepth 1 -type d | sort -V -r)
+    fi
+    [ ${#rootfs_kvers[@]} -gt 0 ] || fatal "No kernel modules directory found in $ROOTFS_DIR/lib/modules after linux-image-generic install"
+    if [ "$KERNEL_SPEC" != "latest" ]; then
+        if [ ! -d "$ROOTFS_DIR/lib/modules/$KERNEL_SPEC" ] || [ ! -f "$ROOTFS_DIR/boot/vmlinuz-$KERNEL_SPEC" ]; then
+            fatal "Kernel mismatch in pinned mode: expected KERNEL_VERSION='$KERNEL_SPEC', installed in rootfs: '${rootfs_kvers[*]}'"
+        fi
+        export KVER="$KERNEL_SPEC"
+    else
+        export KVER="${rootfs_kvers[0]}"
+        info "Resolved latest rootfs apt kernel version: $KVER"
+    fi
+
+    export VMLINUZ="$ROOTFS_DIR/boot/vmlinuz-$KVER"
+    [ -f "$VMLINUZ" ] || fatal "Rootfs kernel missing at $VMLINUZ"
+    if file -b "$VMLINUZ" | grep -qi "ASCII\|text"; then
+        fatal "$VMLINUZ appears to be a text file, not a real kernel."
+    fi
+    local vmlinuz_ver
+    vmlinuz_ver="$(file -b "$VMLINUZ" | sed -n 's/.*version \([^ ]*\).*/\1/p')"
+    [ -n "$vmlinuz_ver" ] || fatal "Could not detect kernel version from $VMLINUZ"
+    [ "$vmlinuz_ver" = "$KVER" ] || fatal "Kernel version mismatch: vmlinuz reports '$vmlinuz_ver', expected '$KVER'"
+
+    local test_mod
+    test_mod="$(find "$ROOTFS_DIR/lib/modules/$KVER" -name "isofs.ko*" | head -n 1)"
+    [ -n "$test_mod" ] || fatal "isofs.ko missing in rootfs modules ($ROOTFS_DIR/lib/modules/$KVER)"
+    local vmag
+    vmag="$(modinfo -F vermagic "$test_mod" 2>/dev/null | awk '{print $1}')"
+    [ "$vmag" = "$KVER" ] || fatal "Rootfs module vermagic mismatch: $test_mod has '$vmag', expected '$KVER'"
+    info "Verified rootfs kernel ($KVER) and module vermagic ($vmag)."
+
+    local rootfs_mod_rel="/usr/lib/modules/$KVER/${test_mod#"$ROOTFS_DIR/lib/modules/$KVER/"}"
+    [ -e "$ROOTFS_DIR$rootfs_mod_rel" ] || fatal "Resolved module path check missing: $rootfs_mod_rel"
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dpkg -S "/boot/vmlinuz-$KVER" "$rootfs_mod_rel" /usr/lib/firmware/intel/sof || \
+        fatal "Rootfs kernel, modules, or SOF firmware not owned by dpkg"
+
+    mkdir -p "$KERNEL_DIR"
+    cp -L "$VMLINUZ" "$KERNEL_DIR/vmlinuz"
+    chmod 0644 "$KERNEL_DIR/vmlinuz"
 
     # Install optional multimedia codecs and Secure Boot signed bootloader packages if available
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get install -y --no-install-recommends \
+        apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends \
             ffmpeg libavcodec-extra gstreamer1.0-libav intel-media-va-driver \
-            shim-signed grub-efi-amd64-signed || true
+            shim-signed grub-efi-amd64-signed </dev/null || true
 
     # ── Firefox: Stage Wayland profile & Tinexus single-frame userChrome ────
     # Firefox profile lands in /etc/skel/.mozilla so every user inherits it
@@ -572,7 +539,7 @@ EOF_FFDESKTOP
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        apt-get install -d -y --no-install-recommends vlc || true
+        apt-get -o Dpkg::Use-Pty=false install -d -y --no-install-recommends vlc </dev/null || true
 
     # Build and package Tinexus .deb packages
     info "Generating Tinexus modular Debian packages..."
@@ -1041,39 +1008,42 @@ softdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_p
 softdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp
 EOF_SOF
 
-    # Copy kernel vmlinuz and initrd into rootfs /boot so installed systems have boot components
-    mkdir -p "$ROOTFS_DIR/boot"
-    cp -L "$VMLINUZ" "$ROOTFS_DIR/boot/vmlinuz-$KVER"
+    # Finalize target rootfs /boot kernel, modules, and generic dracut initramfs (single apt-owned kernel)
+    info "Generating generic target initramfs via dracut (--no-hostonly) for kernel $KVER..."
+    chmod 0644 "$ROOTFS_DIR/boot/vmlinuz-$KVER"
     ln -sf "vmlinuz-$KVER" "$ROOTFS_DIR/boot/vmlinuz"
-    if [ -f "/boot/initrd.img-$KVER" ]; then
-        cp -L "/boot/initrd.img-$KVER" "$ROOTFS_DIR/boot/initrd.img-$KVER"
-        ln -sf "initrd.img-$KVER" "$ROOTFS_DIR/boot/initrd.img"
-        info "Staged host initrd.img-$KVER into rootfs /boot for target bare-metal installations."
-    elif [ -f "/boot/initrd.img" ]; then
-        cp -L "/boot/initrd.img" "$ROOTFS_DIR/boot/initrd.img"
-    fi
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        depmod -a "$KVER" </dev/null || fatal "depmod failed inside rootfs for kernel $KVER"
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dracut --force --no-hostonly --kver "$KVER" "/boot/initrd.img-$KVER" </dev/null || \
+        fatal "dracut failed to generate generic target initramfs for $KVER"
+    [ -s "$ROOTFS_DIR/boot/initrd.img-$KVER" ] || fatal "Generated target initrd missing: $ROOTFS_DIR/boot/initrd.img-$KVER"
+    chmod 0644 "$ROOTFS_DIR/boot/initrd.img-$KVER"
+    ln -sf "initrd.img-$KVER" "$ROOTFS_DIR/boot/initrd.img"
 
-    # Copy host kernel modules and firmware
-    info "Staging kernel modules ($KVER) and firmware into rootfs..."
-    mkdir -p "$ROOTFS_DIR/lib/modules"
-    if [ -d "/lib/modules/$KVER" ]; then
-        cp -a "/lib/modules/$KVER" "$ROOTFS_DIR/lib/modules/"
-        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            depmod -a "$KVER" 2>/dev/null || true
-    fi
+    info "Verifying storage drivers inside generated target dracut initrd (/boot/initrd.img-$KVER)..."
+    local lsinit_out
+    lsinit_out="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        lsinitrd "/boot/initrd.img-$KVER" </dev/null 2>/dev/null || true)"
+    for drv in nvme ahci usb-storage; do
+        echo "$lsinit_out" | grep -E -q "(^|/)${drv}\.ko(\.zst|\.xz|\.gz)?$" || \
+            fatal "Target dracut initrd missing storage driver '$drv'!"
+    done
+    echo "$lsinit_out" | grep -E "(^|/)(nvme|ahci|usb-storage)\.ko(\.zst|\.xz|\.gz)?$" || true
+    info "Verified storage drivers (nvme, ahci, usb-storage) present in /boot/initrd.img-$KVER."
 
-    if [ -d "/lib/firmware" ]; then
-        mkdir -p "$ROOTFS_DIR/lib/firmware"
-        for fw_sub in i915 intel mediatek rtw88 rtw89; do
-            if [ -d "/lib/firmware/$fw_sub" ]; then
-                cp -a "/lib/firmware/$fw_sub" "$ROOTFS_DIR/lib/firmware/" 2>/dev/null || true
-            fi
-        done
-    fi
+    # Clean apt archive cache before squashfs assembly
+    chroot "$ROOTFS_DIR" env -i \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        apt-get -o Dpkg::Use-Pty=false clean </dev/null
+    rm -rf "$ROOTFS_DIR/var/cache/apt/archives"/*.deb "$ROOTFS_DIR/var/cache/apt/archives/partial"/*
 
     # Clean up policy-rc.d and unmount virtual filesystems
     rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
-    info "Preserving pre-cached archives in rootfs ($(ls -1 "$ROOTFS_DIR/var/cache/apt/archives"/*.deb 2>/dev/null | wc -l) packages)..."
+    local rem_debs
+    rem_debs="$(find "$ROOTFS_DIR/var/cache/apt/archives" -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l)"
+    info "Cleaned rootfs apt archive cache (remaining .debs: $rem_debs)."
 
     info "Unmounting chroot virtual filesystems..."
     umount -lf "$ROOTFS_DIR/dev/pts" 2>/dev/null || true
@@ -1178,10 +1148,10 @@ softdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_p
 softdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp
 EOF
 
-    # Stage Intel iGPU firmware into initramfs (Comet Lake-H GuC/HuC/DMC)
+    # Stage Intel iGPU firmware into initramfs from rootfs (Comet Lake-H GuC/HuC/DMC)
     mkdir -p "$init_staging/lib/firmware/i915"
-    if [ -d "/lib/firmware/i915" ]; then
-        for fw in /lib/firmware/i915/cml* /lib/firmware/i915/kbl* /lib/firmware/i915/skl*; do
+    if [ -d "$ROOTFS_DIR/lib/firmware/i915" ]; then
+        for fw in "$ROOTFS_DIR/lib/firmware/i915"/cml* "$ROOTFS_DIR/lib/firmware/i915"/kbl* "$ROOTFS_DIR/lib/firmware/i915"/skl*; do
             [ -e "$fw" ] || continue
             cp -L "$fw" "$init_staging/lib/firmware/i915/" 2>/dev/null || true
         done
@@ -1192,7 +1162,7 @@ EOF
     fi
 
     mkdir -p "$init_staging/lib/modules/$KVER" "$init_staging/lib/modules" "$init_staging/etc"
-    if [ -d "/lib/modules/$KVER" ] && [ -f "/lib/modules/$KVER/modules.dep" ]; then
+    if [ -d "$ROOTFS_DIR/lib/modules/$KVER" ] && [ -f "$ROOTFS_DIR/lib/modules/$KVER/modules.dep" ]; then
         local -a BASE_INITRD_MODULES=(
             isofs udf nls_utf8 nls_iso8859-1 nls_cp437 nls_ascii
             ahci libahci nvme nvme-core nvme-auth nvme-keyring hkdf
@@ -1206,10 +1176,10 @@ EOF
         local -a GPU_TOPLEVEL_MODULES=(
             i915 xe amdgpu radeon virtio_dma_buf virtio-gpu bochs
         )
-        stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "" "${BASE_INITRD_MODULES[@]}"
-        stage_modules_from_closure "/lib/modules/$KVER" "$init_staging" "$KVER" "" "$init_staging/etc/gpu-modules.order" "${GPU_TOPLEVEL_MODULES[@]}"
-        cp /lib/modules/"$KVER"/modules.order "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
-        cp /lib/modules/"$KVER"/modules.builtin* "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
+        stage_modules_from_closure "$ROOTFS_DIR/lib/modules/$KVER" "$init_staging" "$KVER" "$ROOTFS_DIR" "" "${BASE_INITRD_MODULES[@]}"
+        stage_modules_from_closure "$ROOTFS_DIR/lib/modules/$KVER" "$init_staging" "$KVER" "$ROOTFS_DIR" "$init_staging/etc/gpu-modules.order" "${GPU_TOPLEVEL_MODULES[@]}"
+        cp "$ROOTFS_DIR/lib/modules/$KVER"/modules.order "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
+        cp "$ROOTFS_DIR/lib/modules/$KVER"/modules.builtin* "$init_staging/lib/modules/$KVER/" 2>/dev/null || true
         if [ -f "/usr/sbin/depmod" ]; then
             /usr/sbin/depmod -b "$init_staging" "$KVER" 2>/dev/null || true
         fi
@@ -1631,7 +1601,8 @@ EOINIT
     (cd "$init_staging" && find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$INITRAMFS_OUT")
     success "Initramfs ready: $(du -sh "$INITRAMFS_OUT" | cut -f1)"
 
-    cp "$VMLINUZ" "$ISO_TREE/boot/vmlinuz"
+    cp -L "$VMLINUZ" "$ISO_TREE/boot/vmlinuz"
+    chmod 0644 "$ISO_TREE/boot/vmlinuz"
     success "Kernel staged: $(du -sh "$ISO_TREE/boot/vmlinuz" | cut -f1)"
 }
 
