@@ -68,8 +68,37 @@ printf 'options snd-intel-dspcfg dsp_driver=0\nsoftdep snd_hda_intel pre: snd_so
 systemd-machine-id-setup
 
 # 5. Rebuild target initramfs, enable os-prober for Windows dual-boot detection, and update GRUB
-if command -v dracut >/dev/null 2>&1; then
-    dracut --force --no-hostonly --regenerate-all 2>/dev/null || true
+if ! command -v dracut >/dev/null 2>&1; then
+    printf '[postinstall] ERROR: dracut is missing; cannot build target initramfs.\n' >&2
+    exit 1
+fi
+
+dracut_found_kver=0
+for kmod_dir in /lib/modules/*; do
+    [ -d "$kmod_dir" ] || continue
+    kver="${kmod_dir##*/}"
+    initrd_path="/boot/initrd.img-${kver}"
+    dracut_found_kver=1
+    printf '[postinstall] Running dracut --force --no-hostonly --kver %s %s\n' "$kver" "$initrd_path"
+    dracut_rc=0
+    dracut_log="$(dracut --force --no-hostonly --kver "$kver" "$initrd_path" 2>&1)" || dracut_rc=$?
+    if [ -n "$dracut_log" ]; then
+        printf '%s\n' "$dracut_log"
+        mkdir -p /var/log 2>/dev/null || true
+        { printf '%s\n' "$dracut_log" >> /var/log/tinexus-postinstall.log; } 2>/dev/null || true
+    fi
+    if [ "$dracut_rc" -ne 0 ]; then
+        printf '[postinstall] ERROR: dracut failed for kernel %s (exit %s).\n' "$kver" "$dracut_rc" >&2
+        exit "$dracut_rc"
+    fi
+    if [ ! -s "$initrd_path" ]; then
+        printf '[postinstall] ERROR: generated initrd %s is missing or empty.\n' "$initrd_path" >&2
+        exit 1
+    fi
+done
+if [ "$dracut_found_kver" -eq 0 ]; then
+    printf '[postinstall] ERROR: no kernel modules directory found under /lib/modules.\n' >&2
+    exit 1
 fi
 grep -q '^GRUB_DISABLE_OS_PROBER=' /etc/default/grub 2>/dev/null && sed -i 's/^GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' /etc/default/grub || printf '\nGRUB_DISABLE_OS_PROBER=false\n' >> /etc/default/grub
 sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/;s/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/;s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"/' /etc/default/grub 2>/dev/null || true
