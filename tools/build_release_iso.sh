@@ -372,7 +372,7 @@ EOF_PIN
             calamares calamares-settings-ubuntu-common \
             "${KERNEL_APT_PKGS[@]}" \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
-            pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
+            pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber rtkit \
             grim slurp wl-clipboard libnotify-bin xwayland \
             vlc 7zip unzip zip xz-utils zstd \
             udisks2 udiskie exfatprogs ntfs-3g \
@@ -402,12 +402,12 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, ${KERNEL_APT_PKGS[*]} installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()
