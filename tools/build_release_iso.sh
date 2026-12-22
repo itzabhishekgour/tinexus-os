@@ -236,6 +236,13 @@ EOF_APT
     # Blank out legacy sources.list
     > "$ROOTFS_DIR/etc/apt/sources.list"
 
+    # Retry transient CDN/TLS drops (e.g. packages.mozilla.org EOF) and disable dpkg pty prompts
+    mkdir -p "$ROOTFS_DIR/etc/apt/apt.conf.d"
+    cat > "$ROOTFS_DIR/etc/apt/apt.conf.d/80tinexus-apt" << 'EOF_APT_CONF'
+Acquire::Retries "5";
+Dpkg::Use-Pty "false";
+EOF_APT_CONF
+
     # Prevent daemons from auto-starting during apt install
     cat > "$ROOTFS_DIR/usr/sbin/policy-rc.d" << 'EOF_POLICY'
 #!/bin/sh
@@ -318,6 +325,13 @@ Pin-Priority: -1
 EOF_PIN
     info "Mozilla Firefox APT repository configured (fingerprint verified: $MOZILLA_KEY_FPR)."
 
+    local -a KERNEL_APT_PKGS=()
+    if [ "$KERNEL_SPEC" = "latest" ]; then
+        KERNEL_APT_PKGS=(linux-image-generic dracut linux-firmware firmware-sof-signed)
+    else
+        KERNEL_APT_PKGS=("linux-image-${KERNEL_SPEC}" "linux-modules-${KERNEL_SPEC}" dracut linux-firmware firmware-sof-signed)
+    fi
+
     # APT package list to install inside chroot
     info "Running apt-get update and installing runtime packages inside chroot..."
     chroot "$ROOTFS_DIR" env -i \
@@ -356,7 +370,7 @@ EOF_PIN
             isc-dhcp-client procps libcap2-bin \
             parted e2fsprogs dosfstools squashfs-tools rsync efibootmgr btrfs-progs grub-efi-amd64-bin grub-pc-bin \
             calamares calamares-settings-ubuntu-common \
-            linux-image-generic dracut linux-firmware firmware-sof-signed \
+            "${KERNEL_APT_PKGS[@]}" \
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber \
             grim slurp wl-clipboard libnotify-bin xwayland \
@@ -388,12 +402,12 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera linux-image-generic dracut firmware-sof-signed; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, linux-image-generic, dracut, and firmware-sof-signed installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()
