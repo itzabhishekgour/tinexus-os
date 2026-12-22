@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -178,7 +179,12 @@ bool PowerProfileService::start() {
         any = true;
     };
 
-    setup_bus(m_sys_bus, m_sys_slot, true);
+    if (::geteuid() == 0) {
+        setup_bus(m_sys_bus, m_sys_slot, true);
+    } else {
+        log::info("PowerProfileService: Skipping system bus claim for {} (non-root uid={}; using session bus + power-profiles-daemon)",
+                  tinexus::common::dbus::service::Supervisor, ::geteuid());
+    }
     setup_bus(m_sess_bus, m_sess_slot, false);
     return any;
 }

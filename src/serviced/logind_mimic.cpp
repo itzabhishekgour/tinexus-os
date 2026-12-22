@@ -24,6 +24,11 @@ LogindMimic::~LogindMimic() {
 }
 
 bool LogindMimic::start() {
+    if (::geteuid() != 0) {
+        log::info("LogindMimic: Skipping system bus claim (non-root uid={})", ::geteuid());
+        return false;
+    }
+
     int r = sd_bus_open_system(&m_bus);
     if (r < 0) {
         log::error("LogindMimic: Failed to connect to system bus: {}", strerror(-r));

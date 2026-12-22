@@ -321,9 +321,14 @@ int main(int argc, char** argv) {
     // When systemd-logind is present (production), this service will fail
     // to claim the name — that is expected and non-fatal on systems with a
     // full systemd-logind. On the minimal Tinexus rootfs it provides the shim.
-    if (!tinexus::serviced::LogindMimic::instance().start()) {
-        tinexus::log::warn("LogindMimic: Failed to claim org.freedesktop.login1 — "
-                           "either logind is running (OK) or system bus is unavailable.");
+    if (::geteuid() == 0) {
+        if (!tinexus::serviced::LogindMimic::instance().start()) {
+            tinexus::log::warn("LogindMimic: Failed to claim org.freedesktop.login1 — "
+                               "either logind is running (OK) or system bus is unavailable.");
+        }
+    } else {
+        tinexus::log::info("LogindMimic: Running as non-root uid={}; leaving org.freedesktop.login1 to systemd-logind.",
+                           ::geteuid());
     }
 
     tinexus::serviced::PowerProfileService::instance().start();
