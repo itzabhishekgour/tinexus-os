@@ -1040,10 +1040,10 @@ EOF_SOF
     lsinit_out="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         lsinitrd "/boot/initrd.img-$KVER" </dev/null 2>/dev/null || true)"
     for drv in nvme ahci usb-storage; do
-        echo "$lsinit_out" | grep -E -q "(^|/)${drv}\.ko(\.zst|\.xz|\.gz)?$" || \
+        grep -E -q "(^|/)${drv}\.ko(\.zst|\.xz|\.gz)?$" <<< "$lsinit_out" || \
             fatal "Target dracut initrd missing storage driver '$drv'!"
     done
-    echo "$lsinit_out" | grep -E "(^|/)(nvme|ahci|usb-storage)\.ko(\.zst|\.xz|\.gz)?$" || true
+    grep -E "(^|/)(nvme|ahci|usb-storage)\.ko(\.zst|\.xz|\.gz)?$" <<< "$lsinit_out" || true
     info "Verified storage drivers (nvme, ahci, usb-storage) present in /boot/initrd.img-$KVER."
 
     # Clean apt archive cache before squashfs assembly
