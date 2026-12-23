@@ -46,6 +46,7 @@ add_custom_command(TARGET tinexus-photos POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-photos QML files to ${TINEXUS_PHOTOS_QML_DEST}"
+    VERBATIM
 )
 
 install(TARGETS tinexus-photos RUNTIME DESTINATION bin)

@@ -49,6 +49,7 @@ add_custom_command(TARGET tinexus-calc POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-calc QML files to ${TINEXUS_CALC_QML_DEST}"
+    VERBATIM
 )
 
 install(TARGETS tinexus-calc RUNTIME DESTINATION bin)

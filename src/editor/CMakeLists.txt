@@ -47,6 +47,7 @@ add_custom_command(TARGET tinexus-edit POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
     COMMENT "Deploying tinexus-edit QML files to ${TINEXUS_EDITOR_QML_DEST}"
+    VERBATIM
 )
 
 install(TARGETS tinexus-edit RUNTIME DESTINATION bin)
