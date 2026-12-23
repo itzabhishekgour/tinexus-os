@@ -5,13 +5,17 @@
 // Frosted Glass (pal.glassTint + 1px borderHairline, radius: 14).
 // ============================================================================
 import QtQuick
+import QtQuick.Layouts
 import "../../common/qml"
 
 Item {
     id: root
-    readonly property int cardWidth: 420
-    readonly property int cardHeight: 84
-    readonly property int shadowPad: 18
+    readonly property int cardWidth: 448
+    readonly property int cardHeight: 86
+    readonly property int shadowPad: 72
+    readonly property bool openState: typeof bridge !== "undefined" && bridge && bridge.notchExpanded
+    readonly property bool reducedMotion: Theme.motion.reducedMotion ||
+                                          (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -26,43 +30,54 @@ Item {
     readonly property real mediaProgress: typeof bridge !== "undefined" ? bridge.mediaProgress : 0.0
     readonly property string mediaTimeStr: typeof bridge !== "undefined" ? bridge.mediaTimeStr : "--:--"
 
-    JellyFluid {
+    Item {
         id: popoverCard
         objectName: "auraStatusPopover"
         x: root.shadowPad
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
-        materialType: "popover"
-        darkMode: root.isDark
-        cornerRadius: 14
-        fluidOpacity: root.isDark ? 0.86 : 0.92
-        shadowEnabled: true
-        clip: true
+        transform: Translate {
+            y: popoverGlass.openOffsetY
+        }
+
+        JellyFluid {
+            id: popoverGlass
+            anchors.fill: parent
+            materialType: "popover"
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: root.openState
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            reducedMotion: root.reducedMotion
+            traceLabel: "AuraStatusPopover"
+        }
 
         Item {
             anchors.fill: parent
-            anchors.margins: 12
+            anchors.margins: Theme.jelly.pad
 
-            Row {
+            RowLayout {
                 anchors.fill: parent
                 spacing: 12
 
-                // Left: Album Art & 4-Bar Audio Visualizer
-                Item {
-                    width: 52
-                    height: parent.height
-                    anchors.verticalCenter: parent.verticalCenter
+                // Left: Album Art & 4-Bar Audio Visualizer (generous breathing room)
+                Row {
+                    spacing: 8
+                    Layout.alignment: Qt.AlignVCenter
 
                     Rectangle {
                         id: albumArt
                         width: 40
                         height: 40
-                        radius: 9
-                        anchors.left: parent.left
+                        radius: 11
                         anchors.verticalCenter: parent.verticalCenter
-                        color: root.pal.hoverFill
-                        border.color: root.pal.borderHairline
+                        color: root.pal.glassRowBg
+                        border.color: root.pal.glassRowBorder
                         border.width: 1
 
                         Image {
@@ -75,8 +90,9 @@ Item {
                     }
 
                     Row {
-                        anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
+                        width: 16
+                        height: 22
                         spacing: 2
 
                         Repeater {
@@ -105,41 +121,49 @@ Item {
                     }
                 }
 
-                // Center: Track Details & Progress Scrubber
-                Column {
-                    width: 214
-                    height: parent.height
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 5
+                // Center: Track Details & Progress Scrubber (zero awkward mid-word clipping)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
 
-                    Row {
-                        width: parent.width
-                        spacing: 6
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
 
                         Text {
                             id: titleText
+                            Layout.fillWidth: true
                             text: root.mediaTitle
                             color: root.pal.textPrimary
                             font.family: "Inter"
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             font.weight: Font.Bold
                             elide: Text.ElideRight
-                            width: Math.min(implicitWidth, 134)
                         }
 
                         Text {
-                            text: "• " + root.mediaArtist
-                            color: root.pal.textSecondary
+                            text: root.mediaTimeStr
+                            color: root.pal.glassTextSecondary
                             font.family: "Inter"
-                            font.pixelSize: 11
-                            elide: Text.ElideRight
-                            width: 72
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            font.features: ({ "tnum": 1 })
                         }
                     }
 
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.mediaArtist
+                        color: root.pal.glassTextSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
                     Item {
-                        width: parent.width
-                        height: 6
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 6
 
                         Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
@@ -161,19 +185,12 @@ Item {
                             }
                         }
                     }
-
-                    Text {
-                        text: root.mediaTimeStr
-                        color: root.pal.textSecondary
-                        font.family: "Inter"
-                        font.pixelSize: 10
-                    }
                 }
 
-                // Right: Playback Controls & Close
+                // Right: Playback Controls & Close (>= 24px hit area)
                 Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 4
 
                     Rectangle {
                         width: 24
@@ -260,18 +277,18 @@ Item {
                     }
 
                     Rectangle {
-                        width: 20
-                        height: 20
-                        radius: 10
+                        width: 24
+                        height: 24
+                        radius: 12
                         color: closeMouse.containsMouse ? root.pal.pressedFill : "transparent"
                         anchors.verticalCenter: parent.verticalCenter
 
                         Image {
                             anchors.centerIn: parent
-                            width: 10
-                            height: 10
+                            width: 11
+                            height: 11
                             source: "image://icon/window-close-symbolic?color=" +
-                                    encodeURIComponent(closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
+                                    encodeURIComponent(closeMouse.containsMouse ? root.pal.textPrimary : root.pal.glassTextSecondary)
                             fillMode: Image.PreserveAspectFit
                         }
 

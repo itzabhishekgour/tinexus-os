@@ -9,7 +9,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 72
     readonly property int cardWidth: 248
     readonly property int cardHeight: Math.min(372, Math.max(88, 56 + (appList.count * 34)))
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
@@ -24,48 +24,55 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: bg.openOffsetY
+        }
 
         JellyFluid {
             id: bg
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.82 : 0.84
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.appMenuOpen
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "ApplicationsFlyout"
         }
 
         Column {
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 8
+            anchors.margins: Theme.jelly.pad
+            spacing: Theme.jelly.spaceSm
 
             // Header
             Item {
                 width: parent.width
-                height: 22
+                height: Theme.jelly.headerHeight
 
                 Text {
                     anchors.left: parent.left
-                    anchors.leftMargin: 6
+                    anchors.leftMargin: Theme.jelly.headerInsetX
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Applications"
                     color: root.pal.textPrimary
                     font.family: "Inter"
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    font.pixelSize: Theme.jelly.headerTitlePx
+                    font.bold: true
                 }
 
                 Text {
                     anchors.right: parent.right
-                    anchors.rightMargin: 6
+                    anchors.rightMargin: Theme.jelly.headerInsetX
                     anchors.verticalCenter: parent.verticalCenter
                     text: appList.count.toString() + " installed"
-                    color: root.pal.textSecondary
+                    color: root.pal.glassTextSecondary
                     font.family: "Inter"
-                    font.pixelSize: 11
-                    font.weight: Font.Normal
+                    font.pixelSize: Theme.jelly.headerSubtitlePx
+                    font.weight: Font.Medium
                     visible: appList.count > 0
                 }
             }

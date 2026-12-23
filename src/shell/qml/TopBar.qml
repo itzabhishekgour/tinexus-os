@@ -30,9 +30,12 @@ Item {
         id: barBg
         anchors.fill: parent
         materialType: "toolbar"
+        jellyStyleV1: true
+        elevation: 1
         cornerRadius: 0
-        fluidOpacity: root.isDark ? 0.62 : 0.84
-        shadowEnabled: false
+        darkMode: root.isDark
+        accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+        shadowEnabled: true
     }
 
     // ── Left: Logo + Applications Dropdown ──────────────────────
@@ -190,7 +193,8 @@ Item {
             width: Math.min(240, focusedAppText.implicitWidth + 16)
             radius: 10
             color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
-                   ? root.pal.hoverFill : "transparent"
+                   ? root.pal.hoverFill
+                   : (root.isDark ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.34) : "transparent")
             border.color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
                           ? root.pal.borderHairline : "transparent"
             border.width: 1
@@ -204,11 +208,10 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 text: focusedAppPill.displayTitle
                 color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
-                       ? root.pal.textPrimary : root.pal.textSecondary
+                       ? root.pal.textPrimary : root.pal.glassTextSecondary
                 font.family: "Inter"
                 font.pixelSize: 11
-                font.weight: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
-                             ? Font.Medium : Font.Normal
+                font.weight: Font.Medium
                 elide: Text.ElideRight
                 maximumLineCount: 1
             }
@@ -223,7 +226,7 @@ Item {
         anchors.topMargin: 2
     }
 
-    // ── Right: Control Center & Status Tray ─────────────────────
+    // ── Right: Quick Controls & Status Tray ─────────────────────
     Row {
         id: rightTray
         anchors.right: parent.right
@@ -501,7 +504,7 @@ Item {
             }
         }
 
-        // Unified Aura Hub (Control Center + Sliders + Calendar + Notifications)
+        // Aura Hub (Quick Controls + Sliders)
         Rectangle {
             id: auraHubTrigger
             width: 28

@@ -20,6 +20,7 @@
 #include <QtCore/QUrl>
 #include <iostream>
 #include <cmath>
+#include <functional>
 
 #include <QtCore/QEvent>
 #include <QtCore/QElapsedTimer>
@@ -239,7 +240,48 @@ int main(int argc, char* argv[]) {
                             const QRect clipped = QRect(rx, ry, rw, rh).intersected(bounds);
                             if (!clipped.isEmpty()) {
                                 mask += clipped;
-                                blurMask += clipped;
+                                // For floating-tile panels (AuraHub / Calendar), blur ONLY each visible tile/card
+                                // so inter-tile gaps and shadows stay completely clear & unblurred.
+                                if (item->property("perTileBlur").toBool()) {
+                                    // Walk the visual childItems() tree (ListView delegates live in contentItem,
+                                    // which QObject::findChildren() skips) and intersect with any
+                                    // jellyClipContainer viewport so mid-scroll cards clip cleanly.
+                                    std::function<void(QQuickItem*, const QRect&)> collectBlurTiles =
+                                        [&](QQuickItem* node, const QRect& activeClip) {
+                                            if (!node || !node->isVisible()) return;
+                                            QRect nextClip = activeClip;
+                                            if (node->property("jellyClipContainer").toBool() &&
+                                                node->width() > 0.0 && node->height() > 0.0) {
+                                                const QRectF cRect = node->mapRectToScene(QRectF(0.0, 0.0, node->width(), node->height()));
+                                                const QRect cInt(
+                                                    static_cast<int>(std::floor(cRect.x())),
+                                                    static_cast<int>(std::floor(cRect.y())),
+                                                    std::max(1, static_cast<int>(std::ceil(cRect.width()))),
+                                                    std::max(1, static_cast<int>(std::ceil(cRect.height())))
+                                                );
+                                                nextClip = activeClip.intersected(cInt);
+                                                if (nextClip.isEmpty()) return;
+                                            }
+                                            if (node->property("jellyBlurTile").toBool() &&
+                                                node->width() > 0.0 && node->height() > 0.0) {
+                                                const QRectF tRect = node->mapRectToScene(QRectF(0.0, 0.0, node->width(), node->height()));
+                                                const int tx = static_cast<int>(std::floor(tRect.x()));
+                                                const int ty = static_cast<int>(std::floor(tRect.y()));
+                                                const int tw = std::max(1, static_cast<int>(std::ceil(tRect.width())));
+                                                const int th = std::max(1, static_cast<int>(std::ceil(tRect.height())));
+                                                const QRect tClipped = QRect(tx, ty, tw, th).intersected(nextClip);
+                                                if (!tClipped.isEmpty()) {
+                                                    blurMask += tClipped;
+                                                }
+                                            }
+                                            for (QQuickItem* ch : node->childItems()) {
+                                                collectBlurTiles(ch, nextClip);
+                                            }
+                                        };
+                                    collectBlurTiles(item, clipped);
+                                } else {
+                                    blurMask += clipped;
+                                }
                             }
                             added = true;
                         } else if (host && !isOpen) {
@@ -258,15 +300,15 @@ int main(int argc, char* argv[]) {
                 mask = QRegion(0, 0, w, std::max(1, window->height()));
                 blurMask = mask;
             } else {
-                addFlyoutItemMask("auraStatusPopover", QRect(cx - 210, 36, 420, 84), bridge.notchExpanded());
-                addFlyoutItemMask("logoFlyout",   QRect(8, 36, 224, 274),        bridge.logoMenuOpen());
-                addFlyoutItemMask("appsFlyout",   QRect(48, 36, 248, 360),       bridge.appMenuOpen());
-                addFlyoutItemMask("calFlyout",    QRect(cx - 90, 36, 284, 326),  bridge.calendarOpen());
-                addFlyoutItemMask("notifFlyout",  QRect(w - 376, 36, 360, 182),  bridge.notificationsOpen());
-                addFlyoutItemMask("volFlyout",    QRect(w - 310, 36, 272, 178),  bridge.volumeFlyoutOpen());
-                addFlyoutItemMask("briFlyout",    QRect(w - 340, 36, 272, 122),  bridge.brightnessFlyoutOpen());
-                addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 36, 300, 310),  bridge.wifiFlyoutOpen());
-                addFlyoutItemMask("auraHubFlyout", QRect(w - 362, 36, 344, 544), bridge.auraHubOpen());
+                addFlyoutItemMask("auraStatusPopover", QRect(cx - 224, 40, 448, 86), bridge.notchExpanded());
+                addFlyoutItemMask("logoFlyout",   QRect(8, 40, 224, 274),        bridge.logoMenuOpen());
+                addFlyoutItemMask("appsFlyout",   QRect(48, 40, 248, 360),       bridge.appMenuOpen());
+                addFlyoutItemMask("calFlyout",    QRect(cx - 144, 40, 288, 216), bridge.calendarOpen());
+                addFlyoutItemMask("notifFlyout",  QRect(w - 376, 40, 360, 182),  bridge.notificationsOpen());
+                addFlyoutItemMask("volFlyout",    QRect(w - 310, 40, 272, 178),  bridge.volumeFlyoutOpen());
+                addFlyoutItemMask("briFlyout",    QRect(w - 340, 40, 272, 122),  bridge.brightnessFlyoutOpen());
+                addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 40, 300, 310),  bridge.wifiFlyoutOpen());
+                addFlyoutItemMask("auraHubFlyout", QRect(w - 304, 40, 288, 196), bridge.auraHubOpen());
                 addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
                 addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.powerConfirmationOpen() || bridge.powerMenuOpen());
                 addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());

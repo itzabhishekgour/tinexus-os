@@ -92,8 +92,15 @@ Item {
         id: toastBg
         anchors.fill: parent
         materialType: "popover"
-        cornerRadius: 14
-        fluidOpacity: root.isDark ? 0.82 : 0.84
+        jellyStyleV1: true
+        jellyEnabled: true
+        jellyOpen: root.wantVisible
+        openEdge: "top"
+        elevation: 2
+        darkMode: root.isDark
+        accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+        cornerRadius: Theme.jelly.radiusPopup
+        traceLabel: "NotificationToast"
     }
 
     MouseArea {
@@ -110,15 +117,15 @@ Item {
 
     Row {
         anchors.fill: parent
-        anchors.margins: 10
-        spacing: 10
+        anchors.margins: Theme.jelly.pad
+        spacing: Theme.jelly.spaceSm
         z: 2
 
         // App Icon Badge (38x38)
         Rectangle {
             width: 38
             height: 38
-            radius: 10
+            radius: Theme.jelly.radiusRow
             anchors.verticalCenter: parent.verticalCenter
             color: root.acc.selected_tint
             border.color: root.pal.borderSubtle
@@ -137,7 +144,7 @@ Item {
 
         // Text details (Title + Body)
         Column {
-            width: parent.width - 38 - 10 - 24
+            width: parent.width - 38 - Theme.jelly.spaceSm * 2 - 22
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
 
@@ -153,7 +160,7 @@ Item {
 
             Text {
                 text: typeof bridge !== "undefined" ? bridge.toastMessage : ""
-                color: root.pal.textSecondary
+                color: root.pal.glassTextSecondary
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.Normal

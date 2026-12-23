@@ -11,6 +11,11 @@
 #include <QtCore/QVariantList>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQuick/QQuickWindow>
+#include <memory>
+
+namespace tinexus::common::ui {
+struct WaylandBlurHelper;
+}
 
 namespace tinexus::dock {
 
@@ -66,8 +71,10 @@ private:
     void setupLayerShell();
     void computeGeometry();
     void applyInputMask();
+    void applyBlurRegion();
 
     QQuickWindow* m_window{nullptr};
+    std::unique_ptr<tinexus::common::ui::WaylandBlurHelper> m_blurHelper;
     QTimer m_hideTimer;
     QTimer m_closeTimer;
     bool m_isOpen{false};

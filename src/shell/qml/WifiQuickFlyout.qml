@@ -8,7 +8,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 72
     readonly property int cardWidth: 336
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
@@ -60,7 +60,7 @@ Item {
         return passwordTargetSsid.length > 0 ? Math.min(268, baseH + 54) : baseH
     }
 
-    readonly property int cardHeight: Math.round(mainCol.implicitHeight + 28)
+    readonly property int cardHeight: Math.round(mainCol.implicitHeight + Theme.jelly.pad * 2)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -85,15 +85,23 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: wifiGlass.openOffsetY
+        }
 
         JellyFluid {
+            id: wifiGlass
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 16
-            blurAmount: 30
-            fluidOpacity: root.isDark ? 0.86 : 0.90
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.16 : 0.45
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.wifiFlyoutOpen
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "WifiQuickFlyout"
         }
 
         ColumnLayout {
@@ -101,13 +109,16 @@ Item {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.margins: 14
-            spacing: 10
+            anchors.margins: Theme.jelly.pad
+            spacing: Theme.jelly.spaceSm
 
             // ── Header: Title + Scan Spinner + Power Switch ──────────
             RowLayout {
                 Layout.fillWidth: true
-                height: 28
+                Layout.minimumHeight: Theme.jelly.headerHeight
+                Layout.leftMargin: Theme.jelly.headerInsetX
+                Layout.rightMargin: Theme.jelly.headerInsetX
+                Layout.topMargin: 2
                 spacing: 8
 
                 ColumnLayout {
@@ -118,7 +129,7 @@ Item {
                         text: "Wi-Fi"
                         color: root.pal.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.jelly.headerTitlePx
                         font.bold: true
                     }
 
@@ -128,9 +139,10 @@ Item {
                                  ? ("Joining " + bridge.connectingSsid + "...")
                                  : (bridge.wifiScanning ? "Scanning nearby networks..." : bridge.wifiStatusMessage))
                               : "Not connected"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.jelly.headerSubtitlePx
+                        font.weight: Font.Medium
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
@@ -256,7 +268,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 height: 60
-                radius: 12
+                radius: Theme.jelly.radiusRow
                 visible: root.wifiOn && root.wifiConn
                 color: root.isDark ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.14)
                                    : Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.10)
@@ -311,7 +323,7 @@ Item {
                                 if (ip.length > 0) parts.push(ip)
                                 return parts.length > 0 ? parts.join(" • ") : "Connected"
                             }
-                            color: root.pal.textSecondary
+                            color: root.pal.glassTextSecondary
                             font.family: "Inter"
                             font.pixelSize: 10
                             elide: Text.ElideRight
@@ -410,12 +422,12 @@ Item {
             Text {
                 visible: root.wifiOn
                 text: "NEARBY NETWORKS"
-                color: root.pal.textDisabled
+                color: root.pal.glassTextSecondary
                 font.family: "Inter"
                 font.pixelSize: 10
                 font.weight: Font.DemiBold
                 font.letterSpacing: 0.7
-                Layout.leftMargin: 4
+                Layout.leftMargin: Theme.jelly.headerInsetX
             }
 
             // ── Wi-Fi Off / Empty Nearby Placeholder ─────────────────
@@ -506,7 +518,7 @@ Item {
                                     readonly property string secStr: modelData.security || "Open"
                                     readonly property string bandStr: (modelData.band && modelData.band.length > 0) ? (" • " + modelData.band) : ""
                                     text: secStr + bandStr
-                                    color: root.pal.textSecondary
+                                    color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -563,8 +575,8 @@ Item {
                         height: 44
                         radius: 9
                         visible: isPrompting
-                        color: root.isDark ? Qt.rgba(0, 0, 0, 0.28) : root.pal.bgCard
-                        border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.borderHairline
+                        color: root.pal.glassRowBg
+                        border.color: passwordInput.activeFocus ? root.acc.focus_ring : root.pal.glassRowBorder
                         border.width: 1
 
                         RowLayout {
@@ -608,7 +620,7 @@ Item {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     text: "Enter Wi-Fi password..."
-                                    color: root.pal.textSecondary
+                                    color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     visible: !passwordInput.text
@@ -702,7 +714,7 @@ Item {
 
                         Text {
                             text: "Other Network..."
-                            color: root.pal.textSecondary
+                            color: root.pal.glassTextSecondary
                             font.family: "Inter"
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -711,7 +723,7 @@ Item {
 
                         Text {
                             text: root.joinOtherOpen ? "⌄" : "›"
-                            color: root.pal.textSecondary
+                            color: root.pal.glassTextSecondary
                             font.pixelSize: 13
                         }
                     }
@@ -736,8 +748,8 @@ Item {
                     height: 78
                     radius: 10
                     visible: root.joinOtherOpen
-                    color: root.isDark ? Qt.rgba(0, 0, 0, 0.25) : root.pal.bgCard
-                    border.color: root.pal.borderHairline
+                    color: root.pal.glassRowBg
+                    border.color: root.pal.glassRowBorder
                     border.width: 1
 
                     ColumnLayout {
@@ -760,7 +772,7 @@ Item {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
                                 text: "Network name (SSID)"
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 visible: !hiddenSsidInput.text
@@ -789,7 +801,7 @@ Item {
                                     anchors.fill: parent
                                     verticalAlignment: Text.AlignVCenter
                                     text: "Password (optional for open)"
-                                    color: root.pal.textSecondary
+                                    color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     visible: !hiddenPassInput.text
@@ -838,7 +850,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 height: 30
-                radius: 8
+                radius: Theme.jelly.radiusRow
                 color: netSetMouse.containsMouse ? root.pal.hoverFill : "transparent"
 
                 RowLayout {
@@ -867,7 +879,7 @@ Item {
 
                     Text {
                         text: "›"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.pixelSize: 14
                     }
                 }

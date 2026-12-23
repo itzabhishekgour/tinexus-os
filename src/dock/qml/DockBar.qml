@@ -197,11 +197,12 @@ Window {
         JellyFluid {
             id: trayGlass
             anchors.fill: parent
-            materialType: "popover"
+            materialType: "capsule"
+            jellyStyleV1: true
+            elevation: 1
             darkMode: rootWindow.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
             cornerRadius: rootWindow.trayRadius
-            fluidOpacity: rootWindow.isDark ? 0.80 : 0.86
-            topSpecularOpacity: rootWindow.isDark ? 0.16 : 0.40
             shadowEnabled: true
         }
 
@@ -228,13 +229,14 @@ Window {
 
                     width: targetW
                     height: targetH
-                    radius: Math.round(targetH * 0.30)
+                    // Concentric with DockBar capsule (capsuleR - verticalPad)
+                    radius: Math.max(4, Math.round(rootWindow.trayRadius - (rootWindow.trayHeight - targetH) * 0.5))
                     anchors.verticalCenter: parent.verticalCenter
 
                     color: chipMouse.pressed
                         ? rootWindow.pal.pressedFill
-                        : (chipHovered ? rootWindow.pal.hoverFill : (rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)))
-                    border.color: chipHovered ? rootWindow.acc.primary : rootWindow.pal.borderHairline
+                        : (chipHovered ? rootWindow.pal.hoverFill : rootWindow.pal.glassRowBg)
+                    border.color: chipHovered ? rootWindow.acc.primary : rootWindow.pal.glassRowBorder
                     border.width: 1
                     scale: chipHovered ? 1.07 : 1.0
 
@@ -304,17 +306,17 @@ Window {
                         }
                     }
 
-                    // Multi-instance count badge (2, 3, etc.)
+                    // Multi-instance count badge (tucked neatly inside capsule margin, clear of icon)
                     Rectangle {
                         id: countBadge
                         visible: chip.instCount > 1
                         anchors.top: parent.top
                         anchors.right: parent.right
-                        anchors.topMargin: -4
-                        anchors.rightMargin: -4
-                        width: Math.max(18, badgeLabel.implicitWidth + 8)
-                        height: 18
-                        radius: 9
+                        anchors.topMargin: -3
+                        anchors.rightMargin: -3
+                        width: Math.max(16, badgeLabel.implicitWidth + 7)
+                        height: 16
+                        radius: 8
                         color: rootWindow.acc.primary
                         border.color: rootWindow.isDark ? "#191816" : "#FFFFFF"
                         border.width: 1.5
@@ -326,7 +328,7 @@ Window {
                             text: String(chip.instCount)
                             color: rootWindow.acc.btn_text
                             font.family: "Inter"
-                            font.pixelSize: 10
+                            font.pixelSize: 9
                             font.weight: Font.Bold
                         }
                     }

@@ -100,6 +100,8 @@ DockBridge::DockBridge(QObject* parent)
 
     m_appWatchDebounceTimer.setSingleShot(true);
     m_appWatchDebounceTimer.setInterval(250);
+    QTimer::singleShot(500, this, &DockBridge::refreshCompositorBlurState);
+    QTimer::singleShot(2000, this, &DockBridge::refreshCompositorBlurState);
     connect(&m_appWatchDebounceTimer, &QTimer::timeout, this, [this]() {
         setupAppAndIconWatcher();
         if (m_model) {
@@ -140,7 +142,24 @@ DockBridge::DockBridge(QObject* parent)
 
 DockBridge::~DockBridge() = default;
 
+void DockBridge::refreshCompositorBlurState() {
+    bool nextBlur = false;
+    const std::string blurPath = tinexus::common::RuntimePaths::get_compositor_blur_state_path();
+    QFile blurFile(QString::fromStdString(blurPath));
+    if (blurFile.open(QIODevice::ReadOnly)) {
+        const QByteArray val = blurFile.readAll().trimmed();
+        nextBlur = (val == "1");
+    }
+    if (m_compositorBlurActive != nextBlur) {
+        m_compositorBlurActive = nextBlur;
+        tinexus::log::info("[Dock] compositorBlurActive updated to {} (state={})",
+                           nextBlur, blurPath);
+        emit compositorBlurActiveChanged();
+    }
+}
+
 void DockBridge::reloadAppearance() {
+    refreshCompositorBlurState();
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const int nextAccentIdx = st.accent_index;
@@ -154,6 +173,10 @@ void DockBridge::reloadAppearance() {
         m_darkMode = nextDark;
         emit appearanceChanged();
     }
+}
+
+bool DockBridge::jellyFrameTraceEnabled() const {
+    return qEnvironmentVariableIntValue("TINEXUS_JELLY_FRAME_TRACE") == 1;
 }
 
 void DockBridge::setupAppAndIconWatcher() {
@@ -715,6 +738,7 @@ void DockBridge::onTrayGroupClicked(int groupIndex, double screenCenterX, double
         if (m_trayPopup->isOpen() && m_trayPopup->appId() == appId) {
             m_trayPopup->hideImmediate();
         } else {
+            refreshCompositorBlurState();
             m_lastPopupAnchorX = screenCenterX;
             m_lastPopupAnchorY = screenTopY;
             m_trayPopup->showGroup(
@@ -738,6 +762,7 @@ void DockBridge::onTrayGroupHovered(int groupIndex, double screenCenterX, double
     const QVariantMap gm = m_minimizedGroups.at(groupIndex).toMap();
     const int cnt = gm.value(QStringLiteral("count")).toInt();
     if (cnt > 1 && m_trayPopup) {
+        refreshCompositorBlurState();
         m_lastPopupAnchorX = screenCenterX;
         m_lastPopupAnchorY = screenTopY;
         m_trayPopup->showGroup(

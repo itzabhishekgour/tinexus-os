@@ -113,6 +113,8 @@ Window {
     component FlyoutHost: Item {
         id: host
         property bool open: false
+        property bool delegateMotionToContent: false
+        property bool absorbsCardInput: true
         property alias sourceComponent: loader.sourceComponent
         property bool animatingVisible: open || (fadeOpacity > 0.005)
         property real fadeOpacity: 0.0
@@ -125,10 +127,10 @@ Window {
         visible: animatingVisible
 
         transformOrigin: Item.Top
-        scale: animScale
+        scale: host.delegateMotionToContent ? 1.0 : animScale
         opacity: fadeOpacity
         transform: Translate {
-            y: host.animOffsetY
+            y: host.delegateMotionToContent ? 0.0 : host.animOffsetY
         }
 
         function scheduleGeometrySync() {
@@ -239,7 +241,7 @@ Window {
             y: host.cardPad
             width: Math.max(0, host.width - host.cardPad * 2)
             height: Math.max(0, host.height - host.cardPad * 2)
-            enabled: host.open
+            enabled: host.open && host.absorbsCardInput
             acceptedButtons: Qt.AllButtons
             hoverEnabled: true
             onPressed: (mouse) => { mouse.accepted = true; }
@@ -257,6 +259,7 @@ Window {
     component RightDrawerHost: Item {
         id: drawerHost
         property bool open: false
+        property bool absorbsCardInput: true
         property alias sourceComponent: drawerLoader.sourceComponent
         property bool animatingVisible: open || (fadeOpacity > 0.005)
         property real fadeOpacity: 0.0
@@ -369,7 +372,7 @@ Window {
             y: drawerHost.cardPad
             width: Math.max(0, drawerHost.width - drawerHost.cardPad * 2)
             height: Math.max(0, drawerHost.height - drawerHost.cardPad * 2)
-            enabled: drawerHost.open
+            enabled: drawerHost.open && drawerHost.absorbsCardInput
             acceptedButtons: Qt.AllButtons
             hoverEnabled: true
             onPressed: (mouse) => { mouse.accepted = true; }
@@ -541,12 +544,13 @@ Window {
             }
         }
 
-        // ── AuraStatusPopover Floating Dropdown Card (Spring-animated) ─
+        // ── AuraStatusPopover Floating Dropdown Card ─────────────────
         FlyoutHost {
             id: statusPopoverHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             anchors.horizontalCenter: parent.horizontalCenter
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.notchExpanded
             sourceComponent: Component {
                 AuraStatusPopover {
@@ -557,12 +561,13 @@ Window {
             }
         }
 
-        // ── Logo Menu Flyout (Spring-animated, Lazy-loaded on open) ─
+        // ── Logo Menu Flyout (Lazy-loaded on open) ───────────────────
         FlyoutHost {
             id: logoFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             x: (topBar.logoTriggerItem ? Math.max(8, Math.round(topBar.logoTriggerItem.mapToItem(container, 0, 0).x)) : 8) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.logoMenuOpen
             sourceComponent: Component {
                 LogoMenuFlyout {
@@ -573,12 +578,13 @@ Window {
             }
         }
 
-        // ── Applications Dropdown Flyout (Spring-animated) ──────────
+        // ── Applications Dropdown Flyout ─────────────────────────────
         FlyoutHost {
             id: appsFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             x: (topBar.appTriggerItem ? Math.max(8, Math.round(topBar.appTriggerItem.mapToItem(container, 0, 0).x)) : 48) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.appMenuOpen
             sourceComponent: Component {
                 ApplicationsFlyout {
@@ -589,32 +595,35 @@ Window {
             }
         }
 
-        // ── Calendar Flyout (Spring-animated) ───────────────────────
+        // ── Calendar & Notifications Cards (centered under clock) ───
         FlyoutHost {
             id: calFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            absorbsCardInput: false
+            readonly property real pad: 72
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.horizontalCenterOffset: 60
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.calendarOpen
             sourceComponent: Component {
                 CalendarFlyout {
                     id: calFlyout
                     objectName: "calFlyout"
                     visible: true
+                    maxPanelHeight: Math.max(260, container.height - (topBar.height + 8) - 21)
                 }
             }
         }
 
-        // ── Notifications Flyout (Spring-animated) ──────────────────
+        // ── Notifications Flyout ─────────────────────────────────────
         FlyoutHost {
             id: notifFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 360
             x: (topBar.notifTriggerItem
                 ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.notifTriggerItem.mapToItem(container, 0, 0).x + (topBar.notifTriggerItem.width / 2) - (cardW / 2))))
                 : (container.width - cardW - 16)) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.notificationsOpen
             sourceComponent: Component {
                 NotificationFlyout {
@@ -625,15 +634,16 @@ Window {
             }
         }
 
-        // ── Volume Flyout (Spring-animated) ─────────────────────────
+        // ── Volume Flyout (JellyFluid v1 material-only motion) ──────
         FlyoutHost {
             id: volFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 272
             x: (topBar.volTriggerItem
                 ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.volTriggerItem.mapToItem(container, 0, 0).x + (topBar.volTriggerItem.width / 2) - (cardW / 2))))
                 : (container.width - cardW - 40)) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.volumeFlyoutOpen
             sourceComponent: Component {
                 VolumeFlyout {
@@ -644,15 +654,16 @@ Window {
             }
         }
 
-        // ── Brightness Flyout (Spring-animated) ─────────────────────
+        // ── Brightness Flyout ────────────────────────────────────────
         FlyoutHost {
             id: briFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 272
             x: (topBar.briTriggerItem
                 ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.briTriggerItem.mapToItem(container, 0, 0).x + (topBar.briTriggerItem.width / 2) - (cardW / 2))))
                 : (container.width - cardW - 70)) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.brightnessFlyoutOpen
             sourceComponent: Component {
                 BrightnessFlyout {
@@ -663,15 +674,16 @@ Window {
             }
         }
 
-        // ── Wi-Fi Quick Flyout (Spring-animated) ────────────────────
+        // ── Wi-Fi Quick Flyout ───────────────────────────────────────
         FlyoutHost {
             id: wifiFlyoutHost
-            readonly property real pad: 18
-            readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 300
+            delegateMotionToContent: true
+            readonly property real pad: 72
+            readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 336
             x: (topBar.wifiTriggerItem
                 ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.wifiTriggerItem.mapToItem(container, 0, 0).x + (topBar.wifiTriggerItem.width / 2) - (cardW / 2))))
                 : (container.width - cardW - 48)) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.wifiFlyoutOpen
             sourceComponent: Component {
                 WifiQuickFlyout {
@@ -682,13 +694,14 @@ Window {
             }
         }
 
-        // ── Unified Aura Hub Right-Edge Slide-In Drawer ─────────────
+        // ── Aura Hub Floating Tile Panel ─────────────────────────────
         RightDrawerHost {
             id: auraHubFlyoutHost
-            readonly property real pad: 18
-            readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 344
+            absorbsCardInput: false
+            readonly property real pad: 72
+            readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 288
             x: (container.width - cardW - 16) - pad
-            y: topBar.height + 4 - pad
+            y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.auraHubOpen
             sourceComponent: Component {
                 AuraHubFlyout {
@@ -702,7 +715,8 @@ Window {
         // ── Super+V Clipboard History Popover ───────────────────────
         FlyoutHost {
             id: clipFlyoutHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 72
             anchors.horizontalCenter: parent.horizontalCenter
             y: 56 - pad
             open: typeof bridge !== "undefined" && bridge.clipboardHistoryOpen

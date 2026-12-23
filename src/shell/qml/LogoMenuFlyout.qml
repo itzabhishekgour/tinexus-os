@@ -8,9 +8,9 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 72
     readonly property int cardWidth: 236
-    readonly property int cardHeight: menuCol.implicitHeight + 14
+    readonly property int cardHeight: menuCol.implicitHeight + Theme.jelly.pad * 2
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
@@ -24,16 +24,23 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: bg.openOffsetY
+        }
 
         JellyFluid {
             id: bg
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.82 : 0.84
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.logoMenuOpen
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "LogoMenuFlyout"
         }
 
         Column {
@@ -41,7 +48,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: 7
+            anchors.margins: Theme.jelly.pad
             spacing: 2
 
             Repeater {
@@ -68,7 +75,7 @@ Item {
                     Rectangle {
                         width: parent.width
                         height: 30
-                        radius: 7
+                        radius: 10
                         color: rowMouse.pressed
                                ? root.pal.pressedFill
                                : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
@@ -106,7 +113,7 @@ Item {
                             Text {
                                 visible: modelData.shortcut.length > 0
                                 text: modelData.shortcut
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                             }

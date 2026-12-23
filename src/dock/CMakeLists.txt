@@ -66,6 +66,7 @@ target_include_directories(tinexus-dock PRIVATE
 
 target_link_libraries(tinexus-dock PRIVATE
     tinexus_common
+    tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
     Qt6::Quick
@@ -134,6 +135,7 @@ target_include_directories(test-dock-render PRIVATE
 
 target_link_libraries(test-dock-render PRIVATE
     tinexus_common
+    tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
     Qt6::Quick

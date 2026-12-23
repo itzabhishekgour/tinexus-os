@@ -7,7 +7,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 72
     readonly property int cardWidth: 360
     readonly property int notifCount: (typeof bridge !== "undefined" && bridge.notifications)
                                       ? bridge.notifications.length : 0
@@ -25,31 +25,39 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: flyoutBg.openOffsetY
+        }
 
         JellyFluid {
             id: flyoutBg
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.82 : 0.84
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.notificationsOpen
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "NotificationFlyout"
         }
 
         Column {
             anchors.fill: parent
-            anchors.margins: 14
-            spacing: 10
+            anchors.margins: Theme.jelly.pad
+            spacing: Theme.jelly.spaceSm
 
             // ── Header: Title + Badge Pill + Clear All ───────────────
             Item {
                 id: headerRow
                 width: parent.width
-                height: 24
+                height: Theme.jelly.headerHeight
 
                 Row {
                     anchors.left: parent.left
+                    anchors.leftMargin: Theme.jelly.headerInsetX
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
 
@@ -57,8 +65,8 @@ Item {
                         text: "Notifications"
                         color: root.pal.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 14
-                        font.weight: Font.Bold
+                        font.pixelSize: Theme.jelly.headerTitlePx
+                        font.bold: true
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
@@ -77,7 +85,7 @@ Item {
                             id: badgeText
                             anchors.centerIn: parent
                             text: parent.count + " New"
-                            color: root.acc.primary
+                            color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
@@ -88,6 +96,7 @@ Item {
                 // "Clear All" Button
                 Rectangle {
                     anchors.right: parent.right
+                    anchors.rightMargin: Theme.jelly.headerInsetX
                     anchors.verticalCenter: parent.verticalCenter
                     width: clearText.implicitWidth + 14
                     height: 24
@@ -141,11 +150,11 @@ Item {
                     id: cardItem
                     width: cardsList.width
                     height: 64
-                    radius: 10
+                    radius: Theme.jelly.radiusRow
                     color: (cardMouse.containsMouse || dismissMouse.containsMouse)
                            ? root.pal.hoverFill
-                           : root.pal.bgCard
-                    border.color: root.pal.borderHairline
+                           : root.pal.glassRowBg
+                    border.color: root.pal.glassRowBorder
                     border.width: 1
 
                     Behavior on color {
@@ -208,7 +217,7 @@ Item {
 
                                 Text {
                                     text: "• " + (modelData.time || "Just now")
-                                    color: root.pal.textSecondary
+                                    color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     anchors.verticalCenter: parent.verticalCenter
@@ -217,7 +226,7 @@ Item {
 
                             Text {
                                 text: modelData.message || ""
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
                                 font.weight: Font.Normal

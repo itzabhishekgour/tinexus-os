@@ -8,7 +8,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 72
     readonly property int cardWidth: 380
     readonly property var entries: (typeof bridge !== "undefined" && bridge.clipboardHistory)
         ? bridge.clipboardHistory : []
@@ -94,34 +94,45 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: clipGlass.openOffsetY
+        }
 
         JellyFluid {
+            id: clipGlass
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.86 : 0.90
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.clipboardHistoryOpen
+            openEdge: "top"
+            elevation: 2
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "ClipboardHistoryFlyout"
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 14
-            spacing: 10
+            anchors.margins: Theme.jelly.pad
+            spacing: Theme.jelly.spaceSm
 
             // ── Header ───────────────────────────────────────────────
             RowLayout {
                 Layout.fillWidth: true
-                height: 24
+                Layout.preferredHeight: Theme.jelly.headerHeight
+                Layout.minimumHeight: Theme.jelly.headerHeight
+                Layout.leftMargin: Theme.jelly.headerInsetX
+                Layout.rightMargin: Theme.jelly.headerInsetX
                 spacing: 8
 
                 Text {
                     text: "Clipboard History"
                     color: root.pal.textPrimary
                     font.family: "Inter"
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
+                    font.pixelSize: Theme.jelly.headerTitlePx
+                    font.bold: true
                 }
 
                 Rectangle {
@@ -191,12 +202,12 @@ Item {
                 delegate: Rectangle {
                     width: clipList.width
                     height: 52
-                    radius: 10
+                    radius: Theme.jelly.radiusRow
                     readonly property bool isSelected: index === root.selectedRow
                     color: isSelected
                         ? root.acc.selected_tint
-                        : (itemMouse.containsMouse ? root.pal.hoverFill : root.pal.bgCard)
-                    border.color: isSelected ? root.acc.primary : root.pal.borderHairline
+                        : (itemMouse.containsMouse ? root.pal.hoverFill : root.pal.glassRowBg)
+                    border.color: isSelected ? root.acc.primary : root.pal.glassRowBorder
                     border.width: 1
 
                     RowLayout {
@@ -242,7 +253,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: (modelData.mime || "text/plain") + "  •  " + root.formatBytes(modelData.bytes || 0) +
                                       (index === 0 ? "  •  Latest" : "")
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
@@ -271,9 +282,9 @@ Item {
                 visible: root.entryCount === 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 10
-                color: root.pal.bgCard
-                border.color: root.pal.borderHairline
+                radius: Theme.jelly.radiusRow
+                color: root.pal.glassRowBg
+                border.color: root.pal.glassRowBorder
                 border.width: 1
 
                 ColumnLayout {

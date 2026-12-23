@@ -102,6 +102,7 @@ class DockBridge : public QObject {
     Q_PROPERTY(bool effectiveAutoHide READ effectiveAutoHide NOTIFY effectiveAutoHideChanged)
     Q_PROPERTY(bool hasMaximizedWindows READ hasMaximizedWindows NOTIFY effectiveAutoHideChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool compositorBlurActive READ compositorBlurActive NOTIFY compositorBlurActiveChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -148,6 +149,8 @@ public:
     [[nodiscard]] bool showIndicators() const { return m_showIndicators; }
     [[nodiscard]] bool reducedMotion() const { return m_reducedMotion; }
     void setReducedMotion(bool val);
+    [[nodiscard]] bool compositorBlurActive() const { return m_compositorBlurActive; }
+    Q_INVOKABLE [[nodiscard]] bool jellyFrameTraceEnabled() const;
 
     [[nodiscard]] bool autoHideEnabled() const { return m_autoHideEnabled; }
     Q_INVOKABLE void setAutoHideEnabled(bool val);
@@ -232,6 +235,7 @@ signals:
     void hoverChanged();
     void layoutChanged();
     void reducedMotionChanged();
+    void compositorBlurActiveChanged();
     void autoHideEnabledChanged(bool enabled);
     void effectiveAutoHideChanged();
     void autoHideStateChanged(int state);
@@ -249,6 +253,7 @@ public slots:
     // D-Bus slots: window state change handlers
 public slots:
     void reloadAppearance();
+    void refreshCompositorBlurState();
     void onSettingsConfigChanged(const QString& key, const QDBusVariant& value);
     void applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators);
 
@@ -322,6 +327,7 @@ private:
     bool   m_applyingFromSettings{false};
     bool   m_hasSettingsAutoHide{false};
     bool   m_reducedMotion{false};
+    bool   m_compositorBlurActive{false};
     bool   m_autoHideEnabled{false};
     bool   m_hasMaximizedWindows{false};
     int    m_autoHideState{0}; // 0=Visible, 1=Peaking, 2=Hidden

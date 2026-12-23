@@ -4,6 +4,7 @@
 // ============================================================================
 #include "dock/RestInTrayPopup.hpp"
 #include <common/logger.hpp>
+#include <ui_helpers/WaylandBlurHelper.hpp>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QFileInfo>
 #include <QtGui/QGuiApplication>
@@ -29,6 +30,7 @@ const QRegion& emptyInputMask() {
 
 RestInTrayPopup::RestInTrayPopup(QObject* parent)
     : QObject(parent)
+    , m_blurHelper(std::make_unique<tinexus::common::ui::WaylandBlurHelper>())
 {
     m_hideTimer.setSingleShot(true);
     connect(&m_hideTimer, &QTimer::timeout, this, [this]() {
@@ -42,6 +44,9 @@ RestInTrayPopup::RestInTrayPopup(QObject* parent)
             m_windows.clear();
             emit groupChanged();
             if (m_window) {
+                if (m_blurHelper) {
+                    m_blurHelper->applyToWindow(m_window, false, QRegion());
+                }
                 m_window->setMask(emptyInputMask());
                 m_window->setVisible(false);
             }
@@ -132,18 +137,24 @@ void RestInTrayPopup::updateScreenGeometry(double width, double height) {
         if (m_isOpen) {
             computeGeometry();
             applyInputMask();
+            applyBlurRegion();
         }
     }
 }
 
 void RestInTrayPopup::computeGeometry() {
     const int rowCount = std::min<int>(static_cast<int>(m_windows.size()), 7);
-    const double headerH = 42.0;
-    const double rowH = 42.0;
-    const double rowsGap = std::max(0, rowCount - 1) * 4.0;
-    const double pad = 20.0;
+    // Exact mirror of RestInTrayPopup.qml layout:
+    // top pad (13) + header (28) + gap (8) + divider (1) + gap (8)
+    // + rows (40 each + 8 gap between rows) + bottom pad (13)
+    const double pad = 13.0;
+    const double headerH = 28.0;
+    const double dividerH = 1.0;
+    const double gap = 8.0;
+    const double rowH = 40.0;
+    const double rowsBlock = rowCount > 0 ? (rowCount * rowH + (rowCount - 1) * gap) : 0.0;
     m_popupWidth = 288.0;
-    m_popupHeight = std::max(84.0, headerH + rowCount * rowH + rowsGap + pad);
+    m_popupHeight = pad + headerH + gap + dividerH + gap + rowsBlock + pad;
 
     const double maxW = m_screenWidth > 0.0 ? m_screenWidth : 1920.0;
     const double maxH = m_screenHeight > 0.0 ? m_screenHeight : 1080.0;
@@ -165,6 +176,20 @@ void RestInTrayPopup::applyInputMask() {
         static_cast<int>(std::ceil(m_popupWidth)),
         static_cast<int>(std::ceil(m_popupHeight)) + 14);
     m_window->setMask(QRegion(cardMask));
+}
+
+void RestInTrayPopup::applyBlurRegion() {
+    if (!m_window || !m_blurHelper) return;
+    if (!m_isOpen || m_popupWidth <= 0.0 || m_popupHeight <= 0.0) {
+        m_blurHelper->applyToWindow(m_window, false, QRegion());
+        return;
+    }
+    const QRect tightBlur(
+        std::max(0, static_cast<int>(std::floor(m_popupX))),
+        std::max(0, static_cast<int>(std::floor(m_popupY))),
+        std::max(1, static_cast<int>(std::ceil(m_popupWidth))),
+        std::max(1, static_cast<int>(std::ceil(m_popupHeight))));
+    m_blurHelper->applyToWindow(m_window, true, QRegion(tightBlur));
 }
 
 void RestInTrayPopup::showGroup(const QString& appId,
@@ -198,6 +223,7 @@ void RestInTrayPopup::showGroup(const QString& appId,
         if (!m_window->isVisible()) {
             m_window->show();
         }
+        applyBlurRegion();
     }
 }
 
@@ -210,6 +236,9 @@ void RestInTrayPopup::hideImmediate() {
         emit openStateChanged();
     }
     if (m_window) {
+        if (m_blurHelper) {
+            m_blurHelper->applyToWindow(m_window, false, QRegion());
+        }
         m_window->setMask(emptyInputMask());
         if (m_window->isVisible() && wasOpen) {
             m_closeTimer.start(150);

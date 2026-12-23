@@ -75,6 +75,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QVariantMap thumbRevs READ thumbRevs NOTIFY thumbRevsChanged)
     Q_PROPERTY(int thumbEpoch READ thumbEpoch NOTIFY thumbRevsChanged)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY appearanceChanged)
+    Q_PROPERTY(bool compositorBlurActive READ compositorBlurActive NOTIFY compositorBlurActiveChanged)
 
     // Flyout & Dialog Visibility States
     Q_PROPERTY(bool logoMenuOpen READ logoMenuOpen WRITE setLogoMenuOpen NOTIFY flyoutStateChanged)
@@ -298,6 +299,7 @@ public:
     Q_INVOKABLE void onNotchCenterClicked();
     Q_INVOKABLE void toggleLauncher();
     Q_INVOKABLE void requestBlur(bool enable = true, int radius = 28);
+    Q_INVOKABLE [[nodiscard]] bool jellyFrameTraceEnabled() const;
     Q_INVOKABLE void syncOverlayGeometry();
     Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
@@ -315,6 +317,7 @@ public slots:
                             const QString& summary, const QString& body, int expireTimeout);
     void onNotificationClosed(uint id, uint reason);
     void reloadAppearance();
+    void refreshCompositorBlurState();
     void onClipboardHistoryChanged(int count);
     void syncBluetoothState();
     void syncEnergySaverState();
@@ -326,12 +329,14 @@ public slots:
     QString accentBtnText() const { return m_accentBtnText; }
     QString themeMode() const { return m_themeMode; }
     bool darkMode() const { return m_darkMode; }
+    bool compositorBlurActive() const { return m_compositorBlurActive; }
     bool alttabVisible() const { return m_alttabVisible; }
     int alttabIndex() const { return m_alttabIndex; }
     QVariantList alttabEntries() const { return m_alttabEntries; }
 
 signals:
     void appearanceChanged();
+    void compositorBlurActiveChanged();
     void alttabChanged();
     void timeChanged();
     void batteryChanged();
@@ -515,6 +520,7 @@ private:
     QString m_accentBtnText{QStringLiteral("#191816")};
     QString m_themeMode{QStringLiteral("Dark")};
     bool    m_darkMode{true};
+    bool    m_compositorBlurActive{false};
     QString m_wallpaperPath;
     bool    m_alttabVisible{false};
     int     m_alttabIndex{0};

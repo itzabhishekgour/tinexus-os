@@ -230,6 +230,8 @@ ShellBridge::ShellBridge(QObject* parent)
         syncMediaState();
         refreshClipboardHistory();
         QTimer::singleShot(1500, this, &ShellBridge::refreshClipboardHistory);
+        QTimer::singleShot(500, this, &ShellBridge::refreshCompositorBlurState);
+        QTimer::singleShot(2000, this, &ShellBridge::refreshCompositorBlurState);
         scanApplications();
 
         bus.connect(
@@ -505,7 +507,24 @@ void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int heig
     m_altTabBlurState->applyToWindow(m_altTabWindow, visible && m_blurEnabled, reg);
 }
 
+void ShellBridge::refreshCompositorBlurState() {
+    bool nextBlur = false;
+    const std::string blurPath = tinexus::common::RuntimePaths::get_compositor_blur_state_path();
+    QFile blurFile(QString::fromStdString(blurPath));
+    if (blurFile.open(QIODevice::ReadOnly)) {
+        const QByteArray val = blurFile.readAll().trimmed();
+        nextBlur = (val == "1");
+    }
+    if (m_compositorBlurActive != nextBlur) {
+        m_compositorBlurActive = nextBlur;
+        tinexus::log::info("[Shell] compositorBlurActive updated to {} (state={})",
+                           nextBlur, blurPath);
+        emit compositorBlurActiveChanged();
+    }
+}
+
 void ShellBridge::reloadAppearance() {
+    refreshCompositorBlurState();
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const int nextAccentIdx = st.accent_index;
@@ -552,6 +571,7 @@ void ShellBridge::syncBlurRegion(const QRegion& region) {
 }
 
 void ShellBridge::syncOverlayGeometry() {
+    refreshCompositorBlurState();
     emit overlayGeometrySyncRequested();
 }
 
@@ -982,7 +1002,7 @@ void ShellBridge::dispatchBatteryWarning(const QString& title,
     }
     m_toastTimer.start(toastDurationMs);
 
-    // Publish asynchronously to org.freedesktop.Notifications for Notification Center history
+    // Publish asynchronously to org.freedesktop.Notifications for notification history
     auto bus = QDBusConnection::sessionBus();
     if (bus.isConnected()) {
         QDBusMessage msg = QDBusMessage::createMethodCall(
@@ -1268,7 +1288,11 @@ void ShellBridge::setAppGridOpen(bool open) {
 }
 
 void ShellBridge::setCalendarOpen(bool open) {
-    if (open) closeAllFlyouts();
+    if (open) {
+        closeAllFlyouts();
+        dismissToast();
+        syncActiveNotifications();
+    }
     m_calendarOpen = open;
     emit flyoutStateChanged();
 }
@@ -1285,6 +1309,7 @@ void ShellBridge::setNotificationsOpen(bool open) {
 
 void ShellBridge::setVolumeFlyoutOpen(bool open) {
     if (open) {
+        refreshCompositorBlurState();
         closeAllFlyouts();
         dismissToast();
         syncAudioState();
@@ -1325,7 +1350,6 @@ void ShellBridge::setAuraHubOpen(bool open) {
         syncBrightnessState();
         syncBluetoothState();
         syncEnergySaverState();
-        syncActiveNotifications();
     }
     m_auraHubOpen = open;
     emit flyoutStateChanged();
@@ -1392,6 +1416,10 @@ void ShellBridge::toggleAppGrid() {
 void ShellBridge::toggleCalendar() {
     bool next = !m_calendarOpen;
     closeAllFlyouts();
+    if (next) {
+        dismissToast();
+        syncActiveNotifications();
+    }
     m_calendarOpen = next;
     emit flyoutStateChanged();
 }
@@ -1411,6 +1439,7 @@ void ShellBridge::toggleVolume() {
     bool next = !m_volumeFlyoutOpen;
     closeAllFlyouts();
     if (next) {
+        refreshCompositorBlurState();
         dismissToast();
         syncAudioState();
     }
@@ -1453,7 +1482,6 @@ void ShellBridge::toggleAuraHub() {
         syncBrightnessState();
         syncBluetoothState();
         syncEnergySaverState();
-        syncActiveNotifications();
     }
     m_auraHubOpen = next;
     emit flyoutStateChanged();
@@ -2849,6 +2877,10 @@ void ShellBridge::requestBlur(bool enable, int radius) {
     syncBlurRegion(m_lastBlurRegion);
 }
 
+bool ShellBridge::jellyFrameTraceEnabled() const {
+    return qEnvironmentVariableIntValue("TINEXUS_JELLY_FRAME_TRACE") == 1;
+}
+
 void ShellBridge::setNotchExpanded(bool exp) {
     if (exp) {
         closeAllFlyouts();
@@ -2972,7 +3004,7 @@ void ShellBridge::onNotificationAdded(uint id, const QString& appName, const QSt
     m_notifications.prepend(item);
     emit notificationsChanged();
 
-    // Show popup toast and chime when Notification Center is closed
+    // Show popup toast and chime when the notifications panel is closed
     if (!m_notificationsOpen) {
         m_toastTitle = item[QStringLiteral("title")].toString();
         m_toastMessage = body;
