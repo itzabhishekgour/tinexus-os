@@ -613,6 +613,16 @@ public:
         } else {
             // Tier 4: Guaranteed Software Fallback (fresh process + Pixman + WLR_DRM_NO_ATOMIC=1)
             log::warn("[Renderer] Tier-4: Guaranteed Software Mode (Pixman + WLR_DRM_NO_ATOMIC=1)...");
+            if (const char* drm_devs = ::getenv("WLR_DRM_DEVICES")) {
+                std::string devs(drm_devs);
+                const size_t colon_pos = devs.find(':');
+                if (colon_pos != std::string::npos && colon_pos > 0) {
+                    std::string primary_only = devs.substr(0, colon_pos);
+                    ::setenv("WLR_DRM_DEVICES", primary_only.c_str(), 1);
+                    log::info("[Renderer] Tier-4 Pixman: narrowed WLR_DRM_DEVICES from '{}' to single primary device '{}'",
+                              devs, primary_only);
+                }
+            }
             ::unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
             ::unsetenv("VK_DRIVER_FILES");
             ::unsetenv("VK_ICD_FILENAMES");

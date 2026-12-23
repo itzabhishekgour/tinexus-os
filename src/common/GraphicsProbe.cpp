@@ -110,6 +110,47 @@ std::string read_trimmed_file(const fs::path& p) {
     return {};
 }
 
+std::string lower_copy(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+bool is_edp_connector(const std::string& connector_name) {
+    const std::string lower = lower_copy(connector_name);
+    return lower == "edp" || lower.rfind("edp-", 0) == 0;
+}
+
+bool is_non_real_drm_device(const std::string& driver_name,
+                            const std::string& device_target_name,
+                            const std::string& vendor_id) {
+    const std::string drv = lower_copy(driver_name);
+    const std::string dev = lower_copy(device_target_name);
+    if (drv == "simpledrm" || drv == "simple-framebuffer" ||
+        drv == "efifb" || drv == "vesafb" || drv == "ofdrm" || drv == "vgem") {
+        return true;
+    }
+    if (vendor_id.empty() &&
+        (dev.rfind("simple-framebuffer", 0) == 0 || dev.rfind("vgem", 0) == 0 ||
+         dev.rfind("efi-framebuffer", 0) == 0 || dev.rfind("vesa-framebuffer", 0) == 0)) {
+        return true;
+    }
+    return false;
+}
+
+int parse_card_index(const std::string& card_name) {
+    if (card_name.rfind("card", 0) != 0 || card_name.size() <= 4) {
+        return -1;
+    }
+    int val = 0;
+    for (size_t i = 4; i < card_name.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(card_name[i]);
+        if (!std::isdigit(c)) return -1;
+        val = val * 10 + (card_name[i] - '0');
+    }
+    return val;
+}
+
 } // namespace
 
 std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base_drm) {
@@ -132,8 +173,7 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
 
             // 1. Read PCI Vendor ID
             fs::path vendor_path = entry.path() / "device" / "vendor";
-            std::string vendor = read_trimmed_file(vendor_path);
-            std::transform(vendor.begin(), vendor.end(), vendor.begin(), ::tolower);
+            std::string vendor = lower_copy(read_trimmed_file(vendor_path));
             info.vendor_id = vendor;
 
             if (vendor.find("0x8086") != std::string::npos) {
@@ -144,13 +184,30 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
                 info.is_amd = true;
             }
 
-            // 2. Read Kernel Driver Name
+            // 2. Read Kernel Driver Name & device symlink target
+            std::string device_target_name;
+            fs::path dev_link = entry.path() / "device";
+            if (fs::is_symlink(dev_link, ec)) {
+                fs::path dev_target = fs::read_symlink(dev_link, ec);
+                if (!ec) {
+                    device_target_name = dev_target.filename().string();
+                }
+            }
+            ec.clear();
+
             fs::path driver_link = entry.path() / "device" / "driver";
             if (fs::exists(driver_link, ec)) {
                 fs::path target = fs::read_symlink(driver_link, ec);
                 if (!ec) {
                     info.driver_name = target.filename().string();
                 }
+            }
+            ec.clear();
+
+            if (is_non_real_drm_device(info.driver_name, device_target_name, info.vendor_id)) {
+                log::info("[graphics] Excluding non-real DRM device: {} (driver='{}', device='{}')",
+                          info.card_path, info.driver_name, device_target_name);
+                continue;
             }
 
             // 3. Discover Associated Render Node (/sys/class/drm/cardX/device/drm/renderD*)
@@ -164,6 +221,7 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
                     }
                 }
             }
+            ec.clear();
 
             // If not found in device/drm, check if standard render node exists
             if (info.render_path.empty()) {
@@ -178,8 +236,9 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
                     }
                 }
             }
+            ec.clear();
 
-            // 4. Check for Connected Display Connectors on this Card (e.g. card0-eDP-1)
+            // 4. Scan ALL Display Connectors on this Card (preferring eDP if present)
             for (const auto& conn_entry : fs::directory_iterator(base_drm, ec)) {
                 std::string cname = conn_entry.path().filename().string();
                 if (cname.rfind(filename + "-", 0) == 0) {
@@ -189,16 +248,29 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
                         info.display_connected = true;
                         auto dash_pos = cname.find('-');
                         if (dash_pos != std::string::npos) {
-                            info.connector_name = cname.substr(dash_pos + 1);
+                            const std::string conn = cname.substr(dash_pos + 1);
+                            if (is_edp_connector(conn)) {
+                                info.has_edp = true;
+                                info.connector_name = conn;
+                            } else if (info.connector_name.empty()) {
+                                info.connector_name = conn;
+                            }
                         }
-                        break;
                     }
                 }
             }
+            ec.clear();
 
             devices.push_back(std::move(info));
         }
     }
+
+    std::sort(devices.begin(), devices.end(), [](const GpuDeviceInfo& a, const GpuDeviceInfo& b) {
+        const int ia = parse_card_index(a.card_name);
+        const int ib = parse_card_index(b.card_name);
+        if (ia >= 0 && ib >= 0 && ia != ib) return ia < ib;
+        return a.card_name < b.card_name;
+    });
 
     return devices;
 }
@@ -348,14 +420,45 @@ bool GraphicsProbe::probe_egl_gbm(const std::string& node_path, std::string& out
     return true;
 }
 
+std::string GraphicsProbe::select_drm_devices(const std::vector<GpuDeviceInfo>& devices,
+                                            const GpuDeviceInfo& primary,
+                                            bool multi_gpu,
+                                            bool require_existing_nodes) {
+    std::error_code ec;
+    if (primary.card_path.empty()) {
+        return {};
+    }
+    if (require_existing_nodes && !fs::exists(primary.card_path, ec)) {
+        return {};
+    }
+
+    std::string env_list = primary.card_path;
+    if (!multi_gpu) {
+        return env_list;
+    }
+
+    std::vector<std::string> seen;
+    seen.push_back(primary.card_path);
+    for (const auto& dev : devices) {
+        if (dev.card_path.empty()) continue;
+        if (std::find(seen.begin(), seen.end(), dev.card_path) != seen.end()) continue;
+        if (require_existing_nodes && !fs::exists(dev.card_path, ec)) continue;
+        seen.push_back(dev.card_path);
+        env_list += ":";
+        env_list += dev.card_path;
+    }
+    return env_list;
+}
+
 GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
     GraphicsProbeResult result;
     result.decision = RendererDecision::Pixman;
     result.selected_renderer = "pixman";
     result.selected_card_node = ""; // Left unset by default
+    result.drm_devices_env = "";
     result.hardware_available = false;
 
-    // 1. Enumerate GPUs
+    // 1. Enumerate GPUs (already excluding non-real DRM devices like simpledrm)
     auto devices = enumerate_gpus(base_drm);
     if (devices.empty()) {
         result.reason = "No DRM graphics cards detected in " + base_drm;
@@ -365,22 +468,36 @@ GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
     // 2. Universal Candidate Selection
     const GpuDeviceInfo* candidate = nullptr;
 
-    // Priority 1: In hybrid setups (Intel/AMD integrated + NVIDIA discrete),
-    // prioritize an integrated GPU with an internal connected display (eDP-1).
+    // Priority 1: GPU driving an internal eDP panel (prefer iGPU if multiple somehow report eDP)
     for (const auto& dev : devices) {
-        if ((dev.is_intel || dev.is_amd) && dev.display_connected) {
+        if (dev.has_edp && (dev.is_intel || dev.is_amd)) {
             candidate = &dev;
             break;
         }
     }
-
-    // Priority 2: If no iGPU with display was found, look for ANY GPU with a connected display
-    // (e.g. Pure NVIDIA laptop/desktop, external HDMI monitor, or single GPU system).
     if (!candidate) {
         for (const auto& dev : devices) {
-            if (dev.display_connected) {
+            if (dev.has_edp) {
                 candidate = &dev;
                 break;
+            }
+        }
+    }
+
+    // Priority 2: Without eDP, a GPU with any connected display output (prefer iGPU first)
+    if (!candidate) {
+        for (const auto& dev : devices) {
+            if (dev.display_connected && (dev.is_intel || dev.is_amd)) {
+                candidate = &dev;
+                break;
+            }
+        }
+        if (!candidate) {
+            for (const auto& dev : devices) {
+                if (dev.display_connected) {
+                    candidate = &dev;
+                    break;
+                }
             }
         }
     }
@@ -398,11 +515,12 @@ GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
         }
     }
 
-    // Log ignored secondary discrete GPUs in hybrid setup
+    // Log secondary GPUs that will be appended after the primary card in GLES2 multi-GPU mode
     for (const auto& dev : devices) {
-        if (&dev != candidate && dev.is_nvidia) {
-            log::info("[graphics] Ignoring secondary discrete GPU: NVIDIA (PCI: {}, Card: {})",
-                      dev.vendor_id, dev.card_path);
+        if (&dev != candidate) {
+            log::info("[graphics] Detected secondary GPU: {} (Vendor: {}, Driver: {}, Connected: {})",
+                      dev.card_path, dev.vendor_id, dev.driver_name,
+                      dev.display_connected ? dev.connector_name : "none");
         }
     }
 
@@ -413,6 +531,7 @@ GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
 
     // 3. Verify connected display status
     if (!candidate->display_connected) {
+        result.drm_devices_env = select_drm_devices(devices, *candidate, /*multi_gpu=*/false, /*require_existing_nodes=*/true);
         result.reason = candidate->card_name + " has no active connected display connector";
         return result;
     }
@@ -432,14 +551,16 @@ GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
     bool probe_ok = probe_egl_gbm(probe_node, egl_ver, gpu_name, probe_err);
 
     if (!probe_ok) {
+        result.drm_devices_env = select_drm_devices(devices, *candidate, /*multi_gpu=*/false, /*require_existing_nodes=*/true);
         result.reason = probe_err;
         return result;
     }
 
-    // 6. Capability probe succeeded!
+    // 6. Capability probe succeeded! Include secondary real DRM cards after primary for external outputs/hotplug.
     result.decision = RendererDecision::HardwareGles2;
     result.selected_renderer = "gles2";
     result.selected_card_node = candidate->card_path;
+    result.drm_devices_env = select_drm_devices(devices, *candidate, /*multi_gpu=*/true, /*require_existing_nodes=*/true);
     result.egl_version = egl_ver;
     result.gpu_name = gpu_name.empty() ? (candidate->is_intel ? "Intel Iris Xe / UHD Graphics" : (candidate->is_amd ? "AMD Radeon Graphics" : "Hardware GPU")) : gpu_name;
     result.hardware_available = true;

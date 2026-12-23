@@ -19,6 +19,7 @@ struct GpuDeviceInfo {
     std::string driver_name;      // e.g. "i915"
     std::string connector_name;   // e.g. "eDP-1"
     bool display_connected{false};
+    bool has_edp{false};
     bool is_intel{false};
     bool is_nvidia{false};
     bool is_amd{false};
@@ -27,7 +28,8 @@ struct GpuDeviceInfo {
 struct GraphicsProbeResult {
     RendererDecision decision{RendererDecision::Pixman};
     std::string selected_renderer{"pixman"};
-    std::string selected_card_node; // Set ONLY if Intel is verified with connected display; otherwise empty
+    std::string selected_card_node; // Set ONLY if primary GPU passes GLES2/GBM probe; otherwise empty
+    std::string drm_devices_env;    // Ordered WLR_DRM_DEVICES value (multi-GPU when GLES2, single card under Pixman)
     std::string reason;
     std::string egl_version;
     std::string gpu_name{"Software Rasterizer"};
@@ -65,6 +67,11 @@ public:
      * @param base_drm Path to DRM sysfs directory.
      * @return Authoritative graphics probe result.
      */
+    static std::string select_drm_devices(const std::vector<GpuDeviceInfo>& devices,
+                                          const GpuDeviceInfo& primary,
+                                          bool multi_gpu,
+                                          bool require_existing_nodes = true);
+
     static GraphicsProbeResult evaluate(const std::string& base_drm = "/sys/class/drm");
 };
 
