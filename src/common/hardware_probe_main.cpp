@@ -42,10 +42,6 @@ int main(int argc, char** argv) {
         }
         tinexus::log::info("[probe] Hardware GLES2 acceleration confirmed (EGL {}) - leaving WLR_RENDERER unset for native wlroots auto-detection", probe_result.egl_version);
     } else {
-        if (!probe_result.drm_devices_env.empty()) {
-            content += "WLR_DRM_DEVICES=" + probe_result.drm_devices_env + "\n";
-            tinexus::log::info("[probe] Bound Pixman single DRM device: {}", probe_result.drm_devices_env);
-        }
         tinexus::log::warn("[probe] Hardware pre-flight probe did not lock hardware: {}", probe_result.reason);
         tinexus::log::info("[probe] Leaving WLR_RENDERER unset for native wlroots compositor auto-detection");
     }
