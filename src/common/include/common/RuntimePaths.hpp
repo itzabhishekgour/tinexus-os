@@ -174,6 +174,13 @@ public:
     }
 
     /**
+     * @brief Path to the compositor runtime blur state file ("1" only when GLES2 Dual-Kawase init succeeded).
+     */
+    static inline std::string get_compositor_blur_state_path() noexcept {
+        return get_runtime_dir() + "/compositor_blur_active";
+    }
+
+    /**
      * @brief Opens a regular file atomically with O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC.
      */
     static inline int open_exclusive_file(const std::string& path,

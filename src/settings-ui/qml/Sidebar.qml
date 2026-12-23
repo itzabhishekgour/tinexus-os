@@ -25,17 +25,17 @@ Rectangle {
     property string searchText: ""
 
     property var navItems: [
-        { name: "Network",            papirusIcon: "network-wireless",            page: 3 },
-        { name: "Bluetooth",          papirusIcon: "bluetooth",                   page: 8 },
-        { name: "Sound",              papirusIcon: "preferences-desktop-sound",   page: 1 },
-        { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   page: 2 },
-        { name: "RestInTray",         papirusIcon: "user-desktop",                page: 10 },
-        { name: "Displays",           papirusIcon: "preferences-desktop-display", page: 0 },
-        { name: "Battery & Power",    papirusIcon: "battery-full-charged",        page: 4 },
-        { name: "Users & Accounts",   papirusIcon: "system-users",                page: 9 },
-        { name: "Keyboard",           papirusIcon: "preferences-desktop-keyboard",page: 5 },
-        { name: "Privacy & Security", papirusIcon: "preferences-system-privacy",  page: 6 },
-        { name: "General",            papirusIcon: "preferences-system",          page: 7 }
+        { name: "Network",            papirusIcon: "network-wireless",            fallbackIcon: "network-wireless-signal-excellent", page: 3 },
+        { name: "Bluetooth",          papirusIcon: "bluetooth",                   fallbackIcon: "bluetooth", page: 8 },
+        { name: "Sound",              papirusIcon: "preferences-desktop-sound",   fallbackIcon: "audio-volume-high", page: 1 },
+        { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   fallbackIcon: "display-brightness", page: 2 },
+        { name: "RestInTray",         papirusIcon: "user-desktop",                fallbackIcon: "user-desktop", page: 10 },
+        { name: "Displays",           papirusIcon: "preferences-desktop-display", fallbackIcon: "monitor-27in-16x9", page: 0 },
+        { name: "Battery & Power",    papirusIcon: "battery-full-charged",        fallbackIcon: "battery-level-100", page: 4 },
+        { name: "Users & Accounts",   papirusIcon: "system-users",                fallbackIcon: "system-users", page: 9 },
+        { name: "Keyboard",           papirusIcon: "preferences-desktop-keyboard",fallbackIcon: "input-keyboard", page: 5 },
+        { name: "Privacy & Security", papirusIcon: "preferences-system-privacy",  fallbackIcon: "polkit-shield-lock", page: 6 },
+        { name: "General",            papirusIcon: "preferences-system",          fallbackIcon: "preferences-system", page: 7 }
     ]
 
     // Flush integrated sidebar layout (matching modern desktop OS sidebar)
@@ -341,11 +341,19 @@ Rectangle {
                                     spacing: 9
 
                                     Image {
+                                        id: navIcon
                                         width: 19
                                         height: 19
+                                        property bool triedFallback: false
                                         source: "image://tinexus/" + modelData.papirusIcon
                                         sourceSize: Qt.size(19, 19)
                                         fillMode: Image.PreserveAspectFit
+                                        onStatusChanged: {
+                                            if (status === Image.Error && !triedFallback && modelData.fallbackIcon) {
+                                                triedFallback = true
+                                                source = "image://tinexus/" + modelData.fallbackIcon + "-symbolic?color=" + encodeURIComponent(navRowWrap.isSelected ? root.acc.btn_text : root.pal.textSecondary)
+                                            }
+                                        }
                                     }
 
                                     Text {

@@ -464,7 +464,7 @@ ScrollView {
                             }
 
                             Text {
-                                Layout.preferredWidth: 38
+                                Layout.preferredWidth: 46
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(brightnessSlider._liveValue) + "%"
                                 color: root.pal.textSecondary
@@ -541,8 +541,8 @@ ScrollView {
 
                             TinexusSlider {
                                 id: nightLightTempSlider
-                                width: colorCard.sliderWidth + 40
-                                Layout.preferredWidth: colorCard.sliderWidth + 40
+                                width: colorCard.sliderWidth
+                                Layout.preferredWidth: colorCard.sliderWidth
                                 from: 2700
                                 to: 6500
                                 stepSize: 100
@@ -563,8 +563,13 @@ ScrollView {
                                 }
                             }
 
+                            Item {
+                                Layout.preferredWidth: 15
+                                Layout.preferredHeight: 15
+                            }
+
                             Text {
-                                Layout.preferredWidth: 42
+                                Layout.preferredWidth: 46
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(nightLightTempSlider._liveValue) + "K"
                                 color: root.curNightLight ? root.pal.textPrimary : root.pal.textSecondary

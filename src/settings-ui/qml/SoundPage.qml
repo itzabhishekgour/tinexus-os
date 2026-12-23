@@ -218,8 +218,8 @@ ScrollView {
 
                             TinexusSlider {
                                 id: inputSlider
-                                width: pageColumn.sliderWidth + 23
-                                Layout.preferredWidth: pageColumn.sliderWidth + 23
+                                width: pageColumn.sliderWidth
+                                Layout.preferredWidth: pageColumn.sliderWidth
                                 from: 0
                                 to: 100
                                 value: root.curInVolume
@@ -227,6 +227,11 @@ ScrollView {
                                 onMoved: (val) => {
                                     if (typeof bridge !== "undefined") bridge.setInputVolume(Math.round(val))
                                 }
+                            }
+
+                            Item {
+                                Layout.preferredWidth: 15
+                                Layout.preferredHeight: 15
                             }
 
                             Text {

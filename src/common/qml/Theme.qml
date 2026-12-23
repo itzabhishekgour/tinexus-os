@@ -35,6 +35,7 @@ QtObject {
         borderSubtle:   Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.08),
         textPrimary:    "#1A1917",
         textSecondary:  "#5E5C56",
+        glassTextSecondary: "#2E2C28",
         textDisabled:   "#9A978F",
         hoverFill:      Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.045),
         pressedFill:    Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.085),
@@ -43,12 +44,17 @@ QtObject {
         glassTintHex:   "#F8F7F3",
         glassTint:      Qt.rgba(248 / 255.0, 247 / 255.0, 243 / 255.0, 0.84),
         glassBorder:    Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.11),
+        glassRowBg:     Qt.rgba(1.0, 1.0, 1.0, 0.56),
+        glassRowBorder: Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.12),
         ssdTitleBg:     "#EAE8E2",
         ssdTitleText:   "#1A1917",
         ssdDivider:     "#DEDCD5",
         success:        "#15803D",
         warning:        "#B45309",
-        error:          "#DC2626"
+        error:          "#DC2626",
+        shadowColor:    "#1A1917",
+        jellyHighlight: "#FFFFFF",
+        jellyKnobTop:   "#FAF9F6"
     })
 
     // ── Tinexus Dusk (Dark Mode — Warm Umber-Charcoal, Zero Blue Cast) ──
@@ -60,6 +66,7 @@ QtObject {
         borderSubtle:   Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.08),
         textPrimary:    "#F4F2ED",
         textSecondary:  "#9E9B93",
+        glassTextSecondary: "#ECEAE4",
         textDisabled:   "#5E5C56",
         hoverFill:      Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.055),
         pressedFill:    Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.095),
@@ -68,12 +75,17 @@ QtObject {
         glassTintHex:   "#1A1917",
         glassTint:      Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.82),
         glassBorder:    Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.11),
+        glassRowBg:     Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.08),
+        glassRowBorder: Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.12),
         ssdTitleBg:     "#22211E",
         ssdTitleText:   "#F4F2ED",
         ssdDivider:     "#33312D",
         success:        "#4ADE80",
         warning:        "#FBBF24",
-        error:          "#F87171"
+        error:          "#F87171",
+        shadowColor:    "#1A1917",
+        jellyHighlight: "#F4F2ED",
+        jellyKnobTop:   "#FAF9F6"
     })
 
     // ── 6-Swatch Tinexus Accent Palette (Default: Cobalt) ───────
@@ -164,6 +176,47 @@ QtObject {
             subtle:    "#F4F2ED14",
             focus:     "#4E88EB"
         }
+    })
+
+    // ── JellyFluid v1 Tokens (docs/JELLYFLUID.md) ───────────────
+    readonly property var jelly: ({
+        radiusPopup: 28,
+        radiusRow: 15,
+        pad: 13,
+        spaceSm: 8,
+        spaceMd: 13,
+        spaceLg: 21,
+        blurOpacityDark: 0.30,
+        blurOpacityLight: 0.36,
+        panelBlurOpacityDark: 0.55,
+        panelBlurOpacityLight: 0.65,
+        solidOpacityDark: 0.82,
+        solidOpacityLight: 0.86,
+        innerGlowAlpha: 0.08,
+        rimAccentAlpha: 0.30,
+        rimBottomDarkAlpha: 0.50,
+        shadowAccentMix: 0.35,
+        lightShadowAlphaScale: 0.55,
+        rimWidth: 1.2,
+        headerHeight: 28,
+        headerInsetX: 4,
+        headerIconGap: 8,
+        headerTitlePx: 14,
+        headerSubtitlePx: 11,
+        sliderValuePx: 13,
+        openOffsetPx: 13,
+        openDurationMs: 420,
+        pressInMs: 90,
+        pressReleaseMs: 600,
+        maxEdgeDeformPx: 6,
+        switchW: 52,
+        switchH: 32,
+        switchKnob: 26,
+        switchKnobPressed: 32,
+        switchTravelMs: 480,
+        switchSquashMs: 600,
+        sliderTrackH: 6,
+        sliderKnob: 21
     })
 
     // ── Radius Tokens ───────────────────────────────────────────

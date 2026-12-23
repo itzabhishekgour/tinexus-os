@@ -963,7 +963,26 @@ public:
 
         // Initialize Wayland Blur Protocol Manager (org_kde_kwin_blur_manager) + GLES2 Dual-Kawase pipelines
         BlurManager::instance().initialize(m_display);
-        BlurManager::instance().init_gl(m_wlr_renderer);
+        const bool gles2_blur_ready = BlurManager::instance().init_gl(m_wlr_renderer);
+        if (tinexus::common::RuntimePaths::ensure_runtime_dir()) {
+            const std::string blur_state_path =
+                tinexus::common::RuntimePaths::get_compositor_blur_state_path();
+            const std::string tmp_path = blur_state_path + ".tmp";
+            const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            if (fd >= 0) {
+                const char* val = gles2_blur_ready ? "1\n" : "0\n";
+                const ssize_t written = ::write(fd, val, 2);
+                ::fsync(fd);
+                ::close(fd);
+                if (written == 2) {
+                    std::error_code ec;
+                    std::filesystem::rename(tmp_path, blur_state_path, ec);
+                } else {
+                    std::error_code ec;
+                    std::filesystem::remove(tmp_path, ec);
+                }
+            }
+        }
 
         m_new_input_listener.notify = handle_new_input;
         wl_signal_add(&m_wlr_backend->events.new_input, &m_new_input_listener);
@@ -1376,6 +1395,11 @@ public:
                 m_lock_cover_rect = nullptr;
             }
             BlurManager::instance().shutdown();
+            {
+                std::error_code ec;
+                std::filesystem::remove(
+                    tinexus::common::RuntimePaths::get_compositor_blur_state_path(), ec);
+            }
 
             if (m_cursor_shake_timer) {
                 wl_event_source_remove(m_cursor_shake_timer);
@@ -2249,11 +2273,34 @@ public:
             else if (ns && (strcmp(ns, "dock-menu") == 0 || strcmp(ns, "dock-stacks") == 0)) cr = 14.0f;
             else if (ns && (strcmp(ns, "tinexus-launcher") == 0 || strcmp(ns, "launcher") == 0)) cr = 18.0f;
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
-            else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 14.0f;
+            else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 28.0f;
+            else if (ns && strcmp(ns, "tinexus-tray-popup") == 0) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 22.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
-            const uint32_t tint_hex = st ? st->tint : BlurManager::instance().config().tint;
+            const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);
+            const bool is_dock_ns_tint = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
+            const bool is_launcher_ns_tint = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
+            const bool is_notif_ns_tint = (ns && (strcmp(ns, "notifications") == 0 || strcmp(ns, "tinexus-notifications") == 0));
+            if (is_tray_popup_ns && !(st && st->has_custom_region)) {
+                // Full-screen overlay: never blur unless client sent a tight custom region
+                continue;
+            }
+            const bool has_tight_region = (st && st->has_custom_region) ||
+                                          (is_dock_ns_tint && m_has_dock_blur_rect) ||
+                                          (is_launcher_ns_tint && m_has_launcher_blur_rect);
+            if (is_notif_ns_tint && !has_tight_region) {
+                // Avoid accidental full-screen blur for notifications without a tight region
+                continue;
+            }
+            const bool clear_qml_owned_tint =
+                is_tray_popup_ns ||
+                (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0)) ||
+                ((is_dock_ns_tint || is_launcher_ns_tint || is_notif_ns_tint) && has_tight_region);
+
+            const uint32_t tint_hex = clear_qml_owned_tint
+                ? 0x00000000u
+                : (st ? st->tint : BlurManager::instance().config().tint);
             const int32_t radius = st ? st->radius : BlurManager::instance().config().radius;
             if (st && st->corner_radius > 0.0f) {
                 cr = st->corner_radius;

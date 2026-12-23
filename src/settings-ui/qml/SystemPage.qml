@@ -347,7 +347,7 @@ ScrollView {
                             }
 
                             Text {
-                                Layout.preferredWidth: 46
+                                Layout.preferredWidth: 58
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(screenTimeoutSlider._liveValue) + " min"
                                 color: root.pal.textSecondary
@@ -403,7 +403,7 @@ ScrollView {
                             }
 
                             Text {
-                                Layout.preferredWidth: 46
+                                Layout.preferredWidth: 58
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(sleepSlider._liveValue) + " min"
                                 color: root.pal.textSecondary
@@ -502,7 +502,7 @@ ScrollView {
                             }
 
                             Text {
-                                Layout.preferredWidth: 54
+                                Layout.preferredWidth: 58
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(clipSlider._liveValue) + " items"
                                 color: root.pal.textSecondary

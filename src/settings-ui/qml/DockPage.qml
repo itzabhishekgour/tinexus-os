@@ -260,7 +260,7 @@ ScrollView {
                             }
 
                             Text {
-                                Layout.preferredWidth: 40
+                                Layout.preferredWidth: 44
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(iconSizeSlider._liveValue) + " px"
                                 color: root.pal.textPrimary

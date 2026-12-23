@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// TinexusSlider.qml — JellyFluid v1 Slider (10px track, 28px knob, 1.4x0.86 drag)
+// Ref: docs/JELLYFLUID.md
+// ============================================================================
 import QtQuick
 import "."
 
 Item {
     id: root
     implicitWidth: 200
-    implicitHeight: 24
+    implicitHeight: 26
 
-    readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
+    readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
 
     property real from: 0
     property real to: 100
@@ -20,6 +24,8 @@ Item {
     property color gradientStart: "#F59E0B"
     property color gradientEnd: "#93C5FD"
     property bool showThumbWhenDisabled: true
+    property bool reducedMotion: Theme.motion.reducedMotion ||
+                                 (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
     property real _liveValue: value
     readonly property bool pressed: sliderMouse.pressed
 
@@ -52,20 +58,20 @@ Item {
         }
     }
 
-    // Groove
+    // 10px Groove
     Rectangle {
         id: track
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 6
-        radius: 3
+        height: Theme.jelly.sliderTrackH
+        radius: height * 0.5
         color: root.gradientTrack ? "transparent" : root.pal.borderHairline
 
         // Optional full-span horizontal gradient (used for Color Temperature)
         Rectangle {
             anchors.fill: parent
-            radius: 3
+            radius: parent.radius
             visible: root.gradientTrack
             gradient: Gradient {
                 orientation: Gradient.Horizontal
@@ -79,7 +85,7 @@ Item {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            radius: 3
+            radius: parent.radius
             visible: !root.gradientTrack
             width: {
                 var range = root.to - root.from
@@ -91,27 +97,78 @@ Item {
         }
     }
 
-    // Thumb with spring hover/press scale
+    // 28px Knob contact shadow (warm stone)
+    Rectangle {
+        visible: thumb.visible
+        width: thumb.width
+        height: thumb.height
+        radius: thumb.radius
+        x: thumb.x
+        y: thumb.y + 2
+        color: Qt.rgba(Qt.color(root.pal.shadowColor).r, Qt.color(root.pal.shadowColor).g, Qt.color(root.pal.shadowColor).b, root.isDark ? 0.30 : 0.16)
+        transform: Scale {
+            origin.x: thumb.width * 0.5
+            origin.y: thumb.height * 0.5
+            xScale: thumbScale.xScale
+            yScale: thumbScale.yScale
+        }
+    }
+
+    // 28px Knob — near-white top with light accent shade bottom, 1.4x0.86 drag squash
     Rectangle {
         id: thumb
         visible: root.enabled || root.showThumbWhenDisabled
-        width: 18
-        height: 18
-        radius: 9
+        width: Theme.jelly.sliderKnob
+        height: Theme.jelly.sliderKnob
+        radius: height * 0.5
         anchors.verticalCenter: parent.verticalCenter
-        scale: sliderMouse.pressed ? 1.16 : (sliderMouse.containsMouse ? 1.08 : 1.0)
-        Behavior on scale {
-            SpringAnimation { spring: 6.0; damping: 0.72; epsilon: 0.005 }
-        }
         x: {
             var range = root.to - root.from
             if (range <= 0) return 0
             var pct = Math.max(0, Math.min(1.0, (root._liveValue - root.from) / range))
             return pct * (root.width - width)
         }
-        color: "#ffffff"
-        border.color: root.pal.borderHairline
+        border.color: Qt.rgba(Qt.color(root.pal.shadowColor).r, Qt.color(root.pal.shadowColor).g, Qt.color(root.pal.shadowColor).b, 0.14)
         border.width: 1
+
+        gradient: Gradient {
+            orientation: Gradient.Vertical
+            GradientStop { position: 0.0; color: root.pal.jellyKnobTop }
+            GradientStop {
+                position: 1.0
+                color: Qt.rgba(
+                    Qt.color(root.pal.jellyKnobTop).r * 0.78 + Qt.color(root.acc.primary).r * 0.22,
+                    Qt.color(root.pal.jellyKnobTop).g * 0.78 + Qt.color(root.acc.primary).g * 0.22,
+                    Qt.color(root.pal.jellyKnobTop).b * 0.78 + Qt.color(root.acc.primary).b * 0.22,
+                    1.0
+                )
+            }
+        }
+
+        transform: Scale {
+            id: thumbScale
+            origin.x: thumb.width * 0.5
+            origin.y: thumb.height * 0.5
+            xScale: (!root.reducedMotion && sliderMouse.pressed) ? 1.40 : (sliderMouse.containsMouse && !root.reducedMotion ? 1.06 : 1.0)
+            yScale: (!root.reducedMotion && sliderMouse.pressed) ? 0.86 : (sliderMouse.containsMouse && !root.reducedMotion ? 1.06 : 1.0)
+
+            Behavior on xScale {
+                NumberAnimation {
+                    duration: root.reducedMotion ? 0 : (sliderMouse.pressed ? Theme.jelly.pressInMs : Theme.jelly.pressReleaseMs)
+                    easing.type: sliderMouse.pressed ? Easing.OutCubic : Easing.OutElastic
+                    easing.amplitude: 1.0
+                    easing.period: 0.40
+                }
+            }
+            Behavior on yScale {
+                NumberAnimation {
+                    duration: root.reducedMotion ? 0 : (sliderMouse.pressed ? Theme.jelly.pressInMs : Theme.jelly.pressReleaseMs)
+                    easing.type: sliderMouse.pressed ? Easing.OutCubic : Easing.OutElastic
+                    easing.amplitude: 1.0
+                    easing.period: 0.40
+                }
+            }
+        }
     }
 
     MouseArea {

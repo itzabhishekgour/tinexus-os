@@ -86,6 +86,7 @@ public:
             QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/48x48/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/scalable/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/apps"),
+            QStringLiteral("/usr/share/icons/Adwaita/symbolic/devices"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/places"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/legacy"),
             QStringLiteral("/usr/share/icons/Adwaita/symbolic/categories"),
