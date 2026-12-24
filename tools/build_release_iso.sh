@@ -1075,8 +1075,13 @@ EOF_SOF
         apt-get -o Dpkg::Use-Pty=false clean </dev/null
     rm -rf "$ROOTFS_DIR/var/cache/apt/archives"/*.deb "$ROOTFS_DIR/var/cache/apt/archives/partial"/*
 
-    # Clean up policy-rc.d and unmount virtual filesystems
+    # Clean up policy-rc.d, remove build-host /etc/resolv.conf copy, and unmount virtual filesystems
     rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+    rm -f "$ROOTFS_DIR/etc/resolv.conf"
+    if [ -e "$ROOTFS_DIR/etc/resolv.conf" ] || [ -L "$ROOTFS_DIR/etc/resolv.conf" ]; then
+        fatal "Build-host /etc/resolv.conf was not removed from rootfs!"
+    fi
+    info "Removed build-host /etc/resolv.conf from rootfs (managed by NetworkManager at runtime)."
     local rem_debs
     rem_debs="$(find "$ROOTFS_DIR/var/cache/apt/archives" -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l)"
     info "Cleaned rootfs apt archive cache (remaining .debs: $rem_debs)."
