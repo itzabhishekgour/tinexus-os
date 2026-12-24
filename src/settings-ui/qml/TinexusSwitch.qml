@@ -15,6 +15,7 @@ Item {
 
     property bool checked: false
     property bool enabled: true
+    property bool optimisticToggle: true
     property bool reducedMotion: Theme.motion.reducedMotion ||
                                  (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
     signal toggled(bool checked)
@@ -136,8 +137,11 @@ Item {
         enabled: root.enabled
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: {
-            root.checked = !root.checked
-            root.toggled(root.checked)
+            var next = !root.checked
+            if (root.optimisticToggle) {
+                root.checked = next
+            }
+            root.toggled(next)
         }
     }
 }

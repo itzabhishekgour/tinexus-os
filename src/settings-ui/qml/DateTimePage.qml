@@ -258,7 +258,9 @@ ScrollView {
                     subtitle: "Synchronize clock with network time servers (requires administrator approval)"
 
                     TinexusSwitch {
+                        id: autoTimeSwitch
                         checked: root.autoTime
+                        optimisticToggle: false
                         enabled: (typeof bridge !== "undefined") ? bridge.canNtp : true
                         onToggled: (v) => {
                             if (typeof bridge !== "undefined") bridge.setAutomaticTime(v)

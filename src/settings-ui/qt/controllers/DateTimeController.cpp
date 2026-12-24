@@ -326,8 +326,11 @@ void DateTimeController::setAutomaticTime(bool enabled) {
         if (reply.isError()) {
             const QString err = friendlyDbusError(reply.error(),
                 QStringLiteral("Failed to update automatic time setting."));
+            m_syncError = err;
+            emit syncStateChanged();
             emit toastRequested(err, true);
             refreshTimedateProperties();
+            emit stateChanged();
             return;
         }
         m_automaticTime = enabled;
