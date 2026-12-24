@@ -947,6 +947,17 @@ public:
             m_xwayland_new_surface.notify = handle_xwayland_new_surface;
             wl_signal_add(&m_xwayland->events.new_surface, &m_xwayland_new_surface);
 
+            m_xwayland_destroy.notify = handle_xwayland_destroy_event;
+            wl_signal_add(&m_xwayland->events.destroy, &m_xwayland_destroy);
+
+            if (m_xwayland->server) {
+                m_xwayland_server_start.notify = handle_xwayland_server_start;
+                wl_signal_add(&m_xwayland->server->events.start, &m_xwayland_server_start);
+
+                m_xwayland_server_destroy.notify = handle_xwayland_server_destroy;
+                wl_signal_add(&m_xwayland->server->events.destroy, &m_xwayland_server_destroy);
+            }
+
             if (m_xwayland->display_name) {
                 propagate_display_env(m_xwayland->display_name);
                 log::info("[Backend] XWayland initialized in lazy mode on DISPLAY={}", m_xwayland->display_name);
@@ -1306,6 +1317,9 @@ public:
             if (m_xwayland) {
                 if (m_xwayland_ready.link.next) { wl_list_remove(&m_xwayland_ready.link); m_xwayland_ready.link.next = nullptr; }
                 if (m_xwayland_new_surface.link.next) { wl_list_remove(&m_xwayland_new_surface.link); m_xwayland_new_surface.link.next = nullptr; }
+                if (m_xwayland_destroy.link.next) { wl_list_remove(&m_xwayland_destroy.link); m_xwayland_destroy.link.next = nullptr; }
+                if (m_xwayland_server_start.link.next) { wl_list_remove(&m_xwayland_server_start.link); m_xwayland_server_start.link.next = nullptr; }
+                if (m_xwayland_server_destroy.link.next) { wl_list_remove(&m_xwayland_server_destroy.link); m_xwayland_server_destroy.link.next = nullptr; }
                 for (auto& w : m_xwayland_surfaces) {
                     if (!w) continue;
                     if (w->surface_id != 0) {
@@ -1347,6 +1361,7 @@ public:
                 wlr_xwayland_destroy(m_xwayland);
                 m_xwayland = nullptr;
                 m_xwayland_is_ready = false;
+                m_last_xwayland_workareas.clear();
             }
 
             TinexusDecorationManager::instance().shutdown();
@@ -2711,8 +2726,12 @@ private:
     struct wlr_xdg_shell* m_xdg_shell{nullptr};
     struct wlr_xwayland* m_xwayland{nullptr};
     bool m_xwayland_is_ready{false};
+    std::vector<struct wlr_box> m_last_xwayland_workareas;
     struct wl_listener m_xwayland_ready{};
     struct wl_listener m_xwayland_new_surface{};
+    struct wl_listener m_xwayland_destroy{};
+    struct wl_listener m_xwayland_server_start{};
+    struct wl_listener m_xwayland_server_destroy{};
 
     struct wlr_scene* m_scene{nullptr};
     struct wlr_scene_output_layout* m_scene_output_layout{nullptr};
@@ -7153,6 +7172,20 @@ private:
 
     void update_xwayland_workareas() {
         if (!m_xwayland || !m_xwayland_is_ready) return;
+        // Guard against lazy Xwayland exit/crash: wlroots destroys xwm on
+        // WL_EVENT_HANGUP/WL_EVENT_ERROR and sets xwayland->xwm = NULL without
+        // emitting server->events.destroy, and wlr_xwayland_set_workareas()
+        // dereferences xwm unconditionally.
+        if (!m_xwayland->xwm) {
+            m_xwayland_is_ready = false;
+            m_last_xwayland_workareas.clear();
+            return;
+        }
+        if (!wlr_xwayland_get_xwm_connection(m_xwayland)) {
+            m_xwayland_is_ready = false;
+            m_last_xwayland_workareas.clear();
+            return;
+        }
         std::vector<struct wlr_box> boxes;
         boxes.reserve(m_outputs.size());
         for (const auto& o : m_outputs) {
@@ -7164,9 +7197,18 @@ private:
                 boxes.push_back(wlr_box{wa.x, wa.y, wa.width, wa.height});
             }
         }
-        if (!boxes.empty()) {
-            wlr_xwayland_set_workareas(m_xwayland, boxes.data(), boxes.size());
+        if (boxes.empty()) return;
+        bool unchanged = (boxes.size() == m_last_xwayland_workareas.size());
+        for (size_t i = 0; unchanged && i < boxes.size(); ++i) {
+            const auto& a = boxes[i];
+            const auto& b = m_last_xwayland_workareas[i];
+            if (a.x != b.x || a.y != b.y || a.width != b.width || a.height != b.height) {
+                unchanged = false;
+            }
         }
+        if (unchanged) return;
+        wlr_xwayland_set_workareas(m_xwayland, boxes.data(), boxes.size());
+        m_last_xwayland_workareas = std::move(boxes);
     }
 
     void elevate_window_node(struct wlr_scene_tree* scene_tree) {
@@ -9773,6 +9815,56 @@ private:
         }
     }
 
+    static void handle_xwayland_server_start(struct wl_listener* listener, void* /*data*/) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_xwayland_server_start);
+        self->m_xwayland_is_ready = false;
+        self->m_last_xwayland_workareas.clear();
+        log::info("[XWayland] Server starting; cleared readiness state.");
+    }
+
+    static void handle_xwayland_server_destroy(struct wl_listener* listener, void* /*data*/) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_xwayland_server_destroy);
+        if (self->m_xwayland_server_start.link.next) {
+            wl_list_remove(&self->m_xwayland_server_start.link);
+            self->m_xwayland_server_start.link.next = nullptr;
+        }
+        if (self->m_xwayland_server_destroy.link.next) {
+            wl_list_remove(&self->m_xwayland_server_destroy.link);
+            self->m_xwayland_server_destroy.link.next = nullptr;
+        }
+        self->m_xwayland_is_ready = false;
+        self->m_last_xwayland_workareas.clear();
+        log::info("[XWayland] Server destroyed; cleared readiness state.");
+    }
+
+    static void handle_xwayland_destroy_event(struct wl_listener* listener, void* /*data*/) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_xwayland_destroy);
+        if (self->m_xwayland_ready.link.next) {
+            wl_list_remove(&self->m_xwayland_ready.link);
+            self->m_xwayland_ready.link.next = nullptr;
+        }
+        if (self->m_xwayland_new_surface.link.next) {
+            wl_list_remove(&self->m_xwayland_new_surface.link);
+            self->m_xwayland_new_surface.link.next = nullptr;
+        }
+        if (self->m_xwayland_destroy.link.next) {
+            wl_list_remove(&self->m_xwayland_destroy.link);
+            self->m_xwayland_destroy.link.next = nullptr;
+        }
+        if (self->m_xwayland_server_start.link.next) {
+            wl_list_remove(&self->m_xwayland_server_start.link);
+            self->m_xwayland_server_start.link.next = nullptr;
+        }
+        if (self->m_xwayland_server_destroy.link.next) {
+            wl_list_remove(&self->m_xwayland_server_destroy.link);
+            self->m_xwayland_server_destroy.link.next = nullptr;
+        }
+        self->m_xwayland_is_ready = false;
+        self->m_last_xwayland_workareas.clear();
+        self->m_xwayland = nullptr;
+        log::info("[XWayland] XWayland destroyed.");
+    }
+
     static void handle_xwayland_ready(struct wl_listener* listener, void* /*data*/) {
         WlrootsBackend* self = wl_container_of(listener, self, m_xwayland_ready);
         const char* disp = self->m_xwayland ? self->m_xwayland->display_name : nullptr;
@@ -9782,6 +9874,7 @@ private:
         }
         if (self->m_xwayland) {
             self->m_xwayland_is_ready = true;
+            self->m_last_xwayland_workareas.clear();
             if (self->m_seat) {
                 wlr_xwayland_set_seat(self->m_xwayland, self->m_seat);
                 log::info("[XWayland] Bound seat0 to XWayland for clipboard & selection sync.");
