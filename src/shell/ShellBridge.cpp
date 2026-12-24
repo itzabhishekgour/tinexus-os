@@ -3402,6 +3402,9 @@ void ShellBridge::onIpcdReadyRead() {
                 emit thumbRevsChanged();
             }
             if (m_alttabVisible != nextVisible || m_alttabIndex != nextIndex || m_alttabEntries != nextEntries) {
+                tinexus::log::info("[AltTab-Shell] IPC state visible={} index={} entries={} (prev visible={} entries={})",
+                                   nextVisible, nextIndex, nextEntries.size(),
+                                   m_alttabVisible, m_alttabEntries.size());
                 m_alttabVisible = nextVisible;
                 m_alttabIndex = nextIndex;
                 m_alttabEntries = std::move(nextEntries);

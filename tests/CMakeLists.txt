@@ -47,6 +47,21 @@ target_link_libraries(unit_test_resize_hit_test PRIVATE
 
 add_test(NAME unit_test_resize_hit_test COMMAND unit_test_resize_hit_test)
 
+add_executable(unit_test_alttab_snapshot
+    unit/test_alttab_snapshot.cpp
+)
+
+target_include_directories(unit_test_alttab_snapshot PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/window/include
+)
+
+target_link_libraries(unit_test_alttab_snapshot PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_alttab_snapshot COMMAND unit_test_alttab_snapshot)
+
 
 add_executable(unit_test_wifi_contracts
     unit/test_wifi_backend_contracts.cpp

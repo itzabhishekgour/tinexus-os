@@ -41,19 +41,35 @@ Window {
         }
     }
 
-    onVisibleChanged: syncBackdropBlur()
+    onVisibleChanged: {
+        console.info("[AltTab-QML] visibleChanged visible=" + visible
+                     + " hudOpen=" + hudOpen
+                     + " fadeOpacity=" + fadeOpacity.toFixed(3)
+                     + " itemCount=" + itemCount);
+        syncBackdropBlur();
+    }
     onWidthChanged: syncBackdropBlur()
     onHeightChanged: syncBackdropBlur()
     onCardWidthChanged: syncBackdropBlur()
     onCardHeightChanged: syncBackdropBlur()
 
     onHudOpenChanged: {
+        console.info("[AltTab-QML] hudOpenChanged hudOpen=" + hudOpen
+                     + " visible=" + visible
+                     + " fadeOpacity=" + fadeOpacity.toFixed(3)
+                     + " itemCount=" + itemCount);
         if (hudOpen) {
             closeAnim.stop();
             openAnim.restart();
-        } else if (fadeOpacity > 0.01) {
+        } else {
             openAnim.stop();
-            closeAnim.restart();
+            if (fadeOpacity > 0.01) {
+                closeAnim.restart();
+            } else {
+                closeAnim.stop();
+                fadeOpacity = 0.0;
+                animScale = 0.95;
+            }
         }
         syncBackdropBlur();
     }
@@ -75,6 +91,13 @@ Window {
             damping: 0.88
             epsilon: 0.001
         }
+        onFinished: {
+            if (!hudWindow.hudOpen) {
+                hudWindow.fadeOpacity = 0.0;
+                hudWindow.animScale = 0.95;
+                hudWindow.syncBackdropBlur();
+            }
+        }
     }
 
     ParallelAnimation {
@@ -92,6 +115,16 @@ Window {
             to: 0.95
             duration: 95
             easing.type: Easing.InCubic
+        }
+        onFinished: {
+            console.info("[AltTab-QML] closeAnim.onFinished hudOpen=" + hudWindow.hudOpen
+                         + " fadeOpacity=" + hudWindow.fadeOpacity.toFixed(3)
+                         + " visible=" + hudWindow.visible);
+            if (!hudWindow.hudOpen) {
+                hudWindow.fadeOpacity = 0.0;
+                hudWindow.animScale = 0.95;
+                hudWindow.syncBackdropBlur();
+            }
         }
     }
 

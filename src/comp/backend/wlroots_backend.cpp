@@ -83,6 +83,7 @@ extern "C" {
 #include "comp/focus/focus_manager.hpp"
 #include "comp/server/server.hpp"
 #include "comp/window/window_state.hpp"
+#include "comp/window/alttab_snapshot.hpp"
 #include "comp/window/resize_hit_test.hpp"
 #include "comp/window/decoration_manager.hpp"
 #include "comp/window/decoration_assets.hpp"
@@ -4758,7 +4759,10 @@ private:
     void remove_focus_mru(WindowWrapperBase* w) noexcept {
         if (!w) return;
         std::erase(m_focus_mru, w);
-        std::erase(m_alttab_snapshot, w);
+        if (tinexus::comp::remove_from_alttab_snapshot(m_alttab_snapshot, m_alttab_index, w) &&
+            !m_shutting_down) {
+            broadcast_alttab_state(!m_alttab_snapshot.empty());
+        }
     }
 
     bool is_window_eligible_for_alttab(WindowWrapperBase* base) const noexcept {
@@ -4865,6 +4869,9 @@ private:
             std::strncpy(pld.entries[i].app_id, app_id.c_str(), sizeof(pld.entries[i].app_id) - 1);
             std::strncpy(pld.entries[i].title, title.c_str(), sizeof(pld.entries[i].title) - 1);
         }
+        log::info("[AltTab-Comp] broadcast visible={} count={} active_index={} locked={} snapshot_size={}",
+                  static_cast<int>(pld.visible), static_cast<int>(pld.count),
+                  static_cast<int>(pld.active_index), m_is_locked, m_alttab_snapshot.size());
         TinexusServer::instance()->notify_alttab_state(pld);
     }
 
