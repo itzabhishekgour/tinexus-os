@@ -128,6 +128,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool alttabVisible READ alttabVisible NOTIFY alttabChanged)
     Q_PROPERTY(int alttabIndex READ alttabIndex NOTIFY alttabChanged)
     Q_PROPERTY(QVariantList alttabEntries READ alttabEntries NOTIFY alttabChanged)
+    Q_PROPERTY(int alttabTotalCount READ alttabTotalCount NOTIFY alttabChanged)
+    Q_PROPERTY(QString alttabStyle READ alttabStyle NOTIFY appearanceChanged)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
@@ -333,6 +335,8 @@ public slots:
     bool alttabVisible() const { return m_alttabVisible; }
     int alttabIndex() const { return m_alttabIndex; }
     QVariantList alttabEntries() const { return m_alttabEntries; }
+    int alttabTotalCount() const { return m_alttabTotalCount; }
+    QString alttabStyle() const { return m_alttabStyle; }
 
 signals:
     void appearanceChanged();
@@ -525,6 +529,8 @@ private:
     QString m_wallpaperPath;
     bool    m_alttabVisible{false};
     int     m_alttabIndex{0};
+    int     m_alttabTotalCount{0};
+    QString m_alttabStyle{QStringLiteral("grid")};
     QVariantList m_alttabEntries;
     int     m_idleWifiTicks{0};
     bool    m_warnedLow20{false};

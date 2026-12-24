@@ -680,6 +680,104 @@ void TinexusServer::close_ipc_connection() noexcept {
         ::close(m_ipc_socket);
         m_ipc_socket = -1;
     }
+    m_ipc_write_buf.clear();
+    m_ipc_write_offset = 0;
+    m_ipc_writable_armed = false;
+}
+
+void TinexusServer::update_ipc_event_mask() noexcept {
+    if (!m_ipc_source) return;
+    const bool want_writable = (m_ipc_write_offset < m_ipc_write_buf.size());
+    if (want_writable == m_ipc_writable_armed) return;
+    const uint32_t mask = WL_EVENT_READABLE | (want_writable ? WL_EVENT_WRITABLE : 0);
+    wl_event_source_fd_update(m_ipc_source, mask);
+    m_ipc_writable_armed = want_writable;
+}
+
+void TinexusServer::flush_ipc_write_queue() noexcept {
+    if (m_ipc_socket < 0) return;
+    while (m_ipc_write_offset < m_ipc_write_buf.size()) {
+        const size_t remaining = m_ipc_write_buf.size() - m_ipc_write_offset;
+        const ssize_t sent = ::send(m_ipc_socket,
+                                    m_ipc_write_buf.data() + m_ipc_write_offset,
+                                    remaining, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (sent > 0) {
+            m_ipc_write_offset += static_cast<size_t>(sent);
+        } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            break;
+        } else if (sent < 0 && errno == EINTR) {
+            continue;
+        } else {
+            log::warn("[Server] IPC write failed (errno={}) — closing and scheduling reconnect", errno);
+            close_ipc_connection();
+            schedule_ipc_reconnect();
+            return;
+        }
+    }
+    if (m_ipc_write_offset >= m_ipc_write_buf.size()) {
+        m_ipc_write_buf.clear();
+        m_ipc_write_offset = 0;
+    } else if (m_ipc_write_offset > 65536) {
+        m_ipc_write_buf.erase(m_ipc_write_buf.begin(),
+                              m_ipc_write_buf.begin() + static_cast<ptrdiff_t>(m_ipc_write_offset));
+        m_ipc_write_offset = 0;
+    }
+    update_ipc_event_mask();
+}
+
+bool TinexusServer::queue_ipc_bytes(const void* data, size_t len) noexcept {
+    if (m_ipc_socket < 0 || !data || len == 0) return false;
+    static constexpr size_t kMaxQueuedBytes = 1024u * 1024u;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+
+    // If queue is empty, attempt direct non-blocking send first to avoid buffering on the common path.
+    if (m_ipc_write_offset >= m_ipc_write_buf.size()) {
+        size_t sent_total = 0;
+        while (sent_total < len) {
+            const ssize_t sent = ::send(m_ipc_socket, bytes + sent_total, len - sent_total,
+                                        MSG_NOSIGNAL | MSG_DONTWAIT);
+            if (sent > 0) {
+                sent_total += static_cast<size_t>(sent);
+            } else if (sent < 0 && errno == EINTR) {
+                continue;
+            } else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                break;
+            } else {
+                log::warn("[Server] IPC send failed (errno={}) — closing and scheduling reconnect", errno);
+                close_ipc_connection();
+                schedule_ipc_reconnect();
+                return false;
+            }
+        }
+        if (sent_total == len) {
+            return true;
+        }
+        // Preserve framing by queueing the exact unsent remainder in order.
+        const size_t rem = len - sent_total;
+        if (rem > kMaxQueuedBytes) {
+            log::warn("[Server] IPC frame ({} bytes) exceeds queue cap; dropping", len);
+            return false;
+        }
+        m_ipc_write_buf.assign(bytes + sent_total, bytes + len);
+        m_ipc_write_offset = 0;
+        update_ipc_event_mask();
+        return true;
+    }
+
+    const size_t queued = m_ipc_write_buf.size() - m_ipc_write_offset;
+    if (queued + len > kMaxQueuedBytes) {
+        // Attempt a flush first, then reject if still full to preserve framing & bound memory.
+        flush_ipc_write_queue();
+        const size_t queued_after = m_ipc_write_buf.size() - m_ipc_write_offset;
+        if (queued_after + len > kMaxQueuedBytes) {
+            log::warn("[Server] IPC write queue full ({} bytes) — dropping frame ({} bytes)",
+                      queued_after, len);
+            return false;
+        }
+    }
+    m_ipc_write_buf.insert(m_ipc_write_buf.end(), bytes, bytes + len);
+    update_ipc_event_mask();
+    return true;
 }
 
 void TinexusServer::schedule_ipc_reconnect() noexcept {
@@ -743,7 +841,7 @@ void TinexusServer::setup_ipc_connection() {
                 msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC);
                 msg.hdr.payload_len = sizeof(msg.topic);
                 msg.topic = t;
-                send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+                queue_ipc_bytes(&msg, sizeof(msg));
             }
             notify_window_thumb_shm_info();
             notify_workspace_state();
@@ -768,6 +866,12 @@ int TinexusServer::handle_ipc_fd(int fd, uint32_t mask, void* data) {
     }
     if (!srv) {
         return 0;
+    }
+    if (mask & WL_EVENT_WRITABLE) {
+        srv->flush_ipc_write_queue();
+        if (!(mask & WL_EVENT_READABLE)) {
+            return 1;
+        }
     }
     
     tinexus::ipcd::protocol::Header hdr;
@@ -956,7 +1060,7 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
             msg.hdr.payload_len = sizeof(msg.pld);
             snprintf(msg.pld.app_id, sizeof(msg.pld.app_id), "%s", p->app_id);
             msg.pld.is_focused = 1;
-            send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+            queue_ipc_bytes(&msg, sizeof(msg));
         }
     }
 }
@@ -973,7 +1077,7 @@ void TinexusServer::notify_window_minimized(const std::string& app_id) {
         msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_NOTIFY_MINIMIZED);
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 
@@ -989,7 +1093,7 @@ void TinexusServer::notify_window_restored(const std::string& app_id) {
         msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_NOTIFY_RESTORED);
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 
@@ -1005,7 +1109,7 @@ void TinexusServer::notify_app_started(const std::string& app_id) {
         msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_NOTIFY_APP_STARTED);
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 
@@ -1021,7 +1125,7 @@ void TinexusServer::notify_app_closed(const std::string& app_id) {
         msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_NOTIFY_APP_CLOSED);
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 
@@ -1038,7 +1142,7 @@ void TinexusServer::notify_app_focus_changed(const std::string& app_id, uint8_t 
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
         msg.pld.is_focused = is_focused;
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 
@@ -1058,7 +1162,7 @@ void TinexusServer::notify_focused_window(const std::string& app_id, const std::
         std::strncpy(msg.pld.title, title.c_str(), sizeof(msg.pld.title) - 1);
         msg.pld.is_focused = is_focused ? 1 : 0;
         msg.pld.is_fullscreen = is_fullscreen ? 1 : 0;
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
     notify_workspace_windows_state();
 }
@@ -1083,7 +1187,7 @@ void TinexusServer::notify_window_thumb_shm_info() {
     msg.hdr.payload_len = sizeof(msg.pld);
     std::strncpy(msg.pld.shm_name, shm_name.c_str(), sizeof(msg.pld.shm_name) - 1);
     msg.pld.slot_count = 24;
-    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&msg, sizeof(msg));
 }
 
 void TinexusServer::notify_workspace_windows_state() {
@@ -1104,7 +1208,7 @@ void TinexusServer::notify_workspace_windows_state() {
     msg.hdr.payload_len = sizeof(msg.pld);
 
     m_backend->fill_workspace_windows_payload(msg.pld);
-    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&msg, sizeof(msg));
 }
 
 void TinexusServer::notify_workspace_state() {
@@ -1142,7 +1246,7 @@ void TinexusServer::notify_workspace_state() {
         std::snprintf(msg.pld.label, sizeof(msg.pld.label), "Desktop %u", msg.pld.active_id);
     }
 
-    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&msg, sizeof(msg));
     notify_workspace_windows_state();
 }
 
@@ -1167,8 +1271,28 @@ void TinexusServer::notify_alttab_state(const tinexus::ipcd::protocol::AltTabSta
     msg.hdr.payload_len = sizeof(msg.pld);
     msg.pld = state;
 
-    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&msg, sizeof(msg));
     notify_workspace_windows_state();
+}
+
+void TinexusServer::notify_alttab_thumb_revs(const tinexus::ipcd::protocol::AltTabThumbRevsPayload& revs) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::AltTabThumbRevsPayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld = revs;
+
+    queue_ipc_bytes(&msg, sizeof(msg));
 }
 
 void TinexusServer::send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType msg_type) {
@@ -1183,7 +1307,7 @@ void TinexusServer::send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessa
     hdr.msg_type = static_cast<uint16_t>(msg_type);
     hdr.payload_len = 0;
 
-    send(m_ipc_socket, &hdr, sizeof(hdr), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&hdr, sizeof(hdr));
 }
 
 void TinexusServer::notify_power_dialog_requested() {
@@ -1213,7 +1337,7 @@ void TinexusServer::notify_app_grid_gesture(uint8_t action) {
     msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION);
     msg.hdr.payload_len = sizeof(msg.pld);
     msg.pld.action = action;
-    send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+    queue_ipc_bytes(&msg, sizeof(msg));
 }
 
 void TinexusServer::query_dock_icon_position(const std::string& app_id) {
@@ -1229,7 +1353,7 @@ void TinexusServer::query_dock_icon_position(const std::string& app_id) {
         msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_QUERY_ICON_POSITION);
         msg.hdr.payload_len = sizeof(msg.pld);
         strncpy(msg.pld.app_id, app_id.c_str(), sizeof(msg.pld.app_id) - 1);
-        send(m_ipc_socket, &msg, sizeof(msg), MSG_NOSIGNAL | MSG_DONTWAIT);
+        queue_ipc_bytes(&msg, sizeof(msg));
     }
 }
 

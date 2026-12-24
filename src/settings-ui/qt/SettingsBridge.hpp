@@ -72,6 +72,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
+    Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
@@ -250,6 +251,7 @@ public:
     bool darkMode() const { return m_personalization->darkMode(); }
     int fontSizeIndex() const { return m_personalization->fontSizeIndex(); }
     double fontScale() const { return m_personalization->fontScale(); }
+    QString alttabStyle() const { return m_personalization->alttabStyle(); }
     int selectedWallpaperIndex() const { return m_personalization->selectedWallpaperIndex(); }
     QVariantList wallpapers() const { return m_personalization->wallpapers(); }
     bool wallpaperPickerOpen() const { return m_personalization->wallpaperPickerOpen(); }
@@ -415,6 +417,7 @@ public slots:
     void setAccentIndex(int index) { m_personalization->setAccentIndex(index); }
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
     void setFontSizeIndex(int index) { m_personalization->setFontSizeIndex(index); }
+    void setAlttabStyle(const QString& style) { m_personalization->setAlttabStyle(style); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
     void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
     void pickWallpaperFile() { m_personalization->pickWallpaperFile(); }
@@ -563,6 +566,7 @@ signals:
     void accentColorChanged();
     void themeModeChanged();
     void fontSizeIndexChanged();
+    void alttabStyleChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
     void wallpaperPickerChanged();

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// AltTabHudWindow.qml — Floating Glass Window Card Alt+Tab Switcher HUD
-// Zero fullscreen dim/blur scrim; supports Alt+Tab, Shift+Tab, Left/Right/Esc
+// AltTabHudWindow.qml — Dual-Style Window Switcher ("Live grid" & "Jelly stage")
+// Supports up to 32 windows (+overflow indicator), live SHM previews with icon
+// fallback, single OS hover close control, zero panel wobble, and deterministic
+// open/close animation cancellation.
 // ============================================================================
 import QtQuick
 import QtQuick.Window
@@ -10,16 +12,69 @@ import "../../common/qml"
 Window {
     id: hudWindow
 
-    readonly property int itemCount: (typeof bridge !== "undefined" && bridge && bridge.alttabEntries) ? Math.min(8, bridge.alttabEntries.length) : 0
-    readonly property int tileSpacing: 12
-    readonly property int maxTileW: Math.max(112, Math.floor((Math.min(width, 1600) - 100 - Math.max(0, itemCount - 1) * tileSpacing) / Math.max(1, itemCount)))
-    readonly property int tileW: Math.min(itemCount <= 5 ? 196 : 156, maxTileW)
-    readonly property int tileH: 132
-    readonly property int cardWidth: Math.max(360, itemCount * tileW + Math.max(0, itemCount - 1) * tileSpacing + 40)
-    readonly property int cardHeight: 216
+    readonly property var entries: (typeof bridge !== "undefined" && bridge && bridge.alttabEntries) ? bridge.alttabEntries : []
+    readonly property int itemCount: Math.min(32, entries.length)
+    readonly property int totalCount: (typeof bridge !== "undefined" && bridge && bridge.alttabTotalCount > itemCount)
+                                      ? bridge.alttabTotalCount : itemCount
+    readonly property int overflowCount: Math.max(0, totalCount - itemCount)
+    readonly property int activeIndex: (typeof bridge !== "undefined" && bridge && itemCount > 0)
+                                       ? Math.max(0, Math.min(itemCount - 1, bridge.alttabIndex)) : 0
+    readonly property string activeStyle: (typeof bridge !== "undefined" && bridge && bridge.alttabStyle === "stage")
+                                          ? "stage" : "grid"
+    readonly property bool isStage: activeStyle === "stage"
     readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0)
+    readonly property bool reducedMotion: (typeof bridge !== "undefined" && bridge && bridge.reducedMotion) ? true : false
+
+    // Allows test harnesses to preview hover close button cleanly without synthetic mouse warp
+    property int debugHoverIndex: -1
+
+    // ── Grid metrics ────────────────────────────────────────────────────────
+    readonly property int gridGap: 12
+    readonly property int gridPad: 20
+    readonly property int headerH: 26
+    readonly property int footerH: 30
+    readonly property int maxPanelW: Math.max(400, Math.min(width - 64, 1280))
+    readonly property int maxPanelH: Math.max(260, Math.min(height - 96, 680))
+    readonly property int gridCols: {
+        if (itemCount <= 1) return 1;
+        if (itemCount <= 4) return itemCount;
+        if (itemCount === 5) return (maxPanelW >= 960) ? 5 : 3;
+        if (itemCount <= 6) return 3;
+        if (itemCount <= 8) return 4;
+        if (itemCount <= 9) return 3;
+        return 5;
+    }
+    readonly property int gridRows: Math.max(1, Math.ceil(itemCount / Math.max(1, gridCols)))
+    readonly property int gridTileW: {
+        const avail = maxPanelW - gridPad * 2 - Math.max(0, gridCols - 1) * gridGap;
+        const cap = (gridCols <= 3) ? 248 : ((gridCols === 4) ? 216 : 196);
+        return Math.max(136, Math.min(cap, Math.floor(avail / Math.max(1, gridCols))));
+    }
+    readonly property int gridTileH: Math.round(gridTileW * 0.66)
+    readonly property int gridContentW: gridCols * gridTileW + Math.max(0, gridCols - 1) * gridGap
+    readonly property int gridContentH: gridRows * gridTileH + Math.max(0, gridRows - 1) * gridGap
+    readonly property int gridViewportMaxH: maxPanelH - gridPad * 2 - headerH - footerH - 16
+    readonly property int gridViewportH: Math.min(gridContentH, Math.max(140, gridViewportMaxH))
+    readonly property int gridCardWidth: Math.max(400, Math.min(maxPanelW, gridContentW + gridPad * 2))
+    readonly property int gridCardHeight: Math.min(maxPanelH, gridViewportH + gridPad * 2 + headerH + footerH + 16)
+
+    // ── Jelly stage metrics ─────────────────────────────────────────────────
+    readonly property int stagePad: 22
+    readonly property int stageCenterW: Math.min(344, Math.max(248, Math.floor(maxPanelW * 0.34)))
+    readonly property int stageCenterH: Math.round(stageCenterW * 0.64)
+    readonly property int stageViewportH: stageCenterH + 28
+    readonly property int stageStripH: 48
+    readonly property int stageCardWidth: {
+        const base = (itemCount <= 1) ? (stageCenterW + 100)
+                   : (itemCount === 2 ? (stageCenterW + 250) : Math.min(maxPanelW, 920));
+        return Math.max(420, Math.min(maxPanelW, base));
+    }
+    readonly property int stageCardHeight: Math.min(maxPanelH, stagePad * 2 + stageViewportH + stageStripH + footerH + 12)
+
+    readonly property int cardWidth: isStage ? stageCardWidth : gridCardWidth
+    readonly property int cardHeight: isStage ? stageCardHeight : gridCardHeight
 
     width: Screen.width > 0 ? Screen.width : 1920
     height: Screen.height > 0 ? Screen.height : 1080
@@ -28,7 +83,6 @@ Window {
 
     readonly property bool hudOpen: typeof bridge !== "undefined" && bridge && bridge.alttabVisible && itemCount > 0
     property real fadeOpacity: 0.0
-    property real animScale: 0.95
 
     visible: fadeOpacity > 0.01 || hudOpen
 
@@ -41,11 +95,27 @@ Window {
         }
     }
 
+    function activeEntry() {
+        if (itemCount <= 0 || activeIndex < 0 || activeIndex >= entries.length) return null;
+        return entries[activeIndex];
+    }
+
+    function shortestOffset(idx, center, count) {
+        if (count <= 1) return 0;
+        var diff = idx - center;
+        var half = count * 0.5;
+        while (diff > half) diff -= count;
+        while (diff < -half) diff += count;
+        // For even count with diff == +half, keep consistent side
+        return diff;
+    }
+
     onVisibleChanged: {
         console.info("[AltTab-QML] visibleChanged visible=" + visible
                      + " hudOpen=" + hudOpen
                      + " fadeOpacity=" + fadeOpacity.toFixed(3)
-                     + " itemCount=" + itemCount);
+                     + " itemCount=" + itemCount
+                     + " style=" + activeStyle);
         syncBackdropBlur();
     }
     onWidthChanged: syncBackdropBlur()
@@ -57,7 +127,8 @@ Window {
         console.info("[AltTab-QML] hudOpenChanged hudOpen=" + hudOpen
                      + " visible=" + visible
                      + " fadeOpacity=" + fadeOpacity.toFixed(3)
-                     + " itemCount=" + itemCount);
+                     + " itemCount=" + itemCount
+                     + " style=" + activeStyle);
         if (hudOpen) {
             closeAnim.stop();
             openAnim.restart();
@@ -68,62 +139,250 @@ Window {
             } else {
                 closeAnim.stop();
                 fadeOpacity = 0.0;
-                animScale = 0.95;
             }
         }
         syncBackdropBlur();
     }
 
-    ParallelAnimation {
+    NumberAnimation {
         id: openAnim
-        NumberAnimation {
-            target: hudWindow
-            property: "fadeOpacity"
-            to: 1.0
-            duration: 140
-            easing.type: Easing.OutCubic
-        }
-        SpringAnimation {
-            target: hudWindow
-            property: "animScale"
-            to: 1.0
-            spring: 6.4
-            damping: 0.88
-            epsilon: 0.001
-        }
+        target: hudWindow
+        property: "fadeOpacity"
+        to: 1.0
+        duration: hudWindow.reducedMotion ? 1 : 120
+        easing.type: Easing.OutCubic
         onFinished: {
             if (!hudWindow.hudOpen) {
                 hudWindow.fadeOpacity = 0.0;
-                hudWindow.animScale = 0.95;
                 hudWindow.syncBackdropBlur();
             }
         }
     }
 
-    ParallelAnimation {
+    NumberAnimation {
         id: closeAnim
-        NumberAnimation {
-            target: hudWindow
-            property: "fadeOpacity"
-            to: 0.0
-            duration: 95
-            easing.type: Easing.InCubic
-        }
-        NumberAnimation {
-            target: hudWindow
-            property: "animScale"
-            to: 0.95
-            duration: 95
-            easing.type: Easing.InCubic
-        }
+        target: hudWindow
+        property: "fadeOpacity"
+        to: 0.0
+        duration: hudWindow.reducedMotion ? 1 : 95
+        easing.type: Easing.InCubic
         onFinished: {
             console.info("[AltTab-QML] closeAnim.onFinished hudOpen=" + hudWindow.hudOpen
                          + " fadeOpacity=" + hudWindow.fadeOpacity.toFixed(3)
                          + " visible=" + hudWindow.visible);
             if (!hudWindow.hudOpen) {
                 hudWindow.fadeOpacity = 0.0;
-                hudWindow.animScale = 0.95;
                 hudWindow.syncBackdropBlur();
+            }
+        }
+    }
+
+    // Reusable switcher card preview content (single close control on hover only)
+    component SwitcherTile: Rectangle {
+        id: tile
+        property var entryData: null
+        property int tileIndex: 0
+        property bool isSelected: false
+        property bool hoverMoves: false
+        property bool showHoverForce: false
+        property int titlePixelSize: 11
+        signal tileHovered(int idx)
+        signal tileClicked(int idx)
+        signal closeClicked(string windowId)
+
+        readonly property string cardLabel: (entryData && entryData.title && entryData.title.length > 0)
+                                            ? entryData.title
+                                            : ((entryData && entryData.appId) ? entryData.appId : "Window")
+        readonly property string winId: (entryData && entryData.windowId) ? entryData.windowId : ""
+        readonly property string iconSrc: (entryData && entryData.iconUrl) ? entryData.iconUrl : ""
+        readonly property bool isHovered: showHoverForce || tileMouse.containsMouse || closeMouse.containsMouse
+
+        readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && winId.length > 0)
+                                            ? (bridge.thumbRevs[winId] || 0) : 0
+        readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
+
+        radius: 14
+        color: {
+            const base = hudWindow.isDark ? Qt.rgba(24/255, 26/255, 32/255, 0.96) : Qt.rgba(240/255, 242/255, 246/255, 0.97);
+            if (isSelected) return Qt.tint(base, Qt.rgba(hudWindow.acc.primary.r, hudWindow.acc.primary.g, hudWindow.acc.primary.b, hudWindow.isDark ? 0.22 : 0.16));
+            if (isHovered) return Qt.tint(base, hudWindow.pal.hoverFill);
+            return base;
+        }
+        border.color: isSelected
+                      ? hudWindow.acc.primary
+                      : (isHovered
+                         ? (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0, 0, 0, 0.28))
+                         : hudWindow.pal.borderHairline)
+        border.width: isSelected ? 2 : 1
+
+        Behavior on color { ColorAnimation { duration: 90 } }
+        Behavior on border.color { ColorAnimation { duration: 90 } }
+
+        MouseArea {
+            id: tileMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: tile.tileHovered(tile.tileIndex)
+            onClicked: tile.tileClicked(tile.tileIndex)
+        }
+
+        // Live preview area (falls back gracefully to app icon + initial monogram)
+        Rectangle {
+            id: previewFrame
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: titleRow.top
+            anchors.topMargin: 8
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            anchors.bottomMargin: 6
+            radius: 9
+            clip: true
+            color: hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : Qt.rgba(0, 0, 0, 0.07)
+
+            Image {
+                id: tileThumb
+                anchors.fill: parent
+                asynchronous: false
+                cache: false
+                smooth: true
+                fillMode: Image.PreserveAspectFit
+                source: (tile.liveThumbRev > 0 && tile.winId.length > 0)
+                        ? ("image://windowthumb/" + tile.winId + "?rev=" + tile.liveThumbRev + "_" + tile.liveThumbEpoch)
+                        : ""
+                visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+            }
+
+            Image {
+                id: tileIconFallback
+                anchors.centerIn: parent
+                width: Math.min(48, Math.round(previewFrame.height * 0.44))
+                height: width
+                sourceSize.width: 96
+                sourceSize.height: 96
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                source: tile.iconSrc
+                visible: !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(48, Math.round(previewFrame.height * 0.44))
+                height: width
+                radius: Math.round(width * 0.28)
+                visible: !tileThumb.visible && !tileIconFallback.visible
+                color: tile.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
+                border.color: hudWindow.pal.borderHairline
+                border.width: 1
+
+                Text {
+                    anchors.centerIn: parent
+                    text: tile.cardLabel.substring(0, 1).toUpperCase()
+                    color: hudWindow.pal.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: Math.max(14, Math.round(parent.height * 0.42))
+                    font.weight: Font.Bold
+                }
+            }
+
+            // Corner app icon badge when live preview is active
+            Rectangle {
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                anchors.margins: 5
+                width: 22
+                height: 22
+                radius: 6
+                visible: tileThumb.visible && tile.iconSrc.length > 0
+                color: hudWindow.isDark ? Qt.rgba(16 / 255, 16 / 255, 18 / 255, 0.80) : Qt.rgba(1, 1, 1, 0.88)
+                border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                border.width: 1
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    sourceSize.width: 48
+                    sourceSize.height: 48
+                    fillMode: Image.PreserveAspectFit
+                    source: tile.iconSrc
+                }
+            }
+        }
+
+        // Single OS-style close button (appears on hover only; no minimize or maximize)
+        Rectangle {
+            id: closeBtn
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 12
+            anchors.rightMargin: 12
+            width: 22
+            height: 22
+            radius: 11
+            z: 5
+            visible: tile.isHovered && tile.winId.length > 0
+            color: closeMouse.containsMouse ? "#DC2626" : "#EF4444"
+            border.color: Qt.rgba(1, 1, 1, closeMouse.containsMouse ? 0.55 : 0.30)
+            border.width: 1
+
+            Canvas {
+                anchors.centerIn: parent
+                width: 10
+                height: 10
+                onPaint: {
+                    var ctx = getContext("2d");
+                    ctx.clearRect(0, 0, width, height);
+                    ctx.strokeStyle = "#FFFFFF";
+                    ctx.lineWidth = 1.8;
+                    ctx.lineCap = "round";
+                    ctx.beginPath();
+                    ctx.moveTo(2, 2);
+                    ctx.lineTo(8, 8);
+                    ctx.moveTo(8, 2);
+                    ctx.lineTo(2, 8);
+                    ctx.stroke();
+                }
+            }
+
+            MouseArea {
+                id: closeMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (tile.winId.length > 0) {
+                        tile.closeClicked(tile.winId);
+                    }
+                }
+            }
+        }
+
+        // Compact footer label inside card
+        Row {
+            id: titleRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            anchors.bottomMargin: 7
+            height: 16
+            spacing: 6
+
+            Text {
+                width: parent.width
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                text: tile.cardLabel
+                color: tile.isSelected ? hudWindow.pal.textPrimary : hudWindow.pal.textSecondary
+                font.family: "Inter"
+                font.pixelSize: tile.titlePixelSize
+                font.weight: tile.isSelected ? Font.DemiBold : Font.Normal
             }
         }
     }
@@ -136,14 +395,12 @@ Window {
         height: hudWindow.cardHeight
         opacity: hudWindow.fadeOpacity
 
-        // Open motion lives strictly on the JellyFluid material layer; window titles & icons never scale/distort
+        // Stable JellyFluid material — panel itself never wobbles or distorts
         JellyFluid {
             anchors.fill: parent
             materialType: "popover"
             jellyStyleV1: true
-            jellyEnabled: true
-            jellyOpen: hudWindow.hudOpen
-            openEdge: "center"
+            jellyEnabled: false
             elevation: 3
             darkMode: hudWindow.isDark
             accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
@@ -152,238 +409,128 @@ Window {
             traceLabel: "AltTabHudWindow"
         }
 
+        // ── Style 1: Live grid (default) ────────────────────────────────────
         Column {
+            visible: !hudWindow.isStage
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 12
+            anchors.margins: hudWindow.gridPad
+            spacing: 8
 
             Item {
-                id: tilesArea
-                width: Math.max(1, hudWindow.itemCount * hudWindow.tileW + Math.max(0, hudWindow.itemCount - 1) * hudWindow.tileSpacing)
-                height: hudWindow.tileH
-                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width
+                height: hudWindow.headerH
 
-                Row {
-                    anchors.fill: parent
-                    spacing: hudWindow.tileSpacing
+                Text {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: hudWindow.totalCount + (hudWindow.totalCount === 1 ? " open window" : " open windows")
+                    color: hudWindow.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: hudWindow.overflowCount > 0
+                    height: 20
+                    width: overflowTxt.implicitWidth + 14
+                    radius: 10
+                    color: hudWindow.acc.selected_tint
+                    border.color: hudWindow.acc.primary
+                    border.width: 1
+
+                    Text {
+                        id: overflowTxt
+                        anchors.centerIn: parent
+                        text: "+" + hudWindow.overflowCount + " more"
+                        color: hudWindow.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                }
+            }
+
+            Flickable {
+                id: gridFlick
+                width: parent.width
+                height: hudWindow.gridViewportH
+                contentWidth: width
+                contentHeight: hudWindow.gridContentH
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+
+                Grid {
+                    id: windowGrid
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: hudWindow.gridContentW
+                    columns: hudWindow.gridCols
+                    spacing: hudWindow.gridGap
 
                     Repeater {
-                        model: (typeof bridge !== "undefined" && bridge) ? bridge.alttabEntries : []
+                        model: hudWindow.entries
 
-                        delegate: Rectangle {
-                            id: tileDelegate
+                        delegate: SwitcherTile {
                             required property var modelData
                             required property int index
-                            readonly property bool isSelected: (typeof bridge !== "undefined" && bridge) && bridge.alttabIndex === index
-                            readonly property string cardLabel: (modelData.title && modelData.title.length > 0)
-                                                                ? modelData.title
-                                                                : (modelData.appId || "Window")
-
-                            width: hudWindow.tileW
-                            height: hudWindow.tileH
-                            radius: 14
-                            scale: isSelected ? 1.04 : 0.98
-                            color: isSelected
-                                   ? hudWindow.acc.selected_tint
-                                   : (tileMouse.containsMouse
-                                      ? hudWindow.pal.hoverFill
-                                      : (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)))
-                            border.color: isSelected
-                                          ? hudWindow.acc.primary
-                                          : (tileMouse.containsMouse ? hudWindow.pal.textSecondary : hudWindow.pal.borderHairline)
-                            border.width: isSelected ? 2 : 1
-
-                            Behavior on scale {
-                                SpringAnimation { spring: 6.4; damping: 0.86; epsilon: 0.002 }
-                            }
-                            Behavior on color {
-                                ColorAnimation { duration: 100 }
-                            }
-
-                            MouseArea {
-                                id: tileMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onEntered: {
-                                    if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
-                                        bridge.selectAltTabIndex(tileDelegate.index, false);
-                                    }
-                                }
-                                onClicked: {
-                                    if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
-                                        bridge.selectAltTabIndex(tileDelegate.index, true);
-                                    }
+                            width: hudWindow.gridTileW
+                            height: hudWindow.gridTileH
+                            entryData: modelData
+                            tileIndex: index
+                            isSelected: hudWindow.activeIndex === index
+                            showHoverForce: hudWindow.debugHoverIndex === index
+                            onTileHovered: (idx) => {
+                                if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                    bridge.selectAltTabIndex(idx, false);
                                 }
                             }
-
-                            // Mini window chrome header bar
-                            Rectangle {
-                                id: miniChrome
-                                anchors.top: parent.top
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.margins: 5
-                                height: 18
-                                radius: 7
-                                color: tileDelegate.isSelected
-                                       ? Qt.rgba(hudWindow.acc.primary.r, hudWindow.acc.primary.g, hudWindow.acc.primary.b, 0.22)
-                                       : (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05))
-
-                                Row {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 6
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 4
-
-                                    Rectangle { width: 5; height: 5; radius: 2.5; color: "#EF4444"; opacity: tileDelegate.isSelected ? 0.95 : 0.45 }
-                                    Rectangle { width: 5; height: 5; radius: 2.5; color: "#F59E0B"; opacity: tileDelegate.isSelected ? 0.95 : 0.45 }
-                                    Rectangle { width: 5; height: 5; radius: 2.5; color: "#10B981"; opacity: tileDelegate.isSelected ? 0.95 : 0.45 }
+                            onTileClicked: (idx) => {
+                                if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                    bridge.selectAltTabIndex(idx, true);
                                 }
                             }
-
-                            // Live Window Preview Stage (fallback to centered app icon when unavailable)
-                            Item {
-                                id: previewStage
-                                anchors.top: miniChrome.bottom
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: tileTitleFooter.top
-                                anchors.topMargin: 4
-                                anchors.leftMargin: 6
-                                anchors.rightMargin: 6
-                                anchors.bottomMargin: 4
-                                clip: true
-
-                                readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && tileDelegate.modelData.windowId)
-                                                                    ? (bridge.thumbRevs[tileDelegate.modelData.windowId] || 0) : 0
-                                readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
-
-                                Image {
-                                    id: tileThumb
-                                    anchors.fill: parent
-                                    asynchronous: false
-                                    cache: false
-                                    smooth: true
-                                    fillMode: Image.PreserveAspectFit
-                                    source: (previewStage.liveThumbRev > 0 && tileDelegate.modelData.windowId)
-                                            ? ("image://windowthumb/" + tileDelegate.modelData.windowId + "?rev=" + previewStage.liveThumbRev + "_" + previewStage.liveThumbEpoch)
-                                            : ""
-                                    visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                            onCloseClicked: (wid) => {
+                                if (typeof bridge !== "undefined" && bridge && typeof bridge.closeWindow === "function") {
+                                    bridge.closeWindow(wid);
                                 }
-
-                                // Fallback centered App Icon when live preview is unavailable
-                                Image {
-                                    id: tileIcon
-                                    anchors.centerIn: parent
-                                    width: 44
-                                    height: 44
-                                    sourceSize.width: 96
-                                    sourceSize.height: 96
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    source: (tileDelegate.modelData.iconUrl && tileDelegate.modelData.iconUrl.length > 0)
-                                            ? tileDelegate.modelData.iconUrl : ""
-                                    visible: !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
-                                }
-
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 44
-                                    height: 44
-                                    radius: 12
-                                    visible: !tileThumb.visible && !tileIcon.visible
-                                    color: tileDelegate.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
-                                    border.color: hudWindow.pal.borderHairline
-                                    border.width: 1
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: tileDelegate.cardLabel.substring(0, 1).toUpperCase()
-                                        color: hudWindow.pal.textPrimary
-                                        font.family: "Inter"
-                                        font.pixelSize: 19
-                                        font.weight: Font.Bold
-                                    }
-                                }
-
-                                // Corner App Badge over Live Preview
-                                Rectangle {
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    anchors.margins: 3
-                                    width: 22
-                                    height: 22
-                                    radius: 6
-                                    visible: tileThumb.visible && tileIcon.source.toString().length > 0
-                                    color: hudWindow.isDark ? Qt.rgba(16/255, 16/255, 18/255, 0.78) : Qt.rgba(1, 1, 1, 0.86)
-                                    border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
-                                    border.width: 1
-
-                                    Image {
-                                        anchors.fill: parent
-                                        anchors.margins: 3
-                                        sourceSize.width: 48
-                                        sourceSize.height: 48
-                                        fillMode: Image.PreserveAspectFit
-                                        source: tileIcon.source
-                                    }
-                                }
-                            }
-
-                            // Compact tile title footer
-                            Text {
-                                id: tileTitleFooter
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                anchors.bottomMargin: 7
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                                text: tileDelegate.cardLabel
-                                color: tileDelegate.isSelected ? hudWindow.pal.textPrimary : hudWindow.pal.textSecondary
-                                font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: tileDelegate.isSelected ? Font.DemiBold : Font.Normal
                             }
                         }
                     }
                 }
             }
 
-            // Bottom Active Window Details + Subtle Keycap Hints
+            // Bottom details + key hints
             Item {
                 width: parent.width
-                height: 30
+                height: hudWindow.footerH
 
                 Row {
                     anchors.left: parent.left
-                    anchors.right: keyHintsRow.left
+                    anchors.right: gridKeyHints.left
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
 
                     Rectangle {
-                        id: appIdPill
+                        id: gridAppPill
                         height: 22
-                        width: appIdTxt.implicitWidth + 14
+                        width: gridAppTxt.implicitWidth + 14
                         radius: 7
                         anchors.verticalCenter: parent.verticalCenter
-                        visible: appIdTxt.text.length > 0
+                        visible: gridAppTxt.text.length > 0
                         color: hudWindow.acc.selected_tint
                         border.color: hudWindow.acc.primary
                         border.width: 1
 
                         Text {
-                            id: appIdTxt
+                            id: gridAppTxt
                             anchors.centerIn: parent
                             text: {
-                                if (typeof bridge === "undefined" || !bridge || !bridge.alttabEntries || bridge.alttabEntries.length === 0) return "";
-                                var idx = Math.max(0, Math.min(bridge.alttabEntries.length - 1, bridge.alttabIndex));
-                                return bridge.alttabEntries[idx].appId || "";
+                                var e = hudWindow.activeEntry();
+                                return e ? (e.appId || "") : "";
                             }
                             color: hudWindow.pal.textPrimary
                             font.family: "Inter"
@@ -393,7 +540,7 @@ Window {
                     }
 
                     Text {
-                        width: Math.max(40, parent.width - (appIdPill.visible ? appIdPill.width + 8 : 0))
+                        width: Math.max(40, parent.width - (gridAppPill.visible ? gridAppPill.width + 8 : 0))
                         anchors.verticalCenter: parent.verticalCenter
                         elide: Text.ElideRight
                         maximumLineCount: 1
@@ -402,15 +549,14 @@ Window {
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         text: {
-                            if (typeof bridge === "undefined" || !bridge || !bridge.alttabEntries || bridge.alttabEntries.length === 0) return "";
-                            var idx = Math.max(0, Math.min(bridge.alttabEntries.length - 1, bridge.alttabIndex));
-                            return bridge.alttabEntries[idx].title || bridge.alttabEntries[idx].appId || "";
+                            var e = hudWindow.activeEntry();
+                            return e ? (e.title || e.appId || "") : "";
                         }
                     }
                 }
 
                 Row {
-                    id: keyHintsRow
+                    id: gridKeyHints
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
@@ -420,14 +566,292 @@ Window {
                         delegate: Rectangle {
                             required property string modelData
                             height: 20
-                            width: hintTxt.implicitWidth + 10
+                            width: gHintTxt.implicitWidth + 10
                             radius: 5
                             color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05)
                             border.color: hudWindow.pal.borderHairline
                             border.width: 1
 
                             Text {
-                                id: hintTxt
+                                id: gHintTxt
+                                anchors.centerIn: parent
+                                text: modelData
+                                color: hudWindow.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Style 2: Jelly stage ────────────────────────────────────────────
+        Column {
+            visible: hudWindow.isStage
+            anchors.fill: parent
+            anchors.margins: hudWindow.stagePad
+            spacing: 6
+
+            // Stage carousel (tiles NEVER shift on hover; wrap-around avoids cross-panel fly)
+            Item {
+                id: stageArea
+                width: parent.width
+                height: hudWindow.stageViewportH
+                clip: true
+
+                Repeater {
+                    model: hudWindow.entries
+
+                    delegate: Item {
+                        id: stageSlot
+                        required property var modelData
+                        required property int index
+
+                        readonly property real rawOffset: hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
+                        readonly property real clampedOffset: Math.max(-2.6, Math.min(2.6, rawOffset))
+                        property real animOffset: clampedOffset
+                        property real lastTargetOffset: clampedOffset
+
+                        onClampedOffsetChanged: {
+                            const delta = Math.abs(clampedOffset - lastTargetOffset);
+                            lastTargetOffset = clampedOffset;
+                            // Prevent tiles from flying across the panel on wrap-around
+                            if (hudWindow.reducedMotion || delta > 1.5) {
+                                offsetAnim.stop();
+                                animOffset = clampedOffset;
+                            } else {
+                                offsetAnim.stop();
+                                offsetAnim.to = clampedOffset;
+                                offsetAnim.start();
+                            }
+                        }
+
+                        NumberAnimation {
+                            id: offsetAnim
+                            target: stageSlot
+                            property: "animOffset"
+                            duration: 165
+                            easing.type: Easing.OutCubic
+                        }
+
+                        readonly property real absOff: Math.abs(animOffset)
+                        readonly property real slotScale: Math.max(0.56, 1.0 - absOff * 0.22)
+                        readonly property real slotOpacity: absOff > 2.15 ? 0.0 : Math.max(0.0, 1.0 - absOff * 0.34)
+                        readonly property real stride: hudWindow.stageCenterW * 0.80
+
+                        width: hudWindow.stageCenterW
+                        height: hudWindow.stageCenterH
+                        x: (stageArea.width - width) * 0.5 + animOffset * stride
+                        y: (stageArea.height - height) * 0.5
+                        z: 100 - Math.round(absOff * 20)
+                        scale: slotScale
+                        opacity: slotOpacity
+                        visible: opacity > 0.01
+
+                        SwitcherTile {
+                            anchors.fill: parent
+                            entryData: stageSlot.modelData
+                            tileIndex: stageSlot.index
+                            isSelected: hudWindow.activeIndex === stageSlot.index
+                            showHoverForce: hudWindow.debugHoverIndex === stageSlot.index
+                            titlePixelSize: 12
+                            onTileHovered: (_) => {
+                                // Hover ONLY highlights — never moves or changes centered tile
+                            }
+                            onTileClicked: (idx) => {
+                                if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                    // Side tile centers it; center tile activates it
+                                    const commit = (idx === hudWindow.activeIndex);
+                                    bridge.selectAltTabIndex(idx, commit);
+                                }
+                            }
+                            onCloseClicked: (wid) => {
+                                if (typeof bridge !== "undefined" && bridge && typeof bridge.closeWindow === "function") {
+                                    bridge.closeWindow(wid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Icon strip showing ALL open windows
+            Item {
+                width: parent.width
+                height: hudWindow.stageStripH
+
+                Flickable {
+                    id: stripFlick
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, stripRow.implicitWidth + 16)
+                    height: 40
+                    contentWidth: stripRow.implicitWidth + 16
+                    contentHeight: height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: contentWidth > width
+
+                    Row {
+                        id: stripRow
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        Repeater {
+                            model: hudWindow.entries
+
+                            delegate: Rectangle {
+                                id: stripDot
+                                required property var modelData
+                                required property int index
+                                readonly property bool isCur: hudWindow.activeIndex === index
+                                readonly property string label: (modelData.title && modelData.title.length > 0)
+                                                                ? modelData.title : (modelData.appId || "W")
+
+                                width: isCur ? 38 : 34
+                                height: isCur ? 38 : 34
+                                radius: 11
+                                color: isCur
+                                       ? hudWindow.acc.selected_tint
+                                       : (stripMouse.containsMouse
+                                          ? hudWindow.pal.hoverFill
+                                          : (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)))
+                                border.color: isCur ? hudWindow.acc.primary : hudWindow.pal.borderHairline
+                                border.width: isCur ? 2 : 1
+
+                                Image {
+                                    id: sIcon
+                                    anchors.centerIn: parent
+                                    width: 22
+                                    height: 22
+                                    sourceSize.width: 48
+                                    sourceSize.height: 48
+                                    fillMode: Image.PreserveAspectFit
+                                    source: (stripDot.modelData.iconUrl && stripDot.modelData.iconUrl.length > 0)
+                                            ? stripDot.modelData.iconUrl : ""
+                                    visible: source.toString().length > 0 && status === Image.Ready
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: !sIcon.visible
+                                    text: stripDot.label.substring(0, 1).toUpperCase()
+                                    color: hudWindow.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 13
+                                    font.weight: Font.Bold
+                                }
+
+                                MouseArea {
+                                    id: stripMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                            bridge.selectAltTabIndex(stripDot.index, false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Stage bottom details + overflow + hints
+            Item {
+                width: parent.width
+                height: hudWindow.footerH
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.right: stageHints.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Rectangle {
+                        id: stageAppPill
+                        height: 22
+                        width: stageAppTxt.implicitWidth + 14
+                        radius: 7
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: stageAppTxt.text.length > 0
+                        color: hudWindow.acc.selected_tint
+                        border.color: hudWindow.acc.primary
+                        border.width: 1
+
+                        Text {
+                            id: stageAppTxt
+                            anchors.centerIn: parent
+                            text: {
+                                var e = hudWindow.activeEntry();
+                                return e ? (e.appId || "") : "";
+                            }
+                            color: hudWindow.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Text {
+                        width: Math.max(40, parent.width - (stageAppPill.visible ? stageAppPill.width + 8 : 0))
+                        anchors.verticalCenter: parent.verticalCenter
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        color: hudWindow.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        text: {
+                            var e = hudWindow.activeEntry();
+                            return e ? (e.title || e.appId || "") : "";
+                        }
+                    }
+                }
+
+                Row {
+                    id: stageHints
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    Rectangle {
+                        visible: hudWindow.overflowCount > 0
+                        height: 20
+                        width: stOverTxt.implicitWidth + 12
+                        radius: 10
+                        color: hudWindow.acc.selected_tint
+                        border.color: hudWindow.acc.primary
+                        border.width: 1
+
+                        Text {
+                            id: stOverTxt
+                            anchors.centerIn: parent
+                            text: "+" + hudWindow.overflowCount + " more"
+                            color: hudWindow.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Repeater {
+                        model: ["← →", "Tab", "Esc"]
+                        delegate: Rectangle {
+                            required property string modelData
+                            height: 20
+                            width: sHintTxt.implicitWidth + 10
+                            radius: 5
+                            color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(0, 0, 0, 0.05)
+                            border.color: hudWindow.pal.borderHairline
+                            border.width: 1
+
+                            Text {
+                                id: sHintTxt
                                 anchors.centerIn: parent
                                 text: modelData
                                 color: hudWindow.pal.textSecondary

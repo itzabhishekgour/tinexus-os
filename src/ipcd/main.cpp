@@ -100,7 +100,7 @@ void dispatch_message(int sender_fd,
     if ((raw_msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
          raw_msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         (raw_msg_type >= static_cast<uint16_t>(DSM::DISPLAY_SET_CONFIG) &&
-         raw_msg_type <= static_cast<uint16_t>(DSM::CLOSE_WINDOW_REQUEST))) {
+         raw_msg_type <= static_cast<uint16_t>(DSM::ALTTAB_THUMB_REVS))) {
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(raw_msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;

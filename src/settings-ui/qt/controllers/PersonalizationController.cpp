@@ -98,6 +98,28 @@ void PersonalizationController::setFontSizeIndex(int index) {
     }
 }
 
+void PersonalizationController::setAlttabStyleSilent(const QString& style) {
+    const QString norm = (style.trimmed().compare(QStringLiteral("stage"), Qt::CaseInsensitive) == 0)
+        ? QStringLiteral("stage") : QStringLiteral("grid");
+    if (m_alttabStyle != norm) {
+        m_alttabStyle = norm;
+        emit alttabStyleChanged();
+    }
+}
+
+void PersonalizationController::setAlttabStyle(const QString& style) {
+    const QString norm = (style.trimmed().compare(QStringLiteral("stage"), Qt::CaseInsensitive) == 0)
+        ? QStringLiteral("stage") : QStringLiteral("grid");
+    if (m_alttabStyle != norm) {
+        m_alttabStyle = norm;
+        emit alttabStyleChanged();
+        const QString label = (norm == QStringLiteral("stage"))
+            ? QStringLiteral("Jelly stage") : QStringLiteral("Live grid");
+        emit toastRequested(QStringLiteral("Window switcher set to %1").arg(label), false);
+        emit settingModified(QStringLiteral("alttab_style"), norm);
+    }
+}
+
 QString PersonalizationController::accentColor() const {
     const size_t idx = static_cast<size_t>(std::clamp(m_accentIndex, 0, ACCENT_COUNT - 1));
     const auto& sw = tinexus::common::kTinexusAccentSwatches[idx];

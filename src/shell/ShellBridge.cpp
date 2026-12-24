@@ -533,6 +533,7 @@ void ShellBridge::reloadAppearance() {
     const bool nextDark = st.dark_mode;
     int nextPctMode = m_batteryPctMode;
     bool nextClock24h = m_clock24h;
+    QString nextAlttabStyle = m_alttabStyle;
     {
         const char* xdg = std::getenv("XDG_CONFIG_HOME");
         const char* home = std::getenv("HOME");
@@ -553,6 +554,12 @@ void ShellBridge::reloadAppearance() {
                     nextClock24h = (line.find("true", eq + 1) != std::string::npos ||
                                     line.find("1", eq + 1) != std::string::npos);
                 }
+            } else if (line.rfind("alttab_style", 0) == 0) {
+                auto eq = line.find('=');
+                if (eq != std::string::npos) {
+                    nextAlttabStyle = (line.find("stage", eq + 1) != std::string::npos)
+                        ? QStringLiteral("stage") : QStringLiteral("grid");
+                }
             }
         }
     }
@@ -563,7 +570,8 @@ void ShellBridge::reloadAppearance() {
     const QString nextWall = QString::fromStdString(st.wallpaper_path);
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
         m_accentBtnText != nextAccentBtnText || m_themeMode != nextThemeMode ||
-        m_darkMode != nextDark || m_batteryPctMode != nextPctMode || m_wallpaperPath != nextWall) {
+        m_darkMode != nextDark || m_batteryPctMode != nextPctMode ||
+        m_wallpaperPath != nextWall || m_alttabStyle != nextAlttabStyle) {
         m_accentColor = nextAccent;
         m_accentIndex = nextAccentIdx;
         m_accentBtnText = nextAccentBtnText;
@@ -571,6 +579,7 @@ void ShellBridge::reloadAppearance() {
         m_darkMode = nextDark;
         m_batteryPctMode = nextPctMode;
         m_wallpaperPath = nextWall;
+        m_alttabStyle = nextAlttabStyle;
         emit appearanceChanged();
     }
 }
@@ -3199,6 +3208,7 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
@@ -3379,7 +3389,8 @@ void ShellBridge::onIpcdReadyRead() {
                 return {};
             };
 
-            const int cnt = std::min<int>(pld.count, 8);
+            const int cnt = std::min<int>(pld.count, static_cast<int>(tinexus::ipcd::protocol::kMaxAltTabEntries));
+            const int nextTotalCount = static_cast<int>(std::max<int>(cnt, pld.total_count));
             for (int i = 0; i < cnt; ++i) {
                 char safeApp[49]{};
                 char safeTitle[65]{};
@@ -3401,14 +3412,34 @@ void ShellBridge::onIpcdReadyRead() {
                 m_thumbRevs = std::move(nextThumbRevs);
                 emit thumbRevsChanged();
             }
-            if (m_alttabVisible != nextVisible || m_alttabIndex != nextIndex || m_alttabEntries != nextEntries) {
-                tinexus::log::info("[AltTab-Shell] IPC state visible={} index={} entries={} (prev visible={} entries={})",
-                                   nextVisible, nextIndex, nextEntries.size(),
+            if (m_alttabVisible != nextVisible || m_alttabIndex != nextIndex ||
+                m_alttabTotalCount != nextTotalCount || m_alttabEntries != nextEntries) {
+                tinexus::log::info("[AltTab-Shell] IPC state visible={} index={} entries={} total={} (prev visible={} entries={})",
+                                   nextVisible, nextIndex, nextEntries.size(), nextTotalCount,
                                    m_alttabVisible, m_alttabEntries.size());
                 m_alttabVisible = nextVisible;
                 m_alttabIndex = nextIndex;
+                m_alttabTotalCount = nextTotalCount;
                 m_alttabEntries = std::move(nextEntries);
                 emit alttabChanged();
+            }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AltTabThumbRevsPayload)) {
+            tinexus::ipcd::protocol::AltTabThumbRevsPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            const int cnt = std::min<int>(pld.count, static_cast<int>(tinexus::ipcd::protocol::kMaxAltTabEntries));
+            bool changed = false;
+            for (int i = 0; i < cnt; ++i) {
+                if (pld.entries[i].window_id == 0 || pld.entries[i].thumb_rev == 0) continue;
+                const QString winIdStr = QString::number(static_cast<qulonglong>(pld.entries[i].window_id));
+                const uint rev = static_cast<uint>(pld.entries[i].thumb_rev);
+                if (m_thumbRevs.value(winIdStr).toUInt() != rev) {
+                    m_thumbRevs[winIdStr] = rev;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                emit thumbRevsChanged();
             }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::WindowThumbShmInfoPayload)) {
@@ -3625,7 +3656,7 @@ void ShellBridge::selectAltTabIndex(int index, bool commit) {
         emit alttabChanged();
     }
     tinexus::ipcd::protocol::AltTabSelectPayload pld{};
-    pld.index = static_cast<uint8_t>(std::clamp(index, 0, 7));
+    pld.index = static_cast<uint8_t>(std::clamp(index, 0, static_cast<int>(tinexus::ipcd::protocol::kMaxAltTabEntries - 1)));
     pld.commit = commit ? 1 : 0;
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_SELECT_INDEX),
                  &pld, sizeof(pld));

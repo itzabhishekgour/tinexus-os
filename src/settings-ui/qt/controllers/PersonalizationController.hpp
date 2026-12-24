@@ -19,6 +19,7 @@ class PersonalizationController : public QObject {
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY themeModeChanged)
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
+    Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QString wallpaperLightPath READ wallpaperLightPath NOTIFY wallpapersChanged)
     Q_PROPERTY(QString wallpaperDarkPath READ wallpaperDarkPath NOTIFY wallpapersChanged)
@@ -41,6 +42,7 @@ public:
     bool darkMode() const;
     int fontSizeIndex() const { return m_fontSizeIndex; }
     double fontScale() const;
+    QString alttabStyle() const { return m_alttabStyle; }
     int selectedWallpaperIndex() const { return m_selectedWallpaperIndex; }
     QString wallpaperLightPath() const { return m_wallpaperLightPath; }
     QString wallpaperDarkPath() const { return m_wallpaperDarkPath; }
@@ -59,6 +61,8 @@ public slots:
     void setThemeModeSilent(const QString& mode);
     void setFontSizeIndex(int index);
     void setFontSizeIndexSilent(int index);
+    void setAlttabStyle(const QString& style);
+    void setAlttabStyleSilent(const QString& style);
     void setSelectedWallpaperIndex(int index);
     void importAndSelectWallpaper(const QUrl& fileUrl);
     void pickWallpaperFile();
@@ -77,6 +81,7 @@ signals:
     void accentColorChanged();
     void themeModeChanged();
     void fontSizeIndexChanged();
+    void alttabStyleChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
     void wallpaperPickerChanged();
@@ -89,6 +94,7 @@ private:
     int m_accentIndex{0};
     QString m_themeMode{"Dark"};
     int m_fontSizeIndex{1};
+    QString m_alttabStyle{QStringLiteral("grid")};
     int m_selectedWallpaperIndex{0};
     QString m_wallpaperLightPath;
     QString m_wallpaperDarkPath;

@@ -64,6 +64,7 @@ void SettingsBridge::initControllers() {
     connect(m_personalization.get(), &PersonalizationController::accentColorChanged, this, &SettingsBridge::accentColorChanged);
     connect(m_personalization.get(), &PersonalizationController::themeModeChanged, this, &SettingsBridge::themeModeChanged);
     connect(m_personalization.get(), &PersonalizationController::fontSizeIndexChanged, this, &SettingsBridge::fontSizeIndexChanged);
+    connect(m_personalization.get(), &PersonalizationController::alttabStyleChanged, this, &SettingsBridge::alttabStyleChanged);
     connect(m_personalization.get(), &PersonalizationController::selectedWallpaperIndexChanged, this, &SettingsBridge::selectedWallpaperIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpapersChanged, this, &SettingsBridge::wallpapersChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpaperPickerChanged, this, &SettingsBridge::wallpaperPickerChanged);
@@ -290,6 +291,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_dock->setDockShowIndicatorsSilent(val.toBool());
     } else if (lower == QStringLiteral("clock_24h") && val.typeId() == QMetaType::Bool) {
         m_dateTime->setClock24hSilent(val.toBool());
+    } else if (lower == QStringLiteral("alttab_style")) {
+        m_personalization->setAlttabStyleSilent(val.toString());
     }
 }
 
@@ -386,6 +389,9 @@ void SettingsBridge::loadConfig() {
             m_dock->setDockShowIndicatorsSilent(line.find("true") != std::string::npos);
         } else if (line.starts_with("clock_24h")) {
             m_dateTime->setClock24hSilent(line.find("true") != std::string::npos);
+        } else if (line.starts_with("alttab_style")) {
+            const bool isStage = (line.find("stage") != std::string::npos);
+            m_personalization->setAlttabStyleSilent(isStage ? QStringLiteral("stage") : QStringLiteral("grid"));
         }
     }
 
@@ -467,6 +473,7 @@ void SettingsBridge::saveConfig() {
         out << "power_profile_idx = " << m_system->powerProfileIndex() << "\n";
         out << "battery_pct_mode = " << m_system->batteryPctMode() << "\n";
         out << "clock_24h = " << (m_dateTime->clock24h() ? "true" : "false") << "\n";
+        out << "alttab_style = \"" << m_personalization->alttabStyle().toStdString() << "\"\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";

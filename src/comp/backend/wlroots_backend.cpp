@@ -1038,6 +1038,11 @@ public:
                 wl_event_source_remove(m_thumb_timer);
                 m_thumb_timer = nullptr;
             }
+            if (m_pending_close_timer) {
+                wl_event_source_remove(m_pending_close_timer);
+                m_pending_close_timer = nullptr;
+            }
+            m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
                 wlr_buffer_drop(m_thumb_scratch_buf);
                 m_thumb_scratch_buf = nullptr;
@@ -1051,6 +1056,7 @@ public:
             m_launch_cursor_timer = wl_event_loop_add_timer(loop, handle_launch_cursor_timer, this);
             m_paste_timer = wl_event_loop_add_timer(loop, handle_paste_timer, this);
             m_thumb_timer = wl_event_loop_add_timer(loop, handle_thumb_timer, this);
+            m_pending_close_timer = wl_event_loop_add_timer(loop, handle_pending_close_timer, this);
         }
         m_thumb_shm.init(tinexus::common::shm::make_window_thumb_shm_name(::getpid()));
 
@@ -1377,6 +1383,11 @@ public:
                 wl_event_source_remove(m_thumb_timer);
                 m_thumb_timer = nullptr;
             }
+            if (m_pending_close_timer) {
+                wl_event_source_remove(m_pending_close_timer);
+                m_pending_close_timer = nullptr;
+            }
+            m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
                 wlr_buffer_drop(m_thumb_scratch_buf);
                 m_thumb_scratch_buf = nullptr;
@@ -3063,6 +3074,7 @@ private:
         uint32_t slot_index{0};
         uint32_t revision{0};
         int64_t  last_capture_ms{0};
+        uint32_t last_surface_seq{0};
     };
     tinexus::common::shm::WindowThumbShmWriter m_thumb_shm;
     std::unordered_map<uint64_t, ThumbSlotEntry> m_thumb_slots;
@@ -3070,6 +3082,104 @@ private:
     struct wlr_buffer* m_thumb_scratch_buf{nullptr};
     std::vector<uint8_t> m_thumb_pixel_buf;
     struct wl_event_source* m_thumb_timer{nullptr};
+    struct wl_event_source* m_pending_close_timer{nullptr};
+    uint64_t m_pending_close_window_id{0};
+    bool m_thumb_slow_mode{false};
+    size_t m_thumb_rr_cursor{0};
+    uint32_t m_alttab_total_eligible{0};
+
+    static int64_t monotonic_us_now() noexcept {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<int64_t>(ts.tv_sec) * 1000000LL + static_cast<int64_t>(ts.tv_nsec) / 1000LL;
+    }
+
+    static bool alttab_bench_enabled() noexcept {
+        static const bool enabled = []() {
+            const char* env = std::getenv("TINEXUS_ALTTAB_BENCH");
+            return env && env[0] == '1';
+        }();
+        return enabled;
+    }
+
+    void cancel_pending_close() noexcept {
+        m_pending_close_window_id = 0;
+        if (m_pending_close_timer) {
+            wl_event_source_timer_update(m_pending_close_timer, 0);
+        }
+    }
+
+    struct WindowWrapperBase;
+
+    WindowWrapperBase* find_wrapper_by_id(uint64_t win_id) const noexcept {
+        if (win_id == 0) return nullptr;
+        for (const auto& w : m_toplevels) {
+            if (w && reinterpret_cast<uint64_t>(w.get()) == win_id && !w->is_closing) {
+                return w.get();
+            }
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (xw && reinterpret_cast<uint64_t>(xw.get()) == win_id && !xw->is_closing) {
+                return xw.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void maybe_focus_pending_close_dialog(WindowWrapperBase* dialog_wrapper,
+                                          struct wlr_xdg_toplevel* xdg_parent,
+                                          struct wlr_xwayland_surface* xw_parent) noexcept {
+        if (m_pending_close_window_id == 0 || !dialog_wrapper || m_alttab_snapshot.empty()) return;
+        WindowWrapperBase* pending = find_wrapper_by_id(m_pending_close_window_id);
+        if (!pending) {
+            cancel_pending_close();
+            return;
+        }
+        bool is_child = false;
+        if (pending->wrapper_type == WrapperType::NativeToplevel && xdg_parent) {
+            auto* pw = static_cast<ToplevelWrapper*>(pending);
+            for (auto* cur = xdg_parent; cur; cur = cur->parent) {
+                if (cur == pw->toplevel) { is_child = true; break; }
+            }
+        } else if (pending->wrapper_type == WrapperType::Xwayland && xw_parent) {
+            auto* pw = static_cast<XwaylandWrapper*>(pending);
+            for (auto* cur = xw_parent; cur; cur = cur->parent) {
+                if (cur == pw->xsurface) { is_child = true; break; }
+            }
+        }
+        if (!is_child) return;
+
+        log::info("[AltTab-Comp] Pending close target {} opened dialog {} — hiding switcher and focusing dialog",
+                  m_pending_close_window_id, static_cast<void*>(dialog_wrapper));
+        cancel_pending_close();
+        m_alttab_snapshot.clear();
+        m_alttab_index = 0;
+        m_alttab_total_eligible = 0;
+        m_thumb_slow_mode = false;
+        broadcast_alttab_state(false);
+        focus_wrapper_any(dialog_wrapper);
+        touch_focus_mru(dialog_wrapper);
+    }
+
+    static int handle_pending_close_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        const uint64_t target_id = self->m_pending_close_window_id;
+        self->m_pending_close_window_id = 0;
+        if (target_id == 0 || self->m_alttab_snapshot.empty()) return 0;
+        WindowWrapperBase* target = self->find_wrapper_by_id(target_id);
+        if (!target) return 0;
+        log::info("[AltTab-Comp] Pending close target {} still open after 1500ms — hiding switcher and focusing window",
+                  target_id);
+        self->m_alttab_snapshot.clear();
+        self->m_alttab_index = 0;
+        self->m_alttab_total_eligible = 0;
+        self->m_thumb_slow_mode = false;
+        self->broadcast_alttab_state(false);
+        self->focus_wrapper_any(target);
+        self->touch_focus_mru(target);
+        return 0;
+    }
 
     static int64_t monotonic_ms_now() noexcept {
         struct timespec ts{};
@@ -3113,26 +3223,37 @@ private:
 
     void update_thumb_timer_state() noexcept {
         if (!m_thumb_timer) return;
-        const bool active = !m_shutting_down && !m_is_locked &&
-                            (m_shell_appgrid_blur_active || !m_alttab_snapshot.empty());
-        wl_event_source_timer_update(m_thumb_timer, active ? 250 : 0);
+        if (m_shutting_down || m_is_locked) {
+            wl_event_source_timer_update(m_thumb_timer, 0);
+            return;
+        }
+        if (!m_alttab_snapshot.empty()) {
+            // 15 fps (~66 ms) for selected window while Alt+Tab is open; slow GPUs back off to 1000 ms
+            wl_event_source_timer_update(m_thumb_timer, m_thumb_slow_mode ? 1000 : 66);
+        } else if (m_shell_appgrid_blur_active) {
+            wl_event_source_timer_update(m_thumb_timer, 250);
+        } else {
+            wl_event_source_timer_update(m_thumb_timer, 0);
+        }
     }
 
-    struct WindowWrapperBase;
     static int handle_thumb_timer(void* data) {
         auto* self = static_cast<WlrootsBackend*>(data);
         if (!self || self->m_shutting_down) return 0;
         const bool need = !self->m_is_locked &&
                           (self->m_shell_appgrid_blur_active || !self->m_alttab_snapshot.empty());
         if (!need) {
+            self->m_thumb_slow_mode = false;
             self->update_thumb_timer_state();
             return 0;
         }
-        const bool changed = self->capture_all_eligible_thumbnails(false);
-        if (changed && TinexusServer::instance()) {
-            if (!self->m_alttab_snapshot.empty()) {
-                self->broadcast_alttab_state(true);
-            } else if (self->m_shell_appgrid_blur_active) {
+        if (!self->m_alttab_snapshot.empty()) {
+            tinexus::ipcd::protocol::AltTabThumbRevsPayload revs{};
+            if (self->capture_alttab_thumbnails_budgeted(revs) && TinexusServer::instance()) {
+                TinexusServer::instance()->notify_alttab_thumb_revs(revs);
+            }
+        } else if (self->m_shell_appgrid_blur_active) {
+            if (self->capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
                 TinexusServer::instance()->notify_workspace_windows_state();
             }
         }
@@ -3629,15 +3750,19 @@ private:
     std::vector<LayerSurfaceWrapper*> m_layer_surfaces;
     std::vector<PopupWrapper*> m_popups;
 
-    bool capture_window_thumbnail(WindowWrapperBase* base, bool force) noexcept {
+    bool capture_window_thumbnail(WindowWrapperBase* base, bool force,
+                                  int64_t min_interval_ms = 180,
+                                  int64_t* out_duration_us = nullptr) noexcept {
+        if (out_duration_us) *out_duration_us = 0;
         if (m_shutting_down || !base || !m_thumb_shm.is_open() || !m_wlr_renderer) return false;
         const uint64_t win_id = reinterpret_cast<uint64_t>(base);
         const int64_t now_ms = monotonic_ms_now();
         auto slot_it = m_thumb_slots.find(win_id);
         if (!force && slot_it != m_thumb_slots.end() &&
-            (now_ms - slot_it->second.last_capture_ms) < 180) {
+            (now_ms - slot_it->second.last_capture_ms) < min_interval_ms) {
             return false;
         }
+        const int64_t start_us = monotonic_us_now();
 
         struct wlr_surface* root_surface = nullptr;
         struct wlr_scene_tree* scene_tree = nullptr;
@@ -3680,6 +3805,13 @@ private:
             win_h = gh + (has_ssd ? 30 : 0);
         }
         if (!root_surface || win_w <= 0 || win_h <= 0) return false;
+        const uint32_t cur_seq = root_surface->current.seq;
+        if (!force && slot_it != m_thumb_slots.end() &&
+            slot_it->second.revision > 0 &&
+            slot_it->second.last_surface_seq == cur_seq) {
+            // Surface buffer unchanged since last capture — skip readback completely.
+            return false;
+        }
 
         constexpr int32_t kTargetMaxW = 384;
         constexpr int32_t kTargetMaxH = 240;
@@ -3952,6 +4084,7 @@ private:
             if (next_rev == 0) next_rev = 1u;
             slot_it->second.revision = next_rev;
             slot_it->second.last_capture_ms = now_ms;
+            slot_it->second.last_surface_seq = cur_seq;
         } else {
             bool found_free = false;
             for (uint32_t i = 0; i < tinexus::common::shm::kMaxThumbSlots; ++i) {
@@ -3962,8 +4095,12 @@ private:
                 }
             }
             if (!found_free) {
+                // Evict oldest non-selected window slot so the active Alt+Tab tile always keeps live preview
+                const uint64_t selected_wid = (!m_alttab_snapshot.empty() && m_alttab_index < m_alttab_snapshot.size())
+                    ? reinterpret_cast<uint64_t>(m_alttab_snapshot[m_alttab_index]) : 0;
                 int64_t oldest_ms = INT64_MAX;
                 for (const auto& [old_wid, entry] : m_thumb_slots) {
+                    if (old_wid == selected_wid && m_thumb_slots.size() > 1) continue;
                     if (entry.last_capture_ms < oldest_ms) {
                         oldest_ms = entry.last_capture_ms;
                         slot_idx = entry.slot_index;
@@ -3973,10 +4110,67 @@ private:
                 if (evicted_wid != 0) m_thumb_slots.erase(evicted_wid);
             }
             m_thumb_slot_owners[slot_idx] = win_id;
-            m_thumb_slots[win_id] = ThumbSlotEntry{slot_idx, next_rev, now_ms};
+            m_thumb_slots[win_id] = ThumbSlotEntry{slot_idx, next_rev, now_ms, cur_seq};
         }
 
-        return m_thumb_shm.write_slot(slot_idx, win_id, next_rev, tw, th, dst_stride, m_thumb_pixel_buf.data());
+        const bool ok = m_thumb_shm.write_slot(slot_idx, win_id, next_rev, tw, th, dst_stride, m_thumb_pixel_buf.data());
+        const int64_t elapsed_us = monotonic_us_now() - start_us;
+        if (out_duration_us) *out_duration_us = elapsed_us;
+        if (alttab_bench_enabled()) {
+            log::info("[AltTab-Bench] win={} {}x{} ok={} capture_us={}", win_id, tw, th, ok, elapsed_us);
+        }
+        return ok;
+    }
+
+    bool capture_alttab_thumbnails_budgeted(tinexus::ipcd::protocol::AltTabThumbRevsPayload& out_revs) noexcept {
+        out_revs = {};
+        if (m_alttab_snapshot.empty()) return false;
+        static constexpr int64_t kTickBudgetUs = 4000;      // 4 ms/tick compositor budget
+        static constexpr int64_t kSlowSingleCaptureUs = 12000; // >12 ms -> back off to static/1fps
+        const int64_t tick_start_us = monotonic_us_now();
+        int64_t used_us = 0;
+        const size_t n = std::min<size_t>(m_alttab_snapshot.size(), tinexus::ipcd::protocol::kMaxAltTabEntries);
+        const size_t sel_idx = std::min(m_alttab_index, n - 1);
+        uint8_t updated = 0;
+
+        auto try_one = [&](size_t idx, int64_t interval_ms) {
+            if (idx >= n || updated >= tinexus::ipcd::protocol::kMaxAltTabEntries) return;
+            WindowWrapperBase* base = m_alttab_snapshot[idx];
+            if (!base) return;
+            int64_t dur_us = 0;
+            if (capture_window_thumbnail(base, false, interval_ms, &dur_us)) {
+                const uint64_t wid = reinterpret_cast<uint64_t>(base);
+                out_revs.entries[updated].window_id = wid;
+                out_revs.entries[updated].thumb_rev = get_thumb_rev(wid);
+                ++updated;
+            }
+            used_us += dur_us;
+            if (dur_us > kSlowSingleCaptureUs && !m_thumb_slow_mode) {
+                m_thumb_slow_mode = true;
+                log::warn("[AltTab-Thumb] Slow capture ({} us) — falling back to static/low-rate previews", dur_us);
+            }
+        };
+
+        // Selected window gets ~15 fps (66 ms) priority; other visible windows share remaining budget at ~4 fps (250 ms)
+        const int64_t sel_interval = m_thumb_slow_mode ? 1000 : 66;
+        const int64_t other_interval = m_thumb_slow_mode ? 1500 : 250;
+        try_one(sel_idx, sel_interval);
+
+        const size_t max_others = std::min<size_t>(n - 1, tinexus::common::shm::kMaxThumbSlots - 1);
+        for (size_t step = 0; step < max_others && used_us < kTickBudgetUs; ++step) {
+            const size_t idx = (m_thumb_rr_cursor + step) % n;
+            if (idx == sel_idx) continue;
+            try_one(idx, other_interval);
+        }
+        if (n > 0) {
+            m_thumb_rr_cursor = (m_thumb_rr_cursor + 1) % n;
+        }
+        if (alttab_bench_enabled() && (updated > 0 || used_us > 0)) {
+            log::info("[AltTab-Bench] tick updated={} total_us={} slow_mode={} windows={}",
+                      static_cast<int>(updated), monotonic_us_now() - tick_start_us, m_thumb_slow_mode, n);
+        }
+        out_revs.count = updated;
+        return updated > 0;
     }
 
     bool capture_all_eligible_thumbnails(bool force) noexcept {
@@ -4759,8 +4953,18 @@ private:
     void remove_focus_mru(WindowWrapperBase* w) noexcept {
         if (!w) return;
         std::erase(m_focus_mru, w);
+        const uint64_t wid = reinterpret_cast<uint64_t>(w);
+        if (m_pending_close_window_id == wid) {
+            cancel_pending_close();
+        }
         if (tinexus::comp::remove_from_alttab_snapshot(m_alttab_snapshot, m_alttab_index, w) &&
             !m_shutting_down) {
+            if (m_alttab_total_eligible > 0) --m_alttab_total_eligible;
+            if (m_alttab_snapshot.empty()) {
+                m_alttab_total_eligible = 0;
+                m_thumb_slow_mode = false;
+                cancel_pending_close();
+            }
             broadcast_alttab_state(!m_alttab_snapshot.empty());
         }
     }
@@ -4839,8 +5043,12 @@ private:
         if (!TinexusServer::instance()) return;
         tinexus::ipcd::protocol::AltTabStatePayload pld{};
         pld.visible = (visible && !m_alttab_snapshot.empty() && !m_is_locked) ? 1 : 0;
-        const size_t cnt = pld.visible ? std::min<size_t>(m_alttab_snapshot.size(), 8) : 0;
+        const size_t cnt = pld.visible
+            ? std::min<size_t>(m_alttab_snapshot.size(), tinexus::ipcd::protocol::kMaxAltTabEntries)
+            : 0;
         pld.count = static_cast<uint8_t>(cnt);
+        pld.total_count = static_cast<uint8_t>(std::min<uint32_t>(
+            std::max<uint32_t>(m_alttab_total_eligible, static_cast<uint32_t>(cnt)), 255u));
         pld.active_index = (cnt > 0) ? static_cast<uint8_t>(std::min(m_alttab_index, cnt - 1)) : 0;
 
         for (size_t i = 0; i < cnt; ++i) {
@@ -4877,42 +5085,58 @@ private:
 
     void cycle_focus(bool reverse = false) noexcept override {
         if (m_is_locked) {
+            cancel_pending_close();
+            m_thumb_slow_mode = false;
             m_alttab_snapshot.clear();
             m_alttab_index = 0;
+            m_alttab_total_eligible = 0;
             broadcast_alttab_state(false);
             return;
         }
 
         if (m_alttab_snapshot.empty()) {
+            m_thumb_slow_mode = false;
+            uint32_t total_eligible = 0;
             for (WindowWrapperBase* w : m_focus_mru) {
                 if (is_window_eligible_for_alttab(w)) {
-                    m_alttab_snapshot.push_back(w);
+                    ++total_eligible;
+                    if (m_alttab_snapshot.size() < tinexus::ipcd::protocol::kMaxAltTabEntries) {
+                        m_alttab_snapshot.push_back(w);
+                    }
                 }
             }
             for (const auto& w : m_toplevels) {
                 if (w && is_window_eligible_for_alttab(w.get()) &&
                     std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), w.get()) == m_alttab_snapshot.end()) {
-                    m_alttab_snapshot.push_back(w.get());
+                    ++total_eligible;
+                    if (m_alttab_snapshot.size() < tinexus::ipcd::protocol::kMaxAltTabEntries) {
+                        m_alttab_snapshot.push_back(w.get());
+                    }
                 }
             }
             for (const auto& xw : m_xwayland_surfaces) {
                 if (xw && is_window_eligible_for_alttab(xw.get()) &&
                     std::find(m_alttab_snapshot.begin(), m_alttab_snapshot.end(), xw.get()) == m_alttab_snapshot.end()) {
-                    m_alttab_snapshot.push_back(xw.get());
+                    ++total_eligible;
+                    if (m_alttab_snapshot.size() < tinexus::ipcd::protocol::kMaxAltTabEntries) {
+                        m_alttab_snapshot.push_back(xw.get());
+                    }
                 }
             }
-            if (m_alttab_snapshot.size() > 8) {
-                m_alttab_snapshot.resize(8);
-            }
+            m_alttab_total_eligible = total_eligible;
             m_alttab_index = 0;
         }
 
         if (m_alttab_snapshot.empty()) {
+            m_alttab_total_eligible = 0;
             broadcast_alttab_state(false);
             return;
         }
 
-        capture_all_eligible_thumbnails(false);
+        {
+            tinexus::ipcd::protocol::AltTabThumbRevsPayload init_revs{};
+            capture_alttab_thumbnails_budgeted(init_revs);
+        }
 
         if (m_alttab_snapshot.size() == 1) {
             m_alttab_index = 0;
@@ -4936,13 +5160,16 @@ private:
     void select_alttab_index(uint8_t index, bool commit) noexcept override {
         if (m_is_locked || m_alttab_snapshot.empty()) {
             if (commit) {
+                cancel_pending_close();
+                m_thumb_slow_mode = false;
                 m_alttab_snapshot.clear();
                 m_alttab_index = 0;
+                m_alttab_total_eligible = 0;
                 broadcast_alttab_state(false);
             }
             return;
         }
-        const size_t cnt = std::min<size_t>(m_alttab_snapshot.size(), 8);
+        const size_t cnt = std::min<size_t>(m_alttab_snapshot.size(), tinexus::ipcd::protocol::kMaxAltTabEntries);
         const size_t idx = std::min<size_t>(index, cnt - 1);
         m_alttab_index = idx;
         if (!commit) {
@@ -4950,8 +5177,11 @@ private:
             return;
         }
         WindowWrapperBase* chosen = m_alttab_snapshot[idx];
+        cancel_pending_close();
+        m_thumb_slow_mode = false;
         m_alttab_snapshot.clear();
         m_alttab_index = 0;
+        m_alttab_total_eligible = 0;
         broadcast_alttab_state(false);
         focus_wrapper_any(chosen);
         touch_focus_mru(chosen);
@@ -4988,8 +5218,11 @@ private:
         if (wrapper) {
             if (!m_in_alttab) {
                 const bool had_alttab = !m_alttab_snapshot.empty();
+                cancel_pending_close();
+                m_thumb_slow_mode = false;
                 m_alttab_snapshot.clear();
                 m_alttab_index = 0;
+                m_alttab_total_eligible = 0;
                 if (had_alttab) broadcast_alttab_state(false);
                 touch_focus_mru(wrapper);
             }
@@ -5229,8 +5462,11 @@ private:
         if (wrapper) {
             if (!m_in_alttab) {
                 const bool had_alttab = !m_alttab_snapshot.empty();
+                cancel_pending_close();
+                m_thumb_slow_mode = false;
                 m_alttab_snapshot.clear();
                 m_alttab_index = 0;
+                m_alttab_total_eligible = 0;
                 if (had_alttab) broadcast_alttab_state(false);
                 touch_focus_mru(wrapper);
             }
@@ -5563,9 +5799,16 @@ private:
         if (m_is_locked || window_id == 0) {
             return false;
         }
+        auto arm_pending_close = [this, window_id]() {
+            if (!m_alttab_snapshot.empty() && m_pending_close_timer) {
+                m_pending_close_window_id = window_id;
+                wl_event_source_timer_update(m_pending_close_timer, 1500);
+            }
+        };
         for (const auto& w : m_toplevels) {
             if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
             if (w->is_closing || !w->toplevel) return false;
+            arm_pending_close();
             wlr_xdg_toplevel_send_close(w->toplevel);
             log::info("[Workspace] Requested graceful close for native toplevel {}", window_id);
             return true;
@@ -5573,6 +5816,7 @@ private:
         for (const auto& xw : m_xwayland_surfaces) {
             if (!xw || reinterpret_cast<uint64_t>(xw.get()) != window_id) continue;
             if (xw->is_closing || !xw->xsurface) return false;
+            arm_pending_close();
             wlr_xwayland_surface_close(xw->xsurface);
             log::info("[Workspace] Requested graceful close for XWayland window {}", window_id);
             return true;
@@ -9612,6 +9856,9 @@ private:
             wrapper->backend->setup_foreign_toplevel_for_native(wrapper);
         }
 
+        if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
+            wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
+        }
         wrapper->backend->focus_toplevel(wrapper);
         if (TinexusServer::instance()) {
             TinexusServer::instance()->notify_workspace_windows_state();
@@ -9686,6 +9933,9 @@ private:
                 break;
             }
             cur = cur->parent;
+        }
+        if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
+            wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
         }
     }
 
@@ -10103,6 +10353,9 @@ private:
             wrapper->backend->setup_foreign_toplevel_for_xwayland(wrapper);
         }
 
+        if (wrapper->backend && wrapper->xsurface && wrapper->xsurface->parent) {
+            wrapper->backend->maybe_focus_pending_close_dialog(wrapper, nullptr, wrapper->xsurface->parent);
+        }
         wrapper->backend->focus_xwayland(wrapper);
         if (TinexusServer::instance()) {
             TinexusServer::instance()->notify_workspace_windows_state();
@@ -10205,6 +10458,9 @@ private:
 
     static void handle_xwayland_request_activate(struct wl_listener* listener, void* /*data*/) {
         XwaylandWrapper* wrapper = wl_container_of(listener, wrapper, request_activate);
+        if (wrapper->backend && wrapper->xsurface && wrapper->xsurface->parent) {
+            wrapper->backend->maybe_focus_pending_close_dialog(wrapper, nullptr, wrapper->xsurface->parent);
+        }
         wrapper->backend->focus_xwayland(wrapper);
         if (TinexusServer::instance()) {
             TinexusServer::instance()->notify_workspace_windows_state();
@@ -10736,7 +10992,8 @@ private:
         if (is_alt_release && !wrapper->backend->m_alttab_snapshot.empty()) {
             const uint8_t commit_idx = static_cast<uint8_t>(std::min<size_t>(
                 wrapper->backend->m_alttab_index,
-                std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(), 8) - 1));
+                std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(),
+                                 tinexus::ipcd::protocol::kMaxAltTabEntries) - 1));
             wrapper->backend->select_alttab_index(commit_idx, true);
         }
 
@@ -10757,13 +11014,17 @@ private:
                 event->keycode == 28 /* KEY_ENTER */) {
                 const uint8_t commit_idx = static_cast<uint8_t>(std::min<size_t>(
                     wrapper->backend->m_alttab_index,
-                    std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(), 8) - 1));
+                    std::min<size_t>(wrapper->backend->m_alttab_snapshot.size(),
+                                     tinexus::ipcd::protocol::kMaxAltTabEntries) - 1));
                 wrapper->backend->select_alttab_index(commit_idx, true);
                 return;
             }
             if (primary_sym == XKB_KEY_Escape || event->keycode == 1 /* KEY_ESC */) {
+                wrapper->backend->cancel_pending_close();
+                wrapper->backend->m_thumb_slow_mode = false;
                 wrapper->backend->m_alttab_snapshot.clear();
                 wrapper->backend->m_alttab_index = 0;
+                wrapper->backend->m_alttab_total_eligible = 0;
                 wrapper->backend->broadcast_alttab_state(false);
                 return;
             }

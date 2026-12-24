@@ -29,6 +29,7 @@ enum class DisplayMessageType : uint16_t {
     CLIPBOARD_PASTE_REQUEST    = 0x0084, // shell -> comp: restore target focus and synthesize Ctrl+V after history select
     WINDOW_THUMB_SHM_INFO      = 0x0085, // comp -> shell: POSIX SHM name for live window preview thumbnails
     CLOSE_WINDOW_REQUEST       = 0x0086, // shell -> comp: graceful close for window_id (drag-to-trash)
+    ALTTAB_THUMB_REVS          = 0x0087, // comp -> shell: compact thumbnail revision updates while HUD is open
 };
 
 struct __attribute__((packed)) WindowThumbShmInfoPayload {
@@ -82,6 +83,8 @@ struct __attribute__((packed)) LauncherBlurRegionPayload {
 
 static_assert(sizeof(LauncherBlurRegionPayload) == 24, "LauncherBlurRegionPayload size mismatch");
 
+inline constexpr uint32_t kMaxAltTabEntries = 32u;
+
 struct __attribute__((packed)) AltTabEntryPayload {
     uint64_t window_id;
     uint32_t thumb_rev;
@@ -95,11 +98,26 @@ struct __attribute__((packed)) AltTabStatePayload {
     uint8_t visible;
     uint8_t count;
     uint8_t active_index;
-    uint8_t reserved;
-    AltTabEntryPayload entries[8];
+    uint8_t total_count; // total eligible windows (may exceed kMaxAltTabEntries)
+    AltTabEntryPayload entries[kMaxAltTabEntries];
 };
 
-static_assert(sizeof(AltTabStatePayload) == 996, "AltTabStatePayload size mismatch");
+static_assert(sizeof(AltTabStatePayload) == 3972, "AltTabStatePayload size mismatch");
+
+struct __attribute__((packed)) AltTabThumbRevEntry {
+    uint64_t window_id;
+    uint32_t thumb_rev;
+};
+
+static_assert(sizeof(AltTabThumbRevEntry) == 12, "AltTabThumbRevEntry size mismatch");
+
+struct __attribute__((packed)) AltTabThumbRevsPayload {
+    uint8_t count;
+    uint8_t reserved[3];
+    AltTabThumbRevEntry entries[kMaxAltTabEntries];
+};
+
+static_assert(sizeof(AltTabThumbRevsPayload) == 388, "AltTabThumbRevsPayload size mismatch");
 
 struct __attribute__((packed)) WorkspaceStatePayload {
     uint32_t active_id;

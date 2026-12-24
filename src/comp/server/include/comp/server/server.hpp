@@ -8,6 +8,7 @@
 #include "ipcd/protocol/display_protocol.hpp"
 #include <string>
 #include <memory>
+#include <vector>
 #include <chrono>
 
 struct wl_display;
@@ -40,6 +41,7 @@ public:
     void notify_workspace_windows_state();
     void notify_window_thumb_shm_info();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
+    void notify_alttab_thumb_revs(const tinexus::ipcd::protocol::AltTabThumbRevsPayload& revs);
     void notify_power_dialog_requested();
     void notify_clipboard_history_requested();
     void notify_app_grid_requested();
@@ -67,6 +69,9 @@ private:
     int m_ipc_retry_count{0};
     struct wl_event_source* m_ipc_source{nullptr};
     struct wl_event_source* m_ipc_retry_timer{nullptr};
+    std::vector<uint8_t> m_ipc_write_buf;
+    size_t m_ipc_write_offset{0};
+    bool m_ipc_writable_armed{false};
     int m_sig_pipe[2]{-1, -1};
     struct wl_event_source* m_sig_pipe_source{nullptr};
     int m_cmd_fifo_fd{-1};
@@ -77,6 +82,9 @@ private:
     void setup_ipc_connection();
     void close_ipc_connection() noexcept;
     void schedule_ipc_reconnect() noexcept;
+    bool queue_ipc_bytes(const void* data, size_t len) noexcept;
+    void flush_ipc_write_queue() noexcept;
+    void update_ipc_event_mask() noexcept;
     void send_empty_ipc_message(tinexus::ipcd::protocol::DisplayMessageType msg_type);
     void process_ipc_message(uint16_t msg_type, const void* payload, uint32_t payload_len);
 };

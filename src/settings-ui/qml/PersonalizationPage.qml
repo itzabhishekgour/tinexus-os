@@ -635,6 +635,173 @@ ScrollView {
             }
         }
 
+        // ── Section: Window Switcher ────────────────────────────────────
+        Item { height: 4 }
+
+        Text {
+            text: "Window Switcher"
+            color: root.pal.textSecondary
+            font.pixelSize: Theme.sp(12)
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 4
+        }
+
+        TinexusCard {
+            Layout.fillWidth: true
+            implicitHeight: switcherCol.implicitHeight + 24
+
+            ColumnLayout {
+                id: switcherCol
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 10
+
+                Text {
+                    text: "Choose how Alt+Tab displays open windows. Changes apply immediately without restarting."
+                    color: root.pal.textSecondary
+                    font.pixelSize: Theme.sp(11)
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+
+                    Repeater {
+                        model: [
+                            { style: "grid",  label: "Live grid",   hint: "Balanced grid of live previews" },
+                            { style: "stage", label: "Jelly stage", hint: "Centered focus stage & icon strip" }
+                        ]
+
+                        delegate: Item {
+                            id: swOpt
+                            required property var modelData
+                            readonly property string curStyle: (typeof bridge !== "undefined" && bridge.alttabStyle === "stage") ? "stage" : "grid"
+                            readonly property bool selected: curStyle === modelData.style
+                            Layout.fillWidth: true
+                            implicitHeight: swInnerCol.implicitHeight
+                            height: implicitHeight
+
+                            ColumnLayout {
+                                id: swInnerCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                spacing: 6
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 76
+                                    radius: 10
+                                    color: root.isDark ? "#131722" : "#DCE5F0"
+                                    border.color: swOpt.selected ? root.acc.primary : root.pal.borderHairline
+                                    border.width: swOpt.selected ? 2 : 1
+                                    clip: true
+
+                                    // Mini Live Grid schematic
+                                    Grid {
+                                        visible: swOpt.modelData.style === "grid"
+                                        anchors.centerIn: parent
+                                        columns: 3
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: 6
+                                            delegate: Rectangle {
+                                                required property int index
+                                                width: 44
+                                                height: 24
+                                                radius: 5
+                                                color: index === 1
+                                                       ? root.acc.selected_tint
+                                                       : (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+                                                border.color: index === 1
+                                                              ? root.acc.primary
+                                                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12))
+                                                border.width: index === 1 ? 1.5 : 1
+                                            }
+                                        }
+                                    }
+
+                                    // Mini Jelly Stage schematic
+                                    Item {
+                                        visible: swOpt.modelData.style === "stage"
+                                        anchors.fill: parent
+
+                                        Rectangle {
+                                            x: 16; y: 18; width: 42; height: 28; radius: 6; opacity: 0.55
+                                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.07)
+                                            border.color: root.pal.borderHairline; border.width: 1
+                                        }
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            y: 12; width: 68; height: 40; radius: 7
+                                            color: root.acc.selected_tint
+                                            border.color: root.acc.primary; border.width: 1.5
+                                        }
+                                        Rectangle {
+                                            x: parent.width - 58; y: 18; width: 42; height: 28; radius: 6; opacity: 0.55
+                                            color: root.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.07)
+                                            border.color: root.pal.borderHairline; border.width: 1
+                                        }
+                                        Row {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            anchors.bottomMargin: 8
+                                            spacing: 5
+                                            Repeater {
+                                                model: 5
+                                                delegate: Rectangle {
+                                                    required property int index
+                                                    width: 8; height: 8; radius: 4
+                                                    color: index === 2 ? root.acc.primary : (root.isDark ? Qt.rgba(1, 1, 1, 0.25) : Qt.rgba(0, 0, 0, 0.20))
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: if (typeof bridge !== "undefined") bridge.setAlttabStyle(swOpt.modelData.style)
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Rectangle {
+                                        width: 12
+                                        height: 12
+                                        radius: 6
+                                        color: swOpt.selected ? root.acc.primary : "transparent"
+                                        border.color: swOpt.selected ? root.acc.primary : root.pal.textSecondary
+                                        border.width: 1.5
+                                    }
+
+                                    Text {
+                                        text: swOpt.modelData.label
+                                        color: swOpt.selected ? root.pal.textPrimary : root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(12)
+                                        font.weight: swOpt.selected ? Font.DemiBold : Font.Normal
+                                    }
+
+                                    Text {
+                                        text: "· " + swOpt.modelData.hint
+                                        color: root.pal.textSecondary
+                                        font.pixelSize: Theme.sp(10)
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Item { height: 10 }
     }
 }

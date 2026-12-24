@@ -466,10 +466,11 @@ int main(int argc, char* argv[]) {
                             std::max(1, static_cast<int>(std::ceil(r.width()))),
                             std::max(1, static_cast<int>(std::ceil(r.height())))));
                     } else {
-                        const int count = std::min(8, static_cast<int>(bridge.alttabEntries().size()));
-                        const int tw = (count <= 5) ? 136 : 112;
-                        const int cw = std::max(340, count * tw + std::max(0, count - 1) * 12 + 40);
-                        const int ch = 196;
+                        const int count = std::min(32, static_cast<int>(bridge.alttabEntries().size()));
+                        const int cols = (count <= 5) ? std::max(1, count) : (count <= 9 ? 3 : 5);
+                        const int rows = std::max(1, (count + cols - 1) / cols);
+                        const int cw = std::min(altWin->width() - 48, std::max(380, cols * 196 + (cols - 1) * 12 + 40));
+                        const int ch = std::min(altWin->height() - 64, std::max(220, rows * 144 + (rows - 1) * 12 + 76));
                         mask = QRegion(QRect(
                             std::max(0, (altWin->width() - cw) / 2),
                             std::max(0, (altWin->height() - ch) / 2),
