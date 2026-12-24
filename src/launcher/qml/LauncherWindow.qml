@@ -12,7 +12,7 @@ import "../../common/qml"
 Window {
     id: rootWindow
 
-    readonly property int shadowPad: 24
+    readonly property int shadowPad: 120
     readonly property int screenH: Screen.height > 0 ? Screen.height : 1080
     readonly property int impactY: Math.round((height > 0 ? height : screenH) * 0.25)
     readonly property int capsuleWidth: 620
@@ -498,8 +498,12 @@ Window {
             id: glassBg
             anchors.fill: parent
             materialType: "launcher"
+            jellyStyleV1: true
+            elevation: 3
+            darkMode: rootWindow.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
             cornerRadius: rootWindow.hasResults
-                          ? Math.round(28 - 10 * Math.min(1.0, Math.max(0.0, (container.height - rootWindow.capsuleHeight) / 40.0)))
+                          ? Math.round(28 - 4 * Math.min(1.0, Math.max(0.0, (container.height - rootWindow.capsuleHeight) / 40.0)))
                           : Math.round(Math.min(28.0, container.height / 2.0))
             onCornerRadiusChanged: {
                 container.scheduleBlurSync();
@@ -508,10 +512,8 @@ Window {
             onWidthChanged: borderSweepCanvas.requestPaint()
             onHeightChanged: borderSweepCanvas.requestPaint()
             blurAmount: 36
-            fluidOpacity: rootWindow.isDark ? 0.82 : 0.84
-            topSpecularOpacity: rootWindow.isDark ? 0.22 : 0.48
-            rimOpacity: rootWindow.isDark ? 0.30 : 0.36
             shadowEnabled: true
+            traceLabel: "LauncherWindow"
         }
 
         // Animated Tinexus Spectral Light Sweep around Launcher perimeter
@@ -961,12 +963,13 @@ Window {
                 onClicked: {}
             }
 
-            JellyFluid {
+            // Plain modal card over dim backdrop (no stacked JellyFluid)
+            Rectangle {
                 anchors.fill: parent
-                materialType: "popover"
-                cornerRadius: 16
-                blurAmount: 30
-                fluidOpacity: rootWindow.isDark ? 0.90 : 0.94
+                radius: 18
+                color: rootWindow.pal.bgCard
+                border.color: rootWindow.pal.borderHairline
+                border.width: 1
             }
 
             Column {

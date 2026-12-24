@@ -108,6 +108,8 @@ LockBridge::LockBridge(QObject* parent)
     connect(&m_lockoutTimer, &QTimer::timeout, this, &LockBridge::refreshLockoutCountdown);
 
     reloadAppearance();
+    QTimer::singleShot(500, this, &LockBridge::refreshCompositorBlurState);
+    QTimer::singleShot(2000, this, &LockBridge::refreshCompositorBlurState);
 
     // Subscribe to D-Bus io.tinexus.shell.Wallpaper for instantaneous wallpaper updates
     setupDBus();
@@ -912,7 +914,26 @@ void LockBridge::onWallpaperPathReceived(const QString& path) {
     log::info("[lock] Wallpaper path updated via D-Bus to '{}'", path.toStdString());
 }
 
+void LockBridge::refreshCompositorBlurState() {
+    bool nextBlur = false;
+    const std::string blurPath = tinexus::common::RuntimePaths::get_compositor_blur_state_path();
+    QFile blurFile(QString::fromStdString(blurPath));
+    if (blurFile.open(QIODevice::ReadOnly)) {
+        const QByteArray val = blurFile.readAll().trimmed();
+        nextBlur = (val == "1");
+    }
+    if (m_compositorBlurActive != nextBlur) {
+        m_compositorBlurActive = nextBlur;
+        emit compositorBlurActiveChanged();
+    }
+}
+
+bool LockBridge::jellyFrameTraceEnabled() const {
+    return qEnvironmentVariableIntValue("TINEXUS_JELLY_FRAME_TRACE") == 1;
+}
+
 void LockBridge::reloadAppearance() {
+    refreshCompositorBlurState();
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);

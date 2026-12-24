@@ -730,10 +730,11 @@ Window {
             }
         }
 
-        // ── Power Confirmation Modal (Spring-animated) ──────────────
+        // ── Power Confirmation Modal (JellyFluid v1 L3) ─────────────
         FlyoutHost {
             id: powerDialogHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 120
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60 - pad
             open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
@@ -746,10 +747,11 @@ Window {
             }
         }
 
-        // ── APT Package Update Modal (Spring-animated) ──────────────
+        // ── APT Package Update Modal (JellyFluid v1 L3) ─────────────
         FlyoutHost {
             id: aptUpdateDialogHost
-            readonly property real pad: 18
+            delegateMotionToContent: true
+            readonly property real pad: 120
             anchors.horizontalCenter: parent.horizontalCenter
             y: 52 - pad
             open: typeof bridge !== "undefined" && bridge.aptUpdateOpen

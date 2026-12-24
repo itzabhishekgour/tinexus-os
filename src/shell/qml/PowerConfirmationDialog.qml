@@ -9,7 +9,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 120
     readonly property string pendingAct: {
         if (typeof bridge === "undefined") return "shutdown";
         if (bridge.pendingPowerAction && bridge.pendingPowerAction.length > 0) return bridge.pendingPowerAction;
@@ -65,19 +65,30 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: dlgGlass.openOffsetY
+        }
 
-        // Card background (JellyFluid provides Dual-Kawase blur, specular rim, and MultiEffect shadows)
         JellyFluid {
+            id: dlgGlass
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            fluidOpacity: root.isDark ? 0.82 : 0.84
+            jellyStyleV1: true
+            useModalOpacity: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+            openEdge: "center"
+            elevation: 3
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "PowerConfirmationDialog"
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 20
-            spacing: 10
+            anchors.margins: Theme.jelly.spaceLg
+            spacing: Theme.jelly.spaceSm
 
         // Title
         Text {
@@ -109,7 +120,7 @@ Item {
                 }
                 return "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.";
             }
-            color: root.pal.textSecondary
+            color: root.pal.glassTextSecondary
             font.pixelSize: 12
             horizontalAlignment: Text.AlignHCenter
             Layout.fillWidth: true

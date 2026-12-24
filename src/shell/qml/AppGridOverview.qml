@@ -464,17 +464,14 @@ Item {
         }
     }
 
-    // Full-screen translucent JellyFluid backdrop
-    JellyFluid {
+    // Full-screen plain blur scrim (no stacked JellyFluid behind search pill & folder popover)
+    Rectangle {
         id: overviewBg
         anchors.fill: parent
-        materialType: "fullscreen"
-        cornerRadius: 0
-        blurAmount: 48
-        fluidOpacity: root.isDark ? 0.72 : 0.78
+        color: root.isDark
+            ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
+            : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
         opacity: root.bgEnterOpacity
-        shadowEnabled: false
-        topSpecularOpacity: 0.0
     }
 
     // Empty backdrop click dismisses folder popover or closes overview
@@ -1068,11 +1065,13 @@ Item {
             JellyFluid {
                 anchors.fill: parent
                 materialType: "capsule"
+                jellyStyleV1: true
+                elevation: 2
+                darkMode: root.isDark
+                accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
                 cornerRadius: 20
-                blurAmount: 26
-                fluidOpacity: root.isDark ? 0.74 : 0.86
-                shadowEnabled: false
-                topSpecularOpacity: root.isDark ? 0.16 : 0.45
+                shadowEnabled: true
+                traceLabel: "AppGridSearchPill"
             }
 
             Rectangle {
@@ -1595,9 +1594,7 @@ Item {
             width: Math.min(root.width - 64, Math.max(320, fCols * 124 + 56))
             height: Math.min(root.height - 120, fRows * 116 + 86)
             anchors.centerIn: parent
-            scale: root.folderOpen ? 1.0 : 0.94
             opacity: root.folderOpen ? 1.0 : 0.0
-            Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
             MouseArea {
@@ -1608,11 +1605,16 @@ Item {
             JellyFluid {
                 anchors.fill: parent
                 materialType: "popover"
-                cornerRadius: 22
-                blurAmount: 36
-                fluidOpacity: root.isDark ? 0.86 : 0.90
+                jellyStyleV1: true
+                jellyEnabled: true
+                jellyOpen: root.folderOpen
+                openEdge: "center"
+                elevation: 3
+                darkMode: root.isDark
+                accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+                cornerRadius: Theme.jelly.radiusPopup
                 shadowEnabled: true
-                topSpecularOpacity: root.isDark ? 0.16 : 0.45
+                traceLabel: "AppGridFolderPopover"
             }
 
             Column {
@@ -1805,25 +1807,16 @@ Item {
         Behavior on scale { enabled: !trashPulseAnim.running; NumberAnimation { duration: 155; easing.type: Easing.OutBack; easing.overshoot: 1.35 } }
         Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
-        JellyFluid {
-            anchors.fill: parent
-            materialType: "capsule"
-            cornerRadius: 22
-            blurAmount: 28
-            fluidOpacity: trashDropZone.isActiveHot ? 0.88 : (root.isDark ? 0.68 : 0.84)
-            shadowEnabled: trashDropZone.isActiveHot
-            topSpecularOpacity: root.isDark ? 0.16 : 0.44
-        }
-
+        // Flat translucent trash drop zone (no JellyFluid)
         Rectangle {
             anchors.fill: parent
             radius: 22
             color: trashDropZone.isActiveHot
-                   ? Qt.rgba(239/255, 68/255, 68/255, root.isDark ? 0.28 : 0.20)
-                   : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.08) : "transparent")
+                   ? Qt.rgba(239/255, 68/255, 68/255, root.isDark ? 0.34 : 0.24)
+                   : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.12) : root.pal.glassRowBg)
             border.color: trashDropZone.isActiveHot
                           ? trashDropZone.dangerRed
-                          : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.48) : root.pal.borderHairline)
+                          : (trashDropZone.isWindowDrag ? Qt.rgba(239/255, 68/255, 68/255, 0.56) : root.pal.glassRowBorder)
             border.width: trashDropZone.isActiveHot ? 2 : 1
             Behavior on color { ColorAnimation { duration: 140 } }
             Behavior on border.color { ColorAnimation { duration: 140 } }

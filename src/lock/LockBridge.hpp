@@ -29,6 +29,7 @@ class LockBridge : public QObject {
     // Live wallpaper path — updated instantly via io.tinexus.shell.Wallpaper.WallpaperChanged
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY wallpaperPathChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(bool compositorBlurActive READ compositorBlurActive NOTIFY compositorBlurActiveChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
@@ -51,6 +52,7 @@ public:
     bool    authFailed()    const { return m_authFailed; }
     QString wallpaperPath() const { return m_wallpaperPath; }
     bool    darkMode()      const { return m_darkMode; }
+    bool    compositorBlurActive() const { return m_compositorBlurActive; }
     QString accentColor()   const { return m_accentColor; }
     int     accentIndex()   const { return m_accentIndex; }
     QString accentBtnText() const { return m_accentBtnText; }
@@ -65,6 +67,7 @@ public:
 
     Q_INVOKABLE void authenticate(const QString& password);
     Q_INVOKABLE void resetAuthFailed();
+    Q_INVOKABLE bool jellyFrameTraceEnabled() const;
     Q_INVOKABLE void switchUser();
     Q_INVOKABLE void switchToGreeter();
     Q_INVOKABLE void logOut();
@@ -88,6 +91,7 @@ signals:
     // Emitted when io.tinexus.shell.Wallpaper broadcasts a new wallpaper via D-Bus
     void wallpaperPathChanged();
     void appearanceChanged();
+    void compositorBlurActiveChanged();
     void actionErrorChanged();
     void switchUserModeChanged();
     void localUsersChanged();
@@ -112,6 +116,7 @@ private:
     bool verifyPam(const std::string& targetUser, const std::string& password, QString* infraErrorOut = nullptr);
     void loadLocalUsers();
     void setupDBus();
+    void refreshCompositorBlurState();
     void wipePendingSecret();
 
     QString m_currentTime;
@@ -135,6 +140,7 @@ private:
     QTimer  m_lockoutTimer;
     QTimer  m_clockTimer;
     bool    m_darkMode{true};
+    bool    m_compositorBlurActive{false};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int     m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};

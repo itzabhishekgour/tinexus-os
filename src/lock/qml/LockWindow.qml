@@ -103,16 +103,13 @@ Window {
             }
         }
 
-        // ── Full-Screen Frosted Glass Material ──────────────────────
-        JellyFluid {
+        // ── Full-Screen Plain Blur Scrim (no stacked JellyFluid) ────
+        Rectangle {
             id: bgGlass
             anchors.fill: parent
-            materialType: "fullscreen"
-            blurAmount: 60.0
-            fluidOpacity: lockWallpaper.status === Image.Ready
-                          ? (rootWindow.isDark ? 0.56 : 0.48)
-                          : (rootWindow.isDark ? 0.72 : 0.78)
-            cornerRadius: 0
+            color: rootWindow.isDark
+                ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, lockWallpaper.status === Image.Ready ? 0.44 : 0.72)
+                : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, lockWallpaper.status === Image.Ready ? 0.36 : 0.78)
         }
 
         // Clicking anywhere on screen refocuses the password input
@@ -186,9 +183,22 @@ Window {
         Item {
             id: loginBox
             width: 340
-            height: 256
+            height: 292
             anchors.centerIn: parent
             visible: !(typeof bridge !== "undefined" && bridge.switchUserMode)
+
+            JellyFluid {
+                id: loginCardGlass
+                anchors.fill: parent
+                materialType: "popover"
+                jellyStyleV1: true
+                elevation: 3
+                darkMode: rootWindow.isDark
+                accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+                cornerRadius: Theme.jelly.radiusPopup
+                shadowEnabled: true
+                traceLabel: "LockPasswordCard"
+            }
 
             transform: Translate {
                 id: shakeTranslate
@@ -490,11 +500,13 @@ Window {
             JellyFluid {
                 anchors.fill: parent
                 materialType: "popover"
+                jellyStyleV1: true
+                elevation: 3
                 darkMode: rootWindow.isDark
-                cornerRadius: 18
-                blurAmount: 32
-                fluidOpacity: rootWindow.isDark ? 0.86 : 0.92
+                accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+                cornerRadius: Theme.jelly.radiusPopup
                 shadowEnabled: true
+                traceLabel: "LockAccountSwitcher"
             }
 
             Column {
@@ -693,24 +705,16 @@ Window {
             scale: pillMouse.pressed ? 0.97 : 1.0
             Behavior on scale { NumberAnimation { duration: 85 } }
 
-            JellyFluid {
-                anchors.fill: parent
-                materialType: "capsule"
-                darkMode: rootWindow.isDark
-                cornerRadius: 18
-                fluidOpacity: pillMouse.pressed
-                    ? (rootWindow.isDark ? 0.92 : 0.96)
-                    : (pillMouse.containsMouse ? (rootWindow.isDark ? 0.84 : 0.92) : (rootWindow.isDark ? 0.68 : 0.80))
-                shadowEnabled: false
-            }
-
+            // Flat translucent action pill (no JellyFluid)
             Rectangle {
                 anchors.fill: parent
                 radius: 18
-                color: "transparent"
+                color: pillMouse.pressed
+                    ? rootWindow.pal.pressedFill
+                    : (pillMouse.containsMouse ? rootWindow.pal.hoverFill : rootWindow.pal.glassRowBg)
                 border.color: pillMouse.containsMouse
                     ? (pillRoot.danger ? rootWindow.pal.error : rootWindow.acc.primary)
-                    : rootWindow.pal.borderHairline
+                    : rootWindow.pal.glassRowBorder
                 border.width: 1
             }
 
@@ -854,12 +858,13 @@ Window {
                     onClicked: {} // consume clicks inside modal card
                 }
 
-                JellyFluid {
+                // Plain modal card over dim backdrop (no stacked JellyFluid)
+                Rectangle {
                     anchors.fill: parent
-                    materialType: "popover"
-                    darkMode: rootWindow.isDark
-                    cornerRadius: 16
-                    fluidOpacity: rootWindow.isDark ? 0.90 : 0.94
+                    radius: 18
+                    color: rootWindow.pal.bgCard
+                    border.color: rootWindow.pal.borderHairline
+                    border.width: 1
                 }
 
                 Column {

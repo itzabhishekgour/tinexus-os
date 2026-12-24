@@ -24,6 +24,7 @@ Item {
     // Opt-in JellyFluid v1 visual & motion flags (defaults keep legacy callers unchanged)
     property bool jellyStyleV1: false
     property bool usePanelOpacity: false
+    property bool useModalOpacity: false
     property bool jellyEnabled: false
     property bool jellyOpen: true
     property bool jellyPressed: false
@@ -51,9 +52,11 @@ Item {
         const fallbackHex = pal.bgCard
         const baseOp = root.darkMode ? 0.82 : 0.84
         const v1Op = root._useClearBlurFill
-            ? (root.usePanelOpacity
-                ? (root.darkMode ? Theme.jelly.panelBlurOpacityDark : Theme.jelly.panelBlurOpacityLight)
-                : (root.darkMode ? Theme.jelly.blurOpacityDark : Theme.jelly.blurOpacityLight))
+            ? (root.useModalOpacity
+                ? (root.darkMode ? Theme.jelly.modalBlurOpacityDark : Theme.jelly.modalBlurOpacityLight)
+                : (root.usePanelOpacity
+                    ? (root.darkMode ? Theme.jelly.panelBlurOpacityDark : Theme.jelly.panelBlurOpacityLight)
+                    : (root.darkMode ? Theme.jelly.blurOpacityDark : Theme.jelly.blurOpacityLight)))
             : (root.darkMode ? Theme.jelly.solidOpacityDark : Theme.jelly.solidOpacityLight)
         switch (root.materialType) {
         case "toolbar":

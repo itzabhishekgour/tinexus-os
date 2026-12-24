@@ -8,7 +8,7 @@ import "../../common/qml"
 
 Item {
     id: root
-    readonly property int shadowPad: 18
+    readonly property int shadowPad: 120
     readonly property int cardWidth: 440
     readonly property int cardHeight: 288
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
@@ -28,21 +28,30 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        transform: Translate {
+            y: aptGlass.openOffsetY
+        }
 
         JellyFluid {
+            id: aptGlass
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 14
-            blurAmount: 28
-            fluidOpacity: root.isDark ? 0.84 : 0.86
-            shadowEnabled: true
-            topSpecularOpacity: root.isDark ? 0.14 : 0.45
+            jellyStyleV1: true
+            useModalOpacity: true
+            jellyEnabled: true
+            jellyOpen: typeof bridge !== "undefined" && bridge && bridge.aptUpdateOpen
+            openEdge: "center"
+            elevation: 3
+            darkMode: root.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
+            traceLabel: "AptUpdateDialog"
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 10
+            anchors.margins: Theme.jelly.pad + 5
+            spacing: Theme.jelly.spaceSm
 
             RowLayout {
                 Layout.fillWidth: true
@@ -73,7 +82,7 @@ Item {
 
                     Text {
                         text: root.statusText
-                        color: !root.online && !root.running ? root.pal.error : root.pal.textSecondary
+                        color: !root.online && !root.running ? root.pal.error : root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -110,9 +119,9 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 8
-                color: root.isDark ? Qt.rgba(0, 0, 0, 0.36) : root.pal.bgCard
-                border.color: root.pal.borderHairline
+                radius: Theme.jelly.radiusRow
+                color: root.pal.glassRowBg
+                border.color: root.pal.glassRowBorder
                 border.width: 1
                 clip: true
 

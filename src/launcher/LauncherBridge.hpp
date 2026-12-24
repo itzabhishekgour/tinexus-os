@@ -52,6 +52,7 @@ class LauncherBridge : public QObject {
     Q_PROPERTY(QVariantList results READ resultsList NOTIFY resultsChanged)
     Q_PROPERTY(bool hasResults READ hasResults NOTIFY resultsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool compositorBlurActive READ compositorBlurActive NOTIFY compositorBlurActiveChanged)
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
@@ -74,6 +75,7 @@ public:
     [[nodiscard]] QVariantList resultsList() const;
     [[nodiscard]] bool hasResults() const { return !m_results.empty(); }
     [[nodiscard]] bool reducedMotion() const { return m_reducedMotion; }
+    [[nodiscard]] bool compositorBlurActive() const { return m_compositorBlurActive; }
     [[nodiscard]] bool darkMode() const { return m_darkMode; }
     [[nodiscard]] QString accentColor() const { return m_accentColor; }
     [[nodiscard]] int accentIndex() const { return m_accentIndex; }
@@ -100,6 +102,7 @@ public:
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
     Q_INVOKABLE void reloadAppsAndIcons();
+    Q_INVOKABLE bool jellyFrameTraceEnabled() const;
     Q_INVOKABLE void confirmPendingAction();
     Q_INVOKABLE void cancelPendingAction();
 
@@ -117,6 +120,7 @@ signals:
     void selectedIndexChanged();
     void resultsChanged();
     void reducedMotionChanged();
+    void compositorBlurActiveChanged();
     void appearanceChanged();
     void closeRequested();
     void confirmChanged();
@@ -124,6 +128,7 @@ signals:
 private:
     void refreshResults();
     void scanDesktopApps();
+    void refreshCompositorBlurState();
     void indexUserFilesAsync();
     void setupAppAndIconWatcher();
     void spawnApp(const QString& execCmd, bool inTerminal);
@@ -135,6 +140,7 @@ private:
     QString m_query;
     int     m_selectedIndex{0};
     bool    m_reducedMotion{false};
+    bool    m_compositorBlurActive{false};
     bool    m_lastBroadcastVisible{false};
     bool    m_darkMode{true};
     QString m_accentColor{QStringLiteral("#4E88EB")};

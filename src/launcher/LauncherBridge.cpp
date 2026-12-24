@@ -87,6 +87,8 @@ LauncherBridge::LauncherBridge(QObject* parent)
     setupAppAndIconWatcher();
 
     reloadAppearance();
+    QTimer::singleShot(500, this, &LauncherBridge::refreshCompositorBlurState);
+    QTimer::singleShot(2000, this, &LauncherBridge::refreshCompositorBlurState);
     if (auto bus = QDBusConnection::sessionBus(); bus.isConnected()) {
         bus.connect(QString(), tinexus::common::dbus::qpath::Settings(), tinexus::common::dbus::qinterface::Settings(),
                     QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
@@ -104,7 +106,26 @@ LauncherBridge::LauncherBridge(QObject* parent)
     setupIpcdClient();
 }
 
+void LauncherBridge::refreshCompositorBlurState() {
+    bool nextBlur = false;
+    const std::string blurPath = tinexus::common::RuntimePaths::get_compositor_blur_state_path();
+    QFile blurFile(QString::fromStdString(blurPath));
+    if (blurFile.open(QIODevice::ReadOnly)) {
+        const QByteArray val = blurFile.readAll().trimmed();
+        nextBlur = (val == "1");
+    }
+    if (m_compositorBlurActive != nextBlur) {
+        m_compositorBlurActive = nextBlur;
+        emit compositorBlurActiveChanged();
+    }
+}
+
+bool LauncherBridge::jellyFrameTraceEnabled() const {
+    return qEnvironmentVariableIntValue("TINEXUS_JELLY_FRAME_TRACE") == 1;
+}
+
 void LauncherBridge::reloadAppearance() {
+    refreshCompositorBlurState();
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
@@ -540,6 +561,7 @@ void LauncherBridge::closeLauncher() {
 
 void LauncherBridge::notifyVisibilityChanged(bool visible) {
     if (visible) {
+        refreshCompositorBlurState();
         indexUserFilesAsync();
     }
     if (m_lastBroadcastVisible == visible) return;

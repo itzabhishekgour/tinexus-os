@@ -102,17 +102,21 @@ Window {
         width: hudWindow.cardWidth
         height: hudWindow.cardHeight
         opacity: hudWindow.fadeOpacity
-        scale: hudWindow.animScale
-        transformOrigin: Item.Center
 
+        // Open motion lives strictly on the JellyFluid material layer; window titles & icons never scale/distort
         JellyFluid {
             anchors.fill: parent
             materialType: "popover"
-            cornerRadius: 22
-            blurAmount: 28
-            fluidOpacity: hudWindow.isDark ? 0.86 : 0.90
+            jellyStyleV1: true
+            jellyEnabled: true
+            jellyOpen: hudWindow.hudOpen
+            openEdge: "center"
+            elevation: 3
+            darkMode: hudWindow.isDark
+            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            cornerRadius: Theme.jelly.radiusPopup
             shadowEnabled: true
-            topSpecularOpacity: hudWindow.isDark ? 0.16 : 0.50
+            traceLabel: "AltTabHudWindow"
         }
 
         Column {

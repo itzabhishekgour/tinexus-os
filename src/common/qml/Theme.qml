@@ -190,6 +190,8 @@ QtObject {
         blurOpacityLight: 0.36,
         panelBlurOpacityDark: 0.55,
         panelBlurOpacityLight: 0.65,
+        modalBlurOpacityDark: 0.72,
+        modalBlurOpacityLight: 0.78,
         solidOpacityDark: 0.82,
         solidOpacityLight: 0.86,
         innerGlowAlpha: 0.08,
