@@ -364,7 +364,7 @@ EOF_PIN
             qml6-module-qtquick-effects qml6-module-qtquick-shapes \
             qt6-svg-plugins qt6-image-formats-plugins \
             qtwayland5 qt5ct \
-            foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fontconfig \
+            foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji fontconfig \
             papirus-icon-theme librsvg2-common gtk-update-icon-cache \
             libpam-runtime libpam-modules sddm \
             isc-dhcp-client procps libcap2-bin \
@@ -402,12 +402,12 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, ${KERNEL_APT_PKGS[*]} installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()
@@ -719,8 +719,23 @@ EOF_SYSFF
             update-mime-database /usr/share/mime 2>/dev/null || true
             gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
             gtk-update-icon-cache -f -q /usr/share/icons/Papirus 2>/dev/null || true
-            fc-cache -f 2>/dev/null || true
         '
+
+    # Rebuild fontconfig cache and fail build if required Indic or emoji fonts are missing
+    chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        fc-cache -f </dev/null || fatal "fc-cache failed inside rootfs!"
+    for lang_code in pa hi; do
+        local fc_lang_out
+        fc_lang_out="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            fc-list ":lang=${lang_code}" </dev/null)" || fatal "fc-list :lang=${lang_code} failed inside rootfs!"
+        [ -n "$fc_lang_out" ] || fatal "No font installed in rootfs covering language '${lang_code}'!"
+    done
+    local fc_emoji_out
+    fc_emoji_out="$(chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        fc-match emoji </dev/null)" || fatal "fc-match emoji failed inside rootfs!"
+    printf '%s\n' "$fc_emoji_out" | grep -qiE 'Noto[[:space:]]*Color[[:space:]]*Emoji' || \
+        fatal "fc-match emoji did not resolve to Noto Color Emoji (got: $fc_emoji_out)!"
+    info "Verified fontconfig cache, Indic coverage (pa, hi), and emoji match: $fc_emoji_out"
 
     # ── NetworkManager-only networking: strip any legacy file capabilities ────
     info "Clearing any legacy file capabilities from network binaries..."
