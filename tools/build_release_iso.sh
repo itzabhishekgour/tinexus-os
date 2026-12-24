@@ -1082,6 +1082,22 @@ EOF_SOF
         fatal "Build-host /etc/resolv.conf was not removed from rootfs!"
     fi
     info "Removed build-host /etc/resolv.conf from rootfs (managed by NetworkManager at runtime)."
+
+    # Clear build-time machine-id and link /var/lib/dbus/machine-id -> /etc/machine-id
+    # so every live boot (systemd) and installed system (Calamares machineid module)
+    # generates its own unique ID.
+    mkdir -p "$ROOTFS_DIR/var/lib/dbus"
+    rm -f "$ROOTFS_DIR/etc/machine-id" "$ROOTFS_DIR/var/lib/dbus/machine-id"
+    : > "$ROOTFS_DIR/etc/machine-id"
+    chmod 0444 "$ROOTFS_DIR/etc/machine-id"
+    ln -sf /etc/machine-id "$ROOTFS_DIR/var/lib/dbus/machine-id"
+    if [ ! -f "$ROOTFS_DIR/etc/machine-id" ] || [ -s "$ROOTFS_DIR/etc/machine-id" ]; then
+        fatal "/etc/machine-id is missing or non-empty in rootfs!"
+    fi
+    if [ "$(readlink "$ROOTFS_DIR/var/lib/dbus/machine-id" 2>/dev/null)" != "/etc/machine-id" ]; then
+        fatal "/var/lib/dbus/machine-id is not a symlink to /etc/machine-id!"
+    fi
+    info "Cleared /etc/machine-id and linked /var/lib/dbus/machine-id -> /etc/machine-id."
     local rem_debs
     rem_debs="$(find "$ROOTFS_DIR/var/cache/apt/archives" -maxdepth 1 -name '*.deb' 2>/dev/null | wc -l)"
     info "Cleaned rootfs apt archive cache (remaining .debs: $rem_debs)."
