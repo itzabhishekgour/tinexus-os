@@ -21,6 +21,7 @@
 #include "controllers/UsersController.hpp"
 #include "controllers/ShortcutsController.hpp"
 #include "controllers/DockController.hpp"
+#include "controllers/DateTimeController.hpp"
 
 namespace tinexus::settings_ui {
 
@@ -179,6 +180,29 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool dockAutoHide READ dockAutoHide WRITE setDockAutoHide NOTIFY dockAutoHideChanged)
     Q_PROPERTY(bool dockShowIndicators READ dockShowIndicators WRITE setDockShowIndicators NOTIFY dockShowIndicatorsChanged)
 
+    // ── Date & Time ───────────────────────────────────────────────────────
+    Q_PROPERTY(QString currentTime READ currentTime NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(QString currentDate READ currentDate NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(QString timezone READ timezone NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(QString timezoneOffset READ timezoneOffset NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(bool canNtp READ canNtp NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(bool automaticTime READ automaticTime WRITE setAutomaticTime NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(bool ntpSynchronized READ ntpSynchronized NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(bool localRtc READ localRtc NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(bool clock24h READ clock24h WRITE setClock24h NOTIFY clock24hChanged)
+    Q_PROPERTY(bool syncInProgress READ syncInProgress NOTIFY dateTimeSyncStateChanged)
+    Q_PROPERTY(QString lastSyncText READ lastSyncText NOTIFY dateTimeSyncStateChanged)
+    Q_PROPERTY(QString syncServerName READ syncServerName NOTIFY dateTimeSyncStateChanged)
+    Q_PROPERTY(QString syncError READ syncError NOTIFY dateTimeSyncStateChanged)
+    Q_PROPERTY(QString timezoneSearch READ timezoneSearch WRITE setTimezoneSearch NOTIFY timezoneFilterChanged)
+    Q_PROPERTY(QVariantList filteredTimezones READ filteredTimezones NOTIFY timezoneFilterChanged)
+    Q_PROPERTY(QString timeFormatPreview READ timeFormatPreview NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(int manualYear READ manualYear NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(int manualMonth READ manualMonth NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(int manualDay READ manualDay NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(int manualHour READ manualHour NOTIFY dateTimeClockTicked)
+    Q_PROPERTY(int manualMinute READ manualMinute NOTIFY dateTimeClockTicked)
+
 public:
     explicit SettingsBridge(QObject* parent = nullptr);
     ~SettingsBridge() override;
@@ -334,6 +358,30 @@ public:
     bool dockAutoHide() const { return m_dock->dockAutoHide(); }
     bool dockShowIndicators() const { return m_dock->dockShowIndicators(); }
 
+    // Date & Time
+    QString currentTime() const { return m_dateTime->currentTime(); }
+    QString currentDate() const { return m_dateTime->currentDate(); }
+    QString timezone() const { return m_dateTime->timezone(); }
+    QString timezoneOffset() const { return m_dateTime->timezoneOffset(); }
+    bool canNtp() const { return m_dateTime->canNtp(); }
+    bool automaticTime() const { return m_dateTime->automaticTime(); }
+    bool ntpSynchronized() const { return m_dateTime->ntpSynchronized(); }
+    bool localRtc() const { return m_dateTime->localRtc(); }
+    bool clock24h() const { return m_dateTime->clock24h(); }
+    bool syncInProgress() const { return m_dateTime->syncInProgress(); }
+    QString lastSyncText() const { return m_dateTime->lastSyncText(); }
+    QString syncServerName() const { return m_dateTime->syncServerName(); }
+    QString syncError() const { return m_dateTime->syncError(); }
+    QString timezoneSearch() const { return m_dateTime->timezoneSearch(); }
+    QVariantList filteredTimezones() const { return m_dateTime->filteredTimezones(); }
+    QString timeFormatPreview() const { return m_dateTime->timeFormatPreview(); }
+    int manualYear() const { return m_dateTime->manualYear(); }
+    int manualMonth() const { return m_dateTime->manualMonth(); }
+    int manualDay() const { return m_dateTime->manualDay(); }
+    int manualHour() const { return m_dateTime->manualHour(); }
+    int manualMinute() const { return m_dateTime->manualMinute(); }
+    DateTimeController* dateTimeController() const { return m_dateTime.get(); }
+
 public slots:
     void selectPage(int page);
 
@@ -469,6 +517,17 @@ public slots:
     void setDockShowIndicators(bool enabled) { m_dock->setDockShowIndicators(enabled); }
     void resetDockDefaults() { m_dock->resetDefaults(); }
 
+    // Date & Time
+    void refreshDateTime() { m_dateTime->refresh(); }
+    void setAutomaticTime(bool enabled) { m_dateTime->setAutomaticTime(enabled); }
+    void setManualDateTime(int year, int month, int day, int hour, int minute, int second = 0) {
+        m_dateTime->setManualDateTime(year, month, day, hour, minute, second);
+    }
+    void setTimezone(const QString& tz) { m_dateTime->setTimezone(tz); }
+    void setTimezoneSearch(const QString& query) { m_dateTime->setTimezoneSearch(query); }
+    void setClock24h(bool enabled) { m_dateTime->setClock24h(enabled); }
+    void syncNow() { m_dateTime->syncNow(); }
+
     // Wi-Fi Modal triggers
     void openWifiModal(const QString& ssid) { emit requestWifiModal(ssid); }
     void closeWifiModal() { emit dismissWifiModal(); }
@@ -557,6 +616,12 @@ signals:
     void dockAutoHideChanged();
     void dockShowIndicatorsChanged();
 
+    void dateTimeClockTicked();
+    void dateTimeStateChanged();
+    void clock24hChanged();
+    void dateTimeSyncStateChanged();
+    void timezoneFilterChanged();
+
     void toastNotification(const QString& message, bool isError);
 
 private:
@@ -578,6 +643,7 @@ private:
     std::unique_ptr<UsersController> m_users;
     std::unique_ptr<ShortcutsController> m_shortcuts;
     std::unique_ptr<DockController> m_dock;
+    std::unique_ptr<DateTimeController> m_dateTime;
 };
 
 } // namespace tinexus::settings_ui

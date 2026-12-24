@@ -31,6 +31,7 @@ Rectangle {
         { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   fallbackIcon: "display-brightness", page: 2 },
         { name: "RestInTray",         papirusIcon: "user-desktop",                fallbackIcon: "user-desktop", page: 10 },
         { name: "Displays",           papirusIcon: "preferences-desktop-display", fallbackIcon: "monitor-27in-16x9", page: 0 },
+        { name: "Date & Time",        papirusIcon: "preferences-system-time",     fallbackIcon: "clock", page: 11 },
         { name: "Battery & Power",    papirusIcon: "battery-full-charged",        fallbackIcon: "battery-level-100", page: 4 },
         { name: "Users & Accounts",   papirusIcon: "system-users",                fallbackIcon: "system-users", page: 9 },
         { name: "Keyboard",           papirusIcon: "preferences-desktop-keyboard",fallbackIcon: "input-keyboard", page: 5 },

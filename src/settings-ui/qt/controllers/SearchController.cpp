@@ -111,6 +111,14 @@ void SearchController::buildIndex() {
             {"wifi", "wi-fi", "wireless", "network", "internet", "ssid", "scan", "signal", "wpa", "saved networks"}
         },
 
+        // ── 11. Date & Time ──────────────────────────────────────────────────
+        {
+            "Date & Time",
+            "Automatic NTP sync, manual clock, time zone, 24-hour clock format",
+            11, "preferences-system-time", "#0A84FF",
+            {"date", "time", "clock", "timezone", "time zone", "ntp", "sync", "24-hour", "12-hour", "am", "pm", "rtc", "calendar", "utc"}
+        },
+
         // ── 4. Battery & Power ────────────────────────────────────────────────
         {
             "Battery & Power",

@@ -107,6 +107,82 @@ int main(int argc, char* argv[]) {
     };
 
     // 1. Display Page (Current Theme + Light/Compact checks if requested)
+    if (qEnvironmentVariableIsSet("TINEXUS_RENDER_DATETIME")) {
+        auto* dt = bridge.dateTimeController();
+        auto* dtPage = window->findChild<QObject*>(QStringLiteral("dateTimePage"));
+        if (!dt || !dtPage) {
+            std::cerr << "FAIL: Could not find dateTimeController or dateTimePage" << std::endl;
+            return 1;
+        }
+        bridge.selectPage(11);
+        bridge.setThemeMode(QStringLiteral("dark"));
+        for (int i = 0; i < 65; ++i) { app.processEvents(); usleep(50000); }
+
+        auto settleDt = [&]() {
+            for (int i = 0; i < 30; ++i) { app.processEvents(); usleep(25000); }
+        };
+
+        // 1) Automatic ON (synchronized, 12-hour format)
+        dt->applyRenderTestState(QStringLiteral("Asia/Kolkata"), true, true,
+                                 QStringLiteral("Dec 24, 2026 6:05:10 PM"),
+                                 QStringLiteral("ntp.ubuntu.com"),
+                                 QString(), false, QString());
+        dtPage->setProperty("timezonePickerOpen", false);
+        settleDt();
+        if (!save_page("datetime_auto_on.png", "datetime_auto_on_copy.png")) return 1;
+
+        // 2) Automatic OFF (manual controls enabled, 24-hour format)
+        dt->applyRenderTestState(QStringLiteral("Asia/Kolkata"), false, false,
+                                 QStringLiteral("Dec 24, 2026 18:05:10"),
+                                 QString(), QString(), true, QString());
+        dtPage->setProperty("timezonePickerOpen", false);
+        settleDt();
+        if (!save_page("datetime_auto_off.png", "datetime_auto_off_copy.png")) return 1;
+
+        // 3) Timezone picker open & searched
+        dt->applyRenderTestState(QStringLiteral("Etc/UTC"), true, true,
+                                 QStringLiteral("Dec 24, 2026 12:35:10 PM"),
+                                 QStringLiteral("ntp.ubuntu.com"),
+                                 QString(), false, QStringLiteral("Kolkata"));
+        dtPage->setProperty("timezonePickerOpen", true);
+        settleDt();
+        // Scroll down slightly so the open timezone picker is clearly visible
+        if (auto* flick = dtPage->findChild<QObject*>(QStringLiteral("contentItem"))) {
+            Q_UNUSED(flick);
+        }
+        if (QObject* flickObj = dtPage->property("contentItem").value<QObject*>()) {
+            flickObj->setProperty("contentY", 170);
+        }
+        settleDt();
+        if (!save_page("datetime_tz_picker.png", "datetime_tz_picker_copy.png")) return 1;
+
+        // 4) Sync error / offline state (Dark)
+        dt->applyRenderTestState(QStringLiteral("Asia/Kolkata"), true, false,
+                                 QStringLiteral("Not yet synced"),
+                                 QString(),
+                                 QStringLiteral("Offline — connect to a network to synchronize the clock."),
+                                 false, QString());
+        dtPage->setProperty("timezonePickerOpen", false);
+        if (QObject* flickObj = dtPage->property("contentItem").value<QObject*>()) {
+            flickObj->setProperty("contentY", 0);
+        }
+        settleDt();
+        if (!save_page("datetime_sync_error.png", "datetime_sync_error_copy.png")) return 1;
+
+        // 5) Automatic ON (Light theme check)
+        bridge.setThemeMode(QStringLiteral("light"));
+        for (int i = 0; i < 65; ++i) { app.processEvents(); usleep(50000); }
+        dt->applyRenderTestState(QStringLiteral("Asia/Kolkata"), true, true,
+                                 QStringLiteral("Dec 24, 2026 18:05:10"),
+                                 QStringLiteral("ntp.ubuntu.com"),
+                                 QString(), true, QString());
+        settleDt();
+        if (!save_page("datetime_auto_on_light.png", "datetime_auto_on_light_copy.png")) return 1;
+
+        std::cout << "=== Date & Time visual test suite completed! ===" << std::endl;
+        return 0;
+    }
+
     bridge.selectPage(0);
     if (!save_page("settings_display_page.png", "setting_display_page.png")) return 1;
 

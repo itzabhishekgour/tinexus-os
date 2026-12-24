@@ -269,6 +269,7 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         else if (k == "night_light") settings.night_light = b;
         else if (k == "vrr_enabled") settings.vrr_enabled = b;
         else if (k == "lock_on_sleep") settings.lock_on_sleep = b;
+        else if (k == "clock_24h") settings.clock_24h = b;
         else if (k == "pam_auth") settings.pam_auth = b;
         else if (k == "guard_enabled") settings.guard_enabled = b;
         else if (k == "sandbox_enabled") settings.sandbox_enabled = b;
@@ -547,6 +548,8 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.display_scale_idx);
         } else if (category == "battery_pct_mode") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.battery_pct_mode);
+        } else if (category == "clock_24h") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.clock_24h ? 1 : 0);
         } else if (category == "power_profile_idx") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.power_profile_idx);
         } else if (category == "vrr_enabled") {

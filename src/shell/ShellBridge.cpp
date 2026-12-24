@@ -532,6 +532,7 @@ void ShellBridge::reloadAppearance() {
     const QString nextThemeMode = QString::fromStdString(st.theme_mode);
     const bool nextDark = st.dark_mode;
     int nextPctMode = m_batteryPctMode;
+    bool nextClock24h = m_clock24h;
     {
         const char* xdg = std::getenv("XDG_CONFIG_HOME");
         const char* home = std::getenv("HOME");
@@ -546,8 +547,18 @@ void ShellBridge::reloadAppearance() {
                 if (eq != std::string::npos) {
                     try { nextPctMode = std::clamp(std::stoi(line.substr(eq + 1)), 0, 2); } catch (...) {}
                 }
+            } else if (line.rfind("clock_24h", 0) == 0) {
+                auto eq = line.find('=');
+                if (eq != std::string::npos) {
+                    nextClock24h = (line.find("true", eq + 1) != std::string::npos ||
+                                    line.find("1", eq + 1) != std::string::npos);
+                }
             }
         }
+    }
+    if (m_clock24h != nextClock24h) {
+        m_clock24h = nextClock24h;
+        updateClock();
     }
     const QString nextWall = QString::fromStdString(st.wallpaper_path);
     if (m_accentColor != nextAccent || m_accentIndex != nextAccentIdx ||
@@ -1084,7 +1095,7 @@ void ShellBridge::syncAudioState() {
 
 void ShellBridge::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
-    const QString newTime = now.toString(QStringLiteral("h:mm:ss AP"));
+    const QString newTime = now.toString(m_clock24h ? QStringLiteral("HH:mm:ss") : QStringLiteral("h:mm:ss AP"));
     const QString newDate = now.toString(QStringLiteral("ddd, MMM d"));
 
     if (newTime != m_currentTime || newDate != m_currentDate) {

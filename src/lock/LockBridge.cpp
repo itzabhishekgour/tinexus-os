@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -130,7 +131,7 @@ void LockBridge::wipePendingSecret() {
 
 void LockBridge::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
-    const QString newTime = now.toString(QStringLiteral("h:mm AP"));
+    const QString newTime = now.toString(m_clock24h ? QStringLiteral("HH:mm") : QStringLiteral("h:mm AP"));
     const QString newDate = now.toString(QStringLiteral("dddd, MMMM d"));
 
     if (newTime != m_currentTime || newDate != m_currentDate) {
@@ -934,6 +935,29 @@ bool LockBridge::jellyFrameTraceEnabled() const {
 
 void LockBridge::reloadAppearance() {
     refreshCompositorBlurState();
+    bool nextClock24h = m_clock24h;
+    {
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const char* home = std::getenv("HOME");
+        const std::string cfg = (xdg && *xdg)
+            ? (std::string(xdg) + "/tinexus/settings.toml")
+            : (std::string(home && *home ? home : "/root") + "/.config/tinexus/settings.toml");
+        std::ifstream in(cfg);
+        std::string line;
+        while (in.is_open() && std::getline(in, line)) {
+            if (line.rfind("clock_24h", 0) == 0) {
+                auto eq = line.find('=');
+                if (eq != std::string::npos) {
+                    nextClock24h = (line.find("true", eq + 1) != std::string::npos ||
+                                    line.find("1", eq + 1) != std::string::npos);
+                }
+            }
+        }
+    }
+    if (m_clock24h != nextClock24h) {
+        m_clock24h = nextClock24h;
+        updateClock();
+    }
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);

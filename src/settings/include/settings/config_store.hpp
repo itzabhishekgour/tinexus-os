@@ -46,6 +46,7 @@ struct PlatformSettings {
     uint32_t idle_sleep_timeout_mins{30};
     int power_profile_idx{1};
     int battery_pct_mode{2};
+    bool clock_24h{false};
     bool lock_on_sleep{true};
     bool pam_auth{true};
     int clipboard_history_size{50};

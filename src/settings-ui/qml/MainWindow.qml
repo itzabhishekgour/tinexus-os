@@ -47,6 +47,7 @@ ApplicationWindow {
             case 8: return "Bluetooth"
             case 9: return "Users & Accounts"
             case 10: return "RestInTray"
+            case 11: return "Date & Time"
             default: return "Settings"
         }
     }
@@ -276,6 +277,7 @@ ApplicationWindow {
                             BluetoothPage {}
                             UsersPage {}
                             DockPage {}
+                            DateTimePage {}
                         }
                     }
                 }

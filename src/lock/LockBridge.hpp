@@ -121,6 +121,7 @@ private:
 
     QString m_currentTime;
     QString m_currentDate;
+    bool    m_clock24h{false};
     QString m_sessionUser;
     QString m_username;
     QString m_wallpaperPath;          // live path

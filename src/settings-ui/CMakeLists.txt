@@ -24,6 +24,8 @@ if(Qt6_FOUND)
         qt/controllers/UsersController.cpp
         qt/controllers/ShortcutsController.cpp
         qt/controllers/DockController.cpp
+        qt/controllers/DateTimeController.cpp
+        qt/controllers/DateTimeController.hpp
     )
 
     # Qt6 QML Settings Application

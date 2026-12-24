@@ -34,6 +34,7 @@ void SettingsBridge::initControllers() {
     m_users = std::make_unique<UsersController>(this);
     m_shortcuts = std::make_unique<ShortcutsController>(this);
     m_dock = std::make_unique<DockController>(this);
+    m_dateTime = std::make_unique<DateTimeController>(this);
 
     // Display
     connect(m_display.get(), &DisplayController::displayScaleIndexChanged, this, &SettingsBridge::displayScaleIndexChanged);
@@ -142,6 +143,15 @@ void SettingsBridge::initControllers() {
     connect(m_dock.get(), &DockController::dockShowIndicatorsChanged, this, &SettingsBridge::dockShowIndicatorsChanged);
     connect(m_dock.get(), &DockController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_dock.get(), &DockController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
+
+    // Date & Time
+    connect(m_dateTime.get(), &DateTimeController::clockTicked, this, &SettingsBridge::dateTimeClockTicked);
+    connect(m_dateTime.get(), &DateTimeController::stateChanged, this, &SettingsBridge::dateTimeStateChanged);
+    connect(m_dateTime.get(), &DateTimeController::clock24hChanged, this, &SettingsBridge::clock24hChanged);
+    connect(m_dateTime.get(), &DateTimeController::syncStateChanged, this, &SettingsBridge::dateTimeSyncStateChanged);
+    connect(m_dateTime.get(), &DateTimeController::timezoneFilterChanged, this, &SettingsBridge::timezoneFilterChanged);
+    connect(m_dateTime.get(), &DateTimeController::toastRequested, this, &SettingsBridge::toastNotification);
+    connect(m_dateTime.get(), &DateTimeController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 }
 
 void SettingsBridge::initDbusClient() {
@@ -193,9 +203,11 @@ void SettingsBridge::onDaemonThemeChanged(const QString& themeName) {
 }
 
 void SettingsBridge::selectPage(int page) {
-    page = std::clamp(page, 0, 10);
+    page = std::clamp(page, 0, 11);
     if (page == 7) {
         m_about->refreshSystemInfo();
+    } else if (page == 11) {
+        m_dateTime->refresh();
     }
     if (m_currentPage != page) {
         m_currentPage = page;
@@ -276,6 +288,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_dock->setDockAutoHideSilent(val.toBool());
     } else if (lower == QStringLiteral("dock_show_indicators") && val.typeId() == QMetaType::Bool) {
         m_dock->setDockShowIndicatorsSilent(val.toBool());
+    } else if (lower == QStringLiteral("clock_24h") && val.typeId() == QMetaType::Bool) {
+        m_dateTime->setClock24hSilent(val.toBool());
     }
 }
 
@@ -370,6 +384,8 @@ void SettingsBridge::loadConfig() {
             m_dock->setDockAutoHideSilent(line.find("true") != std::string::npos);
         } else if (line.starts_with("dock_show_indicators")) {
             m_dock->setDockShowIndicatorsSilent(line.find("true") != std::string::npos);
+        } else if (line.starts_with("clock_24h")) {
+            m_dateTime->setClock24hSilent(line.find("true") != std::string::npos);
         }
     }
 
@@ -450,6 +466,7 @@ void SettingsBridge::saveConfig() {
         out << "sleep_after_min = " << m_system->sleepAfterMin() << "\n";
         out << "power_profile_idx = " << m_system->powerProfileIndex() << "\n";
         out << "battery_pct_mode = " << m_system->batteryPctMode() << "\n";
+        out << "clock_24h = " << (m_dateTime->clock24h() ? "true" : "false") << "\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";

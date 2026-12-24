@@ -392,6 +392,7 @@ private:
     int     m_batteryPercent{-1};
     bool    m_batteryCharging{false};
     int     m_batteryPctMode{2};
+    bool    m_clock24h{false};
     bool    m_networkConnected{false};
     bool    m_wifiConnected{false};
     bool    m_ethernetConnected{false};
