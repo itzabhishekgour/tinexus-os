@@ -83,6 +83,7 @@ extern "C" {
 #include "comp/focus/focus_manager.hpp"
 #include "comp/server/server.hpp"
 #include "comp/window/window_state.hpp"
+#include "comp/window/resize_hit_test.hpp"
 #include "comp/window/decoration_manager.hpp"
 #include "comp/window/decoration_assets.hpp"
 #include "comp/animation/animation_manager.hpp"
@@ -11410,100 +11411,121 @@ private:
         return false;
     }
 
-    uint32_t detect_resize_edges(double cx, double cy, uint32_t active_ws, WindowWrapperBase*& out_wrapper) const noexcept {
+    bool is_node_occluding_non_window(struct wlr_scene_node* node) const noexcept {
+        for (struct wlr_scene_node* cur = node; cur != nullptr;
+             cur = (cur->parent ? &cur->parent->node : nullptr)) {
+            if ((m_scene_tree_popup && cur == &m_scene_tree_popup->node) ||
+                (m_scene_tree_top && cur == &m_scene_tree_top->node) ||
+                (m_scene_tree_overlay && cur == &m_scene_tree_overlay->node)) {
+                return true;
+            }
+            if ((m_scene_tree_background && cur == &m_scene_tree_background->node) ||
+                (m_scene_tree_bottom && cur == &m_scene_tree_bottom->node)) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    WindowWrapperBase* find_window_wrapper_from_node(struct wlr_scene_node* node) const noexcept {
+        if (!node) return nullptr;
+        for (struct wlr_scene_node* cur = node; cur != nullptr;
+             cur = (cur->parent ? &cur->parent->node : nullptr)) {
+            for (const auto& t : m_toplevels) {
+                if (t && t->scene_tree && &t->scene_tree->node == cur) {
+                    return t.get();
+                }
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (xw && xw->scene_tree && &xw->scene_tree->node == cur) {
+                    return xw.get();
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    uint32_t detect_resize_edges(double cx, double cy, uint32_t active_ws,
+                                 struct wlr_scene_node* topmost_node,
+                                 WindowWrapperBase*& out_wrapper) const noexcept {
+        static_assert(WLR_EDGE_NONE == tinexus::comp::resize_edge::None);
+        static_assert(WLR_EDGE_TOP == tinexus::comp::resize_edge::Top);
+        static_assert(WLR_EDGE_BOTTOM == tinexus::comp::resize_edge::Bottom);
+        static_assert(WLR_EDGE_LEFT == tinexus::comp::resize_edge::Left);
+        static_assert(WLR_EDGE_RIGHT == tinexus::comp::resize_edge::Right);
+
         out_wrapper = nullptr;
 
-        auto hit_box_edges = [cx, cy](int32_t wx, int32_t wy, int32_t w, int32_t h, bool has_ssd) -> uint32_t {
-            if (w <= 0 || h <= 0) return WLR_EDGE_NONE;
-            const double outer_margin = has_ssd ? 4.0 : 2.0;
-            const double lx = cx - static_cast<double>(wx);
-            const double ly = cy - static_cast<double>(wy);
-            if (lx < -outer_margin || lx >= static_cast<double>(w) + outer_margin ||
-                ly < -outer_margin || ly >= static_cast<double>(h) + outer_margin) {
-                return WLR_EDGE_NONE;
-            }
-            // Do not hijack SSD window controls or header action strip
-            if (ly >= 2.0 && ly <= 28.0 && lx >= 8.0 && lx <= 76.0) {
-                return WLR_EDGE_NONE;
-            }
-            const double inner_top = has_ssd ? 6.0 : 5.0;
-            const double inner_side = 6.0;
-            const bool near_top    = (ly >= -outer_margin && ly <= inner_top);
-            const bool near_bottom = (ly >= static_cast<double>(h) - inner_side && ly <= static_cast<double>(h) + outer_margin);
-            const bool near_left   = (lx >= -outer_margin && lx <= inner_side);
-            const bool near_right  = (lx >= static_cast<double>(w) - inner_side && lx <= static_cast<double>(w) + outer_margin);
+        WindowWrapperBase* topmost_owner = find_window_wrapper_from_node(topmost_node);
+        const bool topmost_non_window_occluder =
+            (topmost_owner == nullptr) && is_node_occluding_non_window(topmost_node);
 
-            uint32_t edges = WLR_EDGE_NONE;
-            if (near_top)    edges |= WLR_EDGE_TOP;
-            if (near_bottom) edges |= WLR_EDGE_BOTTOM;
-            if (near_left)   edges |= WLR_EDGE_LEFT;
-            if (near_right)  edges |= WLR_EDGE_RIGHT;
-            return edges;
-        };
+        // Build front-to-back window list directly from the wlroots scene graph so stacking
+        // order (native + XWayland mixed) and maximized/fullscreen occluders are always exact.
+        std::vector<tinexus::comp::ResizeHitCandidate> front_to_back;
+        front_to_back.reserve(m_toplevels.size() + m_xwayland_surfaces.size());
 
-        auto is_point_inside_box = [cx, cy](int32_t wx, int32_t wy, int32_t w, int32_t h) -> bool {
-            return cx >= wx && cx < wx + w && cy >= wy && cy < wy + h;
-        };
-
-        // Determine if an active window or scene node directly under cursor matches;
-        // check front-to-back across visible windows so occluded edges are never grabbed.
-        struct Candidate {
-            WindowWrapperBase* base{nullptr};
-            int32_t x{0}, y{0}, w{0}, h{0};
-            bool has_ssd{false};
-            bool active{false};
-        };
-        std::vector<Candidate> cands;
-        for (const auto& t : m_toplevels) {
-            if (!t || !t->toplevel || !t->toplevel->base || !t->scene_tree) continue;
-            if (t->is_closing || t->is_fullscreen || t->is_maximized) continue;
-            if (t->workspace_id != active_ws || t->state_machine.state() == WindowState::Minimized) continue;
-            int32_t gw = t->toplevel->base->current.geometry.width;
-            int32_t gh = t->toplevel->base->current.geometry.height;
-            if (gw <= 0 || gh <= 0) continue;
-            int32_t total_w = t->frame ? (gw + 2) : gw;
-            int32_t total_h = t->frame ? (gh + 30) : gh;
-            cands.push_back({t.get(), t->scene_tree->node.x, t->scene_tree->node.y, total_w, total_h, t->frame != nullptr, m_active_toplevel == t.get()});
-        }
-        for (const auto& xw : m_xwayland_surfaces) {
-            if (!xw || !xw->xsurface || !xw->scene_tree) continue;
-            if (xw->is_closing || xw->is_fullscreen || xw->is_maximized) continue;
-            if (xw->workspace_id != active_ws || xw->state_machine.state() == WindowState::Minimized) continue;
-            int32_t gw = xw->xsurface->width;
-            int32_t gh = xw->xsurface->height;
-            if (gw <= 0 || gh <= 0) continue;
-            int32_t total_w = xw->frame ? (gw + 2) : gw;
-            int32_t total_h = xw->frame ? (gh + 30) : gh;
-            cands.push_back({xw.get(), xw->scene_tree->node.x, xw->scene_tree->node.y, total_w, total_h, xw->frame != nullptr, m_active_xwayland == xw.get()});
-        }
-
-        // Check active window first so its outer 8px gutter beats inactive windows directly behind it,
-        // unless another higher window's body actually covers the cursor point.
-        std::stable_sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
-            return a.active && !b.active;
-        });
-
-        for (size_t i = 0; i < cands.size(); ++i) {
-            const auto& c = cands[i];
-            const uint32_t edges = hit_box_edges(c.x, c.y, c.w, c.h, c.has_ssd);
-            if (edges != WLR_EDGE_NONE) {
-                bool occluded = false;
-                for (size_t j = 0; j < i; ++j) {
-                    if (is_point_inside_box(cands[j].x, cands[j].y, cands[j].w, cands[j].h)) {
-                        occluded = true;
-                        break;
-                    }
+        auto try_append_node = [&](struct wlr_scene_node* node) {
+            if (!node || !node->enabled) return;
+            for (const auto& t : m_toplevels) {
+                if (!t || !t->toplevel || !t->toplevel->base || !t->scene_tree) continue;
+                if (&t->scene_tree->node != node) continue;
+                if (t->is_closing || t->workspace_id != active_ws ||
+                    t->state_machine.state() == WindowState::Minimized) {
+                    return;
                 }
-                if (!occluded) {
-                    out_wrapper = c.base;
-                    return edges;
+                const int32_t gw = t->toplevel->base->current.geometry.width;
+                const int32_t gh = t->toplevel->base->current.geometry.height;
+                if (gw <= 0 || gh <= 0) return;
+                const int32_t total_w = t->frame ? (gw + 2) : gw;
+                const int32_t total_h = t->frame ? (gh + 30) : gh;
+                front_to_back.push_back({
+                    t.get(), t->scene_tree->node.x, t->scene_tree->node.y,
+                    total_w, total_h, t->frame != nullptr,
+                    !(t->is_fullscreen || t->is_maximized)
+                });
+                return;
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (!xw || !xw->xsurface || !xw->scene_tree) continue;
+                if (&xw->scene_tree->node != node) continue;
+                if (xw->is_closing || xw->workspace_id != active_ws ||
+                    xw->state_machine.state() == WindowState::Minimized) {
+                    return;
                 }
+                const int32_t gw = xw->xsurface->width;
+                const int32_t gh = xw->xsurface->height;
+                if (gw <= 0 || gh <= 0) return;
+                const int32_t total_w = xw->frame ? (gw + 2) : gw;
+                const int32_t total_h = xw->frame ? (gh + 30) : gh;
+                front_to_back.push_back({
+                    xw.get(), xw->scene_tree->node.x, xw->scene_tree->node.y,
+                    total_w, total_h, xw->frame != nullptr,
+                    !(xw->is_fullscreen || xw->is_maximized)
+                });
+                return;
             }
-            if (is_point_inside_box(c.x, c.y, c.w, c.h)) {
-                return WLR_EDGE_NONE;
+        };
+
+        auto append_tree_front_to_back = [&](struct wlr_scene_tree* tree) {
+            if (!tree || !tree->node.enabled) return;
+            struct wlr_scene_node* child = nullptr;
+            wl_list_for_each_reverse(child, &tree->children, link) {
+                try_append_node(child);
             }
+        };
+
+        append_tree_front_to_back(m_scene_tree_fullscreen);
+        if (struct wlr_scene_tree* ws_tree = WorkspaceManager::instance().get_workspace_scene_tree(active_ws)) {
+            append_tree_front_to_back(ws_tree);
         }
-        return WLR_EDGE_NONE;
+        append_tree_front_to_back(m_scene_tree_normal);
+
+        void* hit_ptr = nullptr;
+        const uint32_t edges = tinexus::comp::detect_resize_edges_front_to_back(
+            front_to_back, cx, cy, topmost_owner, topmost_non_window_occluder, hit_ptr);
+        out_wrapper = static_cast<WindowWrapperBase*>(hit_ptr);
+        return edges;
     }
 
     static void handle_cursor_motion(struct wl_listener* listener, void* data) {
@@ -11825,7 +11847,8 @@ private:
                 if (hover_edges == WLR_EDGE_NONE && !blocked_by_ov && !m_is_locked) {
                     WindowWrapperBase* unused_target = nullptr;
                     hover_edges = detect_resize_edges(
-                        m_cursor->x, m_cursor->y, WorkspaceManager::instance().active_workspace_id(), unused_target);
+                        m_cursor->x, m_cursor->y, WorkspaceManager::instance().active_workspace_id(),
+                        hover_node, unused_target);
                 }
             }
             if (hover_edges != WLR_EDGE_NONE) {
@@ -11873,20 +11896,6 @@ private:
             } else {
                 const bool blocked_by_ov = self->is_point_blocked_by_overlay(self->m_cursor->x, self->m_cursor->y, false);
                 const bool exclusive_overlay = self->has_exclusive_overlay_surface();
-                if (!blocked_by_ov && !exclusive_overlay && event->button == 0x110 /* BTN_LEFT */) {
-                    WindowWrapperBase* resize_target = nullptr;
-                    const uint32_t edges = self->detect_resize_edges(
-                        self->m_cursor->x, self->m_cursor->y, WorkspaceManager::instance().active_workspace_id(), resize_target);
-                    if (edges != WLR_EDGE_NONE && resize_target != nullptr) {
-                        if (resize_target->wrapper_type == WrapperType::NativeToplevel) {
-                            self->focus_toplevel(static_cast<ToplevelWrapper*>(resize_target));
-                        } else if (resize_target->wrapper_type == WrapperType::Xwayland) {
-                            self->focus_xwayland(static_cast<XwaylandWrapper*>(resize_target));
-                        }
-                        self->request_resize(resize_target, edges);
-                        return;
-                    }
-                }
                 double sx{0.0}, sy{0.0};
                 struct wlr_scene_node* node = nullptr;
                 if (self->m_overlay_scene && blocked_by_ov) {
@@ -11898,6 +11907,24 @@ private:
                     node = wlr_scene_node_at(
                         &self->m_scene->tree.node,
                         self->m_cursor->x, self->m_cursor->y, &sx, &sy);
+                }
+                if (!blocked_by_ov && !exclusive_overlay && event->button == 0x110 /* BTN_LEFT */) {
+                    WindowWrapperBase* resize_target = nullptr;
+                    const uint32_t edges = self->detect_resize_edges(
+                        self->m_cursor->x, self->m_cursor->y,
+                        WorkspaceManager::instance().active_workspace_id(), node, resize_target);
+                    if (edges != WLR_EDGE_NONE && resize_target != nullptr) {
+                        log::debug("[Resize] Click at ({:.1f}, {:.1f}) node={} -> target={} edges=0x{:x}",
+                                   self->m_cursor->x, self->m_cursor->y,
+                                   static_cast<void*>(node), static_cast<void*>(resize_target), edges);
+                        if (resize_target->wrapper_type == WrapperType::NativeToplevel) {
+                            self->focus_toplevel(static_cast<ToplevelWrapper*>(resize_target));
+                        } else if (resize_target->wrapper_type == WrapperType::Xwayland) {
+                            self->focus_xwayland(static_cast<XwaylandWrapper*>(resize_target));
+                        }
+                        self->request_resize(resize_target, edges);
+                        return;
+                    }
                 }
                 if (node) {
                     ToplevelWrapper* clicked_wrapper = self->find_toplevel_from_node(node);

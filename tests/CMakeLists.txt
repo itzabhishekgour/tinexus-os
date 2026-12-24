@@ -32,6 +32,21 @@ target_link_libraries(unit_test_graphics_probe PRIVATE
 
 add_test(NAME unit_test_graphics_probe COMMAND unit_test_graphics_probe)
 
+add_executable(unit_test_resize_hit_test
+    unit/test_resize_hit_test.cpp
+)
+
+target_include_directories(unit_test_resize_hit_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/window/include
+)
+
+target_link_libraries(unit_test_resize_hit_test PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_resize_hit_test COMMAND unit_test_resize_hit_test)
+
 
 add_executable(unit_test_wifi_contracts
     unit/test_wifi_backend_contracts.cpp
