@@ -1329,6 +1329,7 @@ public:
                     if (w->frame && w->xsurface) {
                         detach_xwayland_ssd_frame(w.get());
                     }
+                    safe_remove_listener(w->client_scene_tree_destroy);
                     cleanup_foreign_toplevel_xwayland(w.get());
                     if (w->associate.link.next) { wl_list_remove(&w->associate.link); w->associate.link.next = nullptr; }
                     if (w->dissociate.link.next) { wl_list_remove(&w->dissociate.link); w->dissociate.link.next = nullptr; }
@@ -1349,6 +1350,10 @@ public:
                 }
                 m_xwayland_surfaces.clear();
                 for (auto& u : m_xwayland_unmanaged) {
+                    safe_remove_listener(u->scene_tree_destroy);
+                    if (u->xsurface && u->xsurface->data == u->scene_tree) {
+                        u->xsurface->data = nullptr;
+                    }
                     if (u->associate.link.next) { wl_list_remove(&u->associate.link); u->associate.link.next = nullptr; }
                     if (u->dissociate.link.next) { wl_list_remove(&u->dissociate.link); u->dissociate.link.next = nullptr; }
                     if (u->map.link.next) { wl_list_remove(&u->map.link); u->map.link.next = nullptr; }
@@ -3538,10 +3543,21 @@ private:
         WlrootsBackend* backend{nullptr};
     };
 
+    static void safe_remove_listener(struct wl_listener& l) noexcept {
+        if (l.link.next && l.link.prev && l.link.next != &l.link) {
+            wl_list_remove(&l.link);
+        }
+        wl_list_init(&l.link);
+    }
+
     struct XwaylandWrapper : public WindowWrapperBase {
-        XwaylandWrapper() : WindowWrapperBase(WrapperType::Xwayland) {}
+        XwaylandWrapper() : WindowWrapperBase(WrapperType::Xwayland) {
+            wl_list_init(&client_scene_tree_destroy.link);
+        }
         struct wlr_xwayland_surface* xsurface{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr};
+        struct wlr_scene_tree* client_scene_tree{nullptr};
+        struct wl_listener client_scene_tree_destroy{};
         struct wl_listener associate{};
         struct wl_listener dissociate{};
         struct wl_listener map{};
@@ -3585,8 +3601,12 @@ private:
     };
 
     struct XwaylandUnmanagedWrapper {
+        XwaylandUnmanagedWrapper() {
+            wl_list_init(&scene_tree_destroy.link);
+        }
         struct wlr_xwayland_surface* xsurface{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr};
+        struct wl_listener scene_tree_destroy{};
         struct wl_listener associate{};
         struct wl_listener dissociate{};
         struct wl_listener map{};
@@ -3983,8 +4003,12 @@ private:
     }
 
     struct SessionLockSurfaceWrapper {
+        SessionLockSurfaceWrapper() {
+            wl_list_init(&scene_tree_destroy.link);
+        }
         struct wlr_session_lock_surface_v1* lock_surface{nullptr};
         struct wlr_scene_tree* scene_tree{nullptr};
+        struct wl_listener scene_tree_destroy{};
         struct wl_listener destroy{};
         struct wl_listener commit{};
         WlrootsBackend* backend{nullptr};
@@ -4031,6 +4055,12 @@ private:
             log::error("[SessionLock] wlr_scene_subsurface_tree_create returned null for lock surface");
             return;
         }
+        wrapper->scene_tree_destroy.notify = [](struct wl_listener* l, void* /*data*/) {
+            SessionLockSurfaceWrapper* wrap = wl_container_of(l, wrap, scene_tree_destroy);
+            safe_remove_listener(wrap->scene_tree_destroy);
+            wrap->scene_tree = nullptr;
+        };
+        wl_signal_add(&wrapper->scene_tree->node.events.destroy, &wrapper->scene_tree_destroy);
         lock_surface->data = wrapper.get();
 
         struct wlr_box box{0, 0, 0, 0};
@@ -4054,6 +4084,7 @@ private:
             }
             if (wrap->destroy.link.next) { wl_list_remove(&wrap->destroy.link); wrap->destroy.link.next = nullptr; }
             if (wrap->commit.link.next)  { wl_list_remove(&wrap->commit.link);  wrap->commit.link.next  = nullptr; }
+            safe_remove_listener(wrap->scene_tree_destroy);
             if (wrap->scene_tree) {
                 wlr_scene_node_destroy(&wrap->scene_tree->node);
                 wrap->scene_tree = nullptr;
@@ -9065,11 +9096,10 @@ private:
         wlr_scene_node_set_position(&frame->frame_tree->node, cur_x, cur_y);
 
         // Reparent client surface scene tree to frame->client_tree
-        auto* client_scene = static_cast<struct wlr_scene_tree*>(xsurface->data);
-        if (client_scene) {
-            wlr_scene_node_reparent(&client_scene->node, frame->client_tree);
-            wlr_scene_node_set_position(&client_scene->node, 0, 0);
-        }
+        struct wlr_scene_tree* client_scene = wrapper->client_scene_tree;
+        if (!client_scene) return;
+        wlr_scene_node_reparent(&client_scene->node, frame->client_tree);
+        wlr_scene_node_set_position(&client_scene->node, 0, 0);
 
         wrapper->frame = frame;
         wrapper->scene_tree = frame->frame_tree;
@@ -9088,7 +9118,7 @@ private:
         if (!wrapper || !wrapper->frame || !wrapper->xsurface) return;
         struct wlr_xwayland_surface* xsurface = wrapper->xsurface;
 
-        auto* client_scene = static_cast<struct wlr_scene_tree*>(xsurface->data);
+        struct wlr_scene_tree* client_scene = wrapper->client_scene_tree;
         if (client_scene && wrapper->frame->frame_tree) {
             int cur_x = wrapper->frame->frame_tree->node.x;
             int cur_y = wrapper->frame->frame_tree->node.y;
@@ -9101,6 +9131,9 @@ private:
             wlr_scene_node_reparent(&client_scene->node, parent_tree);
             wlr_scene_node_set_position(&client_scene->node, cur_x, cur_y);
             wrapper->scene_tree = client_scene;
+        } else {
+            // Client subsurface tree was already destroyed by wlroots on wl_surface destroy.
+            wrapper->scene_tree = nullptr;
         }
 
         TinexusDecorationManager::instance().destroy_xwayland_frame(xsurface);
@@ -9910,10 +9943,23 @@ private:
         if (!parent) parent = wrapper->backend->m_scene_tree_normal;
         if (!parent) parent = &wrapper->backend->m_scene->tree;
 
-        wrapper->scene_tree = wlr_scene_subsurface_tree_create(parent, xsurface->surface);
-        if (wrapper->scene_tree) {
-            xsurface->data = wrapper->scene_tree;
-            wlr_scene_node_set_position(&wrapper->scene_tree->node, xsurface->x, xsurface->y);
+        wrapper->client_scene_tree = wlr_scene_subsurface_tree_create(parent, xsurface->surface);
+        wrapper->scene_tree = wrapper->client_scene_tree;
+        if (wrapper->client_scene_tree) {
+            wrapper->client_scene_tree_destroy.notify = [](struct wl_listener* l, void* /*data*/) {
+                XwaylandWrapper* wrap = wl_container_of(l, wrap, client_scene_tree_destroy);
+                safe_remove_listener(wrap->client_scene_tree_destroy);
+                if (wrap->xsurface && wrap->xsurface->data == wrap->client_scene_tree) {
+                    wrap->xsurface->data = nullptr;
+                }
+                if (wrap->scene_tree == wrap->client_scene_tree) {
+                    wrap->scene_tree = nullptr;
+                }
+                wrap->client_scene_tree = nullptr;
+            };
+            wl_signal_add(&wrapper->client_scene_tree->node.events.destroy, &wrapper->client_scene_tree_destroy);
+            xsurface->data = wrapper->client_scene_tree;
+            wlr_scene_node_set_position(&wrapper->client_scene_tree->node, xsurface->x, xsurface->y);
         }
     }
 
@@ -9925,10 +9971,15 @@ private:
         if (wrapper->frame) {
             wrapper->backend->detach_xwayland_ssd_frame(wrapper);
         }
+        safe_remove_listener(wrapper->client_scene_tree_destroy);
         if (wrapper->scene_tree) {
             wlr_scene_node_destroy(&wrapper->scene_tree->node);
             wrapper->scene_tree = nullptr;
         }
+        if (wrapper->xsurface && wrapper->xsurface->data == wrapper->client_scene_tree) {
+            wrapper->xsurface->data = nullptr;
+        }
+        wrapper->client_scene_tree = nullptr;
     }
 
     static void handle_xwayland_map(struct wl_listener* listener, void* /*data*/) {
@@ -10193,6 +10244,11 @@ private:
         if (wrapper->frame && backend) {
             backend->detach_xwayland_ssd_frame(wrapper);
         }
+        safe_remove_listener(wrapper->client_scene_tree_destroy);
+        if (wrapper->xsurface && wrapper->xsurface->data == wrapper->client_scene_tree) {
+            wrapper->xsurface->data = nullptr;
+        }
+        wrapper->client_scene_tree = nullptr;
 
         if (backend) {
             backend->cleanup_foreign_toplevel_xwayland(wrapper);
@@ -10276,6 +10332,15 @@ private:
 
         wrapper->scene_tree = wlr_scene_subsurface_tree_create(parent, xsurface->surface);
         if (wrapper->scene_tree) {
+            wrapper->scene_tree_destroy.notify = [](struct wl_listener* l, void* /*data*/) {
+                XwaylandUnmanagedWrapper* wrap = wl_container_of(l, wrap, scene_tree_destroy);
+                safe_remove_listener(wrap->scene_tree_destroy);
+                if (wrap->xsurface && wrap->xsurface->data == wrap->scene_tree) {
+                    wrap->xsurface->data = nullptr;
+                }
+                wrap->scene_tree = nullptr;
+            };
+            wl_signal_add(&wrapper->scene_tree->node.events.destroy, &wrapper->scene_tree_destroy);
             xsurface->data = wrapper->scene_tree;
             wlr_scene_node_set_position(&wrapper->scene_tree->node, xsurface->x, xsurface->y);
         }
@@ -10285,8 +10350,12 @@ private:
         XwaylandUnmanagedWrapper* wrapper = wl_container_of(listener, wrapper, dissociate);
         if (wrapper->map.link.next) { wl_list_remove(&wrapper->map.link); wrapper->map.link.next = nullptr; }
         if (wrapper->unmap.link.next) { wl_list_remove(&wrapper->unmap.link); wrapper->unmap.link.next = nullptr; }
+        safe_remove_listener(wrapper->scene_tree_destroy);
         if (wrapper->scene_tree) {
             wlr_scene_node_destroy(&wrapper->scene_tree->node);
+            if (wrapper->xsurface && wrapper->xsurface->data == wrapper->scene_tree) {
+                wrapper->xsurface->data = nullptr;
+            }
             wrapper->scene_tree = nullptr;
         }
     }
@@ -10324,6 +10393,10 @@ private:
 
     static void handle_unmanaged_destroy(struct wl_listener* listener, void* /*data*/) {
         XwaylandUnmanagedWrapper* wrapper = wl_container_of(listener, wrapper, destroy);
+        safe_remove_listener(wrapper->scene_tree_destroy);
+        if (wrapper->xsurface && wrapper->xsurface->data == wrapper->scene_tree) {
+            wrapper->xsurface->data = nullptr;
+        }
         if (wrapper->associate.link.next) { wl_list_remove(&wrapper->associate.link); wrapper->associate.link.next = nullptr; }
         if (wrapper->dissociate.link.next) { wl_list_remove(&wrapper->dissociate.link); wrapper->dissociate.link.next = nullptr; }
         if (wrapper->map.link.next) { wl_list_remove(&wrapper->map.link); wrapper->map.link.next = nullptr; }
