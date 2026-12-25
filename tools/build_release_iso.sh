@@ -350,7 +350,7 @@ EOF_PIN
             bluez upower power-profiles-daemon usbmuxd usb-modeswitch usb-modeswitch-data \
             pkexec libpolkit-qt6-1-1 \
             fuse3 libfuse3-4 busybox sudo locales \
-            alsa-utils libasound2t64 brightnessctl \
+            alsa-utils alsa-ucm-conf libasound2t64 brightnessctl \
             mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri \
             libegl-mesa0 libgbm1 \
             libwayland-client0 libwayland-server0 libwayland-cursor0 libwayland-egl1 \
@@ -402,12 +402,14 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, chrony, util-linux-extra, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
+    [ -d "$ROOTFS_DIR/usr/share/alsa/ucm2" ] && [ -n "$(ls -A "$ROOTFS_DIR/usr/share/alsa/ucm2" 2>/dev/null)" ] || \
+        fatal "alsa-ucm-conf UCM2 profiles directory (/usr/share/alsa/ucm2) is missing or empty!"
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, chrony, util-linux-extra, alsa-ucm-conf, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()
