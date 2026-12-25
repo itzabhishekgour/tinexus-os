@@ -582,12 +582,14 @@ bool TinexusServer::initialize() {
     ShortcutEngine::instance().load_from_toml();
     log::info("[Server] ShortcutEngine registered: Ctrl+K, Alt+F4, Super+Q/Return/E/L/Arrows/1-9, Alt+Tab, Volume/Brightness keys");
 
-    setup_ipc_connection();
-    if (m_ipc_socket < 0 && m_wl_loop) {
-        m_ipc_retry_count = 0;
-        m_ipc_retry_timer = wl_event_loop_add_timer(m_wl_loop, handle_ipc_retry_timer, this);
-        if (m_ipc_retry_timer) {
-            wl_event_source_timer_update(m_ipc_retry_timer, 500);
+    if (!m_backend->is_greeter_mode()) {
+        setup_ipc_connection();
+        if (m_ipc_socket < 0 && m_wl_loop) {
+            m_ipc_retry_count = 0;
+            m_ipc_retry_timer = wl_event_loop_add_timer(m_wl_loop, handle_ipc_retry_timer, this);
+            if (m_ipc_retry_timer) {
+                wl_event_source_timer_update(m_ipc_retry_timer, 500);
+            }
         }
     }
 
@@ -652,7 +654,7 @@ const std::string& TinexusServer::wayland_display() const noexcept {
 
 int TinexusServer::handle_ipc_retry_timer(void* data) {
     auto* srv = static_cast<TinexusServer*>(data);
-    if (!srv) return 0;
+    if (!srv || (srv->m_backend && srv->m_backend->is_greeter_mode())) return 0;
     if (srv->m_ipc_socket < 0) {
         srv->setup_ipc_connection();
     }
@@ -781,6 +783,7 @@ bool TinexusServer::queue_ipc_bytes(const void* data, size_t len) noexcept {
 }
 
 void TinexusServer::schedule_ipc_reconnect() noexcept {
+    if (m_backend && m_backend->is_greeter_mode()) return;
     if (!m_ipc_retry_timer && m_wl_loop) {
         m_ipc_retry_count = 0;
         m_ipc_retry_timer = wl_event_loop_add_timer(m_wl_loop, handle_ipc_retry_timer, this);
@@ -791,6 +794,10 @@ void TinexusServer::schedule_ipc_reconnect() noexcept {
 }
 
 void TinexusServer::setup_ipc_connection() {
+    if (m_backend && m_backend->is_greeter_mode()) {
+        close_ipc_connection();
+        return;
+    }
     close_ipc_connection();
     m_ipc_socket = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
     if (m_ipc_socket >= 0) {
