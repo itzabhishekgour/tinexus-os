@@ -35,6 +35,7 @@ resolve_target_user() {
 TARGET_USER="$(resolve_target_user)"
 TARGET_UID="$(id -u "$TARGET_USER")"
 TARGET_GID="$(id -g "$TARGET_USER")"
+TARGET_GROUP="$(id -gn "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 [ -n "$TARGET_HOME" ] || TARGET_HOME="/home/$TARGET_USER"
 
@@ -61,7 +62,7 @@ mv -f /run/tinexus/session-user.env.tmp /run/tinexus/session-user.env
 chmod 0644 /run/tinexus/session-user.env
 
 NEED_RELOAD=0
-for svc in tinexus-comp.service tinexus-serviced.service; do
+for svc in tinexus-comp.service tinexus-serviced.service tinexus-shell.service tinexus-dock.service tinexus-desktop.service; do
     perm_dropin="/etc/systemd/system/${svc}.d/10-user.conf"
     if [ -f "$perm_dropin" ] && grep -q "^User=${TARGET_USER}$" "$perm_dropin"; then
         continue
@@ -73,7 +74,7 @@ for svc in tinexus-comp.service tinexus-serviced.service; do
         cat > "${run_dropin}.tmp" << EOF_DROPIN
 [Service]
 User=$TARGET_USER
-Group=$TARGET_USER
+Group=$TARGET_GROUP
 Environment=USER=$TARGET_USER
 Environment=LOGNAME=$TARGET_USER
 Environment=HOME=$TARGET_HOME
