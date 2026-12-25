@@ -12,8 +12,19 @@ BIN_DIR="${BIN_DIR:-$BUILD_DIR/bin}"
 LIB_DIR="${LIB_DIR:-$BUILD_DIR/lib}"
 OUT_DEB_DIR="${1:-${OUT_DEB_DIR:-$BUILD_DIR/debs}}"
 DEFAULT_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
-VERSION="${VERSION:-$DEFAULT_VERSION}"
+if [ -z "${VERSION:-}" ]; then
+    if git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+        GIT_COUNT="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-list --count HEAD)"
+        GIT_SHA="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD)"
+        VERSION="${DEFAULT_VERSION}+$(date -u +%Y%m%d).${GIT_COUNT}.g${GIT_SHA}"
+    else
+        VERSION="$DEFAULT_VERSION"
+    fi
+fi
+KEYRING_FILE="${KEYRING_FILE:-$PROJECT_DIR/data/apt/tinexus-archive-keyring.gpg}"
+APT_SOURCES_FILE="${APT_SOURCES_FILE:-$PROJECT_DIR/data/apt/tinexus.sources}"
 STRICT_PACKAGING="${STRICT_PACKAGING:-0}"
+REQUIRE_KEYRING="${REQUIRE_KEYRING:-0}"
 
 info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
@@ -137,7 +148,9 @@ Version: ${VERSION}
 Section: base
 Priority: required
 Architecture: amd64
-Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38)
+Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38), libsystemd0, libudev1, libssl3t64
+Breaks: tinexus-desktop (<< 0.1.0+0~)
+Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Platform Core Supervisor and IPC Broker
  Provides PID 1 runtime manager (tinexus-serviced), central IPC broker
@@ -290,8 +303,14 @@ cat << 'EOF' > "$CORE_DIR/etc/dbus-1/system.d/tinexus-logind.conf"
 </busconfig>
 EOF
 
+cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
+/etc/ld.so.conf.d/tinexus.conf
+/etc/modprobe.d/sof-priority.conf
+/etc/dbus-1/system.d/tinexus-logind.conf
+EOF_CONF
+
 stage_deb_copyright "tinexus-core" "$CORE_DIR"
-dpkg-deb --build "$CORE_DIR" "$OUT_DEB_DIR/tinexus-core_${VERSION}_amd64.deb"
+dpkg-deb --root-owner-group --build "$CORE_DIR" "$OUT_DEB_DIR/tinexus-core_${VERSION}_amd64.deb"
 success "Built tinexus-core_${VERSION}_amd64.deb"
 
 # ── 2. Package: tinexus-compositor ────────────────────────────────────────────
@@ -306,6 +325,8 @@ Section: x11
 Priority: required
 Architecture: amd64
 Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
+Breaks: tinexus-desktop (<< 0.1.0+0~)
+Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Wayland Compositor (wlroots based)
  Provides tinexus-comp compositor, hardware probe tools, and early splash.
@@ -315,10 +336,6 @@ for b in tinexus-comp tinexus-splash tinexus-comp-inspector; do
     stage_bin "$b" "$COMP_DIR/usr/bin"
 done
 [ -f "$COMP_DIR/usr/bin/tinexus-comp" ] || fatal "tinexus-comp missing from $BIN_DIR"
-
-if [ -f "$PROJECT_DIR/assets/logo/tinexus-logo.png" ]; then
-    cp -L "$PROJECT_DIR/assets/logo/tinexus-logo.png" "$COMP_DIR/tinexus-logo.png"
-fi
 
 # Stage portal configuration for xdg-desktop-portal
 mkdir -p "$COMP_DIR/usr/share/xdg-desktop-portal"
@@ -334,8 +351,24 @@ SUBSYSTEM=="drm", KERNEL=="card[0-9]*", GROUP="video", MODE="0660", ENV{ID_SEAT}
 SUBSYSTEM=="drm", KERNEL=="renderD[0-9]*", GROUP="render", MODE="0660", ENV{ID_SEAT}="seat0", TAG+="seat", TAG+="seat0", TAG+="uaccess"
 EOF
 
+cat > "$COMP_DIR/DEBIAN/conffiles" << 'EOF_CONF'
+/etc/udev/rules.d/72-tinexus-seat.rules
+EOF_CONF
+
+cat > "$COMP_DIR/DEBIAN/postinst" << 'EOF_POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF_POSTINST
+chmod 0755 "$COMP_DIR/DEBIAN/postinst"
+
 stage_deb_copyright "tinexus-compositor" "$COMP_DIR"
-dpkg-deb --build "$COMP_DIR" "$OUT_DEB_DIR/tinexus-compositor_${VERSION}_amd64.deb"
+dpkg-deb --root-owner-group --build "$COMP_DIR" "$OUT_DEB_DIR/tinexus-compositor_${VERSION}_amd64.deb"
 success "Built tinexus-compositor_${VERSION}_amd64.deb"
 
 # ── 3. Package: tinexus-desktop ───────────────────────────────────────────────
@@ -351,7 +384,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, qml6-module-qtquick, liblayershellqtinterface6, layer-shell-qt, foot, fonts-dejavu-core
+Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
@@ -364,8 +397,8 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
   - tinexus-wallpaper: wallpaper renderer and dynamic solar schedule
 EOF
 
-# Copy desktop shell and session binaries
-for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-settings tinexus-screenshot; do
+# Copy desktop shell and session binaries (tinexus-settings belongs to tinexus-core)
+for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-screenshot; do
     stage_bin "$b" "$DESK_DIR/usr/bin"
 done
 
@@ -386,10 +419,14 @@ for comp in common dock shell launcher lock polkit-agent screencast-chooser; do
     done
 done
 
-# Stage udev rules (backlight permissions & rfkill)
+# Stage udev rules (backlight permissions & rfkill; 72-tinexus-seat.rules belongs to tinexus-compositor)
 mkdir -p "$DESK_DIR/etc/udev/rules.d"
 if [ -d "$PROJECT_DIR/data/udev" ]; then
-    cp -f "$PROJECT_DIR/data/udev/"*.rules "$DESK_DIR/etc/udev/rules.d/" 2>/dev/null || true
+    for urule in "$PROJECT_DIR/data/udev/"*.rules; do
+        [ -f "$urule" ] || continue
+        [ "$(basename "$urule")" = "72-tinexus-seat.rules" ] && continue
+        cp -f "$urule" "$DESK_DIR/etc/udev/rules.d/"
+    done
     chmod 0644 "$DESK_DIR/etc/udev/rules.d/"*.rules 2>/dev/null || true
 fi
 
@@ -487,8 +524,32 @@ OnlyShowIn=Tinexus;
 EOF_DOCK_DESKTOP
 cp -f "$DESK_DIR/usr/share/applications/tinexus-dock.desktop" "$DESK_DIR/etc/xdg/autostart/tinexus-dock.desktop"
 
+# Generate DEBIAN/conffiles for every /etc file shipped in tinexus-desktop
+(cd "$DESK_DIR" && find etc -type f | sort | sed 's|^|/|') > "$DESK_DIR/DEBIAN/conffiles"
+
+cat > "$DESK_DIR/DEBIAN/postinst" << 'EOF_POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload-rules >/dev/null 2>&1 || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    fi
+    if command -v fc-cache >/dev/null 2>&1; then
+        fc-cache -f /usr/share/fonts/truetype/inter >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF_POSTINST
+chmod 0755 "$DESK_DIR/DEBIAN/postinst"
+
 stage_deb_copyright "tinexus-desktop" "$DESK_DIR"
-dpkg-deb --build "$DESK_DIR" "$OUT_DEB_DIR/tinexus-desktop_${VERSION}_amd64.deb"
+dpkg-deb --root-owner-group --build "$DESK_DIR" "$OUT_DEB_DIR/tinexus-desktop_${VERSION}_amd64.deb"
 success "Built tinexus-desktop_${VERSION}_amd64.deb"
 
 # ── 4. Package: tinexus-apps ──────────────────────────────────────────────────
@@ -502,7 +563,7 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: tinexus-desktop (= ${VERSION}), libvterm0, calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
+Depends: tinexus-desktop (= ${VERSION}), libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6network6, libqt6svg6, libqt6widgets6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, libvterm0, calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
@@ -647,9 +708,57 @@ Categories=System;Utility;Core;
 StartupNotify=true
 EOF
 
+(cd "$APPS_DIR" && [ -d etc ] && find etc -type f | sort | sed 's|^|/|') > "$APPS_DIR/DEBIAN/conffiles" || true
+
+cat > "$APPS_DIR/DEBIAN/postinst" << 'EOF_POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF_POSTINST
+chmod 0755 "$APPS_DIR/DEBIAN/postinst"
+
 stage_deb_copyright "tinexus-apps" "$APPS_DIR"
-dpkg-deb --build "$APPS_DIR" "$OUT_DEB_DIR/tinexus-apps_${VERSION}_amd64.deb"
+dpkg-deb --root-owner-group --build "$APPS_DIR" "$OUT_DEB_DIR/tinexus-apps_${VERSION}_amd64.deb"
 success "Built tinexus-apps_${VERSION}_amd64.deb"
+
+# ── 5. Package: tinexus-archive-keyring (public key + APT source) ────────────
+if [ -f "$KEYRING_FILE" ] && [ -f "$APT_SOURCES_FILE" ]; then
+    if grep -qaE 'PRIVATE KEY|secring' "$KEYRING_FILE" 2>/dev/null; then
+        fatal "REFUSING to package $KEYRING_FILE: appears to contain private key material!"
+    fi
+    info "Building tinexus-archive-keyring_${VERSION}_all.deb..."
+    KR_DIR="$WORK_DIR/tinexus-archive-keyring"
+    mkdir -p "$KR_DIR/DEBIAN" "$KR_DIR/usr/share/keyrings" "$KR_DIR/etc/apt/sources.list.d"
+    install -m 0644 "$KEYRING_FILE" "$KR_DIR/usr/share/keyrings/tinexus-archive-keyring.gpg"
+    install -m 0644 "$APT_SOURCES_FILE" "$KR_DIR/etc/apt/sources.list.d/tinexus.sources"
+    cat > "$KR_DIR/DEBIAN/control" << EOF
+Package: tinexus-archive-keyring
+Version: ${VERSION}
+Section: misc
+Priority: optional
+Architecture: all
+Depends: apt, ca-certificates
+Maintainer: Abhishek Gour <abhishek@tinexus.in>
+Description: Tinexus OS APT archive signing public key and source list
+ Installs the Tinexus OS archive public signing key and default stable
+ APT source configuration (apt.tinexus.in).
+EOF
+    cat > "$KR_DIR/DEBIAN/conffiles" << 'EOF_CONF'
+/etc/apt/sources.list.d/tinexus.sources
+EOF_CONF
+    stage_deb_copyright "tinexus-archive-keyring" "$KR_DIR"
+    dpkg-deb --root-owner-group --build "$KR_DIR" "$OUT_DEB_DIR/tinexus-archive-keyring_${VERSION}_all.deb"
+    success "Built tinexus-archive-keyring_${VERSION}_all.deb"
+elif [ "$REQUIRE_KEYRING" -eq 1 ]; then
+    fatal "REQUIRE_KEYRING=1 but KEYRING_FILE ($KEYRING_FILE) or APT_SOURCES_FILE ($APT_SOURCES_FILE) is missing!"
+else
+    info "Skipping tinexus-archive-keyring (no public keyring at $KEYRING_FILE yet)."
+fi
 
 echo ""
 success "All Tinexus Debian packages generated in $OUT_DEB_DIR:"

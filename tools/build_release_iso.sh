@@ -557,23 +557,41 @@ EOF_FFDESKTOP
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get -o Dpkg::Use-Pty=false install -d -y --no-install-recommends vlc </dev/null || true
 
-    # Build and package Tinexus .deb packages
+    # Build and package Tinexus .deb packages with monotonic version (clean apt upgrades)
     info "Generating Tinexus modular Debian packages..."
-    STRICT_PACKAGING=1 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
+    rm -f "$PROJECT_DIR/build/debs"/tinexus-*.deb
+    TINEXUS_BASE_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
+    if git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+        TINEXUS_DEB_VERSION="${TINEXUS_BASE_VERSION}+$(date -u +%Y%m%d).$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-list --count HEAD).g$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD)"
+    else
+        TINEXUS_DEB_VERSION="$TINEXUS_BASE_VERSION"
+    fi
+    VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
         bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
-    # Stage debs into chroot /tmp/debs and install via dpkg
-    info "Installing Tinexus packages inside chroot..."
+    # Stage debs into chroot /tmp/debs and install cleanly via dpkg (no --force-overwrite)
+    info "Installing Tinexus packages (${TINEXUS_DEB_VERSION}) inside chroot..."
     mkdir -p "$ROOTFS_DIR/tmp/debs"
-    cp "$PROJECT_DIR/build/debs"/*.deb "$ROOTFS_DIR/tmp/debs/"
-    TINEXUS_DEB_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION" 2>/dev/null || echo 0.1.0)"
+    cp "$PROJECT_DIR/build/debs"/tinexus-*_"${TINEXUS_DEB_VERSION}"_*.deb "$ROOTFS_DIR/tmp/debs/"
+    local deb_list=(
+        "/tmp/debs/tinexus-core_${TINEXUS_DEB_VERSION}_amd64.deb"
+        "/tmp/debs/tinexus-compositor_${TINEXUS_DEB_VERSION}_amd64.deb"
+        "/tmp/debs/tinexus-desktop_${TINEXUS_DEB_VERSION}_amd64.deb"
+        "/tmp/debs/tinexus-apps_${TINEXUS_DEB_VERSION}_amd64.deb"
+    )
+    if [ -f "$ROOTFS_DIR/tmp/debs/tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb" ]; then
+        deb_list+=("/tmp/debs/tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb")
+    fi
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        dpkg -i --force-overwrite "/tmp/debs/tinexus-core_${TINEXUS_DEB_VERSION}_amd64.deb" \
-                "/tmp/debs/tinexus-compositor_${TINEXUS_DEB_VERSION}_amd64.deb" \
-                "/tmp/debs/tinexus-desktop_${TINEXUS_DEB_VERSION}_amd64.deb" \
-                "/tmp/debs/tinexus-apps_${TINEXUS_DEB_VERSION}_amd64.deb"
+        dpkg -i "${deb_list[@]}"
+    local dpkg_audit_out
+    dpkg_audit_out="$(chroot "$ROOTFS_DIR" env -i \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        dpkg --audit 2>&1 || true)"
+    [ -z "$dpkg_audit_out" ] || fatal "dpkg --audit reported issues after Tinexus .deb install: $dpkg_audit_out"
     rm -rf "$ROOTFS_DIR/tmp/debs"
 
     # Ensure xdg-desktop-portal, PAM, wallpapers, and Firefox system theme configuration are in place
@@ -1230,6 +1248,17 @@ EOF_SOF
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get -o Dpkg::Use-Pty=false clean </dev/null
     rm -rf "$ROOTFS_DIR/var/cache/apt/archives"/*.deb "$ROOTFS_DIR/var/cache/apt/archives/partial"/*
+
+    # Fail build if any private signing key material leaked into rootfs
+    for key_dir in "$ROOTFS_DIR/etc/apt" "$ROOTFS_DIR/usr/share/keyrings" "$ROOTFS_DIR/etc/tinexus" "$ROOTFS_DIR/root/.gnupg" "$ROOTFS_DIR/home"; do
+        [ -d "$key_dir" ] || continue
+        if grep -rlaE 'PRIVATE KEY BLOCK' "$key_dir" 2>/dev/null | grep -q .; then
+            fatal "Private key material detected inside rootfs under $key_dir!"
+        fi
+        if find "$key_dir" \( -name 'secring*.gpg' -o -name 'private-keys-v1.d' \) 2>/dev/null | grep -q .; then
+            fatal "GnuPG secret keyring detected inside rootfs under $key_dir!"
+        fi
+    done
 
     # Clean up policy-rc.d, remove build-host /etc/resolv.conf copy, and unmount virtual filesystems
     rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
