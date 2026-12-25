@@ -1129,6 +1129,19 @@ EOF_NM_MANAGED
     else
         fatal "Missing tools/tinexus-installer-preflight!"
     fi
+    # Guard /usr/sbin/ntfsresize against libkpmcore13's unconditional --force (KI-060)
+    if [ -f "$PROJECT_DIR/tools/tinexus-ntfsresize-guard" ]; then
+        if [ -x "$ROOTFS_DIR/usr/sbin/ntfsresize" ] && ! grep -q 'tinexus-ntfsresize-guard' "$ROOTFS_DIR/usr/sbin/ntfsresize" 2>/dev/null; then
+            chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                dpkg-divert --local --rename --divert /usr/sbin/ntfsresize.distrib --add /usr/sbin/ntfsresize </dev/null
+        fi
+        [ -x "$ROOTFS_DIR/usr/sbin/ntfsresize.distrib" ] || \
+            fatal "Missing diverted /usr/sbin/ntfsresize.distrib!"
+        install -m 0755 "$PROJECT_DIR/tools/tinexus-ntfsresize-guard" "$ROOTFS_DIR/usr/sbin/ntfsresize"
+        info "Installed ntfsresize safety guard (strips --force, blocks dirty/hibernated/BitLocker NTFS resize)."
+    else
+        fatal "Missing tools/tinexus-ntfsresize-guard!"
+    fi
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl enable chrony.service </dev/null || \
         fatal "Failed to enable chrony.service in rootfs!"

@@ -111,7 +111,11 @@ if [ -x /usr/bin/tinexus-installer-preflight ]; then
             if ! kdialog --title "Tinexus OS Installer — Dual-Boot Warning" \
                 --warningcontinuecancel "${_win_warn}
 
-Do not resize affected Windows partitions until resolved. Continue to installer anyway?" 2>/dev/null; then
+Resizing unsafe NTFS/BitLocker partitions is blocked (ntfsresize --force is stripped).
+Manual or replace installs that leave these Windows partitions untouched can still continue.
+Note: in Manual mode, avoid mixing deletes/formats with a resize of a flagged NTFS partition in the same step.
+
+Continue to installer?" 2>/dev/null; then
                 exit 1
             fi
         elif command -v notify-send >/dev/null 2>&1; then

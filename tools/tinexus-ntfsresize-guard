@@ -1,0 +1,114 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tinexus OS — Safety wrapper for /usr/sbin/ntfsresize (KI-060)
+#
+# libkpmcore13 invokes `ntfsresize --no-progress-bar --force <dev> --size <bytes>`,
+# passing `--force` unconditionally. This wrapper:
+#   1. Lets read-only queries (--info / --no-action / --check / --help / --version)
+#      pass through untouched.
+#   2. Strips -f / -ff / --force from real resize operations so ntfsresize never
+#      bypasses consistency checks silently.
+#   3. Blocks real resize outright (exit 1) when the target device is BitLocker
+#      or reports dirty/hibernated NTFS via read-only `ntfsfix -n`.
+set -eu
+
+REAL_BIN="${TINEXUS_NTFSRESIZE_REAL:-/usr/sbin/ntfsresize.distrib}"
+NTFSFIX_BIN="${TINEXUS_NTFSFIX_BIN:-ntfsfix}"
+BITLOCKER_CHECK="${TINEXUS_BITLOCKER_CHECK:-1}"
+
+if [ ! -x "$REAL_BIN" ]; then
+    printf '[tinexus-ntfsresize-guard] ERROR: real ntfsresize binary missing: %s\n' "$REAL_BIN" >&2
+    exit 127
+fi
+
+IS_READONLY=0
+SKIP_NEXT=0
+TARGET_DEV=""
+ORIG_ARGS=""
+
+# Filter args using positional parameter rebuilding (POSIX sh safe, no bash arrays).
+ARG_COUNT=0
+SEP="$(printf '\037')"
+FILTERED=""
+append_arg() {
+    if [ "$ARG_COUNT" -eq 0 ]; then
+        FILTERED="$1"
+    else
+        FILTERED="${FILTERED}${SEP}$1"
+    fi
+    ARG_COUNT=$((ARG_COUNT + 1))
+}
+
+for _arg in "$@"; do
+    if [ "$SKIP_NEXT" -eq 1 ]; then
+        append_arg "$_arg"
+        SKIP_NEXT=0
+        continue
+    fi
+    case "$_arg" in
+        -s|--size)
+            append_arg "$_arg"
+            SKIP_NEXT=1
+            ;;
+        --size=*)
+            append_arg "$_arg"
+            ;;
+        -i|--info|-n|--no-action|-c|--check|-h|--help|-V|--version)
+            IS_READONLY=1
+            append_arg "$_arg"
+            ;;
+        -f|-ff|--force)
+            # Strip force flag on real resize operations (re-checked below).
+            ;;
+        /*)
+            TARGET_DEV="$_arg"
+            append_arg "$_arg"
+            ;;
+        *)
+            append_arg "$_arg"
+            ;;
+    esac
+done
+
+# Read-only queries pass through untouched with original args.
+if [ "$IS_READONLY" -eq 1 ]; then
+    exec "$REAL_BIN" "$@"
+fi
+
+has_bitlocker() {
+    _dev="$1"
+    [ "$BITLOCKER_CHECK" = "1" ] || return 1
+    if command -v blkid >/dev/null 2>&1; then
+        _bt="$(blkid -o value -s TYPE "$_dev" 2>/dev/null || true)"
+        if printf '%s\n' "$_bt" | grep -iq '^bitlocker$'; then
+            return 0
+        fi
+    fi
+    [ -r "$_dev" ] || return 1
+    _magic="$(dd if="$_dev" bs=1 skip=3 count=8 2>/dev/null || true)"
+    [ "$_magic" = "-FVE-FS-" ]
+}
+
+if [ -n "$TARGET_DEV" ]; then
+    if has_bitlocker "$TARGET_DEV"; then
+        printf '[tinexus-ntfsresize-guard] BLOCKED: %s is BitLocker-encrypted. Suspend or decrypt BitLocker in Windows before resizing.\n' "$TARGET_DEV" >&2
+        exit 1
+    fi
+
+    if command -v "$NTFSFIX_BIN" >/dev/null 2>&1; then
+        _out="$("$NTFSFIX_BIN" -n "$TARGET_DEV" 2>&1 || true)"
+        if printf '%s\n' "$_out" | grep -iqE 'hibernat|dirty|unclean|windows is hibernated|fast startup|unsafe|failed to mount|refusing|chkdsk|scheduled'; then
+            printf '[tinexus-ntfsresize-guard] BLOCKED: %s NTFS volume is dirty or hibernated (Windows Fast Startup / Hibernation). Boot Windows, disable Fast Startup, and run a full shutdown before resizing.\n' "$TARGET_DEV" >&2
+            exit 1
+        fi
+    fi
+fi
+
+# Restore sanitized argument list (with -f / -ff / --force removed) and exec real binary.
+IFS="$SEP"
+set -f
+# shellcheck disable=SC2086
+set -- $FILTERED
+set +f
+unset IFS
+exec "$REAL_BIN" "$@"
