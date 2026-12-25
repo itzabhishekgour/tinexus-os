@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,72 @@ namespace tinexus::serviced {
 namespace {
 
 std::string g_last_applied_mode = "balanced";
+
+std::string normalize_power_profile(const std::string& raw_mode) {
+    std::string mode = raw_mode;
+    std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    if (mode == "power-saver" || mode == "low-power" || mode == "powersave" || mode == "quiet") {
+        return "power-saver";
+    }
+    if (mode == "performance") {
+        return "performance";
+    }
+    return "balanced";
+}
+
+bool ppd_set_profile(const std::string& normalized_mode) {
+    static constexpr const char* kCandidates[2][3] = {
+        {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"},
+        {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"},
+    };
+    sd_bus* bus = nullptr;
+    if (sd_bus_open_system(&bus) < 0 || !bus) {
+        if (bus) sd_bus_unref(bus);
+        return false;
+    }
+    bool ok = false;
+    for (const auto& c : kCandidates) {
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_set_property(bus, c[0], c[1], c[2], "ActiveProfile", &err, "s", normalized_mode.c_str());
+        sd_bus_error_free(&err);
+        if (r >= 0) {
+            ok = true;
+            break;
+        }
+    }
+    sd_bus_unref(bus);
+    return ok;
+}
+
+bool ppd_get_profile(std::string& out_mode) {
+    static constexpr const char* kCandidates[2][3] = {
+        {"net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"},
+        {"org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles"},
+    };
+    sd_bus* bus = nullptr;
+    if (sd_bus_open_system(&bus) < 0 || !bus) {
+        if (bus) sd_bus_unref(bus);
+        return false;
+    }
+    bool ok = false;
+    for (const auto& c : kCandidates) {
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        char* val = nullptr;
+        int r = sd_bus_get_property_string(bus, c[0], c[1], c[2], "ActiveProfile", &err, &val);
+        sd_bus_error_free(&err);
+        if (r >= 0 && val) {
+            out_mode = val;
+            std::free(val);
+            ok = true;
+            break;
+        }
+        if (val) std::free(val);
+    }
+    sd_bus_unref(bus);
+    return ok;
+}
 
 bool apply_kernel_power_profile(const std::string& raw_mode, std::string& out_backend) {
     std::string mode = raw_mode;
@@ -222,13 +289,26 @@ int PowerProfileService::method_set_power_profile(sd_bus_message* m, void*, sd_b
     if (r < 0 || !mode) {
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid power profile mode");
     }
+    const std::string normalized = normalize_power_profile(mode);
     std::string backend;
-    const bool ok = apply_kernel_power_profile(mode, backend);
-    log::info("PowerProfileService: SetPowerProfile('{}') -> ok={} backend='{}'", mode, ok, backend);
+    bool ok = false;
+    if (ppd_set_profile(normalized)) {
+        ok = true;
+        backend = "power-profiles-daemon";
+        g_last_applied_mode = normalized;
+    } else {
+        ok = apply_kernel_power_profile(normalized, backend);
+    }
+    log::info("PowerProfileService: SetPowerProfile('{}') -> ok={} backend='{}'", normalized, ok, backend);
     return sd_bus_reply_method_return(m, "bs", ok ? 1 : 0, backend.c_str());
 }
 
 int PowerProfileService::method_get_power_profile(sd_bus_message* m, void*, sd_bus_error*) {
+    std::string active;
+    if (ppd_get_profile(active) && !active.empty()) {
+        g_last_applied_mode = active;
+        return sd_bus_reply_method_return(m, "s", active.c_str());
+    }
     return sd_bus_reply_method_return(m, "s", g_last_applied_mode.c_str());
 }
 
