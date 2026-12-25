@@ -143,9 +143,6 @@ void wlroots_log_callback(enum wlr_log_importance importance, const char *fmt, v
         buf[len - 1] = '\0';
     }
 
-    fprintf(stderr, "[wlr] %s\n", buf);
-    fflush(stderr);
-
     switch (importance) {
         case WLR_ERROR:
             tinexus::log::error("[wlr] {}", buf);
@@ -212,9 +209,27 @@ public:
     }
 
     bool initialize() override {
-        // Initialize wlroots logging early with maximum verbosity
-        wlr_log_init(WLR_DEBUG, wlroots_log_callback);
-        log::info("[Backend] wlroots logging initialized at WLR_DEBUG level.");
+        // Default wlroots logging to WLR_INFO to avoid flooding journald; allow opt-in via WLR_LOG_LEVEL.
+        enum wlr_log_importance wlr_level = WLR_INFO;
+        const char* wlr_level_name = "WLR_INFO";
+        if (const char* env_lvl = std::getenv("WLR_LOG_LEVEL"); env_lvl && env_lvl[0] != '\0') {
+            std::string lvl(env_lvl);
+            std::transform(lvl.begin(), lvl.end(), lvl.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (lvl == "silent") {
+                wlr_level = WLR_SILENT;
+                wlr_level_name = "WLR_SILENT";
+            } else if (lvl == "error") {
+                wlr_level = WLR_ERROR;
+                wlr_level_name = "WLR_ERROR";
+            } else if (lvl == "debug") {
+                wlr_level = WLR_DEBUG;
+                wlr_level_name = "WLR_DEBUG";
+            }
+        }
+        wlr_log_init(wlr_level, wlroots_log_callback);
+        log::info("[Backend] wlroots logging initialized at {} level.", wlr_level_name);
 
         // Diagnostic inspection of DRI devices
         if (std::filesystem::exists("/dev/dri")) {
