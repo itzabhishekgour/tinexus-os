@@ -678,16 +678,7 @@ Type=Application
 Categories=System;TerminalEmulator;Core;
 EOF
 
-cat > "$APPS_DIR/usr/share/applications/foot.desktop" << 'EOF'
-[Desktop Entry]
-Name=Foot Terminal
-Comment=Lightweight Wayland Terminal Emulator
-Exec=/usr/bin/foot
-Icon=utilities-terminal
-Terminal=false
-Type=Application
-Categories=System;TerminalEmulator;Core;
-EOF
+# foot already ships /usr/share/applications/foot.desktop; do not overwrite it.
 
 if [ -f "$PROJECT_DIR/data/calamares/scripts/tinexus-installer" ]; then
     mkdir -p "$APPS_DIR/usr/bin"
