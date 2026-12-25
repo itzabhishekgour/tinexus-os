@@ -1,0 +1,35 @@
+#!/bin/sh
+# Ensure the GRUB boot menu becomes visible on BIOS dual-boot installs when
+# os-prober detects another OS, while keeping single-boot installs quiet.
+#
+# Ubuntu's /etc/grub.d/30_os-prober sets found_other_os=1 for efi, linux,
+# macosx, and hurd entries, but omits it in the BIOS chain) branch.
+set -e
+
+if [ "x${GRUB_DISABLE_OS_PROBER}" = "xtrue" ]; then
+    exit 0
+fi
+
+if [ "x${GRUB_DISABLE_OS_PROBER}" = "xauto" ]; then
+    if test -e /boot/grub/grub.cfg && ! grep -q osprober /boot/grub/grub.cfg; then
+        exit 0
+    fi
+fi
+
+# On UEFI, 30_os-prober already calls adjust_timeout when found_other_os=1.
+if [ -d /sys/firmware/efi ]; then
+    exit 0
+fi
+
+if ! command -v os-prober >/dev/null 2>&1; then
+    exit 0
+fi
+
+if [ -n "$(os-prober 2>/dev/null || true)" ]; then
+    cat << 'EOF'
+set timeout_style=menu
+if [ "${timeout}" = 0 ]; then
+  set timeout=10
+fi
+EOF
+fi

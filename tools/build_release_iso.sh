@@ -917,6 +917,16 @@ EOF_PROFILE
     if grep -Eq '^[[:space:]]*[^#].*/cdrom' "$ROOTFS_DIR/etc/calamares/modules/mount.conf" 2>/dev/null; then
         fatal "Calamares mount.conf still contains unused /cdrom bind mount!"
     fi
+    if grep -Eq '^[[:space:]]*prefer_grub_d:[[:space:]]*true' "$ROOTFS_DIR/etc/calamares/modules/grubcfg.conf" 2>/dev/null; then
+        fatal "Calamares grubcfg.conf has prefer_grub_d: true (writes ignored /etc/default/grub.d/00calamares)!"
+    fi
+    if [ -f "$PROJECT_DIR/data/grub/31_tinexus_dualboot_timeout" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/grub.d"
+        install -m 0755 "$PROJECT_DIR/data/grub/31_tinexus_dualboot_timeout" \
+            "$ROOTFS_DIR/etc/grub.d/31_tinexus_dualboot_timeout"
+    else
+        fatal "Missing data/grub/31_tinexus_dualboot_timeout!"
+    fi
 
     # Ensure single installer entry ("Install Tinexus OS") and live-only Desktop icon.
     # Hide upstream calamares.desktop so it never duplicates tinexus-installer.desktop.
