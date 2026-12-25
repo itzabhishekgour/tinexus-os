@@ -1,0 +1,119 @@
+#!/bin/sh
+# Preserve an existing EFI removable-media fallback binary (EFI/BOOT/BOOTX64.EFI)
+# across installer runs, grub/shim package updates, and manual grub-install calls.
+# Installed via dpkg-divert with the real binary at /usr/sbin/grub-install.distrib.
+set -eu
+
+REAL_BIN="/usr/sbin/grub-install.distrib"
+if [ ! -x "$REAL_BIN" ]; then
+    printf '[tinexus-grub-install-guard] ERROR: real grub-install binary missing: %s\n' "$REAL_BIN" >&2
+    exit 1
+fi
+
+target=""
+efi_dir=""
+explicit_removable=0
+expect_target=0
+expect_efi_dir=0
+end_of_opts=0
+
+for arg in "$@"; do
+    if [ "$end_of_opts" -eq 1 ]; then
+        continue
+    fi
+    if [ "$expect_target" -eq 1 ]; then
+        target="$arg"
+        expect_target=0
+        continue
+    fi
+    if [ "$expect_efi_dir" -eq 1 ]; then
+        efi_dir="$arg"
+        expect_efi_dir=0
+        continue
+    fi
+    case "$arg" in
+        --)
+            end_of_opts=1
+            ;;
+        --help|-h|-V|--version|--usage)
+            exec "$REAL_BIN" "$@"
+            ;;
+        --no-extra-removable|--removable|--force-extra-removable)
+            explicit_removable=1
+            ;;
+        --target=*)
+            target="${arg#--target=}"
+            ;;
+        --target)
+            expect_target=1
+            ;;
+        --efi-directory=*)
+            efi_dir="${arg#--efi-directory=}"
+            ;;
+        --efi-directory)
+            expect_efi_dir=1
+            ;;
+    esac
+done
+
+# Do not override an explicit caller choice.
+if [ "$explicit_removable" -eq 1 ]; then
+    exec "$REAL_BIN" "$@"
+fi
+
+# Only apply to EFI installs.
+is_efi=0
+if [ -n "$target" ]; then
+    case "$target" in
+        *-efi) is_efi=1 ;;
+    esac
+elif [ -d /sys/firmware/efi ]; then
+    is_efi=1
+fi
+
+if [ "$is_efi" -eq 0 ]; then
+    exec "$REAL_BIN" "$@"
+fi
+
+case "$target" in
+    arm64-efi)       boot_file="bootaa64.efi" ;;
+    i386-efi)        boot_file="bootia32.efi" ;;
+    riscv64-efi)     boot_file="bootriscv64.efi" ;;
+    loongarch64-efi) boot_file="bootloongarch64.efi" ;;
+    *)               boot_file="bootx64.efi" ;;
+esac
+
+if [ -z "$efi_dir" ]; then
+    efi_dir="/boot/efi"
+fi
+while [ "$efi_dir" != "/" ] && [ "${efi_dir%/}" != "$efi_dir" ]; do
+    efi_dir="${efi_dir%/}"
+done
+
+# Case-insensitive lookup for FAT32 ESPs (matches EFI/BOOT/BOOTX64.EFI, efi/boot/bootx64.efi, etc.).
+find_ci_child() {
+    parent="$1"
+    want="$2"
+    [ -d "$parent" ] || return 1
+    want_lc="$(printf '%s' "$want" | tr 'A-Z' 'a-z')"
+    for entry in "$parent"/*; do
+        [ -e "$entry" ] || continue
+        base="${entry##*/}"
+        base_lc="$(printf '%s' "$base" | tr 'A-Z' 'a-z')"
+        if [ "$base_lc" = "$want_lc" ]; then
+            printf '%s\n' "$entry"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if efi_sub="$(find_ci_child "$efi_dir" "EFI")" \
+    && boot_sub="$(find_ci_child "$efi_sub" "BOOT")" \
+    && existing_file="$(find_ci_child "$boot_sub" "$boot_file")" \
+    && [ -f "$existing_file" ]; then
+    printf '[tinexus-grub-install-guard] Preserving existing %s (adding --no-extra-removable).\n' "$existing_file" >&2
+    exec "$REAL_BIN" "$@" --no-extra-removable
+fi
+
+exec "$REAL_BIN" "$@"

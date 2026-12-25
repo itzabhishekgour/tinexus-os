@@ -1152,6 +1152,19 @@ EOF_NM_MANAGED
     else
         fatal "Missing tools/tinexus-ntfsresize-guard!"
     fi
+    # Guard /usr/sbin/grub-install so existing EFI/BOOT/BOOTX64.EFI is never overwritten
+    if [ -f "$PROJECT_DIR/tools/tinexus-grub-install-guard" ]; then
+        if [ -x "$ROOTFS_DIR/usr/sbin/grub-install" ] && ! grep -q 'tinexus-grub-install-guard' "$ROOTFS_DIR/usr/sbin/grub-install" 2>/dev/null; then
+            chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                dpkg-divert --local --rename --divert /usr/sbin/grub-install.distrib --add /usr/sbin/grub-install </dev/null
+        fi
+        [ -x "$ROOTFS_DIR/usr/sbin/grub-install.distrib" ] || \
+            fatal "Missing diverted /usr/sbin/grub-install.distrib!"
+        install -m 0755 "$PROJECT_DIR/tools/tinexus-grub-install-guard" "$ROOTFS_DIR/usr/sbin/grub-install"
+        info "Installed grub-install guard (preserves existing EFI/BOOT/BOOTX64.EFI across installs and updates)."
+    else
+        fatal "Missing tools/tinexus-grub-install-guard!"
+    fi
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl enable chrony.service </dev/null || \
         fatal "Failed to enable chrony.service in rootfs!"
