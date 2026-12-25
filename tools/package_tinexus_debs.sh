@@ -727,9 +727,18 @@ dpkg-deb --root-owner-group --build "$APPS_DIR" "$OUT_DEB_DIR/tinexus-apps_${VER
 success "Built tinexus-apps_${VERSION}_amd64.deb"
 
 # ── 5. Package: tinexus-archive-keyring (public key + APT source) ────────────
+# Never ship a throwaway/test key or enable tinexus.sources without a real key.
+ALLOW_TEST_KEYRING="${ALLOW_TEST_KEYRING:-0}"
 if [ -f "$KEYRING_FILE" ] && [ -f "$APT_SOURCES_FILE" ]; then
     if grep -qaE 'PRIVATE KEY|secring' "$KEYRING_FILE" 2>/dev/null; then
         fatal "REFUSING to package $KEYRING_FILE: appears to contain private key material!"
+    fi
+    if command -v gpg >/dev/null 2>&1; then
+        kr_uids="$(gpg --show-keys --with-colons "$KEYRING_FILE" 2>/dev/null | awk -F: '/^uid:/ {print $10}')"
+        [ -n "$kr_uids" ] || fatal "REFUSING to package $KEYRING_FILE: not a valid OpenPGP public keyring!"
+        if [ "$ALLOW_TEST_KEYRING" -ne 1 ] && printf '%s\n' "$kr_uids" | grep -qiE 'throwaway|untrusted|example\.invalid|example\.com|localhost|dummy|fake|temp|test[- ]key'; then
+            fatal "REFUSING to package $KEYRING_FILE: UID looks like a test/throwaway key ($kr_uids). Use your real release key."
+        fi
     fi
     info "Building tinexus-archive-keyring_${VERSION}_all.deb..."
     KR_DIR="$WORK_DIR/tinexus-archive-keyring"

@@ -579,8 +579,19 @@ EOF_FFDESKTOP
         "/tmp/debs/tinexus-desktop_${TINEXUS_DEB_VERSION}_amd64.deb"
         "/tmp/debs/tinexus-apps_${TINEXUS_DEB_VERSION}_amd64.deb"
     )
-    if [ -f "$ROOTFS_DIR/tmp/debs/tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb" ]; then
+    # Only install tinexus-archive-keyring (enabling tinexus.sources) when explicitly opted in
+    # with ENABLE_TINEXUS_APT=1 AND a real non-test public keyring exists.
+    ENABLE_TINEXUS_APT="${ENABLE_TINEXUS_APT:-0}"
+    if [ "$ENABLE_TINEXUS_APT" = "1" ]; then
+        if [ ! -f "$PROJECT_DIR/data/apt/tinexus-archive-keyring.gpg" ]; then
+            fatal "ENABLE_TINEXUS_APT=1 requires data/apt/tinexus-archive-keyring.gpg (real public signing key)!"
+        fi
+        if [ ! -f "$ROOTFS_DIR/tmp/debs/tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb" ]; then
+            fatal "ENABLE_TINEXUS_APT=1 but tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb was not built!"
+        fi
         deb_list+=("/tmp/debs/tinexus-archive-keyring_${TINEXUS_DEB_VERSION}_all.deb")
+    else
+        info "Skipping tinexus-archive-keyring in ISO (ENABLE_TINEXUS_APT!=1; repo not live yet)."
     fi
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
@@ -1248,6 +1259,22 @@ EOF_SOF
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get -o Dpkg::Use-Pty=false clean </dev/null
     rm -rf "$ROOTFS_DIR/var/cache/apt/archives"/*.deb "$ROOTFS_DIR/var/cache/apt/archives/partial"/*
+
+    # Guard against accidentally shipping tinexus.sources or a test keyring before repo launch
+    if [ "${ENABLE_TINEXUS_APT:-0}" != "1" ]; then
+        if [ -f "$ROOTFS_DIR/etc/apt/sources.list.d/tinexus.sources" ] || [ -f "$ROOTFS_DIR/etc/apt/sources.list.d/tinexus.list" ]; then
+            fatal "tinexus.sources/list found in rootfs while ENABLE_TINEXUS_APT!=1!"
+        fi
+    else
+        if [ ! -f "$ROOTFS_DIR/usr/share/keyrings/tinexus-archive-keyring.gpg" ]; then
+            fatal "ENABLE_TINEXUS_APT=1 but /usr/share/keyrings/tinexus-archive-keyring.gpg is missing in rootfs!"
+        fi
+        kr_uids_iso="$(gpg --show-keys --with-colons "$ROOTFS_DIR/usr/share/keyrings/tinexus-archive-keyring.gpg" 2>/dev/null | awk -F: '/^uid:/ {print $10}')"
+        [ -n "$kr_uids_iso" ] || fatal "Invalid public keyring in rootfs /usr/share/keyrings/tinexus-archive-keyring.gpg!"
+        if printf '%s\n' "$kr_uids_iso" | grep -qiE 'throwaway|untrusted|example\.invalid|example\.com|localhost|dummy|fake|temp|test[- ]key'; then
+            fatal "REFUSING to ship test/throwaway GPG key in ISO: $kr_uids_iso"
+        fi
+    fi
 
     # Fail build if any private signing key material leaked into rootfs
     for key_dir in "$ROOTFS_DIR/etc/apt" "$ROOTFS_DIR/usr/share/keyrings" "$ROOTFS_DIR/etc/tinexus" "$ROOTFS_DIR/root/.gnupg" "$ROOTFS_DIR/home"; do
