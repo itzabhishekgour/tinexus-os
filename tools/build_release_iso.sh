@@ -927,6 +927,17 @@ EOF_PROFILE
     else
         fatal "Missing data/grub/31_tinexus_dualboot_timeout!"
     fi
+    # Stage Tinexus GRUB2 theme into rootfs BEFORE mksquashfs so installed systems receive it
+    if [ -d "$PROJECT_DIR/data/grub/themes/tinexus" ]; then
+        rm -rf "$ROOTFS_DIR/boot/grub/themes/tinexus"
+        mkdir -p "$ROOTFS_DIR/boot/grub/themes/tinexus"
+        cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ROOTFS_DIR/boot/grub/themes/tinexus/"
+        [ -f "$ROOTFS_DIR/boot/grub/themes/tinexus/theme.txt" ] || \
+            fatal "Failed to stage /boot/grub/themes/tinexus/theme.txt into rootfs!"
+        info "Staged Tinexus GRUB theme into rootfs."
+    else
+        fatal "Missing data/grub/themes/tinexus/!"
+    fi
 
     # Ensure single installer entry ("Install Tinexus OS") and live-only Desktop icon.
     # Hide upstream calamares.desktop so it never duplicates tinexus-installer.desktop.
@@ -1843,17 +1854,13 @@ generate_grub_config() {
         warn "unicode.pf2 not found! GRUB gfxterm box borders may render as ???."
     fi
 
-    # Stage sleek dark Tinexus GRUB2 theme assets & Inter .pf2 fonts
+    # Stage sleek dark Tinexus GRUB2 theme assets & Inter .pf2 fonts into the live ISO tree
     if [ -d "$PROJECT_DIR/data/grub/themes/tinexus" ]; then
         rm -rf "$ISO_TREE/boot/grub/themes/tinexus"
         mkdir -p "$ISO_TREE/boot/grub/themes/tinexus"
         cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ISO_TREE/boot/grub/themes/tinexus/"
         cp -f "$PROJECT_DIR/data/grub/themes/tinexus/LICENSE.txt" "$ISO_TREE/boot/grub/themes/tinexus/LICENSE.txt"
-        rm -rf "$ROOTFS_DIR/boot/grub/themes/tinexus"
-        mkdir -p "$ROOTFS_DIR/boot/grub/themes/tinexus"
-        cp -rf "$PROJECT_DIR/data/grub/themes/tinexus/"* "$ROOTFS_DIR/boot/grub/themes/tinexus/"
-        cp -f "$PROJECT_DIR/data/grub/themes/tinexus/LICENSE.txt" "$ROOTFS_DIR/boot/grub/themes/tinexus/LICENSE.txt"
-        info "Staged Tinexus GRUB theme into ISO and rootfs."
+        info "Staged Tinexus GRUB theme into live ISO tree."
     fi
 
     cat > "$ISO_TREE/boot/grub/grub.cfg" << 'EOGRUB'
