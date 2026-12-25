@@ -1619,8 +1619,19 @@ mkdir -p /newroot/dev/shm /newroot/dev/pts
 /bin/mount -t devpts devpts /newroot/dev/pts 2>/dev/null || true
 /bin/mount -t proc proc /newroot/proc 2>/dev/null || true
 /bin/mount -t sysfs sysfs /newroot/sys 2>/dev/null || true
-/bin/mount -t tmpfs tmpfs /newroot/run 2>/dev/null || true
+/bin/mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /newroot/run 2>/dev/null || true
 /bin/mount -t tmpfs tmpfs /newroot/tmp 2>/dev/null || true
+
+# Preserve the mounted live medium (USB or DVD/ISO) across switch_root inside /run/live/medium
+# so Calamares unpackfs can read /run/live/medium/live/rootfs.squashfs.
+mkdir -p /newroot/run/live/medium
+if /bin/mount --move /mnt /newroot/run/live/medium 2>/dev/null; then
+    log_step "STEP 8.5: Moved live medium /mnt -> /newroot/run/live/medium."
+elif /bin/mount --bind /mnt /newroot/run/live/medium 2>/dev/null; then
+    log_step "STEP 8.5: Bound live medium /mnt -> /newroot/run/live/medium."
+else
+    log_step "ERROR: Failed to expose live medium at /newroot/run/live/medium!"
+fi
 
 log_step "STEP 9: Setting up live session directories (/home/tinexus, /root)..."
 mkdir -p /newroot/home/tinexus/Desktop /newroot/home/tinexus/Pictures /newroot/home/tinexus/.config
@@ -1680,6 +1691,9 @@ exec /bin/sh </dev/console >/dev/console 2>&1
 EOINIT
     chmod 0755 "$init_staging/init"
     (cd "$init_staging" && find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$INITRAMFS_OUT")
+    gzip -dc "$INITRAMFS_OUT" | cpio -i --to-stdout init 2>/dev/null | grep -q 'mount --move /mnt /newroot/run/live/medium' || \
+        fatal "Generated initramfs init is missing /run/live/medium mount handoff!"
+    info "Verified /run/live/medium mount handoff present inside $INITRAMFS_OUT."
     success "Initramfs ready: $(du -sh "$INITRAMFS_OUT" | cut -f1)"
 
     cp -L "$VMLINUZ" "$ISO_TREE/boot/vmlinuz"
