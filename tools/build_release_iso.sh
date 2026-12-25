@@ -918,6 +918,72 @@ EOF_PROFILE
         fatal "Calamares mount.conf still contains unused /cdrom bind mount!"
     fi
 
+    # Ensure single installer entry ("Install Tinexus OS") and live-only Desktop icon.
+    # Hide upstream calamares.desktop so it never duplicates tinexus-installer.desktop.
+    if [ -f "$ROOTFS_DIR/usr/share/applications/calamares.desktop" ]; then
+        if grep -q '^NoDisplay=' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"; then
+            sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"
+        else
+            sed -i '/^\[Desktop Entry\]/a NoDisplay=true' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"
+        fi
+    fi
+    if [ -f "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" ]; then
+        mkdir -p "$ROOTFS_DIR/home/tinexus/Desktop" "$ROOTFS_DIR/home/tinexus/.config/tinexus"
+        install -m 0755 "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" \
+            "$ROOTFS_DIR/home/tinexus/Desktop/tinexus-installer.desktop"
+        # Live-only pinned Dock entry (tinexus-desktop is disabled by default, so the Dock
+        # makes "Install Tinexus OS" immediately visible in the live session; removed on install).
+        cat << 'EOF_LIVE_DOCK' > "$ROOTFS_DIR/home/tinexus/.config/tinexus/dock.toml"
+[[pinned]]
+app_id = "tinexus-terminal"
+name = "Terminal"
+exec = "tinexus-terminal"
+icon = "terminal"
+order = 0
+
+[[pinned]]
+app_id = "tinexus-files"
+name = "Files"
+exec = "tinexus-files"
+icon = "folder"
+order = 1
+
+[[pinned]]
+app_id = "tinexus-settings"
+name = "Settings"
+exec = "tinexus-settings-ui"
+icon = "gear"
+order = 2
+
+[[pinned]]
+app_id = "tinexus-monitor"
+name = "Monitor"
+exec = "tinexus-monitor"
+icon = "barchart"
+order = 3
+
+[[pinned]]
+app_id = "firefox"
+name = "Firefox"
+exec = "env MOZ_ENABLE_WAYLAND=1 firefox"
+icon = "firefox"
+order = 4
+
+[[pinned]]
+app_id = "tinexus-installer"
+name = "Install Tinexus OS"
+exec = "/usr/bin/tinexus-installer"
+icon = "system-software-install"
+order = 5
+EOF_LIVE_DOCK
+        chmod 0644 "$ROOTFS_DIR/home/tinexus/.config/tinexus/dock.toml"
+        # Explicitly match live user UID/GID inside target chroot (never host UID).
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            chown -R tinexus:tinexus /home/tinexus
+    else
+        fatal "Missing /usr/share/applications/tinexus-installer.desktop in rootfs!"
+    fi
+
     # Stage Tinexus systemd services, targets, and presets
     info "Staging Tinexus systemd services, targets, and presets..."
     mkdir -p "$ROOTFS_DIR/etc/systemd/system" "$ROOTFS_DIR/etc/systemd/logind.conf.d" "$ROOTFS_DIR/lib/systemd/system-preset" "$ROOTFS_DIR/etc/systemd/system-preset"

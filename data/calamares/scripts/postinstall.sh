@@ -36,6 +36,7 @@ rm -f /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
 rmdir /etc/systemd/system/serial-getty@ttyS0.service.d 2>/dev/null || true
 passwd -l root >/dev/null 2>&1 || true
 rm -f /home/*/Desktop/tinexus-installer.desktop /etc/skel/Desktop/tinexus-installer.desktop /home/*/Desktop/calamares.desktop /etc/skel/Desktop/calamares.desktop
+rm -f /home/tinexus/.config/tinexus/dock.toml
 
 # 2. Ensure installed system boots cleanly to SDDM Wayland (graphical.target) and retires legacy seatd/session units
 systemctl set-default graphical.target
