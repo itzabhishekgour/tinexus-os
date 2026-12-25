@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tinexus OS — Read-only installer pre-flight checks
+#
+# Modes:
+#   --mode squashfs  : Verify the live squashfs image exists, is readable,
+#                      non-empty, and passes `unsquashfs -s`. Fails non-zero
+#                      so Calamares aborts BEFORE partitioning any disk.
+set -eu
+
+MODE="${1:-}"
+if [ "$MODE" = "--mode" ]; then
+    MODE="${2:-squashfs}"
+    shift 2
+else
+    MODE="squashfs"
+fi
+
+SQUASH_PATH="${TINEXUS_PREFLIGHT_SQUASHFS:-/run/live/medium/live/rootfs.squashfs}"
+SKIP_UNSQUASHFS="${TINEXUS_PREFLIGHT_SKIP_UNSQUASHFS:-0}"
+
+check_squashfs() {
+    if [ ! -e "$SQUASH_PATH" ]; then
+        printf '[tinexus-installer-preflight] ERROR: Source image not found: %s\n' "$SQUASH_PATH" >&2
+        printf '[tinexus-installer-preflight] Refusing to start installation before any disk is modified.\n' >&2
+        return 1
+    fi
+    if [ ! -r "$SQUASH_PATH" ]; then
+        printf '[tinexus-installer-preflight] ERROR: Source image is not readable: %s\n' "$SQUASH_PATH" >&2
+        return 1
+    fi
+    if [ ! -s "$SQUASH_PATH" ]; then
+        printf '[tinexus-installer-preflight] ERROR: Source image is empty: %s\n' "$SQUASH_PATH" >&2
+        return 1
+    fi
+    if [ "$SKIP_UNSQUASHFS" != "1" ] && command -v unsquashfs >/dev/null 2>&1; then
+        if ! unsquashfs -s "$SQUASH_PATH" >/dev/null 2>&1; then
+            printf '[tinexus-installer-preflight] ERROR: Source image failed squashfs header validation: %s\n' "$SQUASH_PATH" >&2
+            return 1
+        fi
+    fi
+    printf '[tinexus-installer-preflight] OK: verified source image %s\n' "$SQUASH_PATH"
+    return 0
+}
+
+case "$MODE" in
+    squashfs)
+        check_squashfs
+        ;;
+    *)
+        printf '[tinexus-installer-preflight] Unknown mode: %s\n' "$MODE" >&2
+        exit 2
+        ;;
+esac

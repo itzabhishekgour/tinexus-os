@@ -79,4 +79,24 @@ EOF_JS
     fi
 fi
 
+show_error() {
+    _msg="$1"
+    printf '[tinexus-installer] ERROR: %s\n' "$_msg" >&2
+    if command -v kdialog >/dev/null 2>&1 && [ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ]; then
+        kdialog --title "Tinexus OS Installer" --error "$_msg" 2>/dev/null || true
+    elif command -v notify-send >/dev/null 2>&1; then
+        notify-send -u critical "Tinexus OS Installer" "$_msg" 2>/dev/null || true
+    fi
+}
+
+# Safety guard: refuse to launch Calamares if the live squashfs image is missing/unreadable
+if [ -x /usr/bin/tinexus-installer-preflight ]; then
+    if ! _pf_err="$(/usr/bin/tinexus-installer-preflight --mode squashfs 2>&1)"; then
+        show_error "Cannot start installation — no disk was modified.
+
+${_pf_err}"
+        exit 1
+    fi
+fi
+
 exec env QT_STYLE_OVERRIDE=Fusion calamares "$@"

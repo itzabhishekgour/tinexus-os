@@ -1044,6 +1044,11 @@ EOF_NM_MANAGED
     else
         fatal "Missing tools/tinexus-rtc-policy!"
     fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-installer-preflight" ]; then
+        install -m 0755 "$PROJECT_DIR/tools/tinexus-installer-preflight" "$ROOTFS_DIR/usr/bin/tinexus-installer-preflight"
+    else
+        fatal "Missing tools/tinexus-installer-preflight!"
+    fi
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl enable chrony.service </dev/null || \
         fatal "Failed to enable chrony.service in rootfs!"
