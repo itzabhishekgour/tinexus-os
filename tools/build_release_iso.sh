@@ -1981,7 +1981,10 @@ build_esp() {
     info "Building EFI System Partition (esp.img)..."
     export ESP_IMG="$WORK_DIR/esp.img"
     mkdir -p "$WORK_DIR"
-    dd if=/dev/zero of="$ESP_IMG" bs=1M count=32 status=none
+    # Keep ESP image <= 31 MiB (16 MiB = 32768 x 512-byte sectors) so El Torito's
+    # 16-bit sector-count field never wraps to 0 (32 MiB = 65536 wraps to 0 and
+    # breaks UEFI DVD boot on VirtualBox OVMF — KI-054).
+    dd if=/dev/zero of="$ESP_IMG" bs=1M count=16 status=none
     mkfs.vfat -n "TINEXUS_EFI" "$ESP_IMG" >/dev/null
     mmd -i "$ESP_IMG" ::/EFI
     mmd -i "$ESP_IMG" ::/EFI/BOOT
@@ -2030,6 +2033,16 @@ validate_iso() {
     
     echo "$eltorito_report" | grep -q "80x86\|0x00" || fatal "BIOS boot entry missing from El Torito catalog."
     echo "$eltorito_report" | grep -q "UEFI" || fatal "UEFI boot entry missing from El Torito catalog."
+    # Fail if El Torito UEFI load size wrapped to 0 (KI-054)
+    if echo "$eltorito_report" | grep -qE 'EFI image start and size:.*,[[:space:]]*0[[:space:]]*\*[[:space:]]*512'; then
+        fatal "El Torito UEFI image size is 0 * 512 (overflows 16-bit sector count; breaks UEFI DVD boot — KI-054)!"
+    fi
+    local uefi_ldsiz
+    uefi_ldsiz="$(echo "$eltorito_report" | awk '/El Torito boot img.*UEFI/ {print $12; exit}')"
+    if [ -z "$uefi_ldsiz" ] || [ "$uefi_ldsiz" -le 0 ] 2>/dev/null; then
+        fatal "El Torito UEFI boot image load size is invalid ('${uefi_ldsiz:-empty}')!"
+    fi
+    info "Verified El Torito UEFI load size: $uefi_ldsiz x 512-byte sectors."
 
     [ -s "$ISO_TREE/boot/grub/i386-pc/eltorito.img" ] || fatal "eltorito.img is empty."
     [ -f "$ISO_TREE/EFI/BOOT/BOOTX64.EFI" ] || fatal "BOOTX64.EFI missing."
