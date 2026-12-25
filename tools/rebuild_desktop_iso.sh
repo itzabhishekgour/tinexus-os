@@ -642,7 +642,7 @@ info "Regenerating Debian packages..."
 chroot /mnt/rootfs /usr/bin/bash /workspace/tools/package_tinexus_debs.sh /workspace/build/debs
 
 info "Installing generated Debian packages into rootfs..."
-chroot /mnt/rootfs /usr/bin/dpkg -i --force-overwrite \
+chroot /mnt/rootfs /usr/bin/dpkg -i \
     /workspace/build/debs/tinexus-core_1.0.0_amd64.deb \
     /workspace/build/debs/tinexus-compositor_1.0.0_amd64.deb \
     /workspace/build/debs/tinexus-desktop_1.0.0_amd64.deb \
