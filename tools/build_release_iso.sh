@@ -914,7 +914,7 @@ EOF_PROFILE
     if [ -d "$PROJECT_DIR/data/calamares" ]; then
         cp -r "$PROJECT_DIR/data/calamares/"* "$ROOTFS_DIR/etc/calamares/"
     fi
-    if grep -q '/cdrom' "$ROOTFS_DIR/etc/calamares/modules/mount.conf" 2>/dev/null; then
+    if grep -Eq '^[[:space:]]*[^#].*/cdrom' "$ROOTFS_DIR/etc/calamares/modules/mount.conf" 2>/dev/null; then
         fatal "Calamares mount.conf still contains unused /cdrom bind mount!"
     fi
 
