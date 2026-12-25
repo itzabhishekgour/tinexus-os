@@ -343,7 +343,7 @@ EOF_PIN
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         apt-get -o Dpkg::Use-Pty=false install -y --no-install-recommends \
-            systemd systemd-sysv libpam-systemd systemd-coredump systemd-timesyncd \
+            systemd systemd-sysv libpam-systemd systemd-coredump chrony util-linux-extra \
             udev kmod dbus dbus-daemon seatd \
             iproute2 net-tools iputils-ping \
             network-manager wpasupplicant iw rfkill wireless-regdb curl ca-certificates \
@@ -402,12 +402,12 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit systemd-timesyncd fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
     done
-    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, systemd-timesyncd, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
+    info "Verified wireless-regdb, libspa-0.2-bluetooth, libspa-0.2-libcamera, rtkit, chrony, util-linux-extra, fonts-noto-core, fonts-noto-color-emoji, ${KERNEL_APT_PKGS[*]} installed."
 
     # Resolve & strictly validate kernel installed inside rootfs (one kernel for live ISO + installed system)
     local -a rootfs_kvers=()
@@ -1024,13 +1024,31 @@ EOF_NM_MANAGED
         systemctl preset sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+    # Configure chrony WITHOUT rtcsync/rtcfile so Linux kernel 11-minute RTC writeback
+    # (CONFIG_RTC_SYSTOHC -> sync_cmos_clock when STA_UNSYNC is cleared) NEVER overwrites
+    # the user's hardware clock on live USB or dual-boot local-time RTC machines.
+    if [ -f "$ROOTFS_DIR/etc/chrony/chrony.conf" ]; then
+        sed -i -E 's/^[[:space:]]*(rtcsync|rtcfile)\b/# disabled by tinexus (no RTC writeback): \1/' \
+            "$ROOTFS_DIR/etc/chrony/chrony.conf"
+    fi
+    if grep -Eq '^[[:space:]]*(rtcsync|rtcfile)\b' "$ROOTFS_DIR/etc/chrony/chrony.conf" 2>/dev/null; then
+        fatal "chrony.conf still contains active rtcsync/rtcfile directive!"
+    fi
+    if [ -d "$ROOTFS_DIR/etc/chrony/conf.d" ] && grep -Eqr '^[[:space:]]*(rtcsync|rtcfile)\b' "$ROOTFS_DIR/etc/chrony/conf.d" 2>/dev/null; then
+        fatal "chrony/conf.d still contains active rtcsync/rtcfile directive!"
+    fi
+    if [ -f "$PROJECT_DIR/tools/tinexus-rtc-policy" ]; then
+        install -m 0755 "$PROJECT_DIR/tools/tinexus-rtc-policy" "$ROOTFS_DIR/usr/bin/tinexus-rtc-policy"
+    else
+        fatal "Missing tools/tinexus-rtc-policy!"
+    fi
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl enable systemd-timesyncd.service </dev/null || \
-        fatal "Failed to enable systemd-timesyncd.service in rootfs!"
+        systemctl enable chrony.service </dev/null || \
+        fatal "Failed to enable chrony.service in rootfs!"
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl is-enabled systemd-timesyncd.service </dev/null | grep -qx 'enabled' || \
-        fatal "systemd-timesyncd.service is not enabled in rootfs!"
-    info "Verified systemd-timesyncd.service enabled for NTP clock sync."
+        systemctl is-enabled chrony.service </dev/null | grep -qx 'enabled' || \
+        fatal "chrony.service is not enabled in rootfs!"
+    info "Verified chrony.service enabled (rtcsync/rtcfile disabled; live RTC writeback blocked) and tinexus-rtc-policy staged."
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl disable wpa_supplicant.service systemd-networkd.service greetd.service seatd.service tinexus-session.target tinexus-session-prep.service tinexus-comp.service tinexus-serviced.service tinexus-shell.service tinexus-dock.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

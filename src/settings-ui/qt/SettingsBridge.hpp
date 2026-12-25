@@ -189,7 +189,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool canNtp READ canNtp NOTIFY dateTimeStateChanged)
     Q_PROPERTY(bool automaticTime READ automaticTime WRITE setAutomaticTime NOTIFY dateTimeStateChanged)
     Q_PROPERTY(bool ntpSynchronized READ ntpSynchronized NOTIFY dateTimeStateChanged)
-    Q_PROPERTY(bool localRtc READ localRtc NOTIFY dateTimeStateChanged)
+    Q_PROPERTY(bool localRtc READ localRtc WRITE setLocalRtc NOTIFY dateTimeStateChanged)
     Q_PROPERTY(bool clock24h READ clock24h WRITE setClock24h NOTIFY clock24hChanged)
     Q_PROPERTY(bool syncInProgress READ syncInProgress NOTIFY dateTimeSyncStateChanged)
     Q_PROPERTY(QString lastSyncText READ lastSyncText NOTIFY dateTimeSyncStateChanged)
@@ -529,6 +529,7 @@ public slots:
     void setTimezone(const QString& tz) { m_dateTime->setTimezone(tz); }
     void setTimezoneSearch(const QString& query) { m_dateTime->setTimezoneSearch(query); }
     void setClock24h(bool enabled) { m_dateTime->setClock24h(enabled); }
+    void setLocalRtc(bool localRtc) { m_dateTime->setLocalRtc(localRtc); }
     void syncNow() { m_dateTime->syncNow(); }
 
     // Wi-Fi Modal triggers

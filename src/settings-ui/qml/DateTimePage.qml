@@ -668,9 +668,19 @@ ScrollView {
                 }
 
                 TinexusSettingRow {
-                    title: "Hardware clock (RTC)"
-                    subtitle: "Configured as " + ((typeof bridge !== "undefined" && bridge.localRtc) ? "Local Time" : "UTC") + " (read-only)"
+                    title: "Use local time for hardware clock (RTC)"
+                    subtitle: ((typeof bridge !== "undefined" && bridge.localRtc)
+                               ? "Currently Local Time (recommended when dual-booting default Windows)"
+                               : "Currently UTC (standard Linux mode; use Local Time if Windows shifts the clock)")
                     showSeparator: false
+
+                    TinexusSwitch {
+                        optimisticToggle: false
+                        checked: (typeof bridge !== "undefined") ? bridge.localRtc : false
+                        onToggled: (v) => {
+                            if (typeof bridge !== "undefined") bridge.setLocalRtc(v)
+                        }
+                    }
                 }
             }
         }

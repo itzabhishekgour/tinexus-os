@@ -20,7 +20,7 @@ class DateTimeController : public QObject {
     Q_PROPERTY(bool canNtp READ canNtp NOTIFY stateChanged)
     Q_PROPERTY(bool automaticTime READ automaticTime WRITE setAutomaticTime NOTIFY stateChanged)
     Q_PROPERTY(bool ntpSynchronized READ ntpSynchronized NOTIFY stateChanged)
-    Q_PROPERTY(bool localRtc READ localRtc NOTIFY stateChanged)
+    Q_PROPERTY(bool localRtc READ localRtc WRITE setLocalRtc NOTIFY stateChanged)
     Q_PROPERTY(bool clock24h READ clock24h WRITE setClock24h NOTIFY clock24hChanged)
     Q_PROPERTY(bool syncInProgress READ syncInProgress NOTIFY syncStateChanged)
     Q_PROPERTY(QString lastSyncText READ lastSyncText NOTIFY syncStateChanged)
@@ -69,6 +69,7 @@ public slots:
     void setTimezoneSearch(const QString& query);
     void setClock24h(bool enabled);
     void setClock24hSilent(bool enabled);
+    void setLocalRtc(bool localRtc);
     void syncNow();
 
     // State seeding used strictly by offscreen render tests (not exposed in UI)

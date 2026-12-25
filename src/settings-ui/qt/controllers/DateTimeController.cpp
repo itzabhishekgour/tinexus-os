@@ -4,6 +4,7 @@
 #include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QProcess>
 #include <QtCore/QTimeZone>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusError>
@@ -186,6 +187,23 @@ void DateTimeController::refreshTimedateProperties() {
         if (v != m_localRtc) { m_localRtc = v; changed = true; }
     }
 
+    // With chrony running without `rtcsync`, kernel STA_UNSYNC intentionally stays set
+    // to prevent Linux 11-minute RTC writeback. Check chronyc tracking as well so the UI
+    // still reflects true NTP synchronization state.
+    if (!m_ntpSynchronized && QFile::exists(QStringLiteral("/usr/bin/chronyc"))) {
+        QProcess proc;
+        proc.start(QStringLiteral("/usr/bin/chronyc"), {QStringLiteral("tracking")});
+        if (proc.waitForFinished(1000) && proc.exitCode() == 0) {
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
+            const bool normalLeap = out.contains(QStringLiteral("Leap status     : Normal"));
+            const bool validRef = !out.contains(QStringLiteral("Reference ID    : 00000000"));
+            if (normalLeap && validRef) {
+                m_ntpSynchronized = true;
+                changed = true;
+            }
+        }
+    }
+
     if (changed) {
         emit stateChanged();
     }
@@ -302,6 +320,46 @@ void DateTimeController::setClock24hSilent(bool enabled) {
         emit syncStateChanged();
         updateLiveClock();
     }
+}
+
+void DateTimeController::setLocalRtc(bool localRtc) {
+    QDBusConnection bus = QDBusConnection::systemBus();
+    if (!bus.isConnected()) {
+        emit toastRequested(QStringLiteral("System D-Bus is unavailable."), true);
+        emit stateChanged();
+        return;
+    }
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QString::fromLatin1(kTimedateService),
+        QString::fromLatin1(kTimedatePath),
+        QString::fromLatin1(kTimedateIface),
+        QStringLiteral("SetLocalRTC"));
+    msg.setInteractiveAuthorizationAllowed(true);
+    // local_rtc, fix_system=false (do not jump system clock unexpectedly), interactive=true (polkit)
+    msg << localRtc << false << true;
+
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, localRtc](QDBusPendingCallWatcher* w) {
+        const QDBusPendingReply<> reply = *w;
+        w->deleteLater();
+        if (reply.isError()) {
+            const QString err = friendlyDbusError(reply.error(),
+                QStringLiteral("Failed to update hardware clock (RTC) mode."));
+            m_syncError = err;
+            emit syncStateChanged();
+            emit toastRequested(err, true);
+            refreshTimedateProperties();
+            emit stateChanged();
+            return;
+        }
+        m_localRtc = localRtc;
+        emit stateChanged();
+        refresh();
+        emit toastRequested(localRtc
+            ? QStringLiteral("Hardware clock set to Local Time.")
+            : QStringLiteral("Hardware clock set to UTC."), false);
+    });
 }
 
 void DateTimeController::setAutomaticTime(bool enabled) {
@@ -506,14 +564,17 @@ void DateTimeController::syncNow() {
     m_syncPollAttempts = 0;
     emit syncStateChanged();
 
-    // Restart systemd-timesyncd with interactive polkit auth to trigger an immediate sync.
+    // Restart active NTP service (chrony preferred when installed so RTC stays untouched)
+    const QString ntpUnit = QFile::exists(QStringLiteral("/usr/sbin/chronyd"))
+        ? QStringLiteral("chrony.service")
+        : QStringLiteral("systemd-timesyncd.service");
     QDBusMessage msg = QDBusMessage::createMethodCall(
         QString::fromLatin1(kSystemdService),
         QString::fromLatin1(kSystemdPath),
         QString::fromLatin1(kSystemdManagerIface),
         QStringLiteral("RestartUnit"));
     msg.setInteractiveAuthorizationAllowed(true);
-    msg << QStringLiteral("systemd-timesyncd.service") << QStringLiteral("replace");
+    msg << ntpUnit << QStringLiteral("replace");
 
     auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(msg), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
@@ -522,7 +583,7 @@ void DateTimeController::syncNow() {
         if (reply.isError()) {
             m_syncInProgress = false;
             m_syncError = friendlyDbusError(reply.error(),
-                QStringLiteral("Could not restart time synchronization service (is systemd-timesyncd installed?)."));
+                QStringLiteral("Could not restart time synchronization service (is chrony or systemd-timesyncd installed?)."));
             emit syncStateChanged();
             emit toastRequested(m_syncError, true);
             return;

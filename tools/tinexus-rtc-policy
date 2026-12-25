@@ -1,0 +1,174 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tinexus OS — Read-only dual-boot RTC policy helper
+#
+# Modes:
+#   --mode live     : Never write the hardware clock (RTC). Only reports policy
+#                     (and optionally updates adjtime mode if requested).
+#   --mode install  : Detect Windows boot loader strictly read-only on FAT32
+#                     EFI System Partitions (never mounts NTFS, never modifies
+#                     any Windows partition). Sets /etc/adjtime to LOCAL when
+#                     Windows is detected, otherwise UTC. Runs hwclock --systohc
+#                     ONLY if the system clock is NTP-synchronized; otherwise
+#                     leaves the hardware clock untouched.
+#   --mode detect   : Print "local" (Windows ESP found) or "utc" (none found).
+set -eu
+
+MODE="detect"
+ADJTIME_PATH="${TINEXUS_RTC_ADJTIME_PATH:-/etc/adjtime}"
+ESP_SCAN_DIR="${TINEXUS_RTC_ESP_SCAN_DIR:-}"
+FAKE_NTP_SYNCED="${TINEXUS_RTC_FAKE_NTP_SYNCED:-}"
+HWCLOCK_BIN="${TINEXUS_RTC_HWCLOCK_BIN:-hwclock}"
+DRY_RUN=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --mode)
+            MODE="${2:-detect}"
+            shift 2
+            ;;
+        --adjtime)
+            ADJTIME_PATH="$2"
+            shift 2
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            printf '[tinexus-rtc-policy] Unknown argument: %s\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+has_windows_bootmgfw_in_dir() {
+    _root="$1"
+    [ -d "$_root" ] || return 1
+    # Case-insensitive check for EFI/Microsoft/Boot/bootmgfw.efi without requiring bashisms
+    if find "$_root" -maxdepth 4 -type f -iname 'bootmgfw.efi' 2>/dev/null \
+        | grep -iqE '/efi/microsoft/boot/bootmgfw\.efi$'; then
+        return 0
+    fi
+    return 1
+}
+
+detect_windows_esp() {
+    # 1. Deterministic test hook (directory containing pre-mounted fake ESP trees)
+    if [ -n "$ESP_SCAN_DIR" ]; then
+        if has_windows_bootmgfw_in_dir "$ESP_SCAN_DIR"; then
+            return 0
+        fi
+        return 1
+    fi
+
+    # 2. Check already-mounted EFI partitions first (strictly read-only inspection)
+    for _mp in /boot/efi /efi; do
+        if has_windows_bootmgfw_in_dir "$_mp"; then
+            return 0
+        fi
+    done
+
+    # 3. Scan GPT EFI System Partitions (c12a7328-f81f-11d2-ba4b-00a0c93ec93b)
+    #    using strictly read-only temporary mounts (no NTFS, no writes).
+    if command -v lsblk >/dev/null 2>&1 && command -v mount >/dev/null 2>&1 && command -v umount >/dev/null 2>&1; then
+        _tmp_mp="$(mktemp -d /tmp/tinexus-esp-probe.XXXXXX 2>/dev/null || true)"
+        if [ -n "$_tmp_mp" ]; then
+            _found=1
+            _parts="$(lsblk -nrpo PATH,PARTTYPE,FSTYPE 2>/dev/null | awk '
+                tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" &&
+                (tolower($3) == "vfat" || tolower($3) == "fat32" || $3 == "") { print $1 }
+            ' || true)"
+            for _dev in $_parts; do
+                [ -b "$_dev" ] || continue
+                if mount -t vfat -o ro,nosuid,nodev,noexec "$_dev" "$_tmp_mp" >/dev/null 2>&1; then
+                    if has_windows_bootmgfw_in_dir "$_tmp_mp"; then
+                        _found=0
+                    fi
+                    umount "$_tmp_mp" >/dev/null 2>&1 || true
+                    if [ "$_found" -eq 0 ]; then
+                        rmdir "$_tmp_mp" >/dev/null 2>&1 || true
+                        return 0
+                    fi
+                fi
+            done
+            rmdir "$_tmp_mp" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    return 1
+}
+
+is_ntp_synced() {
+    if [ -n "$FAKE_NTP_SYNCED" ]; then
+        [ "$FAKE_NTP_SYNCED" = "1" ] || [ "$FAKE_NTP_SYNCED" = "yes" ]
+        return $?
+    fi
+
+    # With chrony running without `rtcsync`, kernel STA_UNSYNC intentionally stays set
+    # so Linux 11-minute RTC writeback never runs. Query chronyc tracking directly first.
+    if command -v chronyc >/dev/null 2>&1; then
+        _track="$(chronyc tracking 2>/dev/null || true)"
+        if [ -n "$_track" ]; then
+            if printf '%s\n' "$_track" | grep -q '^Leap status[[:space:]]*:[[:space:]]*Normal$' && \
+               ! printf '%s\n' "$_track" | grep -q '^Reference ID[[:space:]]*:[[:space:]]*00000000'; then
+                return 0
+            fi
+        fi
+    fi
+
+    if command -v timedatectl >/dev/null 2>&1; then
+        _val="$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo 'no')"
+        if [ "$_val" = "yes" ]; then
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+write_adjtime_mode() {
+    _mode_label="$1" # LOCAL or UTC
+    _dir="$(dirname "$ADJTIME_PATH")"
+    mkdir -p "$_dir"
+    _tmp="${ADJTIME_PATH}.tmp.$$"
+    printf '0.0 0 0.0\n0\n%s\n' "$_mode_label" > "$_tmp"
+    chmod 0644 "$_tmp"
+    mv -f "$_tmp" "$ADJTIME_PATH"
+}
+
+if detect_windows_esp; then
+    POLICY_LOWER="local"
+    POLICY_UPPER="LOCAL"
+    HWCLOCK_FLAG="--local"
+else
+    POLICY_LOWER="utc"
+    POLICY_UPPER="UTC"
+    HWCLOCK_FLAG="--utc"
+fi
+
+case "$MODE" in
+    detect)
+        printf '%s\n' "$POLICY_LOWER"
+        ;;
+    live)
+        # Live sessions must NEVER write the hardware clock (RTC).
+        printf '[tinexus-rtc-policy] live mode: detected=%s; hardware clock untouched\n' "$POLICY_UPPER"
+        ;;
+    install)
+        write_adjtime_mode "$POLICY_UPPER"
+        if is_ntp_synced; then
+            printf '[tinexus-rtc-policy] install mode: NTP synced; writing RTC (%s)\n' "$POLICY_UPPER"
+            if [ "$DRY_RUN" -eq 0 ]; then
+                "$HWCLOCK_BIN" --systohc "$HWCLOCK_FLAG" || \
+                    printf '[tinexus-rtc-policy] WARN: hwclock --systohc %s failed; leaving RTC as-is\n' "$HWCLOCK_FLAG" >&2
+            fi
+        else
+            printf '[tinexus-rtc-policy] install mode: clock not NTP synced; wrote /etc/adjtime=%s and left RTC untouched\n' "$POLICY_UPPER"
+        fi
+        ;;
+    *)
+        printf '[tinexus-rtc-policy] Invalid mode: %s (expected detect|live|install)\n' "$MODE" >&2
+        exit 2
+        ;;
+esac
