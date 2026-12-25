@@ -1050,7 +1050,11 @@ EOF_NM_MANAGED
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl is-enabled chrony.service </dev/null | grep -qx 'enabled' || \
         fatal "chrony.service is not enabled in rootfs!"
-    info "Verified chrony.service enabled (rtcsync/rtcfile disabled; live RTC writeback blocked) and tinexus-rtc-policy staged."
+    [ -f "$ROOTFS_DIR/usr/lib/systemd/ntp-units.d/50-chrony.list" ] || \
+        fatal "Missing /usr/lib/systemd/ntp-units.d/50-chrony.list (timedate1 SetNTP would not manage chrony)!"
+    grep -qx 'chrony.service' "$ROOTFS_DIR/usr/lib/systemd/ntp-units.d/50-chrony.list" || \
+        fatal "50-chrony.list does not list chrony.service!"
+    info "Verified chrony.service enabled (rtcsync/rtcfile disabled; ntp-units.d wired to timedate1) and tinexus-rtc-policy staged."
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         systemctl disable wpa_supplicant.service systemd-networkd.service greetd.service seatd.service tinexus-session.target tinexus-session-prep.service tinexus-comp.service tinexus-serviced.service tinexus-shell.service tinexus-dock.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

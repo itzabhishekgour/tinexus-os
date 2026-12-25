@@ -147,6 +147,83 @@ class TestRtcPolicy(unittest.TestCase):
             self.assertEqual(adj.read_text(), "0.0 0 0.0\n0\nUTC\n")
             self.assertEqual(log.read_text().strip(), "--systohc --utc")
 
+    def _make_fake_chronyc(self, tmpdir: Path, body: str):
+        ch = tmpdir / "fake-chronyc"
+        ch.write_text(f"#!/bin/sh\n{body}\n")
+        ch.chmod(ch.stat().st_mode | stat.S_IEXEC)
+        return ch
+
+    def test_chrony_csv_synced_writes_rtc(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            esp = d / "esp"
+            (esp / "EFI/Microsoft/Boot").mkdir(parents=True)
+            (esp / "EFI/Microsoft/Boot/bootmgfw.efi").write_bytes(b"fake")
+            hw, log = self._make_fake_hwclock(d)
+            ch = self._make_fake_chronyc(
+                d,
+                'echo "B97DBE7B,185.125.190.123,3,1798185747.216527235,0.0005,-0.0003,0.0003,7.9,212.7,18.9,0.2,0.008,1.1,Normal"',
+            )
+            adj = d / "adjtime"
+            self._run(
+                ["--mode", "install", "--adjtime", str(adj)],
+                {
+                    "TINEXUS_RTC_ESP_SCAN_DIR": str(esp),
+                    "TINEXUS_RTC_CHRONYC_BIN": str(ch),
+                    "TINEXUS_RTC_HWCLOCK_BIN": str(hw),
+                },
+            )
+            self.assertEqual(adj.read_text(), "0.0 0 0.0\n0\nLOCAL\n")
+            self.assertEqual(log.read_text().strip(), "--systohc --local")
+
+    def test_chrony_csv_unsynced_does_not_write_rtc(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            esp = d / "esp"
+            esp.mkdir()
+            hw, log = self._make_fake_hwclock(d)
+            ch = self._make_fake_chronyc(
+                d,
+                'echo "00000000,,0,0.000000000,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,Not synchronised"',
+            )
+            adj = d / "adjtime"
+            self._run(
+                ["--mode", "install", "--adjtime", str(adj)],
+                {
+                    "TINEXUS_RTC_ESP_SCAN_DIR": str(esp),
+                    "TINEXUS_RTC_CHRONYC_BIN": str(ch),
+                    "TINEXUS_RTC_HWCLOCK_BIN": str(hw),
+                },
+            )
+            self.assertEqual(adj.read_text(), "0.0 0 0.0\n0\nUTC\n")
+            self.assertFalse(log.exists(), "unsynced chrony CSV must not invoke hwclock")
+
+    def test_chrony_loopback_fallback_when_socket_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            esp = d / "esp"
+            esp.mkdir()
+            hw, log = self._make_fake_hwclock(d)
+            ch = self._make_fake_chronyc(
+                d,
+                'if [ "$1" = "-c" ] && [ "$2" = "-h" ]; then\n'
+                '  echo "B97DBE7B,185.125.190.123,3,1798185747.216527235,0.0005,-0.0003,0.0003,7.9,212.7,18.9,0.2,0.008,1.1,Normal"\n'
+                '  exit 0\n'
+                'fi\n'
+                'exit 1',
+            )
+            adj = d / "adjtime"
+            self._run(
+                ["--mode", "install", "--adjtime", str(adj)],
+                {
+                    "TINEXUS_RTC_ESP_SCAN_DIR": str(esp),
+                    "TINEXUS_RTC_CHRONYC_BIN": str(ch),
+                    "TINEXUS_RTC_HWCLOCK_BIN": str(hw),
+                },
+            )
+            self.assertEqual(adj.read_text(), "0.0 0 0.0\n0\nUTC\n")
+            self.assertEqual(log.read_text().strip(), "--systohc --utc")
+
 
 if __name__ == "__main__":
     unittest.main()

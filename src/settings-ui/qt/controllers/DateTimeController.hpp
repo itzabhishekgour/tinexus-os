@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <QDateTime>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -98,10 +99,14 @@ private:
     bool isNetworkOnline(QString* reasonOut) const;
     QString formatUtcOffset(const QString& tzId) const;
     static QString readLastSyncFromFlagFile(bool use24h);
+    static QString formatSyncTimestamp(const QDateTime& utcDt, bool use24h);
 
     QTimer m_clockTimer;
     QTimer m_syncPollTimer;
     int m_syncPollAttempts{0};
+    bool m_syncWasSyncedBefore{false};
+    QDateTime m_syncStartRefTimeUtc;
+    QDateTime m_lastSyncUtc;
     bool m_renderTestLocked{false};
 
     QString m_currentTime;

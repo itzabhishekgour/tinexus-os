@@ -62,8 +62,18 @@ detect_windows_esp() {
         return 1
     fi
 
-    # 2. Check already-mounted EFI partitions first (strictly read-only inspection)
-    for _mp in /boot/efi /efi; do
+    # 2. Check target root's mounted ESP (derived from --adjtime ${ROOT}/etc/adjtime
+    #    when invoked host-side by Calamares) plus live /boot/efi and /efi (read-only).
+    _adj_dir="$(dirname "$ADJTIME_PATH")"
+    _target_root=""
+    if [ "$(basename "$_adj_dir")" = "etc" ]; then
+        _target_root="$(dirname "$_adj_dir")"
+    fi
+    for _mp in \
+        "${_target_root:+${_target_root%/}/boot/efi}" \
+        "${_target_root:+${_target_root%/}/efi}" \
+        /boot/efi /efi; do
+        [ -n "$_mp" ] || continue
         if has_windows_bootmgfw_in_dir "$_mp"; then
             return 0
         fi
@@ -99,6 +109,21 @@ detect_windows_esp() {
     return 1
 }
 
+CHRONYC_BIN="${TINEXUS_RTC_CHRONYC_BIN:-chronyc}"
+
+parse_chrony_csv_synced() {
+    # chronyc -c tracking CSV fields:
+    #   $1 = Reference ID (00000000 when unsynced)
+    #   $4 = Ref time UTC epoch seconds (0 when unsynced)
+    #   $14 = Leap status (Normal / Insert second / Delete second / Not synchronised)
+    printf '%s\n' "$1" | awk -F',' '
+        NF >= 14 && $1 != "" && $1 != "00000000" && ($4 + 0) > 0 && $14 != "" && $14 != "Not synchronised" {
+            ok = 1
+        }
+        END { exit(ok ? 0 : 1) }
+    '
+}
+
 is_ntp_synced() {
     if [ -n "$FAKE_NTP_SYNCED" ]; then
         [ "$FAKE_NTP_SYNCED" = "1" ] || [ "$FAKE_NTP_SYNCED" = "yes" ]
@@ -106,15 +131,18 @@ is_ntp_synced() {
     fi
 
     # With chrony running without `rtcsync`, kernel STA_UNSYNC intentionally stays set
-    # so Linux 11-minute RTC writeback never runs. Query chronyc tracking directly first.
-    if command -v chronyc >/dev/null 2>&1; then
-        _track="$(chronyc tracking 2>/dev/null || true)"
-        if [ -n "$_track" ]; then
-            if printf '%s\n' "$_track" | grep -q '^Leap status[[:space:]]*:[[:space:]]*Normal$' && \
-               ! printf '%s\n' "$_track" | grep -q '^Reference ID[[:space:]]*:[[:space:]]*00000000'; then
-                return 0
-            fi
+    # so Linux 11-minute RTC writeback never runs (timedate1 NTPSynchronized stays false).
+    # When chronyc is installed, treat chrony's CSV tracking output as authoritative;
+    # try local Unix socket first, then loopback UDP.
+    if command -v "$CHRONYC_BIN" >/dev/null 2>&1; then
+        _csv="$("$CHRONYC_BIN" -c tracking 2>/dev/null || true)"
+        if [ -z "$_csv" ]; then
+            _csv="$("$CHRONYC_BIN" -c -h 127.0.0.1,::1 tracking 2>/dev/null || true)"
         fi
+        if [ -n "$_csv" ] && parse_chrony_csv_synced "$_csv"; then
+            return 0
+        fi
+        return 1
     fi
 
     if command -v timedatectl >/dev/null 2>&1; then

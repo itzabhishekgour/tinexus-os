@@ -41,7 +41,10 @@ else
     printf 'timedatectl not installed\n'
 fi
 if has systemctl; then
-    systemctl is-active systemd-timesyncd.service 2>&1 | sed 's/^/timesyncd_active: /' || true
+    systemctl is-active chrony.service 2>&1 | sed 's/^/chrony_active: /' || true
+    if has chronyc; then
+        chronyc tracking 2>&1 || true
+    fi
 fi
 
 section "Resolver Configuration (/etc/resolv.conf)"
@@ -134,7 +137,7 @@ fi
 
 section "Recent Network / Time Journal Lines"
 if has journalctl; then
-    journalctl -b --no-pager -n 40 -u NetworkManager -u systemd-timesyncd 2>&1 || true
+    journalctl -b --no-pager -n 40 -u NetworkManager -u chrony -u systemd-timesyncd 2>&1 || true
 else
     printf 'journalctl not installed\n'
 fi

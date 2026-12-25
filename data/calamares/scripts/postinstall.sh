@@ -67,14 +67,6 @@ printf 'options snd-intel-dspcfg dsp_driver=0\nsoftdep snd_hda_intel pre: snd_so
 # 4. Generate systemd machine-id if missing
 systemd-machine-id-setup
 
-# 4.5. Configure RTC mode (read-only Windows ESP check; only writes RTC when NTP-synced)
-if [ -x /usr/bin/tinexus-rtc-policy ]; then
-    /usr/bin/tinexus-rtc-policy --mode install || \
-        printf '[postinstall] WARN: tinexus-rtc-policy exited non-zero; leaving RTC untouched.\n' >&2
-else
-    printf '[postinstall] WARN: /usr/bin/tinexus-rtc-policy missing; leaving RTC untouched.\n' >&2
-fi
-
 # 5. Rebuild target initramfs, enable os-prober for Windows dual-boot detection, and update GRUB
 if ! command -v dracut >/dev/null 2>&1; then
     printf '[postinstall] ERROR: dracut is missing; cannot build target initramfs.\n' >&2

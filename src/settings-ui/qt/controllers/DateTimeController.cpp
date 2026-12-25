@@ -42,6 +42,61 @@ constexpr uint32_t kNmStateConnectedSite = 60;
 constexpr uint32_t kNmStateConnectedGlobal = 70;
 constexpr uint32_t kNmConnectivityFull = 4;
 
+constexpr auto kChronycPath = "/usr/bin/chronyc";
+
+struct ChronyTracking {
+    bool available{false}; // true if chronyc responded with exit code 0
+    bool synced{false};
+    QString refName;
+    QDateTime refTimeUtc;
+};
+
+bool isChronyInstalled() {
+    return QFile::exists(QString::fromLatin1(kChronycPath));
+}
+
+ChronyTracking queryChronyTracking() {
+    ChronyTracking res;
+    if (!isChronyInstalled()) {
+        return res;
+    }
+
+    QProcess proc;
+    proc.start(QString::fromLatin1(kChronycPath), {QStringLiteral("-c"), QStringLiteral("tracking")});
+    if (!proc.waitForFinished(1000) || proc.exitCode() != 0) {
+        return res;
+    }
+
+    const QString line = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    const QStringList fields = line.split(QLatin1Char(','));
+    if (fields.size() < 14) {
+        return res;
+    }
+
+    res.available = true;
+    const QString refId = fields[0].trimmed();
+    const QString refName = fields[1].trimmed();
+    const QString refTimeStr = fields[3].trimmed();
+    const QString leapStatus = fields[13].trimmed();
+
+    bool okEpoch = false;
+    const double epochSec = refTimeStr.toDouble(&okEpoch);
+    const bool validRef = !refId.isEmpty() && refId != QStringLiteral("00000000");
+    const bool leapSynced = leapStatus != QStringLiteral("Not synchronised") &&
+                            !leapStatus.isEmpty();
+
+    if (okEpoch && epochSec > 0.0) {
+        res.refTimeUtc = QDateTime::fromMSecsSinceEpoch(
+            static_cast<qint64>(epochSec * 1000.0), QTimeZone::utc());
+    }
+
+    if (validRef && leapSynced && res.refTimeUtc.isValid()) {
+        res.synced = true;
+        res.refName = refName;
+    }
+    return res;
+}
+
 QString friendlyDbusError(const QDBusError& err, const QString& fallback) {
     const QString name = err.name();
     if (name.contains(QStringLiteral("AccessDenied")) ||
@@ -92,19 +147,23 @@ QString DateTimeController::formatUtcOffset(const QString& tzId) const {
         .arg(mins, 2, 10, QLatin1Char('0'));
 }
 
+QString DateTimeController::formatSyncTimestamp(const QDateTime& utcDt, bool use24h) {
+    if (!utcDt.isValid()) {
+        return QStringLiteral("Not yet synced");
+    }
+    const QDateTime localDt = utcDt.toLocalTime();
+    const QString fmt = use24h
+        ? QStringLiteral("MMM d, yyyy HH:mm:ss")
+        : QStringLiteral("MMM d, yyyy h:mm:ss AP");
+    return localDt.toString(fmt);
+}
+
 QString DateTimeController::readLastSyncFromFlagFile(bool use24h) {
     const QFileInfo fi(QString::fromLatin1(kSyncFlagPath));
     if (!fi.exists()) {
         return QStringLiteral("Not yet synced");
     }
-    const QDateTime dt = fi.lastModified().toLocalTime();
-    if (!dt.isValid()) {
-        return QStringLiteral("Not yet synced");
-    }
-    const QString fmt = use24h
-        ? QStringLiteral("MMM d, yyyy HH:mm:ss")
-        : QStringLiteral("MMM d, yyyy h:mm:ss AP");
-    return dt.toString(fmt);
+    return formatSyncTimestamp(fi.lastModified().toUTC(), use24h);
 }
 
 void DateTimeController::updateLiveClock() {
@@ -188,19 +247,24 @@ void DateTimeController::refreshTimedateProperties() {
     }
 
     // With chrony running without `rtcsync`, kernel STA_UNSYNC intentionally stays set
-    // to prevent Linux 11-minute RTC writeback. Check chronyc tracking as well so the UI
-    // still reflects true NTP synchronization state.
-    if (!m_ntpSynchronized && QFile::exists(QStringLiteral("/usr/bin/chronyc"))) {
-        QProcess proc;
-        proc.start(QStringLiteral("/usr/bin/chronyc"), {QStringLiteral("tracking")});
-        if (proc.waitForFinished(1000) && proc.exitCode() == 0) {
-            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
-            const bool normalLeap = out.contains(QStringLiteral("Leap status     : Normal"));
-            const bool validRef = !out.contains(QStringLiteral("Reference ID    : 00000000"));
-            if (normalLeap && validRef) {
-                m_ntpSynchronized = true;
-                changed = true;
-            }
+    // to prevent Linux 11-minute RTC writeback, so timedate1 NTPSynchronized stays false.
+    // Query chrony directly as the source of truth when installed.
+    if (isChronyInstalled()) {
+        const ChronyTracking ct = queryChronyTracking();
+        if (ct.synced != m_ntpSynchronized) {
+            m_ntpSynchronized = ct.synced;
+            changed = true;
+        }
+        const QDateTime nextUtc = ct.synced ? ct.refTimeUtc : QDateTime();
+        const QString nextLastSync = nextUtc.isValid()
+            ? formatSyncTimestamp(nextUtc, m_clock24h)
+            : QStringLiteral("Not yet synced");
+        const QString nextServer = ct.synced ? ct.refName : QString();
+        if (nextUtc != m_lastSyncUtc || nextLastSync != m_lastSyncText || nextServer != m_syncServerName) {
+            m_lastSyncUtc = nextUtc;
+            m_lastSyncText = nextLastSync;
+            m_syncServerName = nextServer;
+            emit syncStateChanged();
         }
     }
 
@@ -210,6 +274,11 @@ void DateTimeController::refreshTimedateProperties() {
 }
 
 void DateTimeController::refreshTimesyncProperties() {
+    if (isChronyInstalled()) {
+        // Already refreshed from chronyc -c tracking in refreshTimedateProperties().
+        return;
+    }
+
     QString nextLastSync = readLastSyncFromFlagFile(m_clock24h);
     QString nextServer = m_syncServerName;
 
@@ -305,7 +374,9 @@ void DateTimeController::setClock24h(bool enabled) {
     emit clock24hChanged();
     emit settingModified(QStringLiteral("clock_24h"), enabled);
     if (!m_renderTestLocked) {
-        m_lastSyncText = readLastSyncFromFlagFile(m_clock24h);
+        m_lastSyncText = isChronyInstalled()
+            ? formatSyncTimestamp(m_lastSyncUtc, m_clock24h)
+            : readLastSyncFromFlagFile(m_clock24h);
         emit syncStateChanged();
         updateLiveClock();
     }
@@ -316,7 +387,9 @@ void DateTimeController::setClock24hSilent(bool enabled) {
     m_clock24h = enabled;
     emit clock24hChanged();
     if (!m_renderTestLocked) {
-        m_lastSyncText = readLastSyncFromFlagFile(m_clock24h);
+        m_lastSyncText = isChronyInstalled()
+            ? formatSyncTimestamp(m_lastSyncUtc, m_clock24h)
+            : readLastSyncFromFlagFile(m_clock24h);
         emit syncStateChanged();
         updateLiveClock();
     }
@@ -502,7 +575,7 @@ bool DateTimeController::isNetworkOnline(QString* reasonOut) const {
     stateMsg << QStringLiteral("org.freedesktop.NetworkManager") << QStringLiteral("State");
     const QDBusReply<QDBusVariant> stateReply = bus.call(stateMsg, QDBus::Block, 1000);
     if (!stateReply.isValid()) {
-        // NetworkManager not running; let timesyncd attempt directly rather than false-blocking.
+        // NetworkManager not running; let NTP daemon attempt directly rather than false-blocking.
         return true;
     }
 
@@ -562,10 +635,13 @@ void DateTimeController::syncNow() {
     m_syncInProgress = true;
     m_syncError.clear();
     m_syncPollAttempts = 0;
+    m_syncWasSyncedBefore = m_ntpSynchronized;
+    m_syncStartRefTimeUtc = m_lastSyncUtc;
     emit syncStateChanged();
 
-    // Restart active NTP service (chrony preferred when installed so RTC stays untouched)
-    const QString ntpUnit = QFile::exists(QStringLiteral("/usr/sbin/chronyd"))
+    // Restart active NTP service (chrony preferred when installed so RTC stays untouched;
+    // chronyc makestep requires root, so RestartUnit uses interactive Polkit auth).
+    const QString ntpUnit = isChronyInstalled()
         ? QStringLiteral("chrony.service")
         : QStringLiteral("systemd-timesyncd.service");
     QDBusMessage msg = QDBusMessage::createMethodCall(
@@ -597,7 +673,11 @@ void DateTimeController::pollSyncProgress() {
     refreshTimedateProperties();
     refreshTimesyncProperties();
 
-    if (m_ntpSynchronized) {
+    const bool freshSync = m_ntpSynchronized && (
+        !m_syncWasSyncedBefore ||
+        (m_lastSyncUtc.isValid() && (!m_syncStartRefTimeUtc.isValid() || m_lastSyncUtc > m_syncStartRefTimeUtc))
+    );
+    if (freshSync) {
         m_syncPollTimer.stop();
         m_syncInProgress = false;
         m_syncError.clear();
@@ -606,7 +686,7 @@ void DateTimeController::pollSyncProgress() {
         return;
     }
 
-    if (m_syncPollAttempts >= 10) {
+    if (m_syncPollAttempts >= 15) {
         m_syncPollTimer.stop();
         m_syncInProgress = false;
         m_syncError = QStringLiteral("Time sync timed out. Check your internet connection or NTP firewall (UDP 123).");
