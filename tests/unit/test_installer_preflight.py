@@ -70,6 +70,59 @@ class TestInstallerPreflight(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("header validation", res.stderr)
 
+    def test_windows_check_bitlocker_warns(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            lsblk = d / "lsblk.txt"
+            lsblk.write_text("/dev/nvme0n1p3 BitLocker ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 200G\n")
+            res = self._run(
+                ["--mode", "windows-check"],
+                {
+                    "TINEXUS_PREFLIGHT_LSBLK_FILE": str(lsblk),
+                    "TINEXUS_PREFLIGHT_BITLOCKER_CHECK": "0",
+                },
+            )
+            self.assertEqual(res.returncode, 10)
+            self.assertIn("BitLocker", res.stdout)
+
+    def test_windows_check_dirty_ntfs_warns(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            lsblk = d / "lsblk.txt"
+            lsblk.write_text("/dev/sda3 ntfs ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 200G\n")
+            ntfsfix = d / "fake-ntfsfix"
+            ntfsfix.write_text("#!/bin/sh\necho 'Windows is hibernated, refused to mount.'\n")
+            ntfsfix.chmod(0o755)
+            res = self._run(
+                ["--mode", "windows-check"],
+                {
+                    "TINEXUS_PREFLIGHT_LSBLK_FILE": str(lsblk),
+                    "TINEXUS_PREFLIGHT_NTFSFIX_BIN": str(ntfsfix),
+                    "TINEXUS_PREFLIGHT_BITLOCKER_CHECK": "0",
+                },
+            )
+            self.assertEqual(res.returncode, 10)
+            self.assertIn("dirty or hibernated", res.stdout)
+
+    def test_windows_check_clean_ntfs_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            lsblk = d / "lsblk.txt"
+            lsblk.write_text("/dev/sda3 ntfs ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 200G\n")
+            ntfsfix = d / "fake-ntfsfix"
+            ntfsfix.write_text("#!/bin/sh\necho 'NTFS volume version is 3.1.'\nexit 0\n")
+            ntfsfix.chmod(0o755)
+            res = self._run(
+                ["--mode", "windows-check"],
+                {
+                    "TINEXUS_PREFLIGHT_LSBLK_FILE": str(lsblk),
+                    "TINEXUS_PREFLIGHT_NTFSFIX_BIN": str(ntfsfix),
+                    "TINEXUS_PREFLIGHT_BITLOCKER_CHECK": "0",
+                },
+            )
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

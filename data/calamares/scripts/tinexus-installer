@@ -99,4 +99,25 @@ ${_pf_err}"
     fi
 fi
 
+# Read-only dual-boot check: warn about BitLocker, dirty/hibernated NTFS (Fast Startup),
+# and low-free-space EFI System Partitions BEFORE opening Calamares.
+if [ -x /usr/bin/tinexus-installer-preflight ]; then
+    _win_warn=""
+    _win_rc=0
+    _win_warn="$(/usr/bin/tinexus-installer-preflight --mode windows-check 2>&1)" || _win_rc=$?
+    if [ "$_win_rc" -eq 10 ] && [ -n "$_win_warn" ]; then
+        printf '[tinexus-installer] %s\n' "$_win_warn" >&2
+        if command -v kdialog >/dev/null 2>&1 && [ -n "${DISPLAY:-${WAYLAND_DISPLAY:-}}" ]; then
+            if ! kdialog --title "Tinexus OS Installer — Dual-Boot Warning" \
+                --warningcontinuecancel "${_win_warn}
+
+Do not resize affected Windows partitions until resolved. Continue to installer anyway?" 2>/dev/null; then
+                exit 1
+            fi
+        elif command -v notify-send >/dev/null 2>&1; then
+            notify-send -u critical "Tinexus OS Installer — Dual-Boot Warning" "$_win_warn" 2>/dev/null || true
+        fi
+    fi
+fi
+
 exec env QT_STYLE_OVERRIDE=Fusion calamares "$@"
