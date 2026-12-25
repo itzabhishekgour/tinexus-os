@@ -899,9 +899,23 @@ EOF_PROFILE
 
     # Stage Calamares configuration & branding
     info "Staging Calamares configuration and branding into /etc/calamares/..."
-    mkdir -p "$ROOTFS_DIR/etc/calamares"
+    mkdir -p "$ROOTFS_DIR/etc/calamares/modules"
+    # Remove unused Ubuntu calamares-settings-ubuntu-common module configs
+    rm -f \
+        "$ROOTFS_DIR/etc/calamares/modules/before_bootloader_context.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_before_bootloader_kerncopy.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_fix_oem_uid.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_add386arch.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_bug-LP#1829805.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_fixconkeys_part1.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_fixconkeys_part2.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_logs.conf" \
+        "$ROOTFS_DIR/etc/calamares/modules/shellprocess_rmcdrom.conf"
     if [ -d "$PROJECT_DIR/data/calamares" ]; then
         cp -r "$PROJECT_DIR/data/calamares/"* "$ROOTFS_DIR/etc/calamares/"
+    fi
+    if grep -q '/cdrom' "$ROOTFS_DIR/etc/calamares/modules/mount.conf" 2>/dev/null; then
+        fatal "Calamares mount.conf still contains unused /cdrom bind mount!"
     fi
 
     # Stage Tinexus systemd services, targets, and presets
