@@ -825,6 +825,10 @@ EOF_SYSFF
         [ -f "$deb" ] || continue
         local pkg_name
         pkg_name="$(dpkg-deb -f "$deb" Package 2>/dev/null || basename "$deb")"
+        if [ "$pkg_name" = "tinexus-archive-keyring" ] && [ "${ENABLE_TINEXUS_APT:-0}" != "1" ]; then
+            info "Skipping rootfs payload audit for '$pkg_name' (ENABLE_TINEXUS_APT!=1; intentionally not installed)."
+            continue
+        fi
         info "Auditing packaged payload of '$pkg_name' ($(basename "$deb"))..."
         
         while IFS= read -r line; do
