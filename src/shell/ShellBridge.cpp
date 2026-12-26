@@ -572,7 +572,7 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
     QMutexLocker locker(&m_previewMutex);
     std::erase_if(m_previewItems, [](const RegisteredPreview& e) { return !e.item; });
 
-    const bool overviewOpen = m_appGridOpen;
+    const bool overviewOpen = m_appGridOpen || m_appGridVisualOpen;
     const bool altTabOpen = m_alttabVisible;
     for (const auto& e : m_previewItems) {
         if (count >= tinexus::common::shm::kMaxPreviewSlots) break;
@@ -1419,10 +1419,19 @@ void ShellBridge::setAppGridOpen(bool open) {
         dismissToast();
         requestWorkspaceSnapshot();
         rebuildWorkspaceCards();
+        m_appGridVisualOpen = true;
     }
     if (m_appGridOpen != open) {
         m_appGridOpen = open;
         emit flyoutStateChanged();
+    }
+}
+
+void ShellBridge::setAppGridVisualOpen(bool visible) {
+    m_appGridVisualOpen = visible;
+    if (!visible && !m_appGridOpen) {
+        // Flush an immediate empty slot publish when Overview exit finishes.
+        publishLivePreviewSlotsFromSync();
     }
 }
 

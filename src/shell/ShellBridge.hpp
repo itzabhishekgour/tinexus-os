@@ -242,6 +242,7 @@ public:
     void setLogoMenuOpen(bool open);
     void setAppMenuOpen(bool open);
     void setAppGridOpen(bool open);
+    Q_INVOKABLE void setAppGridVisualOpen(bool visible);
     void setCalendarOpen(bool open);
     void setNotificationsOpen(bool open);
     void setVolumeFlyoutOpen(bool open);
@@ -475,6 +476,7 @@ private:
     bool    m_logoMenuOpen{false};
     bool    m_appMenuOpen{false};
     bool    m_appGridOpen{false};
+    bool    m_appGridVisualOpen{false};
     bool    m_calendarOpen{false};
     bool    m_notificationsOpen{false};
     bool    m_volumeFlyoutOpen{false};

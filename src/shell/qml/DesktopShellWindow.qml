@@ -441,13 +441,13 @@ Window {
         TopBar {
             id: topBar
             z: 20
-            readonly property bool appGridOpenNow: rootWindow.appGridActive
+            readonly property bool appGridOpenNow: typeof bridge !== "undefined" && bridge && bridge.appGridOpen
             y: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? -height : 0
             opacity: (appGridOpenNow || rootWindow.fullscreenBarHidden) ? 0.0 : 1.0
             anchors.left: parent.left
             anchors.right: parent.right
-            Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutQuint } }
-            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuint } }
+            Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
             HoverHandler {
                 id: topBarHover
@@ -494,13 +494,21 @@ Window {
                 }
             }
 
-            onAnimatingVisibleChanged: scheduleGeometrySync()
+            onAnimatingVisibleChanged: {
+                if (typeof bridge !== "undefined" && bridge && typeof bridge.setAppGridVisualOpen === "function") {
+                    bridge.setAppGridVisualOpen(animatingVisible);
+                }
+                scheduleGeometrySync();
+            }
 
             onOpenChanged: {
                 if (open) {
                     exitAnimating = false;
                     appGridPreheatTimer.stop();
                     appGridLoader.active = true;
+                    if (typeof bridge !== "undefined" && bridge && typeof bridge.setAppGridVisualOpen === "function") {
+                        bridge.setAppGridVisualOpen(true);
+                    }
                     if (appGridLoader.item) {
                         appGridLoader.item.resetAndFocus();
                     }
@@ -510,6 +518,9 @@ Window {
                         exitAnimating = true;
                     } else {
                         exitAnimating = false;
+                        if (typeof bridge !== "undefined" && bridge && typeof bridge.setAppGridVisualOpen === "function") {
+                            bridge.setAppGridVisualOpen(false);
+                        }
                         if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
                             bridge.syncAppGridBlurOpacity(0.0, false);
                         }
@@ -536,6 +547,9 @@ Window {
                         visible: appGridOverlayHost.animatingVisible
                         topBarBottomOffset: 0
                         onExitCompleted: {
+                            if (typeof bridge !== "undefined" && bridge && typeof bridge.setAppGridVisualOpen === "function") {
+                                bridge.setAppGridVisualOpen(false);
+                            }
                             appGridOverlayHost.exitAnimating = false;
                             appGridOverlayHost.scheduleGeometrySync();
                         }

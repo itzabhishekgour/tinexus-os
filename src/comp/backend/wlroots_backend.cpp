@@ -3717,7 +3717,8 @@ private:
             const char* ns = lw->layer_surface->wl_namespace;
             if (!is_dock_layer_namespace(ns)) continue;
             const bool mapped = (lw->layer_surface->surface && lw->layer_surface->surface->mapped);
-            const bool show = mapped && !m_is_locked && !m_shell_appgrid_blur_active;
+            const bool show = mapped && !m_is_locked && !m_shell_appgrid_blur_active &&
+                              !WorkspaceManager::instance().is_active_space_fullscreen();
             wlr_scene_node_set_enabled(&lw->scene_layer->tree->node, show);
         }
     }
@@ -9485,6 +9486,7 @@ private:
     }
 
     void sync_focus_for_workspace(uint32_t ws_id) noexcept override {
+        sync_dock_layer_visibility();
         if (m_suppress_workspace_focus_sync) {
             return;
         }

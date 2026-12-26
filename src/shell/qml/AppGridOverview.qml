@@ -299,7 +299,7 @@ Item {
     onBgEnterOpacityChanged: {
         if (typeof bridge !== "undefined" && typeof bridge.syncAppGridBlurOpacity === "function") {
             var isOpenNow = (typeof bridge.appGridOpen !== "undefined") ? bridge.appGridOpen : false;
-            var active = (isOpenNow || exiting) && bgEnterOpacity > 0.01;
+            var active = (isOpenNow || exiting) && bgEnterOpacity > 0.02;
             bridge.syncAppGridBlurOpacity(active ? bgEnterOpacity : 0.0, active);
         }
     }
@@ -454,7 +454,9 @@ Item {
             target: root
             property: "bgEnterOpacity"
             to: 0.0
-            duration: 200
+            // Finish clearing compositor blur 60ms BEFORE host hides so async IPC
+            // always clears SHELL_BLUR_STATE ahead of the final Wayland surface commit.
+            duration: 140
             easing.type: Easing.OutCubic
         }
         onFinished: {
@@ -585,7 +587,9 @@ Item {
             root.selectCarouselWorkspace(nextIdx, true);
             event.accepted = true;
         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.searchText.trim().length === 0 &&
-                   (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
+                   (root.stageNavActive ||
+                    (root.stageIndex >= 0 && root.stageIndex < root.workspaceCards.length &&
+                     root.workspaceCards[root.stageIndex].wsId !== root.currentWorkspaceId))) {
             root.activateSelectedStageWorkspace();
             event.accepted = true;
         }
@@ -1221,7 +1225,8 @@ Item {
 
             // Carousel Left Chevron Arrow
             Rectangle {
-                visible: root.stageIndex > 0
+                visible: root.stageIndex > 0 && opacity > 0.01
+                opacity: root.enterProgress
                 anchors.left: parent.left
                 anchors.leftMargin: 22
                 anchors.verticalCenter: parent.verticalCenter
@@ -1255,7 +1260,8 @@ Item {
 
             // Carousel Right Chevron Arrow
             Rectangle {
-                visible: root.stageIndex < root.workspaceCards.length - 1
+                visible: root.stageIndex < root.workspaceCards.length - 1 && opacity > 0.01
+                opacity: root.enterProgress
                 anchors.right: parent.right
                 anchors.rightMargin: 22
                 anchors.verticalCenter: parent.verticalCenter
