@@ -450,6 +450,7 @@ private:
     bool    m_activeSpaceFullscreen{false};
     bool    m_fullscreenBarPeeking{false};
     QString m_activeSpaceLabel{QStringLiteral("Desktop 1")};
+    QVariantList m_orderedSpaces;
     QVariantList m_workspaceWindowsRaw;
     QVariantList m_workspaceCardsModel;
     QVariantMap  m_thumbRevs;

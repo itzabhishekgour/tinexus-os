@@ -106,6 +106,9 @@ public:
 
     bool toggle_overview();
     [[nodiscard]] bool is_overview_active() const noexcept { return m_overview_active; }
+    [[nodiscard]] bool is_pending_destroy(uint32_t workspace_id) const noexcept {
+        return m_pending_destroy_ws_ids.find(workspace_id) != m_pending_destroy_ws_ids.end();
+    }
 
 private:
     void reposition_all_workspace_trees() noexcept;

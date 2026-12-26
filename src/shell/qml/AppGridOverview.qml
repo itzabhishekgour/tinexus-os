@@ -145,6 +145,7 @@ Item {
             var local = item.mapFromItem(root, gx, gy);
             if (local.x >= -8 && local.x <= item.width + 8 &&
                 local.y >= -8 && local.y <= item.height + 8 &&
+                !item.isFullscreenSpace &&
                 item.z > bestZ) {
                 bestZ = item.z;
                 hitWs = item.wsId;
@@ -217,8 +218,13 @@ Item {
     }
 
     function syncStageToWorkspace() {
-        var idx = Math.max(0, Math.min(workspaceCards.length - 1, currentWorkspaceId - 1));
-        stageIndex = idx;
+        for (var i = 0; i < workspaceCards.length; ++i) {
+            if (workspaceCards[i] && workspaceCards[i].wsId === currentWorkspaceId) {
+                stageIndex = i;
+                return;
+            }
+        }
+        stageIndex = Math.max(0, Math.min(workspaceCards.length - 1, stageIndex));
     }
 
     function selectCarouselWorkspace(index, viaKeyboard) {
@@ -671,8 +677,9 @@ Item {
                     readonly property int wsId: modelData.wsId || (index + 1)
                     readonly property bool isCentered: index === root.stageIndex
                     readonly property bool isCurrent: root.currentWorkspaceId === wsId
+                    readonly property bool isFullscreenSpace: modelData.isFullscreen === true
                     readonly property bool isDropTarget: root.dragKind.length > 0 && root.hoveredDropWsId === wsId
-                    readonly property bool dropValid: isDropTarget && !(root.dragKind === "window" && root.dragSourceWsId === wsId)
+                    readonly property bool dropValid: isDropTarget && !isFullscreenSpace && !(root.dragKind === "window" && root.dragSourceWsId === wsId)
                     readonly property var wsWindows: modelData.windows || []
 
                     readonly property real delta: index - stageHost.animStageIndex
@@ -694,6 +701,9 @@ Item {
                         ? ((1.0 - root.enterProgress) * ((root.height / 2) - thumbCenterInRootY))
                         : 0.0
                     readonly property string stageTitle: {
+                        if (isFullscreenSpace) {
+                            return modelData.label || "Fullscreen";
+                        }
                         var activeTitle = "";
                         for (var i = 0; i < wsWindows.length; ++i) {
                             var w = wsWindows[i];
@@ -774,7 +784,9 @@ Item {
                             Text {
                                 id: winCountTxt
                                 anchors.centerIn: parent
-                                text: spaceCard.wsWindows.length + (spaceCard.wsWindows.length === 1 ? " window" : " windows")
+                                text: spaceCard.isFullscreenSpace
+                                      ? "Fullscreen"
+                                      : (spaceCard.wsWindows.length + (spaceCard.wsWindows.length === 1 ? " window" : " windows"))
                                 color: root.pal.textSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10

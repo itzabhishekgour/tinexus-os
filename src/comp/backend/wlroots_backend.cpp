@@ -6291,13 +6291,9 @@ private:
                 : (w->saved_height > 0 ? w->saved_height : 600);
             const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
             const std::string ttl = raw_ttl[0] ? raw_ttl : aid;
-            uint32_t effective_ws = w->workspace_id;
-            if (const Workspace* ws = ws_mgr.get_workspace(w->workspace_id)) {
-                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
-                    effective_ws = ws->restore_workspace_id;
-                }
-            }
-            append_entry(reinterpret_cast<uint64_t>(w.get()), effective_ws, wx, wy, ww, wh,
+            // Keep each window in its real Space (including Dedicated Fullscreen Spaces >= 100)
+            // so Overview renders every fullscreen app inside its own macOS-style space card.
+            append_entry(reinterpret_cast<uint64_t>(w.get()), w->workspace_id, wx, wy, ww, wh,
                          m_active_toplevel == w.get(), is_min, w->is_fullscreen, aid, ttl);
         }
 
@@ -6317,13 +6313,8 @@ private:
             const std::string aid = (xw->xsurface->c_class && xw->xsurface->c_class[0])
                 ? get_canonical_app_id(xw->xsurface->c_class) : "application-x-executable";
             const std::string ttl = (xw->xsurface->title && xw->xsurface->title[0]) ? xw->xsurface->title : aid;
-            uint32_t effective_ws = xw->workspace_id;
-            if (const Workspace* ws = ws_mgr.get_workspace(xw->workspace_id)) {
-                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
-                    effective_ws = ws->restore_workspace_id;
-                }
-            }
-            append_entry(reinterpret_cast<uint64_t>(xw.get()), effective_ws, wx, wy, ww, wh,
+            // Keep each XWayland window in its real Space (including Dedicated Fullscreen Spaces).
+            append_entry(reinterpret_cast<uint64_t>(xw.get()), xw->workspace_id, wx, wy, ww, wh,
                          m_active_xwayland == xw.get(), is_min, xw->is_fullscreen, aid, ttl);
         }
     }
@@ -8773,9 +8764,9 @@ private:
             wrapper->state_machine.request_fullscreen(output_box);
 
             struct wlr_scene_tree* fs_tree = m_scene_tree_normal ? wlr_scene_tree_create(m_scene_tree_normal) : nullptr;
-            std::string label = (wrapper->xsurface->title && wrapper->xsurface->title[0])
-                ? wrapper->xsurface->title
-                : ((wrapper->xsurface->c_class && wrapper->xsurface->c_class[0]) ? wrapper->xsurface->c_class : "Fullscreen");
+            std::string label = (wrapper->xsurface->c_class && wrapper->xsurface->c_class[0])
+                ? get_canonical_app_id(wrapper->xsurface->c_class)
+                : ((wrapper->xsurface->title && wrapper->xsurface->title[0]) ? wrapper->xsurface->title : "Fullscreen");
             m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
@@ -8821,7 +8812,10 @@ private:
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, false);
             }
-            focus_xwayland(wrapper);
+            // KI-062: do not steal focus when a background fullscreen Space exits fullscreen.
+            if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
+                focus_xwayland(wrapper);
+            }
 
             const bool restore_max = wrapper->is_maximized || wrapper->was_maximized_before_fullscreen;
             wrapper->was_maximized_before_fullscreen = false;
@@ -9616,6 +9610,12 @@ private:
                 wrapper->saved_y = wrapper->scene_tree->node.y;
                 wrapper->saved_width = wrapper->toplevel->base->current.geometry.width;
                 wrapper->saved_height = wrapper->toplevel->base->current.geometry.height;
+                if (wrapper->saved_width <= 0 && wrapper->toplevel->base->surface) {
+                    wrapper->saved_width = wrapper->toplevel->base->surface->current.width;
+                }
+                if (wrapper->saved_height <= 0 && wrapper->toplevel->base->surface) {
+                    wrapper->saved_height = wrapper->toplevel->base->surface->current.height;
+                }
                 if (wrapper->saved_width <= 0) wrapper->saved_width = 800;
                 if (wrapper->saved_height <= 0) wrapper->saved_height = 600;
                 wrapper->state_machine.update_floating_geometry(wrapper->saved_x, wrapper->saved_y, wrapper->saved_width, wrapper->saved_height);
@@ -9631,9 +9631,9 @@ private:
             wrapper->state_machine.request_fullscreen(output_box);
 
             struct wlr_scene_tree* fs_tree = m_scene_tree_normal ? wlr_scene_tree_create(m_scene_tree_normal) : nullptr;
-            std::string label = (wrapper->toplevel->title && wrapper->toplevel->title[0])
-                ? wrapper->toplevel->title
-                : ((wrapper->toplevel->app_id && wrapper->toplevel->app_id[0]) ? get_canonical_app_id(wrapper->toplevel->app_id) : "Fullscreen");
+            std::string label = (wrapper->toplevel->app_id && wrapper->toplevel->app_id[0])
+                ? get_canonical_app_id(wrapper->toplevel->app_id)
+                : ((wrapper->toplevel->title && wrapper->toplevel->title[0]) ? wrapper->toplevel->title : "Fullscreen");
             m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
@@ -9692,7 +9692,10 @@ private:
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, norm.x, norm.y);
                 wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
             }
-            focus_toplevel(wrapper);
+            // KI-062: do not steal focus when a background fullscreen Space exits fullscreen.
+            if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
+                focus_toplevel(wrapper);
+            }
             mark_all_outputs_overlay_dirty(true);
         }
         if (fullscreen && wrapper->frame && wrapper->toplevel) {

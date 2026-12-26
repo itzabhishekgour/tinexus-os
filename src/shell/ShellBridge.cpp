@@ -3326,6 +3326,7 @@ void ShellBridge::onIpcdConnected() {
 
     const uint16_t topics[] = {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SPACES_LIST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS),
@@ -3391,6 +3392,36 @@ void ShellBridge::onIpcdReadyRead() {
                     m_fullscreenBarPeeking = false;
                     emit fullscreenBarPeekingChanged();
                 }
+                emit workspaceStateChanged();
+                rebuildWorkspaceCards();
+            }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SPACES_LIST) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::WorkspaceSpacesPayload)) {
+            tinexus::ipcd::protocol::WorkspaceSpacesPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            if (pld.active_id > 0) {
+                m_activeWorkspaceId = static_cast<int>(pld.active_id);
+            }
+            if (pld.desktop_count > 0) {
+                m_desktopCount = std::clamp(static_cast<int>(pld.desktop_count), 1, 9);
+            }
+            QVariantList nextSpaces;
+            const uint32_t cnt = std::min<uint32_t>(pld.total_count, tinexus::ipcd::protocol::kMaxSpaceListEntries);
+            for (uint32_t i = 0; i < cnt; ++i) {
+                const auto& ent = pld.entries[i];
+                if (ent.space_id == 0) continue;
+                char safeLabel[49]{};
+                std::memcpy(safeLabel, ent.label, sizeof(ent.label));
+                QVariantMap sp;
+                sp[QStringLiteral("spaceId")] = static_cast<int>(ent.space_id);
+                sp[QStringLiteral("restoreWsId")] = static_cast<int>(ent.restore_workspace_id);
+                sp[QStringLiteral("ownerWinId")] = QString::number(static_cast<qulonglong>(ent.owner_window_id));
+                sp[QStringLiteral("isFullscreen")] = (ent.kind != 0);
+                sp[QStringLiteral("label")] = QString::fromUtf8(safeLabel).trimmed();
+                nextSpaces.append(sp);
+            }
+            if (m_orderedSpaces != nextSpaces) {
+                m_orderedSpaces = std::move(nextSpaces);
                 emit workspaceStateChanged();
                 rebuildWorkspaceCards();
             }
@@ -3667,18 +3698,29 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
 }
 
 void ShellBridge::rebuildWorkspaceCards() {
-    const int cardCount = std::clamp(std::max({m_activeSpacesCount, m_activeWorkspaceId, 4}), 4, 9);
     const double outW = static_cast<double>(std::max(320, m_wsOutputW));
     const double outH = static_cast<double>(std::max(240, m_wsOutputH));
     // Virtual stage aspect matches AppGridOverview card frame (16:10) for accurate non-overlapping spread math.
     const double stageRefW = 1040.0;
     const double stageRefH = 650.0;
-    QVariantList cards;
 
-    for (int wsId = 1; wsId <= cardCount; ++wsId) {
+    auto prettyAppName = [](const QString& raw) -> QString {
+        QString s = raw.trimmed();
+        if (s.isEmpty()) return QStringLiteral("Fullscreen");
+        if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(s.toStdString())) {
+            if (!resolved->name.empty()) {
+                return QString::fromStdString(resolved->name);
+            }
+        }
+        return s;
+    };
+
+    auto buildCard = [&](int wsId, const QString& label, bool isFullscreen, int restoreWsId) -> QVariantMap {
         QVariantMap card;
         card[QStringLiteral("wsId")] = wsId;
-        card[QStringLiteral("label")] = QStringLiteral("Desktop %1").arg(wsId);
+        card[QStringLiteral("label")] = label;
+        card[QStringLiteral("isFullscreen")] = isFullscreen;
+        card[QStringLiteral("restoreWsId")] = restoreWsId;
         card[QStringLiteral("isCurrent")] = (m_activeWorkspaceId == wsId);
 
         QVariantList rawWins;
@@ -3686,7 +3728,6 @@ void ShellBridge::rebuildWorkspaceCards() {
         for (const QVariant& v : m_workspaceWindowsRaw) {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
-            // Include minimized windows so every open window remains accessible (last frame or icon).
             rawWins.append(w);
             layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
                 w.value(QStringLiteral("windowId")).toString().toULongLong(),
@@ -3711,11 +3752,72 @@ void ShellBridge::rebuildWorkspaceCards() {
                                                  std::max(0.05, item.value(QStringLiteral("height")).toDouble() / outH);
             wins.append(item);
         }
+        if (isFullscreen && !wins.isEmpty()) {
+            const QString appId = wins.first().toMap().value(QStringLiteral("appId")).toString();
+            const QString appLabel = prettyAppName(appId.isEmpty() ? label : appId);
+            card[QStringLiteral("label")] = appLabel;
+        } else if (isFullscreen) {
+            card[QStringLiteral("label")] = prettyAppName(label);
+        }
         card[QStringLiteral("windows")] = wins;
         card[QStringLiteral("windowCount")] = wins.size();
         card[QStringLiteral("spreadNeedsScroll")] = layout.needs_scroll;
         card[QStringLiteral("spreadHeightRatio")] = contentH / stageRefH;
-        cards.append(card);
+        return card;
+    };
+
+    QVariantList cards;
+    if (!m_orderedSpaces.isEmpty()) {
+        // Determine highest Desktop ID that actually needs a card (populated, active desktop,
+        // or originating desktop of an active fullscreen space). Never inflate from fullscreen IDs >= 100!
+        int maxVisibleDesktop = 4;
+        for (const QVariant& v : m_workspaceWindowsRaw) {
+            const int wid = v.toMap().value(QStringLiteral("workspaceId")).toInt();
+            if (wid >= 1 && wid < 100) {
+                maxVisibleDesktop = std::max(maxVisibleDesktop, wid);
+            }
+        }
+        if (m_activeWorkspaceId >= 1 && m_activeWorkspaceId < 100) {
+            maxVisibleDesktop = std::max(maxVisibleDesktop, m_activeWorkspaceId);
+        }
+        for (const QVariant& sv : m_orderedSpaces) {
+            const QVariantMap sp = sv.toMap();
+            if (sp.value(QStringLiteral("isFullscreen")).toBool()) {
+                const int rws = sp.value(QStringLiteral("restoreWsId")).toInt();
+                if (rws >= 1 && rws < 100) {
+                    maxVisibleDesktop = std::max(maxVisibleDesktop, rws);
+                }
+            }
+        }
+        maxVisibleDesktop = std::clamp(maxVisibleDesktop, 4, std::max(4, m_desktopCount));
+
+        // Emit desktops and dedicated fullscreen spaces in compositor order (each fullscreen
+        // space immediately follows the desktop it came from).
+        for (const QVariant& sv : m_orderedSpaces) {
+            const QVariantMap sp = sv.toMap();
+            const int spId = sp.value(QStringLiteral("spaceId")).toInt();
+            const bool isFs = sp.value(QStringLiteral("isFullscreen")).toBool();
+            if (spId <= 0) continue;
+            if (!isFs && spId > maxVisibleDesktop) continue;
+            const QString spLabel = sp.value(QStringLiteral("label")).toString();
+            const int restoreWs = sp.value(QStringLiteral("restoreWsId")).toInt();
+            cards.append(buildCard(spId,
+                                   spLabel.isEmpty() ? (isFs ? QStringLiteral("Fullscreen") : QStringLiteral("Desktop %1").arg(spId)) : spLabel,
+                                   isFs, restoreWs));
+        }
+    }
+
+    if (cards.isEmpty()) {
+        const int activeDesk = (m_activeWorkspaceId >= 1 && m_activeWorkspaceId < 100) ? m_activeWorkspaceId : 1;
+        int maxDesk = std::max(4, activeDesk);
+        for (const QVariant& v : m_workspaceWindowsRaw) {
+            const int wid = v.toMap().value(QStringLiteral("workspaceId")).toInt();
+            if (wid >= 1 && wid < 100) maxDesk = std::max(maxDesk, wid);
+        }
+        const int cardCount = std::clamp(maxDesk, 4, 9);
+        for (int wsId = 1; wsId <= cardCount; ++wsId) {
+            cards.append(buildCard(wsId, QStringLiteral("Desktop %1").arg(wsId), false, 0));
+        }
     }
 
     if (m_workspaceCardsModel != cards) {

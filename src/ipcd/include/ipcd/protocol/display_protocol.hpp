@@ -34,9 +34,10 @@ enum class DisplayMessageType : uint16_t {
     PREVIEW_SLOTS_SHM_INFO     = 0x0089, // shell -> comp: lock-free SHM live preview slot table name
     PREVIEW_MODE_STATE         = 0x008A, // comp -> shell: runtime live GPU vs SHM fallback state
     PREVIEW_CLIENT_ACK         = 0x008B, // shell -> comp: confirms shell switched to matching preview mode
+    WORKSPACE_SPACES_LIST      = 0x008C, // comp -> shell: ordered Desktop + Fullscreen Space metadata
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = PREVIEW_CLIENT_ACK,
+    DISPLAY_MSG_LAST           = WORKSPACE_SPACES_LIST,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -55,6 +56,32 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "PREVIEW_MODE_STATE must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::PREVIEW_CLIENT_ACK)),
               "PREVIEW_CLIENT_ACK must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::WORKSPACE_SPACES_LIST)),
+              "WORKSPACE_SPACES_LIST must be inside ipcd routed display range");
+
+inline constexpr uint32_t kMaxSpaceListEntries = 20u;
+
+struct __attribute__((packed)) SpaceListEntry {
+    uint32_t space_id;
+    uint32_t restore_workspace_id; // 0 for Desktop, base Desktop ID for Fullscreen
+    uint64_t owner_window_id;      // 0 for Desktop, owning window_id for Fullscreen
+    uint8_t  kind;                 // 0 = Desktop, 1 = Fullscreen
+    uint8_t  is_active;
+    uint8_t  reserved[2];
+    char     label[48];            // "Desktop N" or owning app name
+};
+
+static_assert(sizeof(SpaceListEntry) == 68, "SpaceListEntry size mismatch");
+
+struct __attribute__((packed)) WorkspaceSpacesPayload {
+    uint32_t active_id;
+    uint32_t desktop_count;
+    uint32_t total_count;
+    SpaceListEntry entries[kMaxSpaceListEntries];
+};
+
+static_assert(sizeof(WorkspaceSpacesPayload) == 12 + kMaxSpaceListEntries * sizeof(SpaceListEntry),
+              "WorkspaceSpacesPayload size mismatch");
 
 struct __attribute__((packed)) PreviewAckPayload {
     uint8_t  live_gpu_active;
