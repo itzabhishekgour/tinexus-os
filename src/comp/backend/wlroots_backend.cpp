@@ -2299,7 +2299,36 @@ public:
         }
     }
 
+    void mark_output_overlay_dirty(struct wlr_output* output, bool schedule_frame = false) {
+        if (!output) {
+            mark_all_outputs_overlay_dirty(schedule_frame);
+            return;
+        }
+        for (auto& out : m_outputs) {
+            if (out && out->get_wlr_output() == output) {
+                out->mark_overlay_dirty(schedule_frame);
+                return;
+            }
+        }
+    }
+
+    void mark_layer_namespace_outputs_dirty(const char* ns_a, const char* ns_b, bool schedule_frame = true) {
+        bool found = false;
+        for (const auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->layer_surface->output || !lw->layer_surface->wl_namespace) continue;
+            const char* ns = lw->layer_surface->wl_namespace;
+            if ((ns_a && std::strcmp(ns, ns_a) == 0) || (ns_b && std::strcmp(ns, ns_b) == 0)) {
+                mark_output_overlay_dirty(lw->layer_surface->output, schedule_frame);
+                found = true;
+            }
+        }
+        if (!found) {
+            mark_all_outputs_overlay_dirty(schedule_frame);
+        }
+    }
+
     void update_snap_preview(SnapMode new_snap, struct wlr_output* out) {
+        struct wlr_output* prev_out = m_snap_preview_output;
         if (new_snap != SnapMode::None && out != nullptr) {
             const bool changed = (m_snap_preview_mode != new_snap) ||
                                  (m_snap_preview_output != out) ||
@@ -2314,14 +2343,17 @@ public:
                 m_snap_preview_mode      = new_snap;
                 set_snap_preview_output(out);
                 m_snap_preview_animating = true;
-                mark_all_outputs_overlay_dirty(true);
+                if (prev_out && prev_out != out) {
+                    mark_output_overlay_dirty(prev_out, true);
+                }
+                mark_output_overlay_dirty(out, true);
             }
         } else {
             if (m_snap_preview_visible) {
                 m_snap_preview_visible   = false;
                 m_snap_preview_spring.target = 0.0;
                 m_snap_preview_animating = true;
-                mark_all_outputs_overlay_dirty(true);
+                mark_output_overlay_dirty(prev_out, true);
             }
         }
     }
@@ -3234,7 +3266,7 @@ public:
         m_dock_blur_h = h;
         m_dock_blur_radius = corner_radius;
         m_dock_blur_visible = visible;
-        mark_all_outputs_overlay_dirty(true);
+        mark_layer_namespace_outputs_dirty("dock", "tinexus-dock", true);
     }
 
     void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
@@ -3246,7 +3278,7 @@ public:
         m_launcher_blur_w = m_launcher_blur_visible ? w : 0;
         m_launcher_blur_h = m_launcher_blur_visible ? h : 0;
         m_launcher_blur_radius = corner_radius;
-        mark_all_outputs_overlay_dirty(true);
+        mark_layer_namespace_outputs_dirty("launcher", "tinexus-launcher", true);
     }
 
     void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept override {
@@ -5037,7 +5069,7 @@ private:
                     FocusManager::instance().set_keyboard_focus(surface);
                 }
                 wrap->backend->dismiss_splash_curtain("ext-session-lock");
-                wrap->backend->mark_all_outputs_overlay_dirty(true);
+                wrap->backend->mark_output_overlay_dirty(wrap->lock_surface->output, true);
             }
         };
         wl_signal_add(&lock_surface->surface->events.commit, &wrapper->commit);
@@ -5263,7 +5295,7 @@ private:
                 b->rearrange_layers(out);
             }
             if (b) {
-                b->mark_all_outputs_overlay_dirty(true);
+                b->mark_output_overlay_dirty(out, true);
             }
         };
         wl_signal_add(&layer_surface->events.destroy, &wrapper->destroy);
@@ -5301,7 +5333,7 @@ private:
             if (w->layer_surface->output) {
                 w->backend->rearrange_layers(w->layer_surface->output);
             }
-            w->backend->mark_all_outputs_overlay_dirty(true);
+            w->backend->mark_output_overlay_dirty(w->layer_surface->output, true);
         };
         wl_signal_add(&layer_surface->surface->events.map, &wrapper->map);
 
@@ -5327,7 +5359,7 @@ private:
                     w->backend->rearrange_layers(w->layer_surface->output);
                 }
                 if (w->backend) {
-                    w->backend->mark_all_outputs_overlay_dirty(true);
+                    w->backend->mark_output_overlay_dirty(w->layer_surface->output, true);
                 }
             }
         };
@@ -5516,9 +5548,11 @@ private:
 
             // Wake composited overlay repaint immediately on ANY layer-surface state/buffer commit
             // so m_overlay_scene clients (dock, shell, launcher) never starve waiting on frame_done.
+            // Scope dirtying to the layer surface's own output so activity on one monitor does not
+            // force a full repaint/cross-GPU copy on idle monitors.
             const bool overlay_commit =
                 (w->layer_surface->surface->current.committed != 0);
-            w->backend->mark_all_outputs_overlay_dirty(overlay_commit);
+            w->backend->mark_output_overlay_dirty(w->layer_surface->output, overlay_commit);
         };
         wl_signal_add(&layer_surface->surface->events.commit, &wrapper->commit);
     }
@@ -9442,7 +9476,7 @@ private:
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
             focus_xwayland(wrapper);
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_xwayland(wrapper), true);
             log::info("[XWayland] Fullscreen window to {}x{} at ({}, {})", output_box.width, output_box.height, output_box.x, output_box.y);
         } else {
             m_suppress_workspace_focus_sync = true;
@@ -9484,7 +9518,7 @@ private:
                 }
                 log::info("[XWayland] Restored fullscreen window to {}x{} at ({}, {})", rw, rh, rx, ry);
             }
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_xwayland(wrapper), true);
         }
     }
 
@@ -10308,7 +10342,7 @@ private:
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
             focus_toplevel(wrapper);
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_toplevel(wrapper), true);
         } else {
             m_suppress_workspace_focus_sync = true;
             const uint32_t restore_ws = WorkspaceManager::instance().exit_fullscreen_space(
@@ -10346,7 +10380,7 @@ private:
             if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
                 focus_toplevel(wrapper);
             }
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_toplevel(wrapper), true);
         }
         if (fullscreen && wrapper->frame && wrapper->toplevel) {
             TinexusDecorationManager::instance().set_toplevel_fullscreen(wrapper->toplevel, true);
