@@ -17,7 +17,6 @@ Window {
     readonly property var pal: Theme.palette(isDark)
     readonly property bool wantOpen: typeof bridge !== "undefined" && bridge.appGridOpen
     property real fadeOpacity: wantOpen ? 1.0 : 0.0
-    visible: wantOpen || fadeOpacity > 0.01
 
     NumberAnimation on fadeOpacity {
         id: secFadeAnim
