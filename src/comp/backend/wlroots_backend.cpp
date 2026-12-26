@@ -1799,7 +1799,7 @@ public:
 
     void update_lock_cover_geometry() noexcept {
         if (!m_scene_tree_overlay || !m_output_layout) return;
-        const bool should_show = !m_greeter_mode && m_lock_sm.is_locked() && !m_shutting_down;
+        const bool should_show = !m_greeter_mode && (m_lock_sm.is_locked() || m_ext_session_locked) && !m_shutting_down;
         if (!should_show) {
             if (m_lock_cover_rect) {
                 wlr_scene_node_set_enabled(&m_lock_cover_rect->node, false);
@@ -1822,6 +1822,12 @@ public:
             wlr_scene_node_set_position(&m_lock_cover_rect->node, layout_box.x, layout_box.y);
             wlr_scene_node_set_enabled(&m_lock_cover_rect->node, true);
             wlr_scene_node_lower_to_bottom(&m_lock_cover_rect->node);
+        }
+        // Always keep ext-session-lock surfaces above the safety cover rect.
+        for (const auto& ls : m_lock_surfaces) {
+            if (ls && ls->scene_tree) {
+                wlr_scene_node_raise_to_top(&ls->scene_tree->node);
+            }
         }
     }
 
@@ -4998,16 +5004,27 @@ private:
             if (!wrap || !wrap->backend || !wrap->lock_surface) return;
             struct wlr_surface* surface = wrap->lock_surface->surface;
             if (surface && surface->mapped) {
-                wrap->backend->set_lock_surface(surface);
-                FocusManager::instance().set_keyboard_focus(surface);
+                struct wlr_output* prim = wrap->backend->get_primary_output();
+                const bool is_primary = (prim == nullptr || wrap->lock_surface->output == prim);
+                if (wrap->scene_tree) {
+                    wlr_scene_node_raise_to_top(&wrap->scene_tree->node);
+                }
+                if (wrap->backend->m_lock_surface == nullptr || is_primary) {
+                    wrap->backend->set_lock_surface(surface);
+                    FocusManager::instance().set_keyboard_focus(surface);
+                }
                 wrap->backend->dismiss_splash_curtain("ext-session-lock");
                 wrap->backend->mark_all_outputs_overlay_dirty(true);
             }
         };
         wl_signal_add(&lock_surface->surface->events.commit, &wrapper->commit);
 
-        wlr_session_lock_v1_send_locked(self->m_current_lock);
+        const bool first_surface = self->m_lock_surfaces.empty();
         self->m_lock_surfaces.push_back(std::move(wrapper));
+        self->update_lock_cover_geometry();
+        if (first_surface && self->m_current_lock) {
+            wlr_session_lock_v1_send_locked(self->m_current_lock);
+        }
     }
 
     static void handle_session_lock_unlock(struct wl_listener* listener, void* /*data*/) {
@@ -5046,6 +5063,8 @@ private:
             self->m_session_lock_destroy_listener.link.next = nullptr;
         }
         self->m_current_lock = nullptr;
+        // Decision 2: if lock was destroyed without unlock (e.g. client crash), keep safety cover active.
+        self->update_lock_cover_geometry();
     }
 
     struct wlr_output* resolve_output_for_layer_surface(struct wlr_layer_surface_v1* layer_surface = nullptr) const {

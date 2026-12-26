@@ -3,10 +3,13 @@
 // main.cpp — tinexus-lock (Qt6 / Layer-shell / PAM)
 // ============================================================================
 #include "LockBridge.hpp"
+#include "ExtSessionLockClient.hpp"
 #include <common/logger.hpp>
 #include <common/RuntimePaths.hpp>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QScreen>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQml/QQmlComponent>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
 #include <QtCore/QFileInfo>
@@ -16,6 +19,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <iostream>
+#include <memory>
+#include <vector>
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
 #include <LayerShellQt/Window>
@@ -56,9 +61,6 @@ int main(int argc, char* argv[]) {
 
     tinexus::lock::LockBridge bridge;
 
-    QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
-
     QString qmlPath;
     const QStringList candidates = {
         QCoreApplication::applicationDirPath() + QStringLiteral("/qml/LockWindow.qml"),
@@ -80,17 +82,50 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    engine.load(QUrl::fromLocalFile(qmlPath));
-    if (engine.rootObjects().isEmpty()) {
-        std::cerr << "FAIL: Failed to load root QML object for lockscreen" << std::endl;
-        return 1;
+    // Prefer native ext-session-lock-v1 in user lock mode (covers every wl_output including hotplug).
+    std::unique_ptr<tinexus::lock::ExtSessionLockClient> extLock;
+    if (!greeterMode) {
+        extLock = std::make_unique<tinexus::lock::ExtSessionLockClient>(&bridge, qmlPath);
+        if (extLock->connectAndProbe() && extLock->startLock()) {
+            tinexus::log::info("[lock] Running with native ext-session-lock-v1 across {} output(s)",
+                               extLock->outputCount());
+            QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&app, &bridge, &extLock]() {
+                const QString ctlSock = QString::fromStdString(
+                    tinexus::common::RuntimePaths::get_runtime_dir() + "/lock-ctl.sock");
+                QString err;
+                if (!tinexus::lock::LockBridge::sendCompositorUnlockRequest(ctlSock, 1000, &err)) {
+                    tinexus::log::error("[lock] Compositor unlock confirmation failed ({}); staying locked.",
+                                        err.toStdString());
+                    bridge.reportUnlockDenied(err);
+                    return;
+                }
+                emit bridge.unlockApproved();
+                extLock->unlockAndExit();
+            });
+            return app.exec();
+        }
+        extLock.reset();
+        tinexus::log::info("[lock] Falling back to per-screen LayerShellQt lock windows");
     }
 
-    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-    if (window) {
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+
+    std::vector<QQuickWindow*> layerWindows;
+    auto spawnLockWindowForScreen = [&](QScreen* scr, bool isPrimary) {
+        if (!scr) return;
+        QQmlComponent comp(&engine, QUrl::fromLocalFile(qmlPath));
+        QObject* obj = comp.create(engine.rootContext());
+        auto* window = qobject_cast<QQuickWindow*>(obj);
+        if (!window) {
+            if (obj) obj->deleteLater();
+            return;
+        }
+        window->setScreen(scr);
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
         auto* lsWin = LayerShellQt::Window::get(window);
         if (lsWin) {
+            lsWin->setScreen(scr);
             lsWin->setLayer(LayerShellQt::Window::LayerOverlay);
             lsWin->setAnchors(LayerShellQt::Window::Anchors::fromInt(LayerShellQt::Window::AnchorTop |
                                                                     LayerShellQt::Window::AnchorBottom |
@@ -98,13 +133,44 @@ int main(int argc, char* argv[]) {
                                                                     LayerShellQt::Window::AnchorRight));
             lsWin->setExclusiveZone(-1);
             lsWin->setScope(QStringLiteral("tinexus-lock"));
-            lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-            std::cout << "[tinexus-lock] LayerShellQt configured: Layer=Overlay, Fullscreen, Exclusive Keyboard" << std::endl;
+            lsWin->setKeyboardInteractivity(isPrimary
+                ? LayerShellQt::Window::KeyboardInteractivityExclusive
+                : LayerShellQt::Window::KeyboardInteractivityNone);
         }
 #endif
         window->show();
-        window->requestActivate();
-        window->raise();
+        if (isPrimary) {
+            window->requestActivate();
+            window->raise();
+        }
+        layerWindows.push_back(window);
+    };
+
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    QScreen* primaryScreen = QGuiApplication::primaryScreen();
+    if (!screens.isEmpty()) {
+        for (QScreen* s : screens) {
+            spawnLockWindowForScreen(s, s == primaryScreen || screens.size() == 1);
+        }
+    }
+    QObject::connect(&app, &QGuiApplication::screenAdded, [&](QScreen* s) {
+        spawnLockWindowForScreen(s, false);
+    });
+    QObject::connect(&app, &QGuiApplication::screenRemoved, [&](QScreen* s) {
+        for (auto it = layerWindows.begin(); it != layerWindows.end();) {
+            if (*it && (*it)->screen() == s) {
+                (*it)->close();
+                (*it)->deleteLater();
+                it = layerWindows.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    });
+
+    if (layerWindows.empty()) {
+        std::cerr << "FAIL: Failed to load root QML object for lockscreen" << std::endl;
+        return 1;
     }
 
     QObject::connect(&bridge, &tinexus::lock::LockBridge::unlockSuccess, [&app, &bridge]() {
