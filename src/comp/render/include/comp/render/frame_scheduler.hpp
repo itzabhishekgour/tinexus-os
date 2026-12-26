@@ -6,6 +6,8 @@
 #include <chrono>
 #include <memory>
 #include <functional>
+#include <string>
+#include <unordered_map>
 
 namespace tinexus::comp {
 
@@ -42,6 +44,10 @@ public:
     void set_target_refresh_rate(uint32_t hz);
     [[nodiscard]] uint32_t target_refresh_rate() const noexcept;
 
+    void set_output_refresh_rate(const std::string& output_name, uint32_t hz);
+    void remove_output_refresh_rate(const std::string& output_name);
+    [[nodiscard]] uint32_t output_refresh_rate(const std::string& output_name) const noexcept;
+
     void set_frame_source(std::unique_ptr<IFrameSource> source);
     [[nodiscard]] FrameSourceType active_source_type() const noexcept;
 
@@ -51,7 +57,10 @@ public:
     [[nodiscard]] FrameStats stats() const noexcept;
 
 private:
+    void recompute_target_refresh_rate() noexcept;
+
     uint32_t m_target_hz{60};
+    std::unordered_map<std::string, uint32_t> m_output_refresh_rates;
     FrameStats m_stats;
     std::chrono::steady_clock::time_point m_last_frame_time;
     std::unique_ptr<IFrameSource> m_frame_source;

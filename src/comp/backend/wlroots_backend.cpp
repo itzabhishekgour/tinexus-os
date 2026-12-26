@@ -7640,7 +7640,8 @@ private:
                 cfg.scale = target->scale;
                 cfg.enabled = true;
                 OutputManager::instance().add_output(cfg);
-                FrameScheduler::instance().set_target_refresh_rate(
+                FrameScheduler::instance().set_output_refresh_rate(
+                    cfg.name,
                     static_cast<uint32_t>(std::max(1L, std::lround(static_cast<double>(eff_mhz) / 1000.0))));
 
                 m_cursor_scale = std::max(1.0f, target->scale);

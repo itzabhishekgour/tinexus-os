@@ -389,12 +389,13 @@ bool TinexusOutput::initialize() {
 
     double refresh_hz = refresh_mhz > 0 ? (static_cast<double>(refresh_mhz) / 1000.0) : 60.0;
     uint32_t target_hz = static_cast<uint32_t>(std::round(refresh_hz));
+    const std::string out_name = m_output->name ? m_output->name : "Unknown";
     if (target_hz > 0) {
-        FrameScheduler::instance().set_target_refresh_rate(target_hz);
+        FrameScheduler::instance().set_output_refresh_rate(out_name, target_hz);
     }
 
     OutputConfig cfg;
-    cfg.name = m_output->name ? m_output->name : "Unknown";
+    cfg.name = out_name;
     cfg.width = mode_w;
     cfg.height = mode_h;
     cfg.refresh_rate_mhz = refresh_mhz;
@@ -1168,6 +1169,7 @@ void TinexusOutput::handle_destroy(struct wl_listener* listener, void* data) {
 
     if (!out_name.empty()) {
         OutputManager::instance().remove_output(out_name);
+        FrameScheduler::instance().remove_output_refresh_rate(out_name);
     }
 
     if (self->m_frame_listener.link.next) {

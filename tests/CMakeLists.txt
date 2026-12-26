@@ -290,6 +290,7 @@ add_test(NAME unit_test_workspace_manager COMMAND unit_test_workspace_manager)
 
 add_executable(unit_test_output_frame_state
     unit/test_output_frame_state.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/render/frame_scheduler.cpp
 )
 
 target_include_directories(unit_test_output_frame_state PRIVATE

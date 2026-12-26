@@ -143,11 +143,30 @@ void test_headless_enable_dpms_and_flips() {
     wl_display_destroy(display);
 }
 
+void test_per_output_refresh_rates() {
+    auto& sched = tinexus::comp::FrameScheduler::instance();
+    sched.set_output_refresh_rate("out-primary", 120);
+    check(sched.target_refresh_rate() == 120, "primary 120 Hz should set target_refresh_rate to 120");
+    check(sched.output_refresh_rate("out-primary") == 120, "primary output rate should be 120 Hz");
+
+    // Connecting a slower secondary display must NOT drop the global target or primary rate.
+    sched.set_output_refresh_rate("out-secondary", 60);
+    check(sched.target_refresh_rate() == 120, "secondary 60 Hz must not overwrite 120 Hz target");
+    check(sched.output_refresh_rate("out-primary") == 120, "primary output rate must remain 120 Hz");
+    check(sched.output_refresh_rate("out-secondary") == 60, "secondary output rate should be 60 Hz");
+
+    // Removing the faster display should drop target to the remaining 60 Hz output.
+    sched.remove_output_refresh_rate("out-primary");
+    check(sched.target_refresh_rate() == 60, "removing 120 Hz output should leave target at 60 Hz");
+    sched.remove_output_refresh_rate("out-secondary");
+}
+
 } // namespace
 
 int main() {
     test_prepare_frame_flip_state_flags();
     test_headless_enable_dpms_and_flips();
+    test_per_output_refresh_rates();
     std::printf("PASS: test_output_frame_state\n");
     return 0;
 }

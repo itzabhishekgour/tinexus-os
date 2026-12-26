@@ -34,12 +34,49 @@ FrameScheduler::FrameScheduler()
       m_frame_source(std::make_unique<DefaultSoftwareFrameSource>()) {}
 
 void FrameScheduler::set_target_refresh_rate(uint32_t hz) {
-    m_target_hz = hz;
-    m_stats.current_fps = hz;
-    log::info("FrameScheduler: Target refresh rate set to {} Hz", hz);
+    if (hz == 0) return;
+    if (m_target_hz != hz) {
+        m_target_hz = hz;
+        m_stats.current_fps = hz;
+        log::info("FrameScheduler: Target refresh rate set to {} Hz", hz);
+    }
 }
 
 uint32_t FrameScheduler::target_refresh_rate() const noexcept {
+    return m_target_hz;
+}
+
+void FrameScheduler::recompute_target_refresh_rate() noexcept {
+    uint32_t max_hz = 0;
+    for (const auto& [name, hz] : m_output_refresh_rates) {
+        (void)name;
+        if (hz > max_hz) {
+            max_hz = hz;
+        }
+    }
+    if (max_hz > 0) {
+        set_target_refresh_rate(max_hz);
+    }
+}
+
+void FrameScheduler::set_output_refresh_rate(const std::string& output_name, uint32_t hz) {
+    if (output_name.empty() || hz == 0) return;
+    m_output_refresh_rates[output_name] = hz;
+    recompute_target_refresh_rate();
+}
+
+void FrameScheduler::remove_output_refresh_rate(const std::string& output_name) {
+    if (output_name.empty()) return;
+    if (m_output_refresh_rates.erase(output_name) > 0) {
+        recompute_target_refresh_rate();
+    }
+}
+
+uint32_t FrameScheduler::output_refresh_rate(const std::string& output_name) const noexcept {
+    auto it = m_output_refresh_rates.find(output_name);
+    if (it != m_output_refresh_rates.end()) {
+        return it->second;
+    }
     return m_target_hz;
 }
 
