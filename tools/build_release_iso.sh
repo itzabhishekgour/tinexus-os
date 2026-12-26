@@ -323,6 +323,10 @@ Package: firefox*
 Pin: release o=Ubuntu
 Pin-Priority: -1
 EOF_PIN
+    if [ -f "$PROJECT_DIR/data/apt/tinexus-no-snap" ]; then
+        cp -f "$PROJECT_DIR/data/apt/tinexus-no-snap" "$ROOTFS_DIR/etc/apt/preferences.d/tinexus-no-snap"
+        chmod 0644 "$ROOTFS_DIR/etc/apt/preferences.d/tinexus-no-snap"
+    fi
     info "Mozilla Firefox APT repository configured (fingerprint verified: $MOZILLA_KEY_FPR)."
 
     local -a KERNEL_APT_PKGS=()

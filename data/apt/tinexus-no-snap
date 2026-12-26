@@ -1,0 +1,11 @@
+# Tinexus Platform is snap-free by default.
+# Block Ubuntu's snapd and transitional Chromium snap-stub packages.
+# To opt back into Snap or install Chromium alternatives, see docs/BUILDING.md.
+
+Package: snapd
+Pin: release o=Ubuntu
+Pin-Priority: -1
+
+Package: chromium chromium-browser chromium-chromedriver chromium-codecs-ffmpeg chromium-codecs-ffmpeg-extra
+Pin: release o=Ubuntu
+Pin-Priority: -1

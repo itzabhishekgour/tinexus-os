@@ -88,3 +88,31 @@ bash tools/build_apt_repo.sh
 # Incremental ISO rebuild (run from WSL/Linux host with /mnt/rootfs setup)
 sudo bash tools/update_system_iso.sh
 ```
+
+---
+
+## Snap-Free Policy, Chromium, & Opting Back Into Snap
+
+Tinexus ships snap-free by default (`data/apt/tinexus-no-snap`, installed to `/etc/apt/preferences.d/tinexus-no-snap` via `tinexus-core` and the ISO builder). It pins `snapd` and Ubuntu's transitional Chromium snap-stub packages (`chromium`, `chromium-browser`, `chromium-chromedriver`, `chromium-codecs-ffmpeg`, `chromium-codecs-ffmpeg-extra` from `o=Ubuntu`) to priority `-1`.
+
+With the pin active, `apt install chromium` outputs:
+
+```
+Package chromium is a virtual package provided by:
+  chromium-browser 2:1snap1-0ubuntu4 [Not candidate version]
+
+E: Package 'chromium' has no installation candidate
+```
+
+### Installing Chromium Without Snap
+- **Flatpak:** `sudo apt install flatpak && flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install flathub org.chromium.Chromium`
+- **Alternative Chromium-based browser (native `.deb`):** install Google Chrome or another vendor's official `.deb` repository.
+
+### Opting Back Into Snap (Optional)
+If you intentionally want Ubuntu Snap packages, remove or rename the pin file (note `tinexus-core` treats it as a `conffile`, so deleting or commenting it out persists across upgrades):
+
+```bash
+sudo mv /etc/apt/preferences.d/tinexus-no-snap /etc/apt/preferences.d/tinexus-no-snap.disabled
+sudo apt update
+sudo apt install snapd
+```

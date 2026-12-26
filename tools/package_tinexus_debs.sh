@@ -303,10 +303,15 @@ cat << 'EOF' > "$CORE_DIR/etc/dbus-1/system.d/tinexus-logind.conf"
 </busconfig>
 EOF
 
+mkdir -p "$CORE_DIR/etc/apt/preferences.d"
+cp -f "$PROJECT_DIR/data/apt/tinexus-no-snap" "$CORE_DIR/etc/apt/preferences.d/tinexus-no-snap"
+chmod 0644 "$CORE_DIR/etc/apt/preferences.d/tinexus-no-snap"
+
 cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
 /etc/ld.so.conf.d/tinexus.conf
 /etc/modprobe.d/sof-priority.conf
 /etc/dbus-1/system.d/tinexus-logind.conf
+/etc/apt/preferences.d/tinexus-no-snap
 EOF_CONF
 
 stage_deb_copyright "tinexus-core" "$CORE_DIR"
