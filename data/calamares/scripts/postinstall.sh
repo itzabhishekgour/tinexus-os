@@ -61,6 +61,19 @@ if [ -d /var/lib/dhcp ]; then
     chmod 0755 /var/lib/dhcp >/dev/null 2>&1 || true
 fi
 
+# 2.6. Restore native /usr/bin/bwrap on installed disks (live-ISO OverlayFS shim
+# breaks Ubuntu's bwrap-userns-restrict AppArmor profile; see KI-003).
+if command -v dpkg-divert >/dev/null 2>&1 \
+   && dpkg-divert --list /usr/bin/bwrap 2>/dev/null | grep -Fq 'to /usr/bin/bwrap.real' \
+   && [ -f /usr/bin/bwrap.real ] && [ -x /usr/bin/bwrap.real ] \
+   && [ "$(od -An -tx1 -N4 /usr/bin/bwrap.real 2>/dev/null | tr -d ' \n')" = "7f454c46" ] \
+   && [ -f /usr/bin/bwrap ] \
+   && head -n 2 /usr/bin/bwrap 2>/dev/null | grep -q '^#!/bin/sh' \
+   && grep -Fq 'Tinexus bubblewrap compatibility shim' /usr/bin/bwrap \
+   && grep -Fq 'exec /usr/bin/bwrap.real "$@"' /usr/bin/bwrap; then
+    dpkg-divert --local --no-rename --remove /usr/bin/bwrap && mv -f /usr/bin/bwrap.real /usr/bin/bwrap
+fi
+
 # 3. Preserve universal Intel DSP / SOF audio priority configuration
 mkdir -p /etc/modprobe.d
 printf 'options snd-intel-dspcfg dsp_driver=0\nsoftdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_pci_intel_tgl snd_sof_pci_intel_mtl snd_sof_intel_hda_generic\nsoftdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp\n' > /etc/modprobe.d/sof-priority.conf

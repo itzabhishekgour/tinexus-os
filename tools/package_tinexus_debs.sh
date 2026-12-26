@@ -278,6 +278,34 @@ if [ "$1" = "configure" ]; then
     if [ -f /etc/sysctl.d/99-tinexus-userns.conf ] && command -v sysctl >/dev/null 2>&1; then
         sysctl -p /etc/sysctl.d/99-tinexus-userns.conf >/dev/null 2>&1 || true
     fi
+    # Restore native /usr/bin/bwrap ONLY on booted, non-chroot, non-live installed systems.
+    # ISO build chroots lack /run/systemd/system (and ischroot returns 0); live ISOs use
+    # overlayfs or boot=casper/live/toram. Fresh Calamares installs use postinstall.sh.
+    in_chroot=0
+    if [ ! -d /run/systemd/system ]; then
+        in_chroot=1
+    elif command -v ischroot >/dev/null 2>&1 && ischroot >/dev/null 2>&1; then
+        in_chroot=1
+    fi
+    root_fs="$(stat -f -c '%T' / 2>/dev/null || true)"
+    is_live=0
+    case "$root_fs" in
+        overlayfs|overlay|aufs|squashfs|tmpfs) is_live=1 ;;
+    esac
+    if [ -r /proc/cmdline ] && tr ' ' '\n' < /proc/cmdline | grep -Eq '^(boot=casper|live|toram)$'; then
+        is_live=1
+    fi
+    if [ "$in_chroot" -eq 0 ] && [ "$is_live" -eq 0 ] \
+       && command -v dpkg-divert >/dev/null 2>&1 \
+       && dpkg-divert --list /usr/bin/bwrap 2>/dev/null | grep -Fq 'to /usr/bin/bwrap.real' \
+       && [ -f /usr/bin/bwrap.real ] && [ -x /usr/bin/bwrap.real ] \
+       && [ "$(od -An -tx1 -N4 /usr/bin/bwrap.real 2>/dev/null | tr -d ' \n')" = "7f454c46" ] \
+       && [ -f /usr/bin/bwrap ] \
+       && head -n 2 /usr/bin/bwrap 2>/dev/null | grep -q '^#!/bin/sh' \
+       && grep -Fq 'Tinexus bubblewrap compatibility shim' /usr/bin/bwrap \
+       && grep -Fq 'exec /usr/bin/bwrap.real "$@"' /usr/bin/bwrap; then
+        dpkg-divert --local --no-rename --remove /usr/bin/bwrap && mv -f /usr/bin/bwrap.real /usr/bin/bwrap
+    fi
 fi
 exit 0
 EOF_POSTINST
