@@ -17,7 +17,7 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
 
     // ── Navigation History Tracking ────────────────────────────────────────
-    property var navHistory: [3]
+    property var navHistory: [0]
     property int historyIndex: 0
     property bool internalNav: false
     property real navDirection: 1.0
@@ -27,6 +27,13 @@ ApplicationWindow {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+
+    Component.onCompleted: {
+        if (typeof bridge !== "undefined") {
+            navHistory = [bridge.currentPage]
+            historyIndex = 0
+        }
+    }
 
     Binding {
         target: Theme
@@ -173,7 +180,7 @@ ApplicationWindow {
                                     width: 24
                                     height: 24
                                     radius: 6
-                                    color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : window.pal.hoverFill)
+                                    color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : "transparent")
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                     opacity: window.historyIndex > 0 ? 1.0 : 0.45
 

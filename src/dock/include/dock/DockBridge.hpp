@@ -98,6 +98,7 @@ class DockBridge : public QObject {
     Q_PROPERTY(double exclusiveZone READ exclusiveZone NOTIFY layoutChanged)
     Q_PROPERTY(bool magnifyEnabled READ magnifyEnabled NOTIFY dockPreferencesChanged)
     Q_PROPERTY(double maxScale READ maxScale NOTIFY dockPreferencesChanged)
+    Q_PROPERTY(bool showHoverTitle READ showHoverTitle NOTIFY dockPreferencesChanged)
     Q_PROPERTY(bool showIndicators READ showIndicators NOTIFY dockPreferencesChanged)
     Q_PROPERTY(bool effectiveAutoHide READ effectiveAutoHide NOTIFY effectiveAutoHideChanged)
     Q_PROPERTY(bool hasMaximizedWindows READ hasMaximizedWindows NOTIFY effectiveAutoHideChanged)
@@ -146,6 +147,7 @@ public:
     [[nodiscard]] double exclusiveZone() const { return DOCK_BOT_MARGIN + pillHeight() + 8.0; }
     [[nodiscard]] bool magnifyEnabled() const { return m_magnifyEnabled; }
     [[nodiscard]] double maxScale() const { return m_maxScale; }
+    [[nodiscard]] bool showHoverTitle() const { return m_showHoverTitle; }
     [[nodiscard]] bool showIndicators() const { return m_showIndicators; }
     [[nodiscard]] bool reducedMotion() const { return m_reducedMotion; }
     void setReducedMotion(bool val);
@@ -256,6 +258,7 @@ public slots:
     void refreshCompositorBlurState();
     void onSettingsConfigChanged(const QString& key, const QDBusVariant& value);
     void applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators);
+    void applyDockDisplayOptions(bool showHoverTitle, bool showRunningIndicators);
 
     QString accentColor() const { return m_accentColor; }
     int accentIndex() const { return m_accentIndex; }
@@ -293,6 +296,7 @@ private:
     void setIconSizeInternal(int size);
     void setMagnifyEnabledInternal(bool enabled);
     void setMaxScaleInternal(double scale);
+    void setShowHoverTitleInternal(bool enabled);
     void setShowIndicatorsInternal(bool enabled);
     void setupAppAndIconWatcher();
     void sendAppLaunchingIpc(const QString& appId);
@@ -323,6 +327,7 @@ private:
     double m_baseSize{BASE_SIZE};
     bool   m_magnifyEnabled{true};
     double m_maxScale{MAX_SCALE};
+    bool   m_showHoverTitle{true};
     bool   m_showIndicators{true};
     bool   m_applyingFromSettings{false};
     bool   m_hasSettingsAutoHide{false};

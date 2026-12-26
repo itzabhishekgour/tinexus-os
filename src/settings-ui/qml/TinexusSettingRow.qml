@@ -32,14 +32,19 @@ Item {
         anchors.rightMargin: 16
         spacing: 12
 
-        // Optional Icon
-        TinexusSquircleIcon {
+        // Optional Icon (lazy-loaded only when a caller sets iconId/iconText)
+        Loader {
+            active: root.showIcon
             visible: root.showIcon
-            iconSize: 20
-            glyphSize: 11
-            iconColor: root.iconColor
-            iconId: root.iconId
-            iconText: root.iconText
+            Layout.preferredWidth: root.showIcon ? 20 : 0
+            Layout.preferredHeight: root.showIcon ? 20 : 0
+            sourceComponent: TinexusSquircleIcon {
+                iconSize: 20
+                glyphSize: 11
+                iconColor: root.iconColor
+                iconId: root.iconId
+                iconText: root.iconText
+            }
         }
 
         // Title and Subtitle

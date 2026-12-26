@@ -62,7 +62,9 @@ struct PlatformSettings {
     bool dock_magnification{true};
     double dock_magnify_scale{1.38};
     bool dock_auto_hide{false};
-    bool dock_show_indicators{true};
+    bool dock_show_hover_title{true};
+    bool dock_show_running_indicators{true};
+    bool dock_show_indicators{true}; // legacy key mirrored to dock_show_hover_title
 };
 
 class ConfigStore {

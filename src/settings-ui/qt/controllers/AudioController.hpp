@@ -17,11 +17,13 @@ class AudioController : public QObject {
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(QStringList outputDevices READ outputDevices NOTIFY outputDevicesChanged)
+    Q_PROPERTY(bool hasOutputDevices READ hasOutputDevices NOTIFY outputDevicesChanged)
     Q_PROPERTY(int currentOutputIndex READ currentOutputIndex WRITE setOutputDevice NOTIFY outputDeviceChanged)
 
     Q_PROPERTY(int inputVolume READ inputVolume WRITE setInputVolume NOTIFY inputVolumeChanged)
     Q_PROPERTY(bool inputMuted READ inputMuted WRITE setInputMuted NOTIFY inputMutedChanged)
     Q_PROPERTY(QStringList inputDevices READ inputDevices NOTIFY inputDevicesChanged)
+    Q_PROPERTY(bool hasInputDevices READ hasInputDevices NOTIFY inputDevicesChanged)
     Q_PROPERTY(int currentInputIndex READ currentInputIndex WRITE setInputDevice NOTIFY inputDeviceChanged)
 
 public:
@@ -31,11 +33,13 @@ public:
     int volume() const { return m_volume; }
     bool muted() const { return m_muted; }
     QStringList outputDevices() const { return m_outputDevices; }
+    bool hasOutputDevices() const { return m_hasOutputDevices; }
     int currentOutputIndex() const { return m_currentOutputIndex; }
 
     int inputVolume() const { return m_inputVolume; }
     bool inputMuted() const { return m_inputMuted; }
     QStringList inputDevices() const { return m_inputDevices; }
+    bool hasInputDevices() const { return m_hasInputDevices; }
     int currentInputIndex() const { return m_currentInputIndex; }
 
 public slots:
@@ -66,11 +70,13 @@ private:
     int m_volume{75};
     bool m_muted{false};
     QStringList m_outputDevices;
+    bool m_hasOutputDevices{false};
     int m_currentOutputIndex{0};
 
     int m_inputVolume{75};
     bool m_inputMuted{false};
     QStringList m_inputDevices;
+    bool m_hasInputDevices{false};
     int m_currentInputIndex{0};
 
     QTimer m_syncTimer;

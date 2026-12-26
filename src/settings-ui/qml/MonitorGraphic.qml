@@ -130,10 +130,12 @@ Item {
             width: root.frameWidth
             height: root.frameHeight
             radius: root.compact ? 5 : 6
+            border.width: root.selected ? 1 : 0
+            border.color: root.selected ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.72) : "transparent"
             gradient: Gradient {
-                GradientStop { position: 0.0; color: root.selected ? "#64748b" : "#475569" }
-                GradientStop { position: 0.5; color: "#334155" }
-                GradientStop { position: 1.0; color: "#1e293b" }
+                GradientStop { position: 0.0; color: root.selected ? (root.isDark ? "#64748b" : "#94a3b8") : (root.isDark ? "#475569" : "#64748b") }
+                GradientStop { position: 0.5; color: root.isDark ? "#334155" : "#475569" }
+                GradientStop { position: 1.0; color: root.isDark ? "#1e293b" : "#334155" }
             }
 
             // Inner dark bezel

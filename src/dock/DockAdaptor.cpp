@@ -112,6 +112,10 @@ void DockAdaptor::SetDockPreferences(int iconSize, bool magnification, double ma
     if (m_bridge) m_bridge->applyDockPreferences(iconSize, magnification, magnifyScale, autoHide, showIndicators);
 }
 
+void DockAdaptor::SetDockDisplayOptions(bool showHoverTitle, bool showRunningIndicators) {
+    if (m_bridge) m_bridge->applyDockDisplayOptions(showHoverTitle, showRunningIndicators);
+}
+
 } // namespace tinexus::dock
 
 #include "moc_DockAdaptor.cpp"

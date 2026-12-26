@@ -9,6 +9,13 @@ BaseModal {
     id: root
     readonly property bool isOpen: (typeof bridge !== "undefined") ? bridge.wallpaperPickerOpen : false
 
+    function fileUrlFromPath(p) {
+        if (!p || String(p).length === 0) return ""
+        const s = String(p)
+        if (s.indexOf("file://") === 0) return s
+        return "file://" + s.split("/").map(encodeURIComponent).join("/")
+    }
+
     property string selectedPath: ""
     property string selectedName: ""
 
@@ -117,7 +124,7 @@ BaseModal {
                             anchors.centerIn: parent
                             width: 20
                             height: 20
-                            readonly property color closeWarmRed: root.isDark ? "#F87171" : "#DC2626"
+                            readonly property color closeWarmRed: root.darkMode ? "#F87171" : "#DC2626"
                             property real morph: closeArea.containsMouse ? 1.0 : 0.0
                             property color fillCol: closeArea.pressed ? Qt.darker(closeWarmRed, 1.15) : closeWarmRed
                             Behavior on morph { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -337,7 +344,7 @@ BaseModal {
 
                                             Image {
                                                 anchors.fill: parent
-                                                source: !isDir ? ("file://" + modelData.path) : ""
+                                                source: !isDir ? root.fileUrlFromPath(modelData.path) : ""
                                                 sourceSize.width: 140
                                                 sourceSize.height: 88
                                                 fillMode: Image.PreserveAspectCrop
@@ -372,9 +379,7 @@ BaseModal {
                                         }
                                     }
                                     onDoubleClicked: {
-                                        if (isDir) {
-                                            if (typeof bridge !== "undefined") bridge.openPickerDir(modelData.path)
-                                        } else if (typeof bridge !== "undefined") {
+                                        if (!isDir && typeof bridge !== "undefined") {
                                             bridge.selectPickerFile(modelData.path)
                                         }
                                     }

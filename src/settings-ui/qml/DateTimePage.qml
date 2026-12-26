@@ -25,11 +25,11 @@ ScrollView {
     readonly property bool use24h: (typeof bridge !== "undefined") ? bridge.clock24h : false
 
     property bool timezonePickerOpen: false
-    property int editYear: (typeof bridge !== "undefined") ? bridge.manualYear : 2026
-    property int editMonth: (typeof bridge !== "undefined") ? bridge.manualMonth : 12
-    property int editDay: (typeof bridge !== "undefined") ? bridge.manualDay : 24
-    property int editHour: (typeof bridge !== "undefined") ? bridge.manualHour : 18
-    property int editMinute: (typeof bridge !== "undefined") ? bridge.manualMinute : 5
+    property int editYear: 2026
+    property int editMonth: 12
+    property int editDay: 24
+    property int editHour: 18
+    property int editMinute: 5
 
     function openTimezonePicker() {
         timezonePickerOpen = true
@@ -48,9 +48,15 @@ ScrollView {
         editMinute = bridge.manualMinute
     }
 
+    Component.onCompleted: syncManualSpinnersFromBridge()
+
     Connections {
-        target: bridge
+        target: typeof bridge !== "undefined" ? bridge : null
         function onDateTimeStateChanged() {
+            // Snapshot fresh values when entering or staying in automatic mode; freeze while user edits manually.
+            if (root.autoTime) root.syncManualSpinnersFromBridge()
+        }
+        function onDateTimeClockTicked() {
             if (root.autoTime) root.syncManualSpinnersFromBridge()
         }
     }
@@ -145,6 +151,7 @@ ScrollView {
 
                     Text {
                         text: (typeof bridge !== "undefined") ? bridge.currentTime : "18:05:42"
+                        textFormat: Text.PlainText
                         color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: Theme.sp(30)
@@ -154,6 +161,7 @@ ScrollView {
 
                     Text {
                         text: (typeof bridge !== "undefined") ? bridge.currentDate : "Thursday, December 24, 2026"
+                        textFormat: Text.PlainText
                         color: root.pal.textSecondary
                         font.pixelSize: Theme.sp(13)
                         font.weight: Font.Normal
@@ -369,14 +377,15 @@ ScrollView {
                             }
                         }
 
-                        Item { Layout.fillWidth: true }
-
                         TinexusButton {
+                            id: applyManualBtn
                             text: "Apply"
                             primary: !root.autoTime
                             enabled: !root.autoTime
                             Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                             onClicked: {
+                                // Move focus out of any active editable DateSpinBox so pending typed text commits
+                                applyManualBtn.forceActiveFocus()
                                 if (typeof bridge !== "undefined") {
                                     bridge.setManualDateTime(
                                         root.editYear, root.editMonth, root.editDay,

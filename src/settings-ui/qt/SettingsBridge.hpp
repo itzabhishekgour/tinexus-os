@@ -64,10 +64,12 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(QStringList outputDevices READ outputDevices NOTIFY outputDevicesChanged)
+    Q_PROPERTY(bool hasOutputDevices READ hasOutputDevices NOTIFY outputDevicesChanged)
     Q_PROPERTY(int currentOutputIndex READ currentOutputIndex WRITE setOutputDevice NOTIFY outputDeviceChanged)
     Q_PROPERTY(int inputVolume READ inputVolume WRITE setInputVolume NOTIFY inputVolumeChanged)
     Q_PROPERTY(bool inputMuted READ inputMuted WRITE setInputMuted NOTIFY inputMutedChanged)
     Q_PROPERTY(QStringList inputDevices READ inputDevices NOTIFY inputDevicesChanged)
+    Q_PROPERTY(bool hasInputDevices READ hasInputDevices NOTIFY inputDevicesChanged)
     Q_PROPERTY(int currentInputIndex READ currentInputIndex WRITE setInputDevice NOTIFY inputDeviceChanged)
 
     // ── Personalization ───────────────────────────────────────────────────
@@ -186,6 +188,8 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool dockMagnification READ dockMagnification WRITE setDockMagnification NOTIFY dockMagnificationChanged)
     Q_PROPERTY(double dockMagnifyScale READ dockMagnifyScale WRITE setDockMagnifyScale NOTIFY dockMagnifyScaleChanged)
     Q_PROPERTY(bool dockAutoHide READ dockAutoHide WRITE setDockAutoHide NOTIFY dockAutoHideChanged)
+    Q_PROPERTY(bool dockShowHoverTitle READ dockShowHoverTitle WRITE setDockShowHoverTitle NOTIFY dockShowHoverTitleChanged)
+    Q_PROPERTY(bool dockShowRunningIndicators READ dockShowRunningIndicators WRITE setDockShowRunningIndicators NOTIFY dockShowRunningIndicatorsChanged)
     Q_PROPERTY(bool dockShowIndicators READ dockShowIndicators WRITE setDockShowIndicators NOTIFY dockShowIndicatorsChanged)
 
     // ── Date & Time ───────────────────────────────────────────────────────
@@ -250,10 +254,12 @@ public:
     int volume() const { return m_audio->volume(); }
     bool muted() const { return m_audio->muted(); }
     QStringList outputDevices() const { return m_audio->outputDevices(); }
+    bool hasOutputDevices() const { return m_audio->hasOutputDevices(); }
     int currentOutputIndex() const { return m_audio->currentOutputIndex(); }
     int inputVolume() const { return m_audio->inputVolume(); }
     bool inputMuted() const { return m_audio->inputMuted(); }
     QStringList inputDevices() const { return m_audio->inputDevices(); }
+    bool hasInputDevices() const { return m_audio->hasInputDevices(); }
     int currentInputIndex() const { return m_audio->currentInputIndex(); }
 
     // Personalization
@@ -372,6 +378,8 @@ public:
     bool dockMagnification() const { return m_dock->dockMagnification(); }
     double dockMagnifyScale() const { return m_dock->dockMagnifyScale(); }
     bool dockAutoHide() const { return m_dock->dockAutoHide(); }
+    bool dockShowHoverTitle() const { return m_dock->dockShowHoverTitle(); }
+    bool dockShowRunningIndicators() const { return m_dock->dockShowRunningIndicators(); }
     bool dockShowIndicators() const { return m_dock->dockShowIndicators(); }
 
     // Date & Time
@@ -540,6 +548,8 @@ public slots:
     void previewDockMagnifyScale(double scale) { m_dock->previewDockMagnifyScale(scale); }
     void setDockMagnifyScale(double scale) { m_dock->setDockMagnifyScale(scale); }
     void setDockAutoHide(bool enabled) { m_dock->setDockAutoHide(enabled); }
+    void setDockShowHoverTitle(bool enabled) { m_dock->setDockShowHoverTitle(enabled); }
+    void setDockShowRunningIndicators(bool enabled) { m_dock->setDockShowRunningIndicators(enabled); }
     void setDockShowIndicators(bool enabled) { m_dock->setDockShowIndicators(enabled); }
     void resetDockDefaults() { m_dock->resetDefaults(); }
 
@@ -644,6 +654,8 @@ signals:
     void dockMagnificationChanged();
     void dockMagnifyScaleChanged();
     void dockAutoHideChanged();
+    void dockShowHoverTitleChanged();
+    void dockShowRunningIndicatorsChanged();
     void dockShowIndicatorsChanged();
 
     void dateTimeClockTicked();

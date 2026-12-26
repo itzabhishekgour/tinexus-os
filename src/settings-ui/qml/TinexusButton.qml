@@ -9,7 +9,6 @@ Rectangle {
     property string iconName: ""
     property bool primary: false
     property bool destructive: false
-    property bool enabled: true
     signal clicked()
 
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode

@@ -164,6 +164,7 @@ void AudioController::refreshAudioDevices() {
             if (!self) return;
             QStringList outList;
             for (const auto& d : outDevs) outList.append(QString::fromStdString(d));
+            self->m_hasOutputDevices = !outList.isEmpty();
             if (outList.isEmpty()) outList.append(QStringLiteral("Default Audio Output"));
             self->m_outputDevices = outList;
             self->m_currentOutputIndex = std::clamp(outIdx, 0, static_cast<int>(outList.size() - 1));
@@ -172,6 +173,7 @@ void AudioController::refreshAudioDevices() {
 
             QStringList inList;
             for (const auto& d : inDevs) inList.append(QString::fromStdString(d));
+            self->m_hasInputDevices = !inList.isEmpty();
             if (inList.isEmpty()) inList.append(QStringLiteral("No Audio Input Devices Available"));
             self->m_inputDevices = inList;
             self->m_currentInputIndex = std::clamp(inIdx, 0, static_cast<int>(inList.size() - 1));

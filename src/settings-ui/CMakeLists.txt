@@ -156,6 +156,25 @@ if(Qt6_FOUND)
             endif()
         endforeach()
     endif()
+    add_executable(test-settings-review-regressions
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_settings_review_regressions.cpp
+    )
+    set_target_properties(test-settings-review-regressions PROPERTIES
+        AUTOMOC ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_compile_definitions(test-settings-review-regressions PRIVATE
+        TINEXUS_SETTINGS_QML_DIR="${CMAKE_SOURCE_DIR}/src/settings-ui/qml"
+    )
+    target_link_libraries(test-settings-review-regressions PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::QuickControls2
+        tinexus_warnings
+    )
+    add_test(NAME test_settings_review_regressions COMMAND test-settings-review-regressions)
 endif()
 
 # Wi-Fi backend contract tests (pure C++20 network logic)

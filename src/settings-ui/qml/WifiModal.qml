@@ -12,7 +12,7 @@ BaseModal {
 
     open: modalOpen
     z: 200
-    scrimOpacity: isDark ? 0.62 : 0.36
+    scrimOpacity: root.darkMode ? 0.62 : 0.36
     cardWidth: Math.min(390, Math.max(300, width - 40))
     cardHeight: modalCol.implicitHeight + 40
     initialFocusItem: isOtherNetwork ? ssidInput : passwordInput
@@ -22,6 +22,7 @@ BaseModal {
         targetSsid = ssid || ""
         ssidInput.text = ""
         passwordInput.text = ""
+        showPasswordCheck.checked = false
         modalOpen = true
         console.log("[Qt6-Settings-UI] >>> ACTION: WifiModal.openModal() invoked for SSID: \"" + targetSsid + "\"")
     }
@@ -30,6 +31,9 @@ BaseModal {
         console.log("[Qt6-Settings-UI] >>> ACTION: WifiModal.closeModal() invoked — closing modal")
         modalOpen = false
         targetSsid = ""
+        ssidInput.text = ""
+        passwordInput.text = ""
+        showPasswordCheck.checked = false
     }
 
     ColumnLayout {
@@ -77,6 +81,7 @@ BaseModal {
                         text: root.isOtherNetwork
                               ? "Enter network name and security key"
                               : ("Enter password for \"" + root.targetSsid + "\"")
+                        textFormat: Text.PlainText
                         color: root.pal.textSecondary
                         font.pixelSize: Theme.sp(11)
                         elide: Text.ElideRight

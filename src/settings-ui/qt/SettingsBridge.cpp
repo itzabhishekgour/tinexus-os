@@ -144,6 +144,8 @@ void SettingsBridge::initControllers() {
     connect(m_dock.get(), &DockController::dockMagnificationChanged, this, &SettingsBridge::dockMagnificationChanged);
     connect(m_dock.get(), &DockController::dockMagnifyScaleChanged, this, &SettingsBridge::dockMagnifyScaleChanged);
     connect(m_dock.get(), &DockController::dockAutoHideChanged, this, &SettingsBridge::dockAutoHideChanged);
+    connect(m_dock.get(), &DockController::dockShowHoverTitleChanged, this, &SettingsBridge::dockShowHoverTitleChanged);
+    connect(m_dock.get(), &DockController::dockShowRunningIndicatorsChanged, this, &SettingsBridge::dockShowRunningIndicatorsChanged);
     connect(m_dock.get(), &DockController::dockShowIndicatorsChanged, this, &SettingsBridge::dockShowIndicatorsChanged);
     connect(m_dock.get(), &DockController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_dock.get(), &DockController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
@@ -290,8 +292,12 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         if (ok) m_dock->setDockMagnifyScaleSilent(sc);
     } else if (lower == QStringLiteral("dock_auto_hide") && val.typeId() == QMetaType::Bool) {
         m_dock->setDockAutoHideSilent(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_hover_title") && val.typeId() == QMetaType::Bool) {
+        m_dock->setDockShowHoverTitleSilent(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_running_indicators") && val.typeId() == QMetaType::Bool) {
+        m_dock->setDockShowRunningIndicatorsSilent(val.toBool());
     } else if (lower == QStringLiteral("dock_show_indicators") && val.typeId() == QMetaType::Bool) {
-        m_dock->setDockShowIndicatorsSilent(val.toBool());
+        m_dock->setDockShowHoverTitleSilent(val.toBool());
     } else if (lower == QStringLiteral("clock_24h") && val.typeId() == QMetaType::Bool) {
         m_dateTime->setClock24hSilent(val.toBool());
     } else if (lower == QStringLiteral("alttab_style")) {
@@ -317,6 +323,10 @@ void SettingsBridge::loadConfig() {
     QString loadedWallDarkPath;
     QString loadedResolution;
     int loadedRefreshMhz = 0;
+    bool sawDockHoverTitle = false;
+    bool sawDockRunningIndicators = false;
+    bool sawLegacyDockIndicators = false;
+    bool legacyDockIndicators = true;
 
     std::string line;
     while (std::getline(in, line)) {
@@ -390,8 +400,15 @@ void SettingsBridge::loadConfig() {
             try { m_dock->setDockMagnifyScaleSilent(std::stod(line.substr(pos + 1))); } catch (...) {}
         } else if (line.starts_with("dock_auto_hide")) {
             m_dock->setDockAutoHideSilent(line.find("true") != std::string::npos);
+        } else if (line.starts_with("dock_show_hover_title")) {
+            m_dock->setDockShowHoverTitleSilent(line.find("true") != std::string::npos);
+            sawDockHoverTitle = true;
+        } else if (line.starts_with("dock_show_running_indicators")) {
+            m_dock->setDockShowRunningIndicatorsSilent(line.find("true") != std::string::npos);
+            sawDockRunningIndicators = true;
         } else if (line.starts_with("dock_show_indicators")) {
-            m_dock->setDockShowIndicatorsSilent(line.find("true") != std::string::npos);
+            legacyDockIndicators = (line.find("true") != std::string::npos);
+            sawLegacyDockIndicators = true;
         } else if (line.starts_with("clock_24h")) {
             m_dateTime->setClock24hSilent(line.find("true") != std::string::npos);
         } else if (line.starts_with("alttab_style")) {
@@ -406,6 +423,13 @@ void SettingsBridge::loadConfig() {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("last"));
             }
         }
+    }
+
+    if (!sawDockHoverTitle) {
+        m_dock->setDockShowHoverTitleSilent(sawLegacyDockIndicators ? legacyDockIndicators : true);
+    }
+    if (!sawDockRunningIndicators) {
+        m_dock->setDockShowRunningIndicatorsSilent(true);
     }
 
     m_personalization->applyLoadedConfig(loadedAccentIdx, loadedTheme, loadedWallPath,
@@ -498,7 +522,9 @@ void SettingsBridge::saveConfig() {
         out << "dock_magnification = " << (m_dock->dockMagnification() ? "true" : "false") << "\n";
         out << "dock_magnify_scale = " << m_dock->dockMagnifyScale() << "\n";
         out << "dock_auto_hide = " << (m_dock->dockAutoHide() ? "true" : "false") << "\n";
-        out << "dock_show_indicators = " << (m_dock->dockShowIndicators() ? "true" : "false") << "\n";
+        out << "dock_show_hover_title = " << (m_dock->dockShowHoverTitle() ? "true" : "false") << "\n";
+        out << "dock_show_running_indicators = " << (m_dock->dockShowRunningIndicators() ? "true" : "false") << "\n";
+        out << "dock_show_indicators = " << (m_dock->dockShowHoverTitle() ? "true" : "false") << "\n";
         out.close();
 
         std::filesystem::rename(tmp_path, config_path, ec);

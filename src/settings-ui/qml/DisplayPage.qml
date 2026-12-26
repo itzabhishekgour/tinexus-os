@@ -143,6 +143,7 @@ ScrollView {
 
                         Text {
                             text: root.curTitle
+                            textFormat: Text.PlainText
                             color: root.pal.textPrimary
                             font.pixelSize: 15
                             font.weight: Font.DemiBold
@@ -152,6 +153,7 @@ ScrollView {
 
                         Text {
                             text: root.curSubtitle
+                            textFormat: Text.PlainText
                             color: root.pal.textSecondary
                             font.pixelSize: 12
                             elide: Text.ElideRight
@@ -224,6 +226,7 @@ ScrollView {
 
                                             Text {
                                                 text: modelData.title
+                                                textFormat: Text.PlainText
                                                 color: root.pal.textPrimary
                                                 font.pixelSize: 13
                                                 font.weight: Font.DemiBold
@@ -253,6 +256,7 @@ ScrollView {
                                             text: (modelData.enabled !== false)
                                                   ? (modelData.connector + " · " + modelData.resolution + " · " + modelData.refreshRate)
                                                   : (modelData.connector + " · Turned off")
+                                            textFormat: Text.PlainText
                                             color: root.pal.textSecondary
                                             font.pixelSize: 10
                                             elide: Text.ElideRight

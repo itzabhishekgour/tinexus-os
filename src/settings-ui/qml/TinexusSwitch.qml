@@ -14,8 +14,7 @@ Item {
     height: implicitHeight
 
     property bool checked: false
-    property bool enabled: true
-    property bool optimisticToggle: true
+    property bool optimisticToggle: false
     property bool reducedMotion: Theme.motion.reducedMotion ||
                                  (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
     signal toggled(bool checked)

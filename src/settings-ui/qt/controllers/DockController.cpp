@@ -41,8 +41,17 @@ void DockController::pushPreferencesToDock() {
         tinexus::common::dbus::qinterface::Dock(),
         QStringLiteral("SetDockPreferences")
     );
-    msg << m_dockIconSize << m_dockMagnification << m_dockMagnifyScale << m_dockAutoHide << m_dockShowIndicators;
+    msg << m_dockIconSize << m_dockMagnification << m_dockMagnifyScale << m_dockAutoHide << m_dockShowHoverTitle;
     bus.send(msg);
+
+    QDBusMessage dispMsg = QDBusMessage::createMethodCall(
+        tinexus::common::dbus::qservice::Dock(),
+        tinexus::common::dbus::qpath::Dock(),
+        tinexus::common::dbus::qinterface::Dock(),
+        QStringLiteral("SetDockDisplayOptions")
+    );
+    dispMsg << m_dockShowHoverTitle << m_dockShowRunningIndicators;
+    bus.send(dispMsg);
 }
 
 void DockController::setDockIconSizeDragging(bool dragging) {
@@ -159,19 +168,38 @@ void DockController::setDockAutoHideSilent(bool enabled) {
     }
 }
 
-void DockController::setDockShowIndicators(bool enabled) {
-    if (m_dockShowIndicators != enabled) {
-        m_dockShowIndicators = enabled;
+void DockController::setDockShowHoverTitle(bool enabled) {
+    if (m_dockShowHoverTitle != enabled) {
+        m_dockShowHoverTitle = enabled;
+        emit dockShowHoverTitleChanged();
         emit dockShowIndicatorsChanged();
         scheduleLiveDockSync(true);
+        emit settingModified(QStringLiteral("dock_show_hover_title"), enabled);
         emit settingModified(QStringLiteral("dock_show_indicators"), enabled);
     }
 }
 
-void DockController::setDockShowIndicatorsSilent(bool enabled) {
-    if (m_dockShowIndicators != enabled) {
-        m_dockShowIndicators = enabled;
+void DockController::setDockShowHoverTitleSilent(bool enabled) {
+    if (m_dockShowHoverTitle != enabled) {
+        m_dockShowHoverTitle = enabled;
+        emit dockShowHoverTitleChanged();
         emit dockShowIndicatorsChanged();
+    }
+}
+
+void DockController::setDockShowRunningIndicators(bool enabled) {
+    if (m_dockShowRunningIndicators != enabled) {
+        m_dockShowRunningIndicators = enabled;
+        emit dockShowRunningIndicatorsChanged();
+        scheduleLiveDockSync(true);
+        emit settingModified(QStringLiteral("dock_show_running_indicators"), enabled);
+    }
+}
+
+void DockController::setDockShowRunningIndicatorsSilent(bool enabled) {
+    if (m_dockShowRunningIndicators != enabled) {
+        m_dockShowRunningIndicators = enabled;
+        emit dockShowRunningIndicatorsChanged();
     }
 }
 
@@ -180,7 +208,8 @@ void DockController::resetDefaults() {
     setDockMagnification(true);
     setDockMagnifyScale(1.38);
     setDockAutoHide(false);
-    setDockShowIndicators(true);
+    setDockShowHoverTitle(true);
+    setDockShowRunningIndicators(true);
     emit toastRequested(QStringLiteral("RestInTray settings restored to defaults"), false);
 }
 

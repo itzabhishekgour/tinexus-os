@@ -152,9 +152,20 @@ void PersonalizationController::setAccentIndex(int index) {
     }
 }
 
+namespace {
+QString normalizeThemeModeName(const QString& mode) {
+    const QString low = mode.trimmed().toLower();
+    if (low == QLatin1String("light")) return QStringLiteral("Light");
+    if (low == QLatin1String("dark")) return QStringLiteral("Dark");
+    if (low == QLatin1String("auto")) return QStringLiteral("Auto");
+    return mode.trimmed();
+}
+} // namespace
+
 void PersonalizationController::setThemeModeSilent(const QString& mode) {
-    if (m_themeMode != mode && !mode.isEmpty()) {
-        m_themeMode = mode;
+    const QString norm = normalizeThemeModeName(mode);
+    if (m_themeMode != norm && !norm.isEmpty()) {
+        m_themeMode = norm;
         refreshActiveThemeWallpapers();
         emit themeModeChanged();
         emit accentColorChanged();
@@ -162,14 +173,15 @@ void PersonalizationController::setThemeModeSilent(const QString& mode) {
 }
 
 void PersonalizationController::setThemeMode(const QString& mode) {
-    if (m_themeMode != mode && !mode.isEmpty()) {
-        m_themeMode = mode;
+    const QString norm = normalizeThemeModeName(mode);
+    if (m_themeMode != norm && !norm.isEmpty()) {
+        m_themeMode = norm;
         refreshActiveThemeWallpapers();
         emit themeModeChanged();
         emit accentColorChanged();
-        emit toastRequested(QStringLiteral("Theme mode set to %1").arg(mode), false);
-        emit settingModified(QStringLiteral("theme_mode"), mode);
-        emit settingModified(QStringLiteral("theme"), mode.toLower());
+        emit toastRequested(QStringLiteral("Theme mode set to %1").arg(norm), false);
+        emit settingModified(QStringLiteral("theme_mode"), norm);
+        emit settingModified(QStringLiteral("theme"), norm.toLower());
     }
 }
 
@@ -238,8 +250,9 @@ void PersonalizationController::applyLoadedConfig(int accentIndex, const QString
         emit accentIndexChanged();
         emit accentColorChanged();
     }
-    if (!themeMode.isEmpty() && m_themeMode != themeMode) {
-        m_themeMode = themeMode;
+    const QString normTheme = normalizeThemeModeName(themeMode);
+    if (!normTheme.isEmpty() && m_themeMode != normTheme) {
+        m_themeMode = normTheme;
         refreshActiveThemeWallpapers();
         emit themeModeChanged();
         emit accentColorChanged();

@@ -236,22 +236,6 @@ Rectangle {
                             Layout.fillWidth: true
                         }
                     }
-
-                    Rectangle {
-                        width: 16
-                        height: 16
-                        radius: 8
-                        color: root.pal.error
-                        visible: typeof bridge !== "undefined" && bridge.unverifiedAppsCount > 0
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: typeof bridge !== "undefined" ? bridge.unverifiedAppsCount : ""
-                            color: "#ffffff"
-                            font.pixelSize: 10
-                            font.bold: true
-                        }
-                    }
                 }
 
                 MouseArea {
@@ -365,6 +349,22 @@ Rectangle {
                                         font.weight: navRowWrap.isSelected ? Font.DemiBold : Font.Normal
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        width: 16
+                                        height: 16
+                                        radius: 8
+                                        color: root.pal.error
+                                        visible: modelData.page === 6 && typeof bridge !== "undefined" && bridge.unverifiedAppsCount > 0
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: typeof bridge !== "undefined" ? bridge.unverifiedAppsCount : ""
+                                            color: "#ffffff"
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
                                     }
                                 }
 
