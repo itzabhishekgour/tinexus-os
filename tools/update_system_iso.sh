@@ -504,11 +504,6 @@ if [ -f "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf ]; then
     chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
 fi
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-if [ -f "$PROJECT_DIR"/data/apparmor/tinexus-firefox ]; then
-    mkdir -p /mnt/rootfs/etc/apparmor.d
-    tr -d '\r' < "$PROJECT_DIR"/data/apparmor/tinexus-firefox > /mnt/rootfs/etc/apparmor.d/tinexus-firefox
-    chmod 0644 /mnt/rootfs/etc/apparmor.d/tinexus-firefox
-fi
 if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d
     tr -d '\r' < "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf > /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf

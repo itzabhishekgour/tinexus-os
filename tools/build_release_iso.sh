@@ -730,11 +730,6 @@ EOF_SYSFF
 
     # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
-    if [ -f "$PROJECT_DIR/data/apparmor/tinexus-firefox" ]; then
-        mkdir -p "$ROOTFS_DIR/etc/apparmor.d"
-        cp -f "$PROJECT_DIR/data/apparmor/tinexus-firefox" "$ROOTFS_DIR/etc/apparmor.d/tinexus-firefox"
-        chmod 0644 "$ROOTFS_DIR/etc/apparmor.d/tinexus-firefox"
-    fi
     if [ -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" ]; then
         mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
         cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
