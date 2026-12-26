@@ -835,7 +835,8 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO)
             };
             
             for (uint16_t t : sub_types) {
@@ -1038,6 +1039,17 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         const auto* p = static_cast<const AltTabSelectPayload*>(payload);
         if (m_backend) {
             m_backend->select_alttab_index(p->index, p->commit != 0);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::PREVIEW_SLOTS_SHM_INFO) &&
+        payload_len >= sizeof(PreviewSlotsShmInfoPayload)) {
+        const auto* p = static_cast<const PreviewSlotsShmInfoPayload*>(payload);
+        char safe_name[65]{};
+        std::memcpy(safe_name, p->shm_name, sizeof(p->shm_name));
+        if (m_backend && safe_name[0] != '\0') {
+            m_backend->set_preview_slots_shm_name(safe_name);
+            notify_preview_mode_state(m_backend->is_live_preview_gpu_active());
         }
         return;
     }
@@ -1298,6 +1310,26 @@ void TinexusServer::notify_alttab_thumb_revs(const tinexus::ipcd::protocol::AltT
     msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS);
     msg.hdr.payload_len = sizeof(msg.pld);
     msg.pld = revs;
+
+    queue_ipc_bytes(&msg, sizeof(msg));
+}
+
+void TinexusServer::notify_preview_mode_state(bool live_gpu_active) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::PreviewModePayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld.live_gpu_active = live_gpu_active ? 1u : 0u;
 
     queue_ipc_bytes(&msg, sizeof(msg));
 }

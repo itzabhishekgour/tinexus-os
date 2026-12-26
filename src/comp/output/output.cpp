@@ -940,6 +940,13 @@ void TinexusOutput::frame() {
                     m_output, m_renderer, out_buffer, m_composite_info.blur_targets);
             }
 
+            // Pass 2b.5: Design (b) compositor-drawn live window preview textures (strictly under ov_scene chrome)
+            bool drew_live_previews = false;
+            if (m_delegate) {
+                drew_live_previews = m_delegate->render_output_live_previews(m_output, m_renderer, out_buffer, now);
+            }
+            (void)drew_live_previews;
+
             // Pass 2c: Draw overlays (Snap Preview Pixman fallback, TopBar, Dock, Launcher, Popups, Cursors)
             OverlayRenderCtx ov_ctx{};
             struct wlr_scene_output* ov_scene_out = wlr_scene_get_scene_output(m_composite_info.overlay_scene, m_output);

@@ -31,7 +31,24 @@ enum class DisplayMessageType : uint16_t {
     CLOSE_WINDOW_REQUEST       = 0x0086, // shell -> comp: graceful close for window_id (drag-to-trash)
     ALTTAB_THUMB_REVS          = 0x0087, // comp -> shell: compact thumbnail revision updates while HUD is open
     LOCK_KEY_STATE_CHANGED     = 0x0088, // comp -> shell: Caps/Num/Scroll Lock LED state & numpad hint
+    PREVIEW_SLOTS_SHM_INFO     = 0x0089, // shell -> comp: lock-free SHM live preview slot table name
+    PREVIEW_MODE_STATE         = 0x008A, // comp -> shell: runtime live GPU vs SHM fallback state
 };
+
+struct __attribute__((packed)) PreviewSlotsShmInfoPayload {
+    char     shm_name[64];
+    uint32_t slot_count;
+    uint32_t flags;
+};
+
+static_assert(sizeof(PreviewSlotsShmInfoPayload) == 72, "PreviewSlotsShmInfoPayload size mismatch");
+
+struct __attribute__((packed)) PreviewModePayload {
+    uint8_t live_gpu_active;
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(PreviewModePayload) == 4, "PreviewModePayload size mismatch");
 
 struct __attribute__((packed)) LockKeyStatePayload {
     uint8_t caps_on;

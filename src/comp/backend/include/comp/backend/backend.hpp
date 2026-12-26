@@ -45,6 +45,8 @@ public:
     virtual void fill_workspace_windows_payload(tinexus::ipcd::protocol::WorkspaceWindowsPayload& /*out*/) const noexcept {}
     virtual std::string get_thumb_shm_name() const noexcept { return {}; }
     virtual void refresh_window_thumbnails(bool /*force*/) noexcept {}
+    virtual void set_preview_slots_shm_name(const std::string& /*shm_name*/) noexcept {}
+    [[nodiscard]] virtual bool is_live_preview_gpu_active() const noexcept { return false; }
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }
     virtual bool toggle_launcher() noexcept { return false; }
     virtual void update_dock_icon_position(const std::string& app_id, int32_t x, int32_t y,

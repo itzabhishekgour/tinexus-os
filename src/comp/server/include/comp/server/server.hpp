@@ -42,6 +42,7 @@ public:
     void notify_window_thumb_shm_info();
     void notify_alttab_state(const tinexus::ipcd::protocol::AltTabStatePayload& state);
     void notify_alttab_thumb_revs(const tinexus::ipcd::protocol::AltTabThumbRevsPayload& revs);
+    void notify_preview_mode_state(bool live_gpu_active);
     void notify_power_dialog_requested();
     void notify_clipboard_history_requested();
     void notify_app_grid_requested();

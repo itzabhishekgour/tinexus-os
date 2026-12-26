@@ -7,6 +7,9 @@
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <common/WindowPreviewShm.hpp>
+#include <QtCore/QMutex>
+#include <QtQuick/QQuickItem>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
 #include <QtCore/QTimer>
@@ -130,6 +133,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QVariantList alttabEntries READ alttabEntries NOTIFY alttabChanged)
     Q_PROPERTY(int alttabTotalCount READ alttabTotalCount NOTIFY alttabChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle NOTIFY appearanceChanged)
+    Q_PROPERTY(bool livePreviewGpuActive READ livePreviewGpuActive NOTIFY livePreviewGpuActiveChanged)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
@@ -337,11 +341,24 @@ public slots:
     QVariantList alttabEntries() const { return m_alttabEntries; }
     int alttabTotalCount() const { return m_alttabTotalCount; }
     QString alttabStyle() const { return m_alttabStyle; }
+    bool livePreviewGpuActive() const { return m_livePreviewGpuActive; }
+    Q_INVOKABLE void registerPreviewItem(QQuickItem* item,
+                                           const QString& windowId,
+                                           double cornerRadius,
+                                           bool aspectCrop,
+                                           bool highRate,
+                                           int zOrder,
+                                           const QString& kind,
+                                           QQuickItem* clipItem = nullptr,
+                                           double clipLeft = 0.0,
+                                           double clipRight = 0.0);
+    Q_INVOKABLE void unregisterPreviewItem(QQuickItem* item);
 
 signals:
     void appearanceChanged();
     void compositorBlurActiveChanged();
     void alttabChanged();
+    void livePreviewGpuActiveChanged();
     void timeChanged();
     void batteryChanged();
     void networkChanged();
@@ -543,6 +560,26 @@ private:
     TinexusIconProvider* m_shellIconProvider{nullptr};
     tinexus::common::ui::AppIconProvider* m_appIconProvider{nullptr};
     WindowThumbnailProvider* m_windowThumbProvider{nullptr};
+    struct RegisteredPreview {
+        QPointer<QQuickItem> item;
+        QPointer<QQuickItem> clipItem;
+        QPointer<QQuickWindow> ownerWindow;
+        uint64_t windowId{0};
+        float cornerRadius{0.0f};
+        float clipLeft{0.0f};
+        float clipRight{0.0f};
+        bool aspectCrop{true};
+        bool highRate{false};
+        int32_t zOrder{0};
+        bool isAltTab{false};
+    };
+    mutable QMutex m_previewMutex;
+    std::vector<RegisteredPreview> m_previewItems;
+    tinexus::common::shm::WindowPreviewShmWriter m_previewShmWriter;
+    bool m_livePreviewGpuActive{false};
+    void hookPreviewWindowSync(QQuickWindow* window);
+    void publishLivePreviewSlotsFromSync();
+    void sendPreviewShmInfo();
 };
 
 } // namespace tinexus::shell

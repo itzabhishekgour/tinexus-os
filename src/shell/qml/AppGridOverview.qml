@@ -7,6 +7,7 @@
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import "../../common/qml"
 
 Item {
@@ -464,7 +465,60 @@ Item {
         }
     }
 
-    // Full-screen plain blur scrim (no stacked JellyFluid behind search pill & folder popover)
+    // Live preview hole punch mask (when Design (b) GPU textures render under ov_scene)
+    readonly property bool liveGpuPreviewOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
+
+    Item {
+        id: overviewHoleMask
+        anchors.fill: parent
+        visible: false
+        layer.enabled: root.liveGpuPreviewOn
+        layer.smooth: true
+
+        Repeater {
+            model: root.liveGpuPreviewOn ? root.workspaceCards.length : 0
+            delegate: Item {
+                id: maskCardRef
+                required property int index
+                readonly property var cardItem: (index < spacesRepeater.count) ? spacesRepeater.itemAt(index) : null
+                readonly property var cardData: (index >= 0 && index < root.workspaceCards.length) ? root.workspaceCards[index] : null
+                readonly property var wins: (cardData && cardData.windows) ? cardData.windows : []
+                visible: !!cardItem && cardItem.visible
+
+                Repeater {
+                    model: maskCardRef.wins
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool isMin: modelData.isMinimized === true
+                        readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+                        readonly property var cItem: maskCardRef.cardItem
+                        visible: !isMin && !isDrag && !!cItem && !!modelData.windowId
+                        color: "#FFFFFF"
+                        radius: 8
+                        readonly property real cw: cItem ? (cItem.width - 12) : 1
+                        readonly property real ch: cItem ? (stageHost.cardH - 12) : 1
+                        readonly property real hRatio: (maskCardRef.cardData && maskCardRef.cardData.spreadHeightRatio > 1.0)
+                                                       ? maskCardRef.cardData.spreadHeightRatio : 1.0
+                        readonly property real viewTop: cItem ? (contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12) : 0
+                        readonly property real viewBot: viewTop + ch
+                        readonly property real rawX: cItem ? (contentArea.x + stageHost.x + cItem.x + 6 + (modelData.normX || 0.04) * cw) : 0
+                        readonly property real rawY: viewTop + (modelData.normY || 0.06) * ch * hRatio + 20
+                        readonly property real rawW: Math.max(44, (modelData.normW || 0.44) * cw)
+                        readonly property real rawH: Math.max(12, (modelData.normH || 0.50) * ch * hRatio - 22)
+                        readonly property real cy0: Math.max(viewTop, rawY)
+                        readonly property real cy1: Math.min(viewBot, rawY + rawH)
+                        x: Math.round(rawX + 2)
+                        y: Math.round(cy0)
+                        width: Math.max(8, Math.round(rawW - 4))
+                        height: Math.max(0, Math.round(cy1 - cy0))
+                        opacity: cItem ? cItem.opacity : 1.0
+                    }
+                }
+            }
+        }
+    }
+
+    // Full-screen plain blur scrim (punches alpha=0 holes where live GPU previews sit underneath)
     Rectangle {
         id: overviewBg
         anchors.fill: parent
@@ -472,6 +526,14 @@ Item {
             ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
             : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
         opacity: root.bgEnterOpacity
+        layer.enabled: root.liveGpuPreviewOn
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskInverted: true
+            maskSource: overviewHoleMask
+            maskThresholdMin: 0.2
+            maskSpreadAtMin: 0.15
+        }
     }
 
     // Empty backdrop click dismisses folder popover or closes overview
@@ -721,7 +783,9 @@ Item {
                         radius: (spaceCard.isCentered && !root.exiting)
                                 ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35))
                                 : 16
-                        color: root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92)
+                        color: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0)
+                               ? "transparent"
+                               : (root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92))
                         border.color: spaceCard.dropValid
                                       ? root.acc.primary
                                       : (spaceCard.isCurrent
@@ -730,31 +794,70 @@ Item {
                         border.width: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
                                       : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
 
-                        // Theme-aware Live Wallpaper Backdrop (5px inset stays strictly inside 16px arc once settled)
-                        Image {
-                            id: thumbBgImg
+                        // Per-card hole mask so desktop wallpaper stays visible outside live preview slots
+                        Item {
+                            id: cardHoleMask
+                            anchors.fill: parent
+                            visible: false
+                            layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                            layer.smooth: true
+
+                            Repeater {
+                                model: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0) ? spaceCard.wsWindows : []
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool isMin: modelData.isMinimized === true
+                                    readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+                                    visible: !isMin && !isDrag && !!modelData.windowId
+                                    color: "#FFFFFF"
+                                    radius: 8
+                                    x: Math.round(6 + (modelData.normX || 0.04) * spreadFlick.contentWidth + 2)
+                                    y: Math.round(6 + (modelData.normY || 0.06) * spreadFlick.contentHeight - spreadFlick.contentY +
+                                                  Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) + 2)
+                                    width: Math.max(12, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth) - 4)
+                                    height: Math.max(12, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight) -
+                                                       Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) - 4)
+                                }
+                            }
+                        }
+
+                        // Theme-aware Live Wallpaper Backdrop (punches alpha=0 holes for live preview windows)
+                        Item {
+                            id: thumbBackdropGroup
                             anchors.fill: parent
                             anchors.margins: (spaceCard.isCentered && !root.exiting)
                                              ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35))
                                              : 5
-                            source: root.wallpaperSource
-                            sourceSize.width: 1280
-                            sourceSize.height: 800
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: false
-                            cache: true
-                            visible: status === Image.Ready
-                        }
+                            layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                            layer.effect: MultiEffect {
+                                maskEnabled: true
+                                maskInverted: true
+                                maskSource: cardHoleMask
+                                maskThresholdMin: 0.2
+                                maskSpreadAtMin: 0.15
+                            }
 
-                        // Gradient fallback if image unavailable
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 5
-                            radius: 11
-                            visible: thumbBgImg.status !== Image.Ready
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
-                                GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                            Image {
+                                id: thumbBgImg
+                                anchors.fill: parent
+                                source: root.wallpaperSource
+                                sourceSize.width: 1280
+                                sourceSize.height: 800
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: false
+                                cache: true
+                                visible: status === Image.Ready
+                            }
+
+                            // Gradient fallback if image unavailable
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 11
+                                visible: thumbBgImg.status !== Image.Ready
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
+                                    GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                                }
                             }
                         }
 
@@ -799,7 +902,9 @@ Item {
                                     radius: 10
                                     clip: true
                                     opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 0.98)
-                                    color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95)
+                                    color: miniWin.useLiveGpuHole
+                                           ? "transparent"
+                                           : (root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95))
                                     border.color: isFocusedWin
                                                   ? root.acc.primary
                                                   : (isHoveredWin
@@ -839,8 +944,52 @@ Item {
                                     readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && miniWin.modelData.windowId)
                                                                         ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
                                     readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
+                                    readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
+                                                                           !miniWin.isMinimizedWin && !miniWin.beingDragged &&
+                                                                           !!miniWin.modelData.windowId && spaceCard.visible
 
-                                    // Live Window Surface Thumbnail (fallback: last frame -> app icon)
+                                    // Zero-drift Design (b) compositor live texture slot (synced in afterSynchronizing)
+                                    Item {
+                                        id: livePreviewSlot
+                                        anchors.top: miniTitleBar.bottom
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 2
+                                        z: 1
+                                        visible: miniWin.useLiveGpuHole
+
+                                        function syncRegistration() {
+                                            if (typeof bridge === "undefined" || !bridge ||
+                                                typeof bridge.registerPreviewItem !== "function") return;
+                                            if (miniWin.useLiveGpuHole && miniWin.modelData.windowId) {
+                                                bridge.registerPreviewItem(
+                                                    livePreviewSlot,
+                                                    String(miniWin.modelData.windowId),
+                                                    8.0,
+                                                    true,
+                                                    spaceCard.isCentered,
+                                                    100 - Math.round(spaceCard.absDelta * 10),
+                                                    "overview",
+                                                    spreadFlick,
+                                                    0.0,
+                                                    0.0);
+                                            } else {
+                                                bridge.unregisterPreviewItem(livePreviewSlot);
+                                            }
+                                        }
+
+                                        onVisibleChanged: syncRegistration()
+                                        Component.onCompleted: syncRegistration()
+                                        Component.onDestruction: {
+                                            if (typeof bridge !== "undefined" && bridge &&
+                                                typeof bridge.unregisterPreviewItem === "function") {
+                                                bridge.unregisterPreviewItem(livePreviewSlot);
+                                            }
+                                        }
+                                    }
+
+                                    // Fallback SHM Thumbnail (used for minimized windows, software GPU, or fallback)
                                     Image {
                                         id: miniThumbImg
                                         anchors.top: miniTitleBar.bottom
@@ -856,7 +1005,7 @@ Item {
                                         source: (miniWin.liveThumbRev > 0 && miniWin.modelData.windowId)
                                                 ? ("image://windowthumb/" + miniWin.modelData.windowId + "?rev=" + miniWin.liveThumbRev + "_" + miniWin.liveThumbEpoch)
                                                 : ""
-                                        visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                                        visible: !miniWin.useLiveGpuHole && source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
                                     }
 
                                     // Fallback Centered App Icon (when thumbnail unavailable)
@@ -869,7 +1018,7 @@ Item {
                                         sourceSize.height: 96
                                         fillMode: Image.PreserveAspectFit
                                         source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
-                                        visible: !miniThumbImg.visible
+                                        visible: !miniWin.useLiveGpuHole && !miniThumbImg.visible
                                     }
 
                                     // Corner App Badge over Live Preview

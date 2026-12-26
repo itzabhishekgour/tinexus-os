@@ -7,6 +7,7 @@
 // ============================================================================
 import QtQuick
 import QtQuick.Window
+import QtQuick.Effects
 import "../../common/qml"
 
 Window {
@@ -186,6 +187,10 @@ Window {
         property bool hoverMoves: false
         property bool showHoverForce: false
         property int titlePixelSize: 11
+        property int previewZOrder: 100
+        property real previewClipLeft: 0.0
+        property real previewClipRight: 0.0
+        property bool previewHighRate: false
         signal tileHovered(int idx)
         signal tileClicked(int idx)
         signal closeClicked(string windowId)
@@ -203,6 +208,7 @@ Window {
 
         radius: 14
         color: {
+            if (previewFrame.useLiveGpuHole) return "transparent";
             const base = hudWindow.isDark ? Qt.rgba(24/255, 26/255, 32/255, 0.96) : Qt.rgba(240/255, 242/255, 246/255, 0.97);
             if (isSelected) return Qt.tint(base, Qt.rgba(hudWindow.acc.primary.r, hudWindow.acc.primary.g, hudWindow.acc.primary.b, hudWindow.isDark ? 0.22 : 0.16));
             if (isHovered) return Qt.tint(base, hudWindow.pal.hoverFill);
@@ -240,7 +246,50 @@ Window {
             anchors.bottomMargin: 6
             radius: 9
             clip: true
-            color: hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : Qt.rgba(0, 0, 0, 0.07)
+            readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
+                                                   tile.winId.length > 0 && hudWindow.hudOpen
+            color: useLiveGpuHole ? "transparent" : (hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : Qt.rgba(0, 0, 0, 0.07))
+
+            Item {
+                id: tileLiveSlot
+                anchors.fill: parent
+                visible: previewFrame.useLiveGpuHole
+
+                function syncReg() {
+                    if (typeof bridge === "undefined" || !bridge ||
+                        typeof bridge.registerPreviewItem !== "function") return;
+                    if (previewFrame.useLiveGpuHole && tile.winId.length > 0) {
+                        bridge.registerPreviewItem(
+                            tileLiveSlot,
+                            tile.winId,
+                            9.0,
+                            false,
+                            tile.previewHighRate || tile.isSelected,
+                            tile.previewZOrder,
+                            "alttab",
+                            null,
+                            tile.previewClipLeft,
+                            tile.previewClipRight);
+                    } else {
+                        bridge.unregisterPreviewItem(tileLiveSlot);
+                    }
+                }
+                onVisibleChanged: syncReg()
+                Connections {
+                    target: tile
+                    function onPreviewClipLeftChanged() { tileLiveSlot.syncReg(); }
+                    function onPreviewClipRightChanged() { tileLiveSlot.syncReg(); }
+                    function onPreviewZOrderChanged() { tileLiveSlot.syncReg(); }
+                    function onIsSelectedChanged() { tileLiveSlot.syncReg(); }
+                }
+                Component.onCompleted: syncReg()
+                Component.onDestruction: {
+                    if (typeof bridge !== "undefined" && bridge &&
+                        typeof bridge.unregisterPreviewItem === "function") {
+                        bridge.unregisterPreviewItem(tileLiveSlot);
+                    }
+                }
+            }
 
             Image {
                 id: tileThumb
@@ -252,7 +301,7 @@ Window {
                 source: (tile.liveThumbRev > 0 && tile.winId.length > 0)
                         ? ("image://windowthumb/" + tile.winId + "?rev=" + tile.liveThumbRev + "_" + tile.liveThumbEpoch)
                         : ""
-                visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                visible: !previewFrame.useLiveGpuHole && source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
             }
 
             Image {
@@ -265,7 +314,7 @@ Window {
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 source: tile.iconSrc
-                visible: !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
+                visible: !previewFrame.useLiveGpuHole && !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
             }
 
             Rectangle {
@@ -273,7 +322,7 @@ Window {
                 width: Math.min(48, Math.round(previewFrame.height * 0.44))
                 height: width
                 radius: Math.round(width * 0.28)
-                visible: !tileThumb.visible && !tileIconFallback.visible
+                visible: !previewFrame.useLiveGpuHole && !tileThumb.visible && !tileIconFallback.visible
                 color: tile.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
                 border.color: hudWindow.pal.borderHairline
                 border.width: 1
@@ -395,6 +444,57 @@ Window {
         height: hudWindow.cardHeight
         opacity: hudWindow.fadeOpacity
 
+        readonly property bool liveGpuOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
+
+        // Punch alpha=0 holes in the glass panel strictly behind live preview frames
+        Item {
+            id: hudHoleMask
+            anchors.fill: parent
+            visible: false
+            layer.enabled: hudCard.liveGpuOn && hudWindow.hudOpen
+            layer.smooth: true
+
+            Repeater {
+                model: (hudCard.liveGpuOn && !hudWindow.isStage) ? hudWindow.itemCount : 0
+                delegate: Rectangle {
+                    required property int index
+                    readonly property int col: index % Math.max(1, hudWindow.gridCols)
+                    readonly property int row: Math.floor(index / Math.max(1, hudWindow.gridCols))
+                    x: hudWindow.gridPad + (hudWindow.cardWidth - hudWindow.gridPad * 2 - hudWindow.gridContentW) * 0.5 +
+                       col * (hudWindow.gridTileW + hudWindow.gridGap) + 8
+                    y: hudWindow.gridPad + hudWindow.headerH + 8 + row * (hudWindow.gridTileH + hudWindow.gridGap) + 8
+                    width: hudWindow.gridTileW - 16
+                    height: hudWindow.gridTileH - 37
+                    radius: 9
+                    color: "#FFFFFF"
+                }
+            }
+            // Jelly Stage holes (center + visible side slots, trimmed against front overlap)
+            Repeater {
+                model: (hudCard.liveGpuOn && hudWindow.isStage) ? hudWindow.itemCount : 0
+                delegate: Rectangle {
+                    required property int index
+                    readonly property real off: hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
+                    readonly property real absOff: Math.abs(off)
+                    readonly property real sc: Math.max(0.56, 1.0 - absOff * 0.22)
+                    readonly property real stride: hudWindow.stageCenterW * 0.80
+                    readonly property real tileW: hudWindow.stageCenterW * sc
+                    readonly property real tileH: hudWindow.stageCenterH * sc
+                    readonly property real cx: hudCard.width * 0.5 + off * stride
+                    readonly property real cy: hudWindow.stagePad + hudWindow.stageViewportH * 0.5
+                    readonly property real overlap: (absOff > 0.05 && absOff < 1.25)
+                                                    ? Math.max(0.0, hudWindow.stageCenterW * (1.0 - 0.80) - 6.0) * sc : 0.0
+                    visible: absOff <= 2.15
+                    x: Math.round(cx - tileW * 0.5 + 8 * sc + (off > 0.05 ? overlap : 0.0))
+                    y: Math.round(cy - tileH * 0.5 + 8 * sc)
+                    width: Math.max(4, Math.round(tileW - 16 * sc - overlap))
+                    height: Math.max(4, Math.round(tileH - 37 * sc))
+                    radius: 9
+                    color: "#FFFFFF"
+                }
+            }
+        }
+
         // Stable JellyFluid material — panel itself never wobbles or distorts
         JellyFluid {
             anchors.fill: parent
@@ -404,6 +504,14 @@ Window {
             elevation: 3
             darkMode: hudWindow.isDark
             accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            layer.enabled: hudCard.liveGpuOn && hudWindow.hudOpen
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskInverted: true
+                maskSource: hudHoleMask
+                maskThresholdMin: 0.2
+                maskSpreadAtMin: 0.15
+            }
             cornerRadius: Theme.jelly.radiusPopup
             shadowEnabled: true
             traceLabel: "AltTabHudWindow"
@@ -657,6 +765,12 @@ Window {
                             isSelected: hudWindow.activeIndex === stageSlot.index
                             showHoverForce: hudWindow.debugHoverIndex === stageSlot.index
                             titlePixelSize: 12
+                            previewZOrder: 100 - Math.round(stageSlot.absOff * 20)
+                            previewHighRate: stageSlot.absOff < 0.05
+                            // Trim side card overlap against centered front card so live textures never bleed through
+                            readonly property real overlapAmount: Math.max(0.0, hudWindow.stageCenterW * (1.0 - 0.80) - 6.0)
+                            previewClipRight: (stageSlot.animOffset < -0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
+                            previewClipLeft: (stageSlot.animOffset > 0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
                             onTileHovered: (_) => {
                                 // Hover ONLY highlights — never moves or changes centered tile
                             }

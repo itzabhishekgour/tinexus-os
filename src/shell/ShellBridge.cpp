@@ -491,12 +491,152 @@ void ShellBridge::onAppOrIconDirChanged() {
     scanApplications();
 }
 
+void ShellBridge::hookPreviewWindowSync(QQuickWindow* window) {
+    if (!window) return;
+    connect(window, &QQuickWindow::afterSynchronizing, this,
+            &ShellBridge::publishLivePreviewSlotsFromSync, Qt::DirectConnection);
+}
+
+void ShellBridge::sendPreviewShmInfo() {
+    if (!m_previewShmWriter.is_open()) {
+        const std::string name = tinexus::common::shm::make_window_preview_shm_name(::getpid());
+        if (!m_previewShmWriter.init(name)) {
+            tinexus::log::warn("[Shell] Failed to init live preview slot SHM '{}'", name);
+            return;
+        }
+    }
+    tinexus::ipcd::protocol::PreviewSlotsShmInfoPayload pld{};
+    std::strncpy(pld.shm_name, m_previewShmWriter.shm_name().c_str(), sizeof(pld.shm_name) - 1);
+    pld.slot_count = tinexus::common::shm::kMaxPreviewSlots;
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::registerPreviewItem(QQuickItem* item,
+                                      const QString& windowId,
+                                      double cornerRadius,
+                                      bool aspectCrop,
+                                      bool highRate,
+                                      int zOrder,
+                                      const QString& kind,
+                                      QQuickItem* clipItem,
+                                      double clipLeft,
+                                      double clipRight) {
+    if (!item) return;
+    const uint64_t wid = windowId.toULongLong();
+    QMutexLocker locker(&m_previewMutex);
+    for (auto& e : m_previewItems) {
+        if (e.item == item) {
+            e.clipItem = clipItem;
+            e.ownerWindow = item->window();
+            e.windowId = wid;
+            e.cornerRadius = static_cast<float>(std::max(0.0, cornerRadius));
+            e.clipLeft = static_cast<float>(std::max(0.0, clipLeft));
+            e.clipRight = static_cast<float>(std::max(0.0, clipRight));
+            e.aspectCrop = aspectCrop;
+            e.highRate = highRate;
+            e.zOrder = static_cast<int32_t>(zOrder);
+            e.isAltTab = (kind == QLatin1String("alttab"));
+            return;
+        }
+    }
+    if (wid == 0) return;
+    RegisteredPreview e;
+    e.item = item;
+    e.clipItem = clipItem;
+    e.ownerWindow = item->window();
+    e.windowId = wid;
+    e.cornerRadius = static_cast<float>(std::max(0.0, cornerRadius));
+    e.clipLeft = static_cast<float>(std::max(0.0, clipLeft));
+    e.clipRight = static_cast<float>(std::max(0.0, clipRight));
+    e.aspectCrop = aspectCrop;
+    e.highRate = highRate;
+    e.zOrder = static_cast<int32_t>(zOrder);
+    e.isAltTab = (kind == QLatin1String("alttab"));
+    m_previewItems.push_back(std::move(e));
+}
+
+void ShellBridge::unregisterPreviewItem(QQuickItem* item) {
+    if (!item) return;
+    QMutexLocker locker(&m_previewMutex);
+    std::erase_if(m_previewItems, [item](const RegisteredPreview& e) {
+        return !e.item || e.item == item;
+    });
+}
+
+void ShellBridge::publishLivePreviewSlotsFromSync() {
+    if (!m_previewShmWriter.is_open()) return;
+    tinexus::common::shm::PreviewSlotEntry out[tinexus::common::shm::kMaxPreviewSlots]{};
+    uint32_t count = 0;
+
+    QMutexLocker locker(&m_previewMutex);
+    std::erase_if(m_previewItems, [](const RegisteredPreview& e) { return !e.item; });
+
+    const bool overviewOpen = m_appGridOpen;
+    const bool altTabOpen = m_alttabVisible;
+    for (const auto& e : m_previewItems) {
+        if (count >= tinexus::common::shm::kMaxPreviewSlots) break;
+        if (!e.item || e.windowId == 0) continue;
+        if (e.isAltTab ? !altTabOpen : !overviewOpen) continue;
+        if (!e.item->isVisible()) continue;
+        QQuickWindow* win = e.ownerWindow ? e.ownerWindow.data() : e.item->window();
+        if (!win || !win->isVisible()) continue;
+
+        // Compute effective animated opacity up ancestor chain
+        qreal effOp = e.item->opacity();
+        bool anyHidden = false;
+        for (QQuickItem* cur = e.item->parentItem(); cur; cur = cur->parentItem()) {
+            if (!cur->isVisible()) { anyHidden = true; break; }
+            effOp *= cur->opacity();
+        }
+        if (anyHidden || effOp <= 0.01) continue;
+
+        const QRectF sceneRect = e.item->mapRectToScene(e.item->boundingRect());
+        if (sceneRect.width() <= 2.0 || sceneRect.height() <= 2.0) continue;
+
+        QRectF clipRect = sceneRect;
+        if (e.clipItem && e.clipItem->isVisible()) {
+            clipRect = clipRect.intersected(e.clipItem->mapRectToScene(e.clipItem->boundingRect()));
+        }
+        // Apply explicit occluder edge trims (e.g. Alt+Tab Jelly Stage front card overlap)
+        if (e.clipLeft > 0.0f) {
+            clipRect.setLeft(std::max(clipRect.left(), sceneRect.left() + static_cast<qreal>(e.clipLeft)));
+        }
+        if (e.clipRight > 0.0f) {
+            clipRect.setRight(std::min(clipRect.right(), sceneRect.right() - static_cast<qreal>(e.clipRight)));
+        }
+        if (clipRect.width() <= 1.0 || clipRect.height() <= 1.0) continue;
+
+        auto& s = out[count++];
+        s.window_id = e.windowId;
+        s.x = static_cast<float>(sceneRect.x());
+        s.y = static_cast<float>(sceneRect.y());
+        s.w = static_cast<float>(sceneRect.width());
+        s.h = static_cast<float>(sceneRect.height());
+        s.clip_x = static_cast<float>(clipRect.x());
+        s.clip_y = static_cast<float>(clipRect.y());
+        s.clip_w = static_cast<float>(clipRect.width());
+        s.clip_h = static_cast<float>(clipRect.height());
+        s.corner_radius = e.cornerRadius;
+        s.opacity = static_cast<float>(std::clamp(effOp, 0.0, 1.0));
+        s.z_order = e.zOrder;
+        s.flags = (e.aspectCrop ? tinexus::common::shm::kPreviewSlotAspectCrop
+                                : tinexus::common::shm::kPreviewSlotAspectFit) |
+                  (e.highRate ? tinexus::common::shm::kPreviewSlotHighRate : 0u) |
+                  (e.isAltTab ? tinexus::common::shm::kPreviewSlotAltTab
+                              : tinexus::common::shm::kPreviewSlotOverview);
+    }
+    m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0);
+}
+
 void ShellBridge::setShellWindow(QQuickWindow* window) {
     m_shellWindow = window;
+    hookPreviewWindowSync(window);
 }
 
 void ShellBridge::setAltTabWindow(QQuickWindow* window) {
     m_altTabWindow = window;
+    hookPreviewWindowSync(window);
 }
 
 void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int height) {
@@ -3188,12 +3328,14 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
                      &topic, sizeof(topic));
     }
+    sendPreviewShmInfo();
     requestWorkspaceSnapshot();
     tinexus::log::info("[Shell] Connected to ipcd socket for Spaces and Alt+Tab HUD telemetry");
 }
@@ -3427,6 +3569,16 @@ void ShellBridge::onIpcdReadyRead() {
                     ++m_thumbEpoch;
                     emit thumbRevsChanged();
                 }
+            }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::PreviewModePayload)) {
+            tinexus::ipcd::protocol::PreviewModePayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            const bool nextGpu = (pld.live_gpu_active != 0);
+            if (m_livePreviewGpuActive != nextGpu) {
+                m_livePreviewGpuActive = nextGpu;
+                tinexus::log::info("[Shell] Preview mode updated: liveGpu={}", m_livePreviewGpuActive);
+                emit livePreviewGpuActiveChanged();
             }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");

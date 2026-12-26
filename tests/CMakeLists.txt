@@ -131,6 +131,18 @@ target_link_libraries(unit_test_overview_spread_layout PRIVATE
 
 add_test(NAME unit_test_overview_spread_layout COMMAND unit_test_overview_spread_layout)
 
+add_executable(unit_test_window_preview_shm
+    unit/test_window_preview_shm.cpp
+)
+
+target_link_libraries(unit_test_window_preview_shm PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_window_preview_shm COMMAND unit_test_window_preview_shm)
+
 add_executable(unit_test_attempt_limiter
     unit/test_attempt_limiter.cpp
 )
