@@ -131,6 +131,55 @@ void WorkspaceManager::reposition_all_workspace_trees() noexcept {
     }
 }
 
+void WorkspaceManager::safe_destroy_workspace_tree(struct wlr_scene_tree* dead_tree,
+                                                   uint32_t preferred_fallback_ws_id,
+                                                   struct wlr_scene_tree* fallback_scene_tree) noexcept {
+    if (!dead_tree) return;
+
+    struct wlr_scene_tree* rescue_tree = nullptr;
+    if (auto* pref = get_workspace_scene_tree(preferred_fallback_ws_id); pref && pref != dead_tree) {
+        rescue_tree = pref;
+    } else if (auto* ws1 = get_workspace_scene_tree(1); ws1 && ws1 != dead_tree) {
+        rescue_tree = ws1;
+    } else {
+        for (const auto& ws : m_workspaces) {
+            if (ws.kind == WorkspaceKind::Desktop && ws.scene_tree && ws.scene_tree != dead_tree) {
+                rescue_tree = ws.scene_tree;
+                break;
+            }
+        }
+        if (!rescue_tree) {
+            for (const auto& ws : m_workspaces) {
+                if (ws.scene_tree && ws.scene_tree != dead_tree) {
+                    rescue_tree = ws.scene_tree;
+                    break;
+                }
+            }
+        }
+        if (!rescue_tree && fallback_scene_tree && fallback_scene_tree != dead_tree) {
+            rescue_tree = fallback_scene_tree;
+        }
+    }
+
+    if (rescue_tree) {
+        struct wlr_scene_node* child = nullptr;
+        struct wlr_scene_node* tmp = nullptr;
+        uint32_t rescued_count = 0;
+        wl_list_for_each_safe(child, tmp, &dead_tree->children, link) {
+            wlr_scene_node_reparent(child, rescue_tree);
+            ++rescued_count;
+        }
+        if (rescued_count > 0) {
+            log::warn("[Spaces] Rescued {} remaining scene node(s) before destroying Space tree {}",
+                      rescued_count, static_cast<void*>(dead_tree));
+        }
+    }
+
+    if (m_tree_destroy_cb) {
+        m_tree_destroy_cb(dead_tree);
+    }
+}
+
 void WorkspaceManager::prune_pending_fullscreen_spaces() noexcept {
     if (m_pending_destroy_ws_ids.empty()) return;
 
@@ -139,12 +188,11 @@ void WorkspaceManager::prune_pending_fullscreen_spaces() noexcept {
         if (it->id != m_active_id &&
             m_pending_destroy_ws_ids.find(it->id) != m_pending_destroy_ws_ids.end()) {
             m_pending_destroy_ws_ids.erase(it->id);
+            const uint32_t restore_ws_id = it->restore_workspace_id;
             struct wlr_scene_tree* dead_tree = it->scene_tree;
             it->scene_tree = nullptr;
             it = m_workspaces.erase(it);
-            if (dead_tree && m_tree_destroy_cb) {
-                m_tree_destroy_cb(dead_tree);
-            }
+            safe_destroy_workspace_tree(dead_tree, restore_ws_id);
             erased_any = true;
         } else {
             ++it;
@@ -302,9 +350,7 @@ uint32_t WorkspaceManager::demote_fullscreen_space(uint64_t window_id, bool imme
                 struct wlr_scene_tree* dead_tree = it->scene_tree;
                 it->scene_tree = nullptr;
                 m_workspaces.erase(it);
-                if (dead_tree && m_tree_destroy_cb) {
-                    m_tree_destroy_cb(dead_tree);
-                }
+                safe_destroy_workspace_tree(dead_tree, restore_ws_id);
                 break;
             }
         }
@@ -336,6 +382,36 @@ uint32_t WorkspaceManager::demote_fullscreen_space(uint64_t window_id, bool imme
     switch_workspace(restore_ws_id);
     log::info("[Spaces] Scheduled demotion of Fullscreen Space {} back to Desktop {}", fs_id, restore_ws_id);
     return restore_ws_id;
+}
+
+uint32_t WorkspaceManager::exit_fullscreen_space(uint64_t window_id,
+                                                 struct wlr_scene_tree* window_scene_tree,
+                                                 uint32_t fallback_workspace_id,
+                                                 struct wlr_scene_tree* fallback_scene_tree) {
+    const uint32_t fs_id = find_fullscreen_space_for_window(window_id);
+    uint32_t restore_ws = fallback_workspace_id > 0 ? fallback_workspace_id : 1;
+    if (fs_id != 0) {
+        if (const auto* fs_ws = get_workspace(fs_id)) {
+            restore_ws = fs_ws->restore_workspace_id;
+        }
+    }
+    if (get_workspace(restore_ws) == nullptr) {
+        restore_ws = 1;
+    }
+
+    // Move the exiting window out of the fullscreen Space tree BEFORE demotion can destroy it.
+    if (window_scene_tree) {
+        struct wlr_scene_tree* target_tree = get_workspace_scene_tree(restore_ws);
+        if (!target_tree) target_tree = fallback_scene_tree;
+        if (target_tree && target_tree != window_scene_tree) {
+            wlr_scene_node_reparent(&window_scene_tree->node, target_tree);
+        }
+    }
+
+    if (fs_id != 0) {
+        restore_ws = demote_fullscreen_space(window_id, false);
+    }
+    return restore_ws;
 }
 
 void WorkspaceManager::tick_animation(double dt) noexcept {

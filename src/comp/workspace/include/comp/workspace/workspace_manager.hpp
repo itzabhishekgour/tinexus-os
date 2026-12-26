@@ -58,6 +58,12 @@ public:
                                          const std::string& label,
                                          struct wlr_scene_tree* fs_scene_tree);
     uint32_t demote_fullscreen_space(uint64_t window_id, bool immediate_remove = false);
+    // Safely reparents window_scene_tree back to its restore workspace BEFORE demoting
+    // the fullscreen Space tree (prevents use-after-free when exiting from an inactive Space).
+    uint32_t exit_fullscreen_space(uint64_t window_id,
+                                   struct wlr_scene_tree* window_scene_tree,
+                                   uint32_t fallback_workspace_id,
+                                   struct wlr_scene_tree* fallback_scene_tree);
     [[nodiscard]] uint32_t find_fullscreen_space_for_window(uint64_t window_id) const noexcept;
     void update_fullscreen_space_label(uint64_t window_id, const std::string& label);
 
@@ -104,6 +110,9 @@ public:
 private:
     void reposition_all_workspace_trees() noexcept;
     void prune_pending_fullscreen_spaces() noexcept;
+    void safe_destroy_workspace_tree(struct wlr_scene_tree* dead_tree,
+                                     uint32_t preferred_fallback_ws_id,
+                                     struct wlr_scene_tree* fallback_scene_tree = nullptr) noexcept;
     void notify_state_changed() noexcept;
 
     std::vector<Workspace> m_workspaces;

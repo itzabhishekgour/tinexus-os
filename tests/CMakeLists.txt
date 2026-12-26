@@ -192,6 +192,32 @@ target_link_libraries(unit_test_shortcut_engine PRIVATE
 
 add_test(NAME unit_test_shortcut_engine COMMAND unit_test_shortcut_engine)
 
+add_executable(unit_test_workspace_manager
+    unit/test_workspace_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/workspace/workspace_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/output_manager.cpp
+)
+
+target_include_directories(unit_test_workspace_manager PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/workspace/include
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/output/include
+)
+
+target_compile_definitions(unit_test_workspace_manager PRIVATE WLR_USE_UNSTABLE=1)
+
+target_link_libraries(unit_test_workspace_manager PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+    ${WAYLAND_SERVER_LIBRARIES}
+    PkgConfig::WLROOTS
+    PkgConfig::PIXMAN
+)
+
+add_test(NAME unit_test_workspace_manager COMMAND unit_test_workspace_manager)
+
 if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp
     unit/test_comp.cpp

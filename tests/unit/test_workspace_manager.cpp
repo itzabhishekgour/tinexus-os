@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "comp/workspace/workspace_manager.hpp"
+
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+
+extern "C" {
+#define static
+#include <wlr/types/wlr_scene.h>
+#undef static
+}
+
+namespace {
+
+using tinexus::comp::WorkspaceManager;
+
+struct SceneFixture {
+    struct wlr_scene* scene{nullptr};
+    struct wlr_scene_tree* normal_tree{nullptr};
+    struct wlr_scene_tree* ws1_tree{nullptr};
+    struct wlr_scene_tree* ws2_tree{nullptr};
+    int destroy_count{0};
+
+    SceneFixture() {
+        scene = wlr_scene_create();
+        assert(scene != nullptr);
+        normal_tree = wlr_scene_tree_create(&scene->tree);
+        ws1_tree = wlr_scene_tree_create(normal_tree);
+        ws2_tree = wlr_scene_tree_create(normal_tree);
+        assert(normal_tree && ws1_tree && ws2_tree);
+
+        auto& mgr = WorkspaceManager::instance();
+        mgr.initialize_default_workspaces(3);
+        mgr.set_viewport_width(1920);
+        mgr.set_workspace_scene_tree(1, ws1_tree);
+        mgr.set_workspace_scene_tree(2, ws2_tree);
+        mgr.set_scene_tree_destroy_callback([this](struct wlr_scene_tree* tree) {
+            if (tree) {
+                ++destroy_count;
+                wlr_scene_node_destroy(&tree->node);
+            }
+        });
+    }
+
+    ~SceneFixture() {
+        WorkspaceManager::instance().set_scene_tree_destroy_callback({});
+        if (scene) {
+            wlr_scene_node_destroy(&scene->tree.node);
+            scene = nullptr;
+        }
+    }
+};
+
+// Regression test for KI-061: exiting fullscreen from an inactive Space must
+// reparent the window node out BEFORE destroying the Space tree.
+void test_background_fullscreen_exit_preserves_window() {
+    SceneFixture fx;
+    auto& mgr = WorkspaceManager::instance();
+
+    constexpr uint64_t kWinA = 0x1001;
+    constexpr uint64_t kWinB = 0x1002;
+
+    struct wlr_scene_tree* winA_tree = wlr_scene_tree_create(fx.ws1_tree);
+    struct wlr_scene_tree* winB_tree = wlr_scene_tree_create(fx.ws2_tree);
+    assert(winA_tree && winB_tree);
+
+    struct wlr_scene_tree* fsA_tree = wlr_scene_tree_create(fx.normal_tree);
+    const uint32_t fsA_id = mgr.promote_to_fullscreen_space(kWinA, 1, false, "WinA", fsA_tree);
+    wlr_scene_node_reparent(&winA_tree->node, fsA_tree);
+
+    struct wlr_scene_tree* fsB_tree = wlr_scene_tree_create(fx.normal_tree);
+    const uint32_t fsB_id = mgr.promote_to_fullscreen_space(kWinB, 2, false, "WinB", fsB_tree);
+    wlr_scene_node_reparent(&winB_tree->node, fsB_tree);
+
+    // Space B is active; Space A is in the background.
+    assert(mgr.active_workspace_id() == fsB_id);
+    assert(mgr.find_fullscreen_space_for_window(kWinA) == fsA_id);
+
+    // Exercise the exact shared helper called by toplevel_set_fullscreen / xwayland_set_fullscreen.
+    const uint32_t restore_ws = mgr.exit_fullscreen_space(kWinA, winA_tree, 1, fx.normal_tree);
+    assert(restore_ws == 1);
+    assert(mgr.find_fullscreen_space_for_window(kWinA) == 0);
+    assert(mgr.active_workspace_id() == fsB_id);
+    assert(fx.destroy_count == 1);
+    assert(winA_tree->node.parent == fx.ws1_tree);
+
+    // Touching winA_tree coordinates and reparenting must remain safe (no UAF/SEGV).
+    int lx = 0;
+    int ly = 0;
+    (void)wlr_scene_node_coords(&winA_tree->node, &lx, &ly);
+    wlr_scene_node_reparent(&winA_tree->node, fx.ws2_tree);
+    assert(winA_tree->node.parent == fx.ws2_tree);
+
+    std::cout << "[PASS] test_background_fullscreen_exit_preserves_window\n";
+}
+
+// Verify any lingering children (dialogs, popups, other windows) in a destroyed
+// fullscreen Space tree are rescued into a live workspace tree instead of destroyed.
+void test_destroy_space_tree_rescues_remaining_children() {
+    SceneFixture fx;
+    auto& mgr = WorkspaceManager::instance();
+
+    constexpr uint64_t kWinA = 0x2001;
+    constexpr uint64_t kWinB = 0x2002;
+
+    struct wlr_scene_tree* fsA_tree = wlr_scene_tree_create(fx.normal_tree);
+    struct wlr_scene_tree* winA_tree = wlr_scene_tree_create(fx.ws1_tree);
+    struct wlr_scene_tree* popup_tree = wlr_scene_tree_create(fx.ws1_tree);
+    struct wlr_scene_tree* dialog_tree = wlr_scene_tree_create(fx.ws1_tree);
+    assert(fsA_tree && winA_tree && popup_tree && dialog_tree);
+
+    mgr.promote_to_fullscreen_space(kWinA, 1, false, "WinA", fsA_tree);
+    wlr_scene_node_reparent(&winA_tree->node, fsA_tree);
+    wlr_scene_node_reparent(&popup_tree->node, fsA_tree);
+    wlr_scene_node_reparent(&dialog_tree->node, fsA_tree);
+
+    struct wlr_scene_tree* fsB_tree = wlr_scene_tree_create(fx.normal_tree);
+    struct wlr_scene_tree* winB_tree = wlr_scene_tree_create(fx.ws2_tree);
+    mgr.promote_to_fullscreen_space(kWinB, 2, false, "WinB", fsB_tree);
+    wlr_scene_node_reparent(&winB_tree->node, fsB_tree);
+
+    // Demote A directly without manually moving popup_tree / dialog_tree first.
+    const uint32_t restore_ws = mgr.demote_fullscreen_space(kWinA, false);
+    assert(restore_ws == 1);
+    assert(fx.destroy_count == 1);
+    assert(winA_tree->node.parent == fx.ws1_tree);
+    assert(popup_tree->node.parent == fx.ws1_tree);
+    assert(dialog_tree->node.parent == fx.ws1_tree);
+
+    int lx = 0;
+    int ly = 0;
+    (void)wlr_scene_node_coords(&popup_tree->node, &lx, &ly);
+    (void)wlr_scene_node_coords(&dialog_tree->node, &lx, &ly);
+
+    std::cout << "[PASS] test_destroy_space_tree_rescues_remaining_children\n";
+}
+
+// Verify an invalid fallback workspace id resolves cleanly to workspace 1.
+void test_exit_fullscreen_invalid_fallback_uses_ws1() {
+    SceneFixture fx;
+    auto& mgr = WorkspaceManager::instance();
+
+    constexpr uint64_t kWin = 0x3001;
+    struct wlr_scene_tree* win_tree = wlr_scene_tree_create(fx.ws1_tree);
+    assert(win_tree);
+
+    const uint32_t restore_ws = mgr.exit_fullscreen_space(kWin, win_tree, 999, fx.normal_tree);
+    assert(restore_ws == 1);
+    assert(win_tree->node.parent == fx.ws1_tree);
+
+    std::cout << "[PASS] test_exit_fullscreen_invalid_fallback_uses_ws1\n";
+}
+
+} // namespace
+
+int main() {
+    test_background_fullscreen_exit_preserves_window();
+    test_destroy_space_tree_rescues_remaining_children();
+    test_exit_fullscreen_invalid_fallback_uses_ws1();
+    return 0;
+}

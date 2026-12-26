@@ -847,6 +847,15 @@ public:
         });
         ws_mgr.set_scene_tree_destroy_callback([this](struct wlr_scene_tree* tree) {
             if (!m_shutting_down && tree) {
+                if (m_scene_tree_normal && m_scene_tree_normal != tree) {
+                    struct wlr_scene_node* child = nullptr;
+                    struct wlr_scene_node* tmp = nullptr;
+                    wl_list_for_each_safe(child, tmp, &tree->children, link) {
+                        log::warn("[Spaces] Rescuing lingering scene node {} from destroyed Space tree {} into normal layer",
+                                  static_cast<void*>(child), static_cast<void*>(tree));
+                        wlr_scene_node_reparent(child, m_scene_tree_normal);
+                    }
+                }
                 wlr_scene_node_destroy(&tree->node);
             }
         });
@@ -8215,14 +8224,14 @@ private:
             mark_all_outputs_overlay_dirty(true);
             log::info("[XWayland] Fullscreen window to {}x{} at ({}, {})", output_box.width, output_box.height, output_box.x, output_box.y);
         } else {
-            uint32_t restore_ws = wrapper->restore_workspace_id > 0 ? wrapper->restore_workspace_id : 1;
-            if (WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(wrapper)) != 0) {
-                m_suppress_workspace_focus_sync = true;
-                restore_ws = WorkspaceManager::instance().demote_fullscreen_space(reinterpret_cast<uint64_t>(wrapper), false);
-            }
+            m_suppress_workspace_focus_sync = true;
+            const uint32_t restore_ws = WorkspaceManager::instance().exit_fullscreen_space(
+                reinterpret_cast<uint64_t>(wrapper),
+                wrapper->scene_tree,
+                wrapper->restore_workspace_id,
+                m_scene_tree_normal);
             wrapper->workspace_id = restore_ws;
             m_suppress_workspace_focus_sync = false;
-            restore_window_node(wrapper->scene_tree, restore_ws);
 
             wlr_xwayland_surface_set_fullscreen(wrapper->xsurface, false);
             if (wrapper->frame) {
@@ -9070,14 +9079,14 @@ private:
             focus_toplevel(wrapper);
             mark_all_outputs_overlay_dirty(true);
         } else {
-            uint32_t restore_ws = wrapper->restore_workspace_id > 0 ? wrapper->restore_workspace_id : 1;
-            if (WorkspaceManager::instance().find_fullscreen_space_for_window(reinterpret_cast<uint64_t>(wrapper)) != 0) {
-                m_suppress_workspace_focus_sync = true;
-                restore_ws = WorkspaceManager::instance().demote_fullscreen_space(reinterpret_cast<uint64_t>(wrapper), false);
-            }
+            m_suppress_workspace_focus_sync = true;
+            const uint32_t restore_ws = WorkspaceManager::instance().exit_fullscreen_space(
+                reinterpret_cast<uint64_t>(wrapper),
+                wrapper->scene_tree,
+                wrapper->restore_workspace_id,
+                m_scene_tree_normal);
             wrapper->workspace_id = restore_ws;
             m_suppress_workspace_focus_sync = false;
-            restore_window_node(wrapper->scene_tree, restore_ws);
 
             // Always clear XDG FULLSCREEN bit first even when restoring to Maximized
             wlr_xdg_toplevel_set_fullscreen(wrapper->toplevel, false);
