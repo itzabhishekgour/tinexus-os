@@ -140,6 +140,9 @@ bool build_wifi_connection_spec(const std::string& ssid,
 
 std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms = 5000, int* exit_code_out = nullptr);
 std::vector<std::string> split_nmcli_escaped(const std::string& line);
+// Extract and validate the first IPv4 address from nmcli "-g IP4.ADDRESS" or
+// "-t -f IP4.ADDRESS" output. Returns empty string whenever rc != 0 or invalid.
+std::string parse_nmcli_ipv4_output(int rc, std::string_view output);
 bool nmcli_connect_wifi(const std::string& ssid,
                         const std::string& password,
                         const std::string& preferred_iface,

@@ -54,10 +54,10 @@ std::string run_nmcli_cmd(const std::vector<std::string>& args, int timeout_ms =
     if (pid == 0) {
         ::close(pipefd[0]);
         ::dup2(pipefd[1], STDOUT_FILENO);
-        ::dup2(pipefd[1], STDERR_FILENO);
-        int devnull = ::open("/dev/null", O_RDONLY);
+        int devnull = ::open("/dev/null", O_RDWR);
         if (devnull >= 0) {
             ::dup2(devnull, STDIN_FILENO);
+            ::dup2(devnull, STDERR_FILENO);
             if (devnull > 2) ::close(devnull);
         }
         if (pipefd[1] > 2) ::close(pipefd[1]);
@@ -330,12 +330,7 @@ void WifiManager::refresh_status_internal() {
     if (!iface.empty()) {
         int irc = 1;
         std::string ip_raw = run_nmcli_cmd({"-t", "-f", "IP4.ADDRESS", "dev", "show", iface}, 1500, &irc);
-        auto col = ip_raw.find(':');
-        if (col != std::string::npos) {
-            ip = trim_str(ip_raw.substr(col + 1));
-            auto slash = ip.find('/');
-            if (slash != std::string::npos) ip = ip.substr(0, slash);
-        }
+        ip = tinexus::net::parse_nmcli_ipv4_output(irc, ip_raw);
     }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_connected_ssid = cur_ssid;
@@ -360,7 +355,7 @@ void WifiManager::scan_worker_once() {
         if (is_nm_running()) {
             int rc = 1;
             std::string radio = trim_str(run_nmcli_cmd({"radio", "wifi"}, 1200, &rc));
-            if (radio == "disabled") {
+            if (rc == 0 && radio == "disabled") {
                 m_wifi_enabled.store(false);
                 std::lock_guard<std::mutex> lock(m_mutex);
                 m_networks.clear();
@@ -416,12 +411,7 @@ void WifiManager::scan_worker_once() {
                 if (!nm_iface.empty()) {
                     int irc = 1;
                     std::string ip_raw = run_nmcli_cmd({"-t", "-f", "IP4.ADDRESS", "dev", "show", nm_iface}, 1500, &irc);
-                    auto col = ip_raw.find(':');
-                    if (col != std::string::npos) {
-                        ip4 = trim_str(ip_raw.substr(col + 1));
-                        auto slash = ip4.find('/');
-                        if (slash != std::string::npos) ip4 = ip4.substr(0, slash);
-                    }
+                    ip4 = tinexus::net::parse_nmcli_ipv4_output(irc, ip_raw);
                 }
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);

@@ -351,6 +351,55 @@ std::string run_nmcli(const std::vector<std::string>& args, int timeout_ms, int*
     return run_tool_capture("/usr/bin/nmcli", args, timeout_ms, exit_code_out);
 }
 
+std::string parse_nmcli_ipv4_output(int rc, std::string_view output) {
+    if (rc != 0 || output.empty()) {
+        return {};
+    }
+    auto trim_sv = [](std::string_view sv) -> std::string_view {
+        while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+            sv.remove_prefix(1);
+        }
+        while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+            sv.remove_suffix(1);
+        }
+        return sv;
+    };
+
+    std::istringstream iss{std::string(output)};
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::string_view sv = trim_sv(line);
+        if (sv.empty() || sv == "--") {
+            continue;
+        }
+        if (sv.rfind("Error:", 0) == 0) {
+            return {};
+        }
+        // Handle terse "-t -f IP4.ADDRESS" format: "IP4.ADDRESS[1]:10.0.0.2/24"
+        if (sv.rfind("IP4.ADDRESS", 0) == 0) {
+            const size_t colon = sv.find(':');
+            if (colon != std::string_view::npos) {
+                sv = trim_sv(sv.substr(colon + 1));
+            }
+        }
+        // Multiple addresses from "-g IP4.ADDRESS" are separated by " | "
+        const size_t pipe = sv.find('|');
+        if (pipe != std::string_view::npos) {
+            sv = trim_sv(sv.substr(0, pipe));
+        }
+        const size_t slash = sv.find('/');
+        if (slash != std::string_view::npos) {
+            sv = trim_sv(sv.substr(0, slash));
+        }
+        std::string candidate(sv);
+        struct in_addr addr{};
+        if (!candidate.empty() && ::inet_pton(AF_INET, candidate.c_str(), &addr) == 1) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 std::vector<std::string> split_nmcli_escaped(const std::string& line) {
     std::vector<std::string> cols;
     std::string cur;
@@ -1149,9 +1198,22 @@ IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wirele
     }
 
     // 3. IPv4 + IPv6 + Gateway + DNS via nmcli (only when NM is reachable)
+    // Note: nmcli 1.54+ rejects subscripted fields like IP4.ADDRESS[1] in "dev show".
+    auto unescape_nm = [](const std::string& s) {
+        std::string out;
+        out.reserve(s.size());
+        for (size_t i = 0; i < s.size(); ++i) {
+            if (s[i] == '\\' && i + 1 < s.size()) {
+                out.push_back(s[++i]);
+            } else {
+                out.push_back(s[i]);
+            }
+        }
+        return out;
+    };
     int nm_rc = 1;
     std::string dev_raw = run_nmcli(
-        {"-g", "IP4.ADDRESS[1],IP4.GATEWAY,IP4.DNS,IP6.ADDRESS[1],IP6.GATEWAY,IP6.DNS", "dev", "show", device},
+        {"-g", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS", "dev", "show", device},
         1000, &nm_rc);
     if (nm_rc == 0) {
         std::istringstream iss(dev_raw);
@@ -1161,27 +1223,31 @@ IfaceIpDetails get_iface_ip_details(const std::string& device, bool query_wirele
             line = trim_nm(line);
             if (line.rfind("Error:", 0) == 0) break;
             if (idx == 0) {
-                const auto slash = line.find('/');
-                details.ip4_addr = (slash != std::string::npos) ? line.substr(0, slash) : line;
+                const std::string parsed_ip = parse_nmcli_ipv4_output(nm_rc, line);
+                if (!parsed_ip.empty()) details.ip4_addr = parsed_ip;
             } else if (idx == 1) {
-                details.gateway = line;
+                details.gateway = unescape_nm(line);
             } else if (idx == 2) {
-                for (size_t i = 0; i < line.size(); ++i) {
-                    if (line[i] == '|' || line[i] == ' ') line[i] = ',';
+                std::string dns_clean = unescape_nm(line);
+                for (size_t i = 0; i < dns_clean.size(); ++i) {
+                    if (dns_clean[i] == '|' || dns_clean[i] == ' ') dns_clean[i] = ',';
                 }
-                details.dns = line;
+                details.dns = dns_clean;
             } else if (idx == 3) {
-                const auto slash = line.find('/');
-                const std::string addr = (slash != std::string::npos) ? line.substr(0, slash) : line;
+                std::string first = unescape_nm(line);
+                const auto pipe = first.find('|');
+                if (pipe != std::string::npos) first = trim_nm(first.substr(0, pipe));
+                const auto slash = first.find('/');
+                const std::string addr = (slash != std::string::npos) ? first.substr(0, slash) : first;
                 if (addr.rfind("fe80:", 0) == 0 || addr.rfind("FE80:", 0) == 0) {
                     details.ipv6_link_local = addr;
                 } else if (!addr.empty()) {
                     details.ipv6_addr = addr;
                 }
             } else if (idx == 4) {
-                details.ipv6_gateway = line;
+                details.ipv6_gateway = unescape_nm(line);
             } else if (idx == 5) {
-                details.ipv6_dns = line;
+                details.ipv6_dns = unescape_nm(line);
             }
             ++idx;
         }
@@ -1345,8 +1411,9 @@ bool nmcli_forget_wifi(const std::string& ssid, std::string& out_error) {
             const std::string& cname = cols[1];
             bool match = (cname == ssid || cname == ("Auto " + ssid));
             if (!match && !uuid.empty()) {
-                std::string prof_ssid = trim_nm(run_nmcli({"-g", "802-11-wireless.ssid", "con", "show", "uuid", uuid}, 1200, nullptr));
-                if (prof_ssid == ssid) match = true;
+                int prc = 1;
+                std::string prof_ssid = trim_nm(run_nmcli({"-g", "802-11-wireless.ssid", "con", "show", "uuid", uuid}, 1200, &prc));
+                if (prc == 0 && prof_ssid == ssid) match = true;
             }
             if (match && !uuid.empty()) {
                 int drc = 1;

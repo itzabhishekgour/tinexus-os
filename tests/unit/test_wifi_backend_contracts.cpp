@@ -123,6 +123,46 @@ int main() {
         std::cout << "[Contract Test] PASS: Centralized sysfs NetUtils contracts verified." << std::endl;
     }
 
+    // ── nmcli IPv4 parsing contracts (regression for invalid field & stderr leak) ──
+    {
+        std::cout << "[Contract Test] 5. Testing parse_nmcli_ipv4_output..." << std::endl;
+        const std::string nm_err =
+            "Error: 'device show': invalid field 'IP4.ADDRESS[1]'; allowed fields: "
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.ROUTE,IP4.DNS,IP4.DOMAIN,IP4.SEARCHES,IP4.WINS\n";
+
+        if (!tinexus::net::parse_nmcli_ipv4_output(2, nm_err).empty()) {
+            std::cerr << "FAILURE: non-zero rc must return empty string!" << std::endl;
+            return 1;
+        }
+        if (!tinexus::net::parse_nmcli_ipv4_output(0, nm_err).empty()) {
+            std::cerr << "FAILURE: Error line even with rc=0 must return empty string!" << std::endl;
+            return 1;
+        }
+        if (!tinexus::net::parse_nmcli_ipv4_output(2, "10.0.0.5/24\n").empty()) {
+            std::cerr << "FAILURE: valid IP with non-zero rc must return empty string!" << std::endl;
+            return 1;
+        }
+        if (!tinexus::net::parse_nmcli_ipv4_output(0, "not-an-ip\n").empty() ||
+            !tinexus::net::parse_nmcli_ipv4_output(0, "--\n").empty() ||
+            !tinexus::net::parse_nmcli_ipv4_output(0, "").empty()) {
+            std::cerr << "FAILURE: invalid/empty nmcli output must return empty string!" << std::endl;
+            return 1;
+        }
+        if (tinexus::net::parse_nmcli_ipv4_output(0, "192.0.2.42/24\n") != "192.0.2.42") {
+            std::cerr << "FAILURE: valid -g IP4.ADDRESS output failed!" << std::endl;
+            return 1;
+        }
+        if (tinexus::net::parse_nmcli_ipv4_output(0, "IP4.ADDRESS[1]:192.0.2.42/24\n") != "192.0.2.42") {
+            std::cerr << "FAILURE: valid -t -f IP4.ADDRESS output failed!" << std::endl;
+            return 1;
+        }
+        if (tinexus::net::parse_nmcli_ipv4_output(0, "192.0.2.10/24 | 198.51.100.20/24\n") != "192.0.2.10") {
+            std::cerr << "FAILURE: multi-address -g IP4.ADDRESS output failed!" << std::endl;
+            return 1;
+        }
+        std::cout << "[Contract Test] PASS: parse_nmcli_ipv4_output contracts verified." << std::endl;
+    }
+
     std::cout << "\n==================================================" << std::endl;
     std::cout << "  ALL WI-FI BACKEND CONTRACTS PASSED (100%)      " << std::endl;
     std::cout << "==================================================" << std::endl;

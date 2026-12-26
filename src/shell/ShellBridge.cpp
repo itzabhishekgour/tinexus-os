@@ -86,10 +86,10 @@ std::string run_shell_nmcli(const std::vector<std::string>& args, int timeout_ms
     if (pid == 0) {
         ::close(pipefd[0]);
         ::dup2(pipefd[1], STDOUT_FILENO);
-        ::dup2(pipefd[1], STDERR_FILENO);
-        int devnull = ::open("/dev/null", O_RDONLY);
+        int devnull = ::open("/dev/null", O_RDWR);
         if (devnull >= 0) {
             ::dup2(devnull, STDIN_FILENO);
+            ::dup2(devnull, STDERR_FILENO);
             if (devnull > 2) ::close(devnull);
         }
         if (pipefd[1] > 2) ::close(pipefd[1]);
@@ -1989,8 +1989,9 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             return;
         }
 
-        std::string radio = trim_shell_str(run_shell_nmcli({"radio", "wifi"}, 1200, &rc));
-        bool enabled = (radio != "disabled");
+        int radio_rc = 1;
+        std::string radio = trim_shell_str(run_shell_nmcli({"radio", "wifi"}, 1200, &radio_rc));
+        bool enabled = (radio_rc != 0 || radio != "disabled");
 
         bool anyConnected = false;
         bool wifiConnected = false;
@@ -2020,15 +2021,14 @@ void ShellBridge::syncWifiState(bool activeRescan) {
                     anyConnected = true;
                     if (devType == "ethernet") {
                         ethConnected = true;
-                        std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS[1]", "dev", "show", devName}, 900, nullptr);
-                        ip_raw = trim_shell_str(ip_raw);
-                        auto slash = ip_raw.find('/');
-                        if (slash != std::string::npos) ip_raw = ip_raw.substr(0, slash);
+                        int erc = 1;
+                        std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS", "dev", "show", devName}, 900, &erc);
+                        std::string eth_ip = tinexus::net::parse_nmcli_ipv4_output(erc, ip_raw);
                         const bool isUsb = (devName.rfind("usb", 0) == 0 || devName.rfind("enx", 0) == 0 ||
                                             fs::weakly_canonical(fs::path("/sys/class/net") / devName / "device").string().find("/usb") != std::string::npos);
                         ethSummary = (isUsb ? QStringLiteral("USB Tethering (%1)") : QStringLiteral("Wired (%1)")).arg(QString::fromStdString(devName));
-                        if (!ip_raw.empty()) {
-                            ethSummary += QStringLiteral(" • ") + QString::fromStdString(ip_raw);
+                        if (!eth_ip.empty()) {
+                            ethSummary += QStringLiteral(" • ") + QString::fromStdString(eth_ip);
                         }
                     }
                     if (devType == "wifi") {
@@ -2203,11 +2203,9 @@ void ShellBridge::syncWifiState(bool activeRescan) {
             if (!activeSsid.isEmpty() || wifiConnected) {
                 if (!activeWifiIface.empty()) {
                     int drc = 1;
-                    std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS[1]", "dev", "show", activeWifiIface}, 1200, &drc);
-                    std::string ip = trim_shell_str(ip_raw);
-                    auto slash = ip.find('/');
-                    if (slash != std::string::npos) ip = ip.substr(0, slash);
-                    if (!ip.empty() && ip != "--") ipAddr = QString::fromStdString(ip);
+                    std::string ip_raw = run_shell_nmcli({"-g", "IP4.ADDRESS", "dev", "show", activeWifiIface}, 1200, &drc);
+                    std::string ip = tinexus::net::parse_nmcli_ipv4_output(drc, ip_raw);
+                    if (!ip.empty()) ipAddr = QString::fromStdString(ip);
                 }
                 statusMsg = ipAddr.isEmpty() ? QStringLiteral("Connected") : (QStringLiteral("Connected • ") + ipAddr);
             } else {
@@ -2390,13 +2388,16 @@ void ShellBridge::disconnectWifi() {
     std::thread([self]() {
         int rc = 1;
         std::string ifaces = run_shell_nmcli({"-t", "-f", "DEVICE,TYPE,STATE", "dev"}, 1200, &rc);
-        std::istringstream iss(ifaces);
-        std::string line;
-        while (std::getline(iss, line)) {
-            auto cols = split_nmcli_line(line);
-            if (cols.size() >= 3 && cols[1] == "wifi" && cols[2] == "connected") {
-                run_shell_nmcli({"dev", "disconnect", cols[0]}, 3000, &rc);
-                break;
+        if (rc == 0) {
+            std::istringstream iss(ifaces);
+            std::string line;
+            while (std::getline(iss, line)) {
+                auto cols = split_nmcli_line(line);
+                if (cols.size() >= 3 && cols[1] == "wifi" && cols[2] == "connected") {
+                    int drc = 1;
+                    run_shell_nmcli({"dev", "disconnect", cols[0]}, 3000, &drc);
+                    break;
+                }
             }
         }
         if (!self) return;
