@@ -768,165 +768,232 @@ Item {
                             color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.48)
                         }
 
-                        // Proportionally Scaled Live Mini-Windows inside Workspace
-                        Repeater {
-                            model: spaceCard.wsWindows
+                        // Non-Overlapping Spread Live Mini-Windows inside Workspace (scrollable for 10+)
+                        Flickable {
+                            id: spreadFlick
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            contentWidth: width
+                            readonly property real heightRatio: (spaceCard.modelData && spaceCard.modelData.spreadHeightRatio > 1.0)
+                                                                ? spaceCard.modelData.spreadHeightRatio : 1.0
+                            contentHeight: Math.round(height * heightRatio)
+                            interactive: contentHeight > height + 1
 
-                            delegate: Rectangle {
-                                id: miniWin
-                                required property var modelData
-                                readonly property bool isFocusedWin: modelData.isFocused === true
-                                readonly property bool beingDragged: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+                            Repeater {
+                                model: spaceCard.wsWindows
 
-                                x: Math.max(8, Math.min(thumbFrame.width - 68, Math.round((modelData.normX || 0.08) * thumbFrame.width)))
-                                y: Math.max(8, Math.min(thumbFrame.height - 52, Math.round((modelData.normY || 0.10) * thumbFrame.height)))
-                                width: Math.max(60, Math.min(thumbFrame.width - x - 8, Math.round((modelData.normW || 0.48) * thumbFrame.width)))
-                                height: Math.max(44, Math.min(thumbFrame.height - y - 8, Math.round((modelData.normH || 0.56) * thumbFrame.height)))
-                                radius: 10
-                                clip: true
-                                opacity: beingDragged ? 0.32 : 0.96
-                                color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95)
-                                border.color: isFocusedWin
-                                              ? root.acc.primary
-                                              : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16))
-                                border.width: isFocusedWin ? 1.8 : 1
+                                delegate: Rectangle {
+                                    id: miniWin
+                                    required property var modelData
+                                    readonly property bool isFocusedWin: modelData.isFocused === true
+                                    readonly property bool isMinimizedWin: modelData.isMinimized === true
+                                    readonly property bool beingDragged: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+                                    readonly property bool isHoveredWin: miniWinMouse.containsMouse || miniCloseMouse.containsMouse
 
-                                // Mini Window Titlebar Chrome
-                                Rectangle {
-                                    id: miniTitleBar
-                                    anchors.top: parent.top
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    height: Math.min(22, Math.max(12, Math.round(parent.height * 0.12)))
-                                    radius: 8
-                                    z: 2
-                                    color: isFocusedWin
-                                           ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
-                                           : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
+                                    x: Math.round((modelData.normX || 0.04) * spreadFlick.contentWidth)
+                                    y: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight)
+                                    width: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
+                                    height: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
+                                    radius: 10
+                                    clip: true
+                                    opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 0.98)
+                                    color: root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95)
+                                    border.color: isFocusedWin
+                                                  ? root.acc.primary
+                                                  : (isHoveredWin
+                                                     ? (root.isDark ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.30))
+                                                     : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16)))
+                                    border.width: isFocusedWin ? 1.8 : 1
 
-                                    Text {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 10
-                                        anchors.rightMargin: 10
-                                        verticalAlignment: Text.AlignVCenter
-                                        text: miniWin.modelData.title || miniWin.modelData.appId || ""
-                                        color: root.pal.textPrimary
-                                        font.family: "Inter"
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                        visible: miniWin.width >= 110 && miniTitleBar.height >= 16
-                                    }
-                                }
+                                    // Mini Window Titlebar Chrome
+                                    Rectangle {
+                                        id: miniTitleBar
+                                        anchors.top: parent.top
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        height: Math.min(22, Math.max(14, Math.round(parent.height * 0.13)))
+                                        radius: 8
+                                        z: 2
+                                        color: isFocusedWin
+                                               ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
+                                               : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
 
-                                readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && miniWin.modelData.windowId)
-                                                                    ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
-                                readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
-
-                                // Live Window Surface Thumbnail
-                                Image {
-                                    id: miniThumbImg
-                                    anchors.top: miniTitleBar.bottom
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    anchors.margins: 2
-                                    z: 1
-                                    asynchronous: false
-                                    cache: false
-                                    smooth: true
-                                    fillMode: Image.PreserveAspectCrop
-                                    source: (miniWin.liveThumbRev > 0 && miniWin.modelData.windowId)
-                                            ? ("image://windowthumb/" + miniWin.modelData.windowId + "?rev=" + miniWin.liveThumbRev + "_" + miniWin.liveThumbEpoch)
-                                            : ""
-                                    visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
-                                }
-
-                                // Fallback Centered App Icon (when thumbnail unavailable)
-                                Image {
-                                    anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: 6
-                                    width: Math.max(20, Math.min(48, Math.round(Math.min(parent.width, parent.height) * 0.34)))
-                                    height: width
-                                    sourceSize.width: 96
-                                    sourceSize.height: 96
-                                    fillMode: Image.PreserveAspectFit
-                                    source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
-                                    visible: !miniThumbImg.visible
-                                }
-
-                                // Corner App Badge over Live Preview
-                                Rectangle {
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    anchors.margins: 6
-                                    width: Math.max(18, Math.min(26, Math.round(Math.min(parent.width, parent.height) * 0.18)))
-                                    height: width
-                                    radius: 6
-                                    z: 3
-                                    visible: miniThumbImg.visible && miniWin.width >= 72
-                                    color: root.isDark ? Qt.rgba(16/255, 16/255, 18/255, 0.78) : Qt.rgba(1, 1, 1, 0.84)
-                                    border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
-                                    border.width: 1
-
-                                    Image {
-                                        anchors.fill: parent
-                                        anchors.margins: 3
-                                        sourceSize.width: 48
-                                        sourceSize.height: 48
-                                        fillMode: Image.PreserveAspectFit
-                                        source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
-                                    }
-                                }
-
-                                // Mini-Window Drag Handle across Workspace Cards
-                                MouseArea {
-                                    id: miniWinMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    preventStealing: true
-                                    cursorShape: root.dragKind === "window" ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                                    property real pressRootX: 0
-                                    property real pressRootY: 0
-                                    property bool draggingWin: false
-
-                                    onPressed: (mouse) => {
-                                        mouse.accepted = true;
-                                        var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
-                                        pressRootX = pt.x;
-                                        pressRootY = pt.y;
-                                        draggingWin = false;
-                                    }
-                                    onPositionChanged: (mouse) => {
-                                        if (!(mouse.buttons & Qt.LeftButton)) return;
-                                        var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
-                                        if (!draggingWin && (Math.abs(pt.x - pressRootX) > 6 || Math.abs(pt.y - pressRootY) > 6)) {
-                                            draggingWin = true;
-                                            root.startWindowDrag(miniWin.modelData.windowId,
-                                                                 miniWin.modelData.title,
-                                                                 miniWin.modelData.iconName,
-                                                                 spaceCard.wsId,
-                                                                 pt.x, pt.y);
-                                        } else if (draggingWin) {
-                                            root.updateDragPosition(pt.x, pt.y);
+                                        Text {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 9
+                                            anchors.rightMargin: miniWin.isHoveredWin ? 28 : 9
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: (miniWin.modelData.title || miniWin.modelData.appId || "") +
+                                                  (miniWin.isMinimizedWin ? " (Minimized)" : "")
+                                            color: root.pal.textPrimary
+                                            font.family: "Inter"
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                            visible: miniWin.width >= 90 && miniTitleBar.height >= 14
                                         }
                                     }
-                                    onReleased: {
-                                        if (draggingWin) {
-                                            draggingWin = false;
-                                            root.finishDrag();
-                                        } else if (typeof bridge !== "undefined" && bridge) {
-                                            if (spaceCard.isCentered) {
-                                                bridge.switchWorkspace(spaceCard.wsId);
-                                                bridge.closeAllFlyouts();
-                                            } else {
-                                                root.selectCarouselWorkspace(spaceCard.index);
+
+                                    readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && miniWin.modelData.windowId)
+                                                                        ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
+                                    readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
+
+                                    // Live Window Surface Thumbnail (fallback: last frame -> app icon)
+                                    Image {
+                                        id: miniThumbImg
+                                        anchors.top: miniTitleBar.bottom
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 2
+                                        z: 1
+                                        asynchronous: false
+                                        cache: false
+                                        smooth: true
+                                        fillMode: Image.PreserveAspectCrop
+                                        source: (miniWin.liveThumbRev > 0 && miniWin.modelData.windowId)
+                                                ? ("image://windowthumb/" + miniWin.modelData.windowId + "?rev=" + miniWin.liveThumbRev + "_" + miniWin.liveThumbEpoch)
+                                                : ""
+                                        visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                                    }
+
+                                    // Fallback Centered App Icon (when thumbnail unavailable)
+                                    Image {
+                                        anchors.centerIn: parent
+                                        anchors.verticalCenterOffset: 6
+                                        width: Math.max(20, Math.min(48, Math.round(Math.min(parent.width, parent.height) * 0.34)))
+                                        height: width
+                                        sourceSize.width: 96
+                                        sourceSize.height: 96
+                                        fillMode: Image.PreserveAspectFit
+                                        source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
+                                        visible: !miniThumbImg.visible
+                                    }
+
+                                    // Corner App Badge over Live Preview
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 6
+                                        width: Math.max(18, Math.min(26, Math.round(Math.min(parent.width, parent.height) * 0.18)))
+                                        height: width
+                                        radius: 6
+                                        z: 3
+                                        visible: miniThumbImg.visible && miniWin.width >= 72
+                                        color: root.isDark ? Qt.rgba(16/255, 16/255, 18/255, 0.78) : Qt.rgba(1, 1, 1, 0.84)
+                                        border.color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                                        border.width: 1
+
+                                        Image {
+                                            anchors.fill: parent
+                                            anchors.margins: 3
+                                            sourceSize.width: 48
+                                            sourceSize.height: 48
+                                            fillMode: Image.PreserveAspectFit
+                                            source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
+                                        }
+                                    }
+
+                                    // Hover-only OS close button (top-right, above live preview)
+                                    Rectangle {
+                                        id: miniCloseBtn
+                                        anchors.top: parent.top
+                                        anchors.right: parent.right
+                                        anchors.topMargin: 4
+                                        anchors.rightMargin: 4
+                                        width: 20
+                                        height: 20
+                                        radius: 10
+                                        z: 6
+                                        visible: miniWin.isHoveredWin && !miniWin.beingDragged && miniWin.modelData.windowId
+                                        color: miniCloseMouse.containsMouse ? "#DC2626" : "#EF4444"
+                                        border.color: Qt.rgba(1, 1, 1, miniCloseMouse.containsMouse ? 0.55 : 0.30)
+                                        border.width: 1
+
+                                        Canvas {
+                                            anchors.centerIn: parent
+                                            width: 9
+                                            height: 9
+                                            onPaint: {
+                                                var ctx = getContext("2d");
+                                                ctx.clearRect(0, 0, width, height);
+                                                ctx.strokeStyle = "#FFFFFF";
+                                                ctx.lineWidth = 1.7;
+                                                ctx.lineCap = "round";
+                                                ctx.beginPath();
+                                                ctx.moveTo(2, 2);
+                                                ctx.lineTo(7, 7);
+                                                ctx.moveTo(7, 2);
+                                                ctx.lineTo(2, 7);
+                                                ctx.stroke();
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: miniCloseMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: (mouse) => {
+                                                mouse.accepted = true;
+                                                if (typeof bridge !== "undefined" && bridge && miniWin.modelData.windowId) {
+                                                    bridge.closeWindow(miniWin.modelData.windowId);
+                                                }
                                             }
                                         }
                                     }
-                                    onCanceled: {
-                                        draggingWin = false;
-                                        root.cancelDrag();
+
+                                    // Mini-Window Drag Handle across Workspace Cards
+                                    MouseArea {
+                                        id: miniWinMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        preventStealing: true
+                                        cursorShape: root.dragKind === "window" ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                        property real pressRootX: 0
+                                        property real pressRootY: 0
+                                        property bool draggingWin: false
+
+                                        onPressed: (mouse) => {
+                                            mouse.accepted = true;
+                                            var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
+                                            pressRootX = pt.x;
+                                            pressRootY = pt.y;
+                                            draggingWin = false;
+                                        }
+                                        onPositionChanged: (mouse) => {
+                                            if (!(mouse.buttons & Qt.LeftButton)) return;
+                                            var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
+                                            if (!draggingWin && (Math.abs(pt.x - pressRootX) > 6 || Math.abs(pt.y - pressRootY) > 6)) {
+                                                draggingWin = true;
+                                                root.startWindowDrag(miniWin.modelData.windowId,
+                                                                     miniWin.modelData.title,
+                                                                     miniWin.modelData.iconName,
+                                                                     spaceCard.wsId,
+                                                                     pt.x, pt.y);
+                                            } else if (draggingWin) {
+                                                root.updateDragPosition(pt.x, pt.y);
+                                            }
+                                        }
+                                        onReleased: {
+                                            if (draggingWin) {
+                                                draggingWin = false;
+                                                root.finishDrag();
+                                            } else if (typeof bridge !== "undefined" && bridge) {
+                                                if (spaceCard.isCentered) {
+                                                    bridge.switchWorkspace(spaceCard.wsId);
+                                                    bridge.closeAllFlyouts();
+                                                } else {
+                                                    root.selectCarouselWorkspace(spaceCard.index);
+                                                }
+                                            }
+                                        }
+                                        onCanceled: {
+                                            draggingWin = false;
+                                            root.cancelDrag();
+                                        }
                                     }
                                 }
                             }

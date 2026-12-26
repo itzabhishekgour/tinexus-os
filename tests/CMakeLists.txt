@@ -119,6 +119,18 @@ target_link_libraries(unit_test_lock_key_state PRIVATE
 
 add_test(NAME unit_test_lock_key_state COMMAND unit_test_lock_key_state)
 
+add_executable(unit_test_overview_spread_layout
+    unit/test_overview_spread_layout.cpp
+)
+
+target_link_libraries(unit_test_overview_spread_layout PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_overview_spread_layout COMMAND unit_test_overview_spread_layout)
+
 add_executable(unit_test_attempt_limiter
     unit/test_attempt_limiter.cpp
 )

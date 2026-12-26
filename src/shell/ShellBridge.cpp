@@ -14,6 +14,7 @@
 #include <common/AppId.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/OverviewSpreadLayout.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
@@ -3502,6 +3503,9 @@ void ShellBridge::rebuildWorkspaceCards() {
     const int cardCount = std::clamp(std::max({m_activeSpacesCount, m_activeWorkspaceId, 4}), 4, 9);
     const double outW = static_cast<double>(std::max(320, m_wsOutputW));
     const double outH = static_cast<double>(std::max(240, m_wsOutputH));
+    // Virtual stage aspect matches AppGridOverview card frame (16:10) for accurate non-overlapping spread math.
+    const double stageRefW = 1040.0;
+    const double stageRefH = 650.0;
     QVariantList cards;
 
     for (int wsId = 1; wsId <= cardCount; ++wsId) {
@@ -3510,24 +3514,40 @@ void ShellBridge::rebuildWorkspaceCards() {
         card[QStringLiteral("label")] = QStringLiteral("Desktop %1").arg(wsId);
         card[QStringLiteral("isCurrent")] = (m_activeWorkspaceId == wsId);
 
-        QVariantList wins;
+        QVariantList rawWins;
+        std::vector<tinexus::common::overview::SpreadWindowInput> layoutInputs;
         for (const QVariant& v : m_workspaceWindowsRaw) {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
-            if (w.value(QStringLiteral("isMinimized")).toBool()) continue;
-            QVariantMap item = w;
-            const double rx = std::clamp(w.value(QStringLiteral("x")).toDouble() / outW, 0.02, 0.80);
-            const double ry = std::clamp(w.value(QStringLiteral("y")).toDouble() / outH, 0.05, 0.80);
-            const double rw = std::clamp(w.value(QStringLiteral("width")).toDouble() / outW, 0.16, 0.92);
-            const double rh = std::clamp(w.value(QStringLiteral("height")).toDouble() / outH, 0.16, 0.88);
-            item[QStringLiteral("normX")] = rx;
-            item[QStringLiteral("normY")] = ry;
-            item[QStringLiteral("normW")] = std::min(rw, 0.98 - rx);
-            item[QStringLiteral("normH")] = std::min(rh, 0.96 - ry);
+            // Include minimized windows so every open window remains accessible (last frame or icon).
+            rawWins.append(w);
+            layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
+                w.value(QStringLiteral("windowId")).toString().toULongLong(),
+                std::max(120.0, w.value(QStringLiteral("width")).toDouble()),
+                std::max(80.0, w.value(QStringLiteral("height")).toDouble())
+            });
+        }
+
+        const auto layout = tinexus::common::overview::compute_overview_spread_layout(
+            stageRefW, stageRefH, layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
+        const double contentH = std::max(stageRefH, layout.content_height);
+
+        QVariantList wins;
+        for (qsizetype i = 0; i < rawWins.size() && static_cast<size_t>(i) < layout.items.size(); ++i) {
+            QVariantMap item = rawWins[i].toMap();
+            const auto& slot = layout.items[static_cast<size_t>(i)];
+            item[QStringLiteral("normX")] = slot.x / stageRefW;
+            item[QStringLiteral("normY")] = slot.y / contentH;
+            item[QStringLiteral("normW")] = slot.w / stageRefW;
+            item[QStringLiteral("normH")] = slot.h / contentH;
+            item[QStringLiteral("normAspect")] = (item.value(QStringLiteral("width")).toDouble() / outW) /
+                                                 std::max(0.05, item.value(QStringLiteral("height")).toDouble() / outH);
             wins.append(item);
         }
         card[QStringLiteral("windows")] = wins;
         card[QStringLiteral("windowCount")] = wins.size();
+        card[QStringLiteral("spreadNeedsScroll")] = layout.needs_scroll;
+        card[QStringLiteral("spreadHeightRatio")] = contentH / stageRefH;
         cards.append(card);
     }
 

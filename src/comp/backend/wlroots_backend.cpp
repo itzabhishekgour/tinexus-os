@@ -3854,16 +3854,33 @@ private:
             win_h = gh + (has_ssd ? 30 : 0);
         }
         if (!root_surface || win_w <= 0 || win_h <= 0) return false;
-        const uint32_t cur_seq = root_surface->current.seq;
+        // Hash current.seq across root surface + all mapped subsurfaces so video playback
+        // updating only a child wl_subsurface always triggers thumbnail recapture.
+        struct SeqHashCtx {
+            uint64_t hash{14695981039346656037ull};
+            uint32_t count{0};
+        } seq_ctx;
+        wlr_surface_for_each_surface(root_surface,
+            [](struct wlr_surface* s, int /*sx*/, int /*sy*/, void* data) {
+                if (!s || !s->mapped) return;
+                auto* c = static_cast<SeqHashCtx*>(data);
+                c->hash ^= static_cast<uint64_t>(s->current.seq);
+                c->hash *= 1099511628211ull;
+                c->hash ^= static_cast<uint64_t>(s->current.width) << 32 | static_cast<uint64_t>(s->current.height);
+                c->hash *= 1099511628211ull;
+                ++c->count;
+            }, &seq_ctx);
+        const uint32_t cur_seq = static_cast<uint32_t>(seq_ctx.hash ^ (seq_ctx.hash >> 32) ^ seq_ctx.count);
         if (!force && slot_it != m_thumb_slots.end() &&
             slot_it->second.revision > 0 &&
             slot_it->second.last_surface_seq == cur_seq) {
-            // Surface buffer unchanged since last capture — skip readback completely.
+            // Entire surface+subsurface tree unchanged since last capture — skip readback.
             return false;
         }
 
-        constexpr int32_t kTargetMaxW = 384;
-        constexpr int32_t kTargetMaxH = 240;
+        // Match WindowThumbShm capacity (480x300) for sharper SHM/fallback previews at zero extra memory.
+        constexpr int32_t kTargetMaxW = static_cast<int32_t>(tinexus::common::shm::kMaxThumbW);
+        constexpr int32_t kTargetMaxH = static_cast<int32_t>(tinexus::common::shm::kMaxThumbH);
         double scale = std::min(static_cast<double>(kTargetMaxW) / static_cast<double>(win_w),
                                 static_cast<double>(kTargetMaxH) / static_cast<double>(win_h));
         if (scale > 1.0) scale = 1.0;
@@ -3912,6 +3929,27 @@ private:
                     ctx->items.push_back(it);
                 }, &collect_ctx);
         } else {
+            collect_ctx.origin_x = geom_x;
+            collect_ctx.origin_y = geom_y;
+            wlr_surface_for_each_surface(root_surface,
+                [](struct wlr_surface* s, int sx, int sy, void* data) {
+                    auto* ctx = static_cast<CollectCtx*>(data);
+                    if (!s || !s->buffer || !s->mapped) return;
+                    const int32_t dw = s->current.width > 0 ? s->current.width : s->buffer->base.width;
+                    const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
+                    if (dw <= 0 || dh <= 0) return;
+                    ThumbBufItem it{};
+                    it.buf = &s->buffer->base;
+                    it.lx = sx - ctx->origin_x;
+                    it.ly = sy - ctx->origin_y;
+                    it.dw = dw;
+                    it.dh = dh;
+                    it.opacity = 1.0f;
+                    ctx->items.push_back(it);
+                }, &collect_ctx);
+        }
+        if (collect_ctx.items.empty()) {
+            // Fallback: walk wl_surface tree directly (covers windows on disabled inactive workspace trees)
             collect_ctx.origin_x = geom_x;
             collect_ctx.origin_y = geom_y;
             wlr_surface_for_each_surface(root_surface,
@@ -4122,6 +4160,12 @@ private:
         }
 
         if (!captured) {
+            static uint32_t s_fail_logs = 0;
+            if (s_fail_logs < 8) {
+                ++s_fail_logs;
+                log::warn("[Thumb] Failed to read pixels for window {} ({}x{}, items={})",
+                          win_id, tw, th, collect_ctx.items.size());
+            }
             return false;
         }
 
@@ -5793,6 +5837,8 @@ private:
                 toplevel_set_fullscreen(w.get(), false);
             }
             if (w->workspace_id == target_workspace_id) return true;
+            // Capture the window's last valid frame BEFORE moving it into an inactive workspace tree.
+            capture_window_thumbnail(w.get(), true);
             const uint32_t prev_ws = w->workspace_id;
             w->workspace_id = target_workspace_id;
             w->restore_workspace_id = target_workspace_id;
@@ -5821,6 +5867,8 @@ private:
                 xwayland_set_fullscreen(xw.get(), false);
             }
             if (xw->workspace_id == target_workspace_id) return true;
+            // Capture the window's last valid frame BEFORE moving it into an inactive workspace tree.
+            capture_window_thumbnail(xw.get(), true);
             const uint32_t prev_ws = xw->workspace_id;
             xw->workspace_id = target_workspace_id;
             xw->restore_workspace_id = target_workspace_id;
