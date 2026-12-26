@@ -2,7 +2,7 @@
 #pragma once
 
 // ============================================================================
-// OverviewSpreadLayout.hpp — Non-Overlapping Spread / Exposé Layout Math
+// OverviewSpreadLayout.hpp — Non-Overlapping Spread Layout Math
 // ============================================================================
 // Pure deterministic layout shared by tinexus-shell (ShellBridge / QML) and
 // unit tests to arrange 1 to 10+ windows inside a workspace preview stage with

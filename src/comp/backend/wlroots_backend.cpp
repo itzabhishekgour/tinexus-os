@@ -6294,7 +6294,7 @@ private:
             const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
             const std::string ttl = raw_ttl[0] ? raw_ttl : aid;
             // Keep each window in its real Space (including Dedicated Fullscreen Spaces >= 100)
-            // so Overview renders every fullscreen app inside its own macOS-style space card.
+            // so Overview renders every fullscreen app inside its own dedicated space card.
             append_entry(reinterpret_cast<uint64_t>(w.get()), w->workspace_id, wx, wy, ww, wh,
                          m_active_toplevel == w.get(), is_min, w->is_fullscreen, aid, ttl);
         }
