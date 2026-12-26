@@ -784,7 +784,16 @@ EOF_TTYS0
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/etc/xdg/mimeapps.list 2>/dev/null || true
     cp -f /workspace/data/applications/mimeapps.list /mnt/rootfs/usr/share/applications/defaults.list 2>/dev/null || true
     chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
-    rm -f /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    if [ -f /workspace/data/apparmor/tinexus-firefox ]; then
+        mkdir -p /mnt/rootfs/etc/apparmor.d
+        cp -f /workspace/data/apparmor/tinexus-firefox /mnt/rootfs/etc/apparmor.d/tinexus-firefox
+        chmod 0644 /mnt/rootfs/etc/apparmor.d/tinexus-firefox
+    fi
+    if [ -f /workspace/data/sysctl/99-tinexus-userns.conf ]; then
+        mkdir -p /mnt/rootfs/etc/sysctl.d
+        cp -f /workspace/data/sysctl/99-tinexus-userns.conf /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+        chmod 0644 /mnt/rootfs/etc/sysctl.d/99-tinexus-userns.conf
+    fi
     if [ -f /mnt/rootfs/etc/environment ]; then
         sed -i '/^GLYCIN_NO_SANDBOX=/d' /mnt/rootfs/etc/environment 2>/dev/null || true
     fi

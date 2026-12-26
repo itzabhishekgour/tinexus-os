@@ -382,6 +382,7 @@ EOF_PIN
             udisks2 udiskie exfatprogs ntfs-3g \
             gvfs gvfs-backends gvfs-fuse mtp-tools \
             gnome-keyring libpam-gnome-keyring \
+            apparmor \
             firefox </dev/null
 
     # Verify native Mozilla Firefox package is installed (reject Ubuntu snap stub)
@@ -406,7 +407,7 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
@@ -729,7 +730,16 @@ EOF_SYSFF
 
     # Run ldconfig and refresh gdk-pixbuf/mime/icon/font caches inside rootfs
     info "Running ldconfig and cache refreshes inside rootfs chroot..."
-    rm -f "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+    if [ -f "$PROJECT_DIR/data/apparmor/tinexus-firefox" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/apparmor.d"
+        cp -f "$PROJECT_DIR/data/apparmor/tinexus-firefox" "$ROOTFS_DIR/etc/apparmor.d/tinexus-firefox"
+        chmod 0644 "$ROOTFS_DIR/etc/apparmor.d/tinexus-firefox"
+    fi
+    if [ -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" ]; then
+        mkdir -p "$ROOTFS_DIR/etc/sysctl.d"
+        cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+        chmod 0644 "$ROOTFS_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+    fi
     if [ -f "$ROOTFS_DIR/etc/environment" ]; then
         sed -i '/^GLYCIN_NO_SANDBOX=/d' "$ROOTFS_DIR/etc/environment" 2>/dev/null || true
     fi

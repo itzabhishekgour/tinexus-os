@@ -148,7 +148,7 @@ Version: ${VERSION}
 Section: base
 Priority: required
 Architecture: amd64
-Depends: dbus, udev, kmod, alsa-utils, libc6 (>= 2.38), libsystemd0, libudev1, libssl3t64
+Depends: dbus, udev, kmod, alsa-utils, apparmor, libc6 (>= 2.38), libsystemd0, libudev1, libssl3t64
 Breaks: tinexus-desktop (<< 0.1.0+0~)
 Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
@@ -266,6 +266,14 @@ if [ "$1" = "configure" ]; then
     if [ -d /var/lib/dhcp ]; then
         chmod 0755 /var/lib/dhcp >/dev/null 2>&1 || true
     fi
+    if [ -f /etc/apparmor.d/tinexus-firefox ] && [ -r /sys/module/apparmor/parameters/enabled ] && [ "$(cat /sys/module/apparmor/parameters/enabled)" = "Y" ]; then
+        if command -v apparmor_parser >/dev/null 2>&1; then
+            apparmor_parser -r -W /etc/apparmor.d/tinexus-firefox >/dev/null 2>&1 || true
+        fi
+    fi
+    if [ -f /etc/sysctl.d/99-tinexus-userns.conf ] && command -v sysctl >/dev/null 2>&1; then
+        sysctl -p /etc/sysctl.d/99-tinexus-userns.conf >/dev/null 2>&1 || true
+    fi
 fi
 exit 0
 EOF_POSTINST
@@ -307,11 +315,21 @@ mkdir -p "$CORE_DIR/etc/apt/preferences.d"
 cp -f "$PROJECT_DIR/data/apt/tinexus-no-snap" "$CORE_DIR/etc/apt/preferences.d/tinexus-no-snap"
 chmod 0644 "$CORE_DIR/etc/apt/preferences.d/tinexus-no-snap"
 
+mkdir -p "$CORE_DIR/etc/apparmor.d"
+cp -f "$PROJECT_DIR/data/apparmor/tinexus-firefox" "$CORE_DIR/etc/apparmor.d/tinexus-firefox"
+chmod 0644 "$CORE_DIR/etc/apparmor.d/tinexus-firefox"
+
+mkdir -p "$CORE_DIR/etc/sysctl.d"
+cp -f "$PROJECT_DIR/data/sysctl/99-tinexus-userns.conf" "$CORE_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+chmod 0644 "$CORE_DIR/etc/sysctl.d/99-tinexus-userns.conf"
+
 cat > "$CORE_DIR/DEBIAN/conffiles" << 'EOF_CONF'
 /etc/ld.so.conf.d/tinexus.conf
 /etc/modprobe.d/sof-priority.conf
 /etc/dbus-1/system.d/tinexus-logind.conf
 /etc/apt/preferences.d/tinexus-no-snap
+/etc/apparmor.d/tinexus-firefox
+/etc/sysctl.d/99-tinexus-userns.conf
 EOF_CONF
 
 stage_deb_copyright "tinexus-core" "$CORE_DIR"
