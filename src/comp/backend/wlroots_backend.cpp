@@ -2583,23 +2583,85 @@ public:
         return m_snap_preview_animating || m_splash_curtain_fading;
     }
 
-    bool is_live_preview_gpu_active() const noexcept override {
+    bool can_use_gpu_previews() const noexcept {
         return m_wlr_renderer &&
                wlr_renderer_is_gles2(m_wlr_renderer) &&
                BlurManager::instance().is_gles2_ready() &&
                !BlurManager::instance().is_software_gl() &&
-               !m_live_preview_sw_fallback;
+               !m_live_preview_sw_fallback &&
+               m_preview_shm_reader.is_open();
+    }
+
+    // Two-sided handshake: GPU path is only considered active once compositor has opened
+    // the SHM slot table AND shell has acknowledged switching to GPU preview mode.
+    bool is_live_preview_gpu_active() const noexcept override {
+        return can_use_gpu_previews() && m_preview_shell_acked_gpu;
+    }
+
+    void log_preview_mode_status(const char* reason) const noexcept {
+        const bool gpu_active = is_live_preview_gpu_active();
+        const bool shm_open = m_preview_shm_reader.is_open();
+        const bool sw_gl = BlurManager::instance().is_software_gl();
+        const std::string ren = BlurManager::instance().gl_renderer_string();
+        log::info("[PreviewMode] reason='{}' active_path={} shm_open={} shell_ack={} sw_gl={} sw_fallback={} hq_filter={} renderer='{}'",
+                  reason ? reason : "state",
+                  gpu_active ? "gpu" : "shm",
+                  shm_open,
+                  m_preview_shell_acked_gpu,
+                  sw_gl,
+                  m_live_preview_sw_fallback,
+                  m_preview_hq_filter,
+                  ren.empty() ? "pixman/none" : ren);
     }
 
     void set_preview_slots_shm_name(const std::string& shm_name) noexcept override {
         if (shm_name.empty()) return;
+        m_preview_shell_acked_gpu = false;
         if (m_preview_shm_reader.open(shm_name)) {
-            log::info("[LivePreview] Opened preview slot SHM '{}' (gpu_active={})",
-                      shm_name, is_live_preview_gpu_active());
+            log::info("[LivePreview] Opened preview slot SHM '{}' (can_use_gpu={})",
+                      shm_name, can_use_gpu_previews());
+            log_preview_mode_status("shm-opened");
             mark_all_outputs_overlay_dirty(true);
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_preview_mode_state(can_use_gpu_previews());
+            }
         } else {
             log::warn("[LivePreview] Failed to open preview slot SHM '{}'", shm_name);
+            log_preview_mode_status("shm-open-failed");
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_preview_mode_state(false);
+            }
         }
+        update_thumb_timer_state();
+    }
+
+    void on_preview_client_ack(bool live_gpu_active, uint32_t session_id) noexcept override {
+        (void)session_id;
+        m_preview_shell_acked_gpu = (live_gpu_active && can_use_gpu_previews());
+        log_preview_mode_status(live_gpu_active ? "shell-ack-gpu" : "shell-ack-shm");
+        update_thumb_timer_state();
+        mark_all_outputs_overlay_dirty(true);
+    }
+
+    void maybe_retry_gpu_preview_after_backoff(int64_t now_ms) noexcept {
+        if (!m_live_preview_sw_fallback || !m_preview_shm_reader.is_open()) return;
+        if (!m_wlr_renderer || !wlr_renderer_is_gles2(m_wlr_renderer) ||
+            !BlurManager::instance().is_gles2_ready() ||
+            BlurManager::instance().is_software_gl()) {
+            return;
+        }
+        if (now_ms < m_preview_retry_after_ms) return;
+        m_live_preview_sw_fallback = false;
+        m_preview_slow_frames = 0;
+        m_preview_fast_frames = 0;
+        m_preview_hq_filter = !BlurManager::instance().is_virtual_gl();
+        m_preview_shell_acked_gpu = false;
+        log::info("[PreviewMode] Backoff elapsed — retrying live GPU preview path (hq_filter={})",
+                  m_preview_hq_filter);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_preview_mode_state(can_use_gpu_previews());
+        }
+        update_thumb_timer_state();
     }
 
     static void send_surface_tree_frame_done(struct wlr_surface* root, const struct timespec* now) noexcept {
@@ -2621,19 +2683,48 @@ public:
 
         std::vector<tinexus::common::shm::PreviewSlotEntry> slots;
         bool active = false;
-        if (!m_preview_shm_reader.read_snapshot(slots, active) || !active || slots.empty()) {
+        float scene_w = 0.0f;
+        float scene_h = 0.0f;
+        if (!m_preview_shm_reader.read_snapshot(slots, active, &scene_w, &scene_h) || !active || slots.empty()) {
             return false;
         }
 
         const int64_t start_us = monotonic_us_now();
         const int64_t now_ms = monotonic_ms_now();
-        const float scale = (output->scale > 0.0f) ? output->scale : 1.0f;
+        const float out_scale = (output->scale > 0.0f) ? output->scale : 1.0f;
+        // Use the shell's published logical scene dimensions whenever available so scale
+        // transitions (100% -> 125% -> 200%) have zero-frame drift before the shell commits.
+        const float scale_x = (scene_w > 1.0f && dst_buffer->width > 0)
+            ? (static_cast<float>(dst_buffer->width) / scene_w) : out_scale;
+        const float scale_y = (scene_h > 1.0f && dst_buffer->height > 0)
+            ? (static_cast<float>(dst_buffer->height) / scene_h) : out_scale;
+        const float scale_r = 0.5f * (scale_x + scale_y);
+
+        // Multi-output guard: draw Overview/Alt+Tab preview slots strictly on the output
+        // that currently hosts the matching mapped layer surface so secondary monitors
+        // never display stray floating preview quads without chrome.
+        bool output_has_shell = false;
+        bool output_has_alttab = false;
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->layer_surface->surface || !lw->layer_surface->surface->mapped) {
+                continue;
+            }
+            if (lw->layer_surface->output != output) continue;
+            const char* ns = lw->layer_surface->wl_namespace;
+            if (!ns) continue;
+            if (strcmp(ns, "tinexus-shell") == 0) output_has_shell = true;
+            else if (strcmp(ns, "tinexus-alttab") == 0) output_has_alttab = true;
+        }
+        if (!output_has_shell && !output_has_alttab) {
+            return false;
+        }
 
         // Sort strictly ascending by z_order so front cards always draw over back cards.
         std::stable_sort(slots.begin(), slots.end(),
             [](const auto& a, const auto& b) { return a.z_order < b.z_order; });
 
         struct LiveBufItem {
+            struct wlr_texture* borrowed_tex{nullptr};
             struct wlr_buffer* buf{nullptr};
             int32_t lx{0};
             int32_t ly{0};
@@ -2663,10 +2754,14 @@ public:
                 if (w->state_machine.state() == WindowState::Minimized) return false;
                 out_root = w->toplevel->base->surface;
                 out_tree = w->scene_tree;
+                const int32_t surf_w = w->toplevel->base->surface->current.width;
+                const int32_t surf_h = w->toplevel->base->surface->current.height;
                 const int32_t gw = w->toplevel->base->current.geometry.width > 0
-                    ? w->toplevel->base->current.geometry.width : w->saved_width;
+                    ? w->toplevel->base->current.geometry.width
+                    : (surf_w > 0 ? surf_w : w->saved_width);
                 const int32_t gh = w->toplevel->base->current.geometry.height > 0
-                    ? w->toplevel->base->current.geometry.height : w->saved_height;
+                    ? w->toplevel->base->current.geometry.height
+                    : (surf_h > 0 ? surf_h : w->saved_height);
                 const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
                 out_w = gw + (has_ssd ? 2 : 0);
                 out_h = gh + (has_ssd ? 30 : 0);
@@ -2701,6 +2796,8 @@ public:
 
         for (const auto& slot : slots) {
             if (slot.window_id == 0 || slot.w <= 1.0f || slot.h <= 1.0f || slot.opacity <= 0.005f) continue;
+            const bool is_alttab_slot = (slot.flags & tinexus::common::shm::kPreviewSlotAltTab) != 0;
+            if (is_alttab_slot ? !output_has_alttab : !output_has_shell) continue;
 
             struct wlr_surface* root_surface = nullptr;
             struct wlr_scene_tree* scene_tree = nullptr;
@@ -2712,26 +2809,33 @@ public:
             LiveCollectCtx ctx{};
             if (scene_tree && scene_tree->node.enabled) {
                 int tree_lx = 0, tree_ly = 0;
-                wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly);
-                ctx.origin_x = tree_lx + gx;
-                ctx.origin_y = tree_ly + gy;
-                wlr_scene_node_for_each_buffer(&scene_tree->node,
-                    [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
-                        if (!sb || !sb->buffer) return;
-                        auto* c = static_cast<LiveCollectCtx*>(data);
-                        const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
-                        const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
-                        if (dw <= 0 || dh <= 0) return;
-                        LiveBufItem it{};
-                        it.buf = sb->buffer;
-                        it.lx = sx - c->origin_x;
-                        it.ly = sy - c->origin_y;
-                        it.dw = dw;
-                        it.dh = dh;
-                        it.src_box = sb->src_box;
-                        it.opacity = sb->opacity;
-                        c->items.push_back(it);
-                    }, &ctx);
+                // Only use wlr_scene_node_for_each_buffer coordinates when the node AND all
+                // ancestor workspace trees are enabled; otherwise fall back to wl_surface tree.
+                if (wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly)) {
+                    ctx.origin_x = tree_lx + gx;
+                    ctx.origin_y = tree_ly + gy;
+                    wlr_scene_node_for_each_buffer(&scene_tree->node,
+                        [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                            if (!sb || !sb->buffer) return;
+                            auto* c = static_cast<LiveCollectCtx*>(data);
+                            const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                            const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                            if (dw <= 0 || dh <= 0) return;
+                            LiveBufItem it{};
+                            if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                                ss && ss->surface) {
+                                it.borrowed_tex = wlr_surface_get_texture(ss->surface);
+                            }
+                            it.buf = sb->buffer;
+                            it.lx = sx - c->origin_x;
+                            it.ly = sy - c->origin_y;
+                            it.dw = dw;
+                            it.dh = dh;
+                            it.src_box = sb->src_box;
+                            it.opacity = sb->opacity;
+                            c->items.push_back(it);
+                        }, &ctx);
+                }
             }
             if (ctx.items.empty()) {
                 // Works even for windows living on disabled inactive workspace trees (video keeps playing!)
@@ -2745,7 +2849,10 @@ public:
                         const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
                         if (dw <= 0 || dh <= 0) return;
                         LiveBufItem it{};
-                        it.buf = &s->buffer->base;
+                        // Zero-copy: wlr_surface_get_texture() returns the uploaded GPU texture for
+                        // both wl_shm and DMA-BUF surfaces (including subsurfaces on inactive Spaces).
+                        it.borrowed_tex = wlr_surface_get_texture(s);
+                        it.buf = s->buffer->source ? s->buffer->source : &s->buffer->base;
                         it.lx = sx - c->origin_x;
                         it.ly = sy - c->origin_y;
                         it.dw = dw;
@@ -2754,17 +2861,41 @@ public:
                         c->items.push_back(it);
                     }, &ctx);
             }
-            if (ctx.items.empty()) continue;
+            if (ctx.items.empty()) {
+                continue;
+            }
+
+            // Use the actual collected surface/buffer bounding box so windows without
+            // explicit xdg_surface geometry (or with/without SSD frames) always fill the
+            // preview slot accurately with zero empty bottom/side strips.
+            int32_t bbox_x0 = ctx.items[0].lx;
+            int32_t bbox_y0 = ctx.items[0].ly;
+            int32_t bbox_x1 = ctx.items[0].lx + ctx.items[0].dw;
+            int32_t bbox_y1 = ctx.items[0].ly + ctx.items[0].dh;
+            for (size_t bi = 1; bi < ctx.items.size(); ++bi) {
+                bbox_x0 = std::min(bbox_x0, ctx.items[bi].lx);
+                bbox_y0 = std::min(bbox_y0, ctx.items[bi].ly);
+                bbox_x1 = std::max(bbox_x1, ctx.items[bi].lx + ctx.items[bi].dw);
+                bbox_y1 = std::max(bbox_y1, ctx.items[bi].ly + ctx.items[bi].dh);
+            }
+            if (bbox_x1 > bbox_x0 && bbox_y1 > bbox_y0) {
+                win_w = bbox_x1 - bbox_x0;
+                win_h = bbox_y1 - bbox_y0;
+                for (auto& it : ctx.items) {
+                    it.lx -= bbox_x0;
+                    it.ly -= bbox_y0;
+                }
+            }
 
             // Compute exact aspect-preserving mapping inside slot rect (logical -> framebuffer px)
-            const float slot_x = slot.x * scale;
-            const float slot_y = slot.y * scale;
-            const float slot_w = slot.w * scale;
-            const float slot_h = slot.h * scale;
-            const float clip_x = (slot.clip_w > 0.5f) ? (slot.clip_x * scale) : slot_x;
-            const float clip_y = (slot.clip_h > 0.5f) ? (slot.clip_y * scale) : slot_y;
-            const float clip_w = (slot.clip_w > 0.5f) ? (slot.clip_w * scale) : slot_w;
-            const float clip_h = (slot.clip_h > 0.5f) ? (slot.clip_h * scale) : slot_h;
+            const float slot_x = slot.x * scale_x;
+            const float slot_y = slot.y * scale_y;
+            const float slot_w = slot.w * scale_x;
+            const float slot_h = slot.h * scale_y;
+            const float clip_x = (slot.clip_w > 0.5f) ? (slot.clip_x * scale_x) : slot_x;
+            const float clip_y = (slot.clip_h > 0.5f) ? (slot.clip_y * scale_y) : slot_y;
+            const float clip_w = (slot.clip_w > 0.5f) ? (slot.clip_w * scale_x) : slot_w;
+            const float clip_h = (slot.clip_h > 0.5f) ? (slot.clip_h * scale_y) : slot_h;
 
             const bool is_crop = (slot.flags & tinexus::common::shm::kPreviewSlotAspectCrop) != 0;
             const float sx_scale = slot_w / static_cast<float>(win_w);
@@ -2783,45 +2914,64 @@ public:
             if (rx1 <= rx0 || ry1 <= ry0) continue;
 
             for (const auto& it : ctx.items) {
-                struct wlr_texture* tex = wlr_texture_from_buffer(renderer, it.buf);
-                if (!tex) continue;
+                struct wlr_texture* tex = it.borrowed_tex;
+                bool owns_tex = false;
+                if (!tex && it.buf) {
+                    tex = wlr_texture_from_buffer(renderer, it.buf);
+                    owns_tex = (tex != nullptr);
+                }
+                if (!tex) {
+                    continue;
+                }
+                if (!wlr_texture_is_gles2(tex)) {
+                    if (owns_tex) wlr_texture_destroy(tex);
+                    continue;
+                }
                 struct wlr_gles2_texture_attribs attribs{};
                 wlr_gles2_texture_get_attribs(tex, &attribs);
                 if (attribs.tex == 0) {
-                    wlr_texture_destroy(tex);
+                    if (owns_tex) wlr_texture_destroy(tex);
                     continue;
                 }
-                drawn_tex.push_back(tex);
+                if (owns_tex) {
+                    drawn_tex.push_back(tex);
+                }
 
                 BlurManager::PreviewQuadItem q{};
                 q.tex_id = attribs.tex;
                 q.tex_target = attribs.target;
-                q.dst_x = mapped_x + static_cast<float>(it.lx) * fit_scale;
-                q.dst_y = mapped_y + static_cast<float>(it.ly) * fit_scale;
-                q.dst_w = static_cast<float>(it.dw) * fit_scale;
-                q.dst_h = static_cast<float>(it.dh) * fit_scale;
+                q.dst_x = std::round(mapped_x + static_cast<float>(it.lx) * fit_scale);
+                q.dst_y = std::round(mapped_y + static_cast<float>(it.ly) * fit_scale);
+                q.dst_w = std::max(1.0f, std::round(static_cast<float>(it.dw) * fit_scale));
+                q.dst_h = std::max(1.0f, std::round(static_cast<float>(it.dh) * fit_scale));
                 q.uv_u0 = 0.0f;
                 q.uv_v0 = 0.0f;
                 q.uv_u1 = 1.0f;
                 q.uv_v1 = 1.0f;
-                if (it.src_box.width > 0.0 && it.src_box.height > 0.0 &&
-                    it.buf->width > 0 && it.buf->height > 0) {
-                    const float inv_w = 1.0f / static_cast<float>(it.buf->width);
-                    const float inv_h = 1.0f / static_cast<float>(it.buf->height);
+                const int32_t tex_w = static_cast<int32_t>(tex->width);
+                const int32_t tex_h = static_cast<int32_t>(tex->height);
+                q.src_w = static_cast<float>(tex_w > 0 ? tex_w : it.dw);
+                q.src_h = static_cast<float>(tex_h > 0 ? tex_h : it.dh);
+                if (it.src_box.width > 0.0 && it.src_box.height > 0.0 && tex_w > 0 && tex_h > 0) {
+                    const float inv_w = 1.0f / static_cast<float>(tex_w);
+                    const float inv_h = 1.0f / static_cast<float>(tex_h);
                     q.uv_u0 = static_cast<float>(it.src_box.x) * inv_w;
                     q.uv_v0 = static_cast<float>(it.src_box.y) * inv_h;
                     q.uv_u1 = static_cast<float>(it.src_box.x + it.src_box.width) * inv_w;
                     q.uv_v1 = static_cast<float>(it.src_box.y + it.src_box.height) * inv_h;
+                    q.src_w = static_cast<float>(it.src_box.width);
+                    q.src_h = static_cast<float>(it.src_box.height);
                 }
+                q.high_quality_filter = m_preview_hq_filter;
                 q.clip_x = static_cast<int32_t>(std::floor(rx0));
                 q.clip_y = static_cast<int32_t>(std::floor(ry0));
                 q.clip_w = static_cast<int32_t>(std::ceil(rx1 - rx0));
                 q.clip_h = static_cast<int32_t>(std::ceil(ry1 - ry0));
-                q.sdf_rect_x = slot_x;
-                q.sdf_rect_y = slot_y;
-                q.sdf_rect_w = slot_w;
-                q.sdf_rect_h = slot_h;
-                q.corner_radius = slot.corner_radius * scale;
+                q.sdf_rect_x = std::round(slot_x);
+                q.sdf_rect_y = std::round(slot_y);
+                q.sdf_rect_w = std::max(1.0f, std::round(slot_w));
+                q.sdf_rect_h = std::max(1.0f, std::round(slot_h));
+                q.corner_radius = slot.corner_radius * scale_r;
                 q.opacity = std::clamp(slot.opacity * it.opacity, 0.0f, 1.0f);
                 q.force_opaque = !attribs.has_alpha;
                 q.invert_y = false;
@@ -2829,10 +2979,14 @@ public:
                 any_drawn = true;
             }
 
-            // Send throttled frame_done to root + mapped subsurfaces so browser video keeps playing
-            // even while the window is covered or on an inactive workspace!
+            // Send throttled frame_done scaled to actual output refresh rate so browser video
+            // keeps playing even while covered or on an inactive workspace.
+            const int64_t frame_ms = (output->refresh > 0)
+                ? std::clamp<int64_t>(1000000 / output->refresh, 8, 33) : 16;
             const bool high_rate = (slot.flags & tinexus::common::shm::kPreviewSlotHighRate) != 0;
-            const int64_t min_fd_ms = high_rate ? 15 : 66;
+            const int64_t min_fd_ms = high_rate
+                ? std::clamp<int64_t>(frame_ms, 15, 33)
+                : std::clamp<int64_t>(frame_ms * 4, 66, 133);
             auto fd_it = m_preview_last_frame_done_ms.find(slot.window_id);
             if (fd_it == m_preview_last_frame_done_ms.end() || (now_ms - fd_it->second) >= min_fd_ms) {
                 send_surface_tree_frame_done(root_surface, &now);
@@ -2845,17 +2999,42 @@ public:
             if (t) wlr_texture_destroy(t);
         }
 
+        // Adaptive budget relative to the active output's actual refresh interval (no laptop tuning).
+        const int64_t interval_us = (output->refresh > 0)
+            ? std::clamp<int64_t>(1000000000LL / output->refresh, 4000, 33333) : 16666;
+        const int64_t filter_stepdown_us = (interval_us * 35) / 100;
+        const int64_t fallback_budget_us = (interval_us * 50) / 100;
         const int64_t elapsed_us = monotonic_us_now() - start_us;
-        if (ok && elapsed_us > 16000) {
-            if (++m_preview_slow_frames >= 6 && !m_live_preview_sw_fallback) {
+        if (ok && elapsed_us > fallback_budget_us) {
+            m_preview_fast_frames = 0;
+            if (m_preview_hq_filter) {
+                m_preview_hq_filter = false;
+                log::info("[PreviewMode] Stepping down preview filter to fast 4-tap ({} us > {} us budget)",
+                          elapsed_us, filter_stepdown_us);
+            } else if (++m_preview_slow_frames >= 6 && !m_live_preview_sw_fallback) {
                 m_live_preview_sw_fallback = true;
-                log::warn("[LivePreview] Sustained slow GPU preview pass ({} us) — falling back to SHM thumbnails", elapsed_us);
+                m_preview_shell_acked_gpu = false;
+                const int64_t backoff_ms = std::min<int64_t>(
+                    120000, 10000LL << std::min<uint32_t>(m_preview_backoff_exp, 4));
+                m_preview_backoff_exp = std::min<uint32_t>(m_preview_backoff_exp + 1, 4);
+                m_preview_retry_after_ms = now_ms + backoff_ms;
+                log::warn("[PreviewMode] Sustained slow GPU preview pass ({} us > {} us) — SHM fallback with {} ms retry backoff",
+                          elapsed_us, fallback_budget_us, backoff_ms);
                 if (TinexusServer::instance()) {
                     TinexusServer::instance()->notify_preview_mode_state(false);
                 }
+                update_thumb_timer_state();
             }
-        } else {
+        } else if (ok) {
             m_preview_slow_frames = 0;
+            if (++m_preview_fast_frames >= 120) {
+                m_preview_fast_frames = 0;
+                m_preview_backoff_exp = 0;
+                if (!m_preview_hq_filter && !BlurManager::instance().is_virtual_gl() &&
+                    elapsed_us < filter_stepdown_us / 2) {
+                    m_preview_hq_filter = true;
+                }
+            }
         }
         return ok;
     }
@@ -3406,8 +3585,15 @@ private:
     tinexus::common::shm::WindowThumbShmWriter m_thumb_shm;
     tinexus::common::shm::WindowPreviewShmReader m_preview_shm_reader;
     std::unordered_map<uint64_t, int64_t> m_preview_last_frame_done_ms;
+    bool m_preview_shell_acked_gpu{false};
     bool m_live_preview_sw_fallback{false};
+    bool m_preview_hq_filter{true};
+    bool m_preview_timer_was_active{false};
+    bool m_preview_timer_was_alttab{false};
     uint32_t m_preview_slow_frames{0};
+    uint32_t m_preview_fast_frames{0};
+    uint32_t m_preview_backoff_exp{0};
+    int64_t m_preview_retry_after_ms{0};
     std::unordered_map<uint64_t, ThumbSlotEntry> m_thumb_slots;
     std::array<uint64_t, tinexus::common::shm::kMaxThumbSlots> m_thumb_slot_owners{};
     struct wlr_buffer* m_thumb_scratch_buf{nullptr};
@@ -3555,14 +3741,25 @@ private:
     void update_thumb_timer_state() noexcept {
         if (!m_thumb_timer) return;
         if (m_shutting_down || m_is_locked) {
+            m_preview_timer_was_active = false;
+            m_preview_timer_was_alttab = false;
             wl_event_source_timer_update(m_thumb_timer, 0);
             return;
         }
-        if (!m_alttab_snapshot.empty()) {
+        const bool want_alttab = !m_alttab_snapshot.empty();
+        const bool want_overview = !want_alttab && m_shell_appgrid_blur_active;
+        const bool want_active = want_alttab || want_overview;
+        if (want_active && (!m_preview_timer_was_active || m_preview_timer_was_alttab != want_alttab)) {
+            log_preview_mode_status(want_alttab ? "alttab-open" : "overview-open");
+        }
+        m_preview_timer_was_active = want_active;
+        m_preview_timer_was_alttab = want_alttab;
+
+        if (want_alttab) {
             wl_event_source_timer_update(
                 m_thumb_timer,
                 is_live_preview_gpu_active() ? 33 : (m_thumb_slow_mode ? 1000 : 66));
-        } else if (m_shell_appgrid_blur_active) {
+        } else if (want_overview) {
             wl_event_source_timer_update(m_thumb_timer, is_live_preview_gpu_active() ? 33 : 250);
         } else {
             wl_event_source_timer_update(m_thumb_timer, 0);
@@ -3580,6 +3777,7 @@ private:
             return 0;
         }
         if (!self->m_alttab_snapshot.empty()) {
+            self->maybe_retry_gpu_preview_after_backoff(monotonic_ms_now());
             if (self->is_live_preview_gpu_active()) {
                 self->mark_all_outputs_overlay_dirty(true);
             } else {
@@ -3589,10 +3787,10 @@ private:
                 }
             }
         } else if (self->m_shell_appgrid_blur_active) {
+            self->maybe_retry_gpu_preview_after_backoff(monotonic_ms_now());
             if (self->is_live_preview_gpu_active()) {
                 self->mark_all_outputs_overlay_dirty(true);
-            }
-            if (self->capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
+            } else if (self->capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
                 TinexusServer::instance()->notify_workspace_windows_state();
             }
         }
@@ -4118,10 +4316,14 @@ private:
             }
             root_surface = w->toplevel->base->surface;
             scene_tree = w->scene_tree;
+            const int32_t surf_w = root_surface->current.width;
+            const int32_t surf_h = root_surface->current.height;
             const int32_t gw = w->toplevel->base->current.geometry.width > 0
-                ? w->toplevel->base->current.geometry.width : w->saved_width;
+                ? w->toplevel->base->current.geometry.width
+                : (surf_w > 0 ? surf_w : w->saved_width);
             const int32_t gh = w->toplevel->base->current.geometry.height > 0
-                ? w->toplevel->base->current.geometry.height : w->saved_height;
+                ? w->toplevel->base->current.geometry.height
+                : (surf_h > 0 ? surf_h : w->saved_height);
             const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
             win_w = gw + (has_ssd ? 2 : 0);
             win_h = gh + (has_ssd ? 30 : 0);
@@ -4144,6 +4346,17 @@ private:
             win_h = gh + (has_ssd ? 30 : 0);
         }
         if (!root_surface || win_w <= 0 || win_h <= 0) return false;
+        // On SHM/Pixman fallback ticks while Overview/Alt+Tab is open, keep sending
+        // throttled frame_done so inactive-workspace video clients keep rendering.
+        if (!force && !is_live_preview_gpu_active() && (m_shell_appgrid_blur_active || !m_alttab_snapshot.empty())) {
+            auto fd_it = m_preview_last_frame_done_ms.find(win_id);
+            if (fd_it == m_preview_last_frame_done_ms.end() || (now_ms - fd_it->second) >= 66) {
+                struct timespec ts{};
+                clock_gettime(CLOCK_MONOTONIC, &ts);
+                send_surface_tree_frame_done(root_surface, &ts);
+                m_preview_last_frame_done_ms[win_id] = now_ms;
+            }
+        }
         // Hash current.seq across root surface + all mapped subsurfaces so video playback
         // updating only a child wl_subsurface always triggers thumbnail recapture.
         struct SeqHashCtx {
@@ -4197,27 +4410,30 @@ private:
 
         if (scene_tree && scene_tree->node.enabled) {
             int tree_lx = 0, tree_ly = 0;
-            wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly);
-            collect_ctx.origin_x = tree_lx + geom_x;
-            collect_ctx.origin_y = tree_ly + geom_y;
-            wlr_scene_node_for_each_buffer(&scene_tree->node,
-                [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
-                    auto* ctx = static_cast<CollectCtx*>(data);
-                    if (!sb || !sb->buffer) return;
-                    const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
-                    const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
-                    if (dw <= 0 || dh <= 0) return;
-                    ThumbBufItem it{};
-                    it.buf = sb->buffer;
-                    it.lx = sx - ctx->origin_x;
-                    it.ly = sy - ctx->origin_y;
-                    it.dw = dw;
-                    it.dh = dh;
-                    it.src_box = sb->src_box;
-                    it.transform = sb->transform;
-                    it.opacity = sb->opacity;
-                    ctx->items.push_back(it);
-                }, &collect_ctx);
+            // Check bool return: false means an ancestor workspace tree is disabled, so layout
+            // coordinates are unreliable; fall through cleanly to wlr_surface_for_each_surface.
+            if (wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly)) {
+                collect_ctx.origin_x = tree_lx + geom_x;
+                collect_ctx.origin_y = tree_ly + geom_y;
+                wlr_scene_node_for_each_buffer(&scene_tree->node,
+                    [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                        auto* ctx = static_cast<CollectCtx*>(data);
+                        if (!sb || !sb->buffer) return;
+                        const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                        const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                        if (dw <= 0 || dh <= 0) return;
+                        ThumbBufItem it{};
+                        it.buf = sb->buffer;
+                        it.lx = sx - ctx->origin_x;
+                        it.ly = sy - ctx->origin_y;
+                        it.dw = dw;
+                        it.dh = dh;
+                        it.src_box = sb->src_box;
+                        it.transform = sb->transform;
+                        it.opacity = sb->opacity;
+                        ctx->items.push_back(it);
+                    }, &collect_ctx);
+            }
         } else {
             collect_ctx.origin_x = geom_x;
             collect_ctx.origin_y = geom_y;
@@ -11430,8 +11646,9 @@ private:
     void broadcast_lock_key_state() noexcept {
         const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
         if (!runtime_dir.empty()) {
+            // RuntimePaths::get_runtime_dir() already includes the "/tinexus" subdirectory.
             const std::filesystem::path json_path =
-                std::filesystem::path(runtime_dir) / "tinexus" / "lock-keys.json";
+                std::filesystem::path(runtime_dir) / "lock-keys.json";
             tinexus::common::lockkeys::write_runtime_lock_keys_json_atomic(
                 json_path, m_caps_locked, m_num_locked, m_has_numpad);
         }

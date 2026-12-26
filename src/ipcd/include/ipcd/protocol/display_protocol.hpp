@@ -33,7 +33,36 @@ enum class DisplayMessageType : uint16_t {
     LOCK_KEY_STATE_CHANGED     = 0x0088, // comp -> shell: Caps/Num/Scroll Lock LED state & numpad hint
     PREVIEW_SLOTS_SHM_INFO     = 0x0089, // shell -> comp: lock-free SHM live preview slot table name
     PREVIEW_MODE_STATE         = 0x008A, // comp -> shell: runtime live GPU vs SHM fallback state
+    PREVIEW_CLIENT_ACK         = 0x008B, // shell -> comp: confirms shell switched to matching preview mode
+
+    DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
+    DISPLAY_MSG_LAST           = PREVIEW_CLIENT_ACK,
 };
+
+[[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
+    return msg_type >= static_cast<uint16_t>(DisplayMessageType::DISPLAY_MSG_FIRST) &&
+           msg_type <= static_cast<uint16_t>(DisplayMessageType::DISPLAY_MSG_LAST);
+}
+
+static_assert(static_cast<uint16_t>(DisplayMessageType::DISPLAY_MSG_FIRST) <=
+              static_cast<uint16_t>(DisplayMessageType::DISPLAY_MSG_LAST),
+              "DisplayMessageType routing range inverted");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::LOCK_KEY_STATE_CHANGED)),
+              "LOCK_KEY_STATE_CHANGED must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::PREVIEW_SLOTS_SHM_INFO)),
+              "PREVIEW_SLOTS_SHM_INFO must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::PREVIEW_MODE_STATE)),
+              "PREVIEW_MODE_STATE must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::PREVIEW_CLIENT_ACK)),
+              "PREVIEW_CLIENT_ACK must be inside ipcd routed display range");
+
+struct __attribute__((packed)) PreviewAckPayload {
+    uint8_t  live_gpu_active;
+    uint8_t  reserved[3];
+    uint32_t session_id;
+};
+
+static_assert(sizeof(PreviewAckPayload) == 8, "PreviewAckPayload size mismatch");
 
 struct __attribute__((packed)) PreviewSlotsShmInfoPayload {
     char     shm_name[64];

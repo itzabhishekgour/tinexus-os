@@ -179,6 +179,8 @@ void main() {
 )GLSL";
 
 // Design (b) Live Preview SDF rounded-rect textured quad shaders (GLES2 1.00 portable)
+// Adaptive multi-tap box/tent downscale filter keeps text crisp on both 2D and OES
+// external textures (where glGenerateMipmap is unavailable in GLES2) at 100-200% scale.
 constexpr const char* kPreviewFrag2DSrc = R"GLSL(
 #version 100
 precision highp float;
@@ -188,6 +190,8 @@ uniform sampler2D u_tex;
 uniform vec4 u_uv_rect;      // u0, v0, u1, v1
 uniform vec2 u_rect_size;    // SDF outer card size in framebuffer px
 uniform vec2 u_local_offset; // Offset of this sub-quad inside SDF outer card
+uniform vec2 u_texel_step;   // UV step for adaptive downscale tent filter (0 = 1-tap)
+uniform float u_tap_mode;    // 0 = 1-tap bilinear, 1 = 4-tap box, 2 = 9-tap tent
 uniform float u_corner_radius;
 uniform float u_opacity;
 uniform float u_force_opaque;
@@ -195,7 +199,31 @@ uniform float u_invert_y;
 void main() {
     float ty = (u_invert_y > 0.5) ? (1.0 - v_uv.y) : v_uv.y;
     vec2 suv = mix(u_uv_rect.xy, u_uv_rect.zw, vec2(v_uv.x, ty));
-    vec4 texel = texture2D(u_tex, clamp(suv, vec2(0.0), vec2(1.0)));
+    vec2 uv_min = min(u_uv_rect.xy, u_uv_rect.zw);
+    vec2 uv_max = max(u_uv_rect.xy, u_uv_rect.zw);
+    vec4 texel;
+    if (u_tap_mode > 1.5) {
+        vec2 s = u_texel_step;
+        vec4 c = texture2D(u_tex, clamp(suv, uv_min, uv_max)) * 4.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0, -s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0,  s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x,  s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x,  s.y), uv_min, uv_max));
+        texel = c * (1.0 / 16.0);
+    } else if (u_tap_mode > 0.5) {
+        vec2 h = u_texel_step * 0.5;
+        vec4 c = texture2D(u_tex, clamp(suv + vec2(-h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-h.x,  h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x,  h.y), uv_min, uv_max));
+        texel = c * 0.25;
+    } else {
+        texel = texture2D(u_tex, clamp(suv, uv_min, uv_max));
+    }
     float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
     vec3 rgb = texel.rgb;
 
@@ -219,6 +247,8 @@ uniform samplerExternalOES u_tex;
 uniform vec4 u_uv_rect;
 uniform vec2 u_rect_size;
 uniform vec2 u_local_offset;
+uniform vec2 u_texel_step;
+uniform float u_tap_mode;
 uniform float u_corner_radius;
 uniform float u_opacity;
 uniform float u_force_opaque;
@@ -226,7 +256,31 @@ uniform float u_invert_y;
 void main() {
     float ty = (u_invert_y > 0.5) ? (1.0 - v_uv.y) : v_uv.y;
     vec2 suv = mix(u_uv_rect.xy, u_uv_rect.zw, vec2(v_uv.x, ty));
-    vec4 texel = texture2D(u_tex, clamp(suv, vec2(0.0), vec2(1.0)));
+    vec2 uv_min = min(u_uv_rect.xy, u_uv_rect.zw);
+    vec2 uv_max = max(u_uv_rect.xy, u_uv_rect.zw);
+    vec4 texel;
+    if (u_tap_mode > 1.5) {
+        vec2 s = u_texel_step;
+        vec4 c = texture2D(u_tex, clamp(suv, uv_min, uv_max)) * 4.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0, -s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0,  s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x,  s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x,  s.y), uv_min, uv_max));
+        texel = c * (1.0 / 16.0);
+    } else if (u_tap_mode > 0.5) {
+        vec2 h = u_texel_step * 0.5;
+        vec4 c = texture2D(u_tex, clamp(suv + vec2(-h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-h.x,  h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x,  h.y), uv_min, uv_max));
+        texel = c * 0.25;
+    } else {
+        texel = texture2D(u_tex, clamp(suv, uv_min, uv_max));
+    }
     float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
     vec3 rgb = texel.rgb;
 
@@ -371,6 +425,8 @@ struct ShaderProgram {
     GLint u_border_color{-1};
     GLint u_uv_rect{-1};
     GLint u_local_offset{-1};
+    GLint u_texel_step{-1};
+    GLint u_tap_mode{-1};
     GLint u_force_opaque{-1};
     GLint u_invert_y{-1};
 
@@ -419,6 +475,8 @@ struct ShaderProgram {
         u_border_color = glGetUniformLocation(p, "u_border_color");
         u_uv_rect = glGetUniformLocation(p, "u_uv_rect");
         u_local_offset = glGetUniformLocation(p, "u_local_offset");
+        u_texel_step = glGetUniformLocation(p, "u_texel_step");
+        u_tap_mode = glGetUniformLocation(p, "u_tap_mode");
         u_force_opaque = glGetUniformLocation(p, "u_force_opaque");
         u_invert_y = glGetUniformLocation(p, "u_invert_y");
         return true;
@@ -689,6 +747,8 @@ struct BlurManager::GLImpl {
     bool ready{false};
     bool has_oes_ext{false};
     bool is_software_gl{false};
+    bool is_virtual_gl{false};
+    std::string gl_renderer_name{};
 
     ShaderProgram prog_down_2d;
     ShaderProgram prog_down_oes;
@@ -1026,9 +1086,12 @@ bool BlurManager::init_gl(struct wlr_renderer* renderer) {
         m_gl->prog_preview_oes.build(kVertexShaderSrc, kPreviewFragOesSrc);
     }
 
-    // Runtime software GL detection (no hardware/machine-specific hardcoding)
+    // Runtime software & virtual GPU detection (no hardware/machine-specific hardcoding)
     m_gl->is_software_gl = false;
+    m_gl->is_virtual_gl = false;
+    m_gl->gl_renderer_name.clear();
     if (const char* gl_ren = reinterpret_cast<const char*>(glGetString(GL_RENDERER))) {
+        m_gl->gl_renderer_name = gl_ren;
         std::string low = tinexus::common::detail::lower_copy(gl_ren);
         if (low.find("llvmpipe") != std::string::npos ||
             low.find("softpipe") != std::string::npos ||
@@ -1037,7 +1100,15 @@ bool BlurManager::init_gl(struct wlr_renderer* renderer) {
             low.find("software") != std::string::npos) {
             m_gl->is_software_gl = true;
         }
-        log::info("[BlurManager] GL_RENDERER='{}' (software_gl={})", gl_ren, m_gl->is_software_gl);
+        if (m_gl->is_software_gl ||
+            low.find("virgl") != std::string::npos ||
+            low.find("svga") != std::string::npos ||
+            low.find("qxl") != std::string::npos ||
+            low.find("mesa offscreen") != std::string::npos) {
+            m_gl->is_virtual_gl = true;
+        }
+        log::info("[BlurManager] GL_RENDERER='{}' (software_gl={}, virtual_gl={})",
+                  gl_ren, m_gl->is_software_gl, m_gl->is_virtual_gl);
     }
 
     m_gl->renderer = renderer;
@@ -1058,6 +1129,14 @@ bool BlurManager::is_gles2_ready() const noexcept {
 
 bool BlurManager::is_software_gl() const noexcept {
     return !m_gl || !m_gl->ready || m_gl->is_software_gl;
+}
+
+bool BlurManager::is_virtual_gl() const noexcept {
+    return !m_gl || !m_gl->ready || m_gl->is_virtual_gl;
+}
+
+std::string BlurManager::gl_renderer_string() const {
+    return m_gl ? m_gl->gl_renderer_name : std::string{};
 }
 
 bool BlurManager::composite_preview_quads(struct wlr_renderer* renderer,
@@ -1112,6 +1191,28 @@ bool BlurManager::composite_preview_quads(struct wlr_renderer* renderer,
         glUniform4f(prog.u_uv_rect, q.uv_u0, q.uv_v0, q.uv_u1, q.uv_v1);
         glUniform2f(prog.u_rect_size, q.sdf_rect_w, q.sdf_rect_h);
         glUniform2f(prog.u_local_offset, q.dst_x - q.sdf_rect_x, q.dst_y - q.sdf_rect_y);
+
+        // Adaptive downscale filter ratio based on actual source vs physical framebuffer pixels.
+        const float src_w = (q.src_w > 1.0f) ? q.src_w : q.dst_w;
+        const float src_h = (q.src_h > 1.0f) ? q.src_h : q.dst_h;
+        const float ratio = std::max(src_w / std::max(1.0f, q.dst_w), src_h / std::max(1.0f, q.dst_h));
+        const float uv_span_w = std::abs(q.uv_u1 - q.uv_u0);
+        const float uv_span_h = std::abs(q.uv_v1 - q.uv_v0);
+        float tap_mode = 0.0f;
+        float step_u = 0.0f;
+        float step_v = 0.0f;
+        if (q.high_quality_filter && !m_gl->is_virtual_gl && ratio > 1.75f) {
+            tap_mode = 2.0f; // 9-tap tent filter (crisp downscale for high ratios, e.g. 1920 -> 300px)
+            step_u = (uv_span_w / std::max(1.0f, q.dst_w)) * 0.45f;
+            step_v = (uv_span_h / std::max(1.0f, q.dst_h)) * 0.45f;
+        } else if (ratio > 1.25f) {
+            tap_mode = 1.0f; // 4-tap box filter (balanced quality on all GPUs incl. virtual)
+            step_u = (uv_span_w / std::max(1.0f, q.dst_w)) * 0.40f;
+            step_v = (uv_span_h / std::max(1.0f, q.dst_h)) * 0.40f;
+        }
+        if (prog.u_texel_step >= 0) glUniform2f(prog.u_texel_step, step_u, step_v);
+        if (prog.u_tap_mode >= 0) glUniform1f(prog.u_tap_mode, tap_mode);
+
         glUniform1f(prog.u_corner_radius, q.corner_radius);
         glUniform1f(prog.u_opacity, q.opacity);
         glUniform1f(prog.u_force_opaque, q.force_opaque ? 1.0f : 0.0f);
@@ -1140,6 +1241,11 @@ bool BlurManager::composite_preview_quads(struct wlr_renderer* renderer,
             glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat), verts + 4);
         }
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        const GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            log::error("[BlurManager] composite_preview_quads GL error=0x{:x} prog={} tex={} tgt=0x{:x}",
+                       err, prog.id, q.tex_id, q.tex_target);
+        }
         glDisableVertexAttribArray(0);
         glDisableVertexAttribArray(1);
         if (prog.a_local_px >= 0) {

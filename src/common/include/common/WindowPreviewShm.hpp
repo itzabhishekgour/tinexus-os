@@ -25,7 +25,7 @@
 namespace tinexus::common::shm {
 
 inline constexpr uint32_t kPreviewSlotsMagic = 0x54585056u; // "TXPV"
-inline constexpr uint32_t kPreviewSlotsVersion = 1u;
+inline constexpr uint32_t kPreviewSlotsVersion = 2u;
 inline constexpr uint32_t kMaxPreviewSlots = 48u;
 
 enum PreviewSlotFlags : uint32_t {
@@ -61,6 +61,8 @@ struct alignas(64) WindowPreviewShmHeader {
     uint32_t slot_count{0};
     uint32_t active{0};
     uint64_t surface_pid{0};
+    float    scene_w{0.0f};
+    float    scene_h{0.0f};
     PreviewSlotEntry entries[kMaxPreviewSlots];
 };
 
@@ -101,6 +103,8 @@ public:
         m_hdr->slot_count = 0;
         m_hdr->active = 0;
         m_hdr->surface_pid = static_cast<uint64_t>(::getpid());
+        m_hdr->scene_w = 0.0f;
+        m_hdr->scene_h = 0.0f;
         for (uint32_t i = 0; i < kMaxPreviewSlots; ++i) {
             m_hdr->entries[i] = PreviewSlotEntry{};
         }
@@ -122,7 +126,8 @@ public:
     [[nodiscard]] bool is_open() const noexcept { return m_hdr != nullptr; }
     [[nodiscard]] const std::string& shm_name() const noexcept { return m_name; }
 
-    void publish(const PreviewSlotEntry* entries, uint32_t count, bool active) noexcept {
+    void publish(const PreviewSlotEntry* entries, uint32_t count, bool active,
+                 float scene_w = 0.0f, float scene_h = 0.0f) noexcept {
         if (!m_hdr) return;
         const uint32_t clamped = std::min(count, kMaxPreviewSlots);
         const uint64_t cur = m_hdr->seq.load(std::memory_order_relaxed);
@@ -131,6 +136,8 @@ public:
 
         m_hdr->active = (active && clamped > 0) ? 1u : 0u;
         m_hdr->slot_count = clamped;
+        m_hdr->scene_w = scene_w;
+        m_hdr->scene_h = scene_h;
         if (clamped > 0 && entries) {
             std::memcpy(m_hdr->entries, entries, static_cast<size_t>(clamped) * sizeof(PreviewSlotEntry));
         }
@@ -187,9 +194,12 @@ public:
 
     [[nodiscard]] bool is_open() const noexcept { return m_hdr != nullptr; }
 
-    bool read_snapshot(std::vector<PreviewSlotEntry>& out_slots, bool& out_active) const noexcept {
+    bool read_snapshot(std::vector<PreviewSlotEntry>& out_slots, bool& out_active,
+                       float* out_scene_w = nullptr, float* out_scene_h = nullptr) const noexcept {
         out_slots.clear();
         out_active = false;
+        if (out_scene_w) *out_scene_w = 0.0f;
+        if (out_scene_h) *out_scene_h = 0.0f;
         if (!m_hdr) return false;
         if (m_hdr->magic != kPreviewSlotsMagic || m_hdr->version != kPreviewSlotsVersion) {
             return false;
@@ -199,6 +209,8 @@ public:
             if (s1 & 1ull) continue;
             const bool active = (m_hdr->active != 0);
             const uint32_t count = std::min(m_hdr->slot_count, kMaxPreviewSlots);
+            const float sw = m_hdr->scene_w;
+            const float sh = m_hdr->scene_h;
             out_slots.resize(count);
             if (count > 0) {
                 std::memcpy(out_slots.data(), m_hdr->entries,
@@ -208,6 +220,8 @@ public:
             const uint64_t s2 = m_hdr->seq.load(std::memory_order_acquire);
             if (s1 == s2 && !(s2 & 1ull)) {
                 out_active = active && count > 0;
+                if (out_scene_w) *out_scene_w = sw;
+                if (out_scene_h) *out_scene_h = sh;
                 return true;
             }
         }

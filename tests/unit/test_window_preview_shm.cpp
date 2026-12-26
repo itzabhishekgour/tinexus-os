@@ -44,13 +44,15 @@ int main() {
     items[1].z_order = 20;
     items[1].flags = kPreviewSlotAspectFit | kPreviewSlotAltTab | kPreviewSlotHighRate;
 
-    writer.publish(items, 2, true);
+    writer.publish(items, 2, true, 1024.0f, 576.0f);
 
     std::vector<PreviewSlotEntry> read_back;
     bool active = false;
-    CHECK(reader.read_snapshot(read_back, active));
+    float sw = 0.0f, sh = 0.0f;
+    CHECK(reader.read_snapshot(read_back, active, &sw, &sh));
     CHECK(active);
     CHECK(read_back.size() == 2);
+    CHECK(sw == 1024.0f && sh == 576.0f);
     CHECK(read_back[0].window_id == 42);
     CHECK(read_back[0].z_order == 10);
     CHECK(read_back[1].window_id == 99);

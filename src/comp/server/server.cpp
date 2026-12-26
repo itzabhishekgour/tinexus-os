@@ -836,7 +836,8 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
-                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO)
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_CLIENT_ACK)
             };
             
             for (uint16_t t : sub_types) {
@@ -1049,7 +1050,14 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         std::memcpy(safe_name, p->shm_name, sizeof(p->shm_name));
         if (m_backend && safe_name[0] != '\0') {
             m_backend->set_preview_slots_shm_name(safe_name);
-            notify_preview_mode_state(m_backend->is_live_preview_gpu_active());
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::PREVIEW_CLIENT_ACK) &&
+        payload_len >= sizeof(PreviewAckPayload)) {
+        const auto* p = static_cast<const PreviewAckPayload*>(payload);
+        if (m_backend) {
+            m_backend->on_preview_client_ack(p->live_gpu_active != 0, p->session_id);
         }
         return;
     }

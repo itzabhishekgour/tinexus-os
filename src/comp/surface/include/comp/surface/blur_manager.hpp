@@ -132,12 +132,18 @@ public:
         float    sdf_rect_h{0.0f};
         float    corner_radius{0.0f};
         float    opacity{1.0f};
+        float    src_w{0.0f}; // Source buffer/region width for adaptive downscale filter
+        float    src_h{0.0f}; // Source buffer/region height for adaptive downscale filter
+        bool     high_quality_filter{true};
         bool     force_opaque{false};
         bool     invert_y{false};
     };
 
-    // Runtime check for software GL rasterizers (llvmpipe, softpipe, swrast, swiftshader).
+    // Runtime check for software GL rasterizers (llvmpipe, softpipe, swrast, swiftshader)
+    // and virtualized GPUs (virgl, svga, llvmpipe) that benefit from lighter filtering.
     [[nodiscard]] bool is_software_gl() const noexcept;
+    [[nodiscard]] bool is_virtual_gl() const noexcept;
+    [[nodiscard]] std::string gl_renderer_string() const;
 
     // Draws live window surface textures with SDF rounded-rect clipping & scissor bounds.
     bool composite_preview_quads(struct wlr_renderer* renderer,

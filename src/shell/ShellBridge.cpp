@@ -626,7 +626,13 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
                   (e.isAltTab ? tinexus::common::shm::kPreviewSlotAltTab
                               : tinexus::common::shm::kPreviewSlotOverview);
     }
-    m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0);
+    float pubSceneW = 0.0f;
+    float pubSceneH = 0.0f;
+    if (QQuickWindow* refWin = (altTabOpen && m_altTabWindow) ? m_altTabWindow.data() : m_shellWindow.data()) {
+        pubSceneW = static_cast<float>(refWin->width());
+        pubSceneH = static_cast<float>(refWin->height());
+    }
+    m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0, pubSceneW, pubSceneH);
 }
 
 void ShellBridge::setShellWindow(QQuickWindow* window) {
@@ -3575,11 +3581,20 @@ void ShellBridge::onIpcdReadyRead() {
             tinexus::ipcd::protocol::PreviewModePayload pld{};
             std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
             const bool nextGpu = (pld.live_gpu_active != 0);
-            if (m_livePreviewGpuActive != nextGpu) {
+            const bool changed = (m_livePreviewGpuActive != nextGpu);
+            if (changed) {
                 m_livePreviewGpuActive = nextGpu;
-                tinexus::log::info("[Shell] Preview mode updated: liveGpu={}", m_livePreviewGpuActive);
                 emit livePreviewGpuActiveChanged();
             }
+            tinexus::ipcd::protocol::PreviewAckPayload ack{};
+            ack.live_gpu_active = nextGpu ? 1u : 0u;
+            ack.session_id = static_cast<uint32_t>(::getpid());
+            sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_CLIENT_ACK),
+                         &ack, sizeof(ack));
+            tinexus::log::info("[PreviewMode] shell_using={} live_gpu_flag={} reason='{}'",
+                               m_livePreviewGpuActive ? "gpu" : "shm",
+                               nextGpu,
+                               changed ? "mode-switched" : "mode-confirmed");
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);

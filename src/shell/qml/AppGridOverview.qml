@@ -617,7 +617,7 @@ Item {
 
             readonly property int headerBandH: 26
             readonly property int cardMaxW: Math.round(width * 0.64)
-            readonly property int cardMaxH: Math.max(170, height - headerBandH - 22)
+            readonly property int cardMaxH: Math.max(48, height - headerBandH - 22)
             readonly property int cardW: Math.min(cardMaxW, Math.round(cardMaxH * 1.6))
             readonly property int cardH: Math.round(cardW * 0.625)
             readonly property int cardStride: Math.round(cardW * 0.94)
