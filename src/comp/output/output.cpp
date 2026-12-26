@@ -1009,15 +1009,26 @@ void TinexusOutput::frame() {
             }
             ov_ctx.drawn_textures.clear();
 
-            struct wlr_output_state out_state{};
-            wlr_output_state_init(&out_state);
-            wlr_output_state_set_buffer(&out_state, out_buffer);
-            if (wlr_output_commit_state(m_output, &out_state)) {
-                committed = true;
+            if (m_output->frame_pending) {
+                // Skip competing atomic commit while a page-flip is already in-flight (-EBUSY).
+                m_overlay_dirty = true;
+                wlr_output_schedule_frame(m_output);
             } else {
-                log::error("OutputManager: Composite frame commit failed on '{}' — falling back to scene commit", m_output->name);
+                struct wlr_output_state out_state{};
+                wlr_output_state_init(&out_state);
+                wlr_output_state_set_enabled(&out_state, true);
+                wlr_output_state_set_buffer(&out_state, out_buffer);
+                const bool test_ok = wlr_output_test_state(m_output, &out_state);
+                if (test_ok && wlr_output_commit_state(m_output, &out_state)) {
+                    committed = true;
+                } else {
+                    log::warn("OutputManager: Composite frame commit failed on '{}' (test_ok={}, pending={}, buf={}x{}, errno={}) — falling back to scene commit",
+                              m_output->name ? m_output->name : "unknown",
+                              test_ok, m_output->frame_pending,
+                              out_buffer->width, out_buffer->height, errno);
+                }
+                wlr_output_state_finish(&out_state);
             }
-            wlr_output_state_finish(&out_state);
             wlr_buffer_unlock(out_buffer);
 
             if (committed) {
@@ -1025,7 +1036,7 @@ void TinexusOutput::frame() {
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
                 }
-            } else {
+            } else if (!m_output->frame_pending) {
                 wlr_scene_output_commit(bd_scene_out, nullptr);
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
                 if (ov_scene_out) {

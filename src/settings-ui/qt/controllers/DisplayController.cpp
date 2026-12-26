@@ -511,7 +511,12 @@ void DisplayController::setProjectionMode(int mode) {
                      sizeof(msg.pld.preferred_external) - 1);
     }
 
-    sendIpcPacket(&msg, sizeof(msg));
+    const bool sent = sendIpcPacket(&msg, sizeof(msg));
+    if (!sent) {
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to change display mode"), true);
+        QTimer::singleShot(80, this, &DisplayController::refreshHardware);
+        return;
+    }
 
     static constexpr const char* kModeToast[] = {
         "Displays set to Extend",
@@ -633,7 +638,10 @@ void DisplayController::sendDisplayIpc(uint8_t flags) {
     msg.pld.flags = flags;
     msg.pld.night_light_temp = static_cast<uint16_t>(std::clamp(m_nightLightTemp, 2700, 6500));
 
-    sendIpcPacket(&msg, sizeof(msg));
+    const bool sent = sendIpcPacket(&msg, sizeof(msg));
+    if (!sent) {
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to apply display settings"), true);
+    }
 
     if ((flags & (DISPLAY_FLAG_MODE | DISPLAY_FLAG_SCALE | DISPLAY_FLAG_VRR)) != 0) {
         QTimer::singleShot(260, this, &DisplayController::refreshHardware);

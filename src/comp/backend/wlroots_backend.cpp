@@ -6,6 +6,7 @@
 #include "common/DBusNames.hpp"
 #include "common/DesktopEntryFilter.hpp"
 #include "common/DisplayUtils.hpp"
+#include "common/GraphicsProbe.hpp"
 #include "common/WindowThumbShm.hpp"
 #include "common/WindowPreviewShm.hpp"
 #include "comp/output/output.hpp"
@@ -486,6 +487,74 @@ public:
             const char* env_libseat = ::getenv("LIBSEAT_BACKEND");
             if (!env_libseat || env_libseat[0] == '\0') {
                 ::setenv("LIBSEAT_BACKEND", "logind", 0);
+            }
+        }
+
+        // Phase 1 GPU race fix (zero sleeps, never hangs boot):
+        // Early systemd hardware-probe can run before async PCI GPU drivers (e.g. nouveau,
+        // amdgpu, xe) register /dev/dri/card*. Re-enumerate ready real KMS cards right
+        // before wlr_backend_autocreate() so multi-GPU outputs are never dropped.
+        // Note: if a GPU appears *after* wlr_backend_autocreate(), wlroots cannot hot-add
+        // a new DRM fd to the running backend; the next session start picks it up.
+        if (!is_headless_backend && !is_explicit_nested_backend && active_tier < 4) {
+            const auto gpus = tinexus::hardware::GraphicsProbe::enumerate_gpus();
+            if (!gpus.empty()) {
+                std::vector<std::string> existing_list;
+                const char* cur_drm_env = ::getenv("WLR_DRM_DEVICES");
+                if (cur_drm_env && cur_drm_env[0] != '\0') {
+                    std::stringstream ss(cur_drm_env);
+                    std::string tok;
+                    while (std::getline(ss, tok, ':')) {
+                        if (!tok.empty() &&
+                            std::filesystem::exists(tok) &&
+                            std::find(existing_list.begin(), existing_list.end(), tok) == existing_list.end()) {
+                            existing_list.push_back(tok);
+                        }
+                    }
+                }
+                std::vector<std::string> merged = existing_list;
+                if (merged.empty()) {
+                    // Pick primary card using the same universal policy as GraphicsProbe::evaluate().
+                    const auto* primary = &gpus.front();
+                    for (const auto& g : gpus) {
+                        if (g.has_edp && (g.is_intel || g.is_amd)) { primary = &g; break; }
+                    }
+                    if (!primary->has_edp) {
+                        for (const auto& g : gpus) {
+                            if (g.has_edp) { primary = &g; break; }
+                        }
+                    }
+                    if (!primary->has_edp && !primary->display_connected) {
+                        for (const auto& g : gpus) {
+                            if (g.display_connected && (g.is_intel || g.is_amd)) { primary = &g; break; }
+                        }
+                        if (!primary->display_connected) {
+                            for (const auto& g : gpus) {
+                                if (g.display_connected) { primary = &g; break; }
+                            }
+                        }
+                    }
+                    if (!primary->card_path.empty()) {
+                        merged.push_back(primary->card_path);
+                    }
+                }
+                for (const auto& g : gpus) {
+                    if (!g.card_path.empty() &&
+                        std::filesystem::exists(g.card_path) &&
+                        std::find(merged.begin(), merged.end(), g.card_path) == merged.end()) {
+                        merged.push_back(g.card_path);
+                    }
+                }
+                if (!merged.empty() && merged != existing_list) {
+                    std::string joined;
+                    for (size_t i = 0; i < merged.size(); ++i) {
+                        if (i > 0) joined.push_back(':');
+                        joined += merged[i];
+                    }
+                    ::setenv("WLR_DRM_DEVICES", joined.c_str(), 1);
+                    log::info("[Backend] Refreshed WLR_DRM_DEVICES at startup: '{}' (was '{}')",
+                              joined, cur_drm_env ? cur_drm_env : "<unset>");
+                }
             }
         }
 
@@ -7854,6 +7923,7 @@ private:
                 wlr_scene_node_set_position(&ls->scene_tree->node, box.x, box.y);
             }
         }
+        update_lock_cover_geometry();
 
         if (fallback) {
             rearrange_layers(fallback);
@@ -11421,6 +11491,8 @@ private:
             output->set_composite_delegate(self);
 
             self->m_outputs.push_back(std::move(output));
+            // Decision 2: always cover hotplugged outputs immediately if locked.
+            self->update_lock_cover_geometry();
             if (self->m_outputs.size() >= 2 && self->m_projection_mode != 0) {
                 self->apply_display_projection(self->m_projection_mode, self->m_projection_external);
                 return;

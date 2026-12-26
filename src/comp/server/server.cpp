@@ -824,6 +824,7 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_RAISE_AND_FOCUS),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_SET_CONFIG),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_SET_PROJECTION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::LAUNCHER_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_RELOAD),
