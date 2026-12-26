@@ -134,6 +134,8 @@ class ShellBridge : public QObject {
     Q_PROPERTY(int alttabTotalCount READ alttabTotalCount NOTIFY alttabChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle NOTIFY appearanceChanged)
     Q_PROPERTY(bool livePreviewGpuActive READ livePreviewGpuActive NOTIFY livePreviewGpuActiveChanged)
+    Q_PROPERTY(bool identifyVisible READ identifyVisible NOTIFY identifyStateChanged)
+    Q_PROPERTY(QVariantList identifyEntries READ identifyEntries NOTIFY identifyStateChanged)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
@@ -144,6 +146,9 @@ public:
     void setIconProviders(TinexusIconProvider* shellIcons, tinexus::common::ui::AppIconProvider* appIcons);
     void setWindowThumbnailProvider(WindowThumbnailProvider* provider);
     void syncBlurRegion(const QRegion& region);
+    static QString readPrimaryOutputConnector();
+    bool identifyVisible() const { return m_identifyVisible; }
+    QVariantList identifyEntries() const { return m_identifyEntries; }
 
     // Getters
     QString currentTime() const { return m_currentTime; }
@@ -360,6 +365,7 @@ signals:
     void compositorBlurActiveChanged();
     void alttabChanged();
     void livePreviewGpuActiveChanged();
+    void identifyStateChanged();
     void timeChanged();
     void batteryChanged();
     void networkChanged();
@@ -580,6 +586,8 @@ private:
     std::vector<RegisteredPreview> m_previewItems;
     tinexus::common::shm::WindowPreviewShmWriter m_previewShmWriter;
     bool m_livePreviewGpuActive{false};
+    bool m_identifyVisible{false};
+    QVariantList m_identifyEntries;
     void hookPreviewWindowSync(QQuickWindow* window);
     void publishLivePreviewSlotsFromSync();
     void sendPreviewShmInfo();

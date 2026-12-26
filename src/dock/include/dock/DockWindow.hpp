@@ -8,6 +8,7 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QFileSystemWatcher>
 #include <QtQuick/QQuickWindow>
 #include <QtQml/QQmlApplicationEngine>
 
@@ -84,9 +85,11 @@ private:
     void setupMainWindowLayerShell();
     void setupTripwireWindow(QQmlApplicationEngine* engine);
     void applyExclusiveZone(int zone);
+    void syncPrimaryScreenAffinity();
 
     QQuickWindow* m_mainWindow{nullptr};
     QQuickWindow* m_tripwireWindow{nullptr};
+    QFileSystemWatcher m_outputsWatcher;
 
     bool m_autoHideEnabled{false};
     AutoHideState m_autoHideState{AutoHideState::Visible};

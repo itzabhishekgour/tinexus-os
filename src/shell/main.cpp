@@ -11,6 +11,10 @@
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QFontDatabase>
+#include <QtGui/QScreen>
+#include <QtCore/QFileSystemWatcher>
+#include <QtCore/QHash>
+#include <QtCore/QPointer>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlComponent>
 #include <QtQml/QQmlContext>
@@ -143,6 +147,18 @@ int main(int argc, char* argv[]) {
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
         auto* lsWin = LayerShellQt::Window::get(window);
         if (lsWin) {
+            const QString prefPrimary = tinexus::shell::ShellBridge::readPrimaryOutputConnector();
+            QScreen* primaryTarget = QGuiApplication::primaryScreen();
+            if (!prefPrimary.isEmpty()) {
+                for (QScreen* s : QGuiApplication::screens()) {
+                    if (s && s->name() == prefPrimary) { primaryTarget = s; break; }
+                }
+            }
+            if (primaryTarget) {
+                window->setScreen(primaryTarget);
+                lsWin->setScreen(primaryTarget);
+                lsWin->setWantsToBeOnActiveScreen(false);
+            }
             lsWin->setLayer(LayerShellQt::Window::LayerTop);
             lsWin->setAnchors(LayerShellQt::Window::Anchors::fromInt(LayerShellQt::Window::AnchorTop |
                                                                     LayerShellQt::Window::AnchorLeft |
@@ -453,6 +469,8 @@ int main(int argc, char* argv[]) {
                 lsAlt->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
                 lsAlt->setExclusiveZone(-1);
                 lsAlt->setScope(QStringLiteral("tinexus-alttab"));
+                // Decision 1: Alt+Tab opens on the screen with the pointer.
+                lsAlt->setWantsToBeOnActiveScreen(true);
             }
 #endif
             auto applyAltTabMask = [altWin, &bridge]() {
@@ -493,6 +511,181 @@ int main(int argc, char* argv[]) {
             delete altObj;
         }
     }
+
+    // Decision 1: Top bar on every screen; Overview covers every screen; Identify badges on every screen.
+    const QString secTopBarPath = QFileInfo(qmlPath).absolutePath() + QStringLiteral("/SecondaryTopBar.qml");
+    const QString secOverviewPath = QFileInfo(qmlPath).absolutePath() + QStringLiteral("/SecondaryOverviewWindow.qml");
+    const QString identifyPath = QFileInfo(qmlPath).absolutePath() + QStringLiteral("/DisplayIdentifyOverlay.qml");
+
+    struct ScreenExtras {
+        QPointer<QQuickWindow> topBar;
+        QPointer<QQuickWindow> overview;
+        QPointer<QQuickWindow> identify;
+    };
+    auto screenExtras = std::make_shared<QHash<QScreen*, ScreenExtras>>();
+
+    auto pickPrimaryScreen = [&]() -> QScreen* {
+        const QString pref = tinexus::shell::ShellBridge::readPrimaryOutputConnector();
+        if (!pref.isEmpty()) {
+            for (QScreen* s : QGuiApplication::screens()) {
+                if (s && s->name() == pref) return s;
+            }
+        }
+        return QGuiApplication::primaryScreen();
+    };
+
+    auto syncMultiScreenWindows = [&, screenExtras, secTopBarPath, secOverviewPath, identifyPath, pickPrimaryScreen]() {
+        QScreen* prim = pickPrimaryScreen();
+        if (window && prim && window->screen() != prim) {
+            window->setScreen(prim);
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+            if (auto* ls = LayerShellQt::Window::get(window)) {
+                ls->setScreen(prim);
+                ls->setWantsToBeOnActiveScreen(false);
+            }
+#endif
+        }
+
+        const QList<QScreen*> screens = QGuiApplication::screens();
+        // Remove destroyed/disconnected screens
+        for (auto it = screenExtras->begin(); it != screenExtras->end();) {
+            if (!screens.contains(it.key())) {
+                if (it->topBar) it->topBar->deleteLater();
+                if (it->overview) it->overview->deleteLater();
+                if (it->identify) it->identify->deleteLater();
+                it = screenExtras->erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        for (int i = 0; i < screens.size(); ++i) {
+            QScreen* scr = screens[i];
+            if (!scr) continue;
+            ScreenExtras& ex = (*screenExtras)[scr];
+            const bool isPrimary = (scr == prim);
+
+            // Identify badge on every screen (click-through)
+            if (!ex.identify && QFileInfo::exists(identifyPath)) {
+                QQmlComponent comp(&engine, QUrl::fromLocalFile(identifyPath));
+                QObject* obj = comp.create(engine.rootContext());
+                if (auto* iw = qobject_cast<QQuickWindow*>(obj)) {
+                    obj->setParent(&engine);
+                    iw->setScreen(scr);
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+                    if (auto* ls = LayerShellQt::Window::get(iw)) {
+                        ls->setScreen(scr);
+                        ls->setLayer(LayerShellQt::Window::LayerOverlay);
+                        ls->setExclusiveZone(-1);
+                        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+                        ls->setScope(QStringLiteral("tinexus-identify"));
+                    }
+#endif
+                    iw->setMask(QRegion()); // strictly click-through
+                    ex.identify = iw;
+                }
+            }
+            if (ex.identify) {
+                int badgeNum = i + 1;
+                bool badgePrim = isPrimary;
+                for (const QVariant& v : bridge.identifyEntries()) {
+                    const QVariantMap m = v.toMap();
+                    if (m.value(QStringLiteral("connector")).toString() == scr->name()) {
+                        badgeNum = m.value(QStringLiteral("index")).toInt();
+                        badgePrim = m.value(QStringLiteral("primary")).toBool();
+                        break;
+                    }
+                }
+                ex.identify->setProperty("badgeNumber", badgeNum);
+                ex.identify->setProperty("connectorName", scr->name());
+                ex.identify->setProperty("isPrimary", badgePrim);
+            }
+
+            if (isPrimary) {
+                if (ex.topBar) { ex.topBar->deleteLater(); ex.topBar = nullptr; }
+                if (ex.overview) { ex.overview->deleteLater(); ex.overview = nullptr; }
+                continue;
+            }
+
+            // Secondary TopBar
+            if (!ex.topBar && QFileInfo::exists(secTopBarPath)) {
+                QQmlComponent comp(&engine, QUrl::fromLocalFile(secTopBarPath));
+                QObject* obj = comp.create(engine.rootContext());
+                if (auto* tw = qobject_cast<QQuickWindow*>(obj)) {
+                    obj->setParent(&engine);
+                    tw->setScreen(scr);
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+                    if (auto* ls = LayerShellQt::Window::get(tw)) {
+                        ls->setScreen(scr);
+                        ls->setWantsToBeOnActiveScreen(false);
+                        ls->setLayer(LayerShellQt::Window::LayerTop);
+                        ls->setAnchors(LayerShellQt::Window::Anchors::fromInt(
+                            LayerShellQt::Window::AnchorTop |
+                            LayerShellQt::Window::AnchorLeft |
+                            LayerShellQt::Window::AnchorRight));
+                        ls->setExclusiveZone(32);
+                        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+                        ls->setScope(QStringLiteral("tinexus-shell-secondary"));
+                    }
+#endif
+                    tw->show();
+                    ex.topBar = tw;
+                }
+            }
+
+            // Secondary Overview cover
+            if (!ex.overview && QFileInfo::exists(secOverviewPath)) {
+                QQmlComponent comp(&engine, QUrl::fromLocalFile(secOverviewPath));
+                QObject* obj = comp.create(engine.rootContext());
+                if (auto* ow = qobject_cast<QQuickWindow*>(obj)) {
+                    obj->setParent(&engine);
+                    ow->setScreen(scr);
+                    ow->setProperty("outputLabel", scr->name());
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+                    if (auto* ls = LayerShellQt::Window::get(ow)) {
+                        ls->setScreen(scr);
+                        ls->setWantsToBeOnActiveScreen(false);
+                        ls->setLayer(LayerShellQt::Window::LayerOverlay);
+                        ls->setAnchors(LayerShellQt::Window::Anchors::fromInt(
+                            LayerShellQt::Window::AnchorTop |
+                            LayerShellQt::Window::AnchorBottom |
+                            LayerShellQt::Window::AnchorLeft |
+                            LayerShellQt::Window::AnchorRight));
+                        ls->setExclusiveZone(-1);
+                        ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+                        ls->setScope(QStringLiteral("tinexus-overview-secondary"));
+                    }
+#endif
+                    ex.overview = ow;
+                }
+            }
+        }
+    };
+
+    syncMultiScreenWindows();
+    QObject::connect(&app, &QGuiApplication::screenAdded, &engine, [syncMultiScreenWindows](QScreen*) {
+        syncMultiScreenWindows();
+    });
+    QObject::connect(&app, &QGuiApplication::screenRemoved, &engine, [syncMultiScreenWindows](QScreen*) {
+        syncMultiScreenWindows();
+    });
+    QObject::connect(&app, &QGuiApplication::primaryScreenChanged, &engine, [syncMultiScreenWindows](QScreen*) {
+        syncMultiScreenWindows();
+    });
+    QObject::connect(&bridge, &tinexus::shell::ShellBridge::identifyStateChanged, &engine, syncMultiScreenWindows);
+
+    // Watch compositor outputs telemetry so changing Primary Display moves TopBar dynamically.
+    const QString outputsPath = QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs");
+    QFileSystemWatcher outputsWatcher;
+    if (QFileInfo::exists(outputsPath)) {
+        outputsWatcher.addPath(outputsPath);
+    }
+    QObject::connect(&outputsWatcher, &QFileSystemWatcher::fileChanged, &engine, [&outputsWatcher, outputsPath, syncMultiScreenWindows]() {
+        if (QFileInfo::exists(outputsPath) && !outputsWatcher.files().contains(outputsPath)) {
+            outputsWatcher.addPath(outputsPath);
+        }
+        syncMultiScreenWindows();
+    });
 
     return app.exec();
 }

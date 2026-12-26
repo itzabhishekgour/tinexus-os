@@ -3345,7 +3345,8 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_IDENTIFY_STATE)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
@@ -3635,6 +3636,23 @@ void ShellBridge::onIpcdReadyRead() {
                                m_livePreviewGpuActive ? "gpu" : "shm",
                                nextGpu,
                                changed ? "mode-switched" : "mode-confirmed");
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_IDENTIFY_STATE) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::DisplayIdentifyStatePayload)) {
+            tinexus::ipcd::protocol::DisplayIdentifyStatePayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            m_identifyVisible = (pld.visible != 0);
+            m_identifyEntries.clear();
+            const uint8_t cnt = std::min<uint8_t>(pld.count, static_cast<uint8_t>(tinexus::ipcd::protocol::kMaxDisplayLayoutOutputs));
+            for (uint8_t i = 0; i < cnt; ++i) {
+                char safeConn[33]{};
+                std::memcpy(safeConn, pld.entries[i].connector, 32);
+                QVariantMap m;
+                m.insert(QStringLiteral("connector"), QString::fromUtf8(safeConn));
+                m.insert(QStringLiteral("index"), static_cast<int>(pld.entries[i].index));
+                m.insert(QStringLiteral("primary"), pld.entries[i].primary != 0);
+                m_identifyEntries.append(m);
+            }
+            emit identifyStateChanged();
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
@@ -3833,6 +3851,24 @@ void ShellBridge::rebuildWorkspaceCards() {
         m_workspaceCardsModel = cards;
         emit workspaceCardsChanged();
     }
+}
+
+QString ShellBridge::readPrimaryOutputConnector() {
+    const std::string path = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
+    std::ifstream ifs(path);
+    if (!ifs.is_open()) return {};
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (!line.starts_with("output|")) continue;
+        std::vector<std::string> cols;
+        std::stringstream ss(line);
+        std::string item;
+        while (std::getline(ss, item, '|')) cols.push_back(item);
+        if (cols.size() >= 14 && cols[13] == "1") {
+            return QString::fromStdString(cols[1]);
+        }
+    }
+    return {};
 }
 
 void ShellBridge::requestWorkspaceSnapshot() {
