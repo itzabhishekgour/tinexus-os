@@ -44,6 +44,7 @@ void SettingsBridge::initControllers() {
     connect(m_display.get(), &DisplayController::vrrEnabledChanged, this, &SettingsBridge::vrrEnabledChanged);
     connect(m_display.get(), &DisplayController::compositorInfoChanged, this, &SettingsBridge::compositorInfoChanged);
     connect(m_display.get(), &DisplayController::displayHardwareChanged, this, &SettingsBridge::displayHardwareChanged);
+    connect(m_display.get(), &DisplayController::confirmStateChanged, this, &SettingsBridge::displayConfirmStateChanged);
     connect(m_display.get(), &DisplayController::toastRequested, this, &SettingsBridge::toastNotification);
     connect(m_display.get(), &DisplayController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
 

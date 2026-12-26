@@ -32,6 +32,12 @@ class DisplayController : public QObject {
     Q_PROPERTY(bool isExternalSelected READ isExternalSelected NOTIFY displayHardwareChanged)
     Q_PROPERTY(int projectionMode READ projectionMode WRITE setProjectionMode NOTIFY displayHardwareChanged)
     Q_PROPERTY(bool currentDisplayEnabled READ currentDisplayEnabled NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int enabledDisplayCount READ enabledDisplayCount NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool currentDisplayPrimary READ currentDisplayPrimary NOTIFY displayHardwareChanged)
+    Q_PROPERTY(int currentDisplayTransform READ currentDisplayTransform NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool currentDisplayHasBrightness READ currentDisplayHasBrightness NOTIFY displayHardwareChanged)
+    Q_PROPERTY(bool pendingConfirm READ pendingConfirm NOTIFY confirmStateChanged)
+    Q_PROPERTY(int revertSecondsRemaining READ revertSecondsRemaining NOTIFY confirmStateChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayHardwareChanged)
     Q_PROPERTY(int currentResolutionIndex READ currentResolutionIndex WRITE setResolutionIndex NOTIFY displayHardwareChanged)
     Q_PROPERTY(QStringList availableRefreshRates READ availableRefreshRates NOTIFY displayHardwareChanged)
@@ -58,6 +64,12 @@ public:
     bool isExternalSelected() const { return m_isExternalSelected; }
     int projectionMode() const { return m_projectionMode; }
     bool currentDisplayEnabled() const { return m_currentDisplayEnabled; }
+    int enabledDisplayCount() const;
+    bool currentDisplayPrimary() const { return m_currentDisplayPrimary; }
+    int currentDisplayTransform() const { return m_currentDisplayTransform; }
+    bool currentDisplayHasBrightness() const { return !m_isExternalSelected; }
+    bool pendingConfirm() const { return m_pendingConfirm; }
+    int revertSecondsRemaining() const { return m_revertSecondsRemaining; }
     QStringList availableResolutions() const { return m_availableResolutions; }
     int currentResolutionIndex() const { return m_currentResolutionIndex; }
     QStringList availableRefreshRates() const { return m_availableRefreshRates; }
@@ -66,6 +78,15 @@ public:
 public slots:
     void selectDisplay(int index);
     void setProjectionMode(int mode);
+    void setSingleDisplayOnly(int index);
+    void setOutputEnabled(int index, bool enabled);
+    void setOutputPrimary(int index);
+    void setOutputTransform(int index, int transform);
+    void setOutputPosition(int index, int x, int y);
+    void applyFullLayout(bool requireConfirm = true);
+    void keepDisplayChanges();
+    void revertDisplayChanges();
+    void identifyDisplays();
     void setDisplayScaleIndex(int index);
     void setResolutionIndex(int index);
     void setRefreshIndex(int index);
@@ -87,6 +108,7 @@ signals:
     void vrrEnabledChanged();
     void compositorInfoChanged();
     void displayHardwareChanged();
+    void confirmStateChanged();
     void toastRequested(const QString& message, bool isError);
     void settingModified(const QString& key, const QVariant& value);
 
@@ -107,7 +129,12 @@ private:
         bool vrrSupported{false};
         bool vrrEnabled{false};
         bool isBuiltIn{true};
+        bool isPrimary{false};
         bool enabled{true};
+        int x{0};
+        int y{0};
+        int transform{0};
+        QString mirrorOf;
         int prefWidth{0};
         int prefHeight{0};
         int prefRefreshMhz{0};
@@ -138,6 +165,11 @@ private:
     bool m_isExternalSelected{false};
     int m_projectionMode{0};
     bool m_currentDisplayEnabled{true};
+    bool m_currentDisplayPrimary{true};
+    int m_currentDisplayTransform{0};
+    bool m_pendingConfirm{false};
+    int m_revertSecondsRemaining{0};
+    QTimer* m_confirmPollTimer{nullptr};
     std::vector<ModeInfo> m_modes;
     std::vector<std::pair<int, int>> m_uniqueResolutions;
     std::vector<int> m_availableRatesMhz;

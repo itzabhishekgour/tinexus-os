@@ -31,6 +31,12 @@ ScrollView {
     readonly property int activeDisplayIdx: (typeof bridge !== "undefined") ? bridge.selectedDisplayIndex : 0
     readonly property int curProjectionMode: (typeof bridge !== "undefined") ? bridge.projectionMode : 0
     readonly property bool curDisplayEnabled: (typeof bridge !== "undefined") ? bridge.currentDisplayEnabled : true
+    readonly property int curEnabledCount: (typeof bridge !== "undefined") ? bridge.enabledDisplayCount : 1
+    readonly property bool curDisplayPrimary: (typeof bridge !== "undefined") ? bridge.currentDisplayPrimary : true
+    readonly property int curDisplayTransform: (typeof bridge !== "undefined") ? bridge.currentDisplayTransform : 0
+    readonly property bool curHasBrightness: (typeof bridge !== "undefined") ? bridge.currentDisplayHasBrightness : true
+    readonly property bool curPendingConfirm: (typeof bridge !== "undefined") ? bridge.pendingDisplayConfirm : false
+    readonly property int curRevertSeconds: (typeof bridge !== "undefined") ? bridge.displayRevertSeconds : 0
     readonly property int curBrightness: (typeof bridge !== "undefined") ? bridge.brightness : 45
     readonly property bool curNightLight: (typeof bridge !== "undefined") ? bridge.nightLight : false
     readonly property int curNightTemp: (typeof bridge !== "undefined") ? bridge.nightLightTemp : 4000
@@ -50,6 +56,50 @@ ScrollView {
         spacing: 8
 
         readonly property int comboWidth: Math.max(136, Math.min(228, Math.round(width * 0.40)))
+
+        // ── Compositor-backed 15s Auto-Revert Confirmation Bar ────────────
+        Rectangle {
+            visible: root.curPendingConfirm
+            Layout.fillWidth: true
+            implicitHeight: 52
+            radius: 10
+            color: root.isDark ? Qt.rgba(78/255, 136/255, 235/255, 0.18) : Qt.rgba(78/255, 136/255, 235/255, 0.12)
+            border.color: root.acc.primary
+            border.width: 1
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 12
+                spacing: 10
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        text: "Keep these display settings?"
+                        color: root.pal.textPrimary
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "Reverting automatically in " + root.curRevertSeconds + " s"
+                        color: root.pal.textSecondary
+                        font.pixelSize: 11
+                    }
+                }
+
+                Button {
+                    text: "Revert"
+                    onClicked: if (typeof bridge !== "undefined") bridge.revertDisplayChanges()
+                }
+                Button {
+                    text: "Keep Changes"
+                    highlighted: true
+                    onClicked: if (typeof bridge !== "undefined") bridge.keepDisplayChanges()
+                }
+            }
+        }
 
         Item { height: 2 }
 
@@ -222,29 +272,81 @@ ScrollView {
                         }
                     }
 
+                    // Interactive Drag-to-Arrange Canvas (1 to N displays)
+                    MonitorArrangementCanvas {
+                        Layout.fillWidth: true
+                        height: 162
+                        displays: root.displayList
+                        selectedIndex: root.activeDisplayIdx
+                        projectionMode: root.curProjectionMode
+                        isDark: root.isDark
+                        acc: root.acc
+                        pal: root.pal
+                        onDisplaySelected: (idx) => {
+                            if (typeof bridge !== "undefined") bridge.selectDisplay(idx)
+                        }
+                        onDisplayMoved: (idx, lx, ly) => {
+                            if (typeof bridge !== "undefined") bridge.setOutputPosition(idx, lx, ly)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            text: root.curProjectionMode === 1
+                                  ? "Displays are mirrored (aspect ratio preserved)"
+                                  : "Drag displays to match your desk arrangement"
+                            color: root.pal.textSecondary
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Button {
+                            text: "Identify"
+                            font.pixelSize: 11
+                            implicitHeight: 26
+                            onClicked: if (typeof bridge !== "undefined") bridge.identifyDisplays()
+                        }
+                    }
+
                     Rectangle {
                         Layout.fillWidth: true
                         height: 1
                         color: root.pal.borderSubtle
                     }
 
-                    // Projection / Multiple Displays Mode Switcher
-                    RowLayout {
+                    // Dynamic Projection / Multiple Displays Mode Switcher (1 to N monitors)
+                    Flow {
                         Layout.fillWidth: true
                         spacing: 6
 
                         Repeater {
-                            model: [
-                                { mode: 0, label: "Extend",        icon: "projection-extend-symbolic" },
-                                { mode: 1, label: "Mirror",        icon: "projection-mirror-symbolic" },
-                                { mode: 2, label: "Second Only",   icon: "projection-external-only-symbolic" },
-                                { mode: 3, label: "Built-in Only", icon: "video-display-symbolic" }
-                            ]
+                            model: {
+                                const opts = [
+                                    { kind: "proj", mode: 0, label: "Extend", icon: "projection-extend-symbolic" },
+                                    { kind: "proj", mode: 1, label: "Mirror", icon: "projection-mirror-symbolic" }
+                                ];
+                                for (let i = 0; i < root.displayList.length; ++i) {
+                                    const d = root.displayList[i];
+                                    opts.push({
+                                        kind: "only",
+                                        idx: i,
+                                        label: "Only " + (d.connector || ("Display " + (i + 1))),
+                                        icon: d.isBuiltIn ? "video-display-symbolic" : "projection-external-only-symbolic"
+                                    });
+                                }
+                                return opts;
+                            }
 
                             delegate: Rectangle {
                                 id: projBtn
-                                readonly property bool active: root.curProjectionMode === modelData.mode
-                                Layout.fillWidth: true
+                                readonly property bool active: modelData.kind === "proj"
+                                                               ? (root.curProjectionMode === modelData.mode)
+                                                               : (root.curProjectionMode === 2 && root.displayList[modelData.idx] && root.displayList[modelData.idx].enabled !== false && root.curEnabledCount === 1)
+                                implicitWidth: Math.max(96, projRow.implicitWidth + 18)
                                 height: 30
                                 radius: 7
                                 color: active
@@ -258,8 +360,8 @@ ScrollView {
                                 }
 
                                 RowLayout {
+                                    id: projRow
                                     anchors.centerIn: parent
-                                    width: Math.min(implicitWidth, parent.width - 10)
                                     spacing: 5
 
                                     Image {
@@ -277,7 +379,6 @@ ScrollView {
                                         color: projBtn.active ? root.acc.btn_text : root.pal.textPrimary
                                         font.pixelSize: 11
                                         font.weight: projBtn.active ? Font.DemiBold : Font.Medium
-                                        elide: Text.ElideRight
                                         Layout.alignment: Qt.AlignVCenter
                                     }
                                 }
@@ -287,7 +388,14 @@ ScrollView {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (typeof bridge !== "undefined") bridge.setProjectionMode(modelData.mode)
+                                    onClicked: {
+                                        if (typeof bridge === "undefined") return;
+                                        if (modelData.kind === "proj") {
+                                            bridge.setProjectionMode(modelData.mode);
+                                        } else {
+                                            bridge.setSingleDisplayOnly(modelData.idx);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -369,9 +477,41 @@ ScrollView {
                 }
 
                 TinexusSettingRow {
+                    visible: root.displayList.length > 1
+                    title: "Use this display"
+                    subtitle: (root.curDisplayEnabled && root.curEnabledCount <= 1)
+                              ? "At least one display must stay enabled"
+                              : ("Enable or disable " + root.curConnector)
+                    showSeparator: true
+
+                    TinexusSwitch {
+                        checked: root.curDisplayEnabled
+                        enabled: !root.curDisplayEnabled || root.curEnabledCount > 1
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.setOutputEnabled(root.activeDisplayIdx, val)
+                        }
+                    }
+                }
+
+                TinexusSettingRow {
+                    visible: root.displayList.length > 1
+                    title: "Primary Display"
+                    subtitle: root.curDisplayPrimary
+                              ? "Dock and notifications appear on this screen"
+                              : "Use this display for dock and notifications"
+                    showSeparator: true
+
+                    Button {
+                        text: root.curDisplayPrimary ? "Primary" : "Make Primary"
+                        enabled: root.curDisplayEnabled && !root.curDisplayPrimary
+                        onClicked: if (typeof bridge !== "undefined") bridge.setOutputPrimary(root.activeDisplayIdx)
+                    }
+                }
+
+                TinexusSettingRow {
                     title: "Display Scaling"
                     subtitle: "Make text and interface elements larger"
-                    showSeparator: false
+                    showSeparator: true
 
                     TinexusComboBox {
                         width: pageColumn.comboWidth
@@ -380,6 +520,22 @@ ScrollView {
                         currentIndex: typeof bridge !== "undefined" ? bridge.displayScaleIndex : 0
                         onActivated: (index) => {
                             if (typeof bridge !== "undefined") bridge.setDisplayScaleIndex(index)
+                        }
+                    }
+                }
+
+                TinexusSettingRow {
+                    title: "Orientation"
+                    subtitle: "Rotate " + root.curConnector
+                    showSeparator: false
+
+                    TinexusComboBox {
+                        width: pageColumn.comboWidth
+                        enabled: root.curDisplayEnabled
+                        model: ["Landscape (0°)", "Portrait (90°)", "Landscape flipped (180°)", "Portrait flipped (270°)"]
+                        currentIndex: root.curDisplayTransform
+                        onActivated: (index) => {
+                            if (typeof bridge !== "undefined") bridge.setOutputTransform(root.activeDisplayIdx, index)
                         }
                     }
                 }
@@ -408,10 +564,11 @@ ScrollView {
                 anchors.fill: parent
                 spacing: 0
 
-                // Row 1: Screen Brightness
+                // Row 1: Screen Brightness (only controllable via backlight on built-in panel)
                 Item {
                     Layout.fillWidth: true
                     height: 38
+                    opacity: root.curHasBrightness ? 1.0 : 0.55
 
                     RowLayout {
                         anchors.fill: parent
@@ -420,7 +577,7 @@ ScrollView {
                         spacing: 12
 
                         Text {
-                            text: "Screen Brightness"
+                            text: root.curHasBrightness ? "Screen Brightness" : "Screen Brightness (external — use monitor buttons)"
                             color: root.pal.textPrimary
                             font.pixelSize: 13
                             font.weight: Font.Medium
@@ -448,6 +605,7 @@ ScrollView {
                                 Layout.preferredWidth: colorCard.sliderWidth
                                 from: 10
                                 to: 100
+                                enabled: root.curHasBrightness
                                 value: root.curBrightness
                                 onMoved: (val) => {
                                     if (typeof bridge !== "undefined") bridge.setBrightness(Math.round(val))
