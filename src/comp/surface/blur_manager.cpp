@@ -178,6 +178,123 @@ void main() {
 }
 )GLSL";
 
+// Design (b) Live Preview SDF rounded-rect textured quad shaders (GLES2 1.00 portable)
+// Adaptive multi-tap box/tent downscale filter keeps text crisp on both 2D and OES
+// external textures (where glGenerateMipmap is unavailable in GLES2) at 100-200% scale.
+constexpr const char* kPreviewFrag2DSrc = R"GLSL(
+#version 100
+precision highp float;
+varying vec2 v_uv;
+varying vec2 v_local_px;
+uniform sampler2D u_tex;
+uniform vec4 u_uv_rect;      // u0, v0, u1, v1
+uniform vec2 u_rect_size;    // SDF outer card size in framebuffer px
+uniform vec2 u_local_offset; // Offset of this sub-quad inside SDF outer card
+uniform vec2 u_texel_step;   // UV step for adaptive downscale tent filter (0 = 1-tap)
+uniform float u_tap_mode;    // 0 = 1-tap bilinear, 1 = 4-tap box, 2 = 9-tap tent
+uniform float u_corner_radius;
+uniform float u_opacity;
+uniform float u_force_opaque;
+uniform float u_invert_y;
+void main() {
+    float ty = (u_invert_y > 0.5) ? (1.0 - v_uv.y) : v_uv.y;
+    vec2 suv = mix(u_uv_rect.xy, u_uv_rect.zw, vec2(v_uv.x, ty));
+    vec2 uv_min = min(u_uv_rect.xy, u_uv_rect.zw);
+    vec2 uv_max = max(u_uv_rect.xy, u_uv_rect.zw);
+    vec4 texel;
+    if (u_tap_mode > 1.5) {
+        vec2 s = u_texel_step;
+        vec4 c = texture2D(u_tex, clamp(suv, uv_min, uv_max)) * 4.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0, -s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0,  s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x,  s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x,  s.y), uv_min, uv_max));
+        texel = c * (1.0 / 16.0);
+    } else if (u_tap_mode > 0.5) {
+        vec2 h = u_texel_step * 0.5;
+        vec4 c = texture2D(u_tex, clamp(suv + vec2(-h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-h.x,  h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x,  h.y), uv_min, uv_max));
+        texel = c * 0.25;
+    } else {
+        texel = texture2D(u_tex, clamp(suv, uv_min, uv_max));
+    }
+    float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
+    vec3 rgb = texel.rgb;
+
+    float r = clamp(u_corner_radius, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
+    vec2 half_sz = u_rect_size * 0.5;
+    vec2 card_px = v_local_px + u_local_offset;
+    vec2 p = abs(card_px - half_sz) - (half_sz - vec2(r));
+    float sdf = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - r;
+    float mask = clamp(0.75 - sdf, 0.0, 1.0) * u_opacity;
+
+    gl_FragColor = vec4(rgb * mask, a * mask);
+}
+)GLSL";
+
+constexpr const char* kPreviewFragOesSrc = R"GLSL(
+#extension GL_OES_EGL_image_external : require
+precision highp float;
+varying vec2 v_uv;
+varying vec2 v_local_px;
+uniform samplerExternalOES u_tex;
+uniform vec4 u_uv_rect;
+uniform vec2 u_rect_size;
+uniform vec2 u_local_offset;
+uniform vec2 u_texel_step;
+uniform float u_tap_mode;
+uniform float u_corner_radius;
+uniform float u_opacity;
+uniform float u_force_opaque;
+uniform float u_invert_y;
+void main() {
+    float ty = (u_invert_y > 0.5) ? (1.0 - v_uv.y) : v_uv.y;
+    vec2 suv = mix(u_uv_rect.xy, u_uv_rect.zw, vec2(v_uv.x, ty));
+    vec2 uv_min = min(u_uv_rect.xy, u_uv_rect.zw);
+    vec2 uv_max = max(u_uv_rect.xy, u_uv_rect.zw);
+    vec4 texel;
+    if (u_tap_mode > 1.5) {
+        vec2 s = u_texel_step;
+        vec4 c = texture2D(u_tex, clamp(suv, uv_min, uv_max)) * 4.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, 0.0), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0, -s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(0.0,  s.y), uv_min, uv_max)) * 2.0;
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x, -s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-s.x,  s.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( s.x,  s.y), uv_min, uv_max));
+        texel = c * (1.0 / 16.0);
+    } else if (u_tap_mode > 0.5) {
+        vec2 h = u_texel_step * 0.5;
+        vec4 c = texture2D(u_tex, clamp(suv + vec2(-h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x, -h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2(-h.x,  h.y), uv_min, uv_max));
+        c += texture2D(u_tex, clamp(suv + vec2( h.x,  h.y), uv_min, uv_max));
+        texel = c * 0.25;
+    } else {
+        texel = texture2D(u_tex, clamp(suv, uv_min, uv_max));
+    }
+    float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
+    vec3 rgb = texel.rgb;
+
+    float r = clamp(u_corner_radius, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
+    vec2 half_sz = u_rect_size * 0.5;
+    vec2 card_px = v_local_px + u_local_offset;
+    vec2 p = abs(card_px - half_sz) - (half_sz - vec2(r));
+    float sdf = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - r;
+    float mask = clamp(0.75 - sdf, 0.0, 1.0) * u_opacity;
+
+    gl_FragColor = vec4(rgb * mask, a * mask);
+}
+)GLSL";
+
 struct ScopedEglContext {
     EGLDisplay prev_dpy{EGL_NO_DISPLAY};
     EGLSurface prev_draw{EGL_NO_SURFACE};
@@ -306,6 +423,12 @@ struct ShaderProgram {
     GLint u_opacity{-1};
     GLint u_border_alpha{-1};
     GLint u_border_color{-1};
+    GLint u_uv_rect{-1};
+    GLint u_local_offset{-1};
+    GLint u_texel_step{-1};
+    GLint u_tap_mode{-1};
+    GLint u_force_opaque{-1};
+    GLint u_invert_y{-1};
 
     bool build(const char* vert_src, const char* frag_src) {
         destroy();
@@ -350,6 +473,12 @@ struct ShaderProgram {
         u_opacity = glGetUniformLocation(p, "u_opacity");
         u_border_alpha = glGetUniformLocation(p, "u_border_alpha");
         u_border_color = glGetUniformLocation(p, "u_border_color");
+        u_uv_rect = glGetUniformLocation(p, "u_uv_rect");
+        u_local_offset = glGetUniformLocation(p, "u_local_offset");
+        u_texel_step = glGetUniformLocation(p, "u_texel_step");
+        u_tap_mode = glGetUniformLocation(p, "u_tap_mode");
+        u_force_opaque = glGetUniformLocation(p, "u_force_opaque");
+        u_invert_y = glGetUniformLocation(p, "u_invert_y");
         return true;
     }
 
@@ -617,12 +746,17 @@ struct BlurManager::GLImpl {
     EGLContext egl_ctx{EGL_NO_CONTEXT};
     bool ready{false};
     bool has_oes_ext{false};
+    bool is_software_gl{false};
+    bool is_virtual_gl{false};
+    std::string gl_renderer_name{};
 
     ShaderProgram prog_down_2d;
     ShaderProgram prog_down_oes;
     ShaderProgram prog_up;
     ShaderProgram prog_composite;
     ShaderProgram prog_color_temp;
+    ShaderProgram prog_preview_2d;
+    ShaderProgram prog_preview_oes;
 
     std::unordered_map<struct wlr_output*, OutputBlurPyramid> outputs;
     struct wl_listener renderer_destroy{};
@@ -650,6 +784,8 @@ struct BlurManager::GLImpl {
                 prog_up.destroy();
                 prog_composite.destroy();
                 prog_color_temp.destroy();
+                prog_preview_2d.destroy();
+                prog_preview_oes.destroy();
             }
         }
         outputs.clear();
@@ -943,6 +1079,37 @@ bool BlurManager::init_gl(struct wlr_renderer* renderer) {
             m_gl->has_oes_ext = false;
         }
     }
+    if (!m_gl->prog_preview_2d.build(kVertexShaderSrc, kPreviewFrag2DSrc)) {
+        log::warn("[BlurManager] Failed to build GLES2 preview 2D shader — live GPU previews disabled");
+    }
+    if (m_gl->has_oes_ext) {
+        m_gl->prog_preview_oes.build(kVertexShaderSrc, kPreviewFragOesSrc);
+    }
+
+    // Runtime software & virtual GPU detection (no hardware/machine-specific hardcoding)
+    m_gl->is_software_gl = false;
+    m_gl->is_virtual_gl = false;
+    m_gl->gl_renderer_name.clear();
+    if (const char* gl_ren = reinterpret_cast<const char*>(glGetString(GL_RENDERER))) {
+        m_gl->gl_renderer_name = gl_ren;
+        std::string low = tinexus::common::detail::lower_copy(gl_ren);
+        if (low.find("llvmpipe") != std::string::npos ||
+            low.find("softpipe") != std::string::npos ||
+            low.find("swrast") != std::string::npos ||
+            low.find("swiftshader") != std::string::npos ||
+            low.find("software") != std::string::npos) {
+            m_gl->is_software_gl = true;
+        }
+        if (m_gl->is_software_gl ||
+            low.find("virgl") != std::string::npos ||
+            low.find("svga") != std::string::npos ||
+            low.find("qxl") != std::string::npos ||
+            low.find("mesa offscreen") != std::string::npos) {
+            m_gl->is_virtual_gl = true;
+        }
+        log::info("[BlurManager] GL_RENDERER='{}' (software_gl={}, virtual_gl={})",
+                  gl_ren, m_gl->is_software_gl, m_gl->is_virtual_gl);
+    }
 
     m_gl->renderer = renderer;
     m_gl->egl_dpy = dpy;
@@ -958,6 +1125,134 @@ bool BlurManager::init_gl(struct wlr_renderer* renderer) {
 
 bool BlurManager::is_gles2_ready() const noexcept {
     return m_gl && m_gl->ready;
+}
+
+bool BlurManager::is_software_gl() const noexcept {
+    return !m_gl || !m_gl->ready || m_gl->is_software_gl;
+}
+
+bool BlurManager::is_virtual_gl() const noexcept {
+    return !m_gl || !m_gl->ready || m_gl->is_virtual_gl;
+}
+
+std::string BlurManager::gl_renderer_string() const {
+    return m_gl ? m_gl->gl_renderer_name : std::string{};
+}
+
+bool BlurManager::composite_preview_quads(struct wlr_renderer* renderer,
+                                          struct wlr_buffer* dst_buffer,
+                                          const std::vector<PreviewQuadItem>& items) {
+    if (!m_gl || !m_gl->ready || m_gl->prog_preview_2d.id == 0 ||
+        !renderer || !dst_buffer || items.empty()) {
+        return false;
+    }
+
+    ScopedEglContext guard(m_gl->egl_dpy, m_gl->egl_ctx);
+    if (!guard.valid) return false;
+    ScopedGles2State gl_guard;
+
+    const GLuint out_fbo = wlr_gles2_renderer_get_buffer_fbo(renderer, dst_buffer);
+    if (out_fbo == 0) return false;
+
+    const int32_t fb_w = dst_buffer->width;
+    const int32_t fb_h = dst_buffer->height;
+    glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
+    glViewport(0, 0, fb_w, fb_h);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+    glActiveTexture(GL_TEXTURE0);
+
+    GLuint active_prog_id = 0;
+    for (const auto& q : items) {
+        if (q.tex_id == 0 || q.dst_w <= 0.5f || q.dst_h <= 0.5f || q.opacity <= 0.001f) continue;
+        const bool is_oes = (q.tex_target == GL_TEXTURE_EXTERNAL_OES);
+        if (is_oes && m_gl->prog_preview_oes.id == 0) continue;
+
+        const int32_t sx0 = std::clamp(q.clip_x, 0, fb_w);
+        const int32_t sy0 = std::clamp(q.clip_y, 0, fb_h);
+        const int32_t sx1 = std::clamp(q.clip_x + q.clip_w, 0, fb_w);
+        const int32_t sy1 = std::clamp(q.clip_y + q.clip_h, 0, fb_h);
+        if (sx1 <= sx0 || sy1 <= sy0) continue;
+
+        const ShaderProgram& prog = is_oes ? m_gl->prog_preview_oes : m_gl->prog_preview_2d;
+        if (active_prog_id != prog.id) {
+            active_prog_id = prog.id;
+            glUseProgram(prog.id);
+            glUniform1i(prog.u_tex, 0);
+        }
+
+        glBindTexture(q.tex_target, q.tex_id);
+        glTexParameteri(q.tex_target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(q.tex_target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(q.tex_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(q.tex_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        glUniform4f(prog.u_uv_rect, q.uv_u0, q.uv_v0, q.uv_u1, q.uv_v1);
+        glUniform2f(prog.u_rect_size, q.sdf_rect_w, q.sdf_rect_h);
+        glUniform2f(prog.u_local_offset, q.dst_x - q.sdf_rect_x, q.dst_y - q.sdf_rect_y);
+
+        // Adaptive downscale filter ratio based on actual source vs physical framebuffer pixels.
+        const float src_w = (q.src_w > 1.0f) ? q.src_w : q.dst_w;
+        const float src_h = (q.src_h > 1.0f) ? q.src_h : q.dst_h;
+        const float ratio = std::max(src_w / std::max(1.0f, q.dst_w), src_h / std::max(1.0f, q.dst_h));
+        const float uv_span_w = std::abs(q.uv_u1 - q.uv_u0);
+        const float uv_span_h = std::abs(q.uv_v1 - q.uv_v0);
+        float tap_mode = 0.0f;
+        float step_u = 0.0f;
+        float step_v = 0.0f;
+        if (q.high_quality_filter && !m_gl->is_virtual_gl && ratio > 1.75f) {
+            tap_mode = 2.0f; // 9-tap tent filter (crisp downscale for high ratios, e.g. 1920 -> 300px)
+            step_u = (uv_span_w / std::max(1.0f, q.dst_w)) * 0.45f;
+            step_v = (uv_span_h / std::max(1.0f, q.dst_h)) * 0.45f;
+        } else if (ratio > 1.25f) {
+            tap_mode = 1.0f; // 4-tap box filter (balanced quality on all GPUs incl. virtual)
+            step_u = (uv_span_w / std::max(1.0f, q.dst_w)) * 0.40f;
+            step_v = (uv_span_h / std::max(1.0f, q.dst_h)) * 0.40f;
+        }
+        if (prog.u_texel_step >= 0) glUniform2f(prog.u_texel_step, step_u, step_v);
+        if (prog.u_tap_mode >= 0) glUniform1f(prog.u_tap_mode, tap_mode);
+
+        glUniform1f(prog.u_corner_radius, q.corner_radius);
+        glUniform1f(prog.u_opacity, q.opacity);
+        glUniform1f(prog.u_force_opaque, q.force_opaque ? 1.0f : 0.0f);
+        glUniform1f(prog.u_invert_y, q.invert_y ? 1.0f : 0.0f);
+
+        glScissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
+
+        const float x0 = 2.0f * (q.dst_x / static_cast<float>(fb_w)) - 1.0f;
+        const float y0 = 2.0f * (q.dst_y / static_cast<float>(fb_h)) - 1.0f;
+        const float x1 = 2.0f * ((q.dst_x + q.dst_w) / static_cast<float>(fb_w)) - 1.0f;
+        const float y1 = 2.0f * ((q.dst_y + q.dst_h) / static_cast<float>(fb_h)) - 1.0f;
+
+        const GLfloat verts[] = {
+            x0, y0, 0.0f, 0.0f, 0.0f, 0.0f,
+            x1, y0, 1.0f, 0.0f, q.dst_w, 0.0f,
+            x0, y1, 0.0f, 1.0f, 0.0f, q.dst_h,
+            x1, y1, 1.0f, 1.0f, q.dst_w, q.dst_h,
+        };
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat), verts);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat), verts + 2);
+        if (prog.a_local_px >= 0) {
+            glEnableVertexAttribArray(2);
+            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat), verts + 4);
+        }
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        const GLenum err = glGetError();
+        if (err != GL_NO_ERROR) {
+            log::error("[BlurManager] composite_preview_quads GL error=0x{:x} prog={} tex={} tgt=0x{:x}",
+                       err, prog.id, q.tex_id, q.tex_target);
+        }
+        glDisableVertexAttribArray(0);
+        glDisableVertexAttribArray(1);
+        if (prog.a_local_px >= 0) {
+            glDisableVertexAttribArray(2);
+        }
+    }
+    return true;
 }
 
 size_t BlurManager::active_gpu_output_count() const noexcept {

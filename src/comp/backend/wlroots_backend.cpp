@@ -7,6 +7,7 @@
 #include "common/DesktopEntryFilter.hpp"
 #include "common/DisplayUtils.hpp"
 #include "common/WindowThumbShm.hpp"
+#include "common/WindowPreviewShm.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
 #include <array>
@@ -94,8 +95,10 @@ extern "C" {
 #include "comp/surface/surface_manager.hpp"
 #include "common/AppId.hpp"
 #include "common/AppearanceUtils.hpp"
+#include "common/LockKeyState.hpp"
 #include "common/SplashRenderer.hpp"
 #include "common/TinexusLogo.hpp"
+#include <linux/input-event-codes.h>
 #include <unistd.h>
 #include <cstdlib>
 #include <cstdarg>
@@ -1788,6 +1791,7 @@ public:
         struct wl_event_source* src{nullptr};
         WlrootsBackend* backend{nullptr};
         std::string buf{};
+        bool subscribed_keys{false};
     };
 
     void close_lock_ctl_client(LockCtlClientConn* conn) noexcept {
@@ -1854,6 +1858,14 @@ public:
             cmd.pop_back();
         }
         pid_t peer_pid = -1;
+        if (cmd == "subscribe_keys" && self->verify_lock_peer(fd, peer_pid)) {
+            conn->subscribed_keys = true;
+            conn->buf.erase(0, nl + 1);
+            const std::string line = tinexus::common::lockkeys::format_lock_ctl_keys_line(
+                self->m_caps_locked, self->m_num_locked, self->m_has_numpad);
+            send_lock_ctl_reply(fd, line);
+            return 0;
+        }
         if (cmd == "unlock" && self->verify_lock_peer(fd, peer_pid)) {
             if (self->m_lock_sm.unlock_request(peer_pid, monotonic_ms())) {
                 log_lock_ctl(log::Level::Info, "[LockCtl] Authenticated unlock accepted for pid={}", peer_pid);
@@ -2457,12 +2469,13 @@ public:
                     // Top bar strip uses crisp square corners while notch/flyouts stay rounded
                     float rect_cr = cr;
                     const bool is_shell_ns_blur = (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0);
-                    const bool is_full_appgrid_blur = is_shell_ns_blur && m_shell_appgrid_blur_active && (rh >= sh - 4);
+                    const bool is_full_appgrid_blur = is_shell_ns_blur && (rh >= sh - 4);
                     if (is_shell_ns_blur &&
                         ry0 == 0 && rw >= (sw - 4) && (rh <= 36 || rh >= (sh - 4))) {
                         rect_cr = 0.0f;
                     }
-                    if (is_full_appgrid_blur && m_shell_appgrid_blur_opacity <= 0.001f) {
+                    if (is_full_appgrid_blur &&
+                        (!m_shell_appgrid_blur_active || m_shell_appgrid_blur_opacity <= 0.001f)) {
                         continue;
                     }
                     emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
@@ -2569,6 +2582,462 @@ public:
 
     bool has_active_overlay_animations() const override {
         return m_snap_preview_animating || m_splash_curtain_fading;
+    }
+
+    bool can_use_gpu_previews() const noexcept {
+        return m_wlr_renderer &&
+               wlr_renderer_is_gles2(m_wlr_renderer) &&
+               BlurManager::instance().is_gles2_ready() &&
+               !BlurManager::instance().is_software_gl() &&
+               !m_live_preview_sw_fallback &&
+               m_preview_shm_reader.is_open();
+    }
+
+    // Two-sided handshake: GPU path is only considered active once compositor has opened
+    // the SHM slot table AND shell has acknowledged switching to GPU preview mode.
+    bool is_live_preview_gpu_active() const noexcept override {
+        return can_use_gpu_previews() && m_preview_shell_acked_gpu;
+    }
+
+    void log_preview_mode_status(const char* reason) const noexcept {
+        const bool gpu_active = is_live_preview_gpu_active();
+        const bool shm_open = m_preview_shm_reader.is_open();
+        const bool sw_gl = BlurManager::instance().is_software_gl();
+        const std::string ren = BlurManager::instance().gl_renderer_string();
+        log::info("[PreviewMode] reason='{}' active_path={} shm_open={} shell_ack={} sw_gl={} sw_fallback={} hq_filter={} renderer='{}'",
+                  reason ? reason : "state",
+                  gpu_active ? "gpu" : "shm",
+                  shm_open,
+                  m_preview_shell_acked_gpu,
+                  sw_gl,
+                  m_live_preview_sw_fallback,
+                  m_preview_hq_filter,
+                  ren.empty() ? "pixman/none" : ren);
+    }
+
+    void set_preview_slots_shm_name(const std::string& shm_name) noexcept override {
+        if (shm_name.empty()) return;
+        m_preview_shell_acked_gpu = false;
+        if (m_preview_shm_reader.open(shm_name)) {
+            log::info("[LivePreview] Opened preview slot SHM '{}' (can_use_gpu={})",
+                      shm_name, can_use_gpu_previews());
+            log_preview_mode_status("shm-opened");
+            mark_all_outputs_overlay_dirty(true);
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_preview_mode_state(can_use_gpu_previews());
+            }
+        } else {
+            log::warn("[LivePreview] Failed to open preview slot SHM '{}'", shm_name);
+            log_preview_mode_status("shm-open-failed");
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_preview_mode_state(false);
+            }
+        }
+        update_thumb_timer_state();
+    }
+
+    void on_preview_client_ack(bool live_gpu_active, uint32_t session_id) noexcept override {
+        (void)session_id;
+        m_preview_shell_acked_gpu = (live_gpu_active && can_use_gpu_previews());
+        log_preview_mode_status(live_gpu_active ? "shell-ack-gpu" : "shell-ack-shm");
+        update_thumb_timer_state();
+        mark_all_outputs_overlay_dirty(true);
+    }
+
+    void maybe_retry_gpu_preview_after_backoff(int64_t now_ms) noexcept {
+        if (!m_live_preview_sw_fallback || !m_preview_shm_reader.is_open()) return;
+        if (!m_wlr_renderer || !wlr_renderer_is_gles2(m_wlr_renderer) ||
+            !BlurManager::instance().is_gles2_ready() ||
+            BlurManager::instance().is_software_gl()) {
+            return;
+        }
+        if (now_ms < m_preview_retry_after_ms) return;
+        m_live_preview_sw_fallback = false;
+        m_preview_slow_frames = 0;
+        m_preview_fast_frames = 0;
+        m_preview_hq_filter = !BlurManager::instance().is_virtual_gl();
+        m_preview_shell_acked_gpu = false;
+        log::info("[PreviewMode] Backoff elapsed — retrying live GPU preview path (hq_filter={})",
+                  m_preview_hq_filter);
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_preview_mode_state(can_use_gpu_previews());
+        }
+        update_thumb_timer_state();
+    }
+
+    static void send_surface_tree_frame_done(struct wlr_surface* root, const struct timespec* now) noexcept {
+        if (!root || !now) return;
+        wlr_surface_for_each_surface(root,
+            [](struct wlr_surface* s, int /*sx*/, int /*sy*/, void* data) {
+                if (!s || !s->mapped) return;
+                wlr_surface_send_frame_done(s, static_cast<const struct timespec*>(data));
+            }, const_cast<struct timespec*>(now));
+    }
+
+    bool render_output_live_previews(struct wlr_output* output,
+                                     struct wlr_renderer* renderer,
+                                     struct wlr_buffer* dst_buffer,
+                                     const struct timespec& now) override {
+        if (!output || !renderer || !dst_buffer) return false;
+        if (!is_live_preview_gpu_active() || !m_preview_shm_reader.is_open()) return false;
+        if (m_is_locked || m_shutting_down) return false;
+
+        std::vector<tinexus::common::shm::PreviewSlotEntry> slots;
+        bool active = false;
+        float scene_w = 0.0f;
+        float scene_h = 0.0f;
+        if (!m_preview_shm_reader.read_snapshot(slots, active, &scene_w, &scene_h) || !active || slots.empty()) {
+            return false;
+        }
+
+        const int64_t start_us = monotonic_us_now();
+        const int64_t now_ms = monotonic_ms_now();
+        const float out_scale = (output->scale > 0.0f) ? output->scale : 1.0f;
+        // Use the shell's published logical scene dimensions whenever available so scale
+        // transitions (100% -> 125% -> 200%) have zero-frame drift before the shell commits.
+        const float scale_x = (scene_w > 1.0f && dst_buffer->width > 0)
+            ? (static_cast<float>(dst_buffer->width) / scene_w) : out_scale;
+        const float scale_y = (scene_h > 1.0f && dst_buffer->height > 0)
+            ? (static_cast<float>(dst_buffer->height) / scene_h) : out_scale;
+        const float scale_r = 0.5f * (scale_x + scale_y);
+
+        // Multi-output guard: draw Overview/Alt+Tab preview slots strictly on the output
+        // that currently hosts the matching mapped layer surface so secondary monitors
+        // never display stray floating preview quads without chrome.
+        bool output_has_shell = false;
+        bool output_has_alttab = false;
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->layer_surface->surface || !lw->layer_surface->surface->mapped) {
+                continue;
+            }
+            if (lw->layer_surface->output != output) continue;
+            const char* ns = lw->layer_surface->wl_namespace;
+            if (!ns) continue;
+            if (strcmp(ns, "tinexus-shell") == 0) output_has_shell = true;
+            else if (strcmp(ns, "tinexus-alttab") == 0) output_has_alttab = true;
+        }
+        if (!output_has_shell && !output_has_alttab) {
+            return false;
+        }
+
+        // Sort strictly ascending by z_order so front cards always draw over back cards.
+        std::stable_sort(slots.begin(), slots.end(),
+            [](const auto& a, const auto& b) { return a.z_order < b.z_order; });
+
+        struct LiveBufItem {
+            struct wlr_texture* borrowed_tex{nullptr};
+            struct wlr_buffer* buf{nullptr};
+            int32_t lx{0};
+            int32_t ly{0};
+            int32_t dw{0};
+            int32_t dh{0};
+            struct wlr_fbox src_box{};
+            float opacity{1.0f};
+            bool force_opaque{false};
+        };
+        struct LiveCollectCtx {
+            std::vector<LiveBufItem> items;
+            int32_t origin_x{0};
+            int32_t origin_y{0};
+        };
+
+        auto find_window_by_id = [&](uint64_t wid,
+                                     struct wlr_surface*& out_root,
+                                     struct wlr_scene_tree*& out_tree,
+                                     int32_t& out_w,
+                                     int32_t& out_h,
+                                     int32_t& out_gx,
+                                     int32_t& out_gy) -> bool {
+            for (const auto& w : m_toplevels) {
+                if (reinterpret_cast<uint64_t>(w.get()) != wid) continue;
+                if (!w || w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
+                if (!w->toplevel->base->surface->mapped) return false;
+                if (w->state_machine.state() == WindowState::Minimized) return false;
+                out_root = w->toplevel->base->surface;
+                out_tree = w->scene_tree;
+                const int32_t surf_w = w->toplevel->base->surface->current.width;
+                const int32_t surf_h = w->toplevel->base->surface->current.height;
+                const int32_t gw = w->toplevel->base->current.geometry.width > 0
+                    ? w->toplevel->base->current.geometry.width
+                    : (surf_w > 0 ? surf_w : w->saved_width);
+                const int32_t gh = w->toplevel->base->current.geometry.height > 0
+                    ? w->toplevel->base->current.geometry.height
+                    : (surf_h > 0 ? surf_h : w->saved_height);
+                const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
+                out_w = gw + (has_ssd ? 2 : 0);
+                out_h = gh + (has_ssd ? 30 : 0);
+                if (!has_ssd && w->toplevel->base->current.geometry.width > 0) {
+                    out_gx = w->toplevel->base->current.geometry.x;
+                    out_gy = w->toplevel->base->current.geometry.y;
+                }
+                return out_w > 0 && out_h > 0;
+            }
+            for (const auto& xw : m_xwayland_surfaces) {
+                if (reinterpret_cast<uint64_t>(xw.get()) != wid) continue;
+                if (!xw || xw->is_closing || !xw->xsurface || !xw->xsurface->surface) return false;
+                if (!xw->xsurface->surface->mapped) return false;
+                if (xw->state_machine.state() == WindowState::Minimized) return false;
+                out_root = xw->xsurface->surface;
+                out_tree = xw->scene_tree;
+                const int32_t gw = xw->xsurface->width > 0 ? xw->xsurface->width : xw->saved_width;
+                const int32_t gh = xw->xsurface->height > 0 ? xw->xsurface->height : xw->saved_height;
+                const bool has_ssd = (xw->frame != nullptr && !xw->is_fullscreen);
+                out_w = gw + (has_ssd ? 2 : 0);
+                out_h = gh + (has_ssd ? 30 : 0);
+                return out_w > 0 && out_h > 0;
+            }
+            return false;
+        };
+
+        std::vector<BlurManager::PreviewQuadItem> quads;
+        std::vector<struct wlr_texture*> drawn_tex;
+        quads.reserve(slots.size() * 2);
+        drawn_tex.reserve(slots.size() * 2);
+        bool any_drawn = false;
+
+        for (const auto& slot : slots) {
+            if (slot.window_id == 0 || slot.w <= 1.0f || slot.h <= 1.0f || slot.opacity <= 0.005f) continue;
+            const bool is_alttab_slot = (slot.flags & tinexus::common::shm::kPreviewSlotAltTab) != 0;
+            if (is_alttab_slot ? !output_has_alttab : !output_has_shell) continue;
+
+            struct wlr_surface* root_surface = nullptr;
+            struct wlr_scene_tree* scene_tree = nullptr;
+            int32_t win_w = 0, win_h = 0, gx = 0, gy = 0;
+            if (!find_window_by_id(slot.window_id, root_surface, scene_tree, win_w, win_h, gx, gy)) {
+                continue;
+            }
+
+            LiveCollectCtx ctx{};
+            if (scene_tree && scene_tree->node.enabled) {
+                int tree_lx = 0, tree_ly = 0;
+                // Only use wlr_scene_node_for_each_buffer coordinates when the node AND all
+                // ancestor workspace trees are enabled; otherwise fall back to wl_surface tree.
+                if (wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly)) {
+                    ctx.origin_x = tree_lx + gx;
+                    ctx.origin_y = tree_ly + gy;
+                    wlr_scene_node_for_each_buffer(&scene_tree->node,
+                        [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                            if (!sb || !sb->buffer) return;
+                            auto* c = static_cast<LiveCollectCtx*>(data);
+                            const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                            const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                            if (dw <= 0 || dh <= 0) return;
+                            LiveBufItem it{};
+                            if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                                ss && ss->surface) {
+                                it.borrowed_tex = wlr_surface_get_texture(ss->surface);
+                            }
+                            it.buf = sb->buffer;
+                            it.lx = sx - c->origin_x;
+                            it.ly = sy - c->origin_y;
+                            it.dw = dw;
+                            it.dh = dh;
+                            it.src_box = sb->src_box;
+                            it.opacity = sb->opacity;
+                            c->items.push_back(it);
+                        }, &ctx);
+                }
+            }
+            if (ctx.items.empty()) {
+                // Works even for windows living on disabled inactive workspace trees (video keeps playing!)
+                ctx.origin_x = gx;
+                ctx.origin_y = gy;
+                wlr_surface_for_each_surface(root_surface,
+                    [](struct wlr_surface* s, int sx, int sy, void* data) {
+                        if (!s || !s->buffer || !s->mapped) return;
+                        auto* c = static_cast<LiveCollectCtx*>(data);
+                        const int32_t dw = s->current.width > 0 ? s->current.width : s->buffer->base.width;
+                        const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
+                        if (dw <= 0 || dh <= 0) return;
+                        LiveBufItem it{};
+                        // Zero-copy: wlr_surface_get_texture() returns the uploaded GPU texture for
+                        // both wl_shm and DMA-BUF surfaces (including subsurfaces on inactive Spaces).
+                        it.borrowed_tex = wlr_surface_get_texture(s);
+                        it.buf = s->buffer->source ? s->buffer->source : &s->buffer->base;
+                        it.lx = sx - c->origin_x;
+                        it.ly = sy - c->origin_y;
+                        it.dw = dw;
+                        it.dh = dh;
+                        it.opacity = 1.0f;
+                        c->items.push_back(it);
+                    }, &ctx);
+            }
+            if (ctx.items.empty()) {
+                continue;
+            }
+
+            // Use the actual collected surface/buffer bounding box so windows without
+            // explicit xdg_surface geometry (or with/without SSD frames) always fill the
+            // preview slot accurately with zero empty bottom/side strips.
+            int32_t bbox_x0 = ctx.items[0].lx;
+            int32_t bbox_y0 = ctx.items[0].ly;
+            int32_t bbox_x1 = ctx.items[0].lx + ctx.items[0].dw;
+            int32_t bbox_y1 = ctx.items[0].ly + ctx.items[0].dh;
+            for (size_t bi = 1; bi < ctx.items.size(); ++bi) {
+                bbox_x0 = std::min(bbox_x0, ctx.items[bi].lx);
+                bbox_y0 = std::min(bbox_y0, ctx.items[bi].ly);
+                bbox_x1 = std::max(bbox_x1, ctx.items[bi].lx + ctx.items[bi].dw);
+                bbox_y1 = std::max(bbox_y1, ctx.items[bi].ly + ctx.items[bi].dh);
+            }
+            if (bbox_x1 > bbox_x0 && bbox_y1 > bbox_y0) {
+                win_w = bbox_x1 - bbox_x0;
+                win_h = bbox_y1 - bbox_y0;
+                for (auto& it : ctx.items) {
+                    it.lx -= bbox_x0;
+                    it.ly -= bbox_y0;
+                }
+            }
+
+            // Compute exact aspect-preserving mapping inside slot rect (logical -> framebuffer px)
+            const float slot_x = slot.x * scale_x;
+            const float slot_y = slot.y * scale_y;
+            const float slot_w = slot.w * scale_x;
+            const float slot_h = slot.h * scale_y;
+            const float clip_x = (slot.clip_w > 0.5f) ? (slot.clip_x * scale_x) : slot_x;
+            const float clip_y = (slot.clip_h > 0.5f) ? (slot.clip_y * scale_y) : slot_y;
+            const float clip_w = (slot.clip_w > 0.5f) ? (slot.clip_w * scale_x) : slot_w;
+            const float clip_h = (slot.clip_h > 0.5f) ? (slot.clip_h * scale_y) : slot_h;
+
+            const bool is_crop = (slot.flags & tinexus::common::shm::kPreviewSlotAspectCrop) != 0;
+            const float sx_scale = slot_w / static_cast<float>(win_w);
+            const float sy_scale = slot_h / static_cast<float>(win_h);
+            const float fit_scale = is_crop ? std::max(sx_scale, sy_scale) : std::min(sx_scale, sy_scale);
+            const float mapped_w = static_cast<float>(win_w) * fit_scale;
+            const float mapped_h = static_cast<float>(win_h) * fit_scale;
+            const float mapped_x = slot_x + (slot_w - mapped_w) * 0.5f;
+            const float mapped_y = slot_y + (slot_h - mapped_h) * 0.5f;
+
+            // Clip SDF rounded rect to intersection of slot box and optional occluder clip box
+            const float rx0 = std::max(slot_x, clip_x);
+            const float ry0 = std::max(slot_y, clip_y);
+            const float rx1 = std::min(slot_x + slot_w, clip_x + clip_w);
+            const float ry1 = std::min(slot_y + slot_h, clip_y + clip_h);
+            if (rx1 <= rx0 || ry1 <= ry0) continue;
+
+            for (const auto& it : ctx.items) {
+                struct wlr_texture* tex = it.borrowed_tex;
+                bool owns_tex = false;
+                if (!tex && it.buf) {
+                    tex = wlr_texture_from_buffer(renderer, it.buf);
+                    owns_tex = (tex != nullptr);
+                }
+                if (!tex) {
+                    continue;
+                }
+                if (!wlr_texture_is_gles2(tex)) {
+                    if (owns_tex) wlr_texture_destroy(tex);
+                    continue;
+                }
+                struct wlr_gles2_texture_attribs attribs{};
+                wlr_gles2_texture_get_attribs(tex, &attribs);
+                if (attribs.tex == 0) {
+                    if (owns_tex) wlr_texture_destroy(tex);
+                    continue;
+                }
+                if (owns_tex) {
+                    drawn_tex.push_back(tex);
+                }
+
+                BlurManager::PreviewQuadItem q{};
+                q.tex_id = attribs.tex;
+                q.tex_target = attribs.target;
+                q.dst_x = std::round(mapped_x + static_cast<float>(it.lx) * fit_scale);
+                q.dst_y = std::round(mapped_y + static_cast<float>(it.ly) * fit_scale);
+                q.dst_w = std::max(1.0f, std::round(static_cast<float>(it.dw) * fit_scale));
+                q.dst_h = std::max(1.0f, std::round(static_cast<float>(it.dh) * fit_scale));
+                q.uv_u0 = 0.0f;
+                q.uv_v0 = 0.0f;
+                q.uv_u1 = 1.0f;
+                q.uv_v1 = 1.0f;
+                const int32_t tex_w = static_cast<int32_t>(tex->width);
+                const int32_t tex_h = static_cast<int32_t>(tex->height);
+                q.src_w = static_cast<float>(tex_w > 0 ? tex_w : it.dw);
+                q.src_h = static_cast<float>(tex_h > 0 ? tex_h : it.dh);
+                if (it.src_box.width > 0.0 && it.src_box.height > 0.0 && tex_w > 0 && tex_h > 0) {
+                    const float inv_w = 1.0f / static_cast<float>(tex_w);
+                    const float inv_h = 1.0f / static_cast<float>(tex_h);
+                    q.uv_u0 = static_cast<float>(it.src_box.x) * inv_w;
+                    q.uv_v0 = static_cast<float>(it.src_box.y) * inv_h;
+                    q.uv_u1 = static_cast<float>(it.src_box.x + it.src_box.width) * inv_w;
+                    q.uv_v1 = static_cast<float>(it.src_box.y + it.src_box.height) * inv_h;
+                    q.src_w = static_cast<float>(it.src_box.width);
+                    q.src_h = static_cast<float>(it.src_box.height);
+                }
+                q.high_quality_filter = m_preview_hq_filter;
+                q.clip_x = static_cast<int32_t>(std::floor(rx0));
+                q.clip_y = static_cast<int32_t>(std::floor(ry0));
+                q.clip_w = static_cast<int32_t>(std::ceil(rx1 - rx0));
+                q.clip_h = static_cast<int32_t>(std::ceil(ry1 - ry0));
+                q.sdf_rect_x = std::round(slot_x);
+                q.sdf_rect_y = std::round(slot_y);
+                q.sdf_rect_w = std::max(1.0f, std::round(slot_w));
+                q.sdf_rect_h = std::max(1.0f, std::round(slot_h));
+                q.corner_radius = slot.corner_radius * scale_r;
+                q.opacity = std::clamp(slot.opacity * it.opacity, 0.0f, 1.0f);
+                q.force_opaque = !attribs.has_alpha;
+                q.invert_y = false;
+                quads.push_back(q);
+                any_drawn = true;
+            }
+
+            // Send throttled frame_done scaled to actual output refresh rate so browser video
+            // keeps playing even while covered or on an inactive workspace.
+            const int64_t frame_ms = (output->refresh > 0)
+                ? std::clamp<int64_t>(1000000 / output->refresh, 8, 33) : 16;
+            const bool high_rate = (slot.flags & tinexus::common::shm::kPreviewSlotHighRate) != 0;
+            const int64_t min_fd_ms = high_rate
+                ? std::clamp<int64_t>(frame_ms, 15, 33)
+                : std::clamp<int64_t>(frame_ms * 4, 66, 133);
+            auto fd_it = m_preview_last_frame_done_ms.find(slot.window_id);
+            if (fd_it == m_preview_last_frame_done_ms.end() || (now_ms - fd_it->second) >= min_fd_ms) {
+                send_surface_tree_frame_done(root_surface, &now);
+                m_preview_last_frame_done_ms[slot.window_id] = now_ms;
+            }
+        }
+
+        const bool ok = any_drawn && BlurManager::instance().composite_preview_quads(renderer, dst_buffer, quads);
+        for (auto* t : drawn_tex) {
+            if (t) wlr_texture_destroy(t);
+        }
+
+        // Adaptive budget relative to the active output's actual refresh interval (no laptop tuning).
+        const int64_t interval_us = (output->refresh > 0)
+            ? std::clamp<int64_t>(1000000000LL / output->refresh, 4000, 33333) : 16666;
+        const int64_t filter_stepdown_us = (interval_us * 35) / 100;
+        const int64_t fallback_budget_us = (interval_us * 50) / 100;
+        const int64_t elapsed_us = monotonic_us_now() - start_us;
+        if (ok && elapsed_us > fallback_budget_us) {
+            m_preview_fast_frames = 0;
+            if (m_preview_hq_filter) {
+                m_preview_hq_filter = false;
+                log::info("[PreviewMode] Stepping down preview filter to fast 4-tap ({} us > {} us budget)",
+                          elapsed_us, filter_stepdown_us);
+            } else if (++m_preview_slow_frames >= 6 && !m_live_preview_sw_fallback) {
+                m_live_preview_sw_fallback = true;
+                m_preview_shell_acked_gpu = false;
+                const int64_t backoff_ms = std::min<int64_t>(
+                    120000, 10000LL << std::min<uint32_t>(m_preview_backoff_exp, 4));
+                m_preview_backoff_exp = std::min<uint32_t>(m_preview_backoff_exp + 1, 4);
+                m_preview_retry_after_ms = now_ms + backoff_ms;
+                log::warn("[PreviewMode] Sustained slow GPU preview pass ({} us > {} us) — SHM fallback with {} ms retry backoff",
+                          elapsed_us, fallback_budget_us, backoff_ms);
+                if (TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_preview_mode_state(false);
+                }
+                update_thumb_timer_state();
+            }
+        } else if (ok) {
+            m_preview_slow_frames = 0;
+            if (++m_preview_fast_frames >= 120) {
+                m_preview_fast_frames = 0;
+                m_preview_backoff_exp = 0;
+                if (!m_preview_hq_filter && !BlurManager::instance().is_virtual_gl() &&
+                    elapsed_us < filter_stepdown_us / 2) {
+                    m_preview_hq_filter = true;
+                }
+            }
+        }
+        return ok;
     }
 
     bool is_session_active() const noexcept override {
@@ -2985,6 +3454,8 @@ private:
 
         if (self->m_wlr_session->active) {
             self->wake_outputs_from_sleep_or_dpms("DRM/Seat session reactivated via logind");
+            self->sync_all_keyboards_lock_state(nullptr);
+            self->broadcast_lock_key_state();
         } else {
             self->m_pending_wake_restore = true;
             log::info("[Session] DRM/Seat session paused via logind — suspending output commits until VT reactivates.");
@@ -3031,11 +3502,23 @@ private:
         struct wl_listener modifiers{};
         struct wl_listener key{};
         struct wl_listener destroy{};
-        struct wlr_keyboard* keyboard;
-        WlrootsBackend* backend;
+        struct wlr_keyboard* keyboard{nullptr};
+        WlrootsBackend* backend{nullptr};
+        bool numpad_known{false};
+        bool has_numpad{true};
     };
     std::vector<std::unique_ptr<KeyboardWrapper>> m_keyboards;
     struct wlr_keyboard* m_baseline_keyboard{nullptr};
+
+    // Canonical seat lock-key state (synced across hotplug, multi-keyboard, VT switch, lock/unlock)
+    tinexus::common::lockkeys::NumLockStartupPolicy m_num_lock_policy{
+        tinexus::common::lockkeys::NumLockStartupPolicy::Last};
+    bool m_num_lock_startup_initialized{false};
+    bool m_caps_locked{false};
+    bool m_num_locked{true};
+    bool m_scroll_locked{false};
+    bool m_has_numpad{true}; // conservative: if unsure, show "Num Lock is off"
+    bool m_syncing_lock_mods{false};
 
     struct PointerWrapper {
         struct wl_listener destroy{};
@@ -3101,6 +3584,17 @@ private:
         uint32_t last_surface_seq{0};
     };
     tinexus::common::shm::WindowThumbShmWriter m_thumb_shm;
+    tinexus::common::shm::WindowPreviewShmReader m_preview_shm_reader;
+    std::unordered_map<uint64_t, int64_t> m_preview_last_frame_done_ms;
+    bool m_preview_shell_acked_gpu{false};
+    bool m_live_preview_sw_fallback{false};
+    bool m_preview_hq_filter{true};
+    bool m_preview_timer_was_active{false};
+    bool m_preview_timer_was_alttab{false};
+    uint32_t m_preview_slow_frames{0};
+    uint32_t m_preview_fast_frames{0};
+    uint32_t m_preview_backoff_exp{0};
+    int64_t m_preview_retry_after_ms{0};
     std::unordered_map<uint64_t, ThumbSlotEntry> m_thumb_slots;
     std::array<uint64_t, tinexus::common::shm::kMaxThumbSlots> m_thumb_slot_owners{};
     struct wlr_buffer* m_thumb_scratch_buf{nullptr};
@@ -3224,7 +3718,8 @@ private:
             const char* ns = lw->layer_surface->wl_namespace;
             if (!is_dock_layer_namespace(ns)) continue;
             const bool mapped = (lw->layer_surface->surface && lw->layer_surface->surface->mapped);
-            const bool show = mapped && !m_is_locked && !m_shell_appgrid_blur_active;
+            const bool show = mapped && !m_is_locked && !m_shell_appgrid_blur_active &&
+                              !WorkspaceManager::instance().is_active_space_fullscreen();
             wlr_scene_node_set_enabled(&lw->scene_layer->tree->node, show);
         }
     }
@@ -3248,14 +3743,26 @@ private:
     void update_thumb_timer_state() noexcept {
         if (!m_thumb_timer) return;
         if (m_shutting_down || m_is_locked) {
+            m_preview_timer_was_active = false;
+            m_preview_timer_was_alttab = false;
             wl_event_source_timer_update(m_thumb_timer, 0);
             return;
         }
-        if (!m_alttab_snapshot.empty()) {
-            // 15 fps (~66 ms) for selected window while Alt+Tab is open; slow GPUs back off to 1000 ms
-            wl_event_source_timer_update(m_thumb_timer, m_thumb_slow_mode ? 1000 : 66);
-        } else if (m_shell_appgrid_blur_active) {
-            wl_event_source_timer_update(m_thumb_timer, 250);
+        const bool want_alttab = !m_alttab_snapshot.empty();
+        const bool want_overview = !want_alttab && m_shell_appgrid_blur_active;
+        const bool want_active = want_alttab || want_overview;
+        if (want_active && (!m_preview_timer_was_active || m_preview_timer_was_alttab != want_alttab)) {
+            log_preview_mode_status(want_alttab ? "alttab-open" : "overview-open");
+        }
+        m_preview_timer_was_active = want_active;
+        m_preview_timer_was_alttab = want_alttab;
+
+        if (want_alttab) {
+            wl_event_source_timer_update(
+                m_thumb_timer,
+                is_live_preview_gpu_active() ? 33 : (m_thumb_slow_mode ? 1000 : 66));
+        } else if (want_overview) {
+            wl_event_source_timer_update(m_thumb_timer, is_live_preview_gpu_active() ? 33 : 250);
         } else {
             wl_event_source_timer_update(m_thumb_timer, 0);
         }
@@ -3272,12 +3779,20 @@ private:
             return 0;
         }
         if (!self->m_alttab_snapshot.empty()) {
-            tinexus::ipcd::protocol::AltTabThumbRevsPayload revs{};
-            if (self->capture_alttab_thumbnails_budgeted(revs) && TinexusServer::instance()) {
-                TinexusServer::instance()->notify_alttab_thumb_revs(revs);
+            self->maybe_retry_gpu_preview_after_backoff(monotonic_ms_now());
+            if (self->is_live_preview_gpu_active()) {
+                self->mark_all_outputs_overlay_dirty(true);
+            } else {
+                tinexus::ipcd::protocol::AltTabThumbRevsPayload revs{};
+                if (self->capture_alttab_thumbnails_budgeted(revs) && TinexusServer::instance()) {
+                    TinexusServer::instance()->notify_alttab_thumb_revs(revs);
+                }
             }
         } else if (self->m_shell_appgrid_blur_active) {
-            if (self->capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
+            self->maybe_retry_gpu_preview_after_backoff(monotonic_ms_now());
+            if (self->is_live_preview_gpu_active()) {
+                self->mark_all_outputs_overlay_dirty(true);
+            } else if (self->capture_all_eligible_thumbnails(false) && TinexusServer::instance()) {
                 TinexusServer::instance()->notify_workspace_windows_state();
             }
         }
@@ -3803,10 +4318,14 @@ private:
             }
             root_surface = w->toplevel->base->surface;
             scene_tree = w->scene_tree;
+            const int32_t surf_w = root_surface->current.width;
+            const int32_t surf_h = root_surface->current.height;
             const int32_t gw = w->toplevel->base->current.geometry.width > 0
-                ? w->toplevel->base->current.geometry.width : w->saved_width;
+                ? w->toplevel->base->current.geometry.width
+                : (surf_w > 0 ? surf_w : w->saved_width);
             const int32_t gh = w->toplevel->base->current.geometry.height > 0
-                ? w->toplevel->base->current.geometry.height : w->saved_height;
+                ? w->toplevel->base->current.geometry.height
+                : (surf_h > 0 ? surf_h : w->saved_height);
             const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
             win_w = gw + (has_ssd ? 2 : 0);
             win_h = gh + (has_ssd ? 30 : 0);
@@ -3829,16 +4348,44 @@ private:
             win_h = gh + (has_ssd ? 30 : 0);
         }
         if (!root_surface || win_w <= 0 || win_h <= 0) return false;
-        const uint32_t cur_seq = root_surface->current.seq;
+        // On SHM/Pixman fallback ticks while Overview/Alt+Tab is open, keep sending
+        // throttled frame_done so inactive-workspace video clients keep rendering.
+        if (!force && !is_live_preview_gpu_active() && (m_shell_appgrid_blur_active || !m_alttab_snapshot.empty())) {
+            auto fd_it = m_preview_last_frame_done_ms.find(win_id);
+            if (fd_it == m_preview_last_frame_done_ms.end() || (now_ms - fd_it->second) >= 66) {
+                struct timespec ts{};
+                clock_gettime(CLOCK_MONOTONIC, &ts);
+                send_surface_tree_frame_done(root_surface, &ts);
+                m_preview_last_frame_done_ms[win_id] = now_ms;
+            }
+        }
+        // Hash current.seq across root surface + all mapped subsurfaces so video playback
+        // updating only a child wl_subsurface always triggers thumbnail recapture.
+        struct SeqHashCtx {
+            uint64_t hash{14695981039346656037ull};
+            uint32_t count{0};
+        } seq_ctx;
+        wlr_surface_for_each_surface(root_surface,
+            [](struct wlr_surface* s, int /*sx*/, int /*sy*/, void* data) {
+                if (!s || !s->mapped) return;
+                auto* c = static_cast<SeqHashCtx*>(data);
+                c->hash ^= static_cast<uint64_t>(s->current.seq);
+                c->hash *= 1099511628211ull;
+                c->hash ^= static_cast<uint64_t>(s->current.width) << 32 | static_cast<uint64_t>(s->current.height);
+                c->hash *= 1099511628211ull;
+                ++c->count;
+            }, &seq_ctx);
+        const uint32_t cur_seq = static_cast<uint32_t>(seq_ctx.hash ^ (seq_ctx.hash >> 32) ^ seq_ctx.count);
         if (!force && slot_it != m_thumb_slots.end() &&
             slot_it->second.revision > 0 &&
             slot_it->second.last_surface_seq == cur_seq) {
-            // Surface buffer unchanged since last capture — skip readback completely.
+            // Entire surface+subsurface tree unchanged since last capture — skip readback.
             return false;
         }
 
-        constexpr int32_t kTargetMaxW = 384;
-        constexpr int32_t kTargetMaxH = 240;
+        // Match WindowThumbShm capacity (480x300) for sharper SHM/fallback previews at zero extra memory.
+        constexpr int32_t kTargetMaxW = static_cast<int32_t>(tinexus::common::shm::kMaxThumbW);
+        constexpr int32_t kTargetMaxH = static_cast<int32_t>(tinexus::common::shm::kMaxThumbH);
         double scale = std::min(static_cast<double>(kTargetMaxW) / static_cast<double>(win_w),
                                 static_cast<double>(kTargetMaxH) / static_cast<double>(win_h));
         if (scale > 1.0) scale = 1.0;
@@ -3865,28 +4412,52 @@ private:
 
         if (scene_tree && scene_tree->node.enabled) {
             int tree_lx = 0, tree_ly = 0;
-            wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly);
-            collect_ctx.origin_x = tree_lx + geom_x;
-            collect_ctx.origin_y = tree_ly + geom_y;
-            wlr_scene_node_for_each_buffer(&scene_tree->node,
-                [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+            // Check bool return: false means an ancestor workspace tree is disabled, so layout
+            // coordinates are unreliable; fall through cleanly to wlr_surface_for_each_surface.
+            if (wlr_scene_node_coords(&scene_tree->node, &tree_lx, &tree_ly)) {
+                collect_ctx.origin_x = tree_lx + geom_x;
+                collect_ctx.origin_y = tree_ly + geom_y;
+                wlr_scene_node_for_each_buffer(&scene_tree->node,
+                    [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                        auto* ctx = static_cast<CollectCtx*>(data);
+                        if (!sb || !sb->buffer) return;
+                        const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                        const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                        if (dw <= 0 || dh <= 0) return;
+                        ThumbBufItem it{};
+                        it.buf = sb->buffer;
+                        it.lx = sx - ctx->origin_x;
+                        it.ly = sy - ctx->origin_y;
+                        it.dw = dw;
+                        it.dh = dh;
+                        it.src_box = sb->src_box;
+                        it.transform = sb->transform;
+                        it.opacity = sb->opacity;
+                        ctx->items.push_back(it);
+                    }, &collect_ctx);
+            }
+        } else {
+            collect_ctx.origin_x = geom_x;
+            collect_ctx.origin_y = geom_y;
+            wlr_surface_for_each_surface(root_surface,
+                [](struct wlr_surface* s, int sx, int sy, void* data) {
                     auto* ctx = static_cast<CollectCtx*>(data);
-                    if (!sb || !sb->buffer) return;
-                    const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
-                    const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                    if (!s || !s->buffer || !s->mapped) return;
+                    const int32_t dw = s->current.width > 0 ? s->current.width : s->buffer->base.width;
+                    const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
                     if (dw <= 0 || dh <= 0) return;
                     ThumbBufItem it{};
-                    it.buf = sb->buffer;
+                    it.buf = &s->buffer->base;
                     it.lx = sx - ctx->origin_x;
                     it.ly = sy - ctx->origin_y;
                     it.dw = dw;
                     it.dh = dh;
-                    it.src_box = sb->src_box;
-                    it.transform = sb->transform;
-                    it.opacity = sb->opacity;
+                    it.opacity = 1.0f;
                     ctx->items.push_back(it);
                 }, &collect_ctx);
-        } else {
+        }
+        if (collect_ctx.items.empty()) {
+            // Fallback: walk wl_surface tree directly (covers windows on disabled inactive workspace trees)
             collect_ctx.origin_x = geom_x;
             collect_ctx.origin_y = geom_y;
             wlr_surface_for_each_surface(root_surface,
@@ -4097,6 +4668,12 @@ private:
         }
 
         if (!captured) {
+            static uint32_t s_fail_logs = 0;
+            if (s_fail_logs < 8) {
+                ++s_fail_logs;
+                log::warn("[Thumb] Failed to read pixels for window {} ({}x{}, items={})",
+                          win_id, tw, th, collect_ctx.items.size());
+            }
             return false;
         }
 
@@ -5716,13 +6293,9 @@ private:
                 : (w->saved_height > 0 ? w->saved_height : 600);
             const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
             const std::string ttl = raw_ttl[0] ? raw_ttl : aid;
-            uint32_t effective_ws = w->workspace_id;
-            if (const Workspace* ws = ws_mgr.get_workspace(w->workspace_id)) {
-                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
-                    effective_ws = ws->restore_workspace_id;
-                }
-            }
-            append_entry(reinterpret_cast<uint64_t>(w.get()), effective_ws, wx, wy, ww, wh,
+            // Keep each window in its real Space (including Dedicated Fullscreen Spaces >= 100)
+            // so Overview renders every fullscreen app inside its own dedicated space card.
+            append_entry(reinterpret_cast<uint64_t>(w.get()), w->workspace_id, wx, wy, ww, wh,
                          m_active_toplevel == w.get(), is_min, w->is_fullscreen, aid, ttl);
         }
 
@@ -5742,13 +6315,8 @@ private:
             const std::string aid = (xw->xsurface->c_class && xw->xsurface->c_class[0])
                 ? get_canonical_app_id(xw->xsurface->c_class) : "application-x-executable";
             const std::string ttl = (xw->xsurface->title && xw->xsurface->title[0]) ? xw->xsurface->title : aid;
-            uint32_t effective_ws = xw->workspace_id;
-            if (const Workspace* ws = ws_mgr.get_workspace(xw->workspace_id)) {
-                if (ws->kind == WorkspaceKind::Fullscreen && ws->restore_workspace_id > 0) {
-                    effective_ws = ws->restore_workspace_id;
-                }
-            }
-            append_entry(reinterpret_cast<uint64_t>(xw.get()), effective_ws, wx, wy, ww, wh,
+            // Keep each XWayland window in its real Space (including Dedicated Fullscreen Spaces).
+            append_entry(reinterpret_cast<uint64_t>(xw.get()), xw->workspace_id, wx, wy, ww, wh,
                          m_active_xwayland == xw.get(), is_min, xw->is_fullscreen, aid, ttl);
         }
     }
@@ -5768,6 +6336,8 @@ private:
                 toplevel_set_fullscreen(w.get(), false);
             }
             if (w->workspace_id == target_workspace_id) return true;
+            // Capture the window's last valid frame BEFORE moving it into an inactive workspace tree.
+            capture_window_thumbnail(w.get(), true);
             const uint32_t prev_ws = w->workspace_id;
             w->workspace_id = target_workspace_id;
             w->restore_workspace_id = target_workspace_id;
@@ -5796,6 +6366,8 @@ private:
                 xwayland_set_fullscreen(xw.get(), false);
             }
             if (xw->workspace_id == target_workspace_id) return true;
+            // Capture the window's last valid frame BEFORE moving it into an inactive workspace tree.
+            capture_window_thumbnail(xw.get(), true);
             const uint32_t prev_ws = xw->workspace_id;
             xw->workspace_id = target_workspace_id;
             xw->restore_workspace_id = target_workspace_id;
@@ -6461,6 +7033,8 @@ private:
                         }
                     } else if (k == "lock_on_sleep") {
                         m_lock_on_sleep = (v == "true" || v == "1");
+                    } else if (k == "num_lock_startup") {
+                        m_num_lock_policy = tinexus::common::lockkeys::parse_num_lock_startup_policy(v);
                     }
                 }
                 std::error_code ec2;
@@ -8192,9 +8766,9 @@ private:
             wrapper->state_machine.request_fullscreen(output_box);
 
             struct wlr_scene_tree* fs_tree = m_scene_tree_normal ? wlr_scene_tree_create(m_scene_tree_normal) : nullptr;
-            std::string label = (wrapper->xsurface->title && wrapper->xsurface->title[0])
-                ? wrapper->xsurface->title
-                : ((wrapper->xsurface->c_class && wrapper->xsurface->c_class[0]) ? wrapper->xsurface->c_class : "Fullscreen");
+            std::string label = (wrapper->xsurface->c_class && wrapper->xsurface->c_class[0])
+                ? get_canonical_app_id(wrapper->xsurface->c_class)
+                : ((wrapper->xsurface->title && wrapper->xsurface->title[0]) ? wrapper->xsurface->title : "Fullscreen");
             m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
@@ -8240,7 +8814,10 @@ private:
             if (wrapper->foreign_handle) {
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, false);
             }
-            focus_xwayland(wrapper);
+            // KI-062: do not steal focus when a background fullscreen Space exits fullscreen.
+            if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
+                focus_xwayland(wrapper);
+            }
 
             const bool restore_max = wrapper->is_maximized || wrapper->was_maximized_before_fullscreen;
             wrapper->was_maximized_before_fullscreen = false;
@@ -8910,6 +9487,7 @@ private:
     }
 
     void sync_focus_for_workspace(uint32_t ws_id) noexcept override {
+        sync_dock_layer_visibility();
         if (m_suppress_workspace_focus_sync) {
             return;
         }
@@ -9035,6 +9613,12 @@ private:
                 wrapper->saved_y = wrapper->scene_tree->node.y;
                 wrapper->saved_width = wrapper->toplevel->base->current.geometry.width;
                 wrapper->saved_height = wrapper->toplevel->base->current.geometry.height;
+                if (wrapper->saved_width <= 0 && wrapper->toplevel->base->surface) {
+                    wrapper->saved_width = wrapper->toplevel->base->surface->current.width;
+                }
+                if (wrapper->saved_height <= 0 && wrapper->toplevel->base->surface) {
+                    wrapper->saved_height = wrapper->toplevel->base->surface->current.height;
+                }
                 if (wrapper->saved_width <= 0) wrapper->saved_width = 800;
                 if (wrapper->saved_height <= 0) wrapper->saved_height = 600;
                 wrapper->state_machine.update_floating_geometry(wrapper->saved_x, wrapper->saved_y, wrapper->saved_width, wrapper->saved_height);
@@ -9050,9 +9634,9 @@ private:
             wrapper->state_machine.request_fullscreen(output_box);
 
             struct wlr_scene_tree* fs_tree = m_scene_tree_normal ? wlr_scene_tree_create(m_scene_tree_normal) : nullptr;
-            std::string label = (wrapper->toplevel->title && wrapper->toplevel->title[0])
-                ? wrapper->toplevel->title
-                : ((wrapper->toplevel->app_id && wrapper->toplevel->app_id[0]) ? get_canonical_app_id(wrapper->toplevel->app_id) : "Fullscreen");
+            std::string label = (wrapper->toplevel->app_id && wrapper->toplevel->app_id[0])
+                ? get_canonical_app_id(wrapper->toplevel->app_id)
+                : ((wrapper->toplevel->title && wrapper->toplevel->title[0]) ? wrapper->toplevel->title : "Fullscreen");
             m_suppress_workspace_focus_sync = true;
             uint32_t fs_ws_id = WorkspaceManager::instance().promote_to_fullscreen_space(
                 reinterpret_cast<uint64_t>(wrapper),
@@ -9111,7 +9695,10 @@ private:
                 wlr_scene_node_set_position(&wrapper->scene_tree->node, norm.x, norm.y);
                 wlr_xdg_toplevel_set_size(wrapper->toplevel, std::max(0, norm.width), std::max(0, norm.height));
             }
-            focus_toplevel(wrapper);
+            // KI-062: do not steal focus when a background fullscreen Space exits fullscreen.
+            if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
+                focus_toplevel(wrapper);
+            }
             mark_all_outputs_overlay_dirty(true);
         }
         if (fullscreen && wrapper->frame && wrapper->toplevel) {
@@ -10924,13 +11511,174 @@ private:
         wlr_seat_set_capabilities(self->m_seat, caps);
     }
 
+    void init_lock_key_startup_state() noexcept {
+        if (m_num_lock_startup_initialized) return;
+        m_num_lock_startup_initialized = true;
+        m_num_lock_policy = tinexus::common::lockkeys::load_num_lock_policy_from_settings();
+
+        // Check saved per-user state first, then read-only kernel sysfs LED for greeter -> session continuity.
+        std::optional<bool> last_state = tinexus::common::lockkeys::load_last_num_lock_state();
+        if (!last_state.has_value() && !m_greeter_mode) {
+            last_state = tinexus::common::lockkeys::read_sysfs_num_lock_led();
+        } else if (m_num_lock_policy == tinexus::common::lockkeys::NumLockStartupPolicy::Last && !m_greeter_mode) {
+            if (auto sysfs_led = tinexus::common::lockkeys::read_sysfs_num_lock_led(); sysfs_led.has_value()) {
+                last_state = sysfs_led;
+            }
+        }
+        m_num_locked = tinexus::common::lockkeys::resolve_startup_num_lock(
+            m_num_lock_policy, last_state.has_value(), last_state.value_or(true));
+        log::info("[Input] Lock-key startup: policy={} has_last={} resolved_num_lock={}",
+                  tinexus::common::lockkeys::num_lock_startup_policy_to_string(m_num_lock_policy),
+                  last_state.has_value(), m_num_locked);
+    }
+
+    static std::pair<bool, bool> probe_device_numpad(struct wlr_input_device* device) noexcept {
+        // Returns {known, has_numpad}. If libinput query is unavailable, return {false, true}
+        // so the "Num Lock is off" warning is shown conservatively rather than wrongly suppressed.
+        if (!device || !wlr_input_device_is_libinput(device)) {
+            return {false, true};
+        }
+        struct libinput_device* ldev = wlr_libinput_get_device_handle(device);
+        if (!ldev || !libinput_device_has_capability(ldev, LIBINPUT_DEVICE_CAP_KEYBOARD)) {
+            return {false, true};
+        }
+        static constexpr uint32_t kNumpadKeys[] = {
+            KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5,
+            KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9, KEY_KP0
+        };
+        for (uint32_t code : kNumpadKeys) {
+            if (libinput_device_keyboard_has_key(ldev, code)) {
+                return {true, true};
+            }
+        }
+        return {true, false};
+    }
+
+    void recompute_has_numpad() noexcept {
+        if (m_keyboards.empty()) {
+            m_has_numpad = true;
+            return;
+        }
+        bool any_unsure = false;
+        bool any_numpad = false;
+        for (const auto& kw : m_keyboards) {
+            if (!kw) continue;
+            if (!kw->numpad_known) any_unsure = true;
+            if (kw->has_numpad) any_numpad = true;
+        }
+        m_has_numpad = (any_unsure || any_numpad);
+    }
+
+    void read_keyboard_lock_mods(struct wlr_keyboard* kb,
+                                 bool& out_caps, bool& out_num, bool& out_scroll) const noexcept {
+        out_caps = m_caps_locked;
+        out_num = m_num_locked;
+        out_scroll = m_scroll_locked;
+        if (!kb) return;
+        if (kb->xkb_state && kb->keymap) {
+            const xkb_mod_index_t caps_idx = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CAPS);
+            const xkb_mod_index_t num_idx  = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_NUM);
+            if (caps_idx != XKB_MOD_INVALID) {
+                out_caps = xkb_state_mod_index_is_active(kb->xkb_state, caps_idx, XKB_STATE_MODS_LOCKED) > 0;
+            }
+            if (num_idx != XKB_MOD_INVALID) {
+                out_num = xkb_state_mod_index_is_active(kb->xkb_state, num_idx, XKB_STATE_MODS_LOCKED) > 0;
+            }
+        } else {
+            out_caps = (kb->modifiers.locked & WLR_MODIFIER_CAPS) != 0;
+            out_num  = (kb->modifiers.locked & WLR_MODIFIER_MOD2) != 0;
+        }
+    }
+
+    void apply_lock_state_to_keyboard(struct wlr_keyboard* kb, bool notify_seat) noexcept {
+        if (!kb) return;
+        m_syncing_lock_mods = true;
+        uint32_t locked = kb->modifiers.locked;
+        uint32_t leds = 0;
+
+        if (kb->keymap && kb->xkb_state) {
+            const xkb_mod_index_t caps_idx = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CAPS);
+            const xkb_mod_index_t num_idx  = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_NUM);
+            if (caps_idx != XKB_MOD_INVALID && caps_idx < 32) {
+                const uint32_t mask = (1u << caps_idx);
+                if (m_caps_locked) locked |= mask; else locked &= ~mask;
+            }
+            if (num_idx != XKB_MOD_INVALID && num_idx < 32) {
+                const uint32_t mask = (1u << num_idx);
+                if (m_num_locked) locked |= mask; else locked &= ~mask;
+            }
+            xkb_state_update_mask(kb->xkb_state,
+                                  kb->modifiers.depressed,
+                                  kb->modifiers.latched,
+                                  locked,
+                                  0, 0,
+                                  kb->modifiers.group);
+            kb->modifiers.locked = locked;
+
+            const xkb_led_index_t caps_led = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_CAPS);
+            const xkb_led_index_t num_led  = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_NUM);
+            const xkb_led_index_t scr_led  = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_SCROLL);
+            if (caps_led != XKB_LED_INVALID && m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (num_led  != XKB_LED_INVALID && m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (scr_led  != XKB_LED_INVALID && m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+        } else {
+            if (m_caps_locked) locked |= WLR_MODIFIER_CAPS; else locked &= ~WLR_MODIFIER_CAPS;
+            if (m_num_locked)  locked |= WLR_MODIFIER_MOD2; else locked &= ~WLR_MODIFIER_MOD2;
+            kb->modifiers.locked = locked;
+            if (m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+        }
+
+        wlr_keyboard_led_update(kb, leds);
+        if (notify_seat && m_seat) {
+            wlr_seat_set_keyboard(m_seat, kb);
+            wlr_seat_keyboard_notify_modifiers(m_seat, &kb->modifiers);
+        }
+        m_syncing_lock_mods = false;
+    }
+
+    void sync_all_keyboards_lock_state(struct wlr_keyboard* exclude_kb) noexcept {
+        if (m_syncing_lock_mods) return;
+        for (const auto& kw : m_keyboards) {
+            if (!kw || !kw->keyboard || kw->keyboard == exclude_kb) continue;
+            apply_lock_state_to_keyboard(kw->keyboard, false);
+        }
+        if (m_baseline_keyboard && m_baseline_keyboard != exclude_kb) {
+            apply_lock_state_to_keyboard(m_baseline_keyboard, false);
+        }
+    }
+
+    void broadcast_lock_key_state() noexcept {
+        const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
+        if (!runtime_dir.empty()) {
+            // RuntimePaths::get_runtime_dir() already includes the "/tinexus" subdirectory.
+            const std::filesystem::path json_path =
+                std::filesystem::path(runtime_dir) / "lock-keys.json";
+            tinexus::common::lockkeys::write_runtime_lock_keys_json_atomic(
+                json_path, m_caps_locked, m_num_locked, m_has_numpad);
+        }
+        const std::string line = tinexus::common::lockkeys::format_lock_ctl_keys_line(
+            m_caps_locked, m_num_locked, m_has_numpad);
+        for (const auto& conn : m_lock_ctl_clients) {
+            if (conn && conn->subscribed_keys && conn->fd >= 0) {
+                send_lock_ctl_reply(conn->fd, line);
+            }
+        }
+    }
+
     void setup_keyboard(struct wlr_input_device* device) {
         if (!device) return;
         auto* keyboard = wlr_keyboard_from_input_device(device);
         if (!keyboard) return;
+        init_lock_key_startup_state();
+
         auto wrapper = std::make_unique<KeyboardWrapper>();
         wrapper->keyboard = keyboard;
         wrapper->backend = this;
+        const auto [np_known, np_has] = probe_device_numpad(device);
+        wrapper->numpad_known = np_known;
+        wrapper->has_numpad = np_has;
 
         struct xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
         if (context) {
@@ -10960,6 +11708,11 @@ private:
 
         wlr_seat_set_keyboard(m_seat, keyboard);
         m_keyboards.push_back(std::move(wrapper));
+        recompute_has_numpad();
+
+        // Apply canonical lock state & LEDs without losing state on hotplug / reconnect.
+        apply_lock_state_to_keyboard(keyboard, true);
+        broadcast_lock_key_state();
 
         // Immediately re-assert keyboard focus to the active surface (e.g. lockscreen or active window)
         FocusManager::instance().reassert_keyboard_focus();
@@ -10967,6 +11720,34 @@ private:
 
     static void handle_keyboard_modifiers(struct wl_listener* listener, void* data) {
         KeyboardWrapper* wrapper = wl_container_of(listener, wrapper, modifiers);
+        if (!wrapper || !wrapper->backend) return;
+        WlrootsBackend* self = wrapper->backend;
+        if (!self->m_syncing_lock_mods) {
+            bool caps = self->m_caps_locked;
+            bool num = self->m_num_locked;
+            bool scroll = self->m_scroll_locked;
+            self->read_keyboard_lock_mods(wrapper->keyboard, caps, num, scroll);
+            const bool caps_changed = (caps != self->m_caps_locked);
+            const bool num_changed  = (num  != self->m_num_locked);
+            self->m_caps_locked = caps;
+            self->m_num_locked  = num;
+            self->m_scroll_locked = scroll;
+
+            // Update LEDs on the active keyboard too so hardware LEDs always match XKB state.
+            uint32_t leds = 0;
+            if (self->m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (self->m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (self->m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+            wlr_keyboard_led_update(wrapper->keyboard, leds);
+
+            if (caps_changed || num_changed) {
+                if (num_changed) {
+                    tinexus::common::lockkeys::save_last_num_lock_state_atomic(self->m_num_locked);
+                }
+                self->sync_all_keyboards_lock_state(wrapper->keyboard);
+                self->broadcast_lock_key_state();
+            }
+        }
         SeatManager::instance().notify_keyboard_modifiers(wrapper->keyboard);
     }
 
@@ -11179,6 +11960,15 @@ private:
                     break;
                 }
             }
+            self->recompute_has_numpad();
+            if (self->m_seat) {
+                if (!self->m_keyboards.empty() && self->m_keyboards.back() && self->m_keyboards.back()->keyboard) {
+                    self->apply_lock_state_to_keyboard(self->m_keyboards.back()->keyboard, true);
+                } else if (self->m_baseline_keyboard) {
+                    self->apply_lock_state_to_keyboard(self->m_baseline_keyboard, true);
+                }
+            }
+            self->broadcast_lock_key_state();
         }
     }
 

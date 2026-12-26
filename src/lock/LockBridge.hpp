@@ -14,6 +14,8 @@
 #include <QtCore/QVariantList>
 #include <memory>
 
+class QLocalSocket;
+
 namespace tinexus::lock {
 
 class GreetdClient;
@@ -40,6 +42,9 @@ class LockBridge : public QObject {
     Q_PROPERTY(QString promptMessage READ promptMessage NOTIFY promptMessageChanged)
     Q_PROPERTY(bool promptIsVisible READ promptIsVisible NOTIFY promptMessageChanged)
     Q_PROPERTY(int remainingLockoutSeconds READ remainingLockoutSeconds NOTIFY remainingLockoutSecondsChanged)
+    Q_PROPERTY(bool capsLockOn READ capsLockOn NOTIFY lockKeyStateChanged)
+    Q_PROPERTY(bool numLockOn READ numLockOn NOTIFY lockKeyStateChanged)
+    Q_PROPERTY(bool hasNumpad READ hasNumpad NOTIFY lockKeyStateChanged)
 
 public:
     explicit LockBridge(QObject* parent = nullptr);
@@ -63,6 +68,9 @@ public:
     QString promptMessage() const { return m_promptMessage; }
     bool    promptIsVisible() const { return m_promptIsVisible; }
     int     remainingLockoutSeconds() const { return m_remainingLockoutSeconds; }
+    bool    capsLockOn()    const { return m_capsLockOn; }
+    bool    numLockOn()     const { return m_numLockOn; }
+    bool    hasNumpad()     const { return m_hasNumpad; }
     void    setSwitchUserMode(bool enabled);
 
     Q_INVOKABLE void authenticate(const QString& password);
@@ -97,6 +105,7 @@ signals:
     void localUsersChanged();
     void promptMessageChanged();
     void remainingLockoutSecondsChanged();
+    void lockKeyStateChanged();
 
 public slots:
     // Slot connected to io.tinexus.shell.Wallpaper.WallpaperChanged via D-Bus
@@ -117,6 +126,7 @@ private:
     void loadLocalUsers();
     void setupDBus();
     void refreshCompositorBlurState();
+    void connectLockKeySocket();
     void wipePendingSecret();
 
     QString m_currentTime;
@@ -146,6 +156,12 @@ private:
     int     m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
     QString m_actionError;
+    bool    m_capsLockOn{false};
+    bool    m_numLockOn{true};
+    bool    m_hasNumpad{true};
+    ::QLocalSocket* m_lockKeySock{nullptr};
+    QByteArray m_lockKeyBuf;
+    QTimer  m_lockKeyRetryTimer;
 };
 
 } // namespace tinexus::lock

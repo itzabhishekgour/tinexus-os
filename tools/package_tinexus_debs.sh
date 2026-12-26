@@ -313,6 +313,28 @@ if [ "$1" = "configure" ]; then
         fi
         ln -sf /usr/lib/tinexus-os-release /etc/os-release
     fi
+    # Clean up temporary downgrade fallback greeter theme & generated /etc config if present.
+    if [ -d /usr/share/sddm/themes/tinexus-legacy-fallback ]; then
+        rm -rf /usr/share/sddm/themes/tinexus-legacy-fallback
+    fi
+    if [ -f /etc/sddm.conf.d/tinexus.conf ] && head -n 1 /etc/sddm.conf.d/tinexus.conf 2>/dev/null | grep -Fq '# Tinexus downgrade fallback'; then
+        rm -f /etc/sddm.conf.d/tinexus.conf
+    elif [ -f /etc/sddm.conf.d/tinexus.conf ] && grep -Fq '# Tinexus-repointed-theme' /etc/sddm.conf.d/tinexus.conf 2>/dev/null; then
+        sed -i '/# Tinexus-repointed-theme/d; s/^Current=tinexus-legacy-fallback$/Current=tinexus/' /etc/sddm.conf.d/tinexus.conf
+    fi
+    # Migrate unmodified legacy unowned /etc/sddm.conf.d/tinexus.conf out of the way so
+    # /usr/lib/sddm/sddm.conf.d/10-tinexus.conf takes effect. Never destroy admin edits!
+    LEGACY_SDDM_SHA="b633ecd206f85fad2f4cdfa62372473fd9a82914ad1c30fb4ba6753b9bf99029"
+    if [ -f /etc/sddm.conf.d/tinexus.conf ]; then
+        if ! dpkg-query -S /etc/sddm.conf.d/tinexus.conf >/dev/null 2>&1; then
+            CUR_SHA="$(sha256sum /etc/sddm.conf.d/tinexus.conf 2>/dev/null | awk '{print $1}')"
+            if [ "$CUR_SHA" = "$LEGACY_SDDM_SHA" ]; then
+                mv -f /etc/sddm.conf.d/tinexus.conf /etc/sddm.conf.d/tinexus.conf.tinexus-pre-pkg-bak
+            else
+                echo "Notice: keeping customized /etc/sddm.conf.d/tinexus.conf (defaults live in /usr/lib/sddm/sddm.conf.d/10-tinexus.conf)." >&2
+            fi
+        fi
+    fi
 fi
 exit 0
 EOF_POSTINST
@@ -320,13 +342,17 @@ chmod 0755 "$CORE_DIR/DEBIAN/postinst"
 
 # Restore the original /etc/os-release diversion on remove/purge, OR on downgrade
 # to any version older than the first release that shipped /usr/lib/tinexus-os-release.
+# Also preserve a working SDDM greeter theme & config when downgrading below the first
+# release that packaged /usr/lib/sddm/sddm.conf.d/10-tinexus.conf and /usr/share/sddm/themes/tinexus/.
 # Note: real dpkg runs "postrm upgrade <target-version>" BEFORE deleting files removed
 # from <target-version>, so we MUST decide by version, not by file existence.
 cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
 #!/bin/sh
 set -e
 FIRST_TINEXUS_OS_RELEASE_VER="0.1.0+20261226.652.gbaa5352"
+FIRST_SDDM_PKG_VER="0.1.0+20261226.658"
 restore_os_release=0
+preserve_sddm_fallback=0
 case "$1" in
     remove|purge)
         restore_os_release=1
@@ -335,8 +361,37 @@ case "$1" in
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_OS_RELEASE_VER"; then
             restore_os_release=1
         fi
+        if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_SDDM_PKG_VER"; then
+            preserve_sddm_fallback=1
+        fi
         ;;
 esac
+if [ "$preserve_sddm_fallback" -eq 1 ]; then
+    if [ -d /usr/share/sddm/themes/tinexus ]; then
+        rm -rf /usr/share/sddm/themes/tinexus-legacy-fallback
+        mkdir -p /usr/share/sddm/themes/tinexus-legacy-fallback
+        cp -a /usr/share/sddm/themes/tinexus/. /usr/share/sddm/themes/tinexus-legacy-fallback/
+    fi
+    if [ ! -f /etc/sddm.conf.d/tinexus.conf ]; then
+        mkdir -p /etc/sddm.conf.d
+        if [ -f /etc/sddm.conf.d/tinexus.conf.tinexus-pre-pkg-bak ]; then
+            {
+                echo "# Tinexus downgrade fallback"
+                sed 's/^Current=tinexus$/Current=tinexus-legacy-fallback/' /etc/sddm.conf.d/tinexus.conf.tinexus-pre-pkg-bak
+            } > /etc/sddm.conf.d/tinexus.conf
+            chmod 0644 /etc/sddm.conf.d/tinexus.conf
+        elif [ -f /usr/lib/sddm/sddm.conf.d/10-tinexus.conf ]; then
+            {
+                echo "# Tinexus downgrade fallback"
+                sed 's/^Current=tinexus$/Current=tinexus-legacy-fallback/' /usr/lib/sddm/sddm.conf.d/10-tinexus.conf
+            } > /etc/sddm.conf.d/tinexus.conf
+            chmod 0644 /etc/sddm.conf.d/tinexus.conf
+        fi
+    elif grep -qx 'Current=tinexus' /etc/sddm.conf.d/tinexus.conf 2>/dev/null; then
+        sed -i 's/^Current=tinexus$/Current=tinexus-legacy-fallback/' /etc/sddm.conf.d/tinexus.conf
+        echo "# Tinexus-repointed-theme" >> /etc/sddm.conf.d/tinexus.conf
+    fi
+fi
 if [ "$restore_os_release" -eq 1 ]; then
     if command -v dpkg-divert >/dev/null 2>&1 \
        && dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq 'to /etc/os-release.distrib'; then
@@ -356,6 +411,22 @@ if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
     mkdir -p "$CORE_DIR/usr/lib"
     cp -f "$PROJECT_DIR/data/branding/tinexus-os-release" "$CORE_DIR/usr/lib/tinexus-os-release"
     chmod 0644 "$CORE_DIR/usr/lib/tinexus-os-release"
+fi
+
+# Stage SDDM Wayland greeter defaults (system conf.d, NOT an /etc conffile) and theme
+# so both fresh ISO installs and .deb upgrades install them one way only.
+if [ -f "$PROJECT_DIR/data/sddm/tinexus.conf" ]; then
+    mkdir -p "$CORE_DIR/usr/lib/sddm/sddm.conf.d"
+    tr -d '\r' < "$PROJECT_DIR/data/sddm/tinexus.conf" > "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
+    chmod 0644 "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
+fi
+if [ -d "$PROJECT_DIR/data/sddm/theme" ]; then
+    mkdir -p "$CORE_DIR/usr/share/sddm/themes/tinexus"
+    cp -f "$PROJECT_DIR/data/sddm/theme/"* "$CORE_DIR/usr/share/sddm/themes/tinexus/" 2>/dev/null || true
+    if [ -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" ]; then
+        cp -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" "$CORE_DIR/usr/share/sddm/themes/tinexus/background.png"
+    fi
+    chmod 0644 "$CORE_DIR/usr/share/sddm/themes/tinexus/"* 2>/dev/null || true
 fi
 
 # Strict verification: Ensure libtinexus_common.so.0 is packaged

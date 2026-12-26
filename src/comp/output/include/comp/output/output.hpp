@@ -32,6 +32,10 @@ class IOutputCompositeDelegate {
 public:
     virtual ~IOutputCompositeDelegate() = default;
     virtual void query_output_composite_info(struct wlr_output* output, OutputCompositeInfo& out_info) = 0;
+    virtual bool render_output_live_previews(struct wlr_output* /*output*/,
+                                             struct wlr_renderer* /*renderer*/,
+                                             struct wlr_buffer* /*dst_buffer*/,
+                                             const struct timespec& /*now*/) { return false; }
     virtual struct wlr_scene* get_overlay_scene() const noexcept { return nullptr; }
     virtual bool has_active_overlay_animations() const = 0;
     virtual void step_overlay_animations(double dt) = 0;

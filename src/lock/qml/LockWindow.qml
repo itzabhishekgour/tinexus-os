@@ -465,6 +465,56 @@ Window {
                     }
                 }
 
+                // Lock-key indicator pills ("Caps Lock is on" / "Num Lock is off")
+                Row {
+                    id: lockKeyWarningRow
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+                    readonly property bool showCaps: typeof bridge !== "undefined" && bridge.capsLockOn
+                    readonly property bool showNumOff: typeof bridge !== "undefined" && !bridge.numLockOn && bridge.hasNumpad
+                    visible: showCaps || showNumOff
+
+                    Rectangle {
+                        visible: lockKeyWarningRow.showCaps
+                        height: 24
+                        width: capsWarnTxt.implicitWidth + 18
+                        radius: 12
+                        color: rootWindow.isDark ? Qt.rgba(245/255, 158/255, 11/255, 0.22) : Qt.rgba(217/255, 119/255, 6/255, 0.16)
+                        border.color: rootWindow.isDark ? Qt.rgba(251/255, 191/255, 36/255, 0.65) : Qt.rgba(180/255, 83/255, 9/255, 0.55)
+                        border.width: 1
+
+                        Text {
+                            id: capsWarnTxt
+                            anchors.centerIn: parent
+                            text: "Caps Lock is on"
+                            color: rootWindow.isDark ? "#FCD34D" : "#92400E"
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    Rectangle {
+                        visible: lockKeyWarningRow.showNumOff
+                        height: 24
+                        width: numWarnTxt.implicitWidth + 18
+                        radius: 12
+                        color: rootWindow.isDark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.08)
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+
+                        Text {
+                            id: numWarnTxt
+                            anchors.centerIn: parent
+                            text: "Num Lock is off"
+                            color: rootWindow.pal.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
+
                 // Error feedback label
                 Text {
                     id: errorText

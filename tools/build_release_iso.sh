@@ -1093,19 +1093,16 @@ EOF_LIVE_DOCK
         mkdir -p "$ROOTFS_DIR/etc/systemd/system.conf.d"
         cp -f "$PROJECT_DIR/data/systemd/10-quiet-console.conf" "$ROOTFS_DIR/etc/systemd/system.conf.d/10-quiet-console.conf"
     fi
-    if [ -f "$PROJECT_DIR/data/sddm/tinexus.conf" ]; then
-        mkdir -p "$ROOTFS_DIR/etc/sddm.conf.d"
-        cp -f "$PROJECT_DIR/data/sddm/tinexus.conf" "$ROOTFS_DIR/etc/sddm.conf.d/tinexus.conf"
-    fi
+    # SDDM config (/usr/lib/sddm/sddm.conf.d/10-tinexus.conf) and theme
+    # (/usr/share/sddm/themes/tinexus/) are installed solely by tinexus-core*.deb.
     if [ -f "$PROJECT_DIR/data/wayland-sessions/tinexus.desktop" ]; then
         mkdir -p "$ROOTFS_DIR/usr/share/wayland-sessions"
         cp -f "$PROJECT_DIR/data/wayland-sessions/tinexus.desktop" "$ROOTFS_DIR/usr/share/wayland-sessions/tinexus.desktop"
     fi
-    if [ -d "$PROJECT_DIR/data/sddm/theme" ]; then
-        mkdir -p "$ROOTFS_DIR/usr/share/sddm/themes/tinexus"
-        cp -f "$PROJECT_DIR/data/sddm/theme/"* "$ROOTFS_DIR/usr/share/sddm/themes/tinexus/" 2>/dev/null || true
-        [ -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" ] && cp -f "$PROJECT_DIR/assets/wallpaper/tinexus-glass-dark.png" "$ROOTFS_DIR/usr/share/sddm/themes/tinexus/background.png"
-    fi
+    [ -s "$ROOTFS_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf" ] || \
+        fatal "Missing SDDM defaults from tinexus-core.deb: $ROOTFS_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
+    [ -s "$ROOTFS_DIR/usr/share/sddm/themes/tinexus/Main.qml" ] || \
+        fatal "Missing SDDM theme from tinexus-core.deb: $ROOTFS_DIR/usr/share/sddm/themes/tinexus/Main.qml"
     if [ -d "$PROJECT_DIR/data/dbus" ]; then
         mkdir -p "$ROOTFS_DIR/etc/dbus-1/system.d"
         cp -f "$PROJECT_DIR/data/dbus/"*.conf "$ROOTFS_DIR/etc/dbus-1/system.d/"

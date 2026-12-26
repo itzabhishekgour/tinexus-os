@@ -112,6 +112,13 @@ LockBridge::LockBridge(QObject* parent)
     QTimer::singleShot(500, this, &LockBridge::refreshCompositorBlurState);
     QTimer::singleShot(2000, this, &LockBridge::refreshCompositorBlurState);
 
+    m_lockKeyRetryTimer.setSingleShot(true);
+    m_lockKeyRetryTimer.setInterval(1000);
+    connect(&m_lockKeyRetryTimer, &QTimer::timeout, this, &LockBridge::connectLockKeySocket);
+    if (!m_greeterMode) {
+        connectLockKeySocket();
+    }
+
     // Subscribe to D-Bus io.tinexus.shell.Wallpaper for instantaneous wallpaper updates
     setupDBus();
 }
@@ -1036,6 +1043,52 @@ bool LockBridge::sendCompositorUnlockRequest(const QString& sockPath,
             : QStringLiteral("Compositor rejected unlock: %1").arg(QString::fromUtf8(firstLine));
     }
     return false;
+}
+
+void LockBridge::connectLockKeySocket() {
+    if (m_greeterMode) return;
+    const QString sockPath = QString::fromStdString(
+        tinexus::common::RuntimePaths::get_runtime_dir() + "/lock-ctl.sock");
+    if (!m_lockKeySock) {
+        m_lockKeySock = new QLocalSocket(this);
+        connect(m_lockKeySock, &QLocalSocket::connected, this, [this]() {
+            m_lockKeyBuf.clear();
+            m_lockKeySock->write("subscribe_keys\n");
+            m_lockKeySock->flush();
+        });
+        connect(m_lockKeySock, &QLocalSocket::readyRead, this, [this]() {
+            m_lockKeyBuf.append(m_lockKeySock->readAll());
+            for (;;) {
+                const qsizetype nl = m_lockKeyBuf.indexOf('\n');
+                if (nl < 0) break;
+                const QByteArray line = m_lockKeyBuf.left(nl).trimmed();
+                m_lockKeyBuf.remove(0, nl + 1);
+                if (line.startsWith("keys ")) {
+                    const QList<QByteArray> parts = line.split(' ');
+                    if (parts.size() >= 4) {
+                        const bool nextCaps = (parts[1] == "1");
+                        const bool nextNum  = (parts[2] == "1");
+                        const bool nextNp   = (parts[3] == "1");
+                        if (nextCaps != m_capsLockOn || nextNum != m_numLockOn || nextNp != m_hasNumpad) {
+                            m_capsLockOn = nextCaps;
+                            m_numLockOn = nextNum;
+                            m_hasNumpad = nextNp;
+                            emit lockKeyStateChanged();
+                        }
+                    }
+                }
+            }
+        });
+        connect(m_lockKeySock, &QLocalSocket::disconnected, this, [this]() {
+            if (!m_lockKeyRetryTimer.isActive()) m_lockKeyRetryTimer.start();
+        });
+        connect(m_lockKeySock, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+            if (!m_lockKeyRetryTimer.isActive()) m_lockKeyRetryTimer.start();
+        });
+    }
+    if (m_lockKeySock->state() == QLocalSocket::UnconnectedState) {
+        m_lockKeySock->connectToServer(sockPath);
+    }
 }
 
 void LockBridge::reportUnlockDenied(const QString& reason) {

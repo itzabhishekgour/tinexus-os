@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
+import QtCore
 
 Rectangle {
     id: root
@@ -27,6 +28,10 @@ Rectangle {
     property bool authFailed: false
     property bool isAuthenticating: false
     property string errorMessage: ""
+    property bool capsLockOn: false
+    property bool numLockOn: true
+    property bool hasNumpad: true
+    property string lockKeysUrl: ""
     property int currentUserIdx: (typeof userModel !== "undefined" && userModel && userModel.lastIndex >= 0) ? userModel.lastIndex : 0
     property string selectedUsername: ""
     property string selectedDisplayName: ""
@@ -64,7 +69,43 @@ Rectangle {
 
     Component.onCompleted: {
         syncSelectedUser();
+        if (typeof sddm !== "undefined") {
+            // Read live lock-key state JSON published by tinexus-greeter-comp in same-UID XDG_RUNTIME_DIR.
+            var rt = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
+            if (rt.length > 0) {
+                lockKeysUrl = (rt.indexOf("file://") === 0 ? rt : ("file://" + rt)) + "/tinexus/lock-keys.json";
+            }
+        }
         passwordField.forceActiveFocus();
+    }
+
+    function pollLockKeys() {
+        var url = root.lockKeysUrl;
+        if (!url || url.length === 0) return;
+        try {
+            var xhr = new XMLHttpRequest();
+            xhr.open("GET", url, true);
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState !== XMLHttpRequest.DONE) return;
+                if (xhr.status === 200 || xhr.status === 0) {
+                    if (!xhr.responseText || xhr.responseText.length < 2) return;
+                    try {
+                        var obj = JSON.parse(xhr.responseText);
+                        if (typeof obj.caps === "boolean") root.capsLockOn = obj.caps;
+                        if (typeof obj.num === "boolean") root.numLockOn = obj.num;
+                        if (typeof obj.hasNumpad === "boolean") root.hasNumpad = obj.hasNumpad;
+                    } catch (e) {}
+                }
+            };
+            xhr.send();
+        } catch (e) {}
+    }
+
+    Timer {
+        interval: 200
+        running: root.lockKeysUrl.length > 0
+        repeat: true
+        onTriggered: root.pollLockKeys()
     }
 
     Connections {
@@ -373,6 +414,52 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.doLogin()
+                    }
+                }
+            }
+
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 8
+                visible: root.capsLockOn || (!root.numLockOn && root.hasNumpad)
+
+                Rectangle {
+                    visible: root.capsLockOn
+                    height: 24
+                    width: greeterCapsTxt.implicitWidth + 18
+                    radius: 12
+                    color: Qt.rgba(245/255, 158/255, 11/255, 0.24)
+                    border.color: Qt.rgba(251/255, 191/255, 36/255, 0.68)
+                    border.width: 1
+
+                    Text {
+                        id: greeterCapsTxt
+                        anchors.centerIn: parent
+                        text: "Caps Lock is on"
+                        color: "#FCD34D"
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+                }
+
+                Rectangle {
+                    visible: !root.numLockOn && root.hasNumpad
+                    height: 24
+                    width: greeterNumTxt.implicitWidth + 18
+                    radius: 12
+                    color: Qt.rgba(1, 1, 1, 0.12)
+                    border.color: root.borderHairline
+                    border.width: 1
+
+                    Text {
+                        id: greeterNumTxt
+                        anchors.centerIn: parent
+                        text: "Num Lock is off"
+                        color: root.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
                     }
                 }
             }

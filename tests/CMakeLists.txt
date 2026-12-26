@@ -107,6 +107,59 @@ target_link_libraries(unit_test_lock_state_machine PRIVATE
 
 add_test(NAME unit_test_lock_state_machine COMMAND unit_test_lock_state_machine)
 
+add_executable(unit_test_lock_key_state
+    unit/test_lock_key_state.cpp
+)
+
+target_link_libraries(unit_test_lock_key_state PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_lock_key_state COMMAND unit_test_lock_key_state)
+
+add_executable(unit_test_overview_spread_layout
+    unit/test_overview_spread_layout.cpp
+)
+
+target_link_libraries(unit_test_overview_spread_layout PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_overview_spread_layout COMMAND unit_test_overview_spread_layout)
+
+add_executable(unit_test_window_preview_shm
+    unit/test_window_preview_shm.cpp
+)
+
+target_link_libraries(unit_test_window_preview_shm PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_window_preview_shm COMMAND unit_test_window_preview_shm)
+
+add_executable(integration_test_ipcd_display_routing
+    integration/test_ipcd_display_routing.cpp
+)
+
+target_include_directories(integration_test_ipcd_display_routing PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+)
+
+target_link_libraries(integration_test_ipcd_display_routing PRIVATE
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_dependencies(integration_test_ipcd_display_routing tinexus-ipcd)
+add_test(NAME integration_test_ipcd_display_routing
+         COMMAND integration_test_ipcd_display_routing $<TARGET_FILE:tinexus-ipcd>)
+
 add_executable(unit_test_attempt_limiter
     unit/test_attempt_limiter.cpp
 )

@@ -101,6 +101,60 @@ ScrollView {
             }
         }
 
+        // ── Keyboard Behavior (Num Lock at startup) ────────────────────────
+        TinexusCard {
+            Layout.fillWidth: true
+            implicitHeight: kbBehaviorRow.implicitHeight + 22
+
+            RowLayout {
+                id: kbBehaviorRow
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 11
+                anchors.bottomMargin: 11
+                spacing: 12
+
+                ColumnLayout {
+                    spacing: 2
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 160
+
+                    Text {
+                        text: "Num Lock at startup"
+                        color: root.pal.textPrimary
+                        font.pixelSize: Theme.sp(13)
+                        font.weight: Font.Medium
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        text: "Preserves state across sign-in, lock, and unlock (first boot: On)"
+                        color: root.pal.textSecondary
+                        font.pixelSize: Theme.sp(11)
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                }
+
+                TinexusComboBox {
+                    id: numLockCombo
+                    model: ["Last state", "On", "Off"]
+                    currentIndex: {
+                        if (typeof bridge === "undefined") return 0
+                        if (bridge.numLockStartup === "on") return 1
+                        if (bridge.numLockStartup === "off") return 2
+                        return 0
+                    }
+                    onActivated: (idx) => {
+                        if (typeof bridge === "undefined") return
+                        bridge.numLockStartup = (idx === 1 ? "on" : (idx === 2 ? "off" : "last"))
+                    }
+                }
+            }
+        }
+
         // ── Grouped Shortcut Categories ────────────────────────────────────
         Repeater {
             model: ["Navigation & System", "Window Management", "Apps & Capture"]

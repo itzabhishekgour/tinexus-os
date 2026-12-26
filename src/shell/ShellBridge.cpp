@@ -14,6 +14,7 @@
 #include <common/AppId.hpp>
 #include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/OverviewSpreadLayout.hpp>
 #include <common/dbus_power.hpp>
 #include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
@@ -490,12 +491,158 @@ void ShellBridge::onAppOrIconDirChanged() {
     scanApplications();
 }
 
+void ShellBridge::hookPreviewWindowSync(QQuickWindow* window) {
+    if (!window) return;
+    connect(window, &QQuickWindow::afterSynchronizing, this,
+            &ShellBridge::publishLivePreviewSlotsFromSync, Qt::DirectConnection);
+}
+
+void ShellBridge::sendPreviewShmInfo() {
+    if (!m_previewShmWriter.is_open()) {
+        const std::string name = tinexus::common::shm::make_window_preview_shm_name(::getpid());
+        if (!m_previewShmWriter.init(name)) {
+            tinexus::log::warn("[Shell] Failed to init live preview slot SHM '{}'", name);
+            return;
+        }
+    }
+    tinexus::ipcd::protocol::PreviewSlotsShmInfoPayload pld{};
+    std::strncpy(pld.shm_name, m_previewShmWriter.shm_name().c_str(), sizeof(pld.shm_name) - 1);
+    pld.slot_count = tinexus::common::shm::kMaxPreviewSlots;
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::registerPreviewItem(QQuickItem* item,
+                                      const QString& windowId,
+                                      double cornerRadius,
+                                      bool aspectCrop,
+                                      bool highRate,
+                                      int zOrder,
+                                      const QString& kind,
+                                      QQuickItem* clipItem,
+                                      double clipLeft,
+                                      double clipRight) {
+    if (!item) return;
+    const uint64_t wid = windowId.toULongLong();
+    QMutexLocker locker(&m_previewMutex);
+    for (auto& e : m_previewItems) {
+        if (e.item == item) {
+            e.clipItem = clipItem;
+            e.ownerWindow = item->window();
+            e.windowId = wid;
+            e.cornerRadius = static_cast<float>(std::max(0.0, cornerRadius));
+            e.clipLeft = static_cast<float>(std::max(0.0, clipLeft));
+            e.clipRight = static_cast<float>(std::max(0.0, clipRight));
+            e.aspectCrop = aspectCrop;
+            e.highRate = highRate;
+            e.zOrder = static_cast<int32_t>(zOrder);
+            e.isAltTab = (kind == QLatin1String("alttab"));
+            return;
+        }
+    }
+    if (wid == 0) return;
+    RegisteredPreview e;
+    e.item = item;
+    e.clipItem = clipItem;
+    e.ownerWindow = item->window();
+    e.windowId = wid;
+    e.cornerRadius = static_cast<float>(std::max(0.0, cornerRadius));
+    e.clipLeft = static_cast<float>(std::max(0.0, clipLeft));
+    e.clipRight = static_cast<float>(std::max(0.0, clipRight));
+    e.aspectCrop = aspectCrop;
+    e.highRate = highRate;
+    e.zOrder = static_cast<int32_t>(zOrder);
+    e.isAltTab = (kind == QLatin1String("alttab"));
+    m_previewItems.push_back(std::move(e));
+}
+
+void ShellBridge::unregisterPreviewItem(QQuickItem* item) {
+    if (!item) return;
+    QMutexLocker locker(&m_previewMutex);
+    std::erase_if(m_previewItems, [item](const RegisteredPreview& e) {
+        return !e.item || e.item == item;
+    });
+}
+
+void ShellBridge::publishLivePreviewSlotsFromSync() {
+    if (!m_previewShmWriter.is_open()) return;
+    tinexus::common::shm::PreviewSlotEntry out[tinexus::common::shm::kMaxPreviewSlots]{};
+    uint32_t count = 0;
+
+    QMutexLocker locker(&m_previewMutex);
+    std::erase_if(m_previewItems, [](const RegisteredPreview& e) { return !e.item; });
+
+    const bool overviewOpen = m_appGridOpen || m_appGridVisualOpen;
+    const bool altTabOpen = m_alttabVisible;
+    for (const auto& e : m_previewItems) {
+        if (count >= tinexus::common::shm::kMaxPreviewSlots) break;
+        if (!e.item || e.windowId == 0) continue;
+        if (e.isAltTab ? !altTabOpen : !overviewOpen) continue;
+        if (!e.item->isVisible()) continue;
+        QQuickWindow* win = e.ownerWindow ? e.ownerWindow.data() : e.item->window();
+        if (!win || !win->isVisible()) continue;
+
+        // Compute effective animated opacity up ancestor chain
+        qreal effOp = e.item->opacity();
+        bool anyHidden = false;
+        for (QQuickItem* cur = e.item->parentItem(); cur; cur = cur->parentItem()) {
+            if (!cur->isVisible()) { anyHidden = true; break; }
+            effOp *= cur->opacity();
+        }
+        if (anyHidden || effOp <= 0.01) continue;
+
+        const QRectF sceneRect = e.item->mapRectToScene(e.item->boundingRect());
+        if (sceneRect.width() <= 2.0 || sceneRect.height() <= 2.0) continue;
+
+        QRectF clipRect = sceneRect;
+        if (e.clipItem && e.clipItem->isVisible()) {
+            clipRect = clipRect.intersected(e.clipItem->mapRectToScene(e.clipItem->boundingRect()));
+        }
+        // Apply explicit occluder edge trims (e.g. Alt+Tab Jelly Stage front card overlap)
+        if (e.clipLeft > 0.0f) {
+            clipRect.setLeft(std::max(clipRect.left(), sceneRect.left() + static_cast<qreal>(e.clipLeft)));
+        }
+        if (e.clipRight > 0.0f) {
+            clipRect.setRight(std::min(clipRect.right(), sceneRect.right() - static_cast<qreal>(e.clipRight)));
+        }
+        if (clipRect.width() <= 1.0 || clipRect.height() <= 1.0) continue;
+
+        auto& s = out[count++];
+        s.window_id = e.windowId;
+        s.x = static_cast<float>(sceneRect.x());
+        s.y = static_cast<float>(sceneRect.y());
+        s.w = static_cast<float>(sceneRect.width());
+        s.h = static_cast<float>(sceneRect.height());
+        s.clip_x = static_cast<float>(clipRect.x());
+        s.clip_y = static_cast<float>(clipRect.y());
+        s.clip_w = static_cast<float>(clipRect.width());
+        s.clip_h = static_cast<float>(clipRect.height());
+        s.corner_radius = e.cornerRadius;
+        s.opacity = static_cast<float>(std::clamp(effOp, 0.0, 1.0));
+        s.z_order = e.zOrder;
+        s.flags = (e.aspectCrop ? tinexus::common::shm::kPreviewSlotAspectCrop
+                                : tinexus::common::shm::kPreviewSlotAspectFit) |
+                  (e.highRate ? tinexus::common::shm::kPreviewSlotHighRate : 0u) |
+                  (e.isAltTab ? tinexus::common::shm::kPreviewSlotAltTab
+                              : tinexus::common::shm::kPreviewSlotOverview);
+    }
+    float pubSceneW = 0.0f;
+    float pubSceneH = 0.0f;
+    if (QQuickWindow* refWin = (altTabOpen && m_altTabWindow) ? m_altTabWindow.data() : m_shellWindow.data()) {
+        pubSceneW = static_cast<float>(refWin->width());
+        pubSceneH = static_cast<float>(refWin->height());
+    }
+    m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0, pubSceneW, pubSceneH);
+}
+
 void ShellBridge::setShellWindow(QQuickWindow* window) {
     m_shellWindow = window;
+    hookPreviewWindowSync(window);
 }
 
 void ShellBridge::setAltTabWindow(QQuickWindow* window) {
     m_altTabWindow = window;
+    hookPreviewWindowSync(window);
 }
 
 void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int height) {
@@ -1272,10 +1419,19 @@ void ShellBridge::setAppGridOpen(bool open) {
         dismissToast();
         requestWorkspaceSnapshot();
         rebuildWorkspaceCards();
+        m_appGridVisualOpen = true;
     }
     if (m_appGridOpen != open) {
         m_appGridOpen = open;
         emit flyoutStateChanged();
+    }
+}
+
+void ShellBridge::setAppGridVisualOpen(bool visible) {
+    m_appGridVisualOpen = visible;
+    if (!visible && !m_appGridOpen) {
+        // Flush an immediate empty slot publish when Overview exit finishes.
+        publishLivePreviewSlotsFromSync();
     }
 }
 
@@ -3179,6 +3335,7 @@ void ShellBridge::onIpcdConnected() {
 
     const uint16_t topics[] = {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SPACES_LIST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_WINDOWS_STATE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS),
@@ -3187,12 +3344,14 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_GESTURE_ACTION),
-        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO)
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WINDOW_THUMB_SHM_INFO),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE)
     };
     for (uint16_t topic : topics) {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::MessageType::SYS_SUBSCRIBE_TOPIC),
                      &topic, sizeof(topic));
     }
+    sendPreviewShmInfo();
     requestWorkspaceSnapshot();
     tinexus::log::info("[Shell] Connected to ipcd socket for Spaces and Alt+Tab HUD telemetry");
 }
@@ -3242,6 +3401,36 @@ void ShellBridge::onIpcdReadyRead() {
                     m_fullscreenBarPeeking = false;
                     emit fullscreenBarPeekingChanged();
                 }
+                emit workspaceStateChanged();
+                rebuildWorkspaceCards();
+            }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SPACES_LIST) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::WorkspaceSpacesPayload)) {
+            tinexus::ipcd::protocol::WorkspaceSpacesPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            if (pld.active_id > 0) {
+                m_activeWorkspaceId = static_cast<int>(pld.active_id);
+            }
+            if (pld.desktop_count > 0) {
+                m_desktopCount = std::clamp(static_cast<int>(pld.desktop_count), 1, 9);
+            }
+            QVariantList nextSpaces;
+            const uint32_t cnt = std::min<uint32_t>(pld.total_count, tinexus::ipcd::protocol::kMaxSpaceListEntries);
+            for (uint32_t i = 0; i < cnt; ++i) {
+                const auto& ent = pld.entries[i];
+                if (ent.space_id == 0) continue;
+                char safeLabel[49]{};
+                std::memcpy(safeLabel, ent.label, sizeof(ent.label));
+                QVariantMap sp;
+                sp[QStringLiteral("spaceId")] = static_cast<int>(ent.space_id);
+                sp[QStringLiteral("restoreWsId")] = static_cast<int>(ent.restore_workspace_id);
+                sp[QStringLiteral("ownerWinId")] = QString::number(static_cast<qulonglong>(ent.owner_window_id));
+                sp[QStringLiteral("isFullscreen")] = (ent.kind != 0);
+                sp[QStringLiteral("label")] = QString::fromUtf8(safeLabel).trimmed();
+                nextSpaces.append(sp);
+            }
+            if (m_orderedSpaces != nextSpaces) {
+                m_orderedSpaces = std::move(nextSpaces);
                 emit workspaceStateChanged();
                 rebuildWorkspaceCards();
             }
@@ -3427,6 +3616,25 @@ void ShellBridge::onIpcdReadyRead() {
                     emit thumbRevsChanged();
                 }
             }
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_MODE_STATE) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::PreviewModePayload)) {
+            tinexus::ipcd::protocol::PreviewModePayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            const bool nextGpu = (pld.live_gpu_active != 0);
+            const bool changed = (m_livePreviewGpuActive != nextGpu);
+            if (changed) {
+                m_livePreviewGpuActive = nextGpu;
+                emit livePreviewGpuActiveChanged();
+            }
+            tinexus::ipcd::protocol::PreviewAckPayload ack{};
+            ack.live_gpu_active = nextGpu ? 1u : 0u;
+            ack.session_id = static_cast<uint32_t>(::getpid());
+            sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_CLIENT_ACK),
+                         &ack, sizeof(ack));
+            tinexus::log::info("[PreviewMode] shell_using={} live_gpu_flag={} reason='{}'",
+                               m_livePreviewGpuActive ? "gpu" : "shm",
+                               nextGpu,
+                               changed ? "mode-switched" : "mode-confirmed");
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
@@ -3499,36 +3707,126 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
 }
 
 void ShellBridge::rebuildWorkspaceCards() {
-    const int cardCount = std::clamp(std::max({m_activeSpacesCount, m_activeWorkspaceId, 4}), 4, 9);
     const double outW = static_cast<double>(std::max(320, m_wsOutputW));
     const double outH = static_cast<double>(std::max(240, m_wsOutputH));
-    QVariantList cards;
+    // Virtual stage aspect matches AppGridOverview card frame (16:10) for accurate non-overlapping spread math.
+    const double stageRefW = 1040.0;
+    const double stageRefH = 650.0;
 
-    for (int wsId = 1; wsId <= cardCount; ++wsId) {
+    auto prettyAppName = [](const QString& raw) -> QString {
+        QString s = raw.trimmed();
+        if (s.isEmpty()) return QStringLiteral("Fullscreen");
+        if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(s.toStdString())) {
+            if (!resolved->name.empty()) {
+                return QString::fromStdString(resolved->name);
+            }
+        }
+        return s;
+    };
+
+    auto buildCard = [&](int wsId, const QString& label, bool isFullscreen, int restoreWsId) -> QVariantMap {
         QVariantMap card;
         card[QStringLiteral("wsId")] = wsId;
-        card[QStringLiteral("label")] = QStringLiteral("Desktop %1").arg(wsId);
+        card[QStringLiteral("label")] = label;
+        card[QStringLiteral("isFullscreen")] = isFullscreen;
+        card[QStringLiteral("restoreWsId")] = restoreWsId;
         card[QStringLiteral("isCurrent")] = (m_activeWorkspaceId == wsId);
 
-        QVariantList wins;
+        QVariantList rawWins;
+        std::vector<tinexus::common::overview::SpreadWindowInput> layoutInputs;
         for (const QVariant& v : m_workspaceWindowsRaw) {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
-            if (w.value(QStringLiteral("isMinimized")).toBool()) continue;
-            QVariantMap item = w;
-            const double rx = std::clamp(w.value(QStringLiteral("x")).toDouble() / outW, 0.02, 0.80);
-            const double ry = std::clamp(w.value(QStringLiteral("y")).toDouble() / outH, 0.05, 0.80);
-            const double rw = std::clamp(w.value(QStringLiteral("width")).toDouble() / outW, 0.16, 0.92);
-            const double rh = std::clamp(w.value(QStringLiteral("height")).toDouble() / outH, 0.16, 0.88);
-            item[QStringLiteral("normX")] = rx;
-            item[QStringLiteral("normY")] = ry;
-            item[QStringLiteral("normW")] = std::min(rw, 0.98 - rx);
-            item[QStringLiteral("normH")] = std::min(rh, 0.96 - ry);
+            rawWins.append(w);
+            layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
+                w.value(QStringLiteral("windowId")).toString().toULongLong(),
+                std::max(120.0, w.value(QStringLiteral("width")).toDouble()),
+                std::max(80.0, w.value(QStringLiteral("height")).toDouble())
+            });
+        }
+
+        const auto layout = tinexus::common::overview::compute_overview_spread_layout(
+            stageRefW, stageRefH, layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
+        const double contentH = std::max(stageRefH, layout.content_height);
+
+        QVariantList wins;
+        for (qsizetype i = 0; i < rawWins.size() && static_cast<size_t>(i) < layout.items.size(); ++i) {
+            QVariantMap item = rawWins[i].toMap();
+            const auto& slot = layout.items[static_cast<size_t>(i)];
+            item[QStringLiteral("normX")] = slot.x / stageRefW;
+            item[QStringLiteral("normY")] = slot.y / contentH;
+            item[QStringLiteral("normW")] = slot.w / stageRefW;
+            item[QStringLiteral("normH")] = slot.h / contentH;
+            item[QStringLiteral("normAspect")] = (item.value(QStringLiteral("width")).toDouble() / outW) /
+                                                 std::max(0.05, item.value(QStringLiteral("height")).toDouble() / outH);
             wins.append(item);
+        }
+        if (isFullscreen && !wins.isEmpty()) {
+            const QString appId = wins.first().toMap().value(QStringLiteral("appId")).toString();
+            const QString appLabel = prettyAppName(appId.isEmpty() ? label : appId);
+            card[QStringLiteral("label")] = appLabel;
+        } else if (isFullscreen) {
+            card[QStringLiteral("label")] = prettyAppName(label);
         }
         card[QStringLiteral("windows")] = wins;
         card[QStringLiteral("windowCount")] = wins.size();
-        cards.append(card);
+        card[QStringLiteral("spreadNeedsScroll")] = layout.needs_scroll;
+        card[QStringLiteral("spreadHeightRatio")] = contentH / stageRefH;
+        return card;
+    };
+
+    QVariantList cards;
+    if (!m_orderedSpaces.isEmpty()) {
+        // Determine highest Desktop ID that actually needs a card (populated, active desktop,
+        // or originating desktop of an active fullscreen space). Never inflate from fullscreen IDs >= 100!
+        int maxVisibleDesktop = 4;
+        for (const QVariant& v : m_workspaceWindowsRaw) {
+            const int wid = v.toMap().value(QStringLiteral("workspaceId")).toInt();
+            if (wid >= 1 && wid < 100) {
+                maxVisibleDesktop = std::max(maxVisibleDesktop, wid);
+            }
+        }
+        if (m_activeWorkspaceId >= 1 && m_activeWorkspaceId < 100) {
+            maxVisibleDesktop = std::max(maxVisibleDesktop, m_activeWorkspaceId);
+        }
+        for (const QVariant& sv : m_orderedSpaces) {
+            const QVariantMap sp = sv.toMap();
+            if (sp.value(QStringLiteral("isFullscreen")).toBool()) {
+                const int rws = sp.value(QStringLiteral("restoreWsId")).toInt();
+                if (rws >= 1 && rws < 100) {
+                    maxVisibleDesktop = std::max(maxVisibleDesktop, rws);
+                }
+            }
+        }
+        maxVisibleDesktop = std::clamp(maxVisibleDesktop, 4, std::max(4, m_desktopCount));
+
+        // Emit desktops and dedicated fullscreen spaces in compositor order (each fullscreen
+        // space immediately follows the desktop it came from).
+        for (const QVariant& sv : m_orderedSpaces) {
+            const QVariantMap sp = sv.toMap();
+            const int spId = sp.value(QStringLiteral("spaceId")).toInt();
+            const bool isFs = sp.value(QStringLiteral("isFullscreen")).toBool();
+            if (spId <= 0) continue;
+            if (!isFs && spId > maxVisibleDesktop) continue;
+            const QString spLabel = sp.value(QStringLiteral("label")).toString();
+            const int restoreWs = sp.value(QStringLiteral("restoreWsId")).toInt();
+            cards.append(buildCard(spId,
+                                   spLabel.isEmpty() ? (isFs ? QStringLiteral("Fullscreen") : QStringLiteral("Desktop %1").arg(spId)) : spLabel,
+                                   isFs, restoreWs));
+        }
+    }
+
+    if (cards.isEmpty()) {
+        const int activeDesk = (m_activeWorkspaceId >= 1 && m_activeWorkspaceId < 100) ? m_activeWorkspaceId : 1;
+        int maxDesk = std::max(4, activeDesk);
+        for (const QVariant& v : m_workspaceWindowsRaw) {
+            const int wid = v.toMap().value(QStringLiteral("workspaceId")).toInt();
+            if (wid >= 1 && wid < 100) maxDesk = std::max(maxDesk, wid);
+        }
+        const int cardCount = std::clamp(maxDesk, 4, 9);
+        for (int wsId = 1; wsId <= cardCount; ++wsId) {
+            cards.append(buildCard(wsId, QStringLiteral("Desktop %1").arg(wsId), false, 0));
+        }
     }
 
     if (m_workspaceCardsModel != cards) {

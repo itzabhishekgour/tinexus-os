@@ -40,6 +40,7 @@ struct PlatformSettings {
     std::string keymap{"us"};
     uint32_t key_repeat_delay{250};
     uint32_t key_repeat_rate{30};
+    std::string num_lock_startup{"last"}; // "last" (first boot: on) | "on" | "off"
 
     // Power & System
     uint32_t screen_timeout_min{15};

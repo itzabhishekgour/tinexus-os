@@ -115,6 +115,15 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
                 std::transform(low.begin(), low.end(), low.begin(), ::tolower);
                 m_settings.alttab_style = (low == "stage") ? "stage" : "grid";
             }
+            else if (key == "num_lock_startup") {
+                std::string low = val;
+                std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+                if (low == "on" || low == "off" || low == "last") {
+                    m_settings.num_lock_startup = low;
+                } else {
+                    m_settings.num_lock_startup = "last";
+                }
+            }
             else if (key == "lock_on_sleep") m_settings.lock_on_sleep = (val == "true" || val == "1");
             else if (key == "pam_auth") m_settings.pam_auth = (val == "true" || val == "1");
             else if (key == "clipboard_history_size") m_settings.clipboard_history_size = std::stoi(val);
@@ -212,6 +221,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "battery_pct_mode = " << m_settings.battery_pct_mode << "\n"
         << "clock_24h = " << (m_settings.clock_24h ? "true" : "false") << "\n"
         << "alttab_style = \"" << escape_toml(m_settings.alttab_style) << "\"\n"
+        << "num_lock_startup = \"" << escape_toml(m_settings.num_lock_startup) << "\"\n"
         << "lock_on_sleep = " << (m_settings.lock_on_sleep ? "true" : "false") << "\n"
         << "pam_auth = " << (m_settings.pam_auth ? "true" : "false") << "\n"
         << "clipboard_history_size = " << m_settings.clipboard_history_size << "\n"

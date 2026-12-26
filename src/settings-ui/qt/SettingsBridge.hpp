@@ -73,6 +73,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
+    Q_PROPERTY(QString numLockStartup READ numLockStartup WRITE setNumLockStartup NOTIFY numLockStartupChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
@@ -312,6 +313,7 @@ public:
     // Shortcuts
     QVariantList shortcuts() const { return m_shortcuts->shortcuts(); }
     QString recordingShortcutAction() const { return m_shortcuts->recordingAction(); }
+    QString numLockStartup() const { return m_shortcuts->numLockStartup(); }
 
     // Privacy
     QVariantList unverifiedApps() const { return m_privacy->unverifiedApps(); }
@@ -418,6 +420,7 @@ public slots:
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
     void setFontSizeIndex(int index) { m_personalization->setFontSizeIndex(index); }
     void setAlttabStyle(const QString& style) { m_personalization->setAlttabStyle(style); }
+    void setNumLockStartup(const QString& mode) { m_shortcuts->setNumLockStartup(mode); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
     void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
     void pickWallpaperFile() { m_personalization->pickWallpaperFile(); }
@@ -568,6 +571,7 @@ signals:
     void themeModeChanged();
     void fontSizeIndexChanged();
     void alttabStyleChanged();
+    void numLockStartupChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
     void wallpaperPickerChanged();

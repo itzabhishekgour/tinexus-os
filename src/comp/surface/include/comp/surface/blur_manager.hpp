@@ -111,6 +111,45 @@ public:
                                struct wlr_buffer* dst_buffer,
                                const std::vector<BlurTargetBox>& targets);
 
+    struct PreviewQuadItem {
+        uint32_t tex_id{0};
+        uint32_t tex_target{0}; // GL_TEXTURE_2D or GL_TEXTURE_EXTERNAL_OES
+        float    dst_x{0.0f};
+        float    dst_y{0.0f};
+        float    dst_w{0.0f};
+        float    dst_h{0.0f};
+        float    uv_u0{0.0f};
+        float    uv_v0{0.0f};
+        float    uv_u1{1.0f};
+        float    uv_v1{1.0f};
+        int32_t  clip_x{0};
+        int32_t  clip_y{0};
+        int32_t  clip_w{0};
+        int32_t  clip_h{0};
+        float    sdf_rect_x{0.0f};
+        float    sdf_rect_y{0.0f};
+        float    sdf_rect_w{0.0f};
+        float    sdf_rect_h{0.0f};
+        float    corner_radius{0.0f};
+        float    opacity{1.0f};
+        float    src_w{0.0f}; // Source buffer/region width for adaptive downscale filter
+        float    src_h{0.0f}; // Source buffer/region height for adaptive downscale filter
+        bool     high_quality_filter{true};
+        bool     force_opaque{false};
+        bool     invert_y{false};
+    };
+
+    // Runtime check for software GL rasterizers (llvmpipe, softpipe, swrast, swiftshader)
+    // and virtualized GPUs (virgl, svga, llvmpipe) that benefit from lighter filtering.
+    [[nodiscard]] bool is_software_gl() const noexcept;
+    [[nodiscard]] bool is_virtual_gl() const noexcept;
+    [[nodiscard]] std::string gl_renderer_string() const;
+
+    // Draws live window surface textures with SDF rounded-rect clipping & scissor bounds.
+    bool composite_preview_quads(struct wlr_renderer* renderer,
+                                 struct wlr_buffer* dst_buffer,
+                                 const std::vector<PreviewQuadItem>& items);
+
     // Applies multiplicative Planckian color temperature attenuation directly on dst_buffer FBO.
     bool apply_color_temperature(struct wlr_output* output,
                                  struct wlr_renderer* renderer,
