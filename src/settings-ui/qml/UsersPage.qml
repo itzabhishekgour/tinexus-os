@@ -42,7 +42,11 @@ ScrollView {
     property bool usernameManuallyEdited: false
 
     function suggestUsername(fullName) {
-        return fullName.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24)
+        return fullName.toLowerCase().replace(/[^a-z0-9_-]/g, "").replace(/^[^a-z_]+/, "").slice(0, 32)
+    }
+
+    function isValidUsername(u) {
+        return /^[a-z_][a-z0-9_-]{0,31}$/.test(u)
     }
 
     function openAddUserModal() {
@@ -147,6 +151,7 @@ ScrollView {
 
                                 Text {
                                     text: root.currentAccount ? (root.currentAccount.realName || root.currentAccount.username) : "Local User"
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.pixelSize: Theme.sp(14)
                                     font.weight: Font.DemiBold
@@ -154,7 +159,7 @@ ScrollView {
                                 }
 
                                 Rectangle {
-                                    visible: root.currentAccount && Boolean(root.currentAccount.isAdmin)
+                                    visible: Boolean(root.currentAccount && root.currentAccount.isAdmin)
                                     height: 19
                                     width: roleTxt.implicitWidth + 12
                                     radius: 9.5
@@ -282,6 +287,7 @@ ScrollView {
 
                                 Text {
                                     text: modelData.realName || modelData.username
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.pixelSize: Theme.sp(13)
                                     font.weight: Font.Medium
@@ -342,8 +348,9 @@ ScrollView {
         initialFocusItem: newFullNameInput
         onCloseRequested: addUserPopup.open = false
 
+        readonly property bool usernameValid: root.isValidUsername(newUsernameInput.text.trim().toLowerCase())
         readonly property bool pwValid: newPasswordInput.text.length >= 8 && newPasswordInput.text !== newUsernameInput.text.trim().toLowerCase() && newPasswordInput.text === newConfirmPwInput.text
-        readonly property bool formValid: newUsernameInput.text.trim().length > 0 && pwValid
+        readonly property bool formValid: usernameValid && pwValid
 
         ColumnLayout {
             id: addModalCol
@@ -419,6 +426,15 @@ ScrollView {
                 }
             }
 
+            Text {
+                visible: newUsernameInput.text.trim().length > 0 && !addUserPopup.usernameValid
+                text: "Use lowercase letters, numbers, '_' or '-' (start with letter or '_', max 32)"
+                color: root.pal.error
+                font.pixelSize: Theme.sp(10)
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
             Rectangle {
                 Layout.fillWidth: true; height: 34; radius: 7
                 color: root.pal.inputBg
@@ -488,7 +504,7 @@ ScrollView {
                     font.pixelSize: Theme.sp(12)
                     Layout.fillWidth: true
                 }
-                TinexusSwitch { id: newAdminSwitch; checked: false }
+                TinexusSwitch { id: newAdminSwitch; checked: false; optimisticToggle: true }
             }
 
             RowLayout {
@@ -521,7 +537,10 @@ ScrollView {
         initialFocusItem: root.pwIsSelf ? curPwInput : newPwInput
         onCloseRequested: changePwPopup.open = false
 
-        readonly property bool canSubmit: newPwInput.text.length >= 8 && newPwInput.text !== root.pwTargetUser && newPwInput.text === confirmNewPwInput.text
+        readonly property bool canSubmit: (!root.pwIsSelf || curPwInput.text.length > 0) &&
+                                          newPwInput.text.length >= 8 &&
+                                          newPwInput.text !== root.pwTargetUser &&
+                                          newPwInput.text === confirmNewPwInput.text
 
         ColumnLayout {
             id: pwModalCol
@@ -699,7 +718,7 @@ ScrollView {
                     font.pixelSize: Theme.sp(12)
                     Layout.fillWidth: true
                 }
-                TinexusSwitch { id: editAdminSwitch }
+                TinexusSwitch { id: editAdminSwitch; optimisticToggle: true }
             }
 
             RowLayout {
@@ -743,6 +762,7 @@ ScrollView {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 text: "Delete Account \"" + root.deleteTargetName + "\"?"
+                textFormat: Text.PlainText
                 color: root.pal.textPrimary
                 font.pixelSize: Theme.sp(14)
                 font.weight: Font.DemiBold

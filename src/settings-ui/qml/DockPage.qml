@@ -13,7 +13,8 @@ ScrollView {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property bool curAutoHide: (typeof bridge !== "undefined") ? bridge.dockAutoHide : false
-    readonly property bool curHoverTitle: (typeof bridge === "undefined") ? true : bridge.dockShowIndicators
+    readonly property bool curHoverTitle: (typeof bridge === "undefined") ? true : bridge.dockShowHoverTitle
+    readonly property bool curRunningIndicators: (typeof bridge === "undefined") ? true : bridge.dockShowRunningIndicators
 
     ColumnLayout {
         id: pageColumn
@@ -149,7 +150,7 @@ ScrollView {
 
                                 // Grouped window count badge (matches DockBar.qml)
                                 Rectangle {
-                                    visible: modelData.badge > 1
+                                    visible: modelData.badge > 1 && root.curRunningIndicators
                                     anchors.top: parent.top
                                     anchors.right: parent.right
                                     anchors.topMargin: -4
@@ -306,11 +307,22 @@ ScrollView {
                 TinexusSettingRow {
                     title: "Show Title on Hover"
                     subtitle: "Display window title tooltip above hovered icons"
-                    showSeparator: false
+                    showSeparator: true
 
                     TinexusSwitch {
                         checked: root.curHoverTitle
-                        onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockShowIndicators(val) }
+                        onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockShowHoverTitle(val) }
+                    }
+                }
+
+                TinexusSettingRow {
+                    title: "Show Running Indicators"
+                    subtitle: "Display open-window badges on tray icons"
+                    showSeparator: false
+
+                    TinexusSwitch {
+                        checked: root.curRunningIndicators
+                        onToggled: (val) => { if (typeof bridge !== "undefined") bridge.setDockShowRunningIndicators(val) }
                     }
                 }
             }

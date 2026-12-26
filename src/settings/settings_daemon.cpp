@@ -127,8 +127,12 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         r = sd_bus_message_append(reply, "v", "d", settings.dock_magnify_scale);
     } else if (k == "dock_auto_hide") {
         r = sd_bus_message_append(reply, "v", "b", settings.dock_auto_hide ? 1 : 0);
+    } else if (k == "dock_show_hover_title") {
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_show_hover_title ? 1 : 0);
+    } else if (k == "dock_show_running_indicators") {
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_show_running_indicators ? 1 : 0);
     } else if (k == "dock_show_indicators") {
-        r = sd_bus_message_append(reply, "v", "b", settings.dock_show_indicators ? 1 : 0);
+        r = sd_bus_message_append(reply, "v", "b", settings.dock_show_hover_title ? 1 : 0);
     } else {
         r = sd_bus_message_append(reply, "v", "s", "");
     }
@@ -291,7 +295,9 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
         else if (k == "sandbox_enabled") settings.sandbox_enabled = b;
         else if (k == "dock_magnification") settings.dock_magnification = b;
         else if (k == "dock_auto_hide") settings.dock_auto_hide = b;
-        else if (k == "dock_show_indicators") settings.dock_show_indicators = b;
+        else if (k == "dock_show_hover_title") { settings.dock_show_hover_title = b; settings.dock_show_indicators = b; }
+        else if (k == "dock_show_running_indicators") settings.dock_show_running_indicators = b;
+        else if (k == "dock_show_indicators") { settings.dock_show_hover_title = b; settings.dock_show_indicators = b; }
     }
     sd_bus_message_exit_container(m);
 
@@ -588,8 +594,12 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "d", settings.dock_magnify_scale);
         } else if (category == "dock_auto_hide") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_auto_hide ? 1 : 0);
+        } else if (category == "dock_show_hover_title") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_hover_title ? 1 : 0);
+        } else if (category == "dock_show_running_indicators") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_running_indicators ? 1 : 0);
         } else if (category == "dock_show_indicators") {
-            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_indicators ? 1 : 0);
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.dock_show_hover_title ? 1 : 0);
         } else if (category == "theme" || category == "theme_mode" || category == "currenttheme") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.theme.c_str());
         } else if (category == "wallpaper" || category == "wallpaper_path" || category == "wallpaperpath") {

@@ -25,7 +25,7 @@ ScrollView {
     readonly property int curClipSize: (typeof bridge !== "undefined") ? bridge.clipboardHistorySize : 50
     readonly property int curClipCount: (typeof bridge !== "undefined") ? bridge.clipboardHistoryCount : 0
 
-    readonly property bool isCharging: curBatState.toLowerCase().indexOf("charging") >= 0 && !curOnBattery
+    readonly property bool isCharging: curBatState.trim().toLowerCase() === "charging" && !curOnBattery
     readonly property string batteryIconName: {
         if (!curHasBattery) return "ac-adapter"
         if (isCharging) return "battery-charging"
@@ -131,6 +131,7 @@ ScrollView {
 
                                 Text {
                                     text: root.curBatState + (root.curOnBattery ? "  •  Running on battery" : "  •  Connected")
+                                    textFormat: Text.PlainText
                                     color: root.pal.textSecondary
                                     font.pixelSize: Theme.sp(11)
                                     elide: Text.ElideRight

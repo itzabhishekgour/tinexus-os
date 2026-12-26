@@ -79,6 +79,10 @@ QDBusVariant SettingsAdaptor::GetValue(const QString& key) {
         return QDBusVariant(m_bridge->dockMagnifyScale());
     } else if (lower == QStringLiteral("dock_auto_hide") || lower == QStringLiteral("dockautohide")) {
         return QDBusVariant(m_bridge->dockAutoHide());
+    } else if (lower == QStringLiteral("dock_show_hover_title") || lower == QStringLiteral("dockshowhovertitle")) {
+        return QDBusVariant(m_bridge->dockShowHoverTitle());
+    } else if (lower == QStringLiteral("dock_show_running_indicators") || lower == QStringLiteral("dockshowrunningindicators")) {
+        return QDBusVariant(m_bridge->dockShowRunningIndicators());
     } else if (lower == QStringLiteral("dock_show_indicators") || lower == QStringLiteral("dockshowindicators")) {
         return QDBusVariant(m_bridge->dockShowIndicators());
     }
@@ -132,6 +136,10 @@ bool SettingsAdaptor::SetValue(const QString& key, const QDBusVariant& value) {
         m_bridge->setDockMagnifyScale(val.toDouble());
     } else if (lower == QStringLiteral("dock_auto_hide") || lower == QStringLiteral("dockautohide")) {
         m_bridge->setDockAutoHide(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_hover_title") || lower == QStringLiteral("dockshowhovertitle")) {
+        m_bridge->setDockShowHoverTitle(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_running_indicators") || lower == QStringLiteral("dockshowrunningindicators")) {
+        m_bridge->setDockShowRunningIndicators(val.toBool());
     } else if (lower == QStringLiteral("dock_show_indicators") || lower == QStringLiteral("dockshowindicators")) {
         m_bridge->setDockShowIndicators(val.toBool());
     }

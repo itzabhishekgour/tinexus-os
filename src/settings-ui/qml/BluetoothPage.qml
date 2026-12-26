@@ -112,6 +112,7 @@ ScrollView {
                                       : (root.curEnabled
                                          ? ("Active as \"" + root.curAdapterName + "\"")
                                          : "Turn on Bluetooth to pair and connect devices")
+                                textFormat: Text.PlainText
                                 color: root.pal.textSecondary
                                 font.pixelSize: Theme.sp(11)
                                 elide: Text.ElideRight
@@ -222,6 +223,7 @@ ScrollView {
 
                 Text {
                     text: root.curErrMsg
+                    textFormat: Text.PlainText
                     color: root.pal.error
                     font.pixelSize: Theme.sp(11)
                     wrapMode: Text.WordWrap
@@ -322,6 +324,7 @@ ScrollView {
 
                                         Text {
                                             text: modelData.name || modelData.address
+                                            textFormat: Text.PlainText
                                             color: root.pal.textPrimary
                                             font.pixelSize: Theme.sp(13)
                                             font.weight: Font.Medium
@@ -477,6 +480,7 @@ ScrollView {
 
                                     Text {
                                         text: modelData.name || modelData.address
+                                        textFormat: Text.PlainText
                                         color: root.pal.textPrimary
                                         font.pixelSize: Theme.sp(13)
                                         font.weight: Font.Medium
@@ -561,6 +565,7 @@ ScrollView {
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
                 color: root.pal.textSecondary
                 font.pixelSize: Theme.sp(12)
                 text: {
@@ -615,9 +620,21 @@ ScrollView {
                     color: root.pal.textPrimary
                     font.pixelSize: Theme.sp(13)
                     font.family: "monospace"
+                    inputMethodHints: root.curPromptMode === "passkey" ? Qt.ImhDigitsOnly : Qt.ImhNone
+                    validator: root.curPromptMode === "passkey" ? passkeyValidator : null
                     clip: true
-                    onAccepted: if (typeof bridge !== "undefined") bridge.respondBluetoothPairing(true, text)
+                    onAccepted: {
+                        if (typeof bridge === "undefined") return
+                        const needsPin = (root.curPromptMode === "pin" || root.curPromptMode === "passkey")
+                        if (needsPin && (text.trim().length === 0 || !acceptableInput)) return
+                        bridge.respondBluetoothPairing(true, text.trim())
+                    }
                 }
+            }
+
+            RegularExpressionValidator {
+                id: passkeyValidator
+                regularExpression: /^[0-9]{1,6}$/
             }
 
             RowLayout {
@@ -635,7 +652,12 @@ ScrollView {
                     visible: root.curPromptMode !== "display"
                     text: "Pair"
                     primary: true
-                    onClicked: if (typeof bridge !== "undefined") bridge.respondBluetoothPairing(true, pinInput.text)
+                    enabled: {
+                        if (root.curPromptMode === "pin") return pinInput.text.trim().length > 0
+                        if (root.curPromptMode === "passkey") return pinInput.text.trim().length > 0 && pinInput.acceptableInput
+                        return true
+                    }
+                    onClicked: if (typeof bridge !== "undefined") bridge.respondBluetoothPairing(true, pinInput.text.trim())
                 }
             }
         }

@@ -95,6 +95,10 @@ class DockAdaptor : public QDBusAbstractAdaptor {
 "      <arg direction=\"in\" type=\"b\" name=\"autoHide\"/>\n"
 "      <arg direction=\"in\" type=\"b\" name=\"showIndicators\"/>\n"
 "    </method>\n"
+"    <method name=\"SetDockDisplayOptions\">\n"
+"      <arg direction=\"in\" type=\"b\" name=\"showHoverTitle\"/>\n"
+"      <arg direction=\"in\" type=\"b\" name=\"showRunningIndicators\"/>\n"
+"    </method>\n"
 "    <signal name=\"AppStateChanged\">\n"
 "      <arg type=\"s\" name=\"appId\"/>\n"
 "      <arg type=\"i\" name=\"state\"/>\n"
@@ -140,6 +144,7 @@ public slots:
     void SpawnApp(const QString& appId);
     void ForceQuitApp(const QString& appId);
     void SetDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators);
+    void SetDockDisplayOptions(bool showHoverTitle, bool showRunningIndicators);
 
 signals:
     void AppStateChanged(const QString& appId, int state);

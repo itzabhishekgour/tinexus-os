@@ -1036,6 +1036,13 @@ void DockBridge::setMaxScaleInternal(double scale) {
     }
 }
 
+void DockBridge::setShowHoverTitleInternal(bool enabled) {
+    if (m_showHoverTitle != enabled) {
+        m_showHoverTitle = enabled;
+        emit dockPreferencesChanged();
+    }
+}
+
 void DockBridge::setShowIndicatorsInternal(bool enabled) {
     if (m_showIndicators != enabled) {
         m_showIndicators = enabled;
@@ -1044,12 +1051,17 @@ void DockBridge::setShowIndicatorsInternal(bool enabled) {
     }
 }
 
-void DockBridge::applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showIndicators) {
+void DockBridge::applyDockPreferences(int iconSize, bool magnification, double magnifyScale, bool autoHide, bool showHoverTitle) {
     setIconSizeInternal(iconSize);
     setMagnifyEnabledInternal(magnification);
     setMaxScaleInternal(magnifyScale);
     applyAutoHideFromSettings(autoHide);
-    setShowIndicatorsInternal(showIndicators);
+    setShowHoverTitleInternal(showHoverTitle);
+}
+
+void DockBridge::applyDockDisplayOptions(bool showHoverTitle, bool showRunningIndicators) {
+    setShowHoverTitleInternal(showHoverTitle);
+    setShowIndicatorsInternal(showRunningIndicators);
 }
 
 void DockBridge::setAutoHideState(int val) {
@@ -1452,6 +1464,11 @@ void DockBridge::loadSettingsConfig() {
     std::ifstream in(settingsPath);
     if (!in.is_open()) return;
 
+    bool sawHoverTitle = false;
+    bool sawRunningIndicators = false;
+    bool sawLegacyIndicators = false;
+    bool legacyIndicators = true;
+
     std::string line;
     while (std::getline(in, line)) {
         auto hash = line.find('#');
@@ -1478,10 +1495,24 @@ void DockBridge::loadSettingsConfig() {
             } else if (key == "dock_auto_hide") {
                 m_autoHideEnabled = (val == "true" || val == "1");
                 m_hasSettingsAutoHide = true;
-            } else if (key == "dock_show_indicators") {
+            } else if (key == "dock_show_hover_title") {
+                setShowHoverTitleInternal(val == "true" || val == "1");
+                sawHoverTitle = true;
+            } else if (key == "dock_show_running_indicators") {
                 setShowIndicatorsInternal(val == "true" || val == "1");
+                sawRunningIndicators = true;
+            } else if (key == "dock_show_indicators") {
+                legacyIndicators = (val == "true" || val == "1");
+                sawLegacyIndicators = true;
             }
         } catch (...) {}
+    }
+
+    if (!sawHoverTitle) {
+        setShowHoverTitleInternal(sawLegacyIndicators ? legacyIndicators : true);
+    }
+    if (!sawRunningIndicators) {
+        setShowIndicatorsInternal(true);
     }
 }
 
@@ -1734,8 +1765,12 @@ void DockBridge::onSettingsConfigChanged(const QString& key, const QDBusVariant&
         if (ok) setMaxScaleInternal(sc);
     } else if (lower == QStringLiteral("dock_auto_hide")) {
         applyAutoHideFromSettings(val.toBool());
-    } else if (lower == QStringLiteral("dock_show_indicators")) {
+    } else if (lower == QStringLiteral("dock_show_hover_title")) {
+        setShowHoverTitleInternal(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_running_indicators")) {
         setShowIndicatorsInternal(val.toBool());
+    } else if (lower == QStringLiteral("dock_show_indicators")) {
+        setShowHoverTitleInternal(val.toBool());
     } else if (lower == QStringLiteral("all")) {
         loadSettingsConfig();
         reloadAppearance();

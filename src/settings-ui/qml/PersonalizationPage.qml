@@ -18,10 +18,17 @@ ScrollView {
     readonly property int curWallIdx: (typeof bridge !== "undefined") ? bridge.wallpaperIndex : 0
     readonly property var activeWallEntry: (typeof bridge !== "undefined" && bridge.wallpapers && root.curWallIdx >= 0 && root.curWallIdx < bridge.wallpapers.length)
                                            ? bridge.wallpapers[root.curWallIdx] : null
+    function fileUrlFromPath(p) {
+        if (!p || String(p).length === 0) return ""
+        const s = String(p)
+        if (s.indexOf("file://") === 0) return s
+        return "file://" + s.split("/").map(encodeURIComponent).join("/")
+    }
+
     readonly property string activeLightWall: (activeWallEntry && (activeWallEntry.lightPath || activeWallEntry.path))
-                                              ? ("file://" + (activeWallEntry.lightPath || activeWallEntry.path)) : ""
+                                              ? fileUrlFromPath(activeWallEntry.lightPath || activeWallEntry.path) : ""
     readonly property string activeDarkWall: (activeWallEntry && (activeWallEntry.darkPath || activeWallEntry.path))
-                                             ? ("file://" + (activeWallEntry.darkPath || activeWallEntry.path)) : ""
+                                             ? fileUrlFromPath(activeWallEntry.darkPath || activeWallEntry.path) : ""
     readonly property color lightAccentPrimary: Theme.accent(false, root.curAccentIdx).primary
     readonly property color darkAccentPrimary: Theme.accent(true, root.curAccentIdx).primary
 
@@ -65,7 +72,7 @@ ScrollView {
 
                         delegate: Item {
                             id: modeOpt
-                            readonly property bool selected: root.curTheme === modelData.mode
+                            readonly property bool selected: root.curTheme.toLowerCase() === modelData.mode.toLowerCase()
                             Layout.fillWidth: true
                             implicitHeight: modeCol.implicitHeight
                             height: implicitHeight
@@ -150,22 +157,24 @@ ScrollView {
                                         Canvas {
                                             visible: modelData.mode === "Auto"
                                             anchors.fill: parent
-                                            readonly property string darkWallUrl: root.activeDarkWall
+                                            readonly property string darkWallUrl: modelData.mode === "Auto" ? root.activeDarkWall : ""
                                             readonly property color accentCol: root.darkAccentPrimary
 
                                             function reloadDark() {
-                                                if (darkWallUrl.length > 0) loadImage(darkWallUrl)
+                                                if (visible && darkWallUrl.length > 0) loadImage(darkWallUrl)
                                             }
 
                                             Component.onCompleted: reloadDark()
+                                            onVisibleChanged: if (visible) { reloadDark(); requestPaint() }
                                             onDarkWallUrlChanged: {
+                                                if (!visible) return
                                                 reloadDark()
                                                 requestPaint()
                                             }
-                                            onAccentColChanged: requestPaint()
-                                            onImageLoaded: requestPaint()
-                                            onWidthChanged: requestPaint()
-                                            onHeightChanged: requestPaint()
+                                            onAccentColChanged: if (visible) requestPaint()
+                                            onImageLoaded: if (visible) requestPaint()
+                                            onWidthChanged: if (visible) requestPaint()
+                                            onHeightChanged: if (visible) requestPaint()
 
                                             onPaint: {
                                                 var ctx = getContext("2d")
@@ -522,8 +531,8 @@ ScrollView {
                             Image {
                                 anchors.fill: parent
                                 source: wallpaperTile.isDynPair
-                                    ? ("file://" + modelData.darkPath)
-                                    : (modelData.path ? ("file://" + modelData.path) : "")
+                                    ? root.fileUrlFromPath(modelData.darkPath)
+                                    : (modelData.path ? root.fileUrlFromPath(modelData.path) : "")
                                 sourceSize.width: 320
                                 sourceSize.height: 180
                                 fillMode: Image.PreserveAspectCrop
@@ -535,7 +544,7 @@ ScrollView {
                                 id: splitCanvas
                                 anchors.fill: parent
                                 visible: wallpaperTile.isDynPair
-                                readonly property string lightUrl: wallpaperTile.isDynPair ? ("file://" + modelData.lightPath) : ""
+                                readonly property string lightUrl: wallpaperTile.isDynPair ? root.fileUrlFromPath(modelData.lightPath) : ""
 
                                 function reloadLight() {
                                     if (lightUrl.length > 0) loadImage(lightUrl)

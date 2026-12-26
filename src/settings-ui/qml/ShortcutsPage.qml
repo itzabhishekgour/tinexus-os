@@ -204,6 +204,12 @@ ScrollView {
                                        : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
                                 focus: isRecording
 
+                                onActiveFocusChanged: {
+                                    if (!activeFocus && rowItem.isRecording && typeof bridge !== "undefined") {
+                                        bridge.cancelShortcutRecording()
+                                    }
+                                }
+
                                 Keys.onPressed: (event) => {
                                     if (!rowItem.isRecording || typeof bridge === "undefined") return
                                     event.accepted = true
@@ -219,7 +225,7 @@ ScrollView {
                                     // Description on the left for consistent vertical scanning
                                     Text {
                                         text: rowItem.modelData.desc
-                                        color: rowItem.isRecording ? root.pal.textPrimary : root.pal.textPrimary
+                                        color: rowItem.isRecording ? root.acc.primary : root.pal.textPrimary
                                         font.pixelSize: Theme.sp(13)
                                         font.weight: rowItem.isRecording ? Font.Medium : Font.Normal
                                         Layout.fillWidth: true

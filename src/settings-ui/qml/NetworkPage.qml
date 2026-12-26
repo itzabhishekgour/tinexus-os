@@ -35,10 +35,18 @@ ScrollView {
         for (var i = 0; i < curEthDevices.length; i++) {
             if (curEthDevices[i].connected) return curEthDevices[i]
         }
+        for (var j = 0; j < curEthDevices.length; j++) {
+            if (curEthDevices[j].carrier || curEthDevices[j].isUsb) return curEthDevices[j]
+        }
         return curEthDevices.length > 0 ? curEthDevices[0] : null
     }
     readonly property bool anyEthConnected: primaryEth !== null && Boolean(primaryEth.connected)
-    readonly property bool anyEthReady: primaryEth !== null && Boolean(primaryEth.carrier || primaryEth.isUsb)
+    readonly property bool anyEthReady: {
+        for (var i = 0; i < curEthDevices.length; i++) {
+            if (curEthDevices[i].carrier || curEthDevices[i].isUsb) return true
+        }
+        return false
+    }
 
     // 0 = Wi-Fi (left slot), 1 = Ethernet (right slot)
     property int activeSlot: 0
@@ -46,6 +54,11 @@ ScrollView {
     // Unified Properties / Details modal state
     property string detailsMode: "wifi" // "wifi" | "ethernet"
     property string detailsTitle: ""
+    property string detailsSsid: ""
+    property string detailsSecurity: ""
+    property string detailsBssid: ""
+    property bool detailsIsActiveConn: false
+    property string detailsEthDevice: ""
     property bool detailsCanForget: false
     property var detailsRows: []
 
@@ -82,20 +95,16 @@ ScrollView {
         return s.length > 0 ? s : "—"
     }
 
-    function openWifiDetails(ssid, securityStr, bssidHint, canForget, isActiveConn) {
-        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+    function rebuildWifiDetailsRows() {
         var d = root.curWifiDetails || ({})
-        detailsMode = "wifi"
-        detailsTitle = ssid && ssid.length > 0 ? ssid : "Wi-Fi Properties"
-        detailsCanForget = canForget
-
-        if (isActiveConn) {
+        if (root.detailsIsActiveConn) {
             var resolvedIp4 = (d.ip4 && String(d.ip4).length > 0) ? d.ip4 : root.curIpAddr
+            var resolvedGw4 = (d.gateway && String(d.gateway).length > 0) ? d.gateway : root.curWifiGw
             var resolvedDns4 = (d.dns && String(d.dns).length > 0) ? d.dns : root.curWifiDns
             var resolvedMac = (d.mac && String(d.mac).length > 0) ? d.mac : root.curWifiMac
-            var resolvedSec = (d.security && String(d.security).length > 0) ? d.security : securityStr
+            var resolvedSec = (d.security && String(d.security).length > 0) ? d.security : root.detailsSecurity
             detailsRows = [
-                { label: "SSID", value: valOrDash(ssid || d.ssid), mono: false },
+                { label: "SSID", value: valOrDash(root.detailsSsid || d.ssid), mono: false },
                 { label: "Protocol", value: valOrDash(d.protocol), mono: false },
                 { label: "Security type", value: valOrDash(resolvedSec), mono: false },
                 { label: "Manufacturer", value: valOrDash(d.manufacturer), mono: false },
@@ -108,27 +117,36 @@ ScrollView {
                 { label: "IPv6 default gateway", value: valOrDash(d.ipv6Gateway), mono: true },
                 { label: "IPv6 DNS servers", value: valOrDash(d.ipv6Dns), mono: true },
                 { label: "IPv4 address", value: valOrDash(resolvedIp4), mono: true },
+                { label: "IPv4 default gateway", value: valOrDash(resolvedGw4), mono: true },
                 { label: "IPv4 DNS servers", value: valOrDash(resolvedDns4), mono: true },
                 { label: "Physical address (MAC)", value: valOrDash(resolvedMac), mono: true }
             ]
         } else {
             detailsRows = [
-                { label: "SSID", value: valOrDash(ssid), mono: false },
-                { label: "Security type", value: valOrDash(securityStr), mono: false },
+                { label: "SSID", value: valOrDash(root.detailsSsid), mono: false },
+                { label: "Security type", value: valOrDash(root.detailsSecurity), mono: false },
                 { label: "Status", value: "Not connected", mono: false },
                 { label: "Interface", value: valOrDash(root.curActiveIface), mono: true },
-                { label: "BSSID", value: valOrDash(bssidHint), mono: true }
+                { label: "BSSID", value: valOrDash(root.detailsBssid), mono: true }
             ]
         }
+    }
+
+    function openWifiDetails(ssid, securityStr, bssidHint, canForget, isActiveConn) {
+        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+        detailsMode = "wifi"
+        detailsSsid = ssid || ""
+        detailsSecurity = securityStr || ""
+        detailsBssid = bssidHint || ""
+        detailsIsActiveConn = Boolean(isActiveConn)
+        detailsTitle = detailsSsid.length > 0 ? detailsSsid : "Wi-Fi Properties"
+        detailsCanForget = Boolean(canForget) && detailsSsid.length > 0
+        rebuildWifiDetailsRows()
         detailsPopup.open = true
     }
 
-    function openEthernetDetails(eth) {
+    function rebuildEthernetDetailsRows(eth) {
         if (!eth) return
-        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
-        detailsMode = "ethernet"
-        detailsTitle = eth.device + (eth.isUsb ? " (USB)" : "")
-        detailsCanForget = false
         var speedTxt = (eth.speedMbps && eth.speedMbps > 0) ? (eth.speedMbps + " Mbps") : "—"
         detailsRows = [
             { label: "Interface", value: valOrDash(eth.device), mono: true },
@@ -147,7 +165,36 @@ ScrollView {
             { label: "Physical address (MAC)", value: valOrDash(eth.mac), mono: true },
             { label: "Traffic (RX / TX)", value: (eth.rxMb || 0) + " MB / " + (eth.txMb || 0) + " MB", mono: false }
         ]
+    }
+
+    function openEthernetDetails(eth) {
+        if (!eth) return
+        if (typeof bridge !== "undefined") bridge.refreshNetworkInterfaces()
+        detailsMode = "ethernet"
+        detailsEthDevice = eth.device || ""
+        detailsTitle = eth.device + (eth.isUsb ? " (USB)" : "")
+        detailsCanForget = false
+        rebuildEthernetDetailsRows(eth)
         detailsPopup.open = true
+    }
+
+    Connections {
+        target: typeof bridge !== "undefined" ? bridge : null
+        function onWifiDetailsChanged() {
+            if (detailsPopup.open && root.detailsMode === "wifi") {
+                root.rebuildWifiDetailsRows()
+            }
+        }
+        function onEthernetDevicesChanged() {
+            if (detailsPopup.open && root.detailsMode === "ethernet" && root.detailsEthDevice.length > 0) {
+                for (var i = 0; i < root.curEthDevices.length; i++) {
+                    if (root.curEthDevices[i].device === root.detailsEthDevice) {
+                        root.rebuildEthernetDetailsRows(root.curEthDevices[i])
+                        break
+                    }
+                }
+            }
+        }
     }
 
     ColumnLayout {
@@ -205,7 +252,7 @@ ScrollView {
                             sourceSize: Qt.size(18, 18)
                             fillMode: Image.PreserveAspectFit
                             source: "image://tinexus/"
-                                    + root.wifiSignalIcon(root.curWifiEnabled ? (root.curConnectedBars > 0 ? root.curConnectedBars : 4) : 0)
+                                    + root.wifiSignalIcon(wifiSlotCard.wifiUp ? (root.curConnectedBars > 0 ? root.curConnectedBars : 4) : 0)
                                     + "?color=" + encodeURIComponent(wifiSlotCard.iconTint)
                         }
                     }
@@ -238,6 +285,7 @@ ScrollView {
 
                         Text {
                             Layout.fillWidth: true
+                            textFormat: Text.PlainText
                             text: {
                                 if (!root.curWifiEnabled) return "Turned off"
                                 if (root.curIsConnecting && root.curConnectingSsid.length > 0) return "Connecting · " + root.curConnectingSsid
@@ -568,6 +616,22 @@ ScrollView {
                                     radius: 8
                                     color: rowHoverArea.containsMouse ? root.pal.hoverFill : "transparent"
 
+                                    MouseArea {
+                                        id: rowHoverArea
+                                        anchors.fill: parent
+                                        anchors.rightMargin: 44
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (typeof bridge === "undefined" || modelData.connected || isRowConnecting) return
+                                            if (modelData.secured && !modelData.saved) {
+                                                root.requestWifiPassword(modelData.ssid)
+                                            } else {
+                                                bridge.connectWifi(modelData.ssid, "")
+                                            }
+                                        }
+                                    }
+
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 12
@@ -586,6 +650,7 @@ ScrollView {
 
                                         Text {
                                             text: modelData.ssid.length > 0 ? modelData.ssid : "<Hidden Network>"
+                                            textFormat: Text.PlainText
                                             color: root.pal.textPrimary
                                             font.pixelSize: Theme.sp(13)
                                             font.weight: modelData.connected ? Font.DemiBold : Font.Normal
@@ -668,22 +733,6 @@ ScrollView {
                                                         Boolean(modelData.saved || modelData.connected),
                                                         Boolean(modelData.connected))
                                                 }
-                                            }
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: rowHoverArea
-                                        anchors.fill: parent
-                                        anchors.rightMargin: 34
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (typeof bridge === "undefined" || modelData.connected || isRowConnecting) return
-                                            if (modelData.secured && !modelData.saved) {
-                                                root.requestWifiPassword(modelData.ssid)
-                                            } else {
-                                                bridge.connectWifi(modelData.ssid, "")
                                             }
                                         }
                                     }
@@ -812,6 +861,7 @@ ScrollView {
 
                                     Text {
                                         text: modelData.name
+                                        textFormat: Text.PlainText
                                         color: root.pal.textPrimary
                                         font.pixelSize: Theme.sp(13)
                                         font.weight: modelData.connected ? Font.DemiBold : Font.Normal
@@ -1168,6 +1218,7 @@ ScrollView {
 
                                 Text {
                                     text: modelData.value
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.pixelSize: Theme.sp(11)
                                     font.weight: Font.Medium
@@ -1199,12 +1250,14 @@ ScrollView {
                 spacing: 8
 
                 TinexusButton {
-                    visible: root.detailsCanForget
+                    visible: root.detailsCanForget && root.detailsSsid.length > 0
                     text: "Forget Network"
                     destructive: true
                     iconName: "window-close-symbolic"
                     onClicked: {
-                        if (typeof bridge !== "undefined") bridge.forgetWifi(root.detailsTitle)
+                        if (typeof bridge !== "undefined" && root.detailsSsid.length > 0) {
+                            bridge.forgetWifi(root.detailsSsid)
+                        }
                         detailsPopup.open = false
                     }
                 }

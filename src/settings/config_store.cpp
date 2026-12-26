@@ -56,6 +56,10 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
     bool saw_wall_path = false;
     bool saw_light_path = false;
     bool saw_dark_path = false;
+    bool saw_dock_hover_title = false;
+    bool saw_dock_running_indicators = false;
+    bool saw_legacy_dock_indicators = false;
+    bool legacy_dock_indicators = true;
     std::string line;
     std::string section;
     while (std::getline(in, line)) {
@@ -133,9 +137,30 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
             else if (key == "dock_magnification") m_settings.dock_magnification = (val == "true" || val == "1");
             else if (key == "dock_magnify_scale") m_settings.dock_magnify_scale = std::clamp(std::stod(val), 1.0, 1.8);
             else if (key == "dock_auto_hide") m_settings.dock_auto_hide = (val == "true" || val == "1");
-            else if (key == "dock_show_indicators") m_settings.dock_show_indicators = (val == "true" || val == "1");
+            else if (key == "dock_show_hover_title") {
+                m_settings.dock_show_hover_title = (val == "true" || val == "1");
+                saw_dock_hover_title = true;
+            }
+            else if (key == "dock_show_running_indicators") {
+                m_settings.dock_show_running_indicators = (val == "true" || val == "1");
+                saw_dock_running_indicators = true;
+            }
+            else if (key == "dock_show_indicators") {
+                legacy_dock_indicators = (val == "true" || val == "1");
+                saw_legacy_dock_indicators = true;
+            }
         } catch (...) {}
     }
+
+    // D-020 migration: existing users with legacy dock_show_indicators=false keep
+    // hover titles OFF, while running indicators default back ON.
+    if (!saw_dock_hover_title) {
+        m_settings.dock_show_hover_title = saw_legacy_dock_indicators ? legacy_dock_indicators : true;
+    }
+    if (!saw_dock_running_indicators) {
+        m_settings.dock_show_running_indicators = true;
+    }
+    m_settings.dock_show_indicators = m_settings.dock_show_hover_title;
 
     const bool dm = tinexus::common::resolve_dark_mode_for_theme(m_settings.theme);
     m_settings.accent_index = std::clamp(m_settings.accent_index, 0,
@@ -249,7 +274,9 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "dock_magnification = " << (m_settings.dock_magnification ? "true" : "false") << "\n"
         << "dock_magnify_scale = " << m_settings.dock_magnify_scale << "\n"
         << "dock_auto_hide = " << (m_settings.dock_auto_hide ? "true" : "false") << "\n"
-        << "dock_show_indicators = " << (m_settings.dock_show_indicators ? "true" : "false") << "\n";
+        << "dock_show_hover_title = " << (m_settings.dock_show_hover_title ? "true" : "false") << "\n"
+        << "dock_show_running_indicators = " << (m_settings.dock_show_running_indicators ? "true" : "false") << "\n"
+        << "dock_show_indicators = " << (m_settings.dock_show_hover_title ? "true" : "false") << "\n";
     out.flush();
     if (out.fail()) {
         out.close();

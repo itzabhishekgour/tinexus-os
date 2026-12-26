@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <iostream>
 #include <cassert>
+#include <cstdlib>
+#include <fstream>
 #include "common/logger.hpp"
 #include "settings/config_store.hpp"
 #include "settings/schema_validator.hpp"
@@ -62,6 +64,53 @@ void test_settings_daemon_updates() {
     std::cout << "[PASS] test_settings_daemon_updates\n";
 }
 
+void test_dock_display_options_migration() {
+    auto require = [](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "[FAIL] test_dock_display_options_migration: " << msg << "\n";
+            std::exit(1);
+        }
+    };
+    auto& store = tinexus::settings::ConfigStore::instance();
+    auto cfg = std::filesystem::current_path() / "test_dock_migration.toml";
+
+    // Case 1: Fresh config (no dock keys) -> both ON by default
+    {
+        std::ofstream out(cfg);
+        out << "[general]\ntheme = \"dark\"\n";
+    }
+    require(store.load_settings(cfg), "load fresh config");
+    require(store.get_settings().dock_show_hover_title, "fresh hover title defaults true");
+    require(store.get_settings().dock_show_running_indicators, "fresh running indicators defaults true");
+
+    // Case 2: Legacy dock_show_indicators = false -> hover title stays OFF, running indicators come back ON
+    {
+        std::ofstream out(cfg);
+        out << "[dock]\ndock_show_indicators = false\n";
+    }
+    require(store.load_settings(cfg), "load legacy config");
+    require(!store.get_settings().dock_show_hover_title, "legacy off keeps hover title off");
+    require(store.get_settings().dock_show_running_indicators, "legacy off restores running indicators on");
+
+    // Case 3: Explicit new keys override legacy key cleanly
+    {
+        std::ofstream out(cfg);
+        out << "[dock]\ndock_show_indicators = false\ndock_show_hover_title = true\ndock_show_running_indicators = false\n";
+    }
+    require(store.load_settings(cfg), "load explicit split config");
+    require(store.get_settings().dock_show_hover_title, "explicit hover title true wins");
+    require(!store.get_settings().dock_show_running_indicators, "explicit running indicators false wins");
+
+    // Case 4: Round-trip atomic save keeps explicit keys
+    require(store.save_settings_atomic(cfg), "save split config");
+    require(store.load_settings(cfg), "reload split config");
+    require(store.get_settings().dock_show_hover_title, "saved hover title stays true");
+    require(!store.get_settings().dock_show_running_indicators, "saved running indicators stays false");
+
+    std::filesystem::remove(cfg);
+    std::cout << "[PASS] test_dock_display_options_migration\n";
+}
+
 int main() {
     tinexus::log::set_component_name("integration_test_settings");
     tinexus::log::info("Running Integration Test Suite for Settings Daemon (tinexus-settings)...");
@@ -69,6 +118,7 @@ int main() {
     test_schema_validation();
     test_atomic_config_store();
     test_settings_daemon_updates();
+    test_dock_display_options_migration();
 
     tinexus::log::info("All Settings Daemon integration tests passed 100%!");
     return 0;

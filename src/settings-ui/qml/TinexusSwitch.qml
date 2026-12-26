@@ -12,13 +12,28 @@ Item {
     implicitHeight: Theme.jelly.switchH
     width: implicitWidth
     height: implicitHeight
+    activeFocusOnTab: root.enabled
+    Accessible.role: Accessible.CheckBox
+    Accessible.checked: root.checked
 
     property bool checked: false
-    property bool enabled: true
-    property bool optimisticToggle: true
+    property bool optimisticToggle: false
     property bool reducedMotion: Theme.motion.reducedMotion ||
                                  (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
     signal toggled(bool checked)
+
+    function toggleSwitch() {
+        if (!root.enabled) return
+        var next = !root.checked
+        if (root.optimisticToggle) {
+            root.checked = next
+        }
+        root.toggled(next)
+    }
+
+    Keys.onReturnPressed: (event) => { root.toggleSwitch(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { root.toggleSwitch(); event.accepted = true }
+    Keys.onSpacePressed: (event) => { root.toggleSwitch(); event.accepted = true }
 
     readonly property bool isDark: (typeof bridge === "undefined" || !bridge) ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
@@ -131,17 +146,21 @@ Item {
         }
     }
 
+    Rectangle {
+        visible: root.activeFocus
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: root.height * 0.5 + 3
+        color: "transparent"
+        border.color: root.acc.focus_ring
+        border.width: 2
+    }
+
     MouseArea {
         id: mouseArea
         anchors.fill: parent
         enabled: root.enabled
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: {
-            var next = !root.checked
-            if (root.optimisticToggle) {
-                root.checked = next
-            }
-            root.toggled(next)
-        }
+        onClicked: root.toggleSwitch()
     }
 }

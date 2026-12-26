@@ -19,8 +19,14 @@ ScrollView {
     readonly property bool curInMuted: (typeof bridge !== "undefined") ? bridge.inputMuted : false
     readonly property var curOutDevs: (typeof bridge !== "undefined" && bridge.outputDevices && bridge.outputDevices.length > 0)
                                       ? bridge.outputDevices : ["Default Audio Output"]
+    readonly property bool curHasOutDevs: (typeof bridge !== "undefined" && bridge.hasOutputDevices !== undefined)
+                                          ? Boolean(bridge.hasOutputDevices)
+                                          : (curOutDevs.length > 0 && curOutDevs[0] !== "Default Audio Output" && curOutDevs[0] !== "No Audio Output Devices Available")
     readonly property var curInDevs: (typeof bridge !== "undefined" && bridge.inputDevices && bridge.inputDevices.length > 0)
                                      ? bridge.inputDevices : ["No Audio Input Devices Available"]
+    readonly property bool curHasInDevs: (typeof bridge !== "undefined" && bridge.hasInputDevices !== undefined)
+                                         ? Boolean(bridge.hasInputDevices)
+                                         : (curInDevs.length > 0 && curInDevs[0] !== "No Audio Input Devices Available")
 
     ColumnLayout {
         id: pageColumn
@@ -94,7 +100,6 @@ ScrollView {
                                 from: 0
                                 to: 100
                                 value: root.curVolume
-                                enabled: !root.curMuted
                                 onMoved: (val) => {
                                     if (typeof bridge !== "undefined") bridge.setVolume(Math.round(val))
                                 }
@@ -152,7 +157,7 @@ ScrollView {
                         Layout.preferredWidth: pageColumn.comboWidth
                         model: root.curOutDevs
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentOutputIndex : 0
-                        enabled: root.curOutDevs[0] !== "No Audio Output Devices Available"
+                        enabled: root.curHasOutDevs
                         onActivated: (index) => {
                             if (typeof bridge !== "undefined") bridge.setOutputDevice(index)
                         }
@@ -277,7 +282,7 @@ ScrollView {
                         Layout.preferredWidth: pageColumn.comboWidth
                         model: root.curInDevs
                         currentIndex: typeof bridge !== "undefined" ? bridge.currentInputIndex : 0
-                        enabled: root.curInDevs[0] !== "No Audio Input Devices Available"
+                        enabled: root.curHasInDevs
                         onActivated: (index) => {
                             if (typeof bridge !== "undefined") bridge.setInputDevice(index)
                         }
@@ -315,15 +320,16 @@ ScrollView {
 
                         TinexusComboBox {
                             id: soundPreviewBox
-                            width: Math.max(112, Math.min(156, pageColumn.comboWidth - 62))
-                            Layout.preferredWidth: Math.max(112, Math.min(156, pageColumn.comboWidth - 62))
+                            width: Math.max(84, Math.min(156, pageColumn.comboWidth - 62))
+                            Layout.preferredWidth: Math.max(84, Math.min(156, pageColumn.comboWidth - 62))
                             model: ["Notification", "Device Connected", "Phone Connected", "Charger Connected", "Error Alert"]
                         }
 
                         TinexusButton {
                             text: "Play"
                             primary: true
-                            Layout.preferredWidth: 56
+                            implicitWidth: 50
+                            Layout.preferredWidth: 50
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
                                     bridge.playSoundPreview(soundPreviewBox.currentIndex)

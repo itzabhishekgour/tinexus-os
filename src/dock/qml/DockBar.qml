@@ -247,7 +247,7 @@ Window {
                     // Subtle inline title tooltip for single-instance hovered icons
                     Rectangle {
                         id: singleTooltip
-                        visible: chip.chipHovered && chip.instCount <= 1 && (typeof bridge === "undefined" || !bridge || bridge.showIndicators)
+                        visible: chip.chipHovered && chip.instCount <= 1 && (typeof bridge === "undefined" || !bridge || bridge.showHoverTitle)
                         x: Math.round((parent.width - width) * 0.5)
                         y: -34
                         width: Math.min(200, tooltipText.implicitWidth + 18)
@@ -309,7 +309,7 @@ Window {
                     // Multi-instance count badge (tucked neatly inside capsule margin, clear of icon)
                     Rectangle {
                         id: countBadge
-                        visible: chip.instCount > 1
+                        visible: chip.instCount > 1 && (typeof bridge === "undefined" || !bridge || bridge.showIndicators)
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: -3
