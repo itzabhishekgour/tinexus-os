@@ -454,9 +454,9 @@ Item {
             target: root
             property: "bgEnterOpacity"
             to: 0.0
-            // Finish clearing compositor blur 60ms BEFORE host hides so async IPC
-            // always clears SHELL_BLUR_STATE ahead of the final Wayland surface commit.
-            duration: 140
+            // Fade backdrop in lockstep with cards; compositor suppresses full-screen
+            // blur whenever appgrid blur is inactive or opacity <= 0.001.
+            duration: 190
             easing.type: Easing.OutCubic
         }
         onFinished: {

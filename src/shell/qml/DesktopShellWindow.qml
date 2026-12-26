@@ -28,11 +28,23 @@ Window {
         wifiFlyoutHost.animatingVisible || auraHubFlyoutHost.animatingVisible ||
         clipFlyoutHost.animatingVisible ||
         powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
+    readonly property bool anyNonGridFlyoutVisible: (typeof bridge !== "undefined" && (
+        bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
+        bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
+        bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.aptUpdateOpen || bridge.notchExpanded
+    )) || statusPopoverHost.animatingVisible || logoFlyoutHost.animatingVisible ||
+        appsFlyoutHost.animatingVisible || calFlyoutHost.animatingVisible ||
+        notifFlyoutHost.animatingVisible || volFlyoutHost.animatingVisible ||
+        briFlyoutHost.animatingVisible || wifiFlyoutHost.animatingVisible ||
+        auraHubFlyoutHost.animatingVisible || clipFlyoutHost.animatingVisible ||
+        powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
     readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
     readonly property bool notchExpanded: topBar.notchExpanded
     readonly property bool appGridActive: typeof bridge !== "undefined" && (bridge.appGridOpen || appGridOverlayHost.animatingVisible)
     readonly property bool activeSpaceFullscreenNow: typeof bridge !== "undefined" && bridge.activeSpaceFullscreen
-    readonly property bool fullscreenBarHidden: activeSpaceFullscreenNow && !anyFlyoutVisible && !(typeof bridge !== "undefined" && bridge.fullscreenBarPeeking)
+    readonly property bool fullscreenBarHidden: activeSpaceFullscreenNow && !anyNonGridFlyoutVisible && !(typeof bridge !== "undefined" && bridge.fullscreenBarPeeking)
 
     onAnyFlyoutOpenChanged: {
         if (!anyFlyoutOpen && activeSpaceFullscreenNow && !topBarHover.hovered) {

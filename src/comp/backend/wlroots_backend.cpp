@@ -2469,12 +2469,13 @@ public:
                     // Top bar strip uses crisp square corners while notch/flyouts stay rounded
                     float rect_cr = cr;
                     const bool is_shell_ns_blur = (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0);
-                    const bool is_full_appgrid_blur = is_shell_ns_blur && m_shell_appgrid_blur_active && (rh >= sh - 4);
+                    const bool is_full_appgrid_blur = is_shell_ns_blur && (rh >= sh - 4);
                     if (is_shell_ns_blur &&
                         ry0 == 0 && rw >= (sw - 4) && (rh <= 36 || rh >= (sh - 4))) {
                         rect_cr = 0.0f;
                     }
-                    if (is_full_appgrid_blur && m_shell_appgrid_blur_opacity <= 0.001f) {
+                    if (is_full_appgrid_blur &&
+                        (!m_shell_appgrid_blur_active || m_shell_appgrid_blur_opacity <= 0.001f)) {
                         continue;
                     }
                     emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
