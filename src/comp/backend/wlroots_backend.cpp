@@ -2469,7 +2469,7 @@ public:
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-tray-popup") == 0) cr = 28.0f;
-            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 22.0f;
+            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 28.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);

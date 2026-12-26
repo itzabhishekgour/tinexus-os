@@ -653,7 +653,7 @@ Item {
                                     if (apDelegate.isPrompting) root.passwordText = text
                                 }
                                 Keys.onReturnPressed: {
-                                    if (text.length > 0 && !root.isConnecting && typeof bridge !== "undefined") {
+                                    if (text.length >= 8 && !root.isConnecting && typeof bridge !== "undefined") {
                                         var pw = text
                                         var targetSsid = modelData.ssid
                                         text = ""
@@ -707,16 +707,17 @@ Item {
                             }
 
                             Rectangle {
+                                readonly property bool canJoin: passwordInput.text.length >= 8 && !root.isConnecting
                                 Layout.preferredWidth: 60
                                 Layout.preferredHeight: 28
                                 radius: 7
-                                color: (passwordInput.text.length > 0 && !root.isConnecting) ? root.acc.primary : root.pal.hoverFill
-                                opacity: (passwordInput.text.length > 0 && !root.isConnecting) ? 1.0 : 0.65
+                                color: root.acc.primary
+                                opacity: canJoin ? 1.0 : 0.42
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Join"
-                                    color: (passwordInput.text.length > 0 && !root.isConnecting) ? root.acc.btn_text : root.pal.textSecondary
+                                    color: root.acc.btn_text
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -724,10 +725,10 @@ Item {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: passwordInput.text.length > 0 && !root.isConnecting
-                                    cursorShape: Qt.PointingHandCursor
+                                    enabled: parent.canJoin
+                                    cursorShape: parent.canJoin ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: {
-                                        if (typeof bridge !== "undefined" && !root.isConnecting) {
+                                        if (typeof bridge !== "undefined" && parent.canJoin) {
                                             var pw = passwordInput.text
                                             var targetSsid = modelData.ssid
                                             passwordInput.text = ""
@@ -864,15 +865,19 @@ Item {
                             }
 
                             Rectangle {
+                                readonly property bool canJoinHidden: root.hiddenSsidText.trim().length > 0 &&
+                                    (root.hiddenPassText.length === 0 || root.hiddenPassText.length >= 8) &&
+                                    !root.isConnecting
                                 width: 54
                                 height: 24
                                 radius: 6
-                                color: (root.hiddenSsidText.trim().length > 0 && !root.isConnecting) ? root.acc.primary : root.pal.hoverFill
+                                color: root.acc.primary
+                                opacity: canJoinHidden ? 1.0 : 0.42
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Join"
-                                    color: (root.hiddenSsidText.trim().length > 0 && !root.isConnecting) ? root.acc.btn_text : root.pal.textSecondary
+                                    color: root.acc.btn_text
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     font.weight: Font.DemiBold
@@ -880,10 +885,10 @@ Item {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: root.hiddenSsidText.trim().length > 0 && !root.isConnecting
-                                    cursorShape: Qt.PointingHandCursor
+                                    enabled: parent.canJoinHidden
+                                    cursorShape: parent.canJoinHidden ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: {
-                                        if (typeof bridge !== "undefined" && !root.isConnecting) {
+                                        if (typeof bridge !== "undefined" && parent.canJoinHidden) {
                                             var s = root.hiddenSsidText.trim()
                                             var p = root.hiddenPassText
                                             root.joinOtherOpen = false

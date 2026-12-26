@@ -280,6 +280,7 @@ Item {
     // ── Material Layer ONLY (text/icons sit outside in caller, never distorted) ──
     Item {
         id: materialLayer
+        objectName: "jellyMaterialLayer"
         anchors.fill: parent
         transform: [
             Scale {

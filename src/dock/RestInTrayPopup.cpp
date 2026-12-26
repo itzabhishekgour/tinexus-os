@@ -44,9 +44,11 @@ RestInTrayPopup::RestInTrayPopup(QObject* parent)
             m_windows.clear();
             emit groupChanged();
             if (m_window) {
-                if (m_blurHelper) {
+                if (m_blurHelper && m_lastBlurEnabled) {
                     m_blurHelper->applyToWindow(m_window, false, QRegion());
                 }
+                m_lastBlurEnabled = false;
+                m_lastBlurRegion = QRegion();
                 m_window->setMask(emptyInputMask());
                 m_window->setVisible(false);
             }
@@ -107,6 +109,11 @@ bool RestInTrayPopup::init(QQmlApplicationEngine* engine) {
     }
 
     setupLayerShell();
+    m_materialLayer = m_window->findChild<QQuickItem*>(QStringLiteral("jellyMaterialLayer"));
+    connect(m_window, &QQuickWindow::afterAnimating, this, [this]() {
+        if (!m_window || (!m_isOpen && !m_closeTimer.isActive() && !m_lastBlurEnabled)) return;
+        applyBlurRegion();
+    });
     m_window->setMask(emptyInputMask());
     m_window->setVisible(false);
     return true;
@@ -180,16 +187,52 @@ void RestInTrayPopup::applyInputMask() {
 
 void RestInTrayPopup::applyBlurRegion() {
     if (!m_window || !m_blurHelper) return;
-    if (!m_isOpen || m_popupWidth <= 0.0 || m_popupHeight <= 0.0) {
-        m_blurHelper->applyToWindow(m_window, false, QRegion());
+    const bool trackActive = m_window->isVisible() && (m_isOpen || m_closeTimer.isActive());
+    if (!trackActive) {
+        if (m_lastBlurEnabled) {
+            m_blurHelper->applyToWindow(m_window, false, QRegion());
+            m_lastBlurEnabled = false;
+            m_lastBlurRegion = QRegion();
+        }
         return;
     }
-    const QRect tightBlur(
-        std::max(0, static_cast<int>(std::floor(m_popupX))),
-        std::max(0, static_cast<int>(std::floor(m_popupY))),
-        std::max(1, static_cast<int>(std::ceil(m_popupWidth))),
-        std::max(1, static_cast<int>(std::ceil(m_popupHeight))));
-    m_blurHelper->applyToWindow(m_window, true, QRegion(tightBlur));
+    if (!m_materialLayer) {
+        m_materialLayer = m_window->findChild<QQuickItem*>(QStringLiteral("jellyMaterialLayer"));
+    }
+    QRect tightBlur;
+    const QRect bounds(0, 0, std::max(1, m_window->width()), std::max(1, m_window->height()));
+    if (m_materialLayer && m_materialLayer->isVisible() &&
+        m_materialLayer->width() > 0.0 && m_materialLayer->height() > 0.0) {
+        const QRectF r = m_materialLayer->mapRectToScene(
+            QRectF(0.0, 0.0, m_materialLayer->width(), m_materialLayer->height()));
+        const int rx0 = static_cast<int>(std::lround(r.left()));
+        const int ry0 = static_cast<int>(std::lround(r.top()));
+        const int rx1 = static_cast<int>(std::lround(r.right()));
+        const int ry1 = static_cast<int>(std::lround(r.bottom()));
+        if (rx1 > rx0 && ry1 > ry0) {
+            tightBlur = QRect(rx0, ry0, rx1 - rx0, ry1 - ry0).intersected(bounds);
+        }
+    } else if (m_popupWidth > 0.0 && m_popupHeight > 0.0) {
+        tightBlur = QRect(
+            std::max(0, static_cast<int>(std::lround(m_popupX))),
+            std::max(0, static_cast<int>(std::lround(m_popupY))),
+            std::max(1, static_cast<int>(std::lround(m_popupWidth))),
+            std::max(1, static_cast<int>(std::lround(m_popupHeight)))).intersected(bounds);
+    }
+    if (tightBlur.isEmpty()) {
+        if (m_lastBlurEnabled) {
+            m_blurHelper->applyToWindow(m_window, false, QRegion());
+            m_lastBlurEnabled = false;
+            m_lastBlurRegion = QRegion();
+        }
+        return;
+    }
+    const QRegion reg(tightBlur);
+    if (!m_lastBlurEnabled || reg != m_lastBlurRegion) {
+        m_lastBlurEnabled = true;
+        m_lastBlurRegion = reg;
+        m_blurHelper->applyToWindow(m_window, true, reg);
+    }
 }
 
 void RestInTrayPopup::showGroup(const QString& appId,
@@ -236,14 +279,17 @@ void RestInTrayPopup::hideImmediate() {
         emit openStateChanged();
     }
     if (m_window) {
-        if (m_blurHelper) {
-            m_blurHelper->applyToWindow(m_window, false, QRegion());
-        }
         m_window->setMask(emptyInputMask());
         if (m_window->isVisible() && wasOpen) {
             m_closeTimer.start(150);
+            applyBlurRegion();
             return;
         }
+        if (m_blurHelper && m_lastBlurEnabled) {
+            m_blurHelper->applyToWindow(m_window, false, QRegion());
+        }
+        m_lastBlurEnabled = false;
+        m_lastBlurRegion = QRegion();
         m_window->setVisible(false);
     }
     m_closeTimer.stop();

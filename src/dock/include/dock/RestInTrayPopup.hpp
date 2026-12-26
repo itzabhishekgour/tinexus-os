@@ -5,11 +5,14 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QRect>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
 #include <QtCore/QVariantList>
+#include <QtGui/QRegion>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <memory>
 
@@ -74,7 +77,10 @@ private:
     void applyBlurRegion();
 
     QQuickWindow* m_window{nullptr};
+    QPointer<QQuickItem> m_materialLayer;
     std::unique_ptr<tinexus::common::ui::WaylandBlurHelper> m_blurHelper;
+    QRegion m_lastBlurRegion;
+    bool m_lastBlurEnabled{false};
     QTimer m_hideTimer;
     QTimer m_closeTimer;
     bool m_isOpen{false};

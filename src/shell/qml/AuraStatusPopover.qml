@@ -44,7 +44,6 @@ Item {
 
     Item {
         id: popoverCard
-        objectName: "auraStatusPopover"
         x: root.shadowPad
         y: root.shadowPad
         width: root.cardWidth

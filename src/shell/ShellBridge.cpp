@@ -438,6 +438,26 @@ ShellBridge::ShellBridge(QObject* parent)
         }
     });
     setupAppAndIconWatcher();
+
+    // Watch compositor_blur_active (and its parent directory for atomic recreate) so
+    // blur toggle updates immediately without any per-frame file read (D-021).
+    const QString blurStatePath = QString::fromStdString(
+        tinexus::common::RuntimePaths::get_compositor_blur_state_path());
+    const QString blurStateDir = QFileInfo(blurStatePath).absolutePath();
+    if (!blurStateDir.isEmpty() && QFileInfo(blurStateDir).isDir()) {
+        m_blurStateWatcher.addPath(blurStateDir);
+    }
+    if (QFileInfo::exists(blurStatePath)) {
+        m_blurStateWatcher.addPath(blurStatePath);
+    }
+    auto handleBlurStateFsChange = [this, blurStatePath](const QString&) {
+        if (QFileInfo::exists(blurStatePath) && !m_blurStateWatcher.files().contains(blurStatePath)) {
+            m_blurStateWatcher.addPath(blurStatePath);
+        }
+        refreshCompositorBlurState();
+    };
+    connect(&m_blurStateWatcher, &QFileSystemWatcher::fileChanged, this, handleBlurStateFsChange);
+    connect(&m_blurStateWatcher, &QFileSystemWatcher::directoryChanged, this, handleBlurStateFsChange);
 }
 
 ShellBridge::~ShellBridge() = default;

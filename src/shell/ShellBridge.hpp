@@ -568,6 +568,7 @@ private:
     qint64  m_lastNotifChimeMs{0};
     int     m_iconRevision{0};
     QFileSystemWatcher m_appWatcher;
+    QFileSystemWatcher m_blurStateWatcher;
     QTimer  m_appWatchDebounceTimer;
     TinexusIconProvider* m_shellIconProvider{nullptr};
     tinexus::common::ui::AppIconProvider* m_appIconProvider{nullptr};
