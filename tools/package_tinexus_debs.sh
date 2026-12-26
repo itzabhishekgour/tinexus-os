@@ -319,18 +319,20 @@ EOF_POSTINST
 chmod 0755 "$CORE_DIR/DEBIAN/postinst"
 
 # Restore the original /etc/os-release diversion on remove/purge, OR on downgrade
-# to an older version that does not ship /usr/lib/tinexus-os-release.
+# to any version older than the first release that shipped /usr/lib/tinexus-os-release.
+# Note: real dpkg runs "postrm upgrade <target-version>" BEFORE deleting files removed
+# from <target-version>, so we MUST decide by version, not by file existence.
 cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
 #!/bin/sh
 set -e
+FIRST_TINEXUS_OS_RELEASE_VER="0.1.0+20261226.652.gbaa5352"
 restore_os_release=0
 case "$1" in
     remove|purge)
         restore_os_release=1
         ;;
     upgrade)
-        # dpkg invokes new-postrm with "upgrade <target-version>" after unpacking <target-version>.
-        if [ ! -e /usr/lib/tinexus-os-release ]; then
+        if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_OS_RELEASE_VER"; then
             restore_os_release=1
         fi
         ;;
