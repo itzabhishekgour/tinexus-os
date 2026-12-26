@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "comp/output/display_config_store.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+
+#define CHECK(expr)                                                                 \
+    do {                                                                            \
+        if (!(expr)) {                                                              \
+            std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, \
+                         #expr);                                                    \
+            std::exit(1);                                                           \
+        }                                                                           \
+    } while (0)
+
+int main() {
+    using namespace tinexus::comp;
+    const std::string dir = "/tmp/tinexus-disp-store-test-" + std::to_string(::getpid());
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+
+    // 1. Stable IDs & order-independent profile keys
+    const std::string id_a = DisplayConfigStore::make_stable_id("Acme", "Panel1", "S001", "eDP-1");
+    const std::string id_b = DisplayConfigStore::make_stable_id("Vendor", "Mon2", "S002", "HDMI-A-1");
+    const std::string id_c = DisplayConfigStore::make_stable_id("", "", "", "DP-2");
+    CHECK(id_a == "edid:Acme:Panel1:S001");
+    CHECK(id_c == "conn:DP-2");
+    CHECK(DisplayConfigStore::make_profile_key({id_b, id_a}) ==
+          DisplayConfigStore::make_profile_key({id_a, id_b}));
+
+    // 2. Round-trip atomic save/load for 3 monitors
+    DisplayConfigStore store;
+    DisplayLayoutProfile p3{};
+    p3.profile_key = DisplayConfigStore::make_profile_key({id_a, id_b, id_c});
+    p3.projection_mode = 0;
+    p3.entries = {
+        {id_a, "eDP-1", true, false, 0, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+        {id_b, "HDMI-A-1", true, true, 1920, -120, 2560, 1440, 144000, 1.25f, 1, true, ""},
+        {id_c, "DP-2", false, false, 4480, 0, 1920, 1080, 60000, 1.0f, 3, false, id_a},
+    };
+    store.upsert_profile(p3);
+    const std::string disp_path = dir + "/displays.toml";
+    CHECK(store.save_atomic(disp_path));
+
+    DisplayConfigStore loaded;
+    CHECK(loaded.load(disp_path));
+    const auto* got = loaded.find_profile(p3.profile_key);
+    CHECK(got != nullptr);
+    CHECK(got->entries.size() == 3);
+    CHECK(got->entries[1].primary && !got->entries[0].primary);
+    CHECK(got->entries[1].x == 1920 && got->entries[1].y == -120);
+    CHECK(got->entries[1].transform == 1 && got->entries[1].vrr);
+    CHECK(std::fabs(got->entries[1].scale - 1.25f) < 0.01f);
+    CHECK(!got->entries[2].enabled && got->entries[2].mirror_of == id_a);
+
+    // 3. Safety invariant: never allow all outputs disabled or zero primaries
+    std::vector<OutputProfileEntry> unsafe = {
+        {id_a, "eDP-1", false, false, 0, 0, 1920, 1080, 60000, 1.0f, 0, false, ""},
+        {id_b, "HDMI-A-1", false, true, 1920, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+    };
+    DisplayConfigStore::ensure_safe_layout(unsafe);
+    CHECK(unsafe[0].enabled && unsafe[0].primary);
+    CHECK(!unsafe[1].primary);
+
+    // 4. Legacy settings.toml migration applies to primary only (not secondary)
+    const std::string leg_path = dir + "/settings.toml";
+    {
+        std::ofstream out(leg_path);
+        out << "resolution = \"1600x900\"\n";
+        out << "refresh_mhz = 90000\n";
+        out << "display_scale_idx = 2\n";
+        out << "vrr_enabled = true\n";
+        out << "[dock]\n";
+        out << "resolution = \"999x999\"\n";
+    }
+    const auto leg = DisplayConfigStore::load_legacy_settings(leg_path);
+    CHECK(leg.present && leg.width == 1600 && leg.height == 900);
+    CHECK(leg.refresh_mhz == 90000 && std::fabs(leg.scale - 1.5f) < 0.01f && leg.vrr_enabled);
+    const auto mig = loaded.build_migrated_profile("k", {
+        {id_a, "eDP-1", true, true, 0, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+        {id_b, "HDMI-A-1", true, false, 1920, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+    }, leg);
+    CHECK(mig.entries[0].width == 1600 && mig.entries[0].scale == 1.5f && mig.entries[0].vrr);
+    CHECK(mig.entries[1].width == 1366 && mig.entries[1].scale == 1.0f && !mig.entries[1].vrr);
+
+    // 5. Mirror aspect-ratio letterbox math
+    auto lb_wide_to_sq = DisplayConfigStore::compute_mirror_letterbox(1920, 1080, 1280, 1024);
+    CHECK(lb_wide_to_sq.x == 0 && lb_wide_to_sq.width == 1280);
+    CHECK(lb_wide_to_sq.height == 720 && lb_wide_to_sq.y == 152);
+    auto lb_sq_to_wide = DisplayConfigStore::compute_mirror_letterbox(1280, 1024, 1920, 1080);
+    CHECK(lb_sq_to_wide.y == 0 && lb_sq_to_wide.height == 1080);
+    CHECK(lb_sq_to_wide.width == 1350 && lb_sq_to_wide.x == 285);
+    auto lb_port = DisplayConfigStore::compute_mirror_letterbox(1920, 1080, 1080, 1920);
+    CHECK(lb_port.x == 0 && lb_port.width == 1080 && lb_port.height < 1920 && lb_port.y > 0);
+
+    std::filesystem::remove_all(dir, ec);
+    std::printf("PASS: test_display_config_store\n");
+    return 0;
+}

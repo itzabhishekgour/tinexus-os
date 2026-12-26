@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/animation/animation_manager.hpp"
+#include "comp/output/display_config_store.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
 #include "comp/render/frame_scheduler.hpp"
@@ -553,6 +554,10 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
             wlr_output_state_set_scale(&state, cfg.scale);
         }
 
+        if ((cfg.flags & (1 << 4)) != 0) {
+            wlr_output_state_set_transform(&state, static_cast<enum wl_output_transform>(cfg.transform % 8));
+        }
+
         if (m_output->adaptive_sync_supported) {
             if ((cfg.flags & (1 << 2)) != 0) {
                 wlr_output_state_set_adaptive_sync_enabled(&state, cfg.vrr_enabled);
@@ -668,7 +673,8 @@ bool TinexusOutput::request_display_config(int32_t width,
                                            bool night_light,
                                            uint8_t flags,
                                            std::function<void(bool)> on_applied,
-                                           uint16_t night_light_temp) {
+                                           uint16_t night_light_temp,
+                                           uint8_t transform) {
     if (!m_output) return false;
 
     PendingDisplayConfig cfg{};
@@ -681,6 +687,7 @@ bool TinexusOutput::request_display_config(int32_t width,
     cfg.night_light = night_light;
     cfg.flags = flags;
     cfg.night_light_temp = night_light_temp;
+    cfg.transform = static_cast<uint8_t>(transform % 8);
     cfg.on_applied = std::move(on_applied);
 
     // Coalesce pure Planckian night-light temperature updates onto the next frame()
@@ -718,6 +725,17 @@ bool TinexusOutput::request_display_config(int32_t width,
     return true;
 }
 
+void TinexusOutput::set_mirror_source(TinexusOutput* source) noexcept {
+    if (source == this) source = nullptr;
+    if (m_mirror_source != source) {
+        m_mirror_source = source;
+        m_overlay_dirty = true;
+        if (m_output && m_output->enabled) {
+            wlr_output_schedule_frame(m_output);
+        }
+    }
+}
+
 void TinexusOutput::frame() {
     if (!m_scene || !m_output) return;
     if (m_delegate && !m_delegate->is_session_active()) return;
@@ -725,6 +743,53 @@ void TinexusOutput::frame() {
     struct wlr_scene_output* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output);
     if (!bd_scene_out) {
         return;
+    }
+
+    // Decision 4: Aspect-ratio preserving letterbox mirror when source output differs in shape.
+    if (m_mirror_source && m_mirror_source->get_wlr_output()) {
+        struct wlr_output* src_out = m_mirror_source->get_wlr_output();
+        struct wlr_buffer* src_buf = m_mirror_source->last_backdrop_buffer();
+        if (src_out && src_out->enabled && src_buf && !m_output->frame_pending) {
+            if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
+                if (struct wlr_buffer* dst_buf = wlr_swapchain_acquire(m_output->swapchain)) {
+                    struct wlr_texture* src_tex = wlr_texture_from_buffer(m_renderer, src_buf);
+                    struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, dst_buf, nullptr);
+                    if (pass) {
+                        struct wlr_render_rect_options bg{};
+                        bg.box = {0, 0, dst_buf->width, dst_buf->height};
+                        bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                        bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                        wlr_render_pass_add_rect(pass, &bg);
+                        if (src_tex) {
+                            const auto lb = DisplayConfigStore::compute_mirror_letterbox(
+                                src_buf->width, src_buf->height, dst_buf->width, dst_buf->height);
+                            struct wlr_render_texture_options opts{};
+                            opts.texture = src_tex;
+                            opts.dst_box = {lb.x, lb.y, lb.width, lb.height};
+                            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+                            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                            wlr_render_pass_add_texture(pass, &opts);
+                        }
+                        wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                        wlr_render_pass_submit(pass);
+                    }
+                    if (src_tex) wlr_texture_destroy(src_tex);
+                    struct wlr_output_state out_state{};
+                    wlr_output_state_init(&out_state);
+                    wlr_output_state_set_enabled(&out_state, true);
+                    wlr_output_state_set_buffer(&out_state, dst_buf);
+                    bool ok = wlr_output_test_state(m_output, &out_state) && wlr_output_commit_state(m_output, &out_state);
+                    wlr_output_state_finish(&out_state);
+                    wlr_buffer_unlock(dst_buf);
+                    if (ok) {
+                        struct timespec now{};
+                        clock_gettime(CLOCK_MONOTONIC, &now);
+                        wlr_scene_output_send_frame_done(bd_scene_out, &now);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     if (m_pending_config.active) {

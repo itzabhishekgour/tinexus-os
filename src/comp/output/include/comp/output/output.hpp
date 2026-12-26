@@ -64,7 +64,11 @@ public:
                                 bool night_light,
                                 uint8_t flags,
                                 std::function<void(bool)> on_applied = {},
-                                uint16_t night_light_temp = 4000);
+                                uint16_t night_light_temp = 4000,
+                                uint8_t transform = 0);
+    void set_mirror_source(TinexusOutput* source) noexcept;
+    [[nodiscard]] struct wlr_buffer* last_backdrop_buffer() const noexcept { return m_last_backdrop_buffer; }
+    [[nodiscard]] TinexusOutput* mirror_source() const noexcept { return m_mirror_source; }
     void set_destroy_callback(DestroyCallback cb);
     void set_composite_delegate(IOutputCompositeDelegate* delegate);
     void mark_overlay_dirty(bool schedule_frame = true);
@@ -86,6 +90,7 @@ private:
         bool night_light{false};
         uint8_t flags{0};
         uint16_t night_light_temp{4000};
+        uint8_t transform{0};
         std::function<void(bool)> on_applied;
     };
 
@@ -100,6 +105,7 @@ private:
 
     struct wlr_swapchain* m_backdrop_swapchain{nullptr};
     struct wlr_buffer* m_last_backdrop_buffer{nullptr};
+    TinexusOutput* m_mirror_source{nullptr};
     bool m_overlay_dirty{false};
     bool m_backdrop_blur_stale{false};
     bool m_was_compositing{false};

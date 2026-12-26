@@ -825,6 +825,10 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_SET_CONFIG),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_SET_PROJECTION),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_LAYOUT_APPLY),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_KEEP_CHANGES),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_REVERT_CHANGES),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_IDENTIFY_REQ),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SWITCH_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::LAUNCHER_BLUR_REGION),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHORTCUTS_RELOAD),
@@ -933,6 +937,33 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         std::memcpy(safe_ext, p->preferred_external, sizeof(p->preferred_external));
         if (m_backend) {
             m_backend->apply_display_projection(p->mode, safe_ext);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_LAYOUT_APPLY) &&
+        payload_len >= sizeof(DisplayLayoutApplyPayload)) {
+        DisplayLayoutApplyPayload layout{};
+        std::memcpy(&layout, payload, sizeof(layout));
+        if (m_backend) {
+            m_backend->apply_display_layout(layout);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_KEEP_CHANGES)) {
+        if (m_backend) {
+            m_backend->keep_display_changes();
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_REVERT_CHANGES)) {
+        if (m_backend) {
+            m_backend->revert_display_changes();
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::DISPLAY_IDENTIFY_REQ)) {
+        if (m_backend) {
+            m_backend->identify_displays();
         }
         return;
     }
@@ -1352,6 +1383,54 @@ void TinexusServer::notify_alttab_thumb_revs(const tinexus::ipcd::protocol::AltT
     msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS);
     msg.hdr.payload_len = sizeof(msg.pld);
     msg.pld = revs;
+
+    queue_ipc_bytes(&msg, sizeof(msg));
+}
+
+void TinexusServer::notify_display_config_result(bool ok,
+                                                 bool pending_confirmation,
+                                                 uint8_t revert_seconds_remaining,
+                                                 bool reverted,
+                                                 const std::string& message) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::DisplayConfigResultPayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_CONFIG_RESULT);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld.ok = ok ? 1 : 0;
+    msg.pld.pending_confirmation = pending_confirmation ? 1 : 0;
+    msg.pld.revert_seconds_remaining = revert_seconds_remaining;
+    msg.pld.reverted = reverted ? 1 : 0;
+    std::strncpy(msg.pld.message, message.c_str(), sizeof(msg.pld.message) - 1);
+
+    queue_ipc_bytes(&msg, sizeof(msg));
+}
+
+void TinexusServer::notify_display_identify(const tinexus::ipcd::protocol::DisplayIdentifyStatePayload& state) {
+    if (m_ipc_socket < 0) {
+        setup_ipc_connection();
+    }
+    if (m_ipc_socket < 0) return;
+
+    struct {
+        tinexus::ipcd::protocol::Header hdr;
+        tinexus::ipcd::protocol::DisplayIdentifyStatePayload pld;
+    } __attribute__((packed)) msg{};
+
+    msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::DISPLAY_IDENTIFY_STATE);
+    msg.hdr.payload_len = sizeof(msg.pld);
+    msg.pld = state;
 
     queue_ipc_bytes(&msg, sizeof(msg));
 }
