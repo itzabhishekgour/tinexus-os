@@ -3,6 +3,7 @@
 // main.cpp — tinexus-shell (Qt6 / Layer-shell)
 // ============================================================================
 #include "ShellBridge.hpp"
+#include "ShellFocusFilter.hpp"
 #include "TinexusIconProvider.hpp"
 #include "WindowThumbnailProvider.hpp"
 #include <common/logger.hpp>
@@ -33,42 +34,6 @@
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
 #include <LayerShellQt/Window>
 #endif
-
-namespace {
-class ShellFocusFilter : public QObject {
-public:
-    ShellFocusFilter(QQuickWindow* win, tinexus::shell::ShellBridge* bridge)
-        : m_win(win), m_bridge(bridge) {}
-protected:
-    bool eventFilter(QObject* obj, QEvent* ev) override {
-        if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::ActivationChange) {
-            if (m_win && !m_win->isActive() && m_bridge) {
-                if (!m_win->property("flyoutFocusArmed").toBool() ||
-                    ((m_bridge->clipboardHistoryOpen() || m_bridge->appGridOpen()) &&
-                     !m_win->property("allowFocusDismiss").toBool())) {
-                    return QObject::eventFilter(obj, ev);
-                }
-                bool anyOpen = m_bridge->logoMenuOpen() || m_bridge->appMenuOpen() ||
-                               m_bridge->appGridOpen() ||
-                               m_bridge->calendarOpen() || m_bridge->notificationsOpen() ||
-                               m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
-                               m_bridge->wifiFlyoutOpen() || m_bridge->auraHubOpen() ||
-                               m_bridge->clipboardHistoryOpen() ||
-                               m_bridge->powerConfirmationOpen() ||
-                               m_bridge->powerMenuOpen() || m_bridge->notchExpanded();
-                if (anyOpen && !m_bridge->aptUpdateOpen()) {
-                    tinexus::log::debug("[shell] Focus lost — auto-dismissing active flyout");
-                    m_bridge->closeAllFlyouts();
-                }
-            }
-        }
-        return QObject::eventFilter(obj, ev);
-    }
-private:
-    QQuickWindow* m_win{nullptr};
-    tinexus::shell::ShellBridge* m_bridge{nullptr};
-};
-} // namespace
 
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("shell");
@@ -362,19 +327,6 @@ int main(int argc, char* argv[]) {
             const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
             if (kbMode != lastShellKbMode) {
                 lastShellKbMode = kbMode;
-                if (kbMode == 0) {
-                    window->setProperty("flyoutFocusArmed", false);
-                } else if (!window->isActive()) {
-                    window->setProperty("flyoutFocusArmed", false);
-                }
-                if (wantExclusiveKb) {
-                    window->setProperty("allowFocusDismiss", false);
-                    QTimer::singleShot(300, window, [window]() {
-                        window->setProperty("allowFocusDismiss", true);
-                    });
-                } else {
-                    window->setProperty("allowFocusDismiss", true);
-                }
                 if (auto* lsShell = LayerShellQt::Window::get(window)) {
                     lsShell->setKeyboardInteractivity(
                         wantExclusiveKb
@@ -413,16 +365,24 @@ int main(int argc, char* argv[]) {
             }
         };
 
-        // Install event filter for auto-dismissing flyouts on focus loss
-        auto* focusFilter = new ShellFocusFilter(window, &bridge);
+        // Install single-owner event filter for auto-dismissing flyouts on focus loss
+        auto* focusFilter = new tinexus::shell::ShellFocusFilter(window, &bridge);
         window->installEventFilter(focusFilter);
 
         // Apply initial idle mask
         applyInputMask();
 
-        // Re-apply whenever flyout state changes
+        // Re-apply mask and sync focus-dismiss arm state whenever flyout or notch state changes
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::flyoutStateChanged,
-                         window, scheduleInputMask);
+                         window, [focusFilter, scheduleInputMask]() {
+                             focusFilter->syncArmState();
+                             scheduleInputMask();
+                         });
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::notchExpandedChanged,
+                         window, [focusFilter, scheduleInputMask]() {
+                             focusFilter->syncArmState();
+                             scheduleInputMask();
+                         });
 
         // Re-apply whenever toast visibility changes
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::toastVisibleChanged,
