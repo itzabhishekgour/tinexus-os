@@ -14,8 +14,6 @@
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickItem>
-#include <QtQuick/QQuickRenderControl>
-#include <QtQuick/QQuickRenderTarget>
 #include <QtQuick/QQuickWindow>
 
 #include <cerrno>
@@ -268,10 +266,10 @@ void ExtSessionLockClient::cleanup() {
     delete m_wlNotifier;
     m_wlNotifier = nullptr;
     m_rootItem = nullptr;
+    m_qmlRootOwner.reset();
     m_qmlComponent.reset();
     m_qmlEngine.reset();
     m_quickWindow.reset();
-    m_renderControl.reset();
 
     for (auto& o : m_outputs) {
         if (o->lockSurface) ext_session_lock_surface_v1_destroy(o->lockSurface);
@@ -440,54 +438,80 @@ void ExtSessionLockClient::handleOutputName(OutputEntry* out, const char* name) 
 void ExtSessionLockClient::ensureQmlPrimary(uint32_t w, uint32_t h) {
     if (m_qmlPrimaryFailed) return;
     if (!m_quickWindow) {
-        m_renderControl = std::make_unique<QQuickRenderControl>();
-        m_quickWindow = std::make_unique<QQuickWindow>(m_renderControl.get());
+        m_quickWindow = std::make_unique<QQuickWindow>();
         m_quickWindow->setColor(QColor(12, 16, 24));
+        m_quickWindow->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
         m_qmlEngine = std::make_unique<QQmlEngine>();
         if (m_bridge) {
             m_qmlEngine->rootContext()->setContextProperty(QStringLiteral("bridge"), m_bridge);
         }
         m_qmlComponent = std::make_unique<QQmlComponent>(m_qmlEngine.get(), QUrl::fromLocalFile(m_qmlPath));
         QObject* obj = m_qmlComponent->create();
-        if (m_qmlComponent->isError()) {
+        if (!obj || m_qmlComponent->isError()) {
             for (const auto& e : m_qmlComponent->errors()) {
                 tinexus::log::warn("[lock] QML load error: {}", e.toString().toStdString());
             }
-        }
-        if (auto* item = qobject_cast<QQuickItem*>(obj)) {
-            item->setParentItem(m_quickWindow->contentItem());
-            m_rootItem = item;
-        } else if (auto* win = qobject_cast<QQuickWindow*>(obj)) {
-            // LockWindow.qml root is Window; reparent its contentItem children into renderControl window.
-            QList<QQuickItem*> children = win->contentItem()->childItems();
-            for (QQuickItem* c : children) {
-                c->setParentItem(m_quickWindow->contentItem());
-            }
-            m_rootItem = win->contentItem();
-            win->deleteLater();
-        }
-        if (!m_renderControl->initialize()) {
-            tinexus::log::warn("[lock] QQuickRenderControl software init failed; using interactive native lock UI");
+            tinexus::log::warn("[lock] LockWindow.qml failed to load; using interactive QPainter fallback");
+            delete obj;
             m_qmlPrimaryFailed = true;
-            m_renderControl.reset();
-            m_quickWindow.reset();
             m_qmlComponent.reset();
             m_qmlEngine.reset();
+            m_quickWindow.reset();
             return;
         }
-        connect(m_renderControl.get(), &QQuickRenderControl::renderRequested, this, [this]() {
-            m_renderDirty = true;
-            if (!m_renderTimer.isActive()) m_renderTimer.start();
-        });
-        connect(m_renderControl.get(), &QQuickRenderControl::sceneChanged, this, [this]() {
-            m_renderDirty = true;
-            if (!m_renderTimer.isActive()) m_renderTimer.start();
-        });
+        m_qmlRootOwner.reset(obj);
+        if (auto* item = qobject_cast<QQuickItem*>(obj)) {
+            item->setParentItem(m_quickWindow->contentItem());
+            item->setPosition(QPointF(0, 0));
+            item->setSize(QSizeF(w, h));
+            m_rootItem = item;
+        } else if (auto* win = qobject_cast<QQuickWindow*>(obj)) {
+            // Keep LockWindow.qml's root Window object alive (unshown) so all rootWindow.*
+            // QML bindings (pal, acc, isDark, showPassword, confirmAction) stay valid after
+            // reparenting its content children into the offscreen software QQuickWindow.
+            win->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
+            const QList<QQuickItem*> children = win->contentItem()->childItems();
+            for (QQuickItem* c : children) {
+                c->setParentItem(m_quickWindow->contentItem());
+                c->setPosition(QPointF(0, 0));
+                c->setSize(QSizeF(w, h));
+            }
+            m_rootItem = m_quickWindow->contentItem();
+        } else {
+            tinexus::log::warn("[lock] Unexpected LockWindow.qml root type; using interactive QPainter fallback");
+            m_qmlPrimaryFailed = true;
+            m_qmlRootOwner.reset();
+            m_qmlComponent.reset();
+            m_qmlEngine.reset();
+            m_quickWindow.reset();
+            return;
+        }
+        m_quickWindow->show();
+        m_quickWindow->requestActivate();
+        tinexus::log::info("[lock] JellyFluid LockWindow.qml active via offscreen software Qt Quick (no QRhi)");
+        connect(m_quickWindow.get(), &QQuickWindow::sceneGraphError, this,
+                [this](QQuickWindow::SceneGraphError, const QString& msg) {
+                    tinexus::log::warn("[lock] Qt Quick scene graph error ({}); falling back to QPainter UI",
+                                       msg.toStdString());
+                    m_qmlPrimaryFailed = true;
+                });
+        // Re-grab once async wallpaper decode and initial layout polish settle.
+        for (int delayMs : {80, 250, 600}) {
+            QTimer::singleShot(delayMs, this, [this]() {
+                m_renderDirty = true;
+                if (!m_renderTimer.isActive()) m_renderTimer.start();
+            });
+        }
     }
     if (m_quickWindow) {
         m_quickWindow->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
+        if (auto* win = qobject_cast<QQuickWindow*>(m_qmlRootOwner.get())) {
+            win->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
+        }
         if (m_quickWindow->contentItem()) {
+            m_quickWindow->contentItem()->setSize(QSizeF(w, h));
             for (QQuickItem* c : m_quickWindow->contentItem()->childItems()) {
+                c->setPosition(QPointF(0, 0));
                 c->setSize(QSizeF(w, h));
             }
         }
@@ -613,13 +637,15 @@ void ExtSessionLockClient::renderOutput(OutputEntry* out) {
     img.fill(QColor(12, 16, 24));
     if (out->isPrimary) {
         ensureQmlPrimary(out->width, out->height);
-        if (m_quickWindow && m_renderControl) {
-            m_quickWindow->setRenderTarget(QQuickRenderTarget::fromPaintDevice(&img));
-            m_renderControl->polishItems();
-            m_renderControl->beginFrame();
-            m_renderControl->sync();
-            m_renderControl->render();
-            m_renderControl->endFrame();
+        if (m_quickWindow && !m_qmlPrimaryFailed) {
+            const QImage grabbed = m_quickWindow->grabWindow();
+            if (!grabbed.isNull()) {
+                img = grabbed.scaled(static_cast<int>(out->width), static_cast<int>(out->height),
+                                     Qt::IgnoreAspectRatio, Qt::FastTransformation);
+            } else {
+                tinexus::log::warn("[lock] grabWindow() returned null image; falling back to QPainter UI");
+                drawPrimaryFallback(img);
+            }
         } else {
             drawPrimaryFallback(img);
         }

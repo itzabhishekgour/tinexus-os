@@ -125,10 +125,10 @@ private:
     bool m_kbdOnPrimary{false};
 
     std::vector<std::unique_ptr<OutputEntry>> m_outputs;
-    std::unique_ptr<QQuickRenderControl> m_renderControl;
     std::unique_ptr<QQuickWindow> m_quickWindow;
     std::unique_ptr<QQmlEngine> m_qmlEngine;
     std::unique_ptr<QQmlComponent> m_qmlComponent;
+    std::unique_ptr<QObject> m_qmlRootOwner;
     QObject* m_rootItem{nullptr};
 };
 

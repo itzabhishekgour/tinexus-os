@@ -18,9 +18,36 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <wayland-client.h>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <vector>
+
+namespace {
+
+bool probe_ext_session_lock_available() {
+    struct wl_display* dpy = wl_display_connect(nullptr);
+    if (!dpy) return false;
+    bool found = false;
+    static const struct wl_registry_listener kProbeListener = {
+        .global = [](void* data, struct wl_registry*, uint32_t, const char* iface, uint32_t) {
+            if (iface && std::strcmp(iface, "ext_session_lock_manager_v1") == 0) {
+                *static_cast<bool*>(data) = true;
+            }
+        },
+        .global_remove = [](void*, struct wl_registry*, uint32_t) {},
+    };
+    if (struct wl_registry* reg = wl_display_get_registry(dpy)) {
+        wl_registry_add_listener(reg, &kProbeListener, &found);
+        wl_display_roundtrip(dpy);
+        wl_registry_destroy(reg);
+    }
+    wl_display_disconnect(dpy);
+    return found;
+}
+
+} // namespace
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
 #include <LayerShellQt/Window>
@@ -53,13 +80,19 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
-    if (!greeterMode) {
-        // Software Qt Quick backend allows QQuickRenderControl to render LockWindow.qml
-        // directly into QImage wl_shm buffers for native ext-session-lock-v1 on all GPUs.
+    const bool useOffscreenExtLock = !greeterMode && probe_ext_session_lock_available();
+    if (useOffscreenExtLock) {
+        // Offscreen QPA prevents QQuickWindow::show() from creating any stray xdg_toplevel/X11
+        // window while software Qt Quick renders the real LockWindow.qml (JellyFluid) into
+        // QImage buffers for ext-session-lock-v1 wl_shm commits on every GPU/VM/Pixman stack.
+        // Note: QSG_RHI_BACKEND="software" is invalid in Qt 6 and triggers a failing QRhiGles2
+        // fallback; QQuickWindow::setGraphicsApi(Software) uses the non-QRhi software renderer.
+        qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QUICK_BACKEND", "software");
-        qputenv("QSG_RHI_BACKEND", "software");
+        qunsetenv("QSG_RHI_BACKEND");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    } else {
+        qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
     }
     QGuiApplication app(argc, argv);
     qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
@@ -91,7 +124,7 @@ int main(int argc, char* argv[]) {
 
     // Prefer native ext-session-lock-v1 in user lock mode (covers every wl_output including hotplug).
     std::unique_ptr<tinexus::lock::ExtSessionLockClient> extLock;
-    if (!greeterMode) {
+    if (useOffscreenExtLock) {
         extLock = std::make_unique<tinexus::lock::ExtSessionLockClient>(&bridge, qmlPath);
         if (extLock->connectAndProbe() && extLock->startLock()) {
             tinexus::log::info("[lock] Running with native ext-session-lock-v1 across {} output(s)",
