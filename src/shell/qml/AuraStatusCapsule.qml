@@ -17,17 +17,12 @@ Item {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
-    TextMetrics {
-        id: timeMetrics
-        font: timeText.font
-        text: "12:00:00 PM"
-    }
-
     // One flat translucent pill (zero nested JellyFluid, zero inner pills)
     Rectangle {
         id: capsulePill
         objectName: "auraStatusCapsule"
-        width: Math.max(220, Math.ceil(timeMetrics.advanceWidth) + Math.ceil(dateText.implicitWidth) + 21 + 13 * 2 + 8 * 2)
+        readonly property int padX: 14
+        width: Math.ceil(contentRow.implicitWidth) + padX * 2
         height: 24
         radius: height * 0.5
         anchors.centerIn: parent
@@ -40,12 +35,13 @@ Item {
         border.width: 1
 
         Row {
+            id: contentRow
             anchors.centerIn: parent
             spacing: Theme.jelly.spaceSm
 
-            // Time trigger (plain text, no inner pill box)
+            // Time trigger (plain text, exact width with tnum digits so seconds never jitter)
             Item {
-                width: Math.ceil(timeMetrics.advanceWidth)
+                width: Math.ceil(timeText.implicitWidth)
                 height: 22
                 anchors.verticalCenter: parent.verticalCenter
 
