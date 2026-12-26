@@ -54,6 +54,13 @@ int main(int argc, char* argv[]) {
     }
 
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
+    if (!greeterMode) {
+        // Software Qt Quick backend allows QQuickRenderControl to render LockWindow.qml
+        // directly into QImage wl_shm buffers for native ext-session-lock-v1 on all GPUs.
+        qputenv("QT_QUICK_BACKEND", "software");
+        qputenv("QSG_RHI_BACKEND", "software");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
     QGuiApplication app(argc, argv);
     qunsetenv("QT_WAYLAND_SHELL_INTEGRATION");
     app.setApplicationName(QStringLiteral("tinexus-lock"));

@@ -76,7 +76,7 @@ Qt::Key xkb_keysym_to_qt_key(xkb_keysym_t sym) {
     }
 }
 
-void draw_secondary_lock_surface(QImage& img, const LockBridge* bridge) {
+void draw_secondary_lock_surface(QImage& img, const LockBridge* bridge, bool showSecondaryHint = true) {
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -108,12 +108,14 @@ void draw_secondary_lock_surface(QImage& img, const LockBridge* bridge) {
         p.setPen(QColor(220, 226, 235, 205));
         p.drawText(QRect(0, img.height() / 2 + 12, img.width(), 44), Qt::AlignCenter, bridge->currentDate());
 
-        QFont sf = p.font();
-        sf.setPixelSize(13);
-        p.setFont(sf);
-        p.setPen(QColor(210, 218, 230, 175));
-        p.drawText(QRect(0, img.height() - 60, img.width(), 32), Qt::AlignCenter,
-                   QStringLiteral("Locked — unlock on primary display"));
+        if (showSecondaryHint) {
+            QFont sf = p.font();
+            sf.setPixelSize(13);
+            p.setFont(sf);
+            p.setPen(QColor(210, 218, 230, 175));
+            p.drawText(QRect(0, img.height() - 60, img.width(), 32), Qt::AlignCenter,
+                       QStringLiteral("Locked — unlock on primary display"));
+        }
     }
 }
 
@@ -403,7 +405,8 @@ void ExtSessionLockClient::createLockSurfaceForOutput(OutputEntry* out) {
     out->surface = wl_compositor_create_surface(m_compositor);
     out->lockSurface = ext_session_lock_v1_get_lock_surface(m_lock, out->surface, out->wlOutput);
     ext_session_lock_surface_v1_add_listener(out->lockSurface, &kLockSurfaceListener, out);
-    wl_surface_commit(out->surface);
+    // Do NOT commit before receiving configure + attaching a real buffer:
+    // ext-session-lock-v1 forbids committing a null buffer on a lock surface.
 }
 
 void ExtSessionLockClient::handleLockLocked() {
@@ -435,8 +438,8 @@ void ExtSessionLockClient::handleOutputName(OutputEntry* out, const char* name) 
 }
 
 void ExtSessionLockClient::ensureQmlPrimary(uint32_t w, uint32_t h) {
+    if (m_qmlPrimaryFailed) return;
     if (!m_quickWindow) {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         m_renderControl = std::make_unique<QQuickRenderControl>();
         m_quickWindow = std::make_unique<QQuickWindow>(m_renderControl.get());
         m_quickWindow->setColor(QColor(12, 16, 24));
@@ -446,6 +449,11 @@ void ExtSessionLockClient::ensureQmlPrimary(uint32_t w, uint32_t h) {
         }
         m_qmlComponent = std::make_unique<QQmlComponent>(m_qmlEngine.get(), QUrl::fromLocalFile(m_qmlPath));
         QObject* obj = m_qmlComponent->create();
+        if (m_qmlComponent->isError()) {
+            for (const auto& e : m_qmlComponent->errors()) {
+                tinexus::log::warn("[lock] QML load error: {}", e.toString().toStdString());
+            }
+        }
         if (auto* item = qobject_cast<QQuickItem*>(obj)) {
             item->setParentItem(m_quickWindow->contentItem());
             m_rootItem = item;
@@ -458,7 +466,15 @@ void ExtSessionLockClient::ensureQmlPrimary(uint32_t w, uint32_t h) {
             m_rootItem = win->contentItem();
             win->deleteLater();
         }
-        m_renderControl->initialize();
+        if (!m_renderControl->initialize()) {
+            tinexus::log::warn("[lock] QQuickRenderControl software init failed; using interactive native lock UI");
+            m_qmlPrimaryFailed = true;
+            m_renderControl.reset();
+            m_quickWindow.reset();
+            m_qmlComponent.reset();
+            m_qmlEngine.reset();
+            return;
+        }
         connect(m_renderControl.get(), &QQuickRenderControl::renderRequested, this, [this]() {
             m_renderDirty = true;
             if (!m_renderTimer.isActive()) m_renderTimer.start();
@@ -468,11 +484,89 @@ void ExtSessionLockClient::ensureQmlPrimary(uint32_t w, uint32_t h) {
             if (!m_renderTimer.isActive()) m_renderTimer.start();
         });
     }
-    m_quickWindow->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
-    if (m_quickWindow->contentItem()) {
-        for (QQuickItem* c : m_quickWindow->contentItem()->childItems()) {
-            c->setSize(QSizeF(w, h));
+    if (m_quickWindow) {
+        m_quickWindow->setGeometry(0, 0, static_cast<int>(w), static_cast<int>(h));
+        if (m_quickWindow->contentItem()) {
+            for (QQuickItem* c : m_quickWindow->contentItem()->childItems()) {
+                c->setSize(QSizeF(w, h));
+            }
         }
+    }
+}
+
+void ExtSessionLockClient::drawPrimaryFallback(QImage& img) {
+    draw_secondary_lock_surface(img, m_bridge, false);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const int cx = img.width() / 2;
+    const int baseY = img.height() / 2 + 86;
+
+    // Cover bottom secondary hint
+    p.fillRect(QRect(0, img.height() - 80, img.width(), 80), QColor(8, 12, 20, 0));
+
+    // User name
+    const QString user = m_bridge ? m_bridge->username() : QStringLiteral("User");
+    QFont uf = p.font();
+    uf.setPixelSize(15);
+    uf.setWeight(QFont::DemiBold);
+    p.setFont(uf);
+    p.setPen(QColor(242, 245, 250, 235));
+    p.drawText(QRect(cx - 160, baseY - 34, 320, 26), Qt::AlignCenter, user);
+
+    // Password pill
+    const QRect pill(cx - 140, baseY, 280, 42);
+    p.setBrush(QColor(20, 26, 38, 210));
+    const bool failed = m_bridge && m_bridge->authFailed();
+    p.setPen(QPen(failed ? QColor(239, 68, 68, 220) : QColor(255, 255, 255, 72), failed ? 2 : 1));
+    p.drawRoundedRect(pill, 21, 21);
+
+    QFont pf = p.font();
+    pf.setPixelSize(14);
+    pf.setWeight(QFont::Normal);
+    p.setFont(pf);
+    if (m_typedPassword.isEmpty()) {
+        p.setPen(QColor(200, 208, 222, 165));
+        p.drawText(pill, Qt::AlignCenter, QStringLiteral("Enter password"));
+    } else {
+        const QString dots(std::min<int>(static_cast<int>(m_typedPassword.size()), 24), QChar(0x2022));
+        p.setPen(QColor(248, 250, 252, 245));
+        p.drawText(pill, Qt::AlignCenter, dots);
+    }
+
+    // Status / error / lockout line
+    QString status;
+    QColor statusColor(220, 226, 235, 195);
+    if (m_bridge) {
+        if (m_bridge->remainingLockoutSeconds() > 0) {
+            status = QStringLiteral("Too many attempts. Try again in %1s").arg(m_bridge->remainingLockoutSeconds());
+            statusColor = QColor(252, 165, 165, 235);
+        } else if (m_bridge->isAuthenticating()) {
+            status = QStringLiteral("Unlocking…");
+        } else if (m_bridge->authFailed()) {
+            status = QStringLiteral("Incorrect password");
+            statusColor = QColor(252, 165, 165, 235);
+        } else if (!m_bridge->actionError().isEmpty()) {
+            status = m_bridge->actionError();
+            statusColor = QColor(252, 165, 165, 235);
+        } else {
+            status = QStringLiteral("Press Enter to unlock");
+        }
+    }
+    QFont sf = p.font();
+    sf.setPixelSize(12);
+    p.setFont(sf);
+    p.setPen(statusColor);
+    p.drawText(QRect(cx - 220, baseY + 50, 440, 24), Qt::AlignCenter, status);
+
+    // Caps Lock / Num Lock warnings (matching Decision from lock-key work)
+    QStringList warns;
+    if (m_bridge && m_bridge->capsLockOn()) warns << QStringLiteral("Caps Lock is on");
+    if (m_bridge && m_bridge->hasNumpad() && !m_bridge->numLockOn()) warns << QStringLiteral("Num Lock is off");
+    if (!warns.isEmpty()) {
+        const QString wt = warns.join(QStringLiteral("  ·  "));
+        p.setPen(QColor(253, 224, 71, 235));
+        p.drawText(QRect(cx - 240, baseY + 76, 480, 24), Qt::AlignCenter, wt);
     }
 }
 
@@ -527,7 +621,7 @@ void ExtSessionLockClient::renderOutput(OutputEntry* out) {
             m_renderControl->render();
             m_renderControl->endFrame();
         } else {
-            draw_secondary_lock_surface(img, m_bridge);
+            drawPrimaryFallback(img);
         }
     } else {
         draw_secondary_lock_surface(img, m_bridge);
@@ -586,7 +680,7 @@ void ExtSessionLockClient::handleModifiers(uint32_t dep, uint32_t lat, uint32_t 
 }
 
 void ExtSessionLockClient::handleKey(uint32_t, uint32_t, uint32_t key, uint32_t state) {
-    if (!m_xkbState || !m_quickWindow) return;
+    if (!m_xkbState) return;
     const uint32_t xkb_key = key + 8;
     const bool pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(m_xkbState, xkb_key);
@@ -594,6 +688,35 @@ void ExtSessionLockClient::handleKey(uint32_t, uint32_t, uint32_t key, uint32_t 
     if (pressed) {
         xkb_state_key_get_utf8(m_xkbState, xkb_key, utf8, sizeof(utf8) - 1);
     }
+
+    if (!m_quickWindow) {
+        if (!pressed || !m_bridge) return;
+        const Qt::Key qk = xkb_keysym_to_qt_key(sym);
+        if (qk == Qt::Key_Return || sym == XKB_KEY_KP_Enter) {
+            if (!m_typedPassword.isEmpty()) {
+                const QString pw = m_typedPassword;
+                m_typedPassword.fill(QChar(0));
+                m_typedPassword.clear();
+                m_bridge->authenticate(pw);
+            }
+        } else if (qk == Qt::Key_Backspace) {
+            if (!m_typedPassword.isEmpty()) {
+                m_typedPassword.chop(1);
+                m_bridge->resetAuthFailed();
+            }
+        } else if (qk == Qt::Key_Escape) {
+            m_typedPassword.fill(QChar(0));
+            m_typedPassword.clear();
+            m_bridge->resetAuthFailed();
+        } else if (utf8[0] != '\0' && static_cast<unsigned char>(utf8[0]) >= 0x20) {
+            m_typedPassword.append(QString::fromUtf8(utf8));
+            m_bridge->resetAuthFailed();
+        }
+        m_renderDirty = true;
+        if (!m_renderTimer.isActive()) m_renderTimer.start();
+        return;
+    }
+
     Qt::KeyboardModifiers mods = Qt::NoModifier;
     if (xkb_state_mod_name_is_active(m_xkbState, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) mods |= Qt::ShiftModifier;
     if (xkb_state_mod_name_is_active(m_xkbState, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) mods |= Qt::ControlModifier;

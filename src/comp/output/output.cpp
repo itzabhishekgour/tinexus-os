@@ -1017,6 +1017,16 @@ void TinexusOutput::frame() {
             struct wlr_scene_output* ov_scene_out = wlr_scene_get_scene_output(m_composite_info.overlay_scene, m_output);
             struct wlr_render_pass* ov_pass = wlr_renderer_begin_buffer_pass(m_renderer, out_buffer, nullptr);
             if (ov_pass) {
+                // Decision 2 (security invariant): in composite mode, wlr_scene_output_for_each_buffer
+                // skips wlr_scene_rect nodes, so draw an explicit opaque black cover behind lock surfaces
+                // whenever locked. Guarantees zero desktop leakage across every output and crash/hotplug.
+                if (m_composite_info.is_locked) {
+                    struct wlr_render_rect_options lock_bg{};
+                    lock_bg.box = {0, 0, out_buffer->width, out_buffer->height};
+                    lock_bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                    lock_bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                    wlr_render_pass_add_rect(ov_pass, &lock_bg);
+                }
                 if (!gles2_blurred && m_composite_info.has_snap_preview &&
                     m_composite_info.snap_preview_box.width > 0 && m_composite_info.snap_preview_box.height > 0) {
                     // Graceful Pixman fallback: clean frosted translucent tint + border
@@ -1048,7 +1058,13 @@ void TinexusOutput::frame() {
                     ov_ctx.out_box = {ov_scene_out->x, ov_scene_out->y, 0, 0};
                     ov_ctx.fb_w = out_buffer->width;
                     ov_ctx.fb_h = out_buffer->height;
-                    wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    if (!m_composite_info.is_locked) {
+                        wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    } else if (m_delegate) {
+                        m_delegate->render_output_lock_surfaces(m_output, ov_pass, out_buffer->width, out_buffer->height);
+                        // Also draw authorized legacy layer-shell lock surface if active (greeter/fallback)
+                        wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    }
                 }
 
                 wlr_output_add_software_cursors_to_render_pass(m_output, ov_pass, nullptr);

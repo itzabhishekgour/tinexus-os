@@ -11,6 +11,7 @@ struct wlr_output;
 struct wlr_allocator;
 struct wlr_buffer;
 struct wlr_renderer;
+struct wlr_render_pass;
 struct wlr_scene;
 struct wlr_scene_tree;
 struct wlr_swapchain;
@@ -23,6 +24,7 @@ struct OutputCompositeInfo {
     bool fullscreen_active{false};
     bool has_modal_overlay{false};
     bool has_visible_overlay{false};
+    bool is_locked{false};
     std::vector<BlurTargetBox> blur_targets;
     bool has_snap_preview{false};
     BlurTargetBox snap_preview_box{};
@@ -36,6 +38,10 @@ public:
                                              struct wlr_renderer* /*renderer*/,
                                              struct wlr_buffer* /*dst_buffer*/,
                                              const struct timespec& /*now*/) { return false; }
+    virtual void render_output_lock_surfaces(struct wlr_output* /*output*/,
+                                             struct wlr_render_pass* /*pass*/,
+                                             int32_t /*fb_w*/,
+                                             int32_t /*fb_h*/) {}
     virtual struct wlr_scene* get_overlay_scene() const noexcept { return nullptr; }
     virtual bool has_active_overlay_animations() const = 0;
     virtual void step_overlay_animations(double dt) = 0;

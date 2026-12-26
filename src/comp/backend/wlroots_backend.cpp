@@ -2355,6 +2355,7 @@ public:
         }
 
         // Modal / visible overlay check
+        out_info.is_locked = m_is_locked;
         if (m_is_locked) {
             out_info.has_modal_overlay   = true;
             out_info.has_visible_overlay = true;
@@ -2764,6 +2765,26 @@ public:
                 if (!s || !s->mapped) return;
                 wlr_surface_send_frame_done(s, static_cast<const struct timespec*>(data));
             }, const_cast<struct timespec*>(now));
+    }
+
+    void render_output_lock_surfaces(struct wlr_output* output,
+                                     struct wlr_render_pass* pass,
+                                     int32_t fb_w,
+                                     int32_t fb_h) override {
+        if (!output || !pass) return;
+        for (const auto& ls : m_lock_surfaces) {
+            if (!ls || !ls->lock_surface || !ls->lock_surface->surface) continue;
+            if (ls->lock_surface->output != output) continue;
+            struct wlr_surface* surf = ls->lock_surface->surface;
+            struct wlr_texture* tex = wlr_surface_get_texture(surf);
+            if (!tex) continue;
+            struct wlr_render_texture_options opts{};
+            opts.texture = tex;
+            opts.dst_box = {0, 0, fb_w, fb_h};
+            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+            wlr_render_pass_add_texture(pass, &opts);
+        }
     }
 
     bool render_output_live_previews(struct wlr_output* output,
@@ -4931,6 +4952,8 @@ private:
         self->m_ext_session_locked = true;
         self->sync_locked_flag();
         self->set_layer_surfaces_enabled(false);
+        self->update_lock_cover_geometry();
+        self->mark_all_outputs_overlay_dirty(true);
 
         self->m_session_lock_new_surface_listener.notify = handle_session_lock_new_surface;
         wl_signal_add(&lock->events.new_surface, &self->m_session_lock_new_surface_listener);

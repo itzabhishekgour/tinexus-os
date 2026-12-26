@@ -89,12 +89,15 @@ private:
     void renderOutput(OutputEntry* out);
     void renderAllOutputs();
     void ensureQmlPrimary(uint32_t w, uint32_t h);
+    void drawPrimaryFallback(QImage& img);
     bool commitShmImage(OutputEntry* out, const QImage& img);
     void processWaylandEvents();
     void cleanup();
 
     LockBridge* m_bridge{nullptr};
     QString m_qmlPath;
+    QString m_typedPassword;
+    bool m_qmlPrimaryFailed{false};
 
     struct wl_display* m_display{nullptr};
     struct wl_registry* m_registry{nullptr};
