@@ -94,8 +94,10 @@ extern "C" {
 #include "comp/surface/surface_manager.hpp"
 #include "common/AppId.hpp"
 #include "common/AppearanceUtils.hpp"
+#include "common/LockKeyState.hpp"
 #include "common/SplashRenderer.hpp"
 #include "common/TinexusLogo.hpp"
+#include <linux/input-event-codes.h>
 #include <unistd.h>
 #include <cstdlib>
 #include <cstdarg>
@@ -1788,6 +1790,7 @@ public:
         struct wl_event_source* src{nullptr};
         WlrootsBackend* backend{nullptr};
         std::string buf{};
+        bool subscribed_keys{false};
     };
 
     void close_lock_ctl_client(LockCtlClientConn* conn) noexcept {
@@ -1854,6 +1857,14 @@ public:
             cmd.pop_back();
         }
         pid_t peer_pid = -1;
+        if (cmd == "subscribe_keys" && self->verify_lock_peer(fd, peer_pid)) {
+            conn->subscribed_keys = true;
+            conn->buf.erase(0, nl + 1);
+            const std::string line = tinexus::common::lockkeys::format_lock_ctl_keys_line(
+                self->m_caps_locked, self->m_num_locked, self->m_has_numpad);
+            send_lock_ctl_reply(fd, line);
+            return 0;
+        }
         if (cmd == "unlock" && self->verify_lock_peer(fd, peer_pid)) {
             if (self->m_lock_sm.unlock_request(peer_pid, monotonic_ms())) {
                 log_lock_ctl(log::Level::Info, "[LockCtl] Authenticated unlock accepted for pid={}", peer_pid);
@@ -2985,6 +2996,8 @@ private:
 
         if (self->m_wlr_session->active) {
             self->wake_outputs_from_sleep_or_dpms("DRM/Seat session reactivated via logind");
+            self->sync_all_keyboards_lock_state(nullptr);
+            self->broadcast_lock_key_state();
         } else {
             self->m_pending_wake_restore = true;
             log::info("[Session] DRM/Seat session paused via logind — suspending output commits until VT reactivates.");
@@ -3031,11 +3044,23 @@ private:
         struct wl_listener modifiers{};
         struct wl_listener key{};
         struct wl_listener destroy{};
-        struct wlr_keyboard* keyboard;
-        WlrootsBackend* backend;
+        struct wlr_keyboard* keyboard{nullptr};
+        WlrootsBackend* backend{nullptr};
+        bool numpad_known{false};
+        bool has_numpad{true};
     };
     std::vector<std::unique_ptr<KeyboardWrapper>> m_keyboards;
     struct wlr_keyboard* m_baseline_keyboard{nullptr};
+
+    // Canonical seat lock-key state (synced across hotplug, multi-keyboard, VT switch, lock/unlock)
+    tinexus::common::lockkeys::NumLockStartupPolicy m_num_lock_policy{
+        tinexus::common::lockkeys::NumLockStartupPolicy::Last};
+    bool m_num_lock_startup_initialized{false};
+    bool m_caps_locked{false};
+    bool m_num_locked{true};
+    bool m_scroll_locked{false};
+    bool m_has_numpad{true}; // conservative: if unsure, show "Num Lock is off"
+    bool m_syncing_lock_mods{false};
 
     struct PointerWrapper {
         struct wl_listener destroy{};
@@ -6461,6 +6486,8 @@ private:
                         }
                     } else if (k == "lock_on_sleep") {
                         m_lock_on_sleep = (v == "true" || v == "1");
+                    } else if (k == "num_lock_startup") {
+                        m_num_lock_policy = tinexus::common::lockkeys::parse_num_lock_startup_policy(v);
                     }
                 }
                 std::error_code ec2;
@@ -10924,13 +10951,173 @@ private:
         wlr_seat_set_capabilities(self->m_seat, caps);
     }
 
+    void init_lock_key_startup_state() noexcept {
+        if (m_num_lock_startup_initialized) return;
+        m_num_lock_startup_initialized = true;
+        m_num_lock_policy = tinexus::common::lockkeys::load_num_lock_policy_from_settings();
+
+        // Check saved per-user state first, then read-only kernel sysfs LED for greeter -> session continuity.
+        std::optional<bool> last_state = tinexus::common::lockkeys::load_last_num_lock_state();
+        if (!last_state.has_value() && !m_greeter_mode) {
+            last_state = tinexus::common::lockkeys::read_sysfs_num_lock_led();
+        } else if (m_num_lock_policy == tinexus::common::lockkeys::NumLockStartupPolicy::Last && !m_greeter_mode) {
+            if (auto sysfs_led = tinexus::common::lockkeys::read_sysfs_num_lock_led(); sysfs_led.has_value()) {
+                last_state = sysfs_led;
+            }
+        }
+        m_num_locked = tinexus::common::lockkeys::resolve_startup_num_lock(
+            m_num_lock_policy, last_state.has_value(), last_state.value_or(true));
+        log::info("[Input] Lock-key startup: policy={} has_last={} resolved_num_lock={}",
+                  tinexus::common::lockkeys::num_lock_startup_policy_to_string(m_num_lock_policy),
+                  last_state.has_value(), m_num_locked);
+    }
+
+    static std::pair<bool, bool> probe_device_numpad(struct wlr_input_device* device) noexcept {
+        // Returns {known, has_numpad}. If libinput query is unavailable, return {false, true}
+        // so the "Num Lock is off" warning is shown conservatively rather than wrongly suppressed.
+        if (!device || !wlr_input_device_is_libinput(device)) {
+            return {false, true};
+        }
+        struct libinput_device* ldev = wlr_libinput_get_device_handle(device);
+        if (!ldev || !libinput_device_has_capability(ldev, LIBINPUT_DEVICE_CAP_KEYBOARD)) {
+            return {false, true};
+        }
+        static constexpr uint32_t kNumpadKeys[] = {
+            KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5,
+            KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9, KEY_KP0
+        };
+        for (uint32_t code : kNumpadKeys) {
+            if (libinput_device_keyboard_has_key(ldev, code)) {
+                return {true, true};
+            }
+        }
+        return {true, false};
+    }
+
+    void recompute_has_numpad() noexcept {
+        if (m_keyboards.empty()) {
+            m_has_numpad = true;
+            return;
+        }
+        bool any_unsure = false;
+        bool any_numpad = false;
+        for (const auto& kw : m_keyboards) {
+            if (!kw) continue;
+            if (!kw->numpad_known) any_unsure = true;
+            if (kw->has_numpad) any_numpad = true;
+        }
+        m_has_numpad = (any_unsure || any_numpad);
+    }
+
+    void read_keyboard_lock_mods(struct wlr_keyboard* kb,
+                                 bool& out_caps, bool& out_num, bool& out_scroll) const noexcept {
+        out_caps = m_caps_locked;
+        out_num = m_num_locked;
+        out_scroll = m_scroll_locked;
+        if (!kb) return;
+        if (kb->xkb_state && kb->keymap) {
+            const xkb_mod_index_t caps_idx = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CAPS);
+            const xkb_mod_index_t num_idx  = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_NUM);
+            if (caps_idx != XKB_MOD_INVALID) {
+                out_caps = xkb_state_mod_index_is_active(kb->xkb_state, caps_idx, XKB_STATE_MODS_LOCKED) > 0;
+            }
+            if (num_idx != XKB_MOD_INVALID) {
+                out_num = xkb_state_mod_index_is_active(kb->xkb_state, num_idx, XKB_STATE_MODS_LOCKED) > 0;
+            }
+        } else {
+            out_caps = (kb->modifiers.locked & WLR_MODIFIER_CAPS) != 0;
+            out_num  = (kb->modifiers.locked & WLR_MODIFIER_MOD2) != 0;
+        }
+    }
+
+    void apply_lock_state_to_keyboard(struct wlr_keyboard* kb, bool notify_seat) noexcept {
+        if (!kb) return;
+        m_syncing_lock_mods = true;
+        uint32_t locked = kb->modifiers.locked;
+        uint32_t leds = 0;
+
+        if (kb->keymap && kb->xkb_state) {
+            const xkb_mod_index_t caps_idx = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_CAPS);
+            const xkb_mod_index_t num_idx  = xkb_keymap_mod_get_index(kb->keymap, XKB_MOD_NAME_NUM);
+            if (caps_idx != XKB_MOD_INVALID && caps_idx < 32) {
+                const uint32_t mask = (1u << caps_idx);
+                if (m_caps_locked) locked |= mask; else locked &= ~mask;
+            }
+            if (num_idx != XKB_MOD_INVALID && num_idx < 32) {
+                const uint32_t mask = (1u << num_idx);
+                if (m_num_locked) locked |= mask; else locked &= ~mask;
+            }
+            xkb_state_update_mask(kb->xkb_state,
+                                  kb->modifiers.depressed,
+                                  kb->modifiers.latched,
+                                  locked,
+                                  0, 0,
+                                  kb->modifiers.group);
+            kb->modifiers.locked = locked;
+
+            const xkb_led_index_t caps_led = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_CAPS);
+            const xkb_led_index_t num_led  = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_NUM);
+            const xkb_led_index_t scr_led  = xkb_keymap_led_get_index(kb->keymap, XKB_LED_NAME_SCROLL);
+            if (caps_led != XKB_LED_INVALID && m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (num_led  != XKB_LED_INVALID && m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (scr_led  != XKB_LED_INVALID && m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+        } else {
+            if (m_caps_locked) locked |= WLR_MODIFIER_CAPS; else locked &= ~WLR_MODIFIER_CAPS;
+            if (m_num_locked)  locked |= WLR_MODIFIER_MOD2; else locked &= ~WLR_MODIFIER_MOD2;
+            kb->modifiers.locked = locked;
+            if (m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+        }
+
+        wlr_keyboard_led_update(kb, leds);
+        if (notify_seat && m_seat) {
+            wlr_seat_set_keyboard(m_seat, kb);
+            wlr_seat_keyboard_notify_modifiers(m_seat, &kb->modifiers);
+        }
+        m_syncing_lock_mods = false;
+    }
+
+    void sync_all_keyboards_lock_state(struct wlr_keyboard* exclude_kb) noexcept {
+        if (m_syncing_lock_mods) return;
+        for (const auto& kw : m_keyboards) {
+            if (!kw || !kw->keyboard || kw->keyboard == exclude_kb) continue;
+            apply_lock_state_to_keyboard(kw->keyboard, false);
+        }
+        if (m_baseline_keyboard && m_baseline_keyboard != exclude_kb) {
+            apply_lock_state_to_keyboard(m_baseline_keyboard, false);
+        }
+    }
+
+    void broadcast_lock_key_state() noexcept {
+        const std::string runtime_dir = tinexus::common::RuntimePaths::get_runtime_dir();
+        if (!runtime_dir.empty()) {
+            const std::filesystem::path json_path =
+                std::filesystem::path(runtime_dir) / "tinexus" / "lock-keys.json";
+            tinexus::common::lockkeys::write_runtime_lock_keys_json_atomic(
+                json_path, m_caps_locked, m_num_locked, m_has_numpad);
+        }
+        const std::string line = tinexus::common::lockkeys::format_lock_ctl_keys_line(
+            m_caps_locked, m_num_locked, m_has_numpad);
+        for (const auto& conn : m_lock_ctl_clients) {
+            if (conn && conn->subscribed_keys && conn->fd >= 0) {
+                send_lock_ctl_reply(conn->fd, line);
+            }
+        }
+    }
+
     void setup_keyboard(struct wlr_input_device* device) {
         if (!device) return;
         auto* keyboard = wlr_keyboard_from_input_device(device);
         if (!keyboard) return;
+        init_lock_key_startup_state();
+
         auto wrapper = std::make_unique<KeyboardWrapper>();
         wrapper->keyboard = keyboard;
         wrapper->backend = this;
+        const auto [np_known, np_has] = probe_device_numpad(device);
+        wrapper->numpad_known = np_known;
+        wrapper->has_numpad = np_has;
 
         struct xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
         if (context) {
@@ -10960,6 +11147,11 @@ private:
 
         wlr_seat_set_keyboard(m_seat, keyboard);
         m_keyboards.push_back(std::move(wrapper));
+        recompute_has_numpad();
+
+        // Apply canonical lock state & LEDs without losing state on hotplug / reconnect.
+        apply_lock_state_to_keyboard(keyboard, true);
+        broadcast_lock_key_state();
 
         // Immediately re-assert keyboard focus to the active surface (e.g. lockscreen or active window)
         FocusManager::instance().reassert_keyboard_focus();
@@ -10967,6 +11159,34 @@ private:
 
     static void handle_keyboard_modifiers(struct wl_listener* listener, void* data) {
         KeyboardWrapper* wrapper = wl_container_of(listener, wrapper, modifiers);
+        if (!wrapper || !wrapper->backend) return;
+        WlrootsBackend* self = wrapper->backend;
+        if (!self->m_syncing_lock_mods) {
+            bool caps = self->m_caps_locked;
+            bool num = self->m_num_locked;
+            bool scroll = self->m_scroll_locked;
+            self->read_keyboard_lock_mods(wrapper->keyboard, caps, num, scroll);
+            const bool caps_changed = (caps != self->m_caps_locked);
+            const bool num_changed  = (num  != self->m_num_locked);
+            self->m_caps_locked = caps;
+            self->m_num_locked  = num;
+            self->m_scroll_locked = scroll;
+
+            // Update LEDs on the active keyboard too so hardware LEDs always match XKB state.
+            uint32_t leds = 0;
+            if (self->m_caps_locked)   leds |= WLR_LED_CAPS_LOCK;
+            if (self->m_num_locked)    leds |= WLR_LED_NUM_LOCK;
+            if (self->m_scroll_locked) leds |= WLR_LED_SCROLL_LOCK;
+            wlr_keyboard_led_update(wrapper->keyboard, leds);
+
+            if (caps_changed || num_changed) {
+                if (num_changed) {
+                    tinexus::common::lockkeys::save_last_num_lock_state_atomic(self->m_num_locked);
+                }
+                self->sync_all_keyboards_lock_state(wrapper->keyboard);
+                self->broadcast_lock_key_state();
+            }
+        }
         SeatManager::instance().notify_keyboard_modifiers(wrapper->keyboard);
     }
 
@@ -11179,6 +11399,15 @@ private:
                     break;
                 }
             }
+            self->recompute_has_numpad();
+            if (self->m_seat) {
+                if (!self->m_keyboards.empty() && self->m_keyboards.back() && self->m_keyboards.back()->keyboard) {
+                    self->apply_lock_state_to_keyboard(self->m_keyboards.back()->keyboard, true);
+                } else if (self->m_baseline_keyboard) {
+                    self->apply_lock_state_to_keyboard(self->m_baseline_keyboard, true);
+                }
+            }
+            self->broadcast_lock_key_state();
         }
     }
 

@@ -112,6 +112,8 @@ void SettingsBridge::initControllers() {
     // Shortcuts
     connect(m_shortcuts.get(), &ShortcutsController::shortcutsChanged, this, &SettingsBridge::shortcutsChanged);
     connect(m_shortcuts.get(), &ShortcutsController::recordingChanged, this, &SettingsBridge::shortcutRecordingChanged);
+    connect(m_shortcuts.get(), &ShortcutsController::numLockStartupChanged, this, &SettingsBridge::numLockStartupChanged);
+    connect(m_shortcuts.get(), &ShortcutsController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
     connect(m_shortcuts.get(), &ShortcutsController::toastRequested, this, &SettingsBridge::toastNotification);
 
     // Privacy
@@ -293,6 +295,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_dateTime->setClock24hSilent(val.toBool());
     } else if (lower == QStringLiteral("alttab_style")) {
         m_personalization->setAlttabStyleSilent(val.toString());
+    } else if (lower == QStringLiteral("num_lock_startup")) {
+        m_shortcuts->setNumLockStartupSilent(val.toString());
     }
 }
 
@@ -392,6 +396,14 @@ void SettingsBridge::loadConfig() {
         } else if (line.starts_with("alttab_style")) {
             const bool isStage = (line.find("stage") != std::string::npos);
             m_personalization->setAlttabStyleSilent(isStage ? QStringLiteral("stage") : QStringLiteral("grid"));
+        } else if (line.starts_with("num_lock_startup")) {
+            if (line.find("\"on\"") != std::string::npos || line.find("= on") != std::string::npos) {
+                m_shortcuts->setNumLockStartupSilent(QStringLiteral("on"));
+            } else if (line.find("\"off\"") != std::string::npos || line.find("= off") != std::string::npos) {
+                m_shortcuts->setNumLockStartupSilent(QStringLiteral("off"));
+            } else {
+                m_shortcuts->setNumLockStartupSilent(QStringLiteral("last"));
+            }
         }
     }
 
@@ -474,6 +486,7 @@ void SettingsBridge::saveConfig() {
         out << "battery_pct_mode = " << m_system->batteryPctMode() << "\n";
         out << "clock_24h = " << (m_dateTime->clock24h() ? "true" : "false") << "\n";
         out << "alttab_style = \"" << m_personalization->alttabStyle().toStdString() << "\"\n";
+        out << "num_lock_startup = \"" << m_shortcuts->numLockStartup().toStdString() << "\"\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";

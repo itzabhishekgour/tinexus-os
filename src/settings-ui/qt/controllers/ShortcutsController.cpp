@@ -390,4 +390,30 @@ void ShortcutsController::resetDefaults() {
     emit toastRequested(QStringLiteral("Keyboard shortcuts reset to defaults"), false);
 }
 
+namespace {
+QString normalizeNumLockMode(const QString& mode) {
+    const QString low = mode.trimmed().toLower();
+    if (low == QLatin1String("on") || low == QLatin1String("off")) return low;
+    return QStringLiteral("last");
+}
+} // namespace
+
+void ShortcutsController::setNumLockStartupSilent(const QString& mode) {
+    const QString norm = normalizeNumLockMode(mode);
+    if (m_numLockStartup != norm) {
+        m_numLockStartup = norm;
+        emit numLockStartupChanged();
+    }
+}
+
+void ShortcutsController::setNumLockStartup(const QString& mode) {
+    const QString norm = normalizeNumLockMode(mode);
+    if (m_numLockStartup != norm) {
+        m_numLockStartup = norm;
+        emit numLockStartupChanged();
+        emit settingModified(QStringLiteral("num_lock_startup"), norm);
+        sendIpcReload();
+    }
+}
+
 } // namespace tinexus::settings_ui

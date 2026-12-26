@@ -30,7 +30,17 @@ enum class DisplayMessageType : uint16_t {
     WINDOW_THUMB_SHM_INFO      = 0x0085, // comp -> shell: POSIX SHM name for live window preview thumbnails
     CLOSE_WINDOW_REQUEST       = 0x0086, // shell -> comp: graceful close for window_id (drag-to-trash)
     ALTTAB_THUMB_REVS          = 0x0087, // comp -> shell: compact thumbnail revision updates while HUD is open
+    LOCK_KEY_STATE_CHANGED     = 0x0088, // comp -> shell: Caps/Num/Scroll Lock LED state & numpad hint
 };
+
+struct __attribute__((packed)) LockKeyStatePayload {
+    uint8_t caps_on;
+    uint8_t num_on;
+    uint8_t scroll_on;
+    uint8_t has_numpad;
+};
+
+static_assert(sizeof(LockKeyStatePayload) == 4, "LockKeyStatePayload size mismatch");
 
 struct __attribute__((packed)) WindowThumbShmInfoPayload {
     char     shm_name[64];

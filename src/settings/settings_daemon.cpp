@@ -115,6 +115,8 @@ static int method_get_value(sd_bus_message* m, void*, sd_bus_error*) {
         r = sd_bus_message_append(reply, "v", "i", settings.font_size_idx);
     } else if (k == "alttab_style") {
         r = sd_bus_message_append(reply, "v", "s", settings.alttab_style.c_str());
+    } else if (k == "num_lock_startup") {
+        r = sd_bus_message_append(reply, "v", "s", settings.num_lock_startup.c_str());
     } else if (k == "scale" || k == "display_scale" || k == "displayscale") {
         r = sd_bus_message_append(reply, "v", "d", static_cast<double>(settings.display_scale));
     } else if (k == "dock_icon_size") {
@@ -231,6 +233,14 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
                 std::string low = val;
                 std::transform(low.begin(), low.end(), low.begin(), ::tolower);
                 settings.alttab_style = (low == "stage") ? "stage" : "grid";
+            } else if (k == "num_lock_startup") {
+                std::string low = val;
+                std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+                if (low == "on" || low == "off" || low == "last") {
+                    settings.num_lock_startup = low;
+                } else {
+                    settings.num_lock_startup = "last";
+                }
             }
         }
     } else if (type == SD_BUS_TYPE_DOUBLE) {
@@ -387,6 +397,7 @@ static int method_get_all_settings(sd_bus_message* m, void*, sd_bus_error*) {
         (r = append_entry_s("wallpaper_dark_path", s.wallpaper_dark_path)) < 0 ||
         (r = append_entry_s("wallpaper_mode", s.wallpaper_mode)) < 0 ||
         (r = append_entry_s("alttab_style", s.alttab_style)) < 0 ||
+        (r = append_entry_s("num_lock_startup", s.num_lock_startup)) < 0 ||
         (r = append_entry_d("display_scale", static_cast<double>(s.display_scale))) < 0 ||
         (r = sd_bus_message_close_container(reply)) < 0) {
         sd_bus_message_unref(reply);
@@ -559,6 +570,8 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "b", settings.clock_24h ? 1 : 0);
         } else if (category == "alttab_style") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.alttab_style.c_str());
+        } else if (category == "num_lock_startup") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.num_lock_startup.c_str());
         } else if (category == "power_profile_idx") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "i", settings.power_profile_idx);
         } else if (category == "vrr_enabled") {
