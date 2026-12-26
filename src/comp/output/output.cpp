@@ -2,6 +2,7 @@
 #include "comp/animation/animation_manager.hpp"
 #include "comp/output/display_config_store.hpp"
 #include "comp/output/output.hpp"
+#include "comp/output/output_frame_state.hpp"
 #include "comp/output/output_manager.hpp"
 #include "comp/render/frame_scheduler.hpp"
 #include "comp/surface/blur_manager.hpp"
@@ -533,7 +534,9 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
     auto try_commit = [&](bool with_scene, bool override_vrr, bool force_vrr_val) -> bool {
         struct wlr_output_state state{};
         wlr_output_state_init(&state);
-        wlr_output_state_set_enabled(&state, true);
+        if (!m_output->enabled || !pure_night_light) {
+            wlr_output_state_set_enabled(&state, true);
+        }
 
         if ((cfg.flags & (1 << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
             if (struct wlr_output_mode* best_mode = find_best_mode()) {
@@ -776,9 +779,8 @@ void TinexusOutput::frame() {
                     if (src_tex) wlr_texture_destroy(src_tex);
                     struct wlr_output_state out_state{};
                     wlr_output_state_init(&out_state);
-                    wlr_output_state_set_enabled(&out_state, true);
-                    wlr_output_state_set_buffer(&out_state, dst_buf);
-                    bool ok = wlr_output_test_state(m_output, &out_state) && wlr_output_commit_state(m_output, &out_state);
+                    prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                    const bool ok = wlr_output_commit_state(m_output, &out_state);
                     wlr_output_state_finish(&out_state);
                     wlr_buffer_unlock(dst_buf);
                     if (ok) {
@@ -1097,15 +1099,13 @@ void TinexusOutput::frame() {
             } else {
                 struct wlr_output_state out_state{};
                 wlr_output_state_init(&out_state);
-                wlr_output_state_set_enabled(&out_state, true);
-                wlr_output_state_set_buffer(&out_state, out_buffer);
-                const bool test_ok = wlr_output_test_state(m_output, &out_state);
-                if (test_ok && wlr_output_commit_state(m_output, &out_state)) {
+                prepare_frame_flip_state(m_output, &out_state, out_buffer);
+                if (wlr_output_commit_state(m_output, &out_state)) {
                     committed = true;
                 } else {
-                    log::warn("OutputManager: Composite frame commit failed on '{}' (test_ok={}, pending={}, buf={}x{}, errno={}) — falling back to scene commit",
+                    log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — falling back to scene commit",
                               m_output->name ? m_output->name : "unknown",
-                              test_ok, m_output->frame_pending,
+                              m_output->frame_pending,
                               out_buffer->width, out_buffer->height, errno);
                 }
                 wlr_output_state_finish(&out_state);
