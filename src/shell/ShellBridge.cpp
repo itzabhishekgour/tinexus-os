@@ -24,6 +24,7 @@
 
 #include <QtCore/QProcess>
 #include <QtCore/QFile>
+#include <QtCore/QStandardPaths>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QUrl>
@@ -738,8 +739,11 @@ void ShellBridge::syncBlurRegion(const QRegion& region) {
 }
 
 void ShellBridge::syncOverlayGeometry() {
-    refreshCompositorBlurState();
     emit overlayGeometrySyncRequested();
+}
+
+bool ShellBridge::storeAvailable() const {
+    return !QStandardPaths::findExecutable(QStringLiteral("tinexus-store")).isEmpty();
 }
 
 void ShellBridge::resolveLogoUrl() {

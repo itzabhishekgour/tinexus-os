@@ -136,6 +136,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool livePreviewGpuActive READ livePreviewGpuActive NOTIFY livePreviewGpuActiveChanged)
     Q_PROPERTY(bool identifyVisible READ identifyVisible NOTIFY identifyStateChanged)
     Q_PROPERTY(QVariantList identifyEntries READ identifyEntries NOTIFY identifyStateChanged)
+    Q_PROPERTY(bool storeAvailable READ storeAvailable CONSTANT)
 
 public:
     explicit ShellBridge(QObject* parent = nullptr);
@@ -229,6 +230,7 @@ public:
     QVariantList notifications() const { return m_notifications; }
     QVariantList applicationsList() const { return m_applicationsList; }
     QVariantList appGridModel() const { return m_appGridModel; }
+    [[nodiscard]] bool storeAvailable() const;
 
     bool toastVisible() const { return m_toastVisible; }
     QString toastTitle() const { return m_toastTitle; }

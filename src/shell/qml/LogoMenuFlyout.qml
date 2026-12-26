@@ -13,7 +13,7 @@ Item {
     readonly property int cardHeight: menuCol.implicitHeight + Theme.jelly.pad * 2
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property bool storeAvailable: typeof bridge !== "undefined" && bridge.storeAvailable === true
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -52,21 +52,28 @@ Item {
             spacing: 2
 
             Repeater {
-                model: [
-                    { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
-                    { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
-                    { label: root.isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
-                      icon: root.isDark ? "weather-clear-symbolic" : "weather-clear-night-symbolic",
-                      shortcut: "", action: "toggle_dark", arg: "", dividerAfter: true },
-                    { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false },
-                    { label: "App Store",          icon: "system-software-install-symbolic", shortcut: "",   action: "launch", arg: "tinexus-store",       dividerAfter: false },
-                    { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
-                    { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
-                    { label: "Log Out...",         icon: "system-log-out-symbolic",     shortcut: "",        action: "logout", arg: "",                    dividerAfter: false },
-                    { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
-                    { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
-                    { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
-                ]
+                model: {
+                    const items = [
+                        { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
+                        { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
+                        { label: root.isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
+                          icon: root.isDark ? "weather-clear-symbolic" : "weather-clear-night-symbolic",
+                          shortcut: "", action: "toggle_dark", arg: "", dividerAfter: true },
+                        { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false }
+                    ]
+                    if (root.storeAvailable) {
+                        items.push({ label: "App Store", icon: "system-software-install-symbolic", shortcut: "", action: "launch", arg: "tinexus-store", dividerAfter: false })
+                    }
+                    items.push(
+                        { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
+                        { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
+                        { label: "Log Out...",         icon: "system-log-out-symbolic",     shortcut: "",        action: "logout", arg: "",                    dividerAfter: false },
+                        { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
+                        { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
+                        { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
+                    )
+                    return items
+                }
 
                 delegate: Column {
                     width: menuCol.width

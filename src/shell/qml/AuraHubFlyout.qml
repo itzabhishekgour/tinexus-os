@@ -180,7 +180,7 @@ Item {
             iconName: "bluetooth-active-symbolic"
             titleText: "Bluetooth"
             subtitleText: typeof bridge !== "undefined"
-                ? (bridge.bluetoothEnabled ? "On" : (bridge.bluetoothAvailable ? "Off" : "Off"))
+                ? (bridge.bluetoothEnabled ? "On" : (bridge.bluetoothAvailable ? "Off" : "Unavailable"))
                 : "Off"
             onClicked: {
                 if (typeof bridge !== "undefined") {
@@ -266,9 +266,17 @@ Item {
                         from: 5
                         to: 100
                         stepSize: 1
+                        property bool _dragging: false
                         value: typeof bridge !== "undefined" ? bridge.brightness : 45
                         onPressedChanged: {
-                            if (typeof bridge !== "undefined" && pressed) bridge.beginBrightnessDrag()
+                            if (typeof bridge === "undefined") return
+                            if (pressed && !_dragging) {
+                                _dragging = true
+                                bridge.beginBrightnessDrag()
+                            } else if (!pressed && _dragging) {
+                                _dragging = false
+                                bridge.endBrightnessDrag()
+                            }
                         }
                         onMoved: (val) => {
                             if (typeof bridge !== "undefined") bridge.brightness = Math.round(val)
@@ -276,6 +284,15 @@ Item {
                         onReleased: (val) => {
                             if (typeof bridge !== "undefined") {
                                 bridge.brightness = Math.round(val)
+                                if (_dragging) {
+                                    _dragging = false
+                                    bridge.endBrightnessDrag()
+                                }
+                            }
+                        }
+                        Component.onDestruction: {
+                            if (_dragging && typeof bridge !== "undefined") {
+                                _dragging = false
                                 bridge.endBrightnessDrag()
                             }
                         }
@@ -331,9 +348,17 @@ Item {
                         from: 0
                         to: 100
                         stepSize: 1
+                        property bool _dragging: false
                         value: typeof bridge !== "undefined" ? bridge.volume : 75
                         onPressedChanged: {
-                            if (typeof bridge !== "undefined" && pressed) bridge.beginVolumeDrag()
+                            if (typeof bridge === "undefined") return
+                            if (pressed && !_dragging) {
+                                _dragging = true
+                                bridge.beginVolumeDrag()
+                            } else if (!pressed && _dragging) {
+                                _dragging = false
+                                bridge.endVolumeDrag()
+                            }
                         }
                         onMoved: (val) => {
                             if (typeof bridge !== "undefined") bridge.volume = Math.round(val)
@@ -341,6 +366,15 @@ Item {
                         onReleased: (val) => {
                             if (typeof bridge !== "undefined") {
                                 bridge.volume = Math.round(val)
+                                if (_dragging) {
+                                    _dragging = false
+                                    bridge.endVolumeDrag()
+                                }
+                            }
+                        }
+                        Component.onDestruction: {
+                            if (_dragging && typeof bridge !== "undefined") {
+                                _dragging = false
                                 bridge.endVolumeDrag()
                             }
                         }

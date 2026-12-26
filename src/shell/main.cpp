@@ -217,8 +217,10 @@ int main(int argc, char* argv[]) {
                 bridge.clipboardHistoryOpen() ||
                 bridge.powerConfirmationOpen() ||
                 bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
-            const bool fsHideTopBar =
-                bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive;
+            const QVariant qmlFsHide = window->property("fullscreenBarHidden");
+            const bool fsHideTopBar = qmlFsHide.isValid()
+                ? qmlFsHide.toBool()
+                : (bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive);
 
             // 1. Mask TopBar: 32px normally, 1px top-edge peek strip in Dedicated Fullscreen Space, hidden in AppGridOverview
             if (!appGridVisible) {

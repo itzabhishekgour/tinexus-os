@@ -68,6 +68,9 @@ Window {
                 text: (typeof bridge !== "undefined" && bridge.activeAppName) ? bridge.activeAppName : ""
                 color: win.pal.textSecondary
                 font.pixelSize: 12
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                width: Math.max(0, Math.min(implicitWidth, win.width * 0.5 - 140))
             }
         }
 

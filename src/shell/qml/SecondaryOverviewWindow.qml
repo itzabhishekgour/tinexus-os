@@ -8,20 +8,32 @@ Window {
     id: win
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-    visible: typeof bridge !== "undefined" && bridge.appGridOpen
+    visible: wantOpen || fadeOpacity > 0.01
     width: Screen.width > 0 ? Screen.width : 1280
     height: Screen.height > 0 ? Screen.height : 720
 
     property string outputLabel: ""
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
-    readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property bool wantOpen: typeof bridge !== "undefined" && bridge.appGridOpen
+    property real fadeOpacity: wantOpen ? 1.0 : 0.0
+    visible: wantOpen || fadeOpacity > 0.01
+
+    NumberAnimation on fadeOpacity {
+        id: secFadeAnim
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
+    onWantOpenChanged: {
+        secFadeAnim.stop();
+        secFadeAnim.to = wantOpen ? 1.0 : 0.0;
+        secFadeAnim.start();
+    }
 
     Rectangle {
         anchors.fill: parent
         color: win.isDark ? Qt.rgba(12/255, 16/255, 24/255, 0.72) : Qt.rgba(235/255, 240/255, 246/255, 0.72)
-        opacity: win.visible ? 1.0 : 0.0
-        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        opacity: win.fadeOpacity
 
         MouseArea {
             anchors.fill: parent
@@ -62,7 +74,7 @@ Window {
                     color: win.pal.textSecondary
                     font.pixelSize: 13
                     text: {
-                        const cards = (typeof bridge !== "undefined" && bridge.workspaceCards) ? bridge.workspaceCards : [];
+                        const cards = (typeof bridge !== "undefined" && bridge.workspaceCardsModel) ? bridge.workspaceCardsModel : [];
                         const activeId = (typeof bridge !== "undefined") ? bridge.activeWorkspaceId : 1;
                         let winCount = 0;
                         for (let i = 0; i < cards.length; ++i) {
