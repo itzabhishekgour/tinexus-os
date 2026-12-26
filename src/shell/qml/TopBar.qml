@@ -224,9 +224,7 @@ Item {
     // ── Center: Aura Status Capsule ───────────────────────────────
     AuraStatusCapsule {
         id: centerNotch
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 2
+        anchors.centerIn: parent
     }
 
     // ── Right: Quick Controls & Status Tray ─────────────────────
