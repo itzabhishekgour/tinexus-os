@@ -593,12 +593,23 @@ Item {
         anchors.bottomMargin: 16
         z: 1
 
-        readonly property int stripColsPerView: Math.max(4, Math.min(9, Math.floor((width - 130) / 124)))
-        readonly property int tileW: 108
-        readonly property int tileH: 94
-        readonly property int stripColSpacing: 16
-        readonly property int stripRowSpacing: 10
-        readonly property int stripHeight: (tileH * 2) + stripRowSpacing + 4
+        // Responsive vertical tiers: shrink to 1 compact row, then collapse the app strip
+        // before ever squeezing the desktop preview stage at small logical heights (e.g.
+        // 960x540, 910x512, or 1280x720 @ 200%).
+        readonly property bool stripCollapsed: (height < 430) && !root.isSearchActive
+        readonly property bool stripCompact: (height < 590) && !stripCollapsed
+        readonly property int stripRows: stripCompact ? 1 : 2
+        readonly property int stripColsPerView: Math.max(4, Math.min(9, Math.floor((width - 130) / (stripCompact ? 98 : 124))))
+        readonly property int tileW: stripCompact ? 84 : 108
+        readonly property int tileH: stripCompact ? 72 : 94
+        readonly property int squircleSize: stripCompact ? 46 : 62
+        readonly property int appIconSize: stripCompact ? 30 : 42
+        readonly property int tileLabelPx: stripCompact ? 10 : 11
+        readonly property int stripColSpacing: stripCompact ? 12 : 16
+        readonly property int stripRowSpacing: stripCompact ? 6 : 10
+        readonly property int stripHeight: stripCollapsed ? 0 : ((tileH * stripRows) + (stripRows - 1) * stripRowSpacing + 4)
+        readonly property int verticalGap: stripCollapsed ? 8 : (stripCompact ? 10 : 16)
+        readonly property int searchPillH: (stripCollapsed || stripCompact) ? 34 : 40
 
         // ── 1. Cylindrical Horizontal Workspace Stage Carousel ───
         Item {
@@ -607,7 +618,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: searchBarHost.top
-            anchors.bottomMargin: 16
+            anchors.bottomMargin: contentArea.verticalGap
             clip: root.enterProgress >= 0.999
 
             property real animStageIndex: root.stageIndex
@@ -1269,10 +1280,10 @@ Item {
         Item {
             id: searchBarHost
             anchors.bottom: appsStripHost.top
-            anchors.bottomMargin: 16
+            anchors.bottomMargin: contentArea.stripCollapsed ? 0 : contentArea.verticalGap
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(360, parent.width - 72)
-            height: 40
+            height: contentArea.searchPillH
             opacity: root.dockSlideProgress
             transform: Translate {
                 y: Math.round((1.0 - root.dockSlideProgress) * 72)
@@ -1443,10 +1454,11 @@ Item {
         // ── 3. Bottom 2-Row Horizontally Scrolling (X) App Strip (staggered bottom rise) ─
         Item {
             id: appsStripHost
+            visible: !contentArea.stripCollapsed
             anchors.bottom: stripPaginationBar.top
-            anchors.bottomMargin: 8
+            anchors.bottomMargin: contentArea.stripCollapsed ? 0 : (contentArea.stripCompact ? 4 : 8)
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(parent.width - 124,
+            width: Math.min(parent.width - (contentArea.stripCompact ? 228 : 210),
                             contentArea.stripColsPerView * contentArea.tileW +
                             Math.max(0, contentArea.stripColsPerView - 1) * contentArea.stripColSpacing + 16)
             height: contentArea.stripHeight
@@ -1500,7 +1512,7 @@ Item {
                     id: stripGrid
                     x: Math.max(8, Math.round((appsFlickable.width - width) / 2))
                     anchors.verticalCenter: parent.verticalCenter
-                    rows: 2
+                    rows: contentArea.stripRows
                     flow: Grid.TopToBottom
                     columnSpacing: contentArea.stripColSpacing
                     rowSpacing: contentArea.stripRowSpacing
@@ -1575,9 +1587,9 @@ Item {
                                 Rectangle {
                                     id: squircle
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: 62
-                                    height: 62
-                                    radius: 16
+                                    width: contentArea.squircleSize
+                                    height: contentArea.squircleSize
+                                    radius: contentArea.stripCompact ? 13 : 16
                                     scale: tileMouse.pressed ? 0.94 : (tileMouse.containsMouse ? 1.07 : 1.0)
                                     color: tileRoot.isFolder
                                            ? (root.isDark ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(255, 255, 255, 0.72))
@@ -1594,8 +1606,8 @@ Item {
                                     Image {
                                         visible: !tileRoot.isFolder
                                         anchors.centerIn: parent
-                                        width: 42
-                                        height: 42
+                                        width: contentArea.appIconSize
+                                        height: contentArea.appIconSize
                                         sourceSize.width: 84
                                         sourceSize.height: 84
                                         fillMode: Image.PreserveAspectFit
@@ -1612,7 +1624,7 @@ Item {
                                         anchors.centerIn: parent
                                         columns: 2
                                         rows: 2
-                                        spacing: 4
+                                        spacing: contentArea.stripCompact ? 3 : 4
 
                                         Repeater {
                                             model: tileRoot.isFolder && tileRoot.modelData.previewIcons
@@ -1620,8 +1632,8 @@ Item {
 
                                             delegate: Image {
                                                 required property string modelData
-                                                width: 20
-                                                height: 20
+                                                width: contentArea.stripCompact ? 15 : 20
+                                                height: contentArea.stripCompact ? 15 : 20
                                                 sourceSize.width: 40
                                                 sourceSize.height: 40
                                                 fillMode: Image.PreserveAspectFit
@@ -1638,7 +1650,7 @@ Item {
                                     text: tileRoot.modelData.name || ""
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
-                                    font.pixelSize: 11
+                                    font.pixelSize: contentArea.tileLabelPx
                                     font.weight: tileMouse.containsMouse ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
@@ -1732,7 +1744,7 @@ Item {
             id: stripPaginationBar
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
-            height: 14
+            height: contentArea.stripCollapsed ? 0 : 14
             spacing: 7
             opacity: root.dockSlideProgress
             transform: Translate {
@@ -1746,7 +1758,7 @@ Item {
                 if (scrollPages <= 1) return 0;
                 return Math.min(scrollPages - 1, Math.round((appsFlickable.contentX / maxX) * (scrollPages - 1)));
             }
-            visible: scrollPages > 1
+            visible: !contentArea.stripCollapsed && scrollPages > 1
 
             Repeater {
                 model: stripPaginationBar.scrollPages
@@ -1988,7 +2000,7 @@ Item {
                                     text: fAppTile.modelData.name || ""
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
-                                    font.pixelSize: 11
+                                    font.pixelSize: contentArea.tileLabelPx
                                     font.weight: fAppMouse.containsMouse ? Font.DemiBold : Font.Medium
                                     elide: Text.ElideRight
                                     maximumLineCount: 2
@@ -2010,11 +2022,12 @@ Item {
         readonly property color dangerRed: "#EF4444"
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.rightMargin: 26
-        anchors.bottomMargin: 22
-        width: 72
-        height: 72
+        anchors.rightMargin: contentArea.stripCompact ? 18 : 26
+        anchors.bottomMargin: contentArea.stripCompact ? 14 : 22
+        width: contentArea.stripCompact ? 56 : 72
+        height: contentArea.stripCompact ? 56 : 72
         z: 190
+        visible: !contentArea.stripCollapsed || isWindowDrag || root.trashDropping
         opacity: root.dockSlideProgress * (root.dragKind === "app" ? 0.35 : 1.0)
         scale: (isActiveHot ? 1.14 : (isWindowDrag ? 1.04 : 1.0)) * root.trashPulseScale
         transform: Translate {
