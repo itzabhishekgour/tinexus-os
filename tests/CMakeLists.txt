@@ -119,6 +119,24 @@ target_link_libraries(unit_test_lock_key_state PRIVATE
 
 add_test(NAME unit_test_lock_key_state COMMAND unit_test_lock_key_state)
 
+add_executable(unit_test_display_config_store
+    unit/test_display_config_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/output/display_config_store.cpp
+)
+
+target_include_directories(unit_test_display_config_store PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/output/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+)
+
+target_link_libraries(unit_test_display_config_store PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_display_config_store COMMAND unit_test_display_config_store)
+
 add_executable(unit_test_overview_spread_layout
     unit/test_overview_spread_layout.cpp
 )
@@ -270,6 +288,29 @@ target_link_libraries(unit_test_workspace_manager PRIVATE
 )
 
 add_test(NAME unit_test_workspace_manager COMMAND unit_test_workspace_manager)
+
+add_executable(unit_test_output_frame_state
+    unit/test_output_frame_state.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/render/frame_scheduler.cpp
+)
+
+target_include_directories(unit_test_output_frame_state PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/output/include
+    ${CMAKE_SOURCE_DIR}/src/comp/render/include
+)
+
+target_compile_definitions(unit_test_output_frame_state PRIVATE WLR_USE_UNSTABLE=1)
+
+target_link_libraries(unit_test_output_frame_state PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+    ${WAYLAND_SERVER_LIBRARIES}
+    PkgConfig::WLROOTS
+    PkgConfig::PIXMAN
+)
+
+add_test(NAME unit_test_output_frame_state COMMAND unit_test_output_frame_state)
 
 if(TINEXUS_ENABLE_LEGACY_COMP_TESTS)
 add_executable(unit_test_comp

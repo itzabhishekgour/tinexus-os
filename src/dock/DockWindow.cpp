@@ -3,12 +3,17 @@
 // DockWindow.cpp — Layer-Shell Host & Auto-Hide Controller for tinexus-dock
 // ============================================================================
 #include "dock/DockWindow.hpp"
+#include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
 #include <QtCore/QEvent>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QFileInfo>
 #include <QtCore/QTimer>
 #include <QtGui/QScreen>
 #include <QtGui/QGuiApplication>
+#include <fstream>
+#include <sstream>
+#include <vector>
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
 #include <LayerShellQt/Window>
@@ -209,24 +214,70 @@ void DockWindow::setupMainWindowLayerShell() {
     }
 
     // Connect primary screen change listener to maintain output affinity during hotplug
-    QObject::connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, [this](QScreen* newScreen) {
-        if (!newScreen || !m_mainWindow) return;
-        tinexus::log::info("[DockWindow] Primary screen changed to '{}' — updating LayerShell output affinity",
-                           newScreen->name().toStdString());
-        m_mainWindow->setScreen(newScreen);
-        auto* win = LayerShellQt::Window::get(m_mainWindow);
-        if (win) {
-            win->setScreen(newScreen);
-            win->setWantsToBeOnActiveScreen(false);
-        }
-        if (m_tripwireWindow) {
-            m_tripwireWindow->setScreen(newScreen);
-            m_tripwireWindow->resize(newScreen->geometry().width(), 2);
-            setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
-        }
+    QObject::connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, [this](QScreen*) {
+        syncPrimaryScreenAffinity();
     });
+    QObject::connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen*) {
+        syncPrimaryScreenAffinity();
+    });
+    const QString outputsPath = QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs");
+    if (QFileInfo::exists(outputsPath)) {
+        m_outputsWatcher.addPath(outputsPath);
+    }
+    QObject::connect(&m_outputsWatcher, &QFileSystemWatcher::fileChanged, this, [this, outputsPath]() {
+        if (QFileInfo::exists(outputsPath) && !m_outputsWatcher.files().contains(outputsPath)) {
+            m_outputsWatcher.addPath(outputsPath);
+        }
+        syncPrimaryScreenAffinity();
+    });
+    syncPrimaryScreenAffinity();
 #else
     tinexus::log::warn("[DockWindow] LayerShellQt not linked — standard QWindow fallback");
+#endif
+}
+
+void DockWindow::syncPrimaryScreenAffinity() {
+#if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
+    if (!m_mainWindow) return;
+    QString preferred;
+    const std::string outputsPath = tinexus::common::RuntimePaths::get_runtime_dir() + "/outputs";
+    std::ifstream ifs(outputsPath);
+    if (ifs.is_open()) {
+        std::string line;
+        while (std::getline(ifs, line)) {
+            if (!line.starts_with("output|")) continue;
+            std::vector<std::string> cols;
+            std::stringstream ss(line);
+            std::string item;
+            while (std::getline(ss, item, '|')) cols.push_back(item);
+            if (cols.size() >= 14 && cols[13] == "1") {
+                preferred = QString::fromStdString(cols[1]);
+                break;
+            }
+        }
+    }
+    QScreen* newScreen = QGuiApplication::primaryScreen();
+    if (!preferred.isEmpty()) {
+        for (QScreen* s : QGuiApplication::screens()) {
+            if (s && s->name() == preferred) { newScreen = s; break; }
+        }
+    }
+    if (!newScreen || m_mainWindow->screen() == newScreen) return;
+    tinexus::log::info("[DockWindow] Primary screen updated to '{}' — updating LayerShell output affinity",
+                       newScreen->name().toStdString());
+    m_mainWindow->setScreen(newScreen);
+    if (auto* win = LayerShellQt::Window::get(m_mainWindow)) {
+        win->setScreen(newScreen);
+        win->setWantsToBeOnActiveScreen(false);
+    }
+    if (m_tripwireWindow) {
+        m_tripwireWindow->setScreen(newScreen);
+        if (auto* lsTrip = LayerShellQt::Window::get(m_tripwireWindow)) {
+            lsTrip->setScreen(newScreen);
+        }
+        m_tripwireWindow->resize(newScreen->geometry().width(), 2);
+        setTripwireZone(m_tripwireZoneX, m_tripwireZoneW);
+    }
 #endif
 }
 

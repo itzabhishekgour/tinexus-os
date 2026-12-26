@@ -16,6 +16,28 @@ set(CMAKE_AUTOUIC OFF)
 set(CMAKE_AUTORCC OFF)
 
 find_package(LayerShellQt QUIET)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
+
+set(EXT_SESSION_LOCK_XML "/usr/share/wayland-protocols/staging/ext-session-lock/ext-session-lock-v1.xml")
+find_program(WAYLAND_SCANNER_EXEC wayland-scanner)
+if(EXISTS "${EXT_SESSION_LOCK_XML}" AND WAYLAND_SCANNER_EXEC)
+    set(EXT_LOCK_GEN_C "${CMAKE_CURRENT_BINARY_DIR}/ext-session-lock-v1-client-protocol.c")
+    set(EXT_LOCK_GEN_H "${CMAKE_CURRENT_BINARY_DIR}/ext-session-lock-v1-client-protocol.h")
+    add_custom_command(
+        OUTPUT "${EXT_LOCK_GEN_C}" "${EXT_LOCK_GEN_H}"
+        COMMAND "${WAYLAND_SCANNER_EXEC}" private-code "${EXT_SESSION_LOCK_XML}" "${EXT_LOCK_GEN_C}"
+        COMMAND "${WAYLAND_SCANNER_EXEC}" client-header "${EXT_SESSION_LOCK_XML}" "${EXT_LOCK_GEN_H}"
+        DEPENDS "${EXT_SESSION_LOCK_XML}"
+        VERBATIM
+    )
+    set(EXT_LOCK_PROTO_SRC "${EXT_LOCK_GEN_C}")
+    set(EXT_LOCK_PROTO_INC "${CMAKE_CURRENT_BINARY_DIR}")
+else()
+    set(EXT_LOCK_PROTO_SRC "${CMAKE_SOURCE_DIR}/tools/ext-session-lock-v1-client-protocol.c")
+    set(EXT_LOCK_PROTO_INC "${CMAKE_SOURCE_DIR}/tools")
+endif()
 
 # Check for PAM
 find_library(PAM_LIBRARY pam)
@@ -28,9 +50,12 @@ add_executable(tinexus-lock
     main.cpp
     LockBridge.cpp
     LockBridge.hpp
+    ExtSessionLockClient.cpp
+    ExtSessionLockClient.hpp
     AttemptLimiter.hpp
     GreetdClient.cpp
     GreetdClient.h
+    ${EXT_LOCK_PROTO_SRC}
 )
 
 target_include_directories(tinexus-lock PRIVATE
@@ -38,6 +63,7 @@ target_include_directories(tinexus-lock PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
+    ${EXT_LOCK_PROTO_INC}
 )
 
 target_link_libraries(tinexus-lock PRIVATE
@@ -50,6 +76,8 @@ target_link_libraries(tinexus-lock PRIVATE
     Qt6::WaylandClient
     Qt6::DBus
     Qt6::Network
+    PkgConfig::WAYLAND_CLIENT
+    PkgConfig::XKBCOMMON
 )
 
 if(LayerShellQt_FOUND)

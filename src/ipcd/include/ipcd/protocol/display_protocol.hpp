@@ -35,9 +35,15 @@ enum class DisplayMessageType : uint16_t {
     PREVIEW_MODE_STATE         = 0x008A, // comp -> shell: runtime live GPU vs SHM fallback state
     PREVIEW_CLIENT_ACK         = 0x008B, // shell -> comp: confirms shell switched to matching preview mode
     WORKSPACE_SPACES_LIST      = 0x008C, // comp -> shell: ordered Desktop + Fullscreen Space metadata
+    DISPLAY_LAYOUT_APPLY       = 0x008D, // settings-ui -> comp: transactional multi-output layout apply (15s revert)
+    DISPLAY_CONFIG_RESULT      = 0x008E, // comp -> settings-ui: commit result + auto-revert countdown state
+    DISPLAY_KEEP_CHANGES       = 0x008F, // settings-ui -> comp: confirm layout and persist displays.toml
+    DISPLAY_REVERT_CHANGES     = 0x0090, // settings-ui -> comp: immediately revert pending display layout
+    DISPLAY_IDENTIFY_REQ       = 0x0091, // settings-ui -> comp: show output number overlays on all screens
+    DISPLAY_IDENTIFY_STATE     = 0x0092, // comp -> shell: broadcast output identify badges
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = WORKSPACE_SPACES_LIST,
+    DISPLAY_MSG_LAST           = DISPLAY_IDENTIFY_STATE,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -58,6 +64,83 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "PREVIEW_CLIENT_ACK must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::WORKSPACE_SPACES_LIST)),
               "WORKSPACE_SPACES_LIST must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_SET_PROJECTION)),
+              "DISPLAY_SET_PROJECTION must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_LAYOUT_APPLY)),
+              "DISPLAY_LAYOUT_APPLY must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_CONFIG_RESULT)),
+              "DISPLAY_CONFIG_RESULT must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_KEEP_CHANGES)),
+              "DISPLAY_KEEP_CHANGES must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_REVERT_CHANGES)),
+              "DISPLAY_REVERT_CHANGES must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_IDENTIFY_REQ)),
+              "DISPLAY_IDENTIFY_REQ must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_IDENTIFY_STATE)),
+              "DISPLAY_IDENTIFY_STATE must be inside ipcd routed display range");
+
+inline constexpr uint32_t kMaxDisplayLayoutOutputs = 8u;
+
+struct __attribute__((packed)) DisplayLayoutEntryPayload {
+    char     connector[32];
+    char     mirror_of[32];
+    int32_t  x;
+    int32_t  y;
+    int32_t  width;
+    int32_t  height;
+    int32_t  refresh_mhz;
+    float    scale;
+    uint8_t  enabled;
+    uint8_t  primary;
+    uint8_t  transform; // wl_output_transform 0..7
+    uint8_t  vrr;
+};
+
+static_assert(sizeof(DisplayLayoutEntryPayload) == 92, "DisplayLayoutEntryPayload size mismatch");
+
+struct __attribute__((packed)) DisplayLayoutApplyPayload {
+    uint8_t  projection_mode; // DisplayProjectionMode: 0=Extend, 1=Mirror, 2=Single
+    uint8_t  count;
+    uint8_t  require_confirm; // 1 = start 15s compositor-owned auto-revert timer
+    uint8_t  reserved;
+    DisplayLayoutEntryPayload entries[kMaxDisplayLayoutOutputs];
+};
+
+static_assert(sizeof(DisplayLayoutApplyPayload) == 4 + kMaxDisplayLayoutOutputs * sizeof(DisplayLayoutEntryPayload),
+              "DisplayLayoutApplyPayload size mismatch");
+
+struct __attribute__((packed)) DisplayConfigResultPayload {
+    uint8_t  ok;
+    uint8_t  pending_confirmation;
+    uint8_t  revert_seconds_remaining;
+    uint8_t  reverted;
+    char     message[124];
+};
+
+static_assert(sizeof(DisplayConfigResultPayload) == 128, "DisplayConfigResultPayload size mismatch");
+
+struct __attribute__((packed)) DisplayIdentifyEntry {
+    char     connector[32];
+    int32_t  x;
+    int32_t  y;
+    int32_t  width;
+    int32_t  height;
+    uint8_t  index;
+    uint8_t  primary;
+    uint8_t  reserved[2];
+};
+
+static_assert(sizeof(DisplayIdentifyEntry) == 52, "DisplayIdentifyEntry size mismatch");
+
+struct __attribute__((packed)) DisplayIdentifyStatePayload {
+    uint8_t  visible;
+    uint8_t  count;
+    uint8_t  reserved[2];
+    DisplayIdentifyEntry entries[kMaxDisplayLayoutOutputs];
+};
+
+static_assert(sizeof(DisplayIdentifyStatePayload) == 4 + kMaxDisplayLayoutOutputs * sizeof(DisplayIdentifyEntry),
+              "DisplayIdentifyStatePayload size mismatch");
 
 inline constexpr uint32_t kMaxSpaceListEntries = 20u;
 
@@ -281,11 +364,33 @@ struct __attribute__((packed)) DisplayApplyPayload {
 static_assert(sizeof(DisplayApplyPayload) == 86, "DisplayApplyPayload size mismatch");
 
 enum class DisplayProjectionMode : uint8_t {
-    Extend       = 0,
-    Mirror       = 1,
-    ExternalOnly = 2,
-    BuiltInOnly  = 3,
+    Extend = 0,
+    Mirror = 1,
+    Single = 2, // Exactly one display enabled (chosen by entry.enabled / preferred_external)
 };
+
+// Legacy projection value written by pre-KI-066 builds for "BuiltInOnly".
+inline constexpr uint8_t kLegacyProjectionBuiltInOnly = 3;
+
+[[nodiscard]] inline DisplayProjectionMode normalize_projection_mode_value(
+    uint8_t raw_mode,
+    bool* was_legacy_builtin = nullptr) noexcept {
+    if (was_legacy_builtin) {
+        *was_legacy_builtin = (raw_mode == kLegacyProjectionBuiltInOnly);
+    }
+    switch (raw_mode) {
+        case static_cast<uint8_t>(DisplayProjectionMode::Extend):
+            return DisplayProjectionMode::Extend;
+        case static_cast<uint8_t>(DisplayProjectionMode::Mirror):
+            return DisplayProjectionMode::Mirror;
+        case static_cast<uint8_t>(DisplayProjectionMode::Single):
+            return DisplayProjectionMode::Single;
+        case kLegacyProjectionBuiltInOnly:
+            return DisplayProjectionMode::Single;
+        default:
+            return DisplayProjectionMode::Extend;
+    }
+}
 
 struct __attribute__((packed)) DisplayProjectionPayload {
     uint8_t mode;

@@ -73,6 +73,12 @@ public:
                                           const std::string& /*preferred_external*/ = {}) noexcept {
         return false;
     }
+    virtual bool apply_display_layout(const tinexus::ipcd::protocol::DisplayLayoutApplyPayload& /*layout*/) noexcept {
+        return false;
+    }
+    virtual bool keep_display_changes() noexcept { return false; }
+    virtual bool revert_display_changes() noexcept { return false; }
+    virtual bool identify_displays() noexcept { return false; }
 
     virtual struct wl_display* display() = 0;
     [[nodiscard]] virtual BackendType type() const noexcept = 0;

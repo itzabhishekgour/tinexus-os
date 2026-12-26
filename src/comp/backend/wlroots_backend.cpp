@@ -6,10 +6,12 @@
 #include "common/DBusNames.hpp"
 #include "common/DesktopEntryFilter.hpp"
 #include "common/DisplayUtils.hpp"
+#include "common/GraphicsProbe.hpp"
 #include "common/WindowThumbShm.hpp"
 #include "common/WindowPreviewShm.hpp"
 #include "comp/output/output.hpp"
 #include "comp/output/output_manager.hpp"
+#include "comp/output/display_config_store.hpp"
 #include <array>
 #include <deque>
 #include <vector>
@@ -63,6 +65,7 @@ extern "C" {
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
@@ -489,6 +492,74 @@ public:
             }
         }
 
+        // Phase 1 GPU race fix (zero sleeps, never hangs boot):
+        // Early systemd hardware-probe can run before async PCI GPU drivers (e.g. nouveau,
+        // amdgpu, xe) register /dev/dri/card*. Re-enumerate ready real KMS cards right
+        // before wlr_backend_autocreate() so multi-GPU outputs are never dropped.
+        // Note: if a GPU appears *after* wlr_backend_autocreate(), wlroots cannot hot-add
+        // a new DRM fd to the running backend; the next session start picks it up.
+        if (!is_headless_backend && !is_explicit_nested_backend && active_tier < 4) {
+            const auto gpus = tinexus::hardware::GraphicsProbe::enumerate_gpus();
+            if (!gpus.empty()) {
+                std::vector<std::string> existing_list;
+                const char* cur_drm_env = ::getenv("WLR_DRM_DEVICES");
+                if (cur_drm_env && cur_drm_env[0] != '\0') {
+                    std::stringstream ss(cur_drm_env);
+                    std::string tok;
+                    while (std::getline(ss, tok, ':')) {
+                        if (!tok.empty() &&
+                            std::filesystem::exists(tok) &&
+                            std::find(existing_list.begin(), existing_list.end(), tok) == existing_list.end()) {
+                            existing_list.push_back(tok);
+                        }
+                    }
+                }
+                std::vector<std::string> merged = existing_list;
+                if (merged.empty()) {
+                    // Pick primary card using the same universal policy as GraphicsProbe::evaluate().
+                    const auto* primary = &gpus.front();
+                    for (const auto& g : gpus) {
+                        if (g.has_edp && (g.is_intel || g.is_amd)) { primary = &g; break; }
+                    }
+                    if (!primary->has_edp) {
+                        for (const auto& g : gpus) {
+                            if (g.has_edp) { primary = &g; break; }
+                        }
+                    }
+                    if (!primary->has_edp && !primary->display_connected) {
+                        for (const auto& g : gpus) {
+                            if (g.display_connected && (g.is_intel || g.is_amd)) { primary = &g; break; }
+                        }
+                        if (!primary->display_connected) {
+                            for (const auto& g : gpus) {
+                                if (g.display_connected) { primary = &g; break; }
+                            }
+                        }
+                    }
+                    if (!primary->card_path.empty()) {
+                        merged.push_back(primary->card_path);
+                    }
+                }
+                for (const auto& g : gpus) {
+                    if (!g.card_path.empty() &&
+                        std::filesystem::exists(g.card_path) &&
+                        std::find(merged.begin(), merged.end(), g.card_path) == merged.end()) {
+                        merged.push_back(g.card_path);
+                    }
+                }
+                if (!merged.empty() && merged != existing_list) {
+                    std::string joined;
+                    for (size_t i = 0; i < merged.size(); ++i) {
+                        if (i > 0) joined.push_back(':');
+                        joined += merged[i];
+                    }
+                    ::setenv("WLR_DRM_DEVICES", joined.c_str(), 1);
+                    log::info("[Backend] Refreshed WLR_DRM_DEVICES at startup: '{}' (was '{}')",
+                              joined, cur_drm_env ? cur_drm_env : "<unset>");
+                }
+            }
+        }
+
         // Bounded retry for DRM/seat handoff (logind VT switch or seatd release races)
         auto autocreate_backend_with_retry = [this, is_headless_backend, is_explicit_nested_backend]() -> struct wlr_backend* {
             const char* libseat_backend = ::getenv("LIBSEAT_BACKEND");
@@ -764,6 +835,17 @@ public:
             return false;
         }
         wlr_xdg_output_manager_v1_create(m_display, m_output_layout);
+        m_output_mgr = wlr_output_manager_v1_create(m_display);
+        if (m_output_mgr) {
+            m_output_mgr_apply_listener.notify = handle_output_mgr_apply;
+            wl_signal_add(&m_output_mgr->events.apply, &m_output_mgr_apply_listener);
+            m_output_mgr_test_listener.notify = handle_output_mgr_test;
+            wl_signal_add(&m_output_mgr->events.test, &m_output_mgr_test_listener);
+            log::info("[Backend] zwlr_output_manager_v1 protocol initialized.");
+        }
+        m_display_store.load();
+        m_legacy_display_settings = DisplayConfigStore::load_legacy_settings(
+            DisplayConfigStore::default_legacy_settings_path());
         m_foreign_toplevel_mgr = wlr_foreign_toplevel_manager_v1_create(m_display);
         m_ext_foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
         m_fractional_scale_mgr = wlr_fractional_scale_manager_v1_create(m_display, 1);
@@ -1257,6 +1339,10 @@ public:
             if (m_cursor_swipe_end_listener.link.next) { wl_list_remove(&m_cursor_swipe_end_listener.link); m_cursor_swipe_end_listener.link.next = nullptr; }
             if (m_new_layer_surface_listener.link.next) { wl_list_remove(&m_new_layer_surface_listener.link); m_new_layer_surface_listener.link.next = nullptr; }
             if (m_new_session_lock_listener.link.next) { wl_list_remove(&m_new_session_lock_listener.link); m_new_session_lock_listener.link.next = nullptr; }
+            if (m_output_mgr_apply_listener.link.next) { wl_list_remove(&m_output_mgr_apply_listener.link); m_output_mgr_apply_listener.link.next = nullptr; }
+            if (m_output_mgr_test_listener.link.next) { wl_list_remove(&m_output_mgr_test_listener.link); m_output_mgr_test_listener.link.next = nullptr; }
+            if (m_display_revert_timer) { wl_event_source_remove(m_display_revert_timer); m_display_revert_timer = nullptr; }
+            if (m_display_identify_timer) { wl_event_source_remove(m_display_identify_timer); m_display_identify_timer = nullptr; }
             if (m_session_lock_new_surface_listener.link.next) { wl_list_remove(&m_session_lock_new_surface_listener.link); m_session_lock_new_surface_listener.link.next = nullptr; }
             if (m_session_lock_unlock_listener.link.next) { wl_list_remove(&m_session_lock_unlock_listener.link); m_session_lock_unlock_listener.link.next = nullptr; }
             if (m_session_lock_destroy_listener.link.next) { wl_list_remove(&m_session_lock_destroy_listener.link); m_session_lock_destroy_listener.link.next = nullptr; }
@@ -1713,7 +1799,7 @@ public:
 
     void update_lock_cover_geometry() noexcept {
         if (!m_scene_tree_overlay || !m_output_layout) return;
-        const bool should_show = !m_greeter_mode && m_lock_sm.is_locked() && !m_shutting_down;
+        const bool should_show = !m_greeter_mode && (m_lock_sm.is_locked() || m_ext_session_locked) && !m_shutting_down;
         if (!should_show) {
             if (m_lock_cover_rect) {
                 wlr_scene_node_set_enabled(&m_lock_cover_rect->node, false);
@@ -1736,6 +1822,12 @@ public:
             wlr_scene_node_set_position(&m_lock_cover_rect->node, layout_box.x, layout_box.y);
             wlr_scene_node_set_enabled(&m_lock_cover_rect->node, true);
             wlr_scene_node_lower_to_bottom(&m_lock_cover_rect->node);
+        }
+        // Always keep ext-session-lock surfaces above the safety cover rect.
+        for (const auto& ls : m_lock_surfaces) {
+            if (ls && ls->scene_tree) {
+                wlr_scene_node_raise_to_top(&ls->scene_tree->node);
+            }
         }
     }
 
@@ -2207,7 +2299,36 @@ public:
         }
     }
 
+    void mark_output_overlay_dirty(struct wlr_output* output, bool schedule_frame = false) {
+        if (!output) {
+            mark_all_outputs_overlay_dirty(schedule_frame);
+            return;
+        }
+        for (auto& out : m_outputs) {
+            if (out && out->get_wlr_output() == output) {
+                out->mark_overlay_dirty(schedule_frame);
+                return;
+            }
+        }
+    }
+
+    void mark_layer_namespace_outputs_dirty(const char* ns_a, const char* ns_b, bool schedule_frame = true) {
+        bool found = false;
+        for (const auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->layer_surface->output || !lw->layer_surface->wl_namespace) continue;
+            const char* ns = lw->layer_surface->wl_namespace;
+            if ((ns_a && std::strcmp(ns, ns_a) == 0) || (ns_b && std::strcmp(ns, ns_b) == 0)) {
+                mark_output_overlay_dirty(lw->layer_surface->output, schedule_frame);
+                found = true;
+            }
+        }
+        if (!found) {
+            mark_all_outputs_overlay_dirty(schedule_frame);
+        }
+    }
+
     void update_snap_preview(SnapMode new_snap, struct wlr_output* out) {
+        struct wlr_output* prev_out = m_snap_preview_output;
         if (new_snap != SnapMode::None && out != nullptr) {
             const bool changed = (m_snap_preview_mode != new_snap) ||
                                  (m_snap_preview_output != out) ||
@@ -2222,14 +2343,17 @@ public:
                 m_snap_preview_mode      = new_snap;
                 set_snap_preview_output(out);
                 m_snap_preview_animating = true;
-                mark_all_outputs_overlay_dirty(true);
+                if (prev_out && prev_out != out) {
+                    mark_output_overlay_dirty(prev_out, true);
+                }
+                mark_output_overlay_dirty(out, true);
             }
         } else {
             if (m_snap_preview_visible) {
                 m_snap_preview_visible   = false;
                 m_snap_preview_spring.target = 0.0;
                 m_snap_preview_animating = true;
-                mark_all_outputs_overlay_dirty(true);
+                mark_output_overlay_dirty(prev_out, true);
             }
         }
     }
@@ -2263,6 +2387,7 @@ public:
         }
 
         // Modal / visible overlay check
+        out_info.is_locked = m_is_locked;
         if (m_is_locked) {
             out_info.has_modal_overlay   = true;
             out_info.has_visible_overlay = true;
@@ -2672,6 +2797,26 @@ public:
                 if (!s || !s->mapped) return;
                 wlr_surface_send_frame_done(s, static_cast<const struct timespec*>(data));
             }, const_cast<struct timespec*>(now));
+    }
+
+    void render_output_lock_surfaces(struct wlr_output* output,
+                                     struct wlr_render_pass* pass,
+                                     int32_t fb_w,
+                                     int32_t fb_h) override {
+        if (!output || !pass) return;
+        for (const auto& ls : m_lock_surfaces) {
+            if (!ls || !ls->lock_surface || !ls->lock_surface->surface) continue;
+            if (ls->lock_surface->output != output) continue;
+            struct wlr_surface* surf = ls->lock_surface->surface;
+            struct wlr_texture* tex = wlr_surface_get_texture(surf);
+            if (!tex) continue;
+            struct wlr_render_texture_options opts{};
+            opts.texture = tex;
+            opts.dst_box = {0, 0, fb_w, fb_h};
+            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+            wlr_render_pass_add_texture(pass, &opts);
+        }
     }
 
     bool render_output_live_previews(struct wlr_output* output,
@@ -3121,7 +3266,7 @@ public:
         m_dock_blur_h = h;
         m_dock_blur_radius = corner_radius;
         m_dock_blur_visible = visible;
-        mark_all_outputs_overlay_dirty(true);
+        mark_layer_namespace_outputs_dirty("dock", "tinexus-dock", true);
     }
 
     void update_launcher_blur_region(int32_t x, int32_t y, int32_t w, int32_t h,
@@ -3133,7 +3278,7 @@ public:
         m_launcher_blur_w = m_launcher_blur_visible ? w : 0;
         m_launcher_blur_h = m_launcher_blur_visible ? h : 0;
         m_launcher_blur_radius = corner_radius;
-        mark_all_outputs_overlay_dirty(true);
+        mark_layer_namespace_outputs_dirty("launcher", "tinexus-launcher", true);
     }
 
     void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept override {
@@ -3330,8 +3475,21 @@ private:
     struct wl_event_source* m_sys_bus_src{nullptr};
     bool m_suppress_workspace_focus_sync{false};
     bool m_pending_wake_restore{false};
-    uint8_t m_projection_mode{0}; // 0=Extend, 1=Mirror, 2=ExternalOnly, 3=BuiltInOnly
-    std::string m_projection_external{};
+    uint8_t m_projection_mode{static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend)};
+    std::string m_projection_external{}; // Target connector when projection_mode == Single (built-in or external)
+    std::string m_primary_connector{};
+    bool m_has_custom_positions{false};
+    DisplayConfigStore m_display_store{};
+    LegacyDisplaySettings m_legacy_display_settings{};
+    DisplayLayoutProfile m_display_snapshot{};
+    DisplayLayoutProfile m_display_pending_profile{};
+    bool m_display_confirm_pending{false};
+    uint8_t m_display_revert_secs{0};
+    struct wl_event_source* m_display_revert_timer{nullptr};
+    struct wl_event_source* m_display_identify_timer{nullptr};
+    struct wlr_output_manager_v1* m_output_mgr{nullptr};
+    struct wl_listener m_output_mgr_apply_listener{};
+    struct wl_listener m_output_mgr_test_listener{};
 
     static bool is_builtin_connector(const struct wlr_output* o) noexcept {
         if (!o || !o->name) return false;
@@ -3341,17 +3499,26 @@ private:
     }
 
     bool is_output_enabled_by_projection(const struct wlr_output* o) const noexcept {
+        using tinexus::ipcd::protocol::DisplayProjectionMode;
         if (!o) return false;
         if (m_outputs.size() <= 1) return true;
-        if (m_projection_mode == 2) { // ExternalOnly
+        if (m_projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Single)) {
             if (!m_projection_external.empty() && o->name) {
-                return m_projection_external == o->name;
+                // Only disable other outputs if the chosen single target is actually connected.
+                bool target_connected = false;
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && op->get_wlr_output()->name &&
+                        m_projection_external == op->get_wlr_output()->name) {
+                        target_connected = true;
+                        break;
+                    }
+                }
+                if (target_connected) {
+                    return m_projection_external == o->name;
+                }
             }
-            return !is_builtin_connector(o);
-        }
-        if (m_projection_mode == 3) { // BuiltInOnly
+            // Fallback: keep primary or built-in/first connected output enabled so all screens never go off.
             if (is_builtin_connector(o)) return true;
-            // Fallback when no eDP exists (e.g. dual HDMI desktop): treat front output as primary
             bool any_builtin = false;
             for (const auto& op : m_outputs) {
                 if (op && is_builtin_connector(op->get_wlr_output())) { any_builtin = true; break; }
@@ -3470,6 +3637,7 @@ private:
     struct wl_listener m_session_lock_destroy_listener{};
 
     std::vector<std::unique_ptr<TinexusOutput>> m_outputs;
+    std::unordered_map<std::string, WorkArea> m_last_logged_work_areas;
     struct XwaylandWrapper;
     struct XwaylandUnmanagedWrapper;
     ToplevelWrapper* m_active_toplevel{nullptr};
@@ -4826,6 +4994,8 @@ private:
         self->m_ext_session_locked = true;
         self->sync_locked_flag();
         self->set_layer_surfaces_enabled(false);
+        self->update_lock_cover_geometry();
+        self->mark_all_outputs_overlay_dirty(true);
 
         self->m_session_lock_new_surface_listener.notify = handle_session_lock_new_surface;
         wl_signal_add(&lock->events.new_surface, &self->m_session_lock_new_surface_listener);
@@ -4899,16 +5069,27 @@ private:
             if (!wrap || !wrap->backend || !wrap->lock_surface) return;
             struct wlr_surface* surface = wrap->lock_surface->surface;
             if (surface && surface->mapped) {
-                wrap->backend->set_lock_surface(surface);
-                FocusManager::instance().set_keyboard_focus(surface);
+                struct wlr_output* prim = wrap->backend->get_primary_output();
+                const bool is_primary = (prim == nullptr || wrap->lock_surface->output == prim);
+                if (wrap->scene_tree) {
+                    wlr_scene_node_raise_to_top(&wrap->scene_tree->node);
+                }
+                if (wrap->backend->m_lock_surface == nullptr || is_primary) {
+                    wrap->backend->set_lock_surface(surface);
+                    FocusManager::instance().set_keyboard_focus(surface);
+                }
                 wrap->backend->dismiss_splash_curtain("ext-session-lock");
-                wrap->backend->mark_all_outputs_overlay_dirty(true);
+                wrap->backend->mark_output_overlay_dirty(wrap->lock_surface->output, true);
             }
         };
         wl_signal_add(&lock_surface->surface->events.commit, &wrapper->commit);
 
-        wlr_session_lock_v1_send_locked(self->m_current_lock);
+        const bool first_surface = self->m_lock_surfaces.empty();
         self->m_lock_surfaces.push_back(std::move(wrapper));
+        self->update_lock_cover_geometry();
+        if (first_surface && self->m_current_lock) {
+            wlr_session_lock_v1_send_locked(self->m_current_lock);
+        }
     }
 
     static void handle_session_lock_unlock(struct wl_listener* listener, void* /*data*/) {
@@ -4947,6 +5128,8 @@ private:
             self->m_session_lock_destroy_listener.link.next = nullptr;
         }
         self->m_current_lock = nullptr;
+        // Decision 2: if lock was destroyed without unlock (e.g. client crash), keep safety cover active.
+        self->update_lock_cover_geometry();
     }
 
     struct wlr_output* resolve_output_for_layer_surface(struct wlr_layer_surface_v1* layer_surface = nullptr) const {
@@ -5122,7 +5305,7 @@ private:
                 b->rearrange_layers(out);
             }
             if (b) {
-                b->mark_all_outputs_overlay_dirty(true);
+                b->mark_output_overlay_dirty(out, true);
             }
         };
         wl_signal_add(&layer_surface->events.destroy, &wrapper->destroy);
@@ -5160,7 +5343,7 @@ private:
             if (w->layer_surface->output) {
                 w->backend->rearrange_layers(w->layer_surface->output);
             }
-            w->backend->mark_all_outputs_overlay_dirty(true);
+            w->backend->mark_output_overlay_dirty(w->layer_surface->output, true);
         };
         wl_signal_add(&layer_surface->surface->events.map, &wrapper->map);
 
@@ -5186,7 +5369,7 @@ private:
                     w->backend->rearrange_layers(w->layer_surface->output);
                 }
                 if (w->backend) {
-                    w->backend->mark_all_outputs_overlay_dirty(true);
+                    w->backend->mark_output_overlay_dirty(w->layer_surface->output, true);
                 }
             }
         };
@@ -5375,9 +5558,11 @@ private:
 
             // Wake composited overlay repaint immediately on ANY layer-surface state/buffer commit
             // so m_overlay_scene clients (dock, shell, launcher) never starve waiting on frame_done.
+            // Scope dirtying to the layer surface's own output so activity on one monitor does not
+            // force a full repaint/cross-GPU copy on idle monitors.
             const bool overlay_commit =
                 (w->layer_surface->surface->current.committed != 0);
-            w->backend->mark_all_outputs_overlay_dirty(overlay_commit);
+            w->backend->mark_output_overlay_dirty(w->layer_surface->output, overlay_commit);
         };
         wl_signal_add(&layer_surface->surface->events.commit, &wrapper->commit);
     }
@@ -6650,6 +6835,14 @@ private:
     using OutputWorkAreaInfo = WorkArea;
 
     struct wlr_output* get_primary_output() const {
+        if (!m_primary_connector.empty()) {
+            for (const auto& o : m_outputs) {
+                if (o && o->get_wlr_output() && o->get_wlr_output()->enabled &&
+                    o->get_wlr_output()->name && m_primary_connector == o->get_wlr_output()->name) {
+                    return o->get_wlr_output();
+                }
+            }
+        }
         for (const auto& o : m_outputs) {
             if (o && o->get_wlr_output() && o->get_wlr_output()->enabled &&
                 is_builtin_connector(o->get_wlr_output())) {
@@ -7374,6 +7567,25 @@ private:
                     if (modes_csv.empty() && cur_w > 0 && cur_h > 0) {
                         modes_csv = std::to_string(cur_w) + "x" + std::to_string(cur_h) + "@" + std::to_string(cur_mhz);
                     }
+                    int32_t out_x = 0;
+                    int32_t out_y = 0;
+                    if (m_output_layout) {
+                        struct wlr_box obox{};
+                        wlr_output_layout_get_box(m_output_layout, o, &obox);
+                        out_x = obox.x;
+                        out_y = obox.y;
+                    }
+                    struct wlr_output* prim = get_primary_output();
+                    const bool is_prim = (prim && prim == o);
+                    const std::string mirror_name = (o_ptr->mirror_source() && o_ptr->mirror_source()->get_wlr_output() && o_ptr->mirror_source()->get_wlr_output()->name)
+                        ? o_ptr->mirror_source()->get_wlr_output()->name : "";
+                    auto clean_field = [](const char* raw) {
+                        std::string s = raw ? raw : "";
+                        for (char& ch : s) {
+                            if (ch == '|' || ch == '\n' || ch == '\r') ch = ' ';
+                        }
+                        return s;
+                    };
                     out << "output|" << (o->name ? o->name : "Unknown")
                         << "|" << cur_w << "x" << cur_h
                         << "|" << cur_mhz
@@ -7382,11 +7594,23 @@ private:
                         << "|" << (o->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? 1 : 0)
                         << "|" << modes_csv
                         << "|" << pref_w << "x" << pref_h << "@" << pref_mhz
-                        << "|" << (o->enabled ? 1 : 0) << "\n";
+                        << "|" << (o->enabled ? 1 : 0)
+                        << "|" << out_x
+                        << "|" << out_y
+                        << "|" << static_cast<int>(o->transform)
+                        << "|" << (is_prim ? 1 : 0)
+                        << "|" << mirror_name
+                        << "|" << clean_field(o->make)
+                        << "|" << clean_field(o->model)
+                        << "|" << clean_field(o->serial) << "\n";
                 }
                 out << "projection|" << static_cast<int>(m_projection_mode) << "\n";
+                if (m_display_confirm_pending && m_display_revert_secs > 0) {
+                    out << "revert_pending|" << static_cast<int>(m_display_revert_secs) << "\n";
+                }
             };
             write_outputs(user_path);
+            sync_output_manager_heads();
         } catch (const std::exception& e) {
             log::warn("[DisplayTelemetry] Failed to publish display telemetry: {}", e.what());
         } catch (...) {
@@ -7426,7 +7650,8 @@ private:
                 cfg.scale = target->scale;
                 cfg.enabled = true;
                 OutputManager::instance().add_output(cfg);
-                FrameScheduler::instance().set_target_refresh_rate(
+                FrameScheduler::instance().set_output_refresh_rate(
+                    cfg.name,
                     static_cast<uint32_t>(std::max(1L, std::lround(static_cast<double>(eff_mhz) / 1000.0))));
 
                 m_cursor_scale = std::max(1.0f, target->scale);
@@ -7444,7 +7669,7 @@ private:
                     }
                 }
 
-                if (m_projection_mode == 0 && m_outputs.size() >= 2) {
+                if (m_projection_mode == 0 && !m_has_custom_positions && m_outputs.size() >= 2) {
                     int32_t next_x = 0;
                     for (const auto& op : m_outputs) {
                         struct wlr_output* o = op ? op->get_wlr_output() : nullptr;
@@ -7529,6 +7754,27 @@ private:
             }
             if (!target_out || !target) return false;
 
+            // Night Light applies across all enabled outputs by default so multi-monitor
+            // color temperature stays consistent across screens.
+            if (flags == (1u << 3)) {
+                bool any_ok = false;
+                for (const auto& o_ptr : m_outputs) {
+                    if (!o_ptr || !o_ptr->get_wlr_output() || !o_ptr->get_wlr_output()->enabled) continue;
+                    struct wlr_output* o = o_ptr->get_wlr_output();
+                    std::weak_ptr<bool> weak_alive = m_alive_token;
+                    const bool ok = o_ptr->request_display_config(
+                        width, height, refresh_mhz, scale, vrr_enabled, night_light, flags,
+                        [this, weak_alive, o, vrr_enabled, night_light, night_light_temp](bool applied) {
+                            auto alive = weak_alive.lock();
+                            if (!alive || !*alive || m_shutting_down) return;
+                            finish_apply_display_config(o, vrr_enabled, night_light, night_light_temp, applied);
+                        },
+                        night_light_temp);
+                    any_ok = any_ok || ok;
+                }
+                return any_ok;
+            }
+
             std::weak_ptr<bool> weak_alive = m_alive_token;
             return target_out->request_display_config(
                 width, height, refresh_mhz, scale, vrr_enabled, night_light, flags,
@@ -7550,27 +7796,73 @@ private:
     bool apply_display_projection(uint8_t mode,
                                   const std::string& preferred_external = {}) noexcept override {
         try {
+            using tinexus::ipcd::protocol::DisplayProjectionMode;
             if (!m_output_layout || m_outputs.empty()) return false;
-            if (mode > 3) mode = 0;
-
+            bool was_legacy_builtin = false;
+            DisplayProjectionMode norm_mode =
+                tinexus::ipcd::protocol::normalize_projection_mode_value(mode, &was_legacy_builtin);
             if (m_outputs.size() <= 1) {
-                mode = 0;
+                norm_mode = DisplayProjectionMode::Extend;
             }
+            mode = static_cast<uint8_t>(norm_mode);
 
             m_projection_mode = mode;
             m_projection_external = preferred_external;
 
-            if (mode == 2 && m_projection_external.empty()) {
-                for (const auto& o_ptr : m_outputs) {
-                    if (o_ptr && o_ptr->get_wlr_output() && !is_builtin_connector(o_ptr->get_wlr_output())) {
-                        m_projection_external = o_ptr->get_wlr_output()->name ? o_ptr->get_wlr_output()->name : "";
-                        break;
+            if (norm_mode == DisplayProjectionMode::Single) {
+                auto connector_exists = [&](const std::string& name) {
+                    if (name.empty()) return false;
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && o_ptr->get_wlr_output()->name &&
+                            name == o_ptr->get_wlr_output()->name) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (was_legacy_builtin) {
+                    m_projection_external.clear();
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && is_builtin_connector(o_ptr->get_wlr_output()) &&
+                            o_ptr->get_wlr_output()->name) {
+                            m_projection_external = o_ptr->get_wlr_output()->name;
+                            break;
+                        }
+                    }
+                    if (m_projection_external.empty() && m_outputs.front() &&
+                        m_outputs.front()->get_wlr_output() && m_outputs.front()->get_wlr_output()->name) {
+                        m_projection_external = m_outputs.front()->get_wlr_output()->name;
+                    }
+                } else if (!connector_exists(m_projection_external)) {
+                    // Keep the currently sole-enabled output if present; otherwise prefer external, then first.
+                    size_t enabled_cnt = 0;
+                    std::string sole_enabled;
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && o_ptr->get_wlr_output()->enabled &&
+                            o_ptr->get_wlr_output()->name) {
+                            sole_enabled = o_ptr->get_wlr_output()->name;
+                            ++enabled_cnt;
+                        }
+                    }
+                    if (enabled_cnt == 1) {
+                        m_projection_external = sole_enabled;
+                    } else {
+                        m_projection_external.clear();
+                        for (const auto& o_ptr : m_outputs) {
+                            if (o_ptr && o_ptr->get_wlr_output() && !is_builtin_connector(o_ptr->get_wlr_output()) &&
+                                o_ptr->get_wlr_output()->name) {
+                                m_projection_external = o_ptr->get_wlr_output()->name;
+                                break;
+                            }
+                        }
+                        if (m_projection_external.empty() && m_outputs.front() &&
+                            m_outputs.front()->get_wlr_output() && m_outputs.front()->get_wlr_output()->name) {
+                            m_projection_external = m_outputs.front()->get_wlr_output()->name;
+                        }
                     }
                 }
-                if (m_projection_external.empty() && m_outputs.size() >= 2 && m_outputs.back() &&
-                    m_outputs.back()->get_wlr_output() && m_outputs.back()->get_wlr_output()->name) {
-                    m_projection_external = m_outputs.back()->get_wlr_output()->name;
-                }
+            } else {
+                m_projection_external.clear();
             }
 
             // Build ordered output list (built-in / primary first, external after)
@@ -7588,6 +7880,14 @@ private:
             }
 
             int32_t next_x = 0;
+            TinexusOutput* mirror_src = nullptr;
+            if (mode == 1 && !ordered.empty()) {
+                struct wlr_output* prim_o = get_primary_output();
+                for (TinexusOutput* op : ordered) {
+                    if (op && op->get_wlr_output() == prim_o) { mirror_src = op; break; }
+                }
+                if (!mirror_src) mirror_src = ordered.front();
+            }
             for (TinexusOutput* out_ptr : ordered) {
                 struct wlr_output* o = out_ptr->get_wlr_output();
                 const bool should_enable = is_output_enabled_by_projection(o);
@@ -7602,11 +7902,13 @@ private:
                     }
                     const int32_t pos_x = (mode == 1) ? 0 : next_x;
                     layout_attach_output_at(o, pos_x, 0);
+                    out_ptr->set_mirror_source((mode == 1 && out_ptr != mirror_src) ? mirror_src : nullptr);
                     if (mode != 1) {
                         next_x += eff_w;
                     }
                     out_ptr->invalidate_backdrop_cache();
                 } else {
+                    out_ptr->set_mirror_source(nullptr);
                     if (wlr_output_layout_get(m_output_layout, o)) {
                         wlr_output_layout_remove(m_output_layout, o);
                     }
@@ -7614,6 +7916,25 @@ private:
                         out_ptr->disable();
                     }
                 }
+            }
+
+            // Hard safety invariant: never leave all connected outputs disabled.
+            bool any_enabled_after = false;
+            for (TinexusOutput* out_ptr : ordered) {
+                if (out_ptr && out_ptr->get_wlr_output() && out_ptr->get_wlr_output()->enabled) {
+                    any_enabled_after = true;
+                    break;
+                }
+            }
+            if (!any_enabled_after && !ordered.empty() && ordered.front() && ordered.front()->get_wlr_output()) {
+                TinexusOutput* safe = ordered.front();
+                struct wlr_output* so = safe->get_wlr_output();
+                log::warn("[DisplayProjection] Safety fallback: re-enabling '{}' so at least one display stays active",
+                          so->name ? so->name : "unknown");
+                safe->enable();
+                layout_attach_output_at(so, 0, 0);
+                m_projection_mode = static_cast<uint8_t>(DisplayProjectionMode::Extend);
+                m_projection_external.clear();
             }
 
             struct wlr_output* primary = get_primary_output();
@@ -7690,6 +8011,7 @@ private:
             update_background_fill();
             update_workspace_viewport();
             publish_display_telemetry();
+            update_lock_cover_geometry();
             mark_all_outputs_overlay_dirty(true);
             schedule_all_outputs_frame();
             log::info("[DisplayProjection] Applied projection mode={} ({} connected outputs)",
@@ -7702,6 +8024,452 @@ private:
             log::warn("[DisplayProjection] Unknown exception in apply_display_projection");
             return false;
         }
+    }
+
+    TinexusOutput* find_output_wrapper(const std::string& connector) const noexcept {
+        for (const auto& o_ptr : m_outputs) {
+            if (o_ptr && o_ptr->get_wlr_output() && o_ptr->get_wlr_output()->name &&
+                connector == o_ptr->get_wlr_output()->name) {
+                return o_ptr.get();
+            }
+        }
+        return nullptr;
+    }
+
+    DisplayLayoutProfile capture_current_layout_profile() const {
+        DisplayLayoutProfile prof{};
+        prof.projection_mode = m_projection_mode;
+        std::vector<std::string> ids;
+        struct wlr_output* prim = get_primary_output();
+        for (const auto& o_ptr : m_outputs) {
+            if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+            struct wlr_output* o = o_ptr->get_wlr_output();
+            OutputProfileEntry e{};
+            e.connector = o->name ? o->name : "Unknown";
+            e.id = DisplayConfigStore::make_stable_id(
+                o->make ? o->make : "",
+                o->model ? o->model : "",
+                o->serial ? o->serial : "",
+                e.connector);
+            e.enabled = o->enabled;
+            e.primary = (prim && prim == o);
+            if (m_output_layout) {
+                struct wlr_box box{};
+                wlr_output_layout_get_box(m_output_layout, o, &box);
+                e.x = box.x;
+                e.y = box.y;
+            }
+            if (o->current_mode) {
+                e.width = o->current_mode->width;
+                e.height = o->current_mode->height;
+                e.refresh_mhz = o->current_mode->refresh > 0 ? o->current_mode->refresh : 60000;
+            } else {
+                e.width = o->width;
+                e.height = o->height;
+                e.refresh_mhz = o->refresh > 0 ? o->refresh : 60000;
+            }
+            e.scale = o->scale > 0.0f ? o->scale : 1.0f;
+            e.transform = static_cast<uint8_t>(o->transform);
+            e.vrr = (o->adaptive_sync_supported &&
+                     o->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+            if (o_ptr->mirror_source() && o_ptr->mirror_source()->get_wlr_output() &&
+                o_ptr->mirror_source()->get_wlr_output()->name) {
+                e.mirror_of = o_ptr->mirror_source()->get_wlr_output()->name;
+            }
+            ids.push_back(e.id);
+            prof.entries.push_back(std::move(e));
+        }
+        prof.profile_key = DisplayConfigStore::make_profile_key(std::move(ids));
+        return prof;
+    }
+
+    void sync_output_manager_heads() const noexcept {
+        if (!m_output_mgr) return;
+        struct wlr_output_configuration_v1* cfg = wlr_output_configuration_v1_create();
+        if (!cfg) return;
+        for (const auto& o_ptr : m_outputs) {
+            if (!o_ptr || !o_ptr->get_wlr_output()) continue;
+            struct wlr_output* o = o_ptr->get_wlr_output();
+            struct wlr_output_configuration_head_v1* head =
+                wlr_output_configuration_head_v1_create(cfg, o);
+            if (!head) continue;
+            head->state.enabled = o->enabled;
+            if (o->enabled) {
+                head->state.mode = o->current_mode;
+                head->state.scale = o->scale > 0.0f ? o->scale : 1.0f;
+                head->state.transform = o->transform;
+                head->state.adaptive_sync_enabled =
+                    (o->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED);
+                if (m_output_layout) {
+                    struct wlr_box box{};
+                    wlr_output_layout_get_box(m_output_layout, o, &box);
+                    head->state.x = box.x;
+                    head->state.y = box.y;
+                }
+            }
+        }
+        wlr_output_manager_v1_set_configuration(m_output_mgr, cfg);
+    }
+
+    static bool test_or_apply_output_mgr_config(WlrootsBackend* self,
+                                                struct wlr_output_configuration_v1* cfg,
+                                                bool test_only) noexcept {
+        if (!self || !cfg) return false;
+        tinexus::ipcd::protocol::DisplayLayoutApplyPayload payload{};
+        payload.projection_mode = 0;
+        payload.require_confirm = 0;
+        struct wlr_output_configuration_head_v1* head = nullptr;
+        uint8_t enabled_count = 0;
+        wl_list_for_each(head, &cfg->heads, link) {
+            if (!head || !head->state.output || !head->state.output->name) continue;
+            if (payload.count >= tinexus::ipcd::protocol::kMaxDisplayLayoutOutputs) break;
+            auto& e = payload.entries[payload.count++];
+            std::strncpy(e.connector, head->state.output->name, sizeof(e.connector) - 1);
+            e.enabled = head->state.enabled ? 1 : 0;
+            if (head->state.enabled) {
+                ++enabled_count;
+                e.x = head->state.x;
+                e.y = head->state.y;
+                if (head->state.mode) {
+                    e.width = head->state.mode->width;
+                    e.height = head->state.mode->height;
+                    e.refresh_mhz = head->state.mode->refresh;
+                } else {
+                    e.width = head->state.custom_mode.width;
+                    e.height = head->state.custom_mode.height;
+                    e.refresh_mhz = head->state.custom_mode.refresh;
+                }
+                e.scale = head->state.scale > 0.0f ? head->state.scale : 1.0f;
+                e.transform = static_cast<uint8_t>(head->state.transform % 8);
+                e.vrr = head->state.adaptive_sync_enabled ? 1 : 0;
+            }
+        }
+        if (enabled_count == 0) {
+            return false; // Safety invariant: never turn off the last screen.
+        }
+        if (test_only) {
+            return true;
+        }
+        return self->apply_display_layout(payload);
+    }
+
+    static void handle_output_mgr_test(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_output_mgr_test_listener);
+        auto* cfg = static_cast<struct wlr_output_configuration_v1*>(data);
+        if (test_or_apply_output_mgr_config(self, cfg, true)) {
+            wlr_output_configuration_v1_send_succeeded(cfg);
+        } else {
+            wlr_output_configuration_v1_send_failed(cfg);
+        }
+        wlr_output_configuration_v1_destroy(cfg);
+    }
+
+    static void handle_output_mgr_apply(struct wl_listener* listener, void* data) {
+        WlrootsBackend* self = wl_container_of(listener, self, m_output_mgr_apply_listener);
+        auto* cfg = static_cast<struct wlr_output_configuration_v1*>(data);
+        if (test_or_apply_output_mgr_config(self, cfg, false)) {
+            wlr_output_configuration_v1_send_succeeded(cfg);
+        } else {
+            wlr_output_configuration_v1_send_failed(cfg);
+        }
+        wlr_output_configuration_v1_destroy(cfg);
+    }
+
+    bool apply_profile_immediate(const DisplayLayoutProfile& prof, std::string* err_out = nullptr) noexcept {
+        if (!m_output_layout || m_outputs.empty()) {
+            if (err_out) *err_out = "No active outputs";
+            return false;
+        }
+        std::vector<OutputProfileEntry> entries = prof.entries;
+        DisplayLayoutProfile norm_prof = prof;
+        norm_prof.entries = std::move(entries);
+        DisplayConfigStore::normalize_profile_projection(norm_prof);
+        entries = std::move(norm_prof.entries);
+        m_projection_mode = norm_prof.projection_mode;
+        m_projection_external.clear();
+        if (m_projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Single)) {
+            for (const auto& e : entries) {
+                if (e.enabled) {
+                    m_projection_external = e.connector;
+                    break;
+                }
+            }
+        }
+        m_has_custom_positions = true;
+
+        std::string new_primary;
+        for (const auto& e : entries) {
+            if (e.enabled && e.primary) {
+                new_primary = e.connector;
+                break;
+            }
+        }
+        if (!new_primary.empty()) {
+            m_primary_connector = new_primary;
+        }
+
+        // Apply enable/disable, mode/scale/transform/vrr, layout position, and mirror source.
+        for (const auto& e : entries) {
+            TinexusOutput* out_ptr = find_output_wrapper(e.connector);
+            if (!out_ptr || !out_ptr->get_wlr_output()) continue;
+            struct wlr_output* o = out_ptr->get_wlr_output();
+            if (!e.enabled) {
+                out_ptr->set_mirror_source(nullptr);
+                if (wlr_output_layout_get(m_output_layout, o)) {
+                    wlr_output_layout_remove(m_output_layout, o);
+                }
+                if (o->enabled) {
+                    out_ptr->disable();
+                }
+                continue;
+            }
+            if (!o->enabled) {
+                out_ptr->enable();
+            }
+            uint8_t flags = 0;
+            if (e.width > 0 && e.height > 0) flags |= (1u << 0);
+            if (e.scale >= 0.5f && e.scale <= 4.0f) flags |= (1u << 1);
+            if (o->adaptive_sync_supported) flags |= (1u << 2);
+            flags |= (1u << 4); // transform
+            out_ptr->request_display_config(
+                e.width, e.height, e.refresh_mhz, e.scale, e.vrr, false, flags, {}, 4000, e.transform);
+            layout_attach_output_at(o, e.x, e.y);
+            TinexusOutput* mirror_src = nullptr;
+            if (!e.mirror_of.empty() && e.mirror_of != e.connector) {
+                mirror_src = find_output_wrapper(e.mirror_of);
+            } else if (prof.projection_mode == 1 && e.connector != m_primary_connector) {
+                mirror_src = find_output_wrapper(m_primary_connector);
+            }
+            out_ptr->set_mirror_source(mirror_src);
+            out_ptr->invalidate_backdrop_cache();
+        }
+
+        // Rehome orphaned layers and windows onto primary output.
+        struct wlr_output* primary = get_primary_output();
+        if (primary) {
+            for (auto* layer_w : m_layer_surfaces) {
+                if (!layer_w || !layer_w->layer_surface) continue;
+                if (!layer_w->layer_surface->output || !layer_w->layer_surface->output->enabled ||
+                    !wlr_output_layout_get(m_output_layout, layer_w->layer_surface->output)) {
+                    set_layer_surface_output(layer_w, primary);
+                }
+            }
+            for (const auto& op : m_outputs) {
+                if (op && op->get_wlr_output() && op->get_wlr_output()->enabled) {
+                    rearrange_layers(op->get_wlr_output());
+                }
+            }
+            WorkArea wa = get_output_work_area(primary);
+            for (auto& top : m_toplevels) {
+                if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
+                struct wlr_output* assigned = static_cast<struct wlr_output*>(top->state_machine.geometry().assigned_output);
+                if (!assigned || !assigned->enabled || !wlr_output_layout_get(m_output_layout, assigned)) {
+                    set_wrapper_assigned_output(top.get(), primary);
+                    if (wa.width > 0 && wa.height > 0) {
+                        int32_t cw = std::max(100, top->toplevel->base->current.geometry.width);
+                        int32_t ch = std::max(100, top->toplevel->base->current.geometry.height);
+                        int32_t nx = std::clamp(top->scene_tree->node.x, wa.x, wa.x + std::max(0, wa.width - cw));
+                        int32_t ny = std::clamp(top->scene_tree->node.y, wa.y, wa.y + std::max(0, wa.height - ch));
+                        wlr_scene_node_set_position(&top->scene_tree->node, nx, ny);
+                    }
+                }
+            }
+            if (m_cursor) {
+                wlr_cursor_warp_closest(m_cursor, nullptr, m_cursor->x, m_cursor->y);
+            }
+        }
+        update_background_fill();
+        update_workspace_viewport();
+        update_lock_cover_geometry();
+        publish_display_telemetry();
+        mark_all_outputs_overlay_dirty(true);
+        schedule_all_outputs_frame();
+        return true;
+    }
+
+    static int handle_display_revert_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down || !self->m_display_confirm_pending) return 0;
+        if (self->m_display_revert_secs > 1) {
+            --self->m_display_revert_secs;
+            self->publish_display_telemetry();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(
+                    true, true, self->m_display_revert_secs, false,
+                    "Keep these display settings?");
+            }
+            if (self->m_display_revert_timer) {
+                wl_event_source_timer_update(self->m_display_revert_timer, 1000);
+            }
+            return 0;
+        }
+        self->revert_display_changes();
+        return 0;
+    }
+
+    bool apply_display_layout(const tinexus::ipcd::protocol::DisplayLayoutApplyPayload& layout) noexcept override {
+        if (!m_display_confirm_pending) {
+            m_display_snapshot = capture_current_layout_profile();
+        }
+        DisplayLayoutProfile next{};
+        next.projection_mode = layout.projection_mode;
+        const uint8_t n = std::min<uint8_t>(layout.count, tinexus::ipcd::protocol::kMaxDisplayLayoutOutputs);
+        std::vector<std::string> ids;
+        for (uint8_t i = 0; i < n; ++i) {
+            const auto& pe = layout.entries[i];
+            char conn_buf[33]{};
+            std::memcpy(conn_buf, pe.connector, 32);
+            char mir_buf[33]{};
+            std::memcpy(mir_buf, pe.mirror_of, 32);
+            TinexusOutput* w = find_output_wrapper(conn_buf);
+            if (!w || !w->get_wlr_output()) continue;
+            struct wlr_output* o = w->get_wlr_output();
+            OutputProfileEntry e{};
+            e.connector = conn_buf;
+            e.id = DisplayConfigStore::make_stable_id(
+                o->make ? o->make : "", o->model ? o->model : "", o->serial ? o->serial : "", e.connector);
+            e.enabled = (pe.enabled != 0);
+            e.primary = (pe.primary != 0);
+            e.x = pe.x;
+            e.y = pe.y;
+            e.width = pe.width;
+            e.height = pe.height;
+            e.refresh_mhz = pe.refresh_mhz;
+            e.scale = std::clamp(pe.scale, 0.5f, 4.0f);
+            e.transform = static_cast<uint8_t>(pe.transform % 8);
+            e.vrr = (pe.vrr != 0);
+            e.mirror_of = mir_buf;
+            ids.push_back(e.id);
+            next.entries.push_back(std::move(e));
+        }
+        if (next.entries.empty()) {
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(false, false, 0, false, "No matching displays");
+            }
+            return false;
+        }
+        next.profile_key = DisplayConfigStore::make_profile_key(std::move(ids));
+        DisplayConfigStore::ensure_safe_layout(next.entries);
+
+        std::string err;
+        if (!apply_profile_immediate(next, &err)) {
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(false, false, 0, false, err.empty() ? "Apply failed" : err);
+            }
+            return false;
+        }
+
+        m_display_pending_profile = next;
+        if (layout.require_confirm) {
+            m_display_confirm_pending = true;
+            m_display_revert_secs = 15;
+            if (!m_display_revert_timer && m_display) {
+                if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                    m_display_revert_timer = wl_event_loop_add_timer(loop, handle_display_revert_timer, this);
+                }
+            }
+            if (m_display_revert_timer) {
+                wl_event_source_timer_update(m_display_revert_timer, 1000);
+            }
+            publish_display_telemetry();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(true, true, 15, false, "Keep these display settings?");
+            }
+        } else {
+            m_display_confirm_pending = false;
+            m_display_revert_secs = 0;
+            m_display_store.upsert_profile(next);
+            m_display_store.save_atomic();
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_display_config_result(true, false, 0, false, "Display settings applied");
+            }
+        }
+        return true;
+    }
+
+    bool keep_display_changes() noexcept override {
+        if (m_display_revert_timer) {
+            wl_event_source_timer_update(m_display_revert_timer, 0);
+        }
+        m_display_confirm_pending = false;
+        m_display_revert_secs = 0;
+        const auto to_save = !m_display_pending_profile.entries.empty()
+            ? m_display_pending_profile
+            : capture_current_layout_profile();
+        m_display_store.upsert_profile(to_save);
+        m_display_store.save_atomic();
+        publish_display_telemetry();
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_display_config_result(true, false, 0, false, "Display settings saved");
+        }
+        log::info("[DisplayLayout] Kept and saved profile '{}'", to_save.profile_key);
+        return true;
+    }
+
+    bool revert_display_changes() noexcept override {
+        if (m_display_revert_timer) {
+            wl_event_source_timer_update(m_display_revert_timer, 0);
+        }
+        m_display_confirm_pending = false;
+        m_display_revert_secs = 0;
+        if (!m_display_snapshot.entries.empty()) {
+            apply_profile_immediate(m_display_snapshot);
+        }
+        publish_display_telemetry();
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_display_config_result(true, false, 0, true, "Reverted to previous display settings");
+        }
+        log::info("[DisplayLayout] Reverted display configuration");
+        return true;
+    }
+
+    static int handle_display_identify_timeout(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        tinexus::ipcd::protocol::DisplayIdentifyStatePayload pld{};
+        pld.visible = 0;
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_display_identify(pld);
+        }
+        return 0;
+    }
+
+    bool identify_displays() noexcept override {
+        tinexus::ipcd::protocol::DisplayIdentifyStatePayload pld{};
+        pld.visible = 1;
+        struct wlr_output* prim = get_primary_output();
+        uint8_t idx = 0;
+        for (const auto& o_ptr : m_outputs) {
+            if (!o_ptr || !o_ptr->get_wlr_output() || !o_ptr->get_wlr_output()->enabled) continue;
+            if (idx >= tinexus::ipcd::protocol::kMaxDisplayLayoutOutputs) break;
+            struct wlr_output* o = o_ptr->get_wlr_output();
+            auto& entry = pld.entries[idx];
+            if (o->name) std::strncpy(entry.connector, o->name, sizeof(entry.connector) - 1);
+            if (m_output_layout) {
+                struct wlr_box box{};
+                wlr_output_layout_get_box(m_output_layout, o, &box);
+                entry.x = box.x;
+                entry.y = box.y;
+                entry.width = box.width;
+                entry.height = box.height;
+            }
+            entry.index = static_cast<uint8_t>(idx + 1);
+            entry.primary = (prim && prim == o) ? 1 : 0;
+            ++idx;
+        }
+        pld.count = idx;
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_display_identify(pld);
+        }
+        if (!m_display_identify_timer && m_display) {
+            if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
+                m_display_identify_timer = wl_event_loop_add_timer(loop, handle_display_identify_timeout, this);
+            }
+        }
+        if (m_display_identify_timer) {
+            wl_event_source_timer_update(m_display_identify_timer, 2500);
+        }
+        return true;
     }
 
     void position_launcher_toplevel(ToplevelWrapper* wrapper, int32_t width_hint = 640) {
@@ -7807,6 +8575,9 @@ private:
     void on_output_destroyed(TinexusOutput* dead_out) {
         if (m_shutting_down || !dead_out) return;
         struct wlr_output* dead_wlr = dead_out->get_wlr_output();
+        if (dead_wlr && dead_wlr->name) {
+            m_last_logged_work_areas.erase(dead_wlr->name);
+        }
         log::info("[Backend] Output hot-unplugged: '{}'",
                   (dead_wlr && dead_wlr->name) ? dead_wlr->name : "unknown");
 
@@ -7832,13 +8603,41 @@ private:
         struct wlr_output* fallback = get_primary_output();
         if (m_outputs.size() == 1 && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
             struct wlr_output* rem = m_outputs.front()->get_wlr_output();
-            m_projection_mode = 0;
+            m_projection_mode = static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
             m_projection_external.clear();
             if (!rem->enabled) {
                 m_outputs.front()->enable();
             }
             layout_attach_output_at(rem, 0, 0);
             fallback = rem;
+        } else if (!m_outputs.empty()) {
+            // If the active Single output was unplugged (or zero outputs remain enabled), recover safely.
+            bool any_enabled = false;
+            for (const auto& op : m_outputs) {
+                if (op && op->get_wlr_output() && op->get_wlr_output()->enabled) {
+                    any_enabled = true;
+                    break;
+                }
+            }
+            if (!any_enabled && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
+                m_projection_mode = static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
+                m_projection_external.clear();
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && !op->get_wlr_output()->enabled) {
+                        op->enable();
+                    }
+                }
+                apply_display_projection(m_projection_mode, {});
+                fallback = get_primary_output();
+            } else if (dead_wlr && dead_wlr->name && m_projection_external == dead_wlr->name) {
+                m_projection_external.clear();
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && op->get_wlr_output()->enabled && op->get_wlr_output()->name) {
+                        m_projection_external = op->get_wlr_output()->name;
+                        break;
+                    }
+                }
+            }
         }
         for (auto* layer_w : m_layer_surfaces) {
             if (layer_w && layer_w->layer_surface &&
@@ -7854,6 +8653,7 @@ private:
                 wlr_scene_node_set_position(&ls->scene_tree->node, box.x, box.y);
             }
         }
+        update_lock_cover_geometry();
 
         if (fallback) {
             rearrange_layers(fallback);
@@ -8170,8 +8970,17 @@ private:
         if (!out) return;
         WorkArea wa = get_output_work_area(out);
         if (wa.width <= 0 || wa.height <= 0) return;
-        log::info("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
-                  out->name ? out->name : "unknown", wa.width, wa.height, wa.x, wa.y);
+        const std::string wa_key = out->name ? out->name : "unknown";
+        auto& last_wa = m_last_logged_work_areas[wa_key];
+        if (last_wa.x != wa.x || last_wa.y != wa.y ||
+            last_wa.width != wa.width || last_wa.height != wa.height) {
+            last_wa = wa;
+            log::info("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
+                      wa_key, wa.width, wa.height, wa.x, wa.y);
+        } else {
+            log::debug("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
+                       wa_key, wa.width, wa.height, wa.x, wa.y);
+        }
 
         for (auto& top : m_toplevels) {
             if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
@@ -8795,7 +9604,7 @@ private:
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
             focus_xwayland(wrapper);
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_xwayland(wrapper), true);
             log::info("[XWayland] Fullscreen window to {}x{} at ({}, {})", output_box.width, output_box.height, output_box.x, output_box.y);
         } else {
             m_suppress_workspace_focus_sync = true;
@@ -8837,7 +9646,7 @@ private:
                 }
                 log::info("[XWayland] Restored fullscreen window to {}x{} at ({}, {})", rw, rh, rx, ry);
             }
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_xwayland(wrapper), true);
         }
     }
 
@@ -9661,7 +10470,7 @@ private:
                 wlr_foreign_toplevel_handle_v1_set_fullscreen(wrapper->foreign_handle, true);
             }
             focus_toplevel(wrapper);
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_toplevel(wrapper), true);
         } else {
             m_suppress_workspace_focus_sync = true;
             const uint32_t restore_ws = WorkspaceManager::instance().exit_fullscreen_space(
@@ -9699,7 +10508,7 @@ private:
             if (restore_ws == WorkspaceManager::instance().active_workspace_id()) {
                 focus_toplevel(wrapper);
             }
-            mark_all_outputs_overlay_dirty(true);
+            mark_output_overlay_dirty(get_output_for_toplevel(wrapper), true);
         }
         if (fullscreen && wrapper->frame && wrapper->toplevel) {
             TinexusDecorationManager::instance().set_toplevel_fullscreen(wrapper->toplevel, true);
@@ -11421,6 +12230,23 @@ private:
             output->set_composite_delegate(self);
 
             self->m_outputs.push_back(std::move(output));
+            // Decision 2: always cover hotplugged outputs immediately if locked.
+            self->update_lock_cover_geometry();
+            // Load/migrate saved per-monitor layout profile for the current connected set.
+            {
+                const auto cur_prof = self->capture_current_layout_profile();
+                if (const auto* saved = self->m_display_store.find_profile(cur_prof.profile_key)) {
+                    self->apply_profile_immediate(*saved);
+                    return;
+                }
+                if (self->m_display_store.empty() && self->m_legacy_display_settings.present &&
+                    self->m_outputs.size() == 1) {
+                    const auto migrated = self->m_display_store.build_migrated_profile(
+                        cur_prof.profile_key, cur_prof.entries, self->m_legacy_display_settings);
+                    self->apply_profile_immediate(migrated);
+                    return;
+                }
+            }
             if (self->m_outputs.size() >= 2 && self->m_projection_mode != 0) {
                 self->apply_display_projection(self->m_projection_mode, self->m_projection_external);
                 return;
@@ -11770,8 +12596,8 @@ private:
                 wrapper->keyboard->xkb_state, keycode, &syms);
             if (nsyms > 0) {
                 primary_sym = syms[0];
-                log::info("[Keyboard] Key sym={} state={}",
-                          primary_sym, static_cast<uint32_t>(event->state));
+                log::debug("[Keyboard] Key sym={} state={}",
+                           primary_sym, static_cast<uint32_t>(event->state));
             }
         } else {
             log::warn("[Keyboard] xkb_state is NULL! Cannot resolve keycode {}", keycode);

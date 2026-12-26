@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Re-run tinexus-hardware-probe whenever a new DRM KMS card node finishes
+# registering so late-initializing PCI GPUs are reflected in /run/tinexus/hardware.env
+# without blocking boot or using sleeps.
+ACTION=="add", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", RUN+="/usr/bin/tinexus-hardware-probe"

@@ -26,6 +26,7 @@ add_executable(tinexus-comp
     input/seat_manager.cpp
     output/output.cpp
     output/output_manager.cpp
+    output/display_config_store.cpp
     cursor/cursor_manager.cpp
     window/window_rules.cpp
     focus/focus_manager.cpp

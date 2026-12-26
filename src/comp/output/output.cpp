@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "comp/animation/animation_manager.hpp"
+#include "comp/output/display_config_store.hpp"
 #include "comp/output/output.hpp"
+#include "comp/output/output_frame_state.hpp"
 #include "comp/output/output_manager.hpp"
 #include "comp/render/frame_scheduler.hpp"
 #include "comp/surface/blur_manager.hpp"
@@ -387,12 +389,13 @@ bool TinexusOutput::initialize() {
 
     double refresh_hz = refresh_mhz > 0 ? (static_cast<double>(refresh_mhz) / 1000.0) : 60.0;
     uint32_t target_hz = static_cast<uint32_t>(std::round(refresh_hz));
+    const std::string out_name = m_output->name ? m_output->name : "Unknown";
     if (target_hz > 0) {
-        FrameScheduler::instance().set_target_refresh_rate(target_hz);
+        FrameScheduler::instance().set_output_refresh_rate(out_name, target_hz);
     }
 
     OutputConfig cfg;
-    cfg.name = m_output->name ? m_output->name : "Unknown";
+    cfg.name = out_name;
     cfg.width = mode_w;
     cfg.height = mode_h;
     cfg.refresh_rate_mhz = refresh_mhz;
@@ -532,7 +535,9 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
     auto try_commit = [&](bool with_scene, bool override_vrr, bool force_vrr_val) -> bool {
         struct wlr_output_state state{};
         wlr_output_state_init(&state);
-        wlr_output_state_set_enabled(&state, true);
+        if (!m_output->enabled || !pure_night_light) {
+            wlr_output_state_set_enabled(&state, true);
+        }
 
         if ((cfg.flags & (1 << 0)) != 0 && cfg.width > 0 && cfg.height > 0) {
             if (struct wlr_output_mode* best_mode = find_best_mode()) {
@@ -551,6 +556,10 @@ bool TinexusOutput::apply_config_internal(const PendingDisplayConfig& cfg, bool 
 
         if ((cfg.flags & (1 << 1)) != 0 && cfg.scale >= 0.5f && cfg.scale <= 4.0f) {
             wlr_output_state_set_scale(&state, cfg.scale);
+        }
+
+        if ((cfg.flags & (1 << 4)) != 0) {
+            wlr_output_state_set_transform(&state, static_cast<enum wl_output_transform>(cfg.transform % 8));
         }
 
         if (m_output->adaptive_sync_supported) {
@@ -668,7 +677,8 @@ bool TinexusOutput::request_display_config(int32_t width,
                                            bool night_light,
                                            uint8_t flags,
                                            std::function<void(bool)> on_applied,
-                                           uint16_t night_light_temp) {
+                                           uint16_t night_light_temp,
+                                           uint8_t transform) {
     if (!m_output) return false;
 
     PendingDisplayConfig cfg{};
@@ -681,6 +691,7 @@ bool TinexusOutput::request_display_config(int32_t width,
     cfg.night_light = night_light;
     cfg.flags = flags;
     cfg.night_light_temp = night_light_temp;
+    cfg.transform = static_cast<uint8_t>(transform % 8);
     cfg.on_applied = std::move(on_applied);
 
     // Coalesce pure Planckian night-light temperature updates onto the next frame()
@@ -718,6 +729,17 @@ bool TinexusOutput::request_display_config(int32_t width,
     return true;
 }
 
+void TinexusOutput::set_mirror_source(TinexusOutput* source) noexcept {
+    if (source == this) source = nullptr;
+    if (m_mirror_source != source) {
+        m_mirror_source = source;
+        m_overlay_dirty = true;
+        if (m_output && m_output->enabled) {
+            wlr_output_schedule_frame(m_output);
+        }
+    }
+}
+
 void TinexusOutput::frame() {
     if (!m_scene || !m_output) return;
     if (m_delegate && !m_delegate->is_session_active()) return;
@@ -725,6 +747,52 @@ void TinexusOutput::frame() {
     struct wlr_scene_output* bd_scene_out = wlr_scene_get_scene_output(m_scene, m_output);
     if (!bd_scene_out) {
         return;
+    }
+
+    // Decision 4: Aspect-ratio preserving letterbox mirror when source output differs in shape.
+    if (m_mirror_source && m_mirror_source->get_wlr_output()) {
+        struct wlr_output* src_out = m_mirror_source->get_wlr_output();
+        struct wlr_buffer* src_buf = m_mirror_source->last_backdrop_buffer();
+        if (src_out && src_out->enabled && src_buf && !m_output->frame_pending) {
+            if (wlr_output_configure_primary_swapchain(m_output, nullptr, &m_output->swapchain) && m_output->swapchain) {
+                if (struct wlr_buffer* dst_buf = wlr_swapchain_acquire(m_output->swapchain)) {
+                    struct wlr_texture* src_tex = wlr_texture_from_buffer(m_renderer, src_buf);
+                    struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(m_renderer, dst_buf, nullptr);
+                    if (pass) {
+                        struct wlr_render_rect_options bg{};
+                        bg.box = {0, 0, dst_buf->width, dst_buf->height};
+                        bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                        bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                        wlr_render_pass_add_rect(pass, &bg);
+                        if (src_tex) {
+                            const auto lb = DisplayConfigStore::compute_mirror_letterbox(
+                                src_buf->width, src_buf->height, dst_buf->width, dst_buf->height);
+                            struct wlr_render_texture_options opts{};
+                            opts.texture = src_tex;
+                            opts.dst_box = {lb.x, lb.y, lb.width, lb.height};
+                            opts.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+                            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                            wlr_render_pass_add_texture(pass, &opts);
+                        }
+                        wlr_output_add_software_cursors_to_render_pass(m_output, pass, nullptr);
+                        wlr_render_pass_submit(pass);
+                    }
+                    if (src_tex) wlr_texture_destroy(src_tex);
+                    struct wlr_output_state out_state{};
+                    wlr_output_state_init(&out_state);
+                    prepare_frame_flip_state(m_output, &out_state, dst_buf);
+                    const bool ok = wlr_output_commit_state(m_output, &out_state);
+                    wlr_output_state_finish(&out_state);
+                    wlr_buffer_unlock(dst_buf);
+                    if (ok) {
+                        struct timespec now{};
+                        clock_gettime(CLOCK_MONOTONIC, &now);
+                        wlr_scene_output_send_frame_done(bd_scene_out, &now);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     if (m_pending_config.active) {
@@ -952,6 +1020,16 @@ void TinexusOutput::frame() {
             struct wlr_scene_output* ov_scene_out = wlr_scene_get_scene_output(m_composite_info.overlay_scene, m_output);
             struct wlr_render_pass* ov_pass = wlr_renderer_begin_buffer_pass(m_renderer, out_buffer, nullptr);
             if (ov_pass) {
+                // Decision 2 (security invariant): in composite mode, wlr_scene_output_for_each_buffer
+                // skips wlr_scene_rect nodes, so draw an explicit opaque black cover behind lock surfaces
+                // whenever locked. Guarantees zero desktop leakage across every output and crash/hotplug.
+                if (m_composite_info.is_locked) {
+                    struct wlr_render_rect_options lock_bg{};
+                    lock_bg.box = {0, 0, out_buffer->width, out_buffer->height};
+                    lock_bg.color = {0.0f, 0.0f, 0.0f, 1.0f};
+                    lock_bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+                    wlr_render_pass_add_rect(ov_pass, &lock_bg);
+                }
                 if (!gles2_blurred && m_composite_info.has_snap_preview &&
                     m_composite_info.snap_preview_box.width > 0 && m_composite_info.snap_preview_box.height > 0) {
                     // Graceful Pixman fallback: clean frosted translucent tint + border
@@ -983,7 +1061,13 @@ void TinexusOutput::frame() {
                     ov_ctx.out_box = {ov_scene_out->x, ov_scene_out->y, 0, 0};
                     ov_ctx.fb_w = out_buffer->width;
                     ov_ctx.fb_h = out_buffer->height;
-                    wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    if (!m_composite_info.is_locked) {
+                        wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    } else if (m_delegate) {
+                        m_delegate->render_output_lock_surfaces(m_output, ov_pass, out_buffer->width, out_buffer->height);
+                        // Also draw authorized legacy layer-shell lock surface if active (greeter/fallback)
+                        wlr_scene_output_for_each_buffer(ov_scene_out, draw_overlay_buffer_cb, &ov_ctx);
+                    }
                 }
 
                 wlr_output_add_software_cursors_to_render_pass(m_output, ov_pass, nullptr);
@@ -1009,15 +1093,24 @@ void TinexusOutput::frame() {
             }
             ov_ctx.drawn_textures.clear();
 
-            struct wlr_output_state out_state{};
-            wlr_output_state_init(&out_state);
-            wlr_output_state_set_buffer(&out_state, out_buffer);
-            if (wlr_output_commit_state(m_output, &out_state)) {
-                committed = true;
+            if (m_output->frame_pending) {
+                // Skip competing atomic commit while a page-flip is already in-flight (-EBUSY).
+                m_overlay_dirty = true;
+                wlr_output_schedule_frame(m_output);
             } else {
-                log::error("OutputManager: Composite frame commit failed on '{}' — falling back to scene commit", m_output->name);
+                struct wlr_output_state out_state{};
+                wlr_output_state_init(&out_state);
+                prepare_frame_flip_state(m_output, &out_state, out_buffer);
+                if (wlr_output_commit_state(m_output, &out_state)) {
+                    committed = true;
+                } else {
+                    log::warn("OutputManager: Composite frame commit failed on '{}' (pending={}, buf={}x{}, errno={}) — falling back to scene commit",
+                              m_output->name ? m_output->name : "unknown",
+                              m_output->frame_pending,
+                              out_buffer->width, out_buffer->height, errno);
+                }
+                wlr_output_state_finish(&out_state);
             }
-            wlr_output_state_finish(&out_state);
             wlr_buffer_unlock(out_buffer);
 
             if (committed) {
@@ -1025,7 +1118,7 @@ void TinexusOutput::frame() {
                 if (ov_scene_out) {
                     wlr_scene_output_send_frame_done(ov_scene_out, &now);
                 }
-            } else {
+            } else if (!m_output->frame_pending) {
                 wlr_scene_output_commit(bd_scene_out, nullptr);
                 wlr_scene_output_send_frame_done(bd_scene_out, &now);
                 if (ov_scene_out) {
@@ -1076,6 +1169,7 @@ void TinexusOutput::handle_destroy(struct wl_listener* listener, void* data) {
 
     if (!out_name.empty()) {
         OutputManager::instance().remove_output(out_name);
+        FrameScheduler::instance().remove_output_refresh_rate(out_name);
     }
 
     if (self->m_frame_listener.link.next) {

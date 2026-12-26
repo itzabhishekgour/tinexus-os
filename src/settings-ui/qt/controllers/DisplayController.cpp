@@ -86,6 +86,15 @@ DisplayController::DisplayController(QObject* parent)
         }
     });
 
+    m_confirmPollTimer = new QTimer(this);
+    m_confirmPollTimer->setInterval(500);
+    connect(m_confirmPollTimer, &QTimer::timeout, this, [this]() {
+        refreshHardware();
+        if (!m_pendingConfirm && m_confirmPollTimer) {
+            m_confirmPollTimer->stop();
+        }
+    });
+
     refreshHardware();
     m_brightness = hardware::BacklightUtils::get_brightness_percent();
     m_compositorInfo = QString::fromStdString(hardware::DisplayUtils::get_compositor_version_string());
@@ -180,7 +189,19 @@ void DisplayController::parseOutputsTelemetry() {
 
     if (ifs.is_open()) {
         std::string line;
+        bool sawRevertPending = false;
         while (std::getline(ifs, line)) {
+            if (line.starts_with("revert_pending|")) {
+                try {
+                    const int secs = std::stoi(line.substr(15));
+                    if (secs > 0) {
+                        sawRevertPending = true;
+                        m_pendingConfirm = true;
+                        m_revertSecondsRemaining = secs;
+                    }
+                } catch (...) {}
+                continue;
+            }
             if (line.starts_with("projection|")) {
                 try {
                     int pm = std::stoi(line.substr(11));
@@ -249,8 +270,31 @@ void DisplayController::parseOutputsTelemetry() {
             if (cols.size() >= 10) {
                 snap.enabled = (cols[9] != "0");
             }
+            if (cols.size() >= 12) {
+                try { snap.x = std::stoi(cols[10]); } catch (...) {}
+                try { snap.y = std::stoi(cols[11]); } catch (...) {}
+            }
+            if (cols.size() >= 13) {
+                try { snap.transform = std::clamp(std::stoi(cols[12]), 0, 7); } catch (...) {}
+            }
+            if (cols.size() >= 14) {
+                snap.isPrimary = (cols[13] == "1");
+            }
+            if (cols.size() >= 15) {
+                snap.mirrorOf = QString::fromStdString(cols[14]);
+            }
 
             m_outputs.push_back(std::move(snap));
+        }
+        if (!sawRevertPending && (m_pendingConfirm || m_revertSecondsRemaining != 0)) {
+            m_pendingConfirm = false;
+            m_revertSecondsRemaining = 0;
+            emit confirmStateChanged();
+        } else if (sawRevertPending) {
+            emit confirmStateChanged();
+            if (m_confirmPollTimer && !m_confirmPollTimer->isActive()) {
+                m_confirmPollTimer->start();
+            }
         }
     }
 
@@ -369,11 +413,12 @@ void DisplayController::parseOutputsTelemetry() {
         }
     }
     if (m_outputs.size() <= 1) {
-        m_projectionMode = 0;
+        m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
     } else if (parsedProjection >= 0) {
-        m_projectionMode = parsedProjection;
+        m_projectionMode = static_cast<int>(
+            tinexus::ipcd::protocol::normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(parsedProjection, 0, 3))));
     } else {
-        m_projectionMode = 0;
+        m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
     }
     m_selectedDisplayIndex = chosenIdx;
     applySelectedOutput(false);
@@ -388,6 +433,8 @@ void DisplayController::applySelectedOutput(bool emitSideSignals) {
     m_displayTitle = out.title;
     m_isExternalSelected = !out.isBuiltIn;
     m_currentDisplayEnabled = out.enabled;
+    m_currentDisplayPrimary = out.isPrimary;
+    m_currentDisplayTransform = out.transform % 4;
     m_curWidth = out.width > 0 ? out.width : 1920;
     m_curHeight = out.height > 0 ? out.height : 1080;
     m_curRefreshMhz = out.refreshMhz > 0 ? out.refreshMhz : 60000;
@@ -429,8 +476,12 @@ QVariantList DisplayController::displays() const {
         item.insert(QStringLiteral("refreshRate"), hz);
         item.insert(QStringLiteral("scalePercent"), static_cast<int>(kScaleFactors[std::clamp(out.scaleIndex, 0, 3)] * 100));
         item.insert(QStringLiteral("isBuiltIn"), out.isBuiltIn);
-        item.insert(QStringLiteral("isPrimary"), i == 0);
+        item.insert(QStringLiteral("isPrimary"), out.isPrimary || (i == 0 && std::none_of(m_outputs.begin(), m_outputs.end(), [](const OutputSnapshot& o) { return o.isPrimary; })));
         item.insert(QStringLiteral("enabled"), out.enabled);
+        item.insert(QStringLiteral("x"), out.x);
+        item.insert(QStringLiteral("y"), out.y);
+        item.insert(QStringLiteral("transform"), out.transform);
+        item.insert(QStringLiteral("mirrorOf"), out.mirrorOf);
         item.insert(QStringLiteral("vrrSupported"), out.vrrSupported);
         item.insert(QStringLiteral("vrrEnabled"), out.vrrEnabled);
         list.append(item);
@@ -445,40 +496,203 @@ void DisplayController::selectDisplay(int index) {
     applySelectedOutput(true);
 }
 
+int DisplayController::enabledDisplayCount() const {
+    int c = 0;
+    for (const auto& o : m_outputs) {
+        if (o.enabled) ++c;
+    }
+    return c;
+}
+
+void DisplayController::setSingleDisplayOnly(int index) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    for (size_t i = 0; i < m_outputs.size(); ++i) {
+        const bool on = (static_cast<int>(i) == index);
+        m_outputs[i].enabled = on;
+        m_outputs[i].isPrimary = on;
+        m_outputs[i].mirrorOf.clear();
+        if (on) {
+            m_outputs[i].x = 0;
+            m_outputs[i].y = 0;
+        }
+    }
+    m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Single);
+    m_selectedDisplayIndex = index;
+    applySelectedOutput(true);
+    applyFullLayout(true);
+}
+
+void DisplayController::setOutputEnabled(int index, bool enabled) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    if (!enabled && enabledDisplayCount() <= 1 && m_outputs[static_cast<size_t>(index)].enabled) {
+        emit toastRequested(QStringLiteral("Cannot disable the last active display"), true);
+        return;
+    }
+    m_outputs[static_cast<size_t>(index)].enabled = enabled;
+    if (!enabled && m_outputs[static_cast<size_t>(index)].isPrimary) {
+        m_outputs[static_cast<size_t>(index)].isPrimary = false;
+        for (auto& o : m_outputs) {
+            if (o.enabled) { o.isPrimary = true; break; }
+        }
+    }
+    applySelectedOutput(true);
+    applyFullLayout(true);
+}
+
+void DisplayController::setOutputPrimary(int index) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    if (!m_outputs[static_cast<size_t>(index)].enabled) return;
+    for (size_t i = 0; i < m_outputs.size(); ++i) {
+        m_outputs[i].isPrimary = (static_cast<int>(i) == index);
+    }
+    applySelectedOutput(true);
+    applyFullLayout(false);
+}
+
+void DisplayController::setOutputTransform(int index, int transform) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    m_outputs[static_cast<size_t>(index)].transform = std::clamp(transform, 0, 7);
+    applySelectedOutput(true);
+    applyFullLayout(true);
+}
+
+void DisplayController::setOutputPosition(int index, int x, int y) {
+    if (index < 0 || index >= static_cast<int>(m_outputs.size())) return;
+    m_outputs[static_cast<size_t>(index)].x = x;
+    m_outputs[static_cast<size_t>(index)].y = y;
+    m_projectionMode = 0;
+    applySelectedOutput(true);
+    applyFullLayout(true);
+}
+
+void DisplayController::applyFullLayout(bool requireConfirm) {
+    using namespace tinexus::ipcd::protocol;
+    struct {
+        Header hdr;
+        DisplayLayoutApplyPayload pld;
+    } __attribute__((packed)) msg{};
+    msg.hdr.magic = TINEXUS_IPC_MAGIC;
+    msg.hdr.version = TINEXUS_IPC_VERSION_1;
+    msg.hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_LAYOUT_APPLY);
+    msg.hdr.payload_len = sizeof(DisplayLayoutApplyPayload);
+    msg.pld.projection_mode = static_cast<uint8_t>(
+        tinexus::ipcd::protocol::normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(m_projectionMode, 0, 3))));
+    msg.pld.require_confirm = requireConfirm ? 1 : 0;
+
+    uint8_t cnt = 0;
+    for (const auto& o : m_outputs) {
+        if (cnt >= kMaxDisplayLayoutOutputs) break;
+        auto& e = msg.pld.entries[cnt++];
+        std::strncpy(e.connector, o.connector.toStdString().c_str(), sizeof(e.connector) - 1);
+        std::strncpy(e.mirror_of, o.mirrorOf.toStdString().c_str(), sizeof(e.mirror_of) - 1);
+        e.x = o.x;
+        e.y = o.y;
+        e.width = o.width;
+        e.height = o.height;
+        e.refresh_mhz = o.refreshMhz;
+        e.scale = kScaleFactors[std::clamp(o.scaleIndex, 0, 3)];
+        e.enabled = o.enabled ? 1 : 0;
+        e.primary = o.isPrimary ? 1 : 0;
+        e.transform = static_cast<uint8_t>(std::clamp(o.transform, 0, 7));
+        e.vrr = o.vrrEnabled ? 1 : 0;
+    }
+    msg.pld.count = cnt;
+
+    if (!sendIpcPacket(&msg, sizeof(msg))) {
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to apply layout"), true);
+        return;
+    }
+    if (requireConfirm) {
+        m_pendingConfirm = true;
+        m_revertSecondsRemaining = 15;
+        emit confirmStateChanged();
+        if (m_confirmPollTimer) m_confirmPollTimer->start();
+    }
+    QTimer::singleShot(220, this, &DisplayController::refreshHardware);
+}
+
+void DisplayController::keepDisplayChanges() {
+    using namespace tinexus::ipcd::protocol;
+    Header hdr{};
+    hdr.magic = TINEXUS_IPC_MAGIC;
+    hdr.version = TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_KEEP_CHANGES);
+    hdr.payload_len = 0;
+    if (sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_pendingConfirm = false;
+        m_revertSecondsRemaining = 0;
+        if (m_confirmPollTimer) m_confirmPollTimer->stop();
+        emit confirmStateChanged();
+        emit toastRequested(QStringLiteral("Display settings saved"), false);
+    }
+    QTimer::singleShot(180, this, &DisplayController::refreshHardware);
+}
+
+void DisplayController::revertDisplayChanges() {
+    using namespace tinexus::ipcd::protocol;
+    Header hdr{};
+    hdr.magic = TINEXUS_IPC_MAGIC;
+    hdr.version = TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_REVERT_CHANGES);
+    hdr.payload_len = 0;
+    if (sendIpcPacket(&hdr, sizeof(hdr))) {
+        m_pendingConfirm = false;
+        m_revertSecondsRemaining = 0;
+        if (m_confirmPollTimer) m_confirmPollTimer->stop();
+        emit confirmStateChanged();
+        emit toastRequested(QStringLiteral("Reverted display settings"), false);
+    }
+    QTimer::singleShot(220, this, &DisplayController::refreshHardware);
+}
+
+void DisplayController::identifyDisplays() {
+    using namespace tinexus::ipcd::protocol;
+    Header hdr{};
+    hdr.magic = TINEXUS_IPC_MAGIC;
+    hdr.version = TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_IDENTIFY_REQ);
+    hdr.payload_len = 0;
+    sendIpcPacket(&hdr, sizeof(hdr));
+}
+
 void DisplayController::setProjectionMode(int mode) {
+    using namespace tinexus::ipcd::protocol;
     if (m_outputs.size() < 2) {
-        if (m_projectionMode != 0) {
-            m_projectionMode = 0;
+        if (m_projectionMode != static_cast<int>(DisplayProjectionMode::Extend)) {
+            m_projectionMode = static_cast<int>(DisplayProjectionMode::Extend);
             emit displayHardwareChanged();
         }
         return;
     }
-    mode = std::clamp(mode, 0, 3);
-    if (m_projectionMode == mode) return;
+    bool wasLegacyBuiltIn = false;
+    const DisplayProjectionMode normMode =
+        normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(mode, 0, 3)), &wasLegacyBuiltIn);
+    mode = static_cast<int>(normMode);
+    if (!wasLegacyBuiltIn && m_projectionMode == mode) return;
 
     m_projectionMode = mode;
 
-    QString prefExternal;
-    if (m_isExternalSelected && !m_connectorName.isEmpty()) {
-        prefExternal = m_connectorName;
-    } else {
-        for (const auto& o : m_outputs) {
-            if (!o.isBuiltIn) {
-                prefExternal = o.connector;
-                break;
+    QString targetConnector;
+    if (normMode == DisplayProjectionMode::Single) {
+        if (wasLegacyBuiltIn) {
+            for (const auto& o : m_outputs) {
+                if (o.isBuiltIn) { targetConnector = o.connector; break; }
             }
-        }
-        if (prefExternal.isEmpty() && m_outputs.size() >= 2) {
-            prefExternal = m_outputs[1].connector;
+            if (targetConnector.isEmpty() && !m_outputs.empty()) {
+                targetConnector = m_outputs.front().connector;
+            }
+        } else if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            targetConnector = m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].connector;
+        } else if (!m_outputs.empty()) {
+            targetConnector = m_outputs.front().connector;
         }
     }
 
     for (size_t i = 0; i < m_outputs.size(); ++i) {
         auto& o = m_outputs[i];
-        if (mode == 2) {
-            o.enabled = !o.isBuiltIn && (prefExternal.isEmpty() || o.connector == prefExternal);
-        } else if (mode == 3) {
-            o.enabled = o.isBuiltIn || (m_outputs.front().isBuiltIn ? false : i == 0);
+        if (normMode == DisplayProjectionMode::Single) {
+            o.enabled = (o.connector == targetConnector);
+            o.isPrimary = o.enabled;
         } else {
             o.enabled = true;
         }
@@ -496,7 +710,6 @@ void DisplayController::setProjectionMode(int mode) {
     }
     applySelectedOutput(true);
 
-    using namespace tinexus::ipcd::protocol;
     struct {
         Header hdr;
         DisplayProjectionPayload pld;
@@ -505,21 +718,25 @@ void DisplayController::setProjectionMode(int mode) {
     msg.hdr.version = TINEXUS_IPC_VERSION_1;
     msg.hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_SET_PROJECTION);
     msg.hdr.payload_len = sizeof(DisplayProjectionPayload);
-    msg.pld.mode = static_cast<uint8_t>(mode);
-    if (!prefExternal.isEmpty()) {
-        std::strncpy(msg.pld.preferred_external, prefExternal.toStdString().c_str(),
+    msg.pld.mode = static_cast<uint8_t>(normMode);
+    if (!targetConnector.isEmpty()) {
+        std::strncpy(msg.pld.preferred_external, targetConnector.toStdString().c_str(),
                      sizeof(msg.pld.preferred_external) - 1);
     }
 
-    sendIpcPacket(&msg, sizeof(msg));
+    const bool sent = sendIpcPacket(&msg, sizeof(msg));
+    if (!sent) {
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to change display mode"), true);
+        QTimer::singleShot(80, this, &DisplayController::refreshHardware);
+        return;
+    }
 
     static constexpr const char* kModeToast[] = {
         "Displays set to Extend",
         "Displays set to Mirror",
-        "Using second screen only",
-        "Using built-in screen only"
+        "Using single screen only"
     };
-    emit toastRequested(QString::fromLatin1(kModeToast[mode]), false);
+    emit toastRequested(QString::fromLatin1(kModeToast[static_cast<size_t>(normMode)]), false);
     QTimer::singleShot(260, this, &DisplayController::refreshHardware);
 }
 
@@ -633,7 +850,10 @@ void DisplayController::sendDisplayIpc(uint8_t flags) {
     msg.pld.flags = flags;
     msg.pld.night_light_temp = static_cast<uint16_t>(std::clamp(m_nightLightTemp, 2700, 6500));
 
-    sendIpcPacket(&msg, sizeof(msg));
+    const bool sent = sendIpcPacket(&msg, sizeof(msg));
+    if (!sent) {
+        emit toastRequested(QStringLiteral("Couldn't reach compositor to apply display settings"), true);
+    }
 
     if ((flags & (DISPLAY_FLAG_MODE | DISPLAY_FLAG_SCALE | DISPLAY_FLAG_VRR)) != 0) {
         QTimer::singleShot(260, this, &DisplayController::refreshHardware);
@@ -647,11 +867,10 @@ void DisplayController::setDisplayScaleIndex(int index) {
         if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
             m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].scaleIndex = index;
         }
-        sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_SCALE);
         emit displayScaleIndexChanged();
         emit displayHardwareChanged();
         emit settingModified(QStringLiteral("display_scale_idx"), index);
-        emit toastRequested(QStringLiteral("Display scaling set to %1%").arg(static_cast<int>(kScaleFactors[index] * 100)), false);
+        applyFullLayout(true);
     }
 }
 
@@ -687,9 +906,9 @@ void DisplayController::setResolutionIndex(int index) {
     m_requestedWidth = nw;
     m_requestedHeight = nh;
     m_requestedRefreshMhz = bestMhz;
-    sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_MODE);
     rebuildModeLists(m_curWidth, m_curHeight, m_curRefreshMhz);
     emit displayHardwareChanged();
+    applyFullLayout(true);
 }
 
 void DisplayController::setRefreshIndex(int index) {
@@ -701,12 +920,9 @@ void DisplayController::setRefreshIndex(int index) {
     if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
         m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].refreshMhz = m_curRefreshMhz;
     }
-    m_pendingVerifyRefresh = true;
-    m_requestedWidth = m_curWidth;
-    m_requestedHeight = m_curHeight;
-    m_requestedRefreshMhz = m_curRefreshMhz;
-    sendDisplayIpc(tinexus::ipcd::protocol::DISPLAY_FLAG_MODE);
+    m_pendingVerifyRefresh = false;
     emit displayHardwareChanged();
+    applyFullLayout(true);
 }
 
 void DisplayController::applyLoadedMode(const QString& resolution, int refreshMhz) {
