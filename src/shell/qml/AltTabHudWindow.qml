@@ -61,18 +61,76 @@ Window {
     readonly property int gridCardWidth: Math.max(400, Math.min(maxPanelW, gridContentW + gridPad * 2))
     readonly property int gridCardHeight: Math.min(maxPanelH, gridViewportH + gridPad * 2 + headerH + footerH + 16)
 
-    // ── Jelly stage metrics ─────────────────────────────────────────────────
+    // ── Jelly stage metrics (single source of truth: every visible card fits fully inside panel) ─
     readonly property int stagePad: 22
-    readonly property int stageCenterW: Math.min(344, Math.max(248, Math.floor(maxPanelW * 0.34)))
+    readonly property int stageSideMargin: 16
+    readonly property int stagePairGap: 18
+    readonly property real stagePairSideScale: 0.84
+    readonly property int stageMaxAreaW: Math.max(240, maxPanelW - stagePad * 2)
+    readonly property int stageCenterW: {
+        const base = Math.min(344, Math.max(248, Math.floor(maxPanelW * 0.34)));
+        if (itemCount === 2) {
+            const maxPairCtr = Math.floor((stageMaxAreaW - stageSideMargin * 2 - stagePairGap) / (1.0 + stagePairSideScale));
+            return Math.max(140, Math.min(base, maxPairCtr));
+        }
+        return Math.max(180, Math.min(base, stageMaxAreaW - stageSideMargin * 2));
+    }
     readonly property int stageCenterH: Math.round(stageCenterW * 0.64)
     readonly property int stageViewportH: stageCenterH + 28
     readonly property int stageStripH: 48
+    readonly property int stageMaxSideOff: {
+        if (itemCount <= 1) return 0;
+        if (itemCount === 2) return 1;
+        if (itemCount <= 3) return 1;
+        // Show ±2 cards only when 5 cards comfortably fit inside stageMaxAreaW without clipping.
+        const minStrideFor2 = stageCenterW * 0.62;
+        const needFor2 = Math.ceil(4 * minStrideFor2 + stageCenterW * 0.56 + stageSideMargin * 2);
+        return (stageMaxAreaW >= needFor2) ? 2 : 1;
+    }
+    readonly property real stageStride: {
+        if (itemCount <= 2) return 0.0;
+        const pref = stageCenterW * ((stageMaxSideOff >= 2) ? 0.72 : 0.80);
+        const outerScale = Math.max(0.56, 1.0 - stageMaxSideOff * 0.22);
+        const maxFit = (stageMaxAreaW - stageSideMargin * 2 - stageCenterW * outerScale) / (2.0 * stageMaxSideOff);
+        return Math.max(60.0, Math.min(pref, maxFit));
+    }
     readonly property int stageCardWidth: {
-        const base = (itemCount <= 1) ? (stageCenterW + 100)
-                   : (itemCount === 2 ? (stageCenterW + 250) : Math.min(maxPanelW, 920));
-        return Math.max(420, Math.min(maxPanelW, base));
+        let contentW = stageCenterW;
+        if (itemCount === 2) {
+            contentW = Math.ceil(stageCenterW * (1.0 + stagePairSideScale) + stagePairGap);
+        } else if (itemCount >= 3) {
+            const outerScale = Math.max(0.56, 1.0 - stageMaxSideOff * 0.22);
+            contentW = Math.ceil(2.0 * stageMaxSideOff * stageStride + stageCenterW * outerScale);
+        }
+        const desired = contentW + stageSideMargin * 2 + stagePad * 2 + (itemCount <= 1 ? 48 : 16);
+        return Math.max(420, Math.min(maxPanelW, desired));
     }
     readonly property int stageCardHeight: Math.min(maxPanelH, stagePad * 2 + stageViewportH + stageStripH + footerH + 12)
+
+    function stageSlotCenterDelta(idx) {
+        if (itemCount <= 1) return 0.0;
+        if (itemCount === 2) {
+            const s0 = (activeIndex === 0) ? 1.0 : stagePairSideScale;
+            const s1 = (activeIndex === 1) ? 1.0 : stagePairSideScale;
+            const w0 = stageCenterW * s0;
+            const w1 = stageCenterW * s1;
+            const pairW = w0 + stagePairGap + w1;
+            return (idx === 0) ? (-pairW * 0.5 + w0 * 0.5) : (pairW * 0.5 - w1 * 0.5);
+        }
+        return shortestOffset(idx, activeIndex, itemCount) * stageStride;
+    }
+
+    function stageSlotScaleFor(idx) {
+        if (itemCount <= 1) return 1.0;
+        if (itemCount === 2) return (idx === activeIndex) ? 1.0 : stagePairSideScale;
+        const absOff = Math.abs(shortestOffset(idx, activeIndex, itemCount));
+        return Math.max(0.56, 1.0 - absOff * 0.22);
+    }
+
+    function stageSlotVisibleFor(idx) {
+        if (itemCount <= 2) return true;
+        return Math.abs(shortestOffset(idx, activeIndex, itemCount)) <= (stageMaxSideOff + 0.05);
+    }
 
     readonly property int cardWidth: isStage ? stageCardWidth : gridCardWidth
     readonly property int cardHeight: isStage ? stageCardHeight : gridCardHeight
@@ -191,6 +249,7 @@ Window {
         property real previewClipLeft: 0.0
         property real previewClipRight: 0.0
         property bool previewHighRate: false
+        property Item previewClipItem: null
         signal tileHovered(int idx)
         signal tileClicked(int idx)
         signal closeClicked(string windowId)
@@ -267,7 +326,7 @@ Window {
                             tile.previewHighRate || tile.isSelected,
                             tile.previewZOrder,
                             "alttab",
-                            null,
+                            tile.previewClipItem,
                             tile.previewClipLeft,
                             tile.previewClipRight);
                     } else {
@@ -469,22 +528,21 @@ Window {
                     color: "#FFFFFF"
                 }
             }
-            // Jelly Stage holes (center + visible side slots, trimmed against front overlap)
+            // Jelly Stage holes (exact shared helper — matches stageSlot & border 1:1)
             Repeater {
                 model: (hudCard.liveGpuOn && hudWindow.isStage) ? hudWindow.itemCount : 0
                 delegate: Rectangle {
                     required property int index
-                    readonly property real off: hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
+                    readonly property real off: (hudWindow.itemCount <= 2) ? 0.0 : hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
                     readonly property real absOff: Math.abs(off)
-                    readonly property real sc: Math.max(0.56, 1.0 - absOff * 0.22)
-                    readonly property real stride: hudWindow.stageCenterW * 0.80
+                    readonly property real sc: hudWindow.stageSlotScaleFor(index)
                     readonly property real tileW: hudWindow.stageCenterW * sc
                     readonly property real tileH: hudWindow.stageCenterH * sc
-                    readonly property real cx: hudCard.width * 0.5 + off * stride
+                    readonly property real cx: hudCard.width * 0.5 + hudWindow.stageSlotCenterDelta(index)
                     readonly property real cy: hudWindow.stagePad + hudWindow.stageViewportH * 0.5
-                    readonly property real overlap: (absOff > 0.05 && absOff < 1.25)
-                                                    ? Math.max(0.0, hudWindow.stageCenterW * (1.0 - 0.80) - 6.0) * sc : 0.0
-                    visible: absOff <= 2.15
+                    readonly property real overlap: (hudWindow.itemCount >= 3 && absOff > 0.05 && absOff < 1.25)
+                                                    ? Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0) : 0.0
+                    visible: hudWindow.stageSlotVisibleFor(index)
                     x: Math.round(cx - tileW * 0.5 + 8 * sc + (off > 0.05 ? overlap : 0.0))
                     y: Math.round(cy - tileH * 0.5 + 8 * sc)
                     width: Math.max(4, Math.round(tileW - 16 * sc - overlap))
@@ -590,6 +648,7 @@ Window {
                             tileIndex: index
                             isSelected: hudWindow.activeIndex === index
                             showHoverForce: hudWindow.debugHoverIndex === index
+                            previewClipItem: gridFlick
                             onTileHovered: (idx) => {
                                 if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
                                     bridge.selectAltTabIndex(idx, false);
@@ -717,7 +776,8 @@ Window {
                         required property var modelData
                         required property int index
 
-                        readonly property real rawOffset: hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
+                        readonly property bool isPair: hudWindow.itemCount === 2
+                        readonly property real rawOffset: isPair ? 0.0 : hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
                         readonly property real clampedOffset: Math.max(-2.6, Math.min(2.6, rawOffset))
                         property real animOffset: clampedOffset
                         property real lastTargetOffset: clampedOffset
@@ -726,7 +786,7 @@ Window {
                             const delta = Math.abs(clampedOffset - lastTargetOffset);
                             lastTargetOffset = clampedOffset;
                             // Prevent tiles from flying across the panel on wrap-around
-                            if (hudWindow.reducedMotion || delta > 1.5) {
+                            if (hudWindow.reducedMotion || isPair || delta > 1.5) {
                                 offsetAnim.stop();
                                 animOffset = clampedOffset;
                             } else {
@@ -744,19 +804,26 @@ Window {
                             easing.type: Easing.OutCubic
                         }
 
-                        readonly property real absOff: Math.abs(animOffset)
-                        readonly property real slotScale: Math.max(0.56, 1.0 - absOff * 0.22)
-                        readonly property real slotOpacity: absOff > 2.15 ? 0.0 : Math.max(0.0, 1.0 - absOff * 0.34)
-                        readonly property real stride: hudWindow.stageCenterW * 0.80
+                        readonly property real targetDeltaX: hudWindow.stageSlotCenterDelta(index)
+                        readonly property real absOff: isPair ? (hudWindow.activeIndex === index ? 0.0 : 1.0) : Math.abs(animOffset)
+                        readonly property real slotScale: isPair
+                            ? hudWindow.stageSlotScaleFor(index)
+                            : Math.max(0.56, 1.0 - absOff * 0.22)
+                        readonly property real slotOpacity: isPair
+                            ? (hudWindow.activeIndex === index ? 1.0 : 0.90)
+                            : ((absOff > hudWindow.stageMaxSideOff + 0.15) ? 0.0 : Math.max(0.0, 1.0 - absOff * 0.28))
 
                         width: hudWindow.stageCenterW
                         height: hudWindow.stageCenterH
-                        x: (stageArea.width - width) * 0.5 + animOffset * stride
+                        x: (stageArea.width - width) * 0.5 + (isPair ? targetDeltaX : (animOffset * hudWindow.stageStride))
                         y: (stageArea.height - height) * 0.5
                         z: 100 - Math.round(absOff * 20)
                         scale: slotScale
                         opacity: slotOpacity
                         visible: opacity > 0.01
+
+                        Behavior on x { enabled: stageSlot.isPair && !hudWindow.reducedMotion; NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
+                        Behavior on scale { enabled: stageSlot.isPair && !hudWindow.reducedMotion; NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
 
                         SwitcherTile {
                             anchors.fill: parent
@@ -767,10 +834,12 @@ Window {
                             titlePixelSize: 12
                             previewZOrder: 100 - Math.round(stageSlot.absOff * 20)
                             previewHighRate: stageSlot.absOff < 0.05
+                            previewClipItem: stageArea
                             // Trim side card overlap against centered front card so live textures never bleed through
-                            readonly property real overlapAmount: Math.max(0.0, hudWindow.stageCenterW * (1.0 - 0.80) - 6.0)
-                            previewClipRight: (stageSlot.animOffset < -0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
-                            previewClipLeft: (stageSlot.animOffset > 0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
+                            readonly property real overlapAmount: (hudWindow.itemCount >= 3)
+                                ? Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0) : 0.0
+                            previewClipRight: (!stageSlot.isPair && stageSlot.animOffset < -0.05 && stageSlot.absOff < 1.25) ? overlapAmount / Math.max(0.5, stageSlot.slotScale) : 0.0
+                            previewClipLeft: (!stageSlot.isPair && stageSlot.animOffset > 0.05 && stageSlot.absOff < 1.25) ? overlapAmount / Math.max(0.5, stageSlot.slotScale) : 0.0
                             onTileHovered: (_) => {
                                 // Hover ONLY highlights — never moves or changes centered tile
                             }
