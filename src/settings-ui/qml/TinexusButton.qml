@@ -24,6 +24,17 @@ Rectangle {
     implicitWidth: Math.max(72, btnContent.implicitWidth + 24)
     implicitHeight: Math.round(28 * Math.max(1.0, Theme.fontScale * 0.92))
     radius: 6
+    activeFocusOnTab: root.enabled
+    Accessible.role: Accessible.Button
+    Accessible.name: root.text
+
+    function activate() {
+        if (root.enabled) root.clicked()
+    }
+
+    Keys.onReturnPressed: (event) => { root.activate(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { root.activate(); event.accepted = true }
+    Keys.onSpacePressed: (event) => { root.activate(); event.accepted = true }
 
     opacity: root.enabled ? 1.0 : 0.5
     scale: (root.enabled && btnArea.pressed) ? 0.96 : 1.0
@@ -43,11 +54,12 @@ Rectangle {
     }
 
     border.color: {
+        if (root.activeFocus) return root.acc.focus_ring
         if (root.primary) return root.acc.primary
         if (root.destructive) return root.pal.error
         return root.pal.borderHairline
     }
-    border.width: 1
+    border.width: root.activeFocus ? 2 : 1
 
     Behavior on color {
         ColorAnimation { duration: 100 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "FocusClearFilter.hpp"
 #include "SettingsBridge.hpp"
 #include <common/logger.hpp>
 #include <common/version.hpp>
@@ -250,6 +251,7 @@ int main(int argc, char* argv[]) {
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     mainWindowPtr = window;
     if (window) {
+        window->installEventFilter(new tinexus::settings_ui::FocusClearFilter(window));
         QObject::connect(&bridge, &tinexus::settings_ui::SettingsBridge::currentPageChanged,
                          window, [&bridge]() {
                              if (bridge.currentPage() == 3) {

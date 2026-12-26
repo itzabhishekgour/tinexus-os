@@ -88,8 +88,8 @@ ComboBox {
         implicitWidth: 150
         implicitHeight: 28
         color: root.down ? root.pal.pressedFill : (root.hovered ? root.pal.hoverFill : root.pal.inputBg)
-        border.color: root.pal.borderHairline
-        border.width: 1
+        border.color: root.visualFocus ? root.acc.focus_ring : root.pal.borderHairline
+        border.width: root.visualFocus ? 2 : 1
         radius: 6
 
         Behavior on color {

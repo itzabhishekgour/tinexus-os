@@ -6,10 +6,21 @@ import "../../common/qml"
 
 Rectangle {
     id: root
+    objectName: "sidebarRoot"
     width: 236
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
+    readonly property bool isSearching: root.searchText.trim().length > 0
+    readonly property int curPage: (typeof bridge !== "undefined") ? bridge.currentPage : 0
+    readonly property var searchMatches: (root.isSearching && typeof bridge !== "undefined") ? bridge.searchResults : []
+
+    readonly property color quietActiveBg: root.isDark ? Qt.rgba(1, 1, 1, 0.085) : "#FFFFFF"
+    readonly property color quietActiveBorder: root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.09)
+    readonly property color softFieldBg: root.isDark ? Qt.rgba(1, 1, 1, 0.055) : Qt.rgba(0, 0, 0, 0.045)
+    readonly property color softFieldBorder: root.isDark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+    readonly property color profileIdleBg: root.isDark ? Qt.rgba(1, 1, 1, 0.035) : Qt.rgba(1, 1, 1, 0.65)
+
     // Layer 1 (Base Panel): solid opaque gutter flush with left window frame
     color: root.pal.bgSidebar
 
@@ -24,457 +35,731 @@ Rectangle {
 
     property string searchText: ""
 
-    property var navItems: [
-        { name: "Network",            papirusIcon: "network-wireless",            fallbackIcon: "network-wireless-signal-excellent", page: 3 },
-        { name: "Bluetooth",          papirusIcon: "bluetooth",                   fallbackIcon: "bluetooth", page: 8 },
-        { name: "Sound",              papirusIcon: "preferences-desktop-sound",   fallbackIcon: "audio-volume-high", page: 1 },
-        { name: "Appearance",         papirusIcon: "preferences-desktop-theme",   fallbackIcon: "display-brightness", page: 2 },
-        { name: "RestInTray",         papirusIcon: "user-desktop",                fallbackIcon: "user-desktop", page: 10 },
-        { name: "Displays",           papirusIcon: "preferences-desktop-display", fallbackIcon: "monitor-27in-16x9", page: 0 },
-        { name: "Date & Time",        papirusIcon: "preferences-system-time",     fallbackIcon: "clock", page: 11 },
-        { name: "Battery & Power",    papirusIcon: "battery-full-charged",        fallbackIcon: "battery-level-100", page: 4 },
-        { name: "Users & Accounts",   papirusIcon: "system-users",                fallbackIcon: "system-users", page: 9 },
-        { name: "Keyboard",           papirusIcon: "preferences-desktop-keyboard",fallbackIcon: "input-keyboard", page: 5 },
-        { name: "Privacy & Security", papirusIcon: "preferences-system-privacy",  fallbackIcon: "polkit-shield-lock", page: 6 },
-        { name: "General",            papirusIcon: "preferences-system",          fallbackIcon: "preferences-system", page: 7 }
+    readonly property var navItems: [
+        { name: "Network",            icon: "network-wireless-signal-excellent", page: 3,  group: "CONNECTIVITY" },
+        { name: "Bluetooth",          icon: "bluetooth",                         page: 8,  group: "CONNECTIVITY" },
+        { name: "Sound",              icon: "audio-volume-high",                 page: 1,  group: "CONNECTIVITY" },
+        { name: "Appearance",         icon: "appearance-contrast",               page: 2,  group: "LOOK & DISPLAY" },
+        { name: "Displays",           icon: "video-display",                     page: 0,  group: "LOOK & DISPLAY" },
+        { name: "RestInTray",         icon: "view-app-grid",                     page: 10, group: "LOOK & DISPLAY" },
+        { name: "Battery & Power",    icon: "battery-level-100",                 page: 4,  group: "SYSTEM" },
+        { name: "Keyboard",           icon: "input-keyboard",                    page: 5,  group: "SYSTEM" },
+        { name: "Date & Time",        icon: "clock",                             page: 11, group: "SYSTEM" },
+        { name: "Privacy & Security", icon: "polkit-shield-lock",                page: 6,  group: "SYSTEM" },
+        { name: "Users & Accounts",   icon: "system-users",                      page: 9,  group: "SYSTEM" },
+        { name: "General",            icon: "preferences-system",                page: 7,  group: "SYSTEM" }
     ]
 
-    // Flush integrated sidebar layout (matching modern desktop OS sidebar)
-    Item {
-        id: sidebarContent
+    readonly property var visibleNavItems: {
+        if (typeof bridge !== "undefined") {
+            void(bridge.searchResults)
+        }
+        var q = root.searchText.trim().toLowerCase()
+        var out = []
+        var prevGroup = ""
+        for (var i = 0; i < root.navItems.length; ++i) {
+            var it = root.navItems[i]
+            var matched = !q
+            if (!matched) {
+                if (typeof bridge !== "undefined" && bridge.isPageMatching(it.page)) {
+                    matched = true
+                } else if (it.name.toLowerCase().indexOf(q) !== -1) {
+                    matched = true
+                }
+            }
+            if (matched) {
+                out.push({
+                    name: it.name,
+                    icon: it.icon,
+                    page: it.page,
+                    group: it.group,
+                    showGroupHeader: (!q && it.group !== prevGroup)
+                })
+                prevGroup = it.group
+            }
+        }
+        return out
+    }
+
+    function activateSearchResult() {
+        if (root.searchMatches.length > 0 && typeof bridge !== "undefined") {
+            bridge.selectPage(root.searchMatches[0].page)
+        } else if (root.visibleNavItems.length > 0 && typeof bridge !== "undefined") {
+            bridge.selectPage(root.visibleNavItems[0].page)
+        }
+    }
+
+    function focusSearch() {
+        searchInput.forceActiveFocus(Qt.ShortcutFocusReason)
+        searchInput.selectAll()
+    }
+
+    function clearSearchAndBlur() {
+        searchInput.text = ""
+        root.searchText = ""
+        if (typeof bridge !== "undefined") bridge.clearSearch()
+        blurSearch()
+    }
+
+    function blurSearch() {
+        const win = root.Window.window
+        if (win && win.activeFocusItem) {
+            win.activeFocusItem.focus = false
+        } else {
+            searchInput.focus = false
+        }
+    }
+
+    function ensureVisible(item) {
+        if (!item || !navScroll.contentItem) return
+        var flick = navScroll.contentItem
+        if (typeof flick.contentY !== "number" || typeof flick.height !== "number") return
+        var pos = item.mapToItem(navColumn, 0, 0)
+        var top = pos.y
+        var bottom = top + item.height
+        if (top < flick.contentY) {
+            flick.contentY = Math.max(0, top - 6)
+        } else if (bottom > flick.contentY + flick.height) {
+            flick.contentY = Math.min(Math.max(0, flick.contentHeight - flick.height), bottom - flick.height + 6)
+        }
+    }
+
+    function focusNavRow(idx) {
+        if (idx < 0 || idx >= navRepeater.count) return false
+        var entry = navRepeater.itemAt(idx)
+        if (!entry) return false
+        entry.focusRow()
+        return true
+    }
+
+    function focusSubRow(idx) {
+        if (idx < 0 || idx >= subRepeater.count) return false
+        var item = subRepeater.itemAt(idx)
+        if (!item) return false
+        item.forceActiveFocus(Qt.TabFocusReason)
+        root.ensureVisible(item)
+        return true
+    }
+
+    ColumnLayout {
         anchors.fill: parent
-        clip: true
+        anchors.topMargin: 12
+        anchors.bottomMargin: 8
+        anchors.leftMargin: 12
+        anchors.rightMargin: 13
+        spacing: 7
 
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.topMargin: 14
-            anchors.bottomMargin: 12
-            anchors.leftMargin: 14
-            anchors.rightMargin: 14
-            spacing: 10
+        // ── Top Header: Drag Area & App Title ────────────────────────────
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 22
+            Layout.leftMargin: 3
 
-            // ── Top Header: Drag Area & App Title ────────────────────────
-            Item {
-                Layout.fillWidth: true
-                height: 24
-                Layout.leftMargin: 2
-                Layout.bottomMargin: 2
-
-                MouseArea {
-                    anchors.fill: parent
-                    onPressed: {
-                        var win = root.Window.window
-                        if (win && typeof win.startSystemMove === "function") {
-                            win.startSystemMove()
-                        }
+            MouseArea {
+                anchors.fill: parent
+                onPressed: {
+                    var win = root.Window.window
+                    if (win && typeof win.startSystemMove === "function") {
+                        win.startSystemMove()
                     }
-                }
-
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 8
-
-                    Image {
-                        width: 20
-                        height: 20
-                        source: "image://tinexus/tinexus-settings"
-                        sourceSize: Qt.size(20, 20)
-                        fillMode: Image.PreserveAspectFit
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    Text {
-                        text: "Settings"
-                        color: root.pal.textPrimary
-                        font.family: "Inter"
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    Item { Layout.fillWidth: true }
                 }
             }
 
-            // ── Search Bar ───────────────────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                height: 32
-                radius: 8
-                color: root.pal.inputBg
-                border.color: searchInput.activeFocus
-                              ? root.acc.focus_ring
-                              : root.pal.borderHairline
-                border.width: searchInput.activeFocus ? 2 : 1
+            RowLayout {
+                anchors.fill: parent
+                spacing: 7
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 9
-                    anchors.rightMargin: 9
-                    spacing: 7
+                Image {
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 18
+                    source: "image://tinexus/tinexus-settings"
+                    sourceSize: Qt.size(18, 18)
+                    fillMode: Image.PreserveAspectFit
+                    Layout.alignment: Qt.AlignVCenter
+                    Accessible.ignored: true
+                }
 
-                    Image {
-                        Layout.preferredWidth: 13
-                        Layout.preferredHeight: 13
-                        Layout.alignment: Qt.AlignVCenter
-                        sourceSize.width: 13
-                        sourceSize.height: 13
-                        source: "image://tinexus/edit-find-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
-                        fillMode: Image.PreserveAspectFit
-                        opacity: searchInput.activeFocus ? 1.0 : 0.78
+                Text {
+                    text: qsTr("Settings")
+                    color: root.pal.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Item { Layout.fillWidth: true }
+            }
+        }
+
+        // ── Quiet Search Bar ─────────────────────────────────────────────
+        Rectangle {
+            id: searchBox
+            objectName: "sidebarSearchBox"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 30
+            radius: 7
+            color: searchInput.activeFocus ? root.pal.inputBg : root.softFieldBg
+            border.color: searchInput.activeFocus ? root.acc.focus_ring : root.softFieldBorder
+            border.width: searchInput.activeFocus ? 2 : 1
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.IBeamCursor
+                onClicked: searchInput.forceActiveFocus(Qt.MouseFocusReason)
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 9
+                anchors.rightMargin: 8
+                spacing: 6
+
+                Image {
+                    Layout.preferredWidth: 13
+                    Layout.preferredHeight: 13
+                    Layout.alignment: Qt.AlignVCenter
+                    sourceSize: Qt.size(13, 13)
+                    source: "image://tinexus/edit-find-symbolic?color=" + encodeURIComponent(
+                                searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
+                    fillMode: Image.PreserveAspectFit
+                    opacity: searchInput.activeFocus ? 1.0 : 0.78
+                    Accessible.ignored: true
+                }
+
+                TextInput {
+                    id: searchInput
+                    objectName: "sidebarSearchInput"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    verticalAlignment: TextInput.AlignVCenter
+                    font.family: "Inter"
+                    font.pixelSize: 12
+                    color: root.pal.textPrimary
+                    selectByMouse: true
+                    activeFocusOnTab: true
+                    clip: true
+                    Accessible.role: Accessible.EditableText
+                    Accessible.name: qsTr("Search settings")
+
+                    onTextChanged: {
+                        if (typeof bridge !== "undefined") {
+                            bridge.setSearchQuery(text)
+                        }
+                        root.searchText = text
                     }
 
-                    TextInput {
-                        id: searchInput
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        verticalAlignment: TextInput.AlignVCenter
-                        font.pixelSize: 12
-                        color: root.pal.textPrimary
-                        selectByMouse: true
-                        clip: true
-                        onTextChanged: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.setSearchQuery(text)
-                            }
-                            root.searchText = text
-                        }
-                        Keys.onEscapePressed: {
+                    Keys.onEscapePressed: (event) => {
+                        if (text.length > 0) {
                             text = ""
-                            if (typeof bridge !== "undefined") bridge.clearSearch()
                             root.searchText = ""
+                            if (typeof bridge !== "undefined") bridge.clearSearch()
+                        } else {
+                            root.blurSearch()
                         }
-                        Keys.onReturnPressed: {
-                            if (typeof bridge !== "undefined" && bridge.searchResults.length > 0) {
-                                bridge.selectPage(bridge.searchResults[0].page)
-                            }
-                        }
+                        event.accepted = true
+                    }
 
-                        Text {
-                            anchors.fill: parent
-                            text: "Search Settings"
-                            color: root.pal.textSecondary
-                            font.pixelSize: 12
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                            visible: !searchInput.text && !searchInput.activeFocus
+                    Keys.onDownPressed: (event) => {
+                        if (root.isSearching) {
+                            if (!root.focusNavRow(0)) {
+                                root.focusSubRow(0)
+                            }
+                        } else if (profileCard.visible) {
+                            profileCard.forceActiveFocus(Qt.TabFocusReason)
+                        } else {
+                            root.focusNavRow(0)
                         }
+                        event.accepted = true
+                    }
+
+                    Keys.onReturnPressed: (event) => {
+                        root.activateSearchResult()
+                        event.accepted = true
+                    }
+
+                    Keys.onEnterPressed: (event) => {
+                        root.activateSearchResult()
+                        event.accepted = true
                     }
 
                     Text {
-                        text: "×"
+                        anchors.fill: parent
+                        text: qsTr("Search settings")
                         color: root.pal.textSecondary
-                        font.pixelSize: 13
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        visible: !searchInput.text && !searchInput.activeFocus
+                        opacity: 0.85
+                    }
+                }
+
+                Rectangle {
+                    visible: !searchInput.text && !searchInput.activeFocus
+                    Layout.preferredHeight: 18
+                    Layout.preferredWidth: hintLabel.implicitWidth + 8
+                    radius: 4
+                    color: root.isDark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.05)
+                    border.color: root.softFieldBorder
+                    border.width: 1
+
+                    Text {
+                        id: hintLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Ctrl+F")
+                        color: root.pal.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 9
+                        font.weight: Font.Medium
+                    }
+                }
+
+                Item {
+                    id: clearBtn
+                    objectName: "sidebarSearchClear"
+                    visible: searchInput.text.length > 0
+                    Layout.preferredWidth: 16
+                    Layout.preferredHeight: 16
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Clear search")
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: clearArea.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
+                        font.pixelSize: 14
                         font.bold: true
-                        visible: searchInput.text.length > 0
+                    }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                searchInput.text = ""
-                                root.searchText = ""
-                                if (typeof bridge !== "undefined") bridge.clearSearch()
-                            }
+                    MouseArea {
+                        id: clearArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            searchInput.text = ""
+                            root.searchText = ""
+                            if (typeof bridge !== "undefined") bridge.clearSearch()
+                            searchInput.forceActiveFocus(Qt.MouseFocusReason)
                         }
                     }
                 }
             }
+        }
 
-            // ── Real User Profile Card ───────────────────────────────────
-            Rectangle {
-                Layout.fillWidth: true
-                height: 48
-                radius: 8
-                color: profileArea.containsMouse ? root.pal.hoverFill : "transparent"
+        // ── Compact Profile Card ─────────────────────────────────────────
+        Rectangle {
+            id: profileCard
+            objectName: "sidebarProfileCard"
+            visible: !root.isSearching
+            Layout.fillWidth: true
+            Layout.preferredHeight: 42
+            radius: 8
+            activeFocusOnTab: visible
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Users and Accounts")
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 6
-                    spacing: 9
+            readonly property bool isSelected: root.curPage === 9
 
-                    Rectangle {
-                        width: 32
-                        height: 32
-                        radius: 16
-                        color: root.acc.primary
-                        border.color: root.pal.borderSubtle
-                        border.width: 1
+            color: profileArea.pressed
+                   ? root.pal.pressedFill
+                   : (profileCard.isSelected
+                      ? root.quietActiveBg
+                      : (profileArea.containsMouse ? root.pal.hoverFill : root.profileIdleBg))
+            border.color: profileCard.activeFocus
+                          ? root.acc.focus_ring
+                          : (profileCard.isSelected ? root.quietActiveBorder : root.softFieldBorder)
+            border.width: profileCard.activeFocus ? 2 : 1
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: typeof bridge !== "undefined" ? bridge.userInitials : "TX"
-                            color: root.acc.btn_text
-                            font.pixelSize: 11
-                            font.bold: true
-                        }
-                    }
-
-                    ColumnLayout {
-                        spacing: 1
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: typeof bridge !== "undefined"
-                                  ? ((bridge.currentUserRealName.length > 0 && bridge.currentUserRealName !== bridge.currentUserName)
-                                     ? bridge.currentUserRealName
-                                     : bridge.currentUserName)
-                                  : "tinexus"
-                            color: root.pal.textPrimary
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            text: "Local Account"
-                            color: root.pal.textSecondary
-                            font.pixelSize: 11
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
-                }
-
-                MouseArea {
-                    id: profileArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (typeof bridge !== "undefined") bridge.selectPage(9) // Users & Accounts
-                }
+            Behavior on color {
+                ColorAnimation { duration: 110; easing.type: Easing.OutCubic }
             }
 
-            // Hairline Divider
-            Rectangle {
-                Layout.fillWidth: true
-                height: 1
-                color: root.pal.borderSubtle
-            }
+            Keys.onUpPressed: (event) => { searchInput.forceActiveFocus(Qt.TabFocusReason); event.accepted = true }
+            Keys.onDownPressed: (event) => { root.focusNavRow(0); event.accepted = true }
+            Keys.onReturnPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(9); event.accepted = true }
+            Keys.onEnterPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(9); event.accepted = true }
+            Keys.onSpacePressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(9); event.accepted = true }
+            Keys.onEscapePressed: (event) => { root.blurSearch(); event.accepted = true }
 
-            // ── Navigation Categories List with Papirus Icons ────────────
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                contentWidth: availableWidth
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
+
+                Rectangle {
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    radius: 14
+                    color: root.acc.primary
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: typeof bridge !== "undefined" ? bridge.userInitials : "TX"
+                        color: root.acc.btn_text
+                        font.family: "Inter"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                }
 
                 ColumnLayout {
-                    width: parent.width
                     spacing: 0
+                    Layout.fillWidth: true
 
                     Text {
-                        text: root.searchText.trim() ? "MATCHING CATEGORIES" : ""
-                        color: root.acc.primary
-                        font.pixelSize: 10
+                        text: typeof bridge !== "undefined"
+                              ? ((bridge.currentUserRealName.length > 0 && bridge.currentUserRealName !== bridge.currentUserName)
+                                 ? bridge.currentUserRealName
+                                 : bridge.currentUserName)
+                              : "tinexus"
+                        color: root.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 12
                         font.weight: Font.DemiBold
-                        visible: root.searchText.trim().length > 0
-                        Layout.leftMargin: 6
-                        Layout.topMargin: 2
-                        Layout.bottomMargin: 4
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
                     }
 
-                    Repeater {
-                        id: navRepeater
-                        model: {
-                            if (typeof bridge !== "undefined") {
-                                void(bridge.searchResults)
-                            }
-                            if (!root.searchText.trim()) return root.navItems
-                            var filtered = []
-                            for (var i = 0; i < root.navItems.length; ++i) {
-                                var it = root.navItems[i]
-                                if (typeof bridge !== "undefined" && bridge.isPageMatching(it.page)) {
-                                    filtered.push(it)
-                                } else if (it.name.toLowerCase().indexOf(root.searchText.toLowerCase()) !== -1) {
-                                    filtered.push(it)
-                                }
-                            }
-                            return filtered
-                        }
-
-                        delegate: Item {
-                            id: navRowWrap
-                            Layout.fillWidth: true
-                            implicitHeight: 31
-                            height: 31
-
-                            readonly property bool isSelected: typeof bridge !== "undefined" && bridge.currentPage === modelData.page
-                            readonly property int curPage: typeof bridge !== "undefined" ? bridge.currentPage : -1
-                            readonly property bool nextIsSelected: (index + 1 < navRepeater.count) && (navRepeater.model[index + 1].page === curPage)
-
-                            Rectangle {
-                                id: itemDelegate
-                                anchors.fill: parent
-                                anchors.bottomMargin: 1
-                                radius: 7
-
-                                color: navRowWrap.isSelected
-                                       ? root.acc.primary
-                                       : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
-
-                                Behavior on color {
-                                    ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 8
-                                    anchors.rightMargin: 8
-                                    spacing: 9
-
-                                    Image {
-                                        id: navIcon
-                                        width: 19
-                                        height: 19
-                                        property bool triedFallback: false
-                                        source: "image://tinexus/" + modelData.papirusIcon
-                                        sourceSize: Qt.size(19, 19)
-                                        fillMode: Image.PreserveAspectFit
-                                        onStatusChanged: {
-                                            if (status === Image.Error && !triedFallback && modelData.fallbackIcon) {
-                                                triedFallback = true
-                                                source = "image://tinexus/" + modelData.fallbackIcon + "-symbolic?color=" + encodeURIComponent(navRowWrap.isSelected ? root.acc.btn_text : root.pal.textSecondary)
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: modelData.name
-                                        color: navRowWrap.isSelected ? root.acc.btn_text : root.pal.textPrimary
-                                        font.family: "Inter"
-                                        font.pixelSize: Theme.sp(13)
-                                        font.weight: navRowWrap.isSelected ? Font.DemiBold : Font.Normal
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Rectangle {
-                                        width: 16
-                                        height: 16
-                                        radius: 8
-                                        color: root.pal.error
-                                        visible: modelData.page === 6 && typeof bridge !== "undefined" && bridge.unverifiedAppsCount > 0
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: typeof bridge !== "undefined" ? bridge.unverifiedAppsCount : ""
-                                            color: "#ffffff"
-                                            font.pixelSize: 10
-                                            font.bold: true
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: itemArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (typeof bridge !== "undefined") bridge.selectPage(modelData.page)
-                                }
-                            }
-
-                            // Subtle inset hairline divider separating sidebar tabs
-                            Rectangle {
-                                visible: (index < navRepeater.count - 1) && !navRowWrap.isSelected && !navRowWrap.nextIsSelected
-                                anchors.left: parent.left
-                                anchors.leftMargin: 36
-                                anchors.right: parent.right
-                                anchors.rightMargin: 8
-                                anchors.bottom: parent.bottom
-                                height: 1
-                                color: root.pal.borderSubtle
-                            }
-                        }
-                    }
-
-                    // Sub-Setting Matches Section when searching
                     Text {
-                        text: (root.searchText.trim() && typeof bridge !== "undefined" && bridge.searchResults.length > 0) ? "MATCHED SETTINGS" : ""
+                        text: qsTr("Local Account")
                         color: root.pal.textSecondary
+                        font.family: "Inter"
                         font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                        visible: text.length > 0
-                        Layout.leftMargin: 6
-                        Layout.topMargin: 8
-                        Layout.bottomMargin: 2
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
                     }
+                }
 
-                    Repeater {
-                        model: (root.searchText.trim() && typeof bridge !== "undefined") ? bridge.searchResults : []
+                Image {
+                    Layout.preferredWidth: 11
+                    Layout.preferredHeight: 11
+                    sourceSize: Qt.size(11, 11)
+                    source: "image://tinexus/go-next-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    fillMode: Image.PreserveAspectFit
+                    opacity: 0.65
+                    Accessible.ignored: true
+                }
+            }
 
-                        delegate: Rectangle {
+            MouseArea {
+                id: profileArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: if (typeof bridge !== "undefined") bridge.selectPage(9)
+            }
+        }
+
+        // ── Quiet Minimal Navigation List ────────────────────────────────
+        ScrollView {
+            id: navScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout {
+                id: navColumn
+                width: navScroll.availableWidth
+                spacing: 0
+
+                Text {
+                    text: qsTr("MATCHING CATEGORIES")
+                    color: root.acc.primary
+                    font.family: "Inter"
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.7
+                    visible: root.isSearching && navRepeater.count > 0
+                    Layout.leftMargin: 8
+                    Layout.topMargin: 2
+                    Layout.bottomMargin: 3
+                }
+
+                Repeater {
+                    id: navRepeater
+                    model: root.visibleNavItems
+
+                    delegate: ColumnLayout {
+                        id: navEntry
+                        required property var modelData
+                        required property int index
+
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        function focusRow() {
+                            rowBox.forceActiveFocus(Qt.TabFocusReason)
+                            root.ensureVisible(rowBox)
+                        }
+
+                        Text {
+                            visible: navEntry.modelData.showGroupHeader
+                            text: navEntry.modelData.group
+                            color: root.pal.textSecondary
+                            font.family: "Inter"
+                            font.pixelSize: 9
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.7
+                            opacity: 0.75
                             Layout.fillWidth: true
-                            height: 40
-                            radius: 8
-                            color: subArea.pressed ? root.pal.pressedFill : (subArea.containsMouse ? root.pal.hoverFill : "transparent")
-                            Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Layout.leftMargin: 9
+                            Layout.topMargin: navEntry.index === 0 ? 1 : 7
+                            Layout.bottomMargin: 3
+                        }
+
+                        Rectangle {
+                            id: rowBox
+                            objectName: "sidebarNavBtn_" + navEntry.modelData.page
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 27
+                            Layout.bottomMargin: 1
+                            radius: 7
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: navEntry.modelData.name
+
+                            readonly property bool isSelected: root.curPage === navEntry.modelData.page
+
+                            color: rowBox.isSelected
+                                   ? root.quietActiveBg
+                                   : (itemArea.pressed ? root.pal.pressedFill : (itemArea.containsMouse ? root.pal.hoverFill : "transparent"))
+                            border.color: rowBox.activeFocus
+                                          ? root.acc.focus_ring
+                                          : (rowBox.isSelected ? root.quietActiveBorder : "transparent")
+                            border.width: rowBox.activeFocus ? 2 : (rowBox.isSelected ? 1 : 0)
+
+                            Behavior on color {
+                                ColorAnimation { duration: 110; easing.type: Easing.OutCubic }
+                            }
+
+                            onActiveFocusChanged: {
+                                if (activeFocus) root.ensureVisible(rowBox)
+                            }
+
+                            Keys.onUpPressed: (event) => {
+                                if (navEntry.index > 0) {
+                                    root.focusNavRow(navEntry.index - 1)
+                                } else if (!root.isSearching && profileCard.visible) {
+                                    profileCard.forceActiveFocus(Qt.TabFocusReason)
+                                } else {
+                                    searchInput.forceActiveFocus(Qt.TabFocusReason)
+                                }
+                                event.accepted = true
+                            }
+                            Keys.onDownPressed: (event) => {
+                                if (navEntry.index + 1 < navRepeater.count) {
+                                    root.focusNavRow(navEntry.index + 1)
+                                } else if (root.isSearching && subRepeater.count > 0) {
+                                    root.focusSubRow(0)
+                                }
+                                event.accepted = true
+                            }
+                            Keys.onReturnPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(navEntry.modelData.page); event.accepted = true }
+                            Keys.onEnterPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(navEntry.modelData.page); event.accepted = true }
+                            Keys.onSpacePressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(navEntry.modelData.page); event.accepted = true }
+                            Keys.onEscapePressed: (event) => {
+                                if (root.isSearching) {
+                                    root.clearSearchAndBlur()
+                                } else {
+                                    root.blurSearch()
+                                }
+                                event.accepted = true
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
+                                anchors.leftMargin: 9
                                 anchors.rightMargin: 8
-                                spacing: 8
+                                spacing: 9
 
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-
-                                    Text {
-                                        text: modelData.title
-                                        color: root.pal.textPrimary
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-
-                                    Text {
-                                        text: modelData.subtitle
-                                        color: root.pal.textSecondary
-                                        font.pixelSize: 10
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
+                                Image {
+                                    Layout.preferredWidth: 15
+                                    Layout.preferredHeight: 15
+                                    sourceSize: Qt.size(15, 15)
+                                    source: "image://tinexus/" + navEntry.modelData.icon + "-symbolic?color=" + encodeURIComponent(
+                                                rowBox.isSelected ? root.acc.primary : root.pal.textSecondary)
+                                    fillMode: Image.PreserveAspectFit
+                                    Accessible.ignored: true
                                 }
 
                                 Text {
-                                    text: "›"
-                                    color: root.pal.textSecondary
-                                    font.pixelSize: 14
+                                    text: navEntry.modelData.name
+                                    color: root.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: Theme.sp(12)
+                                    font.weight: rowBox.isSelected ? Font.DemiBold : Font.Normal
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: 17
+                                    Layout.preferredHeight: 17
+                                    radius: 9
+                                    color: root.pal.error
+                                    visible: navEntry.modelData.page === 6 && typeof bridge !== "undefined" && bridge.unverifiedAppsCount > 0
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: typeof bridge !== "undefined" ? String(bridge.unverifiedAppsCount) : ""
+                                        color: "#ffffff"
+                                        font.family: "Inter"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                    }
                                 }
                             }
 
                             MouseArea {
-                                id: subArea
+                                id: itemArea
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.selectPage(modelData.page)
+                                onClicked: if (typeof bridge !== "undefined") bridge.selectPage(navEntry.modelData.page)
                             }
                         }
                     }
+                }
 
-                    Text {
-                        text: "No settings matching \"" + root.searchText + "\""
-                        color: root.pal.textSecondary
-                        font.pixelSize: 11
-                        visible: root.searchText.trim().length > 0 && typeof bridge !== "undefined" && bridge.searchResults.length === 0
-                        Layout.leftMargin: 10
-                        Layout.topMargin: 12
+                // Sub-Setting Matches Section when searching
+                Text {
+                    text: qsTr("MATCHED SETTINGS")
+                    color: root.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 9
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.7
+                    visible: root.isSearching && subRepeater.count > 0
+                    Layout.leftMargin: 8
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 3
+                }
+
+                Repeater {
+                    id: subRepeater
+                    model: root.searchMatches
+
+                    delegate: Rectangle {
+                        id: subRow
+                        required property var modelData
+                        required property int index
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 40
+                        radius: 7
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: subRow.modelData.title
+
+                        color: subArea.pressed
+                               ? root.pal.pressedFill
+                               : (subArea.containsMouse ? root.pal.hoverFill : "transparent")
+                        border.color: subRow.activeFocus ? root.acc.focus_ring : "transparent"
+                        border.width: subRow.activeFocus ? 2 : 0
+
+                        Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
+
+                        onActiveFocusChanged: {
+                            if (activeFocus) root.ensureVisible(subRow)
+                        }
+
+                        Keys.onUpPressed: (event) => {
+                            if (subRow.index > 0) {
+                                root.focusSubRow(subRow.index - 1)
+                            } else if (navRepeater.count > 0) {
+                                root.focusNavRow(navRepeater.count - 1)
+                            } else {
+                                searchInput.forceActiveFocus(Qt.TabFocusReason)
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onDownPressed: (event) => {
+                            if (subRow.index + 1 < subRepeater.count) {
+                                root.focusSubRow(subRow.index + 1)
+                            }
+                            event.accepted = true
+                        }
+                        Keys.onReturnPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(subRow.modelData.page); event.accepted = true }
+                        Keys.onEnterPressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(subRow.modelData.page); event.accepted = true }
+                        Keys.onSpacePressed: (event) => { if (typeof bridge !== "undefined") bridge.selectPage(subRow.modelData.page); event.accepted = true }
+                        Keys.onEscapePressed: (event) => { root.clearSearchAndBlur(); event.accepted = true }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 9
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Text {
+                                    text: subRow.modelData.title
+                                    color: root.pal.textPrimary
+                                    font.family: "Inter"
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: subRow.modelData.subtitle
+                                    color: root.pal.textSecondary
+                                    font.family: "Inter"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            Text {
+                                text: "›"
+                                color: root.pal.textSecondary
+                                font.pixelSize: 14
+                            }
+                        }
+
+                        MouseArea {
+                            id: subArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.selectPage(subRow.modelData.page)
+                        }
                     }
                 }
-            }
 
-            Text {
-                Layout.alignment: Qt.AlignHCenter
-                text: "Tinexus Settings v" + ((typeof bridge !== "undefined" && bridge.appVersion && bridge.appVersion.length > 0) ? bridge.appVersion : "0.1.0")
-                color: root.pal.textSecondary
-                font.pixelSize: Theme.sp(11)
+                Text {
+                    text: qsTr("No settings matching \"%1\"").arg(root.searchText)
+                    color: root.pal.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                    visible: root.isSearching && navRepeater.count === 0 && subRepeater.count === 0
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 9
+                    Layout.rightMargin: 9
+                    Layout.topMargin: 12
+                }
             }
+        }
+
+        Text {
+            Layout.alignment: Qt.AlignHCenter
+            text: qsTr("Tinexus Settings v%1").arg(
+                      (typeof bridge !== "undefined" && bridge.appVersion && bridge.appVersion.length > 0)
+                      ? bridge.appVersion : "0.1.0")
+            color: root.pal.textSecondary
+            font.family: "Inter"
+            font.pixelSize: Theme.sp(10)
+            opacity: 0.72
         }
     }
 }

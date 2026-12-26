@@ -120,6 +120,14 @@ ApplicationWindow {
         }
     }
 
+    // ── Keyboard Shortcuts ─────────────────────────────────────────────────
+    Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: !window.reportOpen && !wifiModal.open && !wallpaperPickerModal.open &&
+                 (typeof bridge === "undefined" || !bridge.recordingShortcutAction || bridge.recordingShortcutAction.length === 0)
+        onActivated: sidebar.focusSearch()
+    }
+
     // ── Main Rounded Window Frame ──────────────────────────────────────────
     RoundedWindowFrame {
         cornerRadius: 12
@@ -177,12 +185,22 @@ ApplicationWindow {
                                 spacing: 4
 
                                 Rectangle {
+                                    id: backBtn
                                     width: 24
                                     height: 24
                                     radius: 6
+                                    activeFocusOnTab: window.historyIndex > 0
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: qsTr("Back")
                                     color: backArea.pressed ? window.pal.pressedFill : (backArea.containsMouse ? window.pal.hoverFill : "transparent")
+                                    border.color: backBtn.activeFocus ? window.acc.focus_ring : "transparent"
+                                    border.width: backBtn.activeFocus ? 2 : 0
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                     opacity: window.historyIndex > 0 ? 1.0 : 0.45
+
+                                    Keys.onReturnPressed: (event) => { window.goBack(); event.accepted = true }
+                                    Keys.onEnterPressed: (event) => { window.goBack(); event.accepted = true }
+                                    Keys.onSpacePressed: (event) => { window.goBack(); event.accepted = true }
 
                                     Image {
                                         anchors.centerIn: parent
@@ -191,6 +209,7 @@ ApplicationWindow {
                                         sourceSize: Qt.size(12, 12)
                                         source: "image://tinexus/go-previous-symbolic?color=" + encodeURIComponent(window.pal.textPrimary)
                                         fillMode: Image.PreserveAspectFit
+                                        Accessible.ignored: true
                                     }
 
                                     MouseArea {
@@ -203,12 +222,22 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    id: fwdBtn
                                     width: 24
                                     height: 24
                                     radius: 6
+                                    activeFocusOnTab: window.historyIndex < window.navHistory.length - 1
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: qsTr("Forward")
                                     color: fwdArea.pressed ? window.pal.pressedFill : (fwdArea.containsMouse ? window.pal.hoverFill : "transparent")
+                                    border.color: fwdBtn.activeFocus ? window.acc.focus_ring : "transparent"
+                                    border.width: fwdBtn.activeFocus ? 2 : 0
                                     Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                                     opacity: window.historyIndex < window.navHistory.length - 1 ? 1.0 : 0.38
+
+                                    Keys.onReturnPressed: (event) => { window.goForward(); event.accepted = true }
+                                    Keys.onEnterPressed: (event) => { window.goForward(); event.accepted = true }
+                                    Keys.onSpacePressed: (event) => { window.goForward(); event.accepted = true }
 
                                     Image {
                                         anchors.centerIn: parent
@@ -217,6 +246,7 @@ ApplicationWindow {
                                         sourceSize: Qt.size(12, 12)
                                         source: "image://tinexus/go-next-symbolic?color=" + encodeURIComponent(window.pal.textPrimary)
                                         fillMode: Image.PreserveAspectFit
+                                        Accessible.ignored: true
                                     }
 
                                     MouseArea {
