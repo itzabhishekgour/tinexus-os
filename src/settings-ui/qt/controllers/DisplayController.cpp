@@ -413,11 +413,12 @@ void DisplayController::parseOutputsTelemetry() {
         }
     }
     if (m_outputs.size() <= 1) {
-        m_projectionMode = 0;
+        m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
     } else if (parsedProjection >= 0) {
-        m_projectionMode = parsedProjection;
+        m_projectionMode = static_cast<int>(
+            tinexus::ipcd::protocol::normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(parsedProjection, 0, 3))));
     } else {
-        m_projectionMode = 0;
+        m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
     }
     m_selectedDisplayIndex = chosenIdx;
     applySelectedOutput(false);
@@ -515,7 +516,7 @@ void DisplayController::setSingleDisplayOnly(int index) {
             m_outputs[i].y = 0;
         }
     }
-    m_projectionMode = 2;
+    m_projectionMode = static_cast<int>(tinexus::ipcd::protocol::DisplayProjectionMode::Single);
     m_selectedDisplayIndex = index;
     applySelectedOutput(true);
     applyFullLayout(true);
@@ -574,7 +575,8 @@ void DisplayController::applyFullLayout(bool requireConfirm) {
     msg.hdr.version = TINEXUS_IPC_VERSION_1;
     msg.hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_LAYOUT_APPLY);
     msg.hdr.payload_len = sizeof(DisplayLayoutApplyPayload);
-    msg.pld.projection_mode = static_cast<uint8_t>(std::clamp(m_projectionMode, 0, 3));
+    msg.pld.projection_mode = static_cast<uint8_t>(
+        tinexus::ipcd::protocol::normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(m_projectionMode, 0, 3))));
     msg.pld.require_confirm = requireConfirm ? 1 : 0;
 
     uint8_t cnt = 0;
@@ -654,39 +656,43 @@ void DisplayController::identifyDisplays() {
 }
 
 void DisplayController::setProjectionMode(int mode) {
+    using namespace tinexus::ipcd::protocol;
     if (m_outputs.size() < 2) {
-        if (m_projectionMode != 0) {
-            m_projectionMode = 0;
+        if (m_projectionMode != static_cast<int>(DisplayProjectionMode::Extend)) {
+            m_projectionMode = static_cast<int>(DisplayProjectionMode::Extend);
             emit displayHardwareChanged();
         }
         return;
     }
-    mode = std::clamp(mode, 0, 3);
-    if (m_projectionMode == mode) return;
+    bool wasLegacyBuiltIn = false;
+    const DisplayProjectionMode normMode =
+        normalize_projection_mode_value(static_cast<uint8_t>(std::clamp(mode, 0, 3)), &wasLegacyBuiltIn);
+    mode = static_cast<int>(normMode);
+    if (!wasLegacyBuiltIn && m_projectionMode == mode) return;
 
     m_projectionMode = mode;
 
-    QString prefExternal;
-    if (m_isExternalSelected && !m_connectorName.isEmpty()) {
-        prefExternal = m_connectorName;
-    } else {
-        for (const auto& o : m_outputs) {
-            if (!o.isBuiltIn) {
-                prefExternal = o.connector;
-                break;
+    QString targetConnector;
+    if (normMode == DisplayProjectionMode::Single) {
+        if (wasLegacyBuiltIn) {
+            for (const auto& o : m_outputs) {
+                if (o.isBuiltIn) { targetConnector = o.connector; break; }
             }
-        }
-        if (prefExternal.isEmpty() && m_outputs.size() >= 2) {
-            prefExternal = m_outputs[1].connector;
+            if (targetConnector.isEmpty() && !m_outputs.empty()) {
+                targetConnector = m_outputs.front().connector;
+            }
+        } else if (m_selectedDisplayIndex >= 0 && m_selectedDisplayIndex < static_cast<int>(m_outputs.size())) {
+            targetConnector = m_outputs[static_cast<size_t>(m_selectedDisplayIndex)].connector;
+        } else if (!m_outputs.empty()) {
+            targetConnector = m_outputs.front().connector;
         }
     }
 
     for (size_t i = 0; i < m_outputs.size(); ++i) {
         auto& o = m_outputs[i];
-        if (mode == 2) {
-            o.enabled = !o.isBuiltIn && (prefExternal.isEmpty() || o.connector == prefExternal);
-        } else if (mode == 3) {
-            o.enabled = o.isBuiltIn || (m_outputs.front().isBuiltIn ? false : i == 0);
+        if (normMode == DisplayProjectionMode::Single) {
+            o.enabled = (o.connector == targetConnector);
+            o.isPrimary = o.enabled;
         } else {
             o.enabled = true;
         }
@@ -704,7 +710,6 @@ void DisplayController::setProjectionMode(int mode) {
     }
     applySelectedOutput(true);
 
-    using namespace tinexus::ipcd::protocol;
     struct {
         Header hdr;
         DisplayProjectionPayload pld;
@@ -713,9 +718,9 @@ void DisplayController::setProjectionMode(int mode) {
     msg.hdr.version = TINEXUS_IPC_VERSION_1;
     msg.hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::DISPLAY_SET_PROJECTION);
     msg.hdr.payload_len = sizeof(DisplayProjectionPayload);
-    msg.pld.mode = static_cast<uint8_t>(mode);
-    if (!prefExternal.isEmpty()) {
-        std::strncpy(msg.pld.preferred_external, prefExternal.toStdString().c_str(),
+    msg.pld.mode = static_cast<uint8_t>(normMode);
+    if (!targetConnector.isEmpty()) {
+        std::strncpy(msg.pld.preferred_external, targetConnector.toStdString().c_str(),
                      sizeof(msg.pld.preferred_external) - 1);
     }
 
@@ -729,10 +734,9 @@ void DisplayController::setProjectionMode(int mode) {
     static constexpr const char* kModeToast[] = {
         "Displays set to Extend",
         "Displays set to Mirror",
-        "Using second screen only",
-        "Using built-in screen only"
+        "Using single screen only"
     };
-    emit toastRequested(QString::fromLatin1(kModeToast[mode]), false);
+    emit toastRequested(QString::fromLatin1(kModeToast[static_cast<size_t>(normMode)]), false);
     QTimer::singleShot(260, this, &DisplayController::refreshHardware);
 }
 

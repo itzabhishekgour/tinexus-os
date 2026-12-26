@@ -2,6 +2,7 @@
 #ifndef TINEXUS_COMP_DISPLAY_CONFIG_STORE_HPP
 #define TINEXUS_COMP_DISPLAY_CONFIG_STORE_HPP
 
+#include "ipcd/protocol/display_protocol.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,7 +34,7 @@ struct OutputProfileEntry {
 
 struct DisplayLayoutProfile {
     std::string profile_key; // Sorted canonical key of connected display IDs
-    uint8_t projection_mode{0}; // 0=Extend, 1=Mirror, 2=Single
+    uint8_t projection_mode{static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend)};
     std::vector<OutputProfileEntry> entries;
 };
 
@@ -64,6 +65,11 @@ public:
 
     // Enforces: at least one entry enabled, and exactly one enabled entry marked primary.
     static void ensure_safe_layout(std::vector<OutputProfileEntry>& entries) noexcept;
+
+    // Normalizes projection_mode to the canonical DisplayProjectionMode (0=Extend, 1=Mirror, 2=Single),
+    // migrating legacy value 3 (BuiltInOnly) to Single with the built-in/primary entry enabled, and
+    // ensuring at least one output remains enabled.
+    static void normalize_profile_projection(DisplayLayoutProfile& profile) noexcept;
 
     static LegacyDisplaySettings load_legacy_settings(const std::string& settings_path);
 

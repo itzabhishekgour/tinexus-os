@@ -126,6 +126,7 @@ add_executable(unit_test_display_config_store
 
 target_include_directories(unit_test_display_config_store PRIVATE
     ${CMAKE_SOURCE_DIR}/src/comp/output/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 target_link_libraries(unit_test_display_config_store PRIVATE

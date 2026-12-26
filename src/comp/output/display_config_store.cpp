@@ -194,6 +194,73 @@ void DisplayConfigStore::ensure_safe_layout(std::vector<OutputProfileEntry>& ent
     }
 }
 
+void DisplayConfigStore::normalize_profile_projection(DisplayLayoutProfile& profile) noexcept {
+    using tinexus::ipcd::protocol::DisplayProjectionMode;
+    bool was_legacy_builtin = false;
+    const DisplayProjectionMode mode =
+        tinexus::ipcd::protocol::normalize_projection_mode_value(profile.projection_mode, &was_legacy_builtin);
+    profile.projection_mode = static_cast<uint8_t>(mode);
+
+    auto& entries = profile.entries;
+    if (entries.empty()) {
+        return;
+    }
+
+    auto is_builtin_name = [](const std::string& name) {
+        return name.rfind("eDP", 0) == 0 ||
+               name.rfind("LVDS", 0) == 0 ||
+               name.rfind("DSI", 0) == 0;
+    };
+
+    if (was_legacy_builtin) {
+        // Legacy mode 3 meant "BuiltInOnly": keep built-in (or primary/first) enabled only.
+        size_t keep = entries.size();
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (is_builtin_name(entries[i].connector)) {
+                keep = i;
+                break;
+            }
+        }
+        if (keep == entries.size()) {
+            for (size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].primary) { keep = i; break; }
+            }
+        }
+        if (keep == entries.size()) keep = 0;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            entries[i].enabled = (i == keep);
+            entries[i].primary = (i == keep);
+            entries[i].mirror_of.clear();
+        }
+    } else if (mode == DisplayProjectionMode::Single) {
+        size_t enabled_count = 0;
+        size_t first_enabled = entries.size();
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].enabled) {
+                if (first_enabled == entries.size()) first_enabled = i;
+                ++enabled_count;
+            }
+        }
+        if (enabled_count == 0) {
+            size_t keep = 0;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].primary) { keep = i; break; }
+            }
+            entries[keep].enabled = true;
+        } else if (enabled_count > 1) {
+            size_t keep = first_enabled;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].enabled && entries[i].primary) { keep = i; break; }
+            }
+            for (size_t i = 0; i < entries.size(); ++i) {
+                entries[i].enabled = (i == keep);
+            }
+        }
+    }
+
+    ensure_safe_layout(entries);
+}
+
 LegacyDisplaySettings DisplayConfigStore::load_legacy_settings(const std::string& settings_path) {
     LegacyDisplaySettings leg{};
     std::ifstream in(settings_path);
@@ -316,7 +383,7 @@ bool DisplayConfigStore::load(const std::string& path) {
     }
 
     for (auto& prof : m_profiles) {
-        ensure_safe_layout(prof.entries);
+        normalize_profile_projection(prof);
     }
     return true;
 }
@@ -382,7 +449,7 @@ const DisplayLayoutProfile* DisplayConfigStore::find_profile(const std::string& 
 }
 
 void DisplayConfigStore::upsert_profile(DisplayLayoutProfile profile) {
-    ensure_safe_layout(profile.entries);
+    normalize_profile_projection(profile);
     for (auto& existing : m_profiles) {
         if (existing.profile_key == profile.profile_key) {
             existing = std::move(profile);

@@ -98,6 +98,52 @@ int main() {
     auto lb_port = DisplayConfigStore::compute_mirror_letterbox(1920, 1080, 1080, 1920);
     CHECK(lb_port.x == 0 && lb_port.width == 1080 && lb_port.height < 1920 && lb_port.y > 0);
 
+    // 6. KI-066 unified DisplayProjectionMode normalization & legacy migration
+    using tinexus::ipcd::protocol::DisplayProjectionMode;
+    {
+        DisplayLayoutProfile p_builtin_only{};
+        p_builtin_only.profile_key = "single-builtin";
+        p_builtin_only.projection_mode = static_cast<uint8_t>(DisplayProjectionMode::Single);
+        p_builtin_only.entries = {
+            {id_a, "eDP-1", true, true, 0, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+            {id_b, "HDMI-A-1", false, false, 1920, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        DisplayConfigStore::normalize_profile_projection(p_builtin_only);
+        CHECK(p_builtin_only.projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Single));
+        CHECK(p_builtin_only.entries[0].enabled && !p_builtin_only.entries[1].enabled);
+
+        DisplayLayoutProfile p_legacy3{};
+        p_legacy3.profile_key = "legacy-3";
+        p_legacy3.projection_mode = tinexus::ipcd::protocol::kLegacyProjectionBuiltInOnly;
+        p_legacy3.entries = {
+            {id_b, "HDMI-A-1", true, true, 0, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+            {id_a, "eDP-1", false, false, 1366, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+        };
+        DisplayConfigStore::normalize_profile_projection(p_legacy3);
+        CHECK(p_legacy3.projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Single));
+        CHECK(p_legacy3.entries[1].enabled && p_legacy3.entries[1].primary);
+        CHECK(!p_legacy3.entries[0].enabled);
+
+        DisplayLayoutProfile p_all_off{};
+        p_all_off.profile_key = "all-off";
+        p_all_off.projection_mode = static_cast<uint8_t>(DisplayProjectionMode::Single);
+        p_all_off.entries = {
+            {id_a, "eDP-1", false, false, 0, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+            {id_b, "HDMI-A-1", false, false, 1920, 0, 1366, 768, 60000, 1.0f, 0, false, ""},
+        };
+        DisplayConfigStore::normalize_profile_projection(p_all_off);
+        CHECK(p_all_off.entries[0].enabled || p_all_off.entries[1].enabled);
+
+        DisplayLayoutProfile p_invalid{};
+        p_invalid.profile_key = "invalid-mode";
+        p_invalid.projection_mode = 99;
+        p_invalid.entries = {
+            {id_a, "eDP-1", true, true, 0, 0, 1920, 1080, 120000, 1.0f, 0, false, ""},
+        };
+        DisplayConfigStore::normalize_profile_projection(p_invalid);
+        CHECK(p_invalid.projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Extend));
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("PASS: test_display_config_store\n");
     return 0;

@@ -3475,8 +3475,8 @@ private:
     struct wl_event_source* m_sys_bus_src{nullptr};
     bool m_suppress_workspace_focus_sync{false};
     bool m_pending_wake_restore{false};
-    uint8_t m_projection_mode{0}; // 0=Extend, 1=Mirror, 2=ExternalOnly, 3=BuiltInOnly
-    std::string m_projection_external{};
+    uint8_t m_projection_mode{static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend)};
+    std::string m_projection_external{}; // Target connector when projection_mode == Single (built-in or external)
     std::string m_primary_connector{};
     bool m_has_custom_positions{false};
     DisplayConfigStore m_display_store{};
@@ -3499,17 +3499,26 @@ private:
     }
 
     bool is_output_enabled_by_projection(const struct wlr_output* o) const noexcept {
+        using tinexus::ipcd::protocol::DisplayProjectionMode;
         if (!o) return false;
         if (m_outputs.size() <= 1) return true;
-        if (m_projection_mode == 2) { // ExternalOnly
+        if (m_projection_mode == static_cast<uint8_t>(DisplayProjectionMode::Single)) {
             if (!m_projection_external.empty() && o->name) {
-                return m_projection_external == o->name;
+                // Only disable other outputs if the chosen single target is actually connected.
+                bool target_connected = false;
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && op->get_wlr_output()->name &&
+                        m_projection_external == op->get_wlr_output()->name) {
+                        target_connected = true;
+                        break;
+                    }
+                }
+                if (target_connected) {
+                    return m_projection_external == o->name;
+                }
             }
-            return !is_builtin_connector(o);
-        }
-        if (m_projection_mode == 3) { // BuiltInOnly
+            // Fallback: keep primary or built-in/first connected output enabled so all screens never go off.
             if (is_builtin_connector(o)) return true;
-            // Fallback when no eDP exists (e.g. dual HDMI desktop): treat front output as primary
             bool any_builtin = false;
             for (const auto& op : m_outputs) {
                 if (op && is_builtin_connector(op->get_wlr_output())) { any_builtin = true; break; }
@@ -7787,27 +7796,73 @@ private:
     bool apply_display_projection(uint8_t mode,
                                   const std::string& preferred_external = {}) noexcept override {
         try {
+            using tinexus::ipcd::protocol::DisplayProjectionMode;
             if (!m_output_layout || m_outputs.empty()) return false;
-            if (mode > 3) mode = 0;
-
+            bool was_legacy_builtin = false;
+            DisplayProjectionMode norm_mode =
+                tinexus::ipcd::protocol::normalize_projection_mode_value(mode, &was_legacy_builtin);
             if (m_outputs.size() <= 1) {
-                mode = 0;
+                norm_mode = DisplayProjectionMode::Extend;
             }
+            mode = static_cast<uint8_t>(norm_mode);
 
             m_projection_mode = mode;
             m_projection_external = preferred_external;
 
-            if (mode == 2 && m_projection_external.empty()) {
-                for (const auto& o_ptr : m_outputs) {
-                    if (o_ptr && o_ptr->get_wlr_output() && !is_builtin_connector(o_ptr->get_wlr_output())) {
-                        m_projection_external = o_ptr->get_wlr_output()->name ? o_ptr->get_wlr_output()->name : "";
-                        break;
+            if (norm_mode == DisplayProjectionMode::Single) {
+                auto connector_exists = [&](const std::string& name) {
+                    if (name.empty()) return false;
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && o_ptr->get_wlr_output()->name &&
+                            name == o_ptr->get_wlr_output()->name) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (was_legacy_builtin) {
+                    m_projection_external.clear();
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && is_builtin_connector(o_ptr->get_wlr_output()) &&
+                            o_ptr->get_wlr_output()->name) {
+                            m_projection_external = o_ptr->get_wlr_output()->name;
+                            break;
+                        }
+                    }
+                    if (m_projection_external.empty() && m_outputs.front() &&
+                        m_outputs.front()->get_wlr_output() && m_outputs.front()->get_wlr_output()->name) {
+                        m_projection_external = m_outputs.front()->get_wlr_output()->name;
+                    }
+                } else if (!connector_exists(m_projection_external)) {
+                    // Keep the currently sole-enabled output if present; otherwise prefer external, then first.
+                    size_t enabled_cnt = 0;
+                    std::string sole_enabled;
+                    for (const auto& o_ptr : m_outputs) {
+                        if (o_ptr && o_ptr->get_wlr_output() && o_ptr->get_wlr_output()->enabled &&
+                            o_ptr->get_wlr_output()->name) {
+                            sole_enabled = o_ptr->get_wlr_output()->name;
+                            ++enabled_cnt;
+                        }
+                    }
+                    if (enabled_cnt == 1) {
+                        m_projection_external = sole_enabled;
+                    } else {
+                        m_projection_external.clear();
+                        for (const auto& o_ptr : m_outputs) {
+                            if (o_ptr && o_ptr->get_wlr_output() && !is_builtin_connector(o_ptr->get_wlr_output()) &&
+                                o_ptr->get_wlr_output()->name) {
+                                m_projection_external = o_ptr->get_wlr_output()->name;
+                                break;
+                            }
+                        }
+                        if (m_projection_external.empty() && m_outputs.front() &&
+                            m_outputs.front()->get_wlr_output() && m_outputs.front()->get_wlr_output()->name) {
+                            m_projection_external = m_outputs.front()->get_wlr_output()->name;
+                        }
                     }
                 }
-                if (m_projection_external.empty() && m_outputs.size() >= 2 && m_outputs.back() &&
-                    m_outputs.back()->get_wlr_output() && m_outputs.back()->get_wlr_output()->name) {
-                    m_projection_external = m_outputs.back()->get_wlr_output()->name;
-                }
+            } else {
+                m_projection_external.clear();
             }
 
             // Build ordered output list (built-in / primary first, external after)
@@ -7861,6 +7916,25 @@ private:
                         out_ptr->disable();
                     }
                 }
+            }
+
+            // Hard safety invariant: never leave all connected outputs disabled.
+            bool any_enabled_after = false;
+            for (TinexusOutput* out_ptr : ordered) {
+                if (out_ptr && out_ptr->get_wlr_output() && out_ptr->get_wlr_output()->enabled) {
+                    any_enabled_after = true;
+                    break;
+                }
+            }
+            if (!any_enabled_after && !ordered.empty() && ordered.front() && ordered.front()->get_wlr_output()) {
+                TinexusOutput* safe = ordered.front();
+                struct wlr_output* so = safe->get_wlr_output();
+                log::warn("[DisplayProjection] Safety fallback: re-enabling '{}' so at least one display stays active",
+                          so->name ? so->name : "unknown");
+                safe->enable();
+                layout_attach_output_at(so, 0, 0);
+                m_projection_mode = static_cast<uint8_t>(DisplayProjectionMode::Extend);
+                m_projection_external.clear();
             }
 
             struct wlr_output* primary = get_primary_output();
@@ -8107,8 +8181,20 @@ private:
             return false;
         }
         std::vector<OutputProfileEntry> entries = prof.entries;
-        DisplayConfigStore::ensure_safe_layout(entries);
-        m_projection_mode = prof.projection_mode;
+        DisplayLayoutProfile norm_prof = prof;
+        norm_prof.entries = std::move(entries);
+        DisplayConfigStore::normalize_profile_projection(norm_prof);
+        entries = std::move(norm_prof.entries);
+        m_projection_mode = norm_prof.projection_mode;
+        m_projection_external.clear();
+        if (m_projection_mode == static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Single)) {
+            for (const auto& e : entries) {
+                if (e.enabled) {
+                    m_projection_external = e.connector;
+                    break;
+                }
+            }
+        }
         m_has_custom_positions = true;
 
         std::string new_primary;
@@ -8517,13 +8603,41 @@ private:
         struct wlr_output* fallback = get_primary_output();
         if (m_outputs.size() == 1 && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
             struct wlr_output* rem = m_outputs.front()->get_wlr_output();
-            m_projection_mode = 0;
+            m_projection_mode = static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
             m_projection_external.clear();
             if (!rem->enabled) {
                 m_outputs.front()->enable();
             }
             layout_attach_output_at(rem, 0, 0);
             fallback = rem;
+        } else if (!m_outputs.empty()) {
+            // If the active Single output was unplugged (or zero outputs remain enabled), recover safely.
+            bool any_enabled = false;
+            for (const auto& op : m_outputs) {
+                if (op && op->get_wlr_output() && op->get_wlr_output()->enabled) {
+                    any_enabled = true;
+                    break;
+                }
+            }
+            if (!any_enabled && m_outputs.front() && m_outputs.front()->get_wlr_output()) {
+                m_projection_mode = static_cast<uint8_t>(tinexus::ipcd::protocol::DisplayProjectionMode::Extend);
+                m_projection_external.clear();
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && !op->get_wlr_output()->enabled) {
+                        op->enable();
+                    }
+                }
+                apply_display_projection(m_projection_mode, {});
+                fallback = get_primary_output();
+            } else if (dead_wlr && dead_wlr->name && m_projection_external == dead_wlr->name) {
+                m_projection_external.clear();
+                for (const auto& op : m_outputs) {
+                    if (op && op->get_wlr_output() && op->get_wlr_output()->enabled && op->get_wlr_output()->name) {
+                        m_projection_external = op->get_wlr_output()->name;
+                        break;
+                    }
+                }
+            }
         }
         for (auto* layer_w : m_layer_surfaces) {
             if (layer_w && layer_w->layer_surface &&

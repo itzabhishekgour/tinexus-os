@@ -99,7 +99,7 @@ struct __attribute__((packed)) DisplayLayoutEntryPayload {
 static_assert(sizeof(DisplayLayoutEntryPayload) == 92, "DisplayLayoutEntryPayload size mismatch");
 
 struct __attribute__((packed)) DisplayLayoutApplyPayload {
-    uint8_t  projection_mode; // 0=Extend, 1=Mirror, 2=Single
+    uint8_t  projection_mode; // DisplayProjectionMode: 0=Extend, 1=Mirror, 2=Single
     uint8_t  count;
     uint8_t  require_confirm; // 1 = start 15s compositor-owned auto-revert timer
     uint8_t  reserved;
@@ -364,11 +364,33 @@ struct __attribute__((packed)) DisplayApplyPayload {
 static_assert(sizeof(DisplayApplyPayload) == 86, "DisplayApplyPayload size mismatch");
 
 enum class DisplayProjectionMode : uint8_t {
-    Extend       = 0,
-    Mirror       = 1,
-    ExternalOnly = 2,
-    BuiltInOnly  = 3,
+    Extend = 0,
+    Mirror = 1,
+    Single = 2, // Exactly one display enabled (chosen by entry.enabled / preferred_external)
 };
+
+// Legacy projection value written by pre-KI-066 builds for "BuiltInOnly".
+inline constexpr uint8_t kLegacyProjectionBuiltInOnly = 3;
+
+[[nodiscard]] inline DisplayProjectionMode normalize_projection_mode_value(
+    uint8_t raw_mode,
+    bool* was_legacy_builtin = nullptr) noexcept {
+    if (was_legacy_builtin) {
+        *was_legacy_builtin = (raw_mode == kLegacyProjectionBuiltInOnly);
+    }
+    switch (raw_mode) {
+        case static_cast<uint8_t>(DisplayProjectionMode::Extend):
+            return DisplayProjectionMode::Extend;
+        case static_cast<uint8_t>(DisplayProjectionMode::Mirror):
+            return DisplayProjectionMode::Mirror;
+        case static_cast<uint8_t>(DisplayProjectionMode::Single):
+            return DisplayProjectionMode::Single;
+        case kLegacyProjectionBuiltInOnly:
+            return DisplayProjectionMode::Single;
+        default:
+            return DisplayProjectionMode::Extend;
+    }
+}
 
 struct __attribute__((packed)) DisplayProjectionPayload {
     uint8_t mode;
