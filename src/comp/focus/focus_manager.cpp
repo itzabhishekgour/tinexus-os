@@ -101,7 +101,7 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
         // Entering a new surface or staying on the same one
         if (m_pointer_surface != pick.surface) {
             // Log surface transition for debugging
-            log::info("[Focus] Pointer Enter surface={} sx={:.1f} sy={:.1f}",
+            log::debug("[Focus] Pointer Enter surface={} sx={:.1f} sy={:.1f}",
                       static_cast<void*>(pick.surface), pick.sx, pick.sy);
             m_pointer_surface = pick.surface;
         }
@@ -111,7 +111,7 @@ void FocusManager::update_pointer_focus(const PickResult& pick,
     } else {
         // Cursor over empty desktop — clear focus
         if (m_pointer_surface) {
-            log::info("[Focus] Pointer Leave surface={}",
+            log::debug("[Focus] Pointer Leave surface={}",
                       static_cast<void*>(m_pointer_surface));
             m_pointer_surface = nullptr;
         }
@@ -203,13 +203,13 @@ void FocusManager::set_keyboard_focus(struct wlr_surface* surface) noexcept {
                 m_seat, surface,
                 kb->keycodes, kb->num_keycodes,
                 &kb->modifiers);
-            log::info("[Focus] Keyboard → surface={}", static_cast<void*>(surface));
+            log::debug("[Focus] Keyboard → surface={}", static_cast<void*>(surface));
         } else {
             log::warn("[Focus] set_keyboard_focus: no keyboard attached to seat yet (deferred)");
         }
     } else {
         wlr_seat_keyboard_notify_clear_focus(m_seat);
-        log::info("[Focus] Keyboard cleared");
+        log::debug("[Focus] Keyboard cleared");
     }
 }
 

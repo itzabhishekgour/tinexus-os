@@ -3628,6 +3628,7 @@ private:
     struct wl_listener m_session_lock_destroy_listener{};
 
     std::vector<std::unique_ptr<TinexusOutput>> m_outputs;
+    std::unordered_map<std::string, WorkArea> m_last_logged_work_areas;
     struct XwaylandWrapper;
     struct XwaylandUnmanagedWrapper;
     ToplevelWrapper* m_active_toplevel{nullptr};
@@ -8488,6 +8489,9 @@ private:
     void on_output_destroyed(TinexusOutput* dead_out) {
         if (m_shutting_down || !dead_out) return;
         struct wlr_output* dead_wlr = dead_out->get_wlr_output();
+        if (dead_wlr && dead_wlr->name) {
+            m_last_logged_work_areas.erase(dead_wlr->name);
+        }
         log::info("[Backend] Output hot-unplugged: '{}'",
                   (dead_wlr && dead_wlr->name) ? dead_wlr->name : "unknown");
 
@@ -8852,8 +8856,17 @@ private:
         if (!out) return;
         WorkArea wa = get_output_work_area(out);
         if (wa.width <= 0 || wa.height <= 0) return;
-        log::info("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
-                  out->name ? out->name : "unknown", wa.width, wa.height, wa.x, wa.y);
+        const std::string wa_key = out->name ? out->name : "unknown";
+        auto& last_wa = m_last_logged_work_areas[wa_key];
+        if (last_wa.x != wa.x || last_wa.y != wa.y ||
+            last_wa.width != wa.width || last_wa.height != wa.height) {
+            last_wa = wa;
+            log::info("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
+                      wa_key, wa.width, wa.height, wa.x, wa.y);
+        } else {
+            log::debug("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
+                       wa_key, wa.width, wa.height, wa.x, wa.y);
+        }
 
         for (auto& top : m_toplevels) {
             if (!top || !top->toplevel || !top->toplevel->base || !top->scene_tree) continue;
@@ -12469,8 +12482,8 @@ private:
                 wrapper->keyboard->xkb_state, keycode, &syms);
             if (nsyms > 0) {
                 primary_sym = syms[0];
-                log::info("[Keyboard] Key sym={} state={}",
-                          primary_sym, static_cast<uint32_t>(event->state));
+                log::debug("[Keyboard] Key sym={} state={}",
+                           primary_sym, static_cast<uint32_t>(event->state));
             }
         } else {
             log::warn("[Keyboard] xkb_state is NULL! Cannot resolve keycode {}", keycode);

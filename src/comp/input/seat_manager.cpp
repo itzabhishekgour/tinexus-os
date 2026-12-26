@@ -34,7 +34,7 @@ void SeatManager::notify_button(uint32_t time_msec,
                                  uint32_t button,
                                  uint32_t state) {
     if (!m_seat) { return; }
-    log::info("[Seat] pointer.button button={} state={}", button, state);
+    log::debug("[Seat] pointer.button button={} state={}", button, state);
     wlr_seat_pointer_notify_button(
         m_seat, time_msec, button,
         static_cast<wl_pointer_button_state>(state));
@@ -47,7 +47,7 @@ void SeatManager::notify_axis(uint32_t time_msec,
                                uint32_t source,
                                uint32_t relative_direction) {
     if (!m_seat) { return; }
-    log::info("[Seat] pointer.axis orient={} delta={:.2f} discrete={} focused={}", 
+    log::debug("[Seat] pointer.axis orient={} delta={:.2f} discrete={} focused={}", 
               orientation, delta, delta_discrete, 
               static_cast<void*>(m_seat->pointer_state.focused_surface));
     wlr_seat_pointer_notify_axis(
