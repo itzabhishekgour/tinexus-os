@@ -503,7 +503,13 @@ int main(int argc, char* argv[]) {
             QObject::connect(&bridge, &tinexus::shell::ShellBridge::alttabChanged, altWin, [altWin, applyAltTabMask]() {
                 QTimer::singleShot(0, altWin, applyAltTabMask);
             });
+            QObject::connect(&bridge, &tinexus::shell::ShellBridge::appearanceChanged, altWin, [altWin, applyAltTabMask]() {
+                QTimer::singleShot(0, altWin, applyAltTabMask);
+            });
             QObject::connect(altWin, &QWindow::widthChanged, altWin, [applyAltTabMask](int) {
+                applyAltTabMask();
+            });
+            QObject::connect(altWin, &QWindow::heightChanged, altWin, [applyAltTabMask](int) {
                 applyAltTabMask();
             });
         } else if (altComp.isError()) {
