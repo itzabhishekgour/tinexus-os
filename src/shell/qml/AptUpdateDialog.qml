@@ -109,9 +109,18 @@ Item {
                     x: 0
 
                     SequentialAnimation on x {
+                        id: barIndetAnim
                         loops: Animation.Infinite
                         running: root.running
-                        NumberAnimation { from: -160; to: 420; duration: 1100; easing.type: Easing.InOutQuad }
+                        NumberAnimation {
+                            from: -barFill.width
+                            to: barFill.parent ? barFill.parent.width : 404
+                            duration: 1100
+                            easing.type: Easing.InOutQuad
+                        }
+                        onRunningChanged: {
+                            if (!running) barFill.x = 0
+                        }
                     }
                 }
             }

@@ -9,7 +9,14 @@ import "../../common/qml"
 Item {
     id: root
     width: 350
-    height: 68
+    height: 76
+    function safeIconName(raw) {
+        if (!raw || String(raw).length === 0) return "dialog-information-symbolic"
+        const s = String(raw)
+        const q = s.search(/[?#]/)
+        const cleaned = (q >= 0 ? s.slice(0, q) : s).trim()
+        return cleaned.length > 0 ? cleaned : "dialog-information-symbolic"
+    }
 
     property bool wantVisible: typeof bridge !== "undefined" && bridge.toastVisible
     property real slideX: 28.0
@@ -66,6 +73,8 @@ Item {
     Component.onCompleted: {
         if (wantVisible) {
             enterAnim.restart();
+        } else {
+            Qt.callLater(root.dismissAnimationFinished);
         }
     }
 
@@ -135,9 +144,7 @@ Item {
                 width: 22
                 height: 22
                 sourceSize: Qt.size(22, 22)
-                source: "image://icon/" + ((typeof bridge !== "undefined" && bridge.toastIcon && bridge.toastIcon.length > 0)
-                        ? bridge.toastIcon
-                        : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
+                source: "image://icon/" + root.safeIconName(typeof bridge !== "undefined" ? bridge.toastIcon : "") + "?color=" + encodeURIComponent(root.acc.primary)
                 fillMode: Image.PreserveAspectFit
             }
         }

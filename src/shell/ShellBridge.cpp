@@ -1336,11 +1336,8 @@ void ShellBridge::beginBrightnessDrag() {
 
 void ShellBridge::endBrightnessDrag() {
     m_draggingBrightness = false;
-    const int targetBri = m_brightness;
-    QPointer<ShellBridge> self(this);
-    std::thread([self, targetBri]() {
-        hardware::BacklightUtils::set_brightness_percent(targetBri, /*persist=*/true, /*throttle=*/false);
-    }).detach();
+    m_pendingBrightness = m_brightness;
+    m_brightnessApplyTimer.start(0);
 }
 
 void ShellBridge::setFullscreenBarPeeking(bool peeking) {
@@ -2879,8 +2876,12 @@ void ShellBridge::powerLogout() {
 }
 
 void ShellBridge::closeAptUpdate() {
-    if (m_aptProcess && m_aptProcess->state() != QProcess::NotRunning) {
-        m_aptProcess->terminate();
+    m_aptUpdateCancelled = true;
+    if (m_aptProcess) {
+        QObject::disconnect(m_aptProcess, nullptr, this, nullptr);
+        if (m_aptProcess->state() != QProcess::NotRunning) {
+            m_aptProcess->terminate();
+        }
     }
     m_aptUpdateRunning = false;
     m_aptUpdateOpen = false;
@@ -2894,6 +2895,8 @@ void ShellBridge::requestAptUpdate() {
         emit flyoutStateChanged();
         return;
     }
+
+    m_aptUpdateCancelled = false;
 
     closeAllFlyouts();
     // Keep AptUpdateDialog closed while pkexec/Polkit authentication runs so
@@ -2969,7 +2972,7 @@ void ShellBridge::requestAptUpdate() {
 
             QObject::connect(self->m_aptProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                              self, [self](int exitCode, QProcess::ExitStatus exitStatus) {
-                if (!self) return;
+                if (!self || self->m_aptUpdateCancelled) return;
                 self->m_aptUpdateRunning = false;
                 self->m_aptUpdateSuccess = (exitStatus == QProcess::NormalExit && exitCode == 0);
                 if (self->m_aptUpdateSuccess) {
@@ -2998,7 +3001,7 @@ void ShellBridge::requestAptUpdate() {
             });
 
             QObject::connect(self->m_aptProcess, &QProcess::errorOccurred, self, [self](QProcess::ProcessError) {
-                if (!self || !self->m_aptProcess) return;
+                if (!self || self->m_aptUpdateCancelled) return;
                 self->m_aptUpdateRunning = false;
                 self->m_aptUpdateSuccess = false;
                 self->m_aptUpdateStatus = QStringLiteral("Failed to launch pkexec / apt-get");

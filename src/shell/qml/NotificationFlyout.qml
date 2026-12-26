@@ -12,6 +12,13 @@ Item {
     readonly property int notifCount: (typeof bridge !== "undefined" && bridge.notifications)
                                       ? bridge.notifications.length : 0
     readonly property int cardHeight: notifCount > 0 ? Math.min(358, 76 + (Math.min(4, notifCount) * 70)) : 178
+    function safeIconName(raw) {
+        if (!raw || String(raw).length === 0) return "dialog-information-symbolic"
+        const s = String(raw)
+        const q = s.search(/[?#]/)
+        const cleaned = (q >= 0 ? s.slice(0, q) : s).trim()
+        return cleaned.length > 0 ? cleaned : "dialog-information-symbolic"
+    }
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
@@ -139,7 +146,7 @@ Item {
             ListView {
                 id: cardsList
                 width: parent.width
-                height: Math.min(268, root.notifCount * 70)
+                height: Math.min(274, root.notifCount * 70)
                 spacing: 6
                 clip: true
                 visible: root.notifCount > 0
@@ -188,9 +195,7 @@ Item {
                                 anchors.centerIn: parent
                                 width: 20
                                 height: 20
-                                source: "image://icon/" + ((modelData.icon && modelData.icon.length > 0)
-                                        ? modelData.icon
-                                        : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
+                                source: "image://icon/" + root.safeIconName(modelData.icon) + "?color=" + encodeURIComponent(root.acc.primary)
                                 fillMode: Image.PreserveAspectFit
                             }
                         }

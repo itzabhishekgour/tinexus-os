@@ -30,6 +30,18 @@ Item {
     readonly property real mediaProgress: typeof bridge !== "undefined" ? bridge.mediaProgress : 0.0
     readonly property string mediaTimeStr: typeof bridge !== "undefined" ? bridge.mediaTimeStr : "--:--"
 
+    Timer {
+        id: mediaPollTimer
+        interval: 1000
+        repeat: true
+        running: root.visible && root.openState && root.mediaPlaying
+        onTriggered: {
+            if (typeof bridge !== "undefined" && typeof bridge.syncMediaState === "function") {
+                bridge.syncMediaState()
+            }
+        }
+    }
+
     Item {
         id: popoverCard
         objectName: "auraStatusPopover"

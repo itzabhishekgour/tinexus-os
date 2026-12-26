@@ -522,6 +522,7 @@ private:
     QTimer       m_wifiTimer;
     QTimer       m_volumeApplyTimer;
     QTimer       m_brightnessApplyTimer;
+    bool         m_aptUpdateCancelled{false};
     int          m_pendingVolume{-1};
     bool         m_pendingPersist{false};
     int          m_pendingBrightness{-1};
