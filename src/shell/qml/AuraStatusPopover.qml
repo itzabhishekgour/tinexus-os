@@ -104,6 +104,7 @@ Item {
                             ]
 
                             delegate: Rectangle {
+                                id: vizBar
                                 width: 2.5
                                 height: modelData.minH
                                 radius: 1.25
@@ -111,8 +112,11 @@ Item {
                                 anchors.bottom: parent.bottom
 
                                 SequentialAnimation on height {
-                                    running: root.visible && root.mediaPlaying
+                                    running: root.visible && root.mediaPlaying && !root.reducedMotion
                                     loops: Animation.Infinite
+                                    onRunningChanged: {
+                                        if (!running) vizBar.height = modelData.minH
+                                    }
                                     NumberAnimation { to: modelData.maxH; duration: modelData.dur; easing.type: Easing.InOutSine }
                                     NumberAnimation { to: modelData.minH; duration: modelData.dur; easing.type: Easing.InOutSine }
                                 }
@@ -132,9 +136,9 @@ Item {
                         spacing: 8
 
                         Text {
-                            id: titleText
                             Layout.fillWidth: true
                             text: root.mediaTitle
+                            textFormat: Text.PlainText
                             color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
@@ -144,6 +148,7 @@ Item {
 
                         Text {
                             text: root.mediaTimeStr
+                            textFormat: Text.PlainText
                             color: root.pal.glassTextSecondary
                             font.family: "Inter"
                             font.pixelSize: 10
@@ -155,6 +160,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: root.mediaArtist
+                        textFormat: Text.PlainText
                         color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11

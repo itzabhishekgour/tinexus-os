@@ -10,12 +10,17 @@ import "../../common/qml"
 Item {
     id: root
     readonly property int shadowPad: 120
-    readonly property string pendingAct: {
+    property string latchedAct: "shutdown"
+    property bool latchedMenu: false
+    readonly property bool isDialogActive: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+    readonly property string liveAct: {
         if (typeof bridge === "undefined") return "shutdown";
         if (bridge.pendingPowerAction && bridge.pendingPowerAction.length > 0) return bridge.pendingPowerAction;
         return bridge.rebootConfirmationOpen ? "reboot" : "shutdown";
     }
-    readonly property bool isDesktopPowerMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.powerConfirmationOpen
+    readonly property bool liveIsMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.powerConfirmationOpen
+    readonly property string pendingAct: isDialogActive ? liveAct : latchedAct
+    readonly property bool isDesktopPowerMenu: isDialogActive ? liveIsMenu : latchedMenu
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
@@ -24,12 +29,30 @@ Item {
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
 
-    property bool isReboot: pendingAct === "reboot"
     readonly property bool hasCountdown: pendingAct === "shutdown" || pendingAct === "reboot" || pendingAct === "logout"
     property int countdown: 60
 
+    function syncLatchAndTimer() {
+        if (isDialogActive) {
+            const changedAct = (latchedAct !== liveAct) || (latchedMenu !== liveIsMenu);
+            latchedAct = liveAct;
+            latchedMenu = liveIsMenu;
+            if (!liveIsMenu && hasCountdown) {
+                if (changedAct || !countdownTimer.running) {
+                    root.countdown = 60;
+                    countdownTimer.restart();
+                }
+            } else {
+                countdownTimer.stop();
+            }
+        } else {
+            countdownTimer.stop();
+        }
+    }
+
     function confirmPending() {
-        if (typeof bridge === "undefined") return;
+        if (typeof bridge === "undefined" || !bridge.powerConfirmationOpen) return;
+        countdownTimer.stop();
         if (pendingAct === "reboot") bridge.powerReboot();
         else if (pendingAct === "logout") bridge.powerLogout();
         else if (pendingAct === "sleep") bridge.powerSleep();
@@ -40,8 +63,12 @@ Item {
         id: countdownTimer
         interval: 1000
         repeat: true
-        running: root.visible && !root.isDesktopPowerMenu && root.hasCountdown
+        running: root.isDialogActive && !root.isDesktopPowerMenu && root.hasCountdown
         onTriggered: {
+            if (!root.isDialogActive || root.isDesktopPowerMenu) {
+                countdownTimer.stop();
+                return;
+            }
             if (root.countdown > 1) {
                 root.countdown -= 1;
             } else {
@@ -51,14 +78,10 @@ Item {
         }
     }
 
-    onVisibleChanged: {
-        if (visible && !isDesktopPowerMenu && hasCountdown) {
-            root.countdown = 60;
-            countdownTimer.restart();
-        } else {
-            countdownTimer.stop();
-        }
-    }
+    onIsDialogActiveChanged: syncLatchAndTimer()
+    onLiveActChanged: syncLatchAndTimer()
+    onLiveIsMenuChanged: syncLatchAndTimer()
+    Component.onCompleted: syncLatchAndTimer()
 
     Item {
         x: root.shadowPad

@@ -82,6 +82,7 @@ Item {
 
                     Text {
                         text: root.statusText
+                        textFormat: Text.PlainText
                         color: !root.online && !root.running ? root.pal.error : root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
@@ -143,6 +144,7 @@ Item {
                         id: logArea
                         width: logFlick.width
                         text: root.logText.length > 0 ? root.logText : "Waiting for status..."
+                        textFormat: Text.PlainText
                         color: root.pal.textPrimary
                         font.family: "JetBrains Mono"
                         font.pixelSize: 11

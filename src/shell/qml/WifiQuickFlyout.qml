@@ -17,6 +17,7 @@ Item {
     readonly property bool wifiOn: typeof bridge !== "undefined" && bridge.wifiEnabled
     readonly property bool wifiConn: typeof bridge !== "undefined" && bridge.wifiConnected && bridge.connectedSsid.length > 0
     readonly property bool ethConnected: typeof bridge !== "undefined" && bridge.ethernetConnected
+    readonly property bool isConnecting: typeof bridge !== "undefined" && bridge.wifiConnecting
 
     property string passwordTargetSsid: ""
     property string passwordText: ""
@@ -24,6 +25,26 @@ Item {
     property bool joinOtherOpen: false
     property string hiddenSsidText: ""
     property string hiddenPassText: ""
+    signal nearbyCredentialsCleared()
+
+    function clearHiddenCredentials() {
+        root.hiddenSsidText = ""
+        root.hiddenPassText = ""
+        if (hiddenSsidInput) hiddenSsidInput.text = ""
+        if (hiddenPassInput) hiddenPassInput.text = ""
+    }
+
+    function clearNearbyCredentials() {
+        root.passwordTargetSsid = ""
+        root.passwordText = ""
+        root.showPassword = false
+        root.nearbyCredentialsCleared()
+    }
+
+    function clearAllCredentials() {
+        clearNearbyCredentials()
+        clearHiddenCredentials()
+    }
 
     readonly property var nearbyNetworks: {
         if (typeof bridge === "undefined" || !bridge.wifiNetworks) return []
@@ -37,7 +58,17 @@ Item {
     }
 
     onPasswordTargetSsidChanged: syncInputActive()
-    onJoinOtherOpenChanged: syncInputActive()
+    onJoinOtherOpenChanged: {
+        if (!joinOtherOpen) {
+            clearHiddenCredentials()
+        }
+        syncInputActive()
+    }
+    onWifiOnChanged: {
+        if (!wifiOn) {
+            clearAllCredentials()
+        }
+    }
 
     function syncInputActive() {
         if (typeof bridge !== "undefined" && typeof bridge.setWifiInputActive === "function") {
@@ -69,12 +100,8 @@ Item {
         target: typeof bridge !== "undefined" ? bridge : null
         function onWifiFlyoutOpenChanged() {
             if (!bridge.wifiFlyoutOpen) {
-                root.passwordTargetSsid = ""
-                root.passwordText = ""
-                root.showPassword = false
                 root.joinOtherOpen = false
-                root.hiddenSsidText = ""
-                root.hiddenPassText = ""
+                root.clearAllCredentials()
             }
         }
     }
@@ -139,6 +166,7 @@ Item {
                                  ? ("Joining " + bridge.connectingSsid + "...")
                                  : (bridge.wifiScanning ? "Scanning nearby networks..." : bridge.wifiStatusMessage))
                               : "Not connected"
+                        textFormat: Text.PlainText
                         color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: Theme.jelly.headerSubtitlePx
@@ -217,10 +245,8 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (typeof bridge !== "undefined") {
-                                root.passwordTargetSsid = ""
-                                root.passwordText = ""
-                                root.showPassword = false
                                 root.joinOtherOpen = false
+                                root.clearAllCredentials()
                                 bridge.setWifiEnabled(!bridge.wifiEnabled)
                             }
                         }
@@ -254,6 +280,7 @@ Item {
                     Text {
                         text: (typeof bridge !== "undefined" && bridge.ethernetSummary.length > 0)
                               ? bridge.ethernetSummary : "Wired / USB Tethering Active"
+                        textFormat: Text.PlainText
                         color: root.pal.textPrimary
                         font.family: "Inter"
                         font.pixelSize: 11
@@ -304,6 +331,7 @@ Item {
 
                         Text {
                             text: typeof bridge !== "undefined" ? bridge.connectedSsid : ""
+                            textFormat: Text.PlainText
                             color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
@@ -411,6 +439,7 @@ Item {
                     anchors.rightMargin: 10
                     verticalAlignment: Text.AlignVCenter
                     text: typeof bridge !== "undefined" ? bridge.wifiErrorMessage : ""
+                    textFormat: Text.PlainText
                     color: root.pal.error
                     font.family: "Inter"
                     font.pixelSize: 10
@@ -462,11 +491,25 @@ Item {
                 model: root.nearbyNetworks
 
                 delegate: Column {
+                    id: apDelegate
                     width: apListView.width
                     spacing: 4
 
                     readonly property bool isPrompting: root.passwordTargetSsid === modelData.ssid
                     readonly property string sigIcon: root.iconForBars(modelData.bars || 1)
+
+                    onIsPromptingChanged: {
+                        if (!isPrompting) {
+                            passwordInput.text = ""
+                        }
+                    }
+
+                    Connections {
+                        target: root
+                        function onNearbyCredentialsCleared() {
+                            passwordInput.text = ""
+                        }
+                    }
 
                     Rectangle {
                         width: parent.width
@@ -506,6 +549,7 @@ Item {
 
                                 Text {
                                     text: modelData.ssid || ""
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
@@ -518,6 +562,7 @@ Item {
                                     readonly property string secStr: modelData.security || "Open"
                                     readonly property string bandStr: (modelData.band && modelData.band.length > 0) ? (" • " + modelData.band) : ""
                                     text: secStr + bandStr
+                                    textFormat: Text.PlainText
                                     color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
@@ -542,26 +587,31 @@ Item {
                             id: apMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
+                            enabled: !root.isConnecting
+                            cursorShape: root.isConnecting ? Qt.BusyCursor : Qt.PointingHandCursor
                             onClicked: {
-                                if (typeof bridge === "undefined") return
+                                if (typeof bridge === "undefined" || root.isConnecting) return
                                 root.joinOtherOpen = false
+                                root.clearHiddenCredentials()
                                 if (modelData.secured === true) {
                                     if (root.passwordTargetSsid === modelData.ssid) {
-                                        root.passwordTargetSsid = ""
-                                        root.passwordText = ""
+                                        root.clearNearbyCredentials()
                                         passwordInput.text = ""
-                                        root.showPassword = false
                                     } else {
                                         root.passwordText = ""
                                         passwordInput.text = ""
                                         root.showPassword = false
                                         root.passwordTargetSsid = modelData.ssid
-                                        Qt.callLater(function() { passwordInput.forceActiveFocus() })
+                                        const targetIdx = index
+                                        Qt.callLater(function() {
+                                            if (apDelegate && apDelegate.isPrompting && root.visible) {
+                                                apListView.positionViewAtIndex(targetIdx, ListView.Contain)
+                                                passwordInput.forceActiveFocus()
+                                            }
+                                        })
                                     }
                                 } else {
-                                    root.passwordTargetSsid = ""
-                                    root.passwordText = ""
+                                    root.clearNearbyCredentials()
                                     passwordInput.text = ""
                                     bridge.connectWifi(modelData.ssid, "")
                                 }
@@ -591,29 +641,29 @@ Item {
                                 Layout.fillHeight: true
                                 verticalAlignment: TextInput.AlignVCenter
                                 echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
+                                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase |
+                                                  (root.showPassword ? Qt.ImhNone : Qt.ImhHiddenText)
                                 color: root.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 clip: true
                                 selectByMouse: true
                                 focus: isPrompting
-                                onTextChanged: root.passwordText = text
+                                onTextChanged: {
+                                    if (apDelegate.isPrompting) root.passwordText = text
+                                }
                                 Keys.onReturnPressed: {
-                                    if (text.length > 0 && typeof bridge !== "undefined") {
+                                    if (text.length > 0 && !root.isConnecting && typeof bridge !== "undefined") {
                                         var pw = text
                                         var targetSsid = modelData.ssid
                                         text = ""
-                                        root.passwordText = ""
-                                        root.passwordTargetSsid = ""
-                                        root.showPassword = false
+                                        root.clearNearbyCredentials()
                                         bridge.connectWifi(targetSsid, pw)
                                     }
                                 }
                                 Keys.onEscapePressed: {
                                     text = ""
-                                    root.passwordTargetSsid = ""
-                                    root.passwordText = ""
-                                    root.showPassword = false
+                                    root.clearNearbyCredentials()
                                 }
 
                                 Text {
@@ -660,13 +710,13 @@ Item {
                                 Layout.preferredWidth: 60
                                 Layout.preferredHeight: 28
                                 radius: 7
-                                color: (root.passwordText.length > 0) ? root.acc.primary : root.pal.hoverFill
-                                opacity: (root.passwordText.length > 0) ? 1.0 : 0.65
+                                color: (passwordInput.text.length > 0 && !root.isConnecting) ? root.acc.primary : root.pal.hoverFill
+                                opacity: (passwordInput.text.length > 0 && !root.isConnecting) ? 1.0 : 0.65
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Join"
-                                    color: (root.passwordText.length > 0) ? root.acc.btn_text : root.pal.textSecondary
+                                    color: (passwordInput.text.length > 0 && !root.isConnecting) ? root.acc.btn_text : root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -674,16 +724,14 @@ Item {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: root.passwordText.length > 0
+                                    enabled: passwordInput.text.length > 0 && !root.isConnecting
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (typeof bridge !== "undefined") {
+                                        if (typeof bridge !== "undefined" && !root.isConnecting) {
                                             var pw = passwordInput.text
                                             var targetSsid = modelData.ssid
                                             passwordInput.text = ""
-                                            root.passwordTargetSsid = ""
-                                            root.passwordText = ""
-                                            root.showPassword = false
+                                            root.clearNearbyCredentials()
                                             bridge.connectWifi(targetSsid, pw)
                                         }
                                     }
@@ -734,10 +782,16 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.passwordTargetSsid = ""
+                            root.clearNearbyCredentials()
                             root.joinOtherOpen = !root.joinOtherOpen
                             if (root.joinOtherOpen) {
-                                Qt.callLater(function() { hiddenSsidInput.forceActiveFocus() })
+                                Qt.callLater(function() {
+                                    if (root.joinOtherOpen && root.visible && hiddenSsidInput) {
+                                        hiddenSsidInput.forceActiveFocus()
+                                    }
+                                })
+                            } else {
+                                root.clearHiddenCredentials()
                             }
                         }
                     }
@@ -791,6 +845,7 @@ Item {
                                 height: 26
                                 verticalAlignment: TextInput.AlignVCenter
                                 echoMode: TextInput.Password
+                                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase | Qt.ImhHiddenText
                                 color: root.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
@@ -812,12 +867,12 @@ Item {
                                 width: 54
                                 height: 24
                                 radius: 6
-                                color: root.hiddenSsidText.trim().length > 0 ? root.acc.primary : root.pal.hoverFill
+                                color: (root.hiddenSsidText.trim().length > 0 && !root.isConnecting) ? root.acc.primary : root.pal.hoverFill
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: "Join"
-                                    color: root.hiddenSsidText.trim().length > 0 ? root.acc.btn_text : root.pal.textSecondary
+                                    color: (root.hiddenSsidText.trim().length > 0 && !root.isConnecting) ? root.acc.btn_text : root.pal.textSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                     font.weight: Font.DemiBold
@@ -825,15 +880,14 @@ Item {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    enabled: root.hiddenSsidText.trim().length > 0
+                                    enabled: root.hiddenSsidText.trim().length > 0 && !root.isConnecting
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (typeof bridge !== "undefined") {
+                                        if (typeof bridge !== "undefined" && !root.isConnecting) {
                                             var s = root.hiddenSsidText.trim()
                                             var p = root.hiddenPassText
-                                            hiddenSsidInput.text = ""
-                                            hiddenPassInput.text = ""
                                             root.joinOtherOpen = false
+                                            root.clearHiddenCredentials()
                                             bridge.connectWifi(s, p)
                                         }
                                     }

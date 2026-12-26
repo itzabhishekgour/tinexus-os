@@ -53,7 +53,7 @@ Item {
         for (var i = 0; i < notifModel.length; ++i) {
             var n = notifModel[i]
             if (!n) continue
-            var key = (n.appName && String(n.appName).length > 0) ? String(n.appName) : "System"
+            var key = (n.appId && String(n.appId).length > 0) ? String(n.appId) : "System"
             if (!byApp.hasOwnProperty(key)) {
                 var g = { appKey: key, items: [] }
                 byApp[key] = g

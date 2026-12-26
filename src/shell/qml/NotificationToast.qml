@@ -110,7 +110,7 @@ Item {
         onClicked: {
             if (typeof bridge !== "undefined") {
                 bridge.dismissToast();
-                bridge.setNotificationsOpen(true);
+                bridge.notificationsOpen = true;
             }
         }
     }
@@ -150,6 +150,7 @@ Item {
 
             Text {
                 text: typeof bridge !== "undefined" ? bridge.toastTitle : ""
+                textFormat: Text.PlainText
                 color: root.pal.textPrimary
                 font.family: "Inter"
                 font.pixelSize: 13
@@ -160,6 +161,7 @@ Item {
 
             Text {
                 text: typeof bridge !== "undefined" ? bridge.toastMessage : ""
+                textFormat: Text.PlainText
                 color: root.pal.glassTextSecondary
                 font.family: "Inter"
                 font.pixelSize: 11

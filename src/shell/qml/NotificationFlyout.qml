@@ -207,6 +207,7 @@ Item {
 
                                 Text {
                                     text: modelData.title || "Notification"
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 12
@@ -217,6 +218,7 @@ Item {
 
                                 Text {
                                     text: "• " + (modelData.time || "Just now")
+                                    textFormat: Text.PlainText
                                     color: root.pal.glassTextSecondary
                                     font.family: "Inter"
                                     font.pixelSize: 10
@@ -226,6 +228,7 @@ Item {
 
                             Text {
                                 text: modelData.message || ""
+                                textFormat: Text.PlainText
                                 color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 11
