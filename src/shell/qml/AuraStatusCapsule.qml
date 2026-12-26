@@ -17,12 +17,19 @@ Item {
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
 
-    // One flat translucent pill (zero nested JellyFluid, zero inner pills)
+    // One flat translucent pill (zero nested JellyFluid, zero inner pills).
+    // Center emblem is pinned strictly to the pill/TopBar midpoint (x = width / 2)
+    // with equal left/right wings so it never drifts as time or date length changes.
     Rectangle {
         id: capsulePill
         objectName: "auraStatusCapsule"
         readonly property int padX: 14
-        width: Math.ceil(contentRow.implicitWidth) + padX * 2
+        readonly property int logoSize: 18
+        readonly property int gap: Theme.jelly.spaceSm
+        readonly property int timeW: Math.ceil(timeText.implicitWidth)
+        readonly property int dateW: Math.ceil(dateText.implicitWidth)
+        readonly property int wingW: Math.max(timeW, dateW)
+        width: wingW * 2 + logoSize + gap * 2 + padX * 2
         height: 24
         radius: height * 0.5
         anchors.centerIn: parent
@@ -34,94 +41,96 @@ Item {
         border.color: (root.expanded || root.calendarOpen) ? root.acc.primary : (root.isDark ? Qt.rgba(244 / 255.0, 242 / 255.0, 237 / 255.0, 0.16) : root.pal.borderHairline)
         border.width: 1
 
-        Row {
-            id: contentRow
+        // Center emblem trigger — strictly centered on TopBar midpoint
+        Item {
+            id: logoItem
+            width: capsulePill.logoSize
+            height: capsulePill.logoSize
             anchors.centerIn: parent
-            spacing: Theme.jelly.spaceSm
 
-            // Time trigger (plain text, exact width with tnum digits so seconds never jitter)
-            Item {
-                width: Math.ceil(timeText.implicitWidth)
-                height: 22
-                anchors.verticalCenter: parent.verticalCenter
+            Image {
+                anchors.centerIn: parent
+                source: "image://icon/tinexus-logo"
+                width: 15
+                height: 15
+                sourceSize: Qt.size(30, 30)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
 
-                Text {
-                    id: timeText
-                    anchors.centerIn: parent
-                    text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
-                    color: timeMouse.containsMouse ? root.acc.primary : root.pal.textPrimary
-                    font.family: "Inter"
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                    font.features: ({ "tnum": 1 })
-                }
-
-                MouseArea {
-                    id: timeMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (typeof bridge !== "undefined") {
-                            bridge.toggleCalendar()
-                        }
+            MouseArea {
+                id: logoMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.toggleLauncher()
                     }
                 }
             }
+        }
 
-            // Center emblem trigger (no outer circular pill box)
-            Item {
-                width: 18
-                height: 18
-                anchors.verticalCenter: parent.verticalCenter
+        // Time trigger — right-aligned next to center emblem (tnum digits prevent jitter)
+        Item {
+            id: timeItem
+            width: capsulePill.timeW
+            height: 22
+            anchors.right: logoItem.left
+            anchors.rightMargin: capsulePill.gap
+            anchors.verticalCenter: parent.verticalCenter
 
-                Image {
-                    anchors.centerIn: parent
-                    source: "image://icon/tinexus-logo"
-                    width: 15
-                    height: 15
-                    sourceSize: Qt.size(30, 30)
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                }
+            Text {
+                id: timeText
+                anchors.centerIn: parent
+                text: typeof bridge !== "undefined" ? bridge.currentTime : "12:00:00 PM"
+                color: timeMouse.containsMouse ? root.acc.primary : root.pal.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                font.features: ({ "tnum": 1 })
+            }
 
-                MouseArea {
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (typeof bridge !== "undefined") {
-                            bridge.toggleLauncher()
-                        }
+            MouseArea {
+                id: timeMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.toggleCalendar()
                     }
                 }
             }
+        }
 
-            // Date trigger (plain text, no inner pill box)
-            Item {
-                width: Math.ceil(dateText.implicitWidth)
-                height: 22
-                anchors.verticalCenter: parent.verticalCenter
+        // Date trigger — left-aligned next to center emblem
+        Item {
+            id: dateItem
+            width: capsulePill.dateW
+            height: 22
+            anchors.left: logoItem.right
+            anchors.leftMargin: capsulePill.gap
+            anchors.verticalCenter: parent.verticalCenter
 
-                Text {
-                    id: dateText
-                    anchors.centerIn: parent
-                    text: typeof bridge !== "undefined" ? bridge.currentDate : "Mon, Sep 14"
-                    color: dateMouse.containsMouse ? root.acc.primary : root.pal.textPrimary
-                    font.family: "Inter"
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                }
+            Text {
+                id: dateText
+                anchors.centerIn: parent
+                text: typeof bridge !== "undefined" ? bridge.currentDate : "Mon, Sep 14"
+                color: dateMouse.containsMouse ? root.acc.primary : root.pal.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
 
-                MouseArea {
-                    id: dateMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (typeof bridge !== "undefined") {
-                            bridge.toggleCalendar()
-                        }
+            MouseArea {
+                id: dateMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (typeof bridge !== "undefined") {
+                        bridge.toggleCalendar()
                     }
                 }
             }
