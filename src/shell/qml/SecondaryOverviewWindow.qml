@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Secondary screen Overview cover (macOS-like: Overview covers every screen; clicking exits cleanly)
+// Secondary screen Overview cover (Overview covers every screen; clicking exits cleanly)
 import QtQuick
 import QtQuick.Window
 import "../../common/qml"

@@ -658,7 +658,7 @@ Workspace* WorkspaceManager::get_workspace(uint32_t workspace_id) noexcept {
 
 bool WorkspaceManager::toggle_overview() {
     m_overview_active = !m_overview_active;
-    log::info("WorkspaceManager: Mission Control (Overview Mode) toggled: {}", m_overview_active ? "ON" : "OFF");
+    log::info("WorkspaceManager: Overview Mode toggled: {}", m_overview_active ? "ON" : "OFF");
     return true;
 }
 
