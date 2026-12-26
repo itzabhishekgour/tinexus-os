@@ -2,6 +2,7 @@
 #include "common/logger.hpp"
 #include "common/version.hpp"
 #include "common/DBusNames.hpp"
+#include "common/DesktopEntryFilter.hpp"
 #include "searchd/normalizer.hpp"
 #include "searchd/intent_detector.hpp"
 #include "searchd/cache.hpp"
@@ -57,19 +58,11 @@ int main(int argc, char** argv) {
     app_dirs.push_back("/usr/share/applications");
 
     std::vector<tinexus::indexer::DesktopEntry> initial_entries;
-    std::error_code fs_ec;
-    for (const auto& dir : app_dirs) {
-        if (!std::filesystem::exists(dir, fs_ec) || fs_ec) continue;
-        for (const auto& entry : std::filesystem::directory_iterator(dir, std::filesystem::directory_options::skip_permission_denied, fs_ec)) {
-            if (fs_ec) break;
-            if (entry.is_regular_file(fs_ec) && entry.path().extension() == ".desktop") {
-                auto parsed = tinexus::indexer::DesktopParser::parse_file(entry.path());
-                if (parsed) {
-                    initial_entries.push_back(std::move(*parsed));
-                }
-            }
+    for (const auto& entry_path : tinexus::common::desktop::collect_effective_desktop_files(app_dirs)) {
+        auto parsed = tinexus::indexer::DesktopParser::parse_file(entry_path);
+        if (parsed) {
+            initial_entries.push_back(std::move(*parsed));
         }
-        fs_ec.clear();
     }
     tinexus::indexer::RamSnapshot::instance().set_all_entries(initial_entries);
     tinexus::log::info("[searchd] Indexed {} application desktop entries", initial_entries.size());

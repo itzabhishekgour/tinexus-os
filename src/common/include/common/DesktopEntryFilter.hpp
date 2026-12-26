@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include <algorithm>
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -388,6 +389,64 @@ inline std::vector<std::filesystem::path> standard_desktop_dirs() {
     dirs.emplace_back("/usr/local/share/applications");
     dirs.emplace_back("/usr/share/applications");
     return dirs;
+}
+
+// Collect effective .desktop paths across priority-ordered directories, applying
+// XDG desktop-ID shadowing BEFORE parsing so a Hidden=true/NoDisplay=true override
+// in a higher-priority directory (e.g. /usr/local/share/applications) suppresses
+// the lower-priority entry with the same filename.
+inline std::vector<std::filesystem::path> collect_effective_desktop_files(
+    const std::vector<std::filesystem::path>& dirs) {
+    std::vector<std::filesystem::path> result;
+    std::unordered_set<std::string> seen_desktop_ids;
+    std::unordered_set<std::string> seen_canonical_paths;
+    std::error_code ec;
+
+    for (const auto& dir : dirs) {
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+            ec.clear();
+            continue;
+        }
+        std::vector<std::filesystem::directory_entry> entries;
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            entries.push_back(entry);
+        }
+        ec.clear();
+
+        // Sort tinexus-*.desktop entries first within each directory so branded
+        // entries win name/exec deduplication over upstream wrappers.
+        std::sort(entries.begin(), entries.end(),
+                  [](const std::filesystem::directory_entry& a,
+                     const std::filesystem::directory_entry& b) {
+                      const std::string fa = a.path().filename().string();
+                      const std::string fb = b.path().filename().string();
+                      const bool ta = fa.rfind("tinexus-", 0) == 0;
+                      const bool tb = fb.rfind("tinexus-", 0) == 0;
+                      if (ta != tb) return ta;
+                      return fa < fb;
+                  });
+
+        for (const auto& entry : entries) {
+            if (!entry.is_regular_file(ec) || entry.path().extension() != ".desktop") {
+                ec.clear();
+                continue;
+            }
+            const std::string desktop_id = entry.path().filename().string();
+            if (!seen_desktop_ids.insert(desktop_id).second) {
+                continue;
+            }
+            std::error_code canon_ec;
+            const std::filesystem::path canon = std::filesystem::canonical(entry.path(), canon_ec);
+            const std::string canon_str = canon_ec ? entry.path().string() : canon.string();
+            if (!seen_canonical_paths.insert(canon_str).second) {
+                continue;
+            }
+            result.push_back(entry.path());
+        }
+    }
+    return result;
 }
 
 } // namespace tinexus::common::desktop

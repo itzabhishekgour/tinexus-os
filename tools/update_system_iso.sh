@@ -285,17 +285,19 @@ for uhome in /mnt/rootfs/root /mnt/rootfs/home/tinexus; do
 done
 [ -d /mnt/rootfs/home/tinexus ] && chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.config 2>/dev/null || true
 
-# Sync branding (/etc/os-release, /etc/tinexus-release), Calamares grubcfg, and compositor unit into rootfs
-cat > /mnt/rootfs/etc/os-release << 'EOF_OS'
-NAME="Tinexus OS"
-VERSION="1.0 (Aura)"
-VERSION_ID="1.0"
-VERSION_CODENAME=aura
-ID=tinexus
-ID_LIKE=ubuntu
-PRETTY_NAME="Tinexus OS 1.0 (Aura)"
-HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
-EOF_OS
+# Sync branding (/usr/lib/tinexus-os-release + diverted /etc/os-release), /etc/tinexus-release, Calamares grubcfg, and compositor unit
+if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
+    mkdir -p /mnt/rootfs/usr/lib
+    tr -d '\r' < "$PROJECT_DIR/data/branding/tinexus-os-release" > /mnt/rootfs/usr/lib/tinexus-os-release
+    chmod 0644 /mnt/rootfs/usr/lib/tinexus-os-release
+    chroot /mnt/rootfs env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        /bin/sh -c '
+            if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq "to /etc/os-release.distrib"; then
+                dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
+            fi
+            ln -sf /usr/lib/tinexus-os-release /etc/os-release
+        '
+fi
 
 tinexus_build_commit="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 tinexus_build_branch="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"

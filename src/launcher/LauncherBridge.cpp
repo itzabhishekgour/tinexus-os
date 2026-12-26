@@ -282,66 +282,39 @@ void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool vi
 void LauncherBridge::scanDesktopApps() {
     m_allApps = m_builtInApps;
 
-    namespace fs = std::filesystem;
-    std::unordered_set<std::string> seenCanonicalPaths;
     const auto appDirs = tinexus::common::desktop::standard_desktop_dirs();
+    const auto effectiveFiles = tinexus::common::desktop::collect_effective_desktop_files(appDirs);
 
-    for (const auto& dirPath : appDirs) {
-        std::error_code ec;
-        if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec)) continue;
+    for (const auto& entryPath : effectiveFiles) {
+        auto parsed = tinexus::common::desktop::parse_desktop_entry(entryPath);
+        if (!parsed) continue;
 
-        std::vector<fs::directory_entry> entries;
-        for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
-            if (!ec) entries.push_back(entry);
+        const QString name = QString::fromStdString(parsed->name);
+        const QString exec = QString::fromStdString(parsed->exec);
+        const QString icon = parsed->icon.empty()
+            ? QStringLiteral("application-x-executable")
+            : QString::fromStdString(parsed->icon);
+        const QString comment = parsed->comment.empty()
+            ? QStringLiteral("Application")
+            : QString::fromStdString(parsed->comment);
+
+        bool duplicate = false;
+        for (const auto& app : m_allApps) {
+            if (app.name.compare(name, Qt::CaseInsensitive) == 0 ||
+                app.exec.compare(exec, Qt::CaseInsensitive) == 0) {
+                duplicate = true;
+                break;
+            }
         }
-        std::sort(entries.begin(), entries.end(),
-                  [](const fs::directory_entry& a, const fs::directory_entry& b) {
-                      const std::string fa = a.path().filename().string();
-                      const std::string fb = b.path().filename().string();
-                      const bool ta = fa.rfind("tinexus-", 0) == 0;
-                      const bool tb = fb.rfind("tinexus-", 0) == 0;
-                      if (ta != tb) return ta;
-                      return fa < fb;
-                  });
-
-        for (const auto& entry : entries) {
-            if (!entry.is_regular_file(ec) || entry.path().extension() != ".desktop") continue;
-
-            std::error_code canonEc;
-            const fs::path canon = fs::canonical(entry.path(), canonEc);
-            const std::string canonStr = canonEc ? entry.path().string() : canon.string();
-            if (!seenCanonicalPaths.insert(canonStr).second) continue;
-
-            auto parsed = tinexus::common::desktop::parse_desktop_entry(entry.path());
-            if (!parsed) continue;
-
-            const QString name = QString::fromStdString(parsed->name);
-            const QString exec = QString::fromStdString(parsed->exec);
-            const QString icon = parsed->icon.empty()
-                ? QStringLiteral("application-x-executable")
-                : QString::fromStdString(parsed->icon);
-            const QString comment = parsed->comment.empty()
-                ? QStringLiteral("Application")
-                : QString::fromStdString(parsed->comment);
-
-            bool duplicate = false;
-            for (const auto& app : m_allApps) {
-                if (app.name.compare(name, Qt::CaseInsensitive) == 0 ||
-                    app.exec.compare(exec, Qt::CaseInsensitive) == 0) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (!duplicate) {
-                m_allApps.push_back(LauncherItem{
-                    name,
-                    exec,
-                    comment,
-                    icon,
-                    QStringLiteral("App"),
-                    parsed->terminal
-                });
-            }
+        if (!duplicate) {
+            m_allApps.push_back(LauncherItem{
+                name,
+                exec,
+                comment,
+                icon,
+                QStringLiteral("App"),
+                parsed->terminal
+            });
         }
     }
 }

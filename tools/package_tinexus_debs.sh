@@ -306,10 +306,55 @@ if [ "$1" = "configure" ]; then
        && grep -Fq 'exec /usr/bin/bwrap.real "$@"' /usr/bin/bwrap; then
         dpkg-divert --local --no-rename --remove /usr/bin/bwrap && mv -f /usr/bin/bwrap.real /usr/bin/bwrap
     fi
+    # Ensure /etc/os-release stays branded as Tinexus across base-files upgrades
+    if [ -f /usr/lib/tinexus-os-release ] && command -v dpkg-divert >/dev/null 2>&1; then
+        if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq 'to /etc/os-release.distrib'; then
+            dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
+        fi
+        ln -sf /usr/lib/tinexus-os-release /etc/os-release
+    fi
 fi
 exit 0
 EOF_POSTINST
 chmod 0755 "$CORE_DIR/DEBIAN/postinst"
+
+# Restore the original /etc/os-release diversion on remove/purge, OR on downgrade
+# to an older version that does not ship /usr/lib/tinexus-os-release.
+cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
+#!/bin/sh
+set -e
+restore_os_release=0
+case "$1" in
+    remove|purge)
+        restore_os_release=1
+        ;;
+    upgrade)
+        # dpkg invokes new-postrm with "upgrade <target-version>" after unpacking <target-version>.
+        if [ ! -e /usr/lib/tinexus-os-release ]; then
+            restore_os_release=1
+        fi
+        ;;
+esac
+if [ "$restore_os_release" -eq 1 ]; then
+    if command -v dpkg-divert >/dev/null 2>&1 \
+       && dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq 'to /etc/os-release.distrib'; then
+        rm -f /etc/os-release
+        dpkg-divert --local --rename --remove /etc/os-release
+    fi
+    if [ ! -e /etc/os-release ] && [ -e /usr/lib/os-release ]; then
+        ln -sf ../usr/lib/os-release /etc/os-release
+    fi
+fi
+exit 0
+EOF_POSTRM
+chmod 0755 "$CORE_DIR/DEBIAN/postrm"
+
+# Stage Tinexus os-release payload (separate from base-files' /usr/lib/os-release)
+if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
+    mkdir -p "$CORE_DIR/usr/lib"
+    cp -f "$PROJECT_DIR/data/branding/tinexus-os-release" "$CORE_DIR/usr/lib/tinexus-os-release"
+    chmod 0644 "$CORE_DIR/usr/lib/tinexus-os-release"
+fi
 
 # Strict verification: Ensure libtinexus_common.so.0 is packaged
 if [ ! -e "$CORE_DIR/usr/lib/x86_64-linux-gnu/libtinexus_common.so.0" ] && [ ! -e "$CORE_DIR/usr/lib/libtinexus_common.so.0" ]; then
@@ -748,6 +793,13 @@ Type=Application
 Categories=System;Utility;Core;
 StartupNotify=true
 EOF
+
+# Hide upstream calamares.desktop via /usr/local override (never mutates calamares-data file)
+if [ -f "$PROJECT_DIR/data/applications/calamares-override.desktop" ]; then
+    mkdir -p "$APPS_DIR/usr/local/share/applications"
+    cp -f "$PROJECT_DIR/data/applications/calamares-override.desktop" "$APPS_DIR/usr/local/share/applications/calamares.desktop"
+    chmod 0644 "$APPS_DIR/usr/local/share/applications/calamares.desktop"
+fi
 
 (cd "$APPS_DIR" && [ -d etc ] && find etc -type f | sort | sed 's|^|/|') > "$APPS_DIR/DEBIAN/conffiles" || true
 

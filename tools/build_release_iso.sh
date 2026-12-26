@@ -537,22 +537,8 @@ Default=tinexus.default
 Locked=1
 EOF_INSTALLS
 
-    # Firefox .desktop entry with Wayland native flags
-    mkdir -p "$ROOTFS_DIR/usr/share/applications"
-    cat > "$ROOTFS_DIR/usr/share/applications/firefox.desktop" << 'EOF_FFDESKTOP'
-[Desktop Entry]
-Name=Firefox
-GenericName=Web Browser
-Comment=Browse the World Wide Web
-Exec=env MOZ_ENABLE_WAYLAND=1 firefox %u
-Icon=firefox
-Terminal=false
-Type=Application
-MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-Categories=Network;WebBrowser;Internet;
-StartupNotify=true
-EOF_FFDESKTOP
-    chmod 0644 "$ROOTFS_DIR/usr/share/applications/firefox.desktop"
+    # Firefox 162+ connects to native Wayland automatically when WAYLAND_DISPLAY is set;
+    # do not overwrite /usr/share/applications/firefox.desktop (owned by firefox).
     success "Firefox Wayland profile and Tinexus userChrome.css staged into /etc/skel."
 
     # Pre-cache VLC and common test packages in apt cache
@@ -881,17 +867,19 @@ EOF_SYSFF
     echo "tinexus ALL=(ALL) NOPASSWD:ALL" > "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
     chmod 0440 "$ROOTFS_DIR/etc/sudoers.d/tinexus-live"
 
-    # System identification & Hostname
-    cat > "$ROOTFS_DIR/etc/os-release" << 'EOF_OS'
-NAME="Tinexus OS"
-VERSION="1.0 (Aura)"
-VERSION_ID="1.0"
-VERSION_CODENAME=aura
-ID=tinexus
-ID_LIKE=ubuntu
-PRETTY_NAME="Tinexus OS 1.0 (Aura)"
-HOME_URL="https://github.com/itzabhishekgour/tinexus-os"
-EOF_OS
+    # System identification & Hostname (separate from base-files' /usr/lib/os-release)
+    if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/lib"
+        cp -f "$PROJECT_DIR/data/branding/tinexus-os-release" "$ROOTFS_DIR/usr/lib/tinexus-os-release"
+        chmod 0644 "$ROOTFS_DIR/usr/lib/tinexus-os-release"
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/sh -c '
+                if ! dpkg-divert --list /etc/os-release 2>/dev/null | grep -Fq "to /etc/os-release.distrib"; then
+                    dpkg-divert --local --rename --divert /etc/os-release.distrib --add /etc/os-release
+                fi
+                ln -sf /usr/lib/tinexus-os-release /etc/os-release
+            '
+    fi
 
     tinexus_build_commit="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
     tinexus_build_branch="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")"
@@ -982,13 +970,12 @@ EOF_PROFILE
     fi
 
     # Ensure single installer entry ("Install Tinexus OS") and live-only Desktop icon.
-    # Hide upstream calamares.desktop so it never duplicates tinexus-installer.desktop.
-    if [ -f "$ROOTFS_DIR/usr/share/applications/calamares.desktop" ]; then
-        if grep -q '^NoDisplay=' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"; then
-            sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"
-        else
-            sed -i '/^\[Desktop Entry\]/a NoDisplay=true' "$ROOTFS_DIR/usr/share/applications/calamares.desktop"
-        fi
+    # Upstream calamares.desktop is hidden via /usr/local/share/applications/calamares.desktop
+    # shipped in tinexus-apps (never mutates calamares-data's file).
+    if [ -f "$PROJECT_DIR/data/applications/calamares-override.desktop" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/local/share/applications"
+        cp -f "$PROJECT_DIR/data/applications/calamares-override.desktop" "$ROOTFS_DIR/usr/local/share/applications/calamares.desktop"
+        chmod 0644 "$ROOTFS_DIR/usr/local/share/applications/calamares.desktop"
     fi
     if [ -f "$ROOTFS_DIR/usr/share/applications/tinexus-installer.desktop" ]; then
         mkdir -p "$ROOTFS_DIR/home/tinexus/Desktop" "$ROOTFS_DIR/home/tinexus/.config/tinexus"

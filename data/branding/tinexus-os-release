@@ -1,0 +1,9 @@
+NAME="Tinexus OS"
+VERSION="1.0 (Aura)"
+VERSION_ID="1.0"
+VERSION_CODENAME=resolute
+UBUNTU_CODENAME=resolute
+ID=tinexus
+ID_LIKE="ubuntu debian"
+PRETTY_NAME="Tinexus OS 1.0 (Aura)"
+HOME_URL="https://github.com/itzabhishekgour/tinexus-os"

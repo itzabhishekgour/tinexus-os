@@ -233,23 +233,9 @@ if [ -d /mnt/rootfs/home/tinexus ]; then
     chroot /mnt/rootfs chown -R 1000:1000 /home/tinexus/.mozilla 2>/dev/null || true
 fi
 
-# Update firefox.desktop with native Wayland execution
-mkdir -p /mnt/rootfs/usr/share/applications
-cat > "/mnt/rootfs/usr/share/applications/firefox.desktop" << 'EOF_FFDESKTOP'
-[Desktop Entry]
-Name=Firefox
-GenericName=Web Browser
-Comment=Browse the World Wide Web
-Exec=env MOZ_ENABLE_WAYLAND=1 firefox %u
-Icon=firefox
-Terminal=false
-Type=Application
-MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-Categories=Network;WebBrowser;Internet;
-StartupNotify=true
-EOF_FFDESKTOP
-chmod 0644 /mnt/rootfs/usr/share/applications/firefox.desktop
-success "Firefox profile, dark theme, and desktop entry staged."
+# Firefox 162+ connects to native Wayland automatically when WAYLAND_DISPLAY is set;
+# do not overwrite /usr/share/applications/firefox.desktop (owned by firefox).
+success "Firefox profile and dark theme staged."
 
 # ── Configure Foot Terminal (Dark Theme & JellyFluid/Wayland Aesthetics) ─────
 info "Configuring Foot terminal dark palette and decorations..."
