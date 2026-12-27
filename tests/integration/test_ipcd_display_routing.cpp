@@ -123,9 +123,13 @@ int main(int argc, char** argv) {
     ::usleep(80000);
 
     // Send a uniquely tagged payload for EVERY display message type from producer.
+    // SHELL_CLIENT_DISCONNECTED is broker-only and must be dropped when sent by a client.
+    const uint16_t shell_disc = static_cast<uint16_t>(DisplayMessageType::SHELL_CLIENT_DISCONNECTED);
     std::set<uint16_t> expected;
     for (uint16_t t = first; t <= last; ++t) {
-        expected.insert(t);
+        if (t != shell_disc) {
+            expected.insert(t);
+        }
         struct {
             Header hdr;
             uint32_t tag;
@@ -139,6 +143,7 @@ int main(int argc, char** argv) {
     }
 
     std::set<uint16_t> received;
+    bool spoof_received = false;
     while (received.size() < expected.size()) {
         Header hdr{};
         if (!read_all_timeout(consumer, &hdr, sizeof(hdr), 2000)) {
@@ -150,6 +155,11 @@ int main(int argc, char** argv) {
         if (hdr.payload_len > 0) {
             CHECK(read_all_timeout(consumer, body.data(), body.size(), 2000));
         }
+        if (hdr.msg_type == shell_disc) {
+            spoof_received = true;
+            std::fprintf(stderr, "FAIL: client-originated SHELL_CLIENT_DISCONNECTED was forwarded\n");
+            break;
+        }
         if (hdr.msg_type >= first && hdr.msg_type <= last) {
             CHECK(body.size() == sizeof(uint32_t));
             uint32_t tag = 0;
@@ -159,13 +169,24 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Wait briefly to confirm the spoofed SHELL_CLIENT_DISCONNECTED was not queued/delayed.
+    if (!spoof_received) {
+        Header extra{};
+        if (read_all_timeout(consumer, &extra, sizeof(extra), 250)) {
+            if (extra.msg_type == shell_disc) {
+                spoof_received = true;
+                std::fprintf(stderr, "FAIL: delayed client-originated SHELL_CLIENT_DISCONNECTED was forwarded\n");
+            }
+        }
+    }
+
     ::close(producer);
     ::close(consumer);
     ::kill(pid, SIGTERM);
     ::waitpid(pid, nullptr, 0);
     std::filesystem::remove_all(rt_dir, ec);
 
-    if (received != expected) {
+    if (spoof_received || received != expected) {
         for (uint16_t t : expected) {
             if (!received.count(t)) {
                 std::fprintf(stderr, "MISSING routed DisplayMessageType: 0x%04x\n", t);
@@ -174,7 +195,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    std::printf("PASS: test_ipcd_display_routing (%zu/%zu types 0x%04x..0x%04x)\n",
-                received.size(), expected.size(), first, last);
+    std::printf("PASS: test_ipcd_display_routing (%zu/%zu routed types; client SHELL_CLIENT_DISCONNECTED dropped)\n",
+                received.size(), expected.size());
     return 0;
 }

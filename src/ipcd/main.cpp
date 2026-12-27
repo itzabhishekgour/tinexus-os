@@ -123,6 +123,10 @@ void dispatch_message(int sender_fd,
          raw_msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         protocol::is_routed_display_message(raw_msg_type)) {
         using DT = protocol::DisplayMessageType;
+        if (raw_msg_type == static_cast<uint16_t>(DT::SHELL_CLIENT_DISCONNECTED)) {
+            tinexus::log::warn("[ipcd] Rejected client-originated SHELL_CLIENT_DISCONNECTED from fd={}", sender_fd);
+            return;
+        }
         if (is_shell_owned_msg(raw_msg_type)) {
             auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
             const uint32_t peer_pid = peer ? static_cast<uint32_t>(peer->pid) : 0u;
