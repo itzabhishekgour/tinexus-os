@@ -10347,6 +10347,42 @@ private:
                 }
             },
             .on_complete = [wrapper, base_x, base_y](const WindowAnimation&) {
+                // If the client declined close (e.g., confirmation prompt), restore visibility & allow re-closing
+                if (wrapper && wrapper->scene_tree) {
+                    wrapper->is_closing = false;
+                    wrapper->opacity = 1.0;
+                    wlr_scene_node_set_position(&wrapper->scene_tree->node, base_x, base_y);
+                    apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, 1.0, 1.0);
+                }
+            }
+        });
+    }
+
+    void close_xwayland_with_fade(XwaylandWrapper* wrapper) noexcept {
+        if (!wrapper || wrapper->is_closing || !wrapper->xsurface) return;
+        wrapper->is_closing = true;
+        wrapper->state_machine.mark_closing();
+        wrapper->opacity = 1.0;
+
+        // Send X11 close / WM_DELETE_WINDOW immediately
+        wlr_xwayland_surface_close(wrapper->xsurface);
+
+        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
+        const int32_t base_x = wrapper->scene_tree ? wrapper->scene_tree->node.x : 0;
+        const int32_t base_y = wrapper->scene_tree ? wrapper->scene_tree->node.y : 0;
+        const int32_t cw = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
+        const int32_t ch = wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600;
+        const int32_t total_w = cw + (wrapper->frame && !wrapper->is_fullscreen ? 2 : 0);
+        const int32_t total_h = ch + (wrapper->frame && !wrapper->is_fullscreen ? 30 : 0);
+
+        log::info("[Window] Initiating spring close transition for X11 window");
+        AnimationManager::instance().start_animation({
+            .window_id = anim_id,
+            .target_handle = wrapper,
+            .type = WindowAnimationType::Close,
+            .curve = AnimationCurve::EaseDecelerate,
+            .duration_sec = 0.180,
+            .start_opacity = 1.0,
             .target_opacity = 0.0,
             .start_scale = 1.0,
             .target_scale = 0.94,
