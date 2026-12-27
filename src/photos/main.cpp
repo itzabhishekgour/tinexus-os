@@ -82,10 +82,10 @@ int main(int argc, char* argv[]) {
     tinexus::chooser::FileChooserBridge chooserBridge;
     engine.rootContext()->setContextProperty(QStringLiteral("chooserBridge"), &chooserBridge);
     const QStringList chooserPaths = {
-        QCoreApplication::applicationDirPath() + QStringLiteral("/qml/portal-chooser/TinexusFileChooser.qml"),
-        QStringLiteral("/usr/share/tinexus/portal-chooser/qml/TinexusFileChooser.qml"),
-        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/portal-chooser/qml/TinexusFileChooser.qml"),
-        QStringLiteral("src/portal-chooser/qml/TinexusFileChooser.qml")
+        QCoreApplication::applicationDirPath() + QStringLiteral("/qml/portal-chooser/PortalChooserWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/portal-chooser/qml/PortalChooserWindow.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/portal-chooser/qml/PortalChooserWindow.qml"),
+        QStringLiteral("src/portal-chooser/qml/PortalChooserWindow.qml")
     };
     QString chooserQmlUrl;
     for (const auto& cp : chooserPaths) {

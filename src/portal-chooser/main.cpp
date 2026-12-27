@@ -61,6 +61,8 @@ int main(int argc, char* argv[]) {
     QCommandLineOption filtersJsonOpt(QStringLiteral("filters-json"), QStringLiteral("Portal filters JSON array"), QStringLiteral("json"));
     QCommandLineOption activeFilterOpt(QStringLiteral("active-filter"), QStringLiteral("Active filter index"), QStringLiteral("index"));
     QCommandLineOption acceptLabelOpt(QStringLiteral("accept-label"), QStringLiteral("Custom accept button label"), QStringLiteral("label"));
+    QCommandLineOption parentWindowOpt(QStringLiteral("parent-window"), QStringLiteral("Portal parent window handle"), QStringLiteral("handle"));
+    QCommandLineOption modalOpt(QStringLiteral("modal"), QStringLiteral("Modal flag: 0 or 1"), QStringLiteral("modal"));
     parser.addOption(ipcOpt);
     parser.addOption(modeOpt);
     parser.addOption(titleOpt);
@@ -69,6 +71,8 @@ int main(int argc, char* argv[]) {
     parser.addOption(filtersJsonOpt);
     parser.addOption(activeFilterOpt);
     parser.addOption(acceptLabelOpt);
+    parser.addOption(parentWindowOpt);
+    parser.addOption(modalOpt);
     parser.process(app);
 
     const bool portalIpc = parser.isSet(ipcOpt);
@@ -95,6 +99,13 @@ int main(int argc, char* argv[]) {
     }
     auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (!win) return 1;
+
+    const bool isModal = !parser.isSet(modalOpt) || parser.value(modalOpt) != QStringLiteral("0");
+    win->setProperty("portalMode", portalIpc);
+    win->setProperty("modalEnabled", isModal);
+    if (parser.isSet(parentWindowOpt)) {
+        win->setProperty("parentWindowHandle", parser.value(parentWindowOpt));
+    }
 
     const QString mode = parser.value(modeOpt).toLower();
     const QString title = parser.value(titleOpt);

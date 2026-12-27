@@ -1240,39 +1240,26 @@ ApplicationWindow {
             }
         }
 
-        // ── Shared Tinexus File Chooser Modal (with QFileDialog fallback) ──
-        BaseModal {
-            id: fileChooserModal
-            open: rootWindow.fileChooserOpen
-            z: 220
-            scrimOpacity: 0.50
-            cardWidth: Math.min(rootWindow.width - 48, 860)
-            cardHeight: Math.min(rootWindow.height - 48, 540)
-            cardRadius: 12
-            clipContent: true
-            onCloseRequested: {
-                rootWindow.fileChooserOpen = false
-                if (typeof chooserBridge !== "undefined" && chooserBridge) chooserBridge.cancel()
-            }
-
-            Loader {
-                id: chooserLoader
-                anchors.fill: parent
-                active: rootWindow.hasQmlChooser
-                source: rootWindow.hasQmlChooser ? tinexusChooserQmlUrl : ""
-                onLoaded: {
-                    if (item) {
-                        item.fcBridge = chooserBridge
-                        item.isDark = Qt.binding(function() { return rootWindow.isDark })
-                        item.accentIndex = Qt.binding(function() { return (typeof bridge !== "undefined") ? bridge.accentIndex : 0 })
-                    }
+        // ── Shared Separate Modal Tinexus File Chooser Window (QFileDialog fallback) ──
+        Loader {
+            id: chooserLoader
+            active: rootWindow.hasQmlChooser
+            source: rootWindow.hasQmlChooser ? tinexusChooserQmlUrl : ""
+            onLoaded: {
+                if (item) {
+                    item.ownerWindow = rootWindow
+                    item.fcBridge = chooserBridge
+                    item.modalEnabled = true
+                    item.isDark = Qt.binding(function() { return rootWindow.isDark })
+                    item.accentIndex = Qt.binding(function() { return (typeof bridge !== "undefined") ? bridge.accentIndex : 0 })
+                    item.visible = Qt.binding(function() { return rootWindow.fileChooserOpen })
                 }
-                onStatusChanged: {
-                    if (status === Loader.Error && typeof bridge !== "undefined") {
-                        rootWindow.fileChooserOpen = false
-                        if (rootWindow.fileChooserKind === "save") bridge.saveAsWithFallback()
-                        else bridge.openFileWithFallback()
-                    }
+            }
+            onStatusChanged: {
+                if (status === Loader.Error && typeof bridge !== "undefined") {
+                    rootWindow.fileChooserOpen = false
+                    if (rootWindow.fileChooserKind === "save") bridge.saveAsWithFallback()
+                    else bridge.openFileWithFallback()
                 }
             }
         }

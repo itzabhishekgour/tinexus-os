@@ -389,8 +389,10 @@ uint PortalSupervisor::OpenFile(const QDBusObjectPath& handle,
         QStringLiteral("--title"), title,
         QStringLiteral("--dir"), folder,
         QStringLiteral("--filters-json"), filtersJson,
-        QStringLiteral("--active-filter"), QString::number(activeIdx)
+        QStringLiteral("--active-filter"), QString::number(activeIdx),
+        QStringLiteral("--modal"), options.value(QStringLiteral("modal"), true).toBool() ? QStringLiteral("1") : QStringLiteral("0")
     };
+    if (!parent_window.isEmpty()) args << QStringLiteral("--parent-window") << parent_window;
     if (!acceptLabel.isEmpty()) args << QStringLiteral("--accept-label") << acceptLabel;
 
     startRequest(QStringLiteral("OpenFile"), handle, app_id, parent_window, title, options, message, args);
@@ -425,8 +427,10 @@ uint PortalSupervisor::SaveFile(const QDBusObjectPath& handle,
         QStringLiteral("--title"), title,
         QStringLiteral("--dir"), suggested,
         QStringLiteral("--filters-json"), filtersJson,
-        QStringLiteral("--active-filter"), QString::number(activeIdx)
+        QStringLiteral("--active-filter"), QString::number(activeIdx),
+        QStringLiteral("--modal"), options.value(QStringLiteral("modal"), true).toBool() ? QStringLiteral("1") : QStringLiteral("0")
     };
+    if (!parent_window.isEmpty()) args << QStringLiteral("--parent-window") << parent_window;
     if (!acceptLabel.isEmpty()) args << QStringLiteral("--accept-label") << acceptLabel;
 
     startRequest(QStringLiteral("SaveFile"), handle, app_id, parent_window, title, options, message, args);
@@ -444,12 +448,14 @@ uint PortalSupervisor::SaveFiles(const QDBusObjectPath& handle,
     if (m_req.active) return kPortalResponseOther;
 
     const QString folder = extractFolder(options);
-    const QStringList args = {
+    QStringList args = {
         QStringLiteral("--portal-ipc"),
         QStringLiteral("--mode"), QStringLiteral("folder"),
         QStringLiteral("--title"), title.isEmpty() ? QStringLiteral("Save Files To Folder") : title,
-        QStringLiteral("--dir"), folder
+        QStringLiteral("--dir"), folder,
+        QStringLiteral("--modal"), options.value(QStringLiteral("modal"), true).toBool() ? QStringLiteral("1") : QStringLiteral("0")
     };
+    if (!parent_window.isEmpty()) args << QStringLiteral("--parent-window") << parent_window;
 
     startRequest(QStringLiteral("SaveFiles"), handle, app_id, parent_window, title, options, message, args);
     return kPortalResponseCancelled;

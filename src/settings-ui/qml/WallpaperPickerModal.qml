@@ -22,11 +22,12 @@ BaseModal {
     property bool selectedBroken: false
     property bool selectedReady: false
 
-    open: isOpen
+    open: isOpen && !hasSharedChooser
+    closeOnBackdropClick: false
     z: 205
     scrimOpacity: 0.48
-    cardWidth: hasSharedChooser ? Math.min(width - 48, 780) : Math.min(width - 48, 640)
-    cardHeight: hasSharedChooser ? Math.min(height - 48, 490) : Math.min(height - 48, 430)
+    cardWidth: Math.min(width - 48, 640)
+    cardHeight: Math.min(height - 48, 430)
     cardRadius: 12
     clipContent: true
     onCloseRequested: if (typeof bridge !== "undefined") bridge.closeWallpaperPicker()
@@ -73,18 +74,19 @@ BaseModal {
         }
     }
 
-    // Shared TinexusFileChooser (with automatic fallback to legacy layout below if load fails)
+    // Shared separate modal PortalChooserWindow (falls back to legacy layout below if load fails)
     Loader {
         id: sharedChooserLoader
-        anchors.fill: parent
         active: typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0
-        visible: root.hasSharedChooser && status === Loader.Ready
         source: active ? tinexusChooserQmlUrl : ""
         onLoaded: {
             if (item) {
+                item.ownerWindow = Qt.binding(function() { return root.Window.window })
                 item.fcBridge = chooserBridge
+                item.modalEnabled = true
                 item.isDark = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.darkMode : true })
                 item.accentIndex = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.accentIndex : 0 })
+                item.visible = Qt.binding(function() { return root.isOpen && root.hasSharedChooser })
             }
         }
     }

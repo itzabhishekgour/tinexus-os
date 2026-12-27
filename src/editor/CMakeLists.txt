@@ -42,6 +42,7 @@ add_custom_command(TARGET tinexus-edit POST_BUILD
         "${TINEXUS_EDITOR_QML_DEST}/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/TinexusFileChooser.qml"
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/PortalChooserWindow.qml"
         "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
