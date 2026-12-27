@@ -5,6 +5,7 @@
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
 #include "WindowThumbnailProvider.hpp"
+#include <common/AppGridOrderStore.hpp>
 #include <common/AppearanceUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
@@ -1008,7 +1009,8 @@ void ShellBridge::scanApplications() {
 
         QMetaObject::invokeMethod(self, [self, scanningFlag, iconRev, scanned = std::move(scanned)]() {
             scanningFlag->store(false);
-            if (!self) return;
+            ShellBridge* bridge = self.data();
+            if (!bridge) return;
 
             QVariantList newList;
             newList.reserve(static_cast<int>(scanned.size()));
@@ -1098,76 +1100,134 @@ void ShellBridge::scanApplications() {
                 else rootAppById.insert(did, entry);
             }
 
-            // First scan seeds deterministic alphabetical order & folder grouping.
-            // Later scans preserve the exact relative order & folder membership of surviving apps
-            // so hiding/removing one entry never shuffles or unwraps the remaining items.
-            if (!self->m_appGridOrderSeeded) {
-                self->m_appGridOrderSeeded = true;
-                self->m_appGridRootOrder.clear();
-                self->m_appGridFolderOrders.clear();
-                for (const QVariant& entryVar : newList) {
-                    const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
-                    if (rootAppById.contains(did)) {
-                        self->m_appGridRootOrder.append(did);
+            const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+            const std::filesystem::path orderPath =
+                std::filesystem::path(cfgDir.toStdString()) / "tinexus" / "app-grid-order.toml";
+            bool orderDirty = false;
+
+            auto persistOrder = [&]() {
+                if (!orderDirty || cfgDir.isEmpty()) return;
+                tinexus::common::appgrid::AppGridOrder outOrder;
+                outOrder.root_order.reserve(static_cast<size_t>(bridge->m_appGridRootOrder.size()));
+                for (const QString& key : std::as_const(bridge->m_appGridRootOrder)) {
+                    outOrder.root_order.push_back(key.toStdString());
+                }
+                for (auto it = bridge->m_appGridFolderOrders.cbegin();
+                     it != bridge->m_appGridFolderOrders.cend(); ++it) {
+                    std::vector<std::string> ids;
+                    ids.reserve(static_cast<size_t>(it.value().size()));
+                    for (const QString& id : it.value()) {
+                        ids.push_back(id.toStdString());
+                    }
+                    outOrder.folder_orders.emplace(it.key().toStdString(), std::move(ids));
+                }
+                std::string err;
+                if (!tinexus::common::appgrid::save_order_atomic(orderPath, outOrder, &err)) {
+                    tinexus::log::warn("[Shell] Failed to persist app grid order: {}", err);
+                }
+            };
+
+            auto buildKnownFolderLookup = [&]() {
+                QHash<QString, QString> lookup;
+                for (auto it = bridge->m_appGridFolderOrders.cbegin();
+                     it != bridge->m_appGridFolderOrders.cend(); ++it) {
+                    for (const QString& id : it.value()) {
+                        lookup.insert(id, it.key());
                     }
                 }
-                auto seedFolder = [&](const QString& title) {
-                    const auto map = folderAppsById.value(title);
-                    if (map.size() >= 2) {
-                        QStringList ids;
-                        for (const QVariant& entryVar : newList) {
-                            const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
-                            if (map.contains(did)) ids.append(did);
-                        }
-                        self->m_appGridFolderOrders.insert(title, ids);
-                        self->m_appGridRootOrder.append(QStringLiteral("folder:") + title);
-                    } else {
-                        for (auto it = map.cbegin(); it != map.cend(); ++it) {
-                            rootAppById.insert(it.key(), it.value());
-                            self->m_appGridRootOrder.append(it.key());
-                        }
+                return lookup;
+            };
+
+            // First scan loads persisted order from XDG_CONFIG_HOME (preserving uninstalled/hidden
+            // entries in place so reinstalled apps return to their old slot and folder). If no file
+            // exists yet, seed deterministic alphabetical order & folder grouping and persist it.
+            if (!bridge->m_appGridOrderSeeded) {
+                bridge->m_appGridOrderSeeded = true;
+                tinexus::common::appgrid::AppGridOrder saved;
+                if (!cfgDir.isEmpty() && tinexus::common::appgrid::load_order(orderPath, saved)) {
+                    bridge->m_appGridRootOrder.clear();
+                    bridge->m_appGridFolderOrders.clear();
+                    for (const auto& key : saved.root_order) {
+                        bridge->m_appGridRootOrder.append(QString::fromStdString(key));
                     }
-                };
-                seedFolder(sysFolder);
-                seedFolder(utilFolder);
-            } else {
-                // Keep previously unwrapped apps at root if they stayed in the same folder bucket
-                for (const QString& title : {sysFolder, utilFolder}) {
-                    if (!self->m_appGridFolderOrders.contains(title)) {
-                        const auto map = folderAppsById.value(title);
-                        for (auto it = map.cbegin(); it != map.cend(); ++it) {
-                            rootAppById.insert(it.key(), it.value());
-                        }
-                        folderAppsById.remove(title);
+                    for (const auto& [title, ids] : saved.folder_orders) {
+                        QStringList qIds;
+                        for (const auto& id : ids) qIds.append(QString::fromStdString(id));
+                        bridge->m_appGridFolderOrders.insert(QString::fromStdString(title), std::move(qIds));
                     }
-                }
-                // Append any newly discovered folder apps without reordering existing ones
-                for (const QString& title : {sysFolder, utilFolder}) {
-                    if (!self->m_appGridFolderOrders.contains(title)) continue;
-                    QStringList& fOrder = self->m_appGridFolderOrders[title];
-                    const auto map = folderAppsById.value(title);
+                } else {
+                    bridge->m_appGridRootOrder.clear();
+                    bridge->m_appGridFolderOrders.clear();
                     for (const QVariant& entryVar : newList) {
                         const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
-                        if (map.contains(did) && !fOrder.contains(did)) {
-                            fOrder.append(did);
+                        if (rootAppById.contains(did)) {
+                            bridge->m_appGridRootOrder.append(did);
                         }
                     }
-                }
-                // Append newly discovered root apps without reordering existing ones
-                for (const QVariant& entryVar : newList) {
-                    const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
-                    if (rootAppById.contains(did) && !self->m_appGridRootOrder.contains(did)) {
-                        self->m_appGridRootOrder.append(did);
-                    }
+                    auto seedFolder = [&](const QString& title) {
+                        const auto map = folderAppsById.value(title);
+                        if (map.size() >= 2) {
+                            QStringList ids;
+                            for (const QVariant& entryVar : newList) {
+                                const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                                if (map.contains(did)) ids.append(did);
+                            }
+                            bridge->m_appGridFolderOrders.insert(title, ids);
+                            bridge->m_appGridRootOrder.append(QStringLiteral("folder:") + title);
+                        } else {
+                            for (auto it = map.cbegin(); it != map.cend(); ++it) {
+                                rootAppById.insert(it.key(), it.value());
+                                bridge->m_appGridRootOrder.append(it.key());
+                            }
+                        }
+                    };
+                    seedFolder(sysFolder);
+                    seedFolder(utilFolder);
+                    orderDirty = true;
                 }
             }
 
+            // Reconcile scanned entries against saved/seeded order:
+            // - Any app previously assigned to a folder or root keeps its exact slot/folder.
+            // - Missing apps are skipped when rendering gridList, NEVER erased from order state.
+            // - Brand-new apps are appended without moving existing entries.
+            const QHash<QString, QString> knownFolderByApp = buildKnownFolderLookup();
+            QHash<QString, QVariantMap> finalRootById;
+            QHash<QString, QHash<QString, QVariantMap>> finalFolderByTitle;
+            for (const QVariant& entryVar : newList) {
+                const QVariantMap entry = entryVar.toMap();
+                const QString did = entry.value(QStringLiteral("desktopId")).toString();
+                if (knownFolderByApp.contains(did)) {
+                    finalFolderByTitle[knownFolderByApp.value(did)].insert(did, entry);
+                    continue;
+                }
+                if (bridge->m_appGridRootOrder.contains(did)) {
+                    finalRootById.insert(did, entry);
+                    continue;
+                }
+                const int bucket = isPrimaryRootApp(entry) ? 0 : classifyFolder(entry);
+                const QString targetFolder = (bucket == 1) ? sysFolder : (bucket == 2 ? utilFolder : QString());
+                if (!targetFolder.isEmpty() && bridge->m_appGridFolderOrders.contains(targetFolder)) {
+                    finalFolderByTitle[targetFolder].insert(did, entry);
+                    QStringList& fOrder = bridge->m_appGridFolderOrders[targetFolder];
+                    if (!fOrder.contains(did)) {
+                        fOrder.append(did);
+                        orderDirty = true;
+                    }
+                } else {
+                    finalRootById.insert(did, entry);
+                    bridge->m_appGridRootOrder.append(did);
+                    orderDirty = true;
+                }
+            }
+            persistOrder();
+
             QVariantList gridList;
-            for (const QString& key : std::as_const(self->m_appGridRootOrder)) {
+            for (const QString& key : std::as_const(bridge->m_appGridRootOrder)) {
                 if (key.startsWith(QLatin1String("folder:"))) {
                     const QString title = key.mid(7);
-                    const auto fOrder = self->m_appGridFolderOrders.value(title);
-                    const auto map = folderAppsById.value(title);
+                    const auto fOrder = bridge->m_appGridFolderOrders.value(title);
+                    const auto map = finalFolderByTitle.value(title);
                     QVariantList bucketApps;
                     for (const QString& did : fOrder) {
                         if (map.contains(did)) bucketApps.append(map.value(did));
@@ -1184,14 +1244,14 @@ void ShellBridge::scanApplications() {
                         folder[QStringLiteral("previewIcons")] = previewIcons;
                         gridList.append(folder);
                     }
-                } else if (rootAppById.contains(key)) {
-                    gridList.append(rootAppById.value(key));
+                } else if (finalRootById.contains(key)) {
+                    gridList.append(finalRootById.value(key));
                 }
             }
 
-            self->m_applicationsList = std::move(newList);
-            self->m_appGridModel = std::move(gridList);
-            emit self->applicationsListChanged();
+            bridge->m_applicationsList = std::move(newList);
+            bridge->m_appGridModel = std::move(gridList);
+            emit bridge->applicationsListChanged();
         }, Qt::QueuedConnection);
     }).detach();
 }

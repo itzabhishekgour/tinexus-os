@@ -149,6 +149,18 @@ target_link_libraries(unit_test_overview_spread_layout PRIVATE
 
 add_test(NAME unit_test_overview_spread_layout COMMAND unit_test_overview_spread_layout)
 
+add_executable(unit_test_app_grid_order
+    unit/test_app_grid_order.cpp
+)
+
+target_link_libraries(unit_test_app_grid_order PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_app_grid_order COMMAND unit_test_app_grid_order)
+
 add_executable(unit_test_window_preview_shm
     unit/test_window_preview_shm.cpp
 )
