@@ -19,7 +19,10 @@
 #include <QtGui/QRegion>
 #include <atomic>
 #include <cstdint>
+#include <QtCore/QVector>
+#include <atomic>
 #include <memory>
+#include <mutex>
 
 class QQuickWindow;
 class QLocalSocket;
@@ -146,7 +149,22 @@ public:
     void setAltTabWindow(QQuickWindow* window);
     void setIconProviders(TinexusIconProvider* shellIcons, tinexus::common::ui::AppIconProvider* appIcons);
     void setWindowThumbnailProvider(WindowThumbnailProvider* provider);
+    struct SurfaceBlurRect {
+        int32_t x{0};
+        int32_t y{0};
+        int32_t w{0};
+        int32_t h{0};
+        float cornerRadius{28.0f};
+        float opacity{1.0f};
+        bool operator==(const SurfaceBlurRect& o) const {
+            return x == o.x && y == o.y && w == o.w && h == o.h &&
+                   cornerRadius == o.cornerRadius && opacity == o.opacity;
+        }
+    };
     void syncBlurRegion(const QRegion& region);
+    void syncShellBlurRects(bool visible, const QVector<SurfaceBlurRect>& rects);
+    void syncShellBlurRectsDirect(bool visible, const QVector<SurfaceBlurRect>& rects);
+    void syncSurfaceBlurRects(const char* wlNamespace, bool visible, const QVector<SurfaceBlurRect>& rects);
     static QString readPrimaryOutputConnector();
     bool identifyVisible() const { return m_identifyVisible; }
     QVariantList identifyEntries() const { return m_identifyEntries; }
@@ -315,7 +333,7 @@ public:
     Q_INVOKABLE void requestBlur(bool enable = true, int radius = 28);
     Q_INVOKABLE [[nodiscard]] bool jellyFrameTraceEnabled() const;
     Q_INVOKABLE void syncOverlayGeometry();
-    Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height);
+    Q_INVOKABLE void syncAltTabBlur(bool visible, int x, int y, int width, int height, double opacity = 1.0);
     Q_INVOKABLE void switchWorkspace(int workspaceId);
     Q_INVOKABLE void moveWindowToWorkspace(const QString& windowIdStr, int workspaceId);
     Q_INVOKABLE void closeWindow(const QString& windowIdStr);
@@ -468,9 +486,11 @@ private:
     int     m_wsOutputH{1080};
 
     QLocalSocket* m_ipcSocket{nullptr};
+    std::mutex    m_ipcFdMutex;
+    qintptr       m_ipcRawFd{-1};
     QTimer        m_ipcReconnectTimer;
     QByteArray    m_ipcReadBuf;
-    uint32_t      m_ipcSeq{0};
+    std::atomic<uint32_t> m_ipcSeq{0};
     int           m_ipcBackoffMs{500};
 
     bool    m_notchExpanded{false};
@@ -545,6 +565,10 @@ private:
     QPointer<QQuickWindow> m_shellWindow;
     QPointer<QQuickWindow> m_altTabWindow;
     QRegion m_lastBlurRegion;
+    bool    m_lastShellBlurVisible{false};
+    QVector<SurfaceBlurRect> m_lastShellBlurRects;
+    bool    m_lastAltTabBlurVisible{false};
+    QVector<SurfaceBlurRect> m_lastAltTabBlurRects;
     bool    m_blurEnabled{true};
     int     m_blurRadius{28};
     bool    m_lastAppGridBlurActive{false};

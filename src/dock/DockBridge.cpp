@@ -954,6 +954,23 @@ void DockBridge::attachTrayPopup(RestInTrayPopup* trayPopup) {
     if (m_trayPopup == trayPopup) return;
     m_trayPopup = trayPopup;
     if (!m_trayPopup) return;
+    m_trayPopup->setBlurRegionCallback([this](bool visible, const QRect& rect, float cornerRadius, float opacity) {
+        tinexus::ipcd::protocol::SurfaceBlurRegionPayload pld{};
+        std::strncpy(pld.wl_namespace, "tinexus-tray-popup", sizeof(pld.wl_namespace) - 1);
+        const bool effVis = visible && rect.width() > 0 && rect.height() > 0 && opacity > 0.005f;
+        pld.visible = effVis ? 1 : 0;
+        pld.count = effVis ? 1 : 0;
+        if (effVis) {
+            pld.rects[0].x = rect.x();
+            pld.rects[0].y = rect.y();
+            pld.rects[0].w = rect.width();
+            pld.rects[0].h = rect.height();
+            pld.rects[0].corner_radius = cornerRadius;
+            pld.rects[0].opacity = std::clamp(opacity, 0.0f, 1.0f);
+        }
+        sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_REGION),
+                     &pld, sizeof(pld));
+    });
     m_trayPopup->updateScreenGeometry(m_windowWidth, m_screenHeight);
 }
 

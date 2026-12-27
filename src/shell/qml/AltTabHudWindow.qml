@@ -150,7 +150,7 @@ Window {
             const en = hudWindow.visible && (hudWindow.hudOpen || closeAnim.running);
             const bx = Math.max(0, Math.round((hudWindow.width - hudWindow.cardWidth) * 0.5));
             const by = Math.max(0, Math.round((hudWindow.height - hudWindow.cardHeight) * 0.5));
-            bridge.syncAltTabBlur(en, bx, by, hudWindow.cardWidth, hudWindow.cardHeight);
+            bridge.syncAltTabBlur(en, bx, by, hudWindow.cardWidth, hudWindow.cardHeight, hudWindow.fadeOpacity);
         }
     }
 

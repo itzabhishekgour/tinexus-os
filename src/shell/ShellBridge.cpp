@@ -47,6 +47,7 @@
 #include <QtDBus/QDBusPendingReply>
 
 #include <sys/reboot.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -666,13 +667,21 @@ void ShellBridge::setAltTabWindow(QQuickWindow* window) {
     hookPreviewWindowSync(window);
 }
 
-void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int height) {
-    if (!m_altTabBlurState || !m_altTabWindow) return;
+void ShellBridge::syncAltTabBlur(bool visible, int x, int y, int width, int height, double opacity) {
     QRegion reg;
-    if (visible && m_blurEnabled && width > 0 && height > 0) {
+    QVector<SurfaceBlurRect> rects;
+    const float effOp = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+    if (visible && m_blurEnabled && width > 0 && height > 0 && effOp > 0.005f) {
         reg = QRegion(x, y, width, height);
+        rects.push_back(SurfaceBlurRect{x, y, width, height, 28.0f, effOp});
     }
-    m_altTabBlurState->applyToWindow(m_altTabWindow, visible && m_blurEnabled, reg);
+    const bool visNow = !rects.isEmpty();
+    m_lastAltTabBlurVisible = visNow;
+    m_lastAltTabBlurRects = rects;
+    syncSurfaceBlurRects("tinexus-alttab", visNow, rects);
+    if (m_altTabBlurState && m_altTabWindow) {
+        m_altTabBlurState->applyToWindow(m_altTabWindow, visNow, reg);
+    }
 }
 
 void ShellBridge::refreshCompositorBlurState() {
@@ -752,8 +761,101 @@ void ShellBridge::reloadAppearance() {
     }
 }
 
+void ShellBridge::syncSurfaceBlurRects(const char* wlNamespace,
+                                       bool visible,
+                                       const QVector<SurfaceBlurRect>& rects) {
+    if (!wlNamespace || wlNamespace[0] == '\0') return;
+    tinexus::ipcd::protocol::SurfaceBlurRegionPayload pld{};
+    std::strncpy(pld.wl_namespace, wlNamespace, sizeof(pld.wl_namespace) - 1);
+    const bool effVis = visible && m_blurEnabled && !rects.isEmpty();
+    pld.visible = effVis ? 1 : 0;
+    const uint32_t cnt = effVis
+        ? std::min<uint32_t>(static_cast<uint32_t>(rects.size()),
+                               tinexus::ipcd::protocol::kMaxBlurRegionRects)
+        : 0u;
+    pld.count = static_cast<uint8_t>(cnt);
+    for (uint32_t i = 0; i < cnt; ++i) {
+        pld.rects[i].x = rects[i].x;
+        pld.rects[i].y = rects[i].y;
+        pld.rects[i].w = rects[i].w;
+        pld.rects[i].h = rects[i].h;
+        pld.rects[i].corner_radius = rects[i].cornerRadius;
+        pld.rects[i].opacity = std::clamp(rects[i].opacity, 0.0f, 1.0f);
+    }
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_REGION),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::syncShellBlurRectsDirect(bool visible, const QVector<SurfaceBlurRect>& rects) {
+    tinexus::ipcd::protocol::SurfaceBlurRegionPayload pld{};
+    std::strncpy(pld.wl_namespace, "tinexus-shell", sizeof(pld.wl_namespace) - 1);
+    const bool effVis = visible && m_blurEnabled && !rects.isEmpty();
+    pld.visible = effVis ? 1 : 0;
+    const uint32_t cnt = effVis
+        ? std::min<uint32_t>(static_cast<uint32_t>(rects.size()),
+                               tinexus::ipcd::protocol::kMaxBlurRegionRects)
+        : 0u;
+    pld.count = static_cast<uint8_t>(cnt);
+    for (uint32_t i = 0; i < cnt; ++i) {
+        pld.rects[i].x = rects[i].x;
+        pld.rects[i].y = rects[i].y;
+        pld.rects[i].w = rects[i].w;
+        pld.rects[i].h = rects[i].h;
+        pld.rects[i].corner_radius = rects[i].cornerRadius;
+        pld.rects[i].opacity = std::clamp(rects[i].opacity, 0.0f, 1.0f);
+    }
+    tinexus::ipcd::protocol::Header hdr{};
+    hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_REGION);
+    hdr.sequence_id = m_ipcSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+    hdr.payload_len = sizeof(pld);
+
+    std::byte buf[sizeof(hdr) + sizeof(pld)];
+    std::memcpy(buf, &hdr, sizeof(hdr));
+    std::memcpy(buf + sizeof(hdr), &pld, sizeof(pld));
+
+    std::lock_guard<std::mutex> lk(m_ipcFdMutex);
+    m_lastShellBlurVisible = visible;
+    m_lastShellBlurRects = rects;
+    if (m_ipcRawFd >= 0) {
+        (void)::send(static_cast<int>(m_ipcRawFd), buf, sizeof(buf), MSG_DONTWAIT | MSG_NOSIGNAL);
+    }
+}
+
+void ShellBridge::syncShellBlurRects(bool visible, const QVector<SurfaceBlurRect>& rects) {
+    {
+        std::lock_guard<std::mutex> lk(m_ipcFdMutex);
+        m_lastShellBlurVisible = visible;
+        m_lastShellBlurRects = rects;
+    }
+    syncSurfaceBlurRects("tinexus-shell", visible, rects);
+    QRegion reg;
+    if (visible) {
+        for (const auto& r : rects) {
+            if (r.w > 0 && r.h > 0 && r.opacity > 0.005f) {
+                reg += QRect(r.x, r.y, r.w, r.h);
+            }
+        }
+    }
+    m_lastBlurRegion = reg;
+    if (m_blurState && m_shellWindow) {
+        m_blurState->applyToWindow(m_shellWindow, visible && m_blurEnabled, reg);
+    }
+}
+
 void ShellBridge::syncBlurRegion(const QRegion& region) {
     m_lastBlurRegion = region;
+    QVector<SurfaceBlurRect> rects;
+    for (const QRect& r : region) {
+        if (r.width() > 0 && r.height() > 0) {
+            const float cr = (r.y() == 0 && r.height() <= 36) ? 0.0f : 28.0f;
+            rects.push_back(SurfaceBlurRect{r.x(), r.y(), r.width(), r.height(), cr, 1.0f});
+        }
+    }
+    m_lastShellBlurVisible = !rects.isEmpty();
+    m_lastShellBlurRects = rects;
+    syncSurfaceBlurRects("tinexus-shell", m_lastShellBlurVisible, rects);
     if (!m_blurState) return;
     m_blurState->applyToWindow(m_shellWindow, m_blurEnabled, region);
 }
@@ -3331,6 +3433,10 @@ void ShellBridge::setupIpcdClient() {
         }
     };
     connect(m_ipcSocket, &QLocalSocket::disconnected, this, [this, scheduleReconnect]() {
+        {
+            std::lock_guard<std::mutex> lk(m_ipcFdMutex);
+            m_ipcRawFd = -1;
+        }
         m_ipcReadBuf.clear();
         scheduleReconnect();
     });
@@ -3359,6 +3465,10 @@ void ShellBridge::onIpcdConnected() {
     m_ipcReconnectTimer.stop();
     m_ipcBackoffMs = 500;
     m_ipcReadBuf.clear();
+    {
+        std::lock_guard<std::mutex> lk(m_ipcFdMutex);
+        m_ipcRawFd = m_ipcSocket ? m_ipcSocket->socketDescriptor() : -1;
+    }
 
     const uint16_t topics[] = {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_STATE_CHANGED),
@@ -3381,6 +3491,12 @@ void ShellBridge::onIpcdConnected() {
     }
     sendPreviewShmInfo();
     requestWorkspaceSnapshot();
+    if (!m_lastShellBlurRects.isEmpty() || m_lastShellBlurVisible) {
+        syncSurfaceBlurRects("tinexus-shell", m_lastShellBlurVisible, m_lastShellBlurRects);
+    }
+    if (m_lastAltTabBlurVisible && !m_lastAltTabBlurRects.isEmpty()) {
+        syncSurfaceBlurRects("tinexus-alttab", true, m_lastAltTabBlurRects);
+    }
     tinexus::log::info("[Shell] Connected to ipcd socket for Spaces and Alt+Tab HUD telemetry");
 }
 
@@ -3739,7 +3855,7 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
     hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
     hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
     hdr.msg_type = msgType;
-    hdr.sequence_id = ++m_ipcSeq;
+    hdr.sequence_id = m_ipcSeq.fetch_add(1, std::memory_order_relaxed) + 1;
     hdr.payload_len = payloadLen;
 
     QByteArray frame;

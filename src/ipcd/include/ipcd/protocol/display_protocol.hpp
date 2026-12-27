@@ -41,9 +41,10 @@ enum class DisplayMessageType : uint16_t {
     DISPLAY_REVERT_CHANGES     = 0x0090, // settings-ui -> comp: immediately revert pending display layout
     DISPLAY_IDENTIFY_REQ       = 0x0091, // settings-ui -> comp: show output number overlays on all screens
     DISPLAY_IDENTIFY_STATE     = 0x0092, // comp -> shell: broadcast output identify badges
+    SHELL_BLUR_REGION          = 0x0093, // client -> comp: per-namespace exact rounded blur rect list
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = DISPLAY_IDENTIFY_STATE,
+    DISPLAY_MSG_LAST           = SHELL_BLUR_REGION,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -78,6 +79,32 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "DISPLAY_IDENTIFY_REQ must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::DISPLAY_IDENTIFY_STATE)),
               "DISPLAY_IDENTIFY_STATE must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::SHELL_BLUR_REGION)),
+              "SHELL_BLUR_REGION must be inside ipcd routed display range");
+
+inline constexpr uint32_t kMaxBlurRegionRects = 24u;
+
+struct __attribute__((packed)) BlurRegionRectPayload {
+    int32_t x;
+    int32_t y;
+    int32_t w;
+    int32_t h;
+    float   corner_radius;
+    float   opacity;
+};
+
+static_assert(sizeof(BlurRegionRectPayload) == 24, "BlurRegionRectPayload size mismatch");
+
+struct __attribute__((packed)) SurfaceBlurRegionPayload {
+    char                  wl_namespace[32];
+    uint8_t               visible;
+    uint8_t               count;
+    uint16_t              reserved;
+    BlurRegionRectPayload rects[kMaxBlurRegionRects];
+};
+
+static_assert(sizeof(SurfaceBlurRegionPayload) == 36 + kMaxBlurRegionRects * sizeof(BlurRegionRectPayload),
+              "SurfaceBlurRegionPayload size mismatch");
 
 inline constexpr uint32_t kMaxDisplayLayoutOutputs = 8u;
 
