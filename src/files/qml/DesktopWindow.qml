@@ -185,14 +185,15 @@ Window {
         confirmDestroyVisible = true;
     }
 
+    function createFolderInline() {
+        if (typeof bridge === "undefined") return;
+        if (bridge.createNewFolder("New Folder") && bridge.selectedPath !== "") {
+            bridge.beginInlineRename(bridge.selectedPath);
+        }
+    }
+
     function openNewFolderModal() {
-        newFolderInput.text = "New Folder";
-        newFolderValidationError = "";
-        newFolderModalVisible = true;
-        Qt.callLater(function() {
-            newFolderInput.forceActiveFocus();
-            newFolderInput.selectAll();
-        });
+        createFolderInline();
     }
 
     function openProperties(targetPath) {
@@ -613,23 +614,19 @@ Window {
 
                             InlineRenameField {
                                 id: tileRename
-                                readonly property real iconLocalX: desktopTile.x + 4 // labelWrap.x inside tile
-                                x: Math.max(-iconLocalX + 6,
-                                            Math.min(iconLayer.width - iconLocalX - width - 6,
-                                                     (parent.width - width) * 0.5))
+                                x: 0
+                                width: parent.width
                                 anchors.top: parent.top
                                 height: 24
                                 fontPixelSize: 11
-                                allowMultilineWidth: true
-                                minBoxWidth: 96
-                                maxBoxWidth: Math.min(260, iconLayer.width - 24)
+                                allowMultilineWidth: false
+                                horizontalAlign: Text.AlignHCenter
                                 appWin: desktopWin
                                 focusReturnTarget: desktopCanvas
                                 viewActive: true
                                 itemPath: desktopTile.itemPath
                                 itemName: desktopTile.itemName
                                 isDir: desktopTile.itemIsDir
-                                horizontalAlign: Text.AlignHCenter
                             }
                         }
                     }
@@ -866,7 +863,7 @@ Window {
             return;
         }
         switch (itemId) {
-        case "newFolder": desktopWin.openNewFolderModal(); break;
+        case "newFolder": desktopWin.createFolderInline(); break;
         case "newFile": if (bridge.createNewFile("New Document.txt") && bridge.selectedPath !== "") bridge.beginInlineRename(bridge.selectedPath); break;
         case "paste": bridge.pasteItem(""); break;
         case "undo": bridge.undoLastAction(); break;

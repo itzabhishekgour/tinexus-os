@@ -220,8 +220,9 @@ Item {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                     const subItem = root.activeSubmenuItems[root.activeSubIndex];
                     if (root.isRowSelectable(subItem)) {
+                        const subId = subItem.id || "";
+                        root.itemTriggered(subId, subItem);
                         root.closeRequested();
-                        root.itemTriggered(subItem.id || "", subItem);
                     }
                     event.accepted = true;
                     return;
@@ -265,8 +266,9 @@ Item {
                         if (item.submenu && item.submenu.length > 0) {
                             root.openSubFor(root.activeIndex);
                         } else {
+                            const itemId = item.id || "";
+                            root.itemTriggered(itemId, item);
                             root.closeRequested();
-                            root.itemTriggered(item.id || "", item);
                         }
                     }
                     event.accepted = true;
@@ -568,8 +570,10 @@ Item {
                         if (modelData.submenu && modelData.submenu.length > 0) {
                             root.openSubFor(index);
                         } else {
+                            const itemId = modelData.id || "";
+                            const itemData = modelData;
+                            root.itemTriggered(itemId, itemData);
                             root.closeRequested();
-                            root.itemTriggered(modelData.id || "", modelData);
                         }
                     }
                 }
@@ -654,8 +658,10 @@ Item {
                     }
                     onActivated: {
                         if (!modelData || modelData.separator || modelData.enabled === false) return;
+                        const itemId = modelData.id || "";
+                        const itemData = modelData;
+                        root.itemTriggered(itemId, itemData);
                         root.closeRequested();
-                        root.itemTriggered(modelData.id || "", modelData);
                     }
                 }
             }

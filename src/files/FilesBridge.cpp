@@ -1994,6 +1994,11 @@ bool FilesBridge::commitInlineRename(const QString& newName) {
     const QString oldPath = m_inlineRenamePath;
     cancelInlineRename();
     if (oldPath.isEmpty()) return false;
+    // Empty inline rename keeps the existing item name (standard inline-rename behavior).
+    if (newName.trimmed().isEmpty()) {
+        clearOperationError();
+        return true;
+    }
     return renameItemInternal(oldPath, newName, true);
 }
 

@@ -173,9 +173,23 @@ void DesktopMenuOverlay::notifyClosed() {
 
 void DesktopMenuOverlay::notifyItemTriggered(const QString& itemId) {
     QPointer<QObject> owner = m_ownerWindow;
-    closeMenu();
+    if (m_window) {
+        m_isOpen = false;
+        ++m_openGeneration;
+        if (m_blurClient) {
+            m_blurClient->updateMenuBlurRegions(false, 0, 0, 0, 0, 11.0, 0.0,
+                                                false, 0, 0, 0, 0, 11.0, 0.0);
+        }
+        m_window->setProperty("menuOpen", false);
+        // Hide immediately on item activation so Wayland keyboard focus returns right away
+        // for inline actions (New Folder, New File, Rename).
+        m_window->hide();
+    }
     if (owner) {
         owner->setProperty("contextMenuVisible", false);
+        if (auto* ownerWin = qobject_cast<QQuickWindow*>(owner.data())) {
+            ownerWin->requestActivate();
+        }
         QMetaObject::invokeMethod(owner, "handleContextMenuItem",
                                   Q_ARG(QVariant, QVariant(itemId)));
     }
