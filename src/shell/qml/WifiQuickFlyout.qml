@@ -297,10 +297,15 @@ Item {
                 height: 60
                 radius: Theme.jelly.radiusRow
                 visible: root.wifiOn && root.wifiConn
-                color: root.isDark ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.14)
-                                   : Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.10)
+                color: {
+                    const c = Qt.color(root.acc.primary)
+                    return Qt.rgba(c.r, c.g, c.b, root.isDark ? 0.14 : 0.10)
+                }
                 border.width: 1
-                border.color: Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.35)
+                border.color: {
+                    const c = Qt.color(root.acc.primary)
+                    return Qt.rgba(c.r, c.g, c.b, 0.35)
+                }
 
                 RowLayout {
                     anchors.fill: parent
