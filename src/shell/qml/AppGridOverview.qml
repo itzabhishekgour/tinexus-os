@@ -8,6 +8,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Shapes
 import "../../common/qml"
 
 Item {
@@ -29,6 +30,7 @@ Item {
     property bool exiting: false
     property bool stageNavActive: false
     property int spacesRev: 0
+    property bool diagLoggedForOpen: false
     signal exitCompleted()
     readonly property real dockSlideProgress: Math.max(0.0, Math.min(1.0, (enterProgress - 0.08) / 0.92))
 
@@ -296,6 +298,7 @@ Item {
         appsFlickable.contentX = 0;
         exiting = false;
         stageNavActive = false;
+        diagLoggedForOpen = false;
         stageExitAnim.stop();
         enterProgress = 0.0;
         bgEnterOpacity = 0.0;
@@ -514,83 +517,245 @@ Item {
         }
     }
 
-    // Live preview hole punch mask (when Design (b) GPU textures render under ov_scene)
+    // Live preview hole cutout geometry (zero-shader scanline decomposition so overviewBg
+    // is literally never painted over any live preview on any GPU, driver, or scale factor)
     readonly property bool liveGpuPreviewOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
+    readonly property color overviewScrimBaseColor: root.isDark
+        ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
+        : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
 
-    Item {
-        id: overviewHoleMask
-        anchors.fill: parent
-        visible: false
-        layer.enabled: root.liveGpuPreviewOn
-        layer.smooth: true
+    function computeOverviewHoleRects() {
+        var holes = [];
+        if (!root.liveGpuPreviewOn || root.width <= 0 || root.height <= 0) {
+            return holes;
+        }
+        var cards = root.workspaceCards || [];
+        var cnt = Math.min(cards.length, spacesRepeater.count);
+        for (var i = 0; i < cnt; ++i) {
+            var cItem = spacesRepeater.itemAt(i);
+            var cData = cards[i];
+            if (!cItem || !cItem.visible || !cData) continue;
+            var wins = cData.windows || [];
+            if (wins.length === 0) continue;
 
-        Repeater {
-            model: root.liveGpuPreviewOn ? root.workspaceCards.length : 0
-            delegate: Item {
-                id: maskCardRef
-                required property int index
-                readonly property int _rev: root.spacesRev
-                readonly property var cardItem: (_rev >= 0 && index < spacesRepeater.count) ? spacesRepeater.itemAt(index) : null
-                readonly property var cardData: (index >= 0 && index < root.workspaceCards.length) ? root.workspaceCards[index] : null
-                readonly property var wins: (cardData && cardData.windows) ? cardData.windows : []
-                visible: !!cardItem && cardItem.visible
+            var cw = Math.max(1, cItem.width - 12);
+            var ch = Math.max(1, stageHost.cardH - 12);
+            var hRatio = (cData.spreadHeightRatio > 1.0) ? cData.spreadHeightRatio : 1.0;
+            var contentH = Math.round(ch * hRatio);
+            var cScale = cItem.scale;
+            var cCx = contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5;
+            var cCy = contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5;
+            var viewTop = contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12;
+            var viewBot = viewTop + ch;
+            var cardLeft = contentArea.x + stageHost.x + cItem.x + 6;
+            var scrollY = (cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0;
 
-                Repeater {
-                    model: maskCardRef.wins
-                    delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool isMin: modelData.isMinimized === true
-                        readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                        readonly property var cItem: maskCardRef.cardItem
-                        visible: !isMin && !isDrag && !!cItem && !!modelData.windowId
-                        color: "#FFFFFF"
-                        radius: 8
-                        readonly property real cw: cItem ? (cItem.width - 12) : 1
-                        readonly property real ch: cItem ? (stageHost.cardH - 12) : 1
-                        readonly property real cScale: cItem ? cItem.scale : 1.0
-                        readonly property real cCx: cItem ? (contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5) : 0
-                        readonly property real cCy: cItem ? (contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5) : 0
-                        readonly property real hRatio: (maskCardRef.cardData && maskCardRef.cardData.spreadHeightRatio > 1.0)
-                                                       ? maskCardRef.cardData.spreadHeightRatio : 1.0
-                        readonly property real viewTop: cItem ? (contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12) : 0
-                        readonly property real viewBot: viewTop + ch
-                        readonly property real rawWinW: Math.max(48, (modelData.normW || 0.44) * cw)
-                        readonly property real rawWinH: Math.max(40, (modelData.normH || 0.50) * ch * hRatio)
-                        readonly property real titleH: Math.min(22, Math.max(14, Math.round(rawWinH * 0.13)))
-                        readonly property real rawX: cItem ? (contentArea.x + stageHost.x + cItem.x + 6 + (modelData.normX || 0.04) * cw) : 0
-                        readonly property real scrollY: (cItem && cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0
-                        readonly property real rawY: viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + titleH + 2
-                        readonly property real cy0: Math.max(viewTop, rawY)
-                        readonly property real cy1: Math.min(viewBot, viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + rawWinH - 2)
-                        readonly property real ux: rawX + 2
-                        readonly property real uw: Math.max(8, rawWinW - 4)
-                        readonly property real uh: Math.max(0, cy1 - cy0)
-                        x: Math.round(cCx + (ux - cCx) * cScale)
-                        y: Math.round(cCy + (cy0 - cCy) * cScale)
-                        width: Math.max(0, Math.round(uw * cScale))
-                        height: Math.max(0, Math.round(uh * cScale))
-                        opacity: cItem ? cItem.opacity : 1.0
-                    }
+            for (var j = 0; j < wins.length; ++j) {
+                var w = wins[j];
+                if (!w || !w.windowId || w.isMinimized === true) continue;
+                if (root.dragKind === "window" && root.dragWindowId === w.windowId) continue;
+
+                var winX = Math.round((w.normX || 0.04) * cw);
+                var winY = Math.round((w.normY || 0.06) * contentH);
+                var winW = Math.max(48, Math.round((w.normW || 0.44) * cw));
+                var winH = Math.max(40, Math.round((w.normH || 0.50) * contentH));
+                var titleH = Math.min(26, Math.max(22, Math.round(winH * 0.13)));
+
+                var ux = cardLeft + winX + 2;
+                var uw = Math.max(0, winW - 4);
+                var rawY0 = viewTop + winY - scrollY + titleH + 2;
+                var rawY1 = viewTop + winY - scrollY + winH - 2;
+                var cy0 = Math.max(viewTop, rawY0);
+                var cy1 = Math.min(viewBot, rawY1);
+                if (uw <= 1 || cy1 <= cy0 + 1) continue;
+
+                var sx0 = cCx + (ux - cCx) * cScale;
+                var sy0 = cCy + (cy0 - cCy) * cScale;
+                var sw = uw * cScale;
+                var sh = (cy1 - cy0) * cScale;
+                holes.push({
+                    wid: String(w.windowId),
+                    x: sx0,
+                    y: sy0,
+                    w: sw,
+                    h: sh,
+                    r: 8.0 * cScale
+                });
+            }
+        }
+        return holes;
+    }
+
+    function buildScrimSvgPath(totalW, totalH, holes) {
+        if (totalW <= 0 || totalH <= 0) return "";
+        var clamped = [];
+        for (var i = 0; i < holes.length; ++i) {
+            var h = holes[i];
+            var x0 = Math.max(0, h.x);
+            var y0 = Math.max(0, h.y);
+            var x1 = Math.min(totalW, h.x + h.w);
+            var y1 = Math.min(totalH, h.y + h.h);
+            if (x1 - x0 <= 0.5 || y1 - y0 <= 0.5) continue;
+            var rad = Math.max(0, Math.min(h.r || 0, Math.min(h.w, h.h) * 0.5));
+            clamped.push({
+                ox0: h.x, oy0: h.y, ox1: h.x + h.w, oy1: h.y + h.h,
+                x0: x0, y0: y0, x1: x1, y1: y1, r: rad
+            });
+        }
+        if (clamped.length === 0) {
+            return "M0 0L" + totalW + " 0L" + totalW + " " + totalH + "L0 " + totalH + "Z";
+        }
+
+        // Collect horizontal scanline breakpoints (extra angular slices on rounded corner caps)
+        var ys = [0, totalH];
+        var segs = 6;
+        for (var k = 0; k < clamped.length; ++k) {
+            var c = clamped[k];
+            ys.push(c.y0);
+            ys.push(c.y1);
+            if (c.r > 0.5) {
+                for (var s = 1; s < segs; ++s) {
+                    var ang = (Math.PI * 0.5) * (s / segs);
+                    var dy = c.r * (1.0 - Math.cos(ang));
+                    var ty = c.oy0 + dy;
+                    var by = c.oy1 - dy;
+                    if (ty > c.y0 + 0.1 && ty < c.y1 - 0.1) ys.push(ty);
+                    if (by > c.y0 + 0.1 && by < c.y1 - 0.1) ys.push(by);
                 }
             }
         }
+        ys.sort(function(a, b) { return a - b; });
+
+        var uniqY = [ys[0]];
+        for (var yi = 1; yi < ys.length; ++yi) {
+            if (ys[yi] - uniqY[uniqY.length - 1] > 0.1) uniqY.push(ys[yi]);
+        }
+
+        var parts = [];
+        for (var si = 0; si + 1 < uniqY.length; ++si) {
+            var sy0 = uniqY[si];
+            var sy1 = uniqY[si + 1];
+            var ym = 0.5 * (sy0 + sy1);
+            var excl = [];
+
+            for (var hi = 0; hi < clamped.length; ++hi) {
+                var hc = clamped[hi];
+                if (ym <= hc.oy0 || ym >= hc.oy1) continue;
+                var inset = 0;
+                if (hc.r > 0.5) {
+                    if (ym < hc.oy0 + hc.r) {
+                        var dyT = (hc.oy0 + hc.r) - ym;
+                        inset = Math.max(0, hc.r - Math.sqrt(Math.max(0, hc.r * hc.r - dyT * dyT)));
+                    } else if (ym > hc.oy1 - hc.r) {
+                        var dyB = ym - (hc.oy1 - hc.r);
+                        inset = Math.max(0, hc.r - Math.sqrt(Math.max(0, hc.r * hc.r - dyB * dyB)));
+                    }
+                }
+                var ex0 = Math.max(0, hc.ox0 + inset);
+                var ex1 = Math.min(totalW, hc.ox1 - inset);
+                if (ex1 > ex0 + 0.1) excl.push([ex0, ex1]);
+            }
+
+            if (excl.length === 0) {
+                parts.push("M0 " + sy0.toFixed(2) + "L" + totalW.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy1.toFixed(2) + "L0 " + sy1.toFixed(2) + "Z");
+                continue;
+            }
+
+            excl.sort(function(a, b) { return a[0] - b[0]; });
+            var cur = 0;
+            for (var ei = 0; ei < excl.length; ++ei) {
+                var a0 = excl[ei][0];
+                var a1 = excl[ei][1];
+                if (a0 > cur + 0.1) {
+                    parts.push("M" + cur.toFixed(2) + " " + sy0.toFixed(2) +
+                               "L" + a0.toFixed(2) + " " + sy0.toFixed(2) +
+                               "L" + a0.toFixed(2) + " " + sy1.toFixed(2) +
+                               "L" + cur.toFixed(2) + " " + sy1.toFixed(2) + "Z");
+                }
+                if (a1 > cur) cur = a1;
+            }
+            if (cur < totalW - 0.1) {
+                parts.push("M" + cur.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy1.toFixed(2) +
+                           "L" + cur.toFixed(2) + " " + sy1.toFixed(2) + "Z");
+            }
+        }
+        return parts.join("");
     }
 
-    // Full-screen plain blur scrim (punches alpha=0 holes where live GPU previews sit underneath)
-    Rectangle {
+    function logOverviewMaskDiag() {
+        var holes = root.computeOverviewHoleRects();
+        var dpr = (root.Window.window && root.Window.window.devicePixelRatio) ? root.Window.window.devicePixelRatio : 1.0;
+        console.log("[OverviewMaskDiag] qml liveGpu=" + root.liveGpuPreviewOn +
+                    " size=" + root.width + "x" + root.height +
+                    " dpr=" + dpr.toFixed(2) +
+                    " cards=" + spacesRepeater.count +
+                    " holes=" + holes.length +
+                    " bgAlpha=" + (root.overviewScrimBaseColor.a * root.bgEnterOpacity).toFixed(3));
+        for (var i = 0; i < holes.length && i < 12; ++i) {
+            var h = holes[i];
+            console.log("[OverviewMaskDiag]   hole[" + i + "] wid=" + h.wid +
+                        " rect=(" + h.x.toFixed(1) + "," + h.y.toFixed(1) + " " +
+                        h.w.toFixed(1) + "x" + h.h.toFixed(1) + ") r=" + h.r.toFixed(1));
+        }
+    }
+
+    onEnterProgressChanged: {
+        if (enterProgress >= 0.999 && !exiting && !diagLoggedForOpen && visible) {
+            diagLoggedForOpen = true;
+            Qt.callLater(root.logOverviewMaskDiag);
+        }
+    }
+
+    // Full-screen plain blur scrim built from disjoint solid triangles excluding live preview holes
+    Shape {
         id: overviewBg
+        objectName: "overviewBgScrim"
         anchors.fill: parent
-        color: root.isDark
-            ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
-            : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
-        opacity: root.bgEnterOpacity
-        layer.enabled: root.liveGpuPreviewOn
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskInverted: true
-            maskSource: overviewHoleMask
-            maskThresholdMin: 0.5
-            maskSpreadAtMin: 0.0
+        preferredRendererType: Shape.GeometryRenderer
+        visible: root.bgEnterOpacity > 0.005
+
+        readonly property int _animDeps: root.spacesRev + (root.liveGpuPreviewOn ? 1000 : 0) +
+                                         (root.dragKind === "window" ? 100 : 0)
+        readonly property string _scrollDeps: {
+            var _ = _animDeps;
+            var s = "";
+            for (var i = 0; i < spacesRepeater.count; ++i) {
+                var c = spacesRepeater.itemAt(i);
+                if (c) s += Math.round(c.spreadScrollY || 0) + ":" + (c.scale || 1).toFixed(3) + ":" + Math.round(c.x || 0) + ",";
+            }
+            return s;
+        }
+        readonly property var cutoutHoles: {
+            var _dep1 = root.spacesRev;
+            var _dep2 = root.liveGpuPreviewOn;
+            var _dep3 = root.enterProgress;
+            var _dep4 = stageHost.animStageIndex;
+            var _dep5 = root.width;
+            var _dep6 = root.height;
+            var _dep7 = root.dragWindowId;
+            var _dep8 = root.dragKind;
+            var _dep9 = _scrollDeps;
+            var _dep10 = root.workspaceCards;
+            if (!_dep2) return [];
+            return root.computeOverviewHoleRects();
+        }
+        readonly property string cutoutSvg: root.buildScrimSvgPath(width, height, cutoutHoles)
+
+        ShapePath {
+            strokeWidth: -1
+            strokeColor: "transparent"
+            fillRule: ShapePath.WindingFill
+            fillColor: Qt.rgba(root.overviewScrimBaseColor.r,
+                               root.overviewScrimBaseColor.g,
+                               root.overviewScrimBaseColor.b,
+                               root.overviewScrimBaseColor.a * root.bgEnterOpacity)
+
+            PathSvg {
+                path: overviewBg.cutoutSvg
+            }
         }
     }
 
@@ -894,7 +1059,7 @@ Item {
                                     readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
                                     readonly property real rawW: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
                                     readonly property real rawH: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
-                                    readonly property real titleH: Math.min(22, Math.max(14, Math.round(rawH * 0.13)))
+                                    readonly property real titleH: Math.min(26, Math.max(22, Math.round(rawH * 0.13)))
                                     readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH + 2
                                     readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - 2
                                     readonly property real cy0: Math.max(0, relTop)
@@ -982,7 +1147,7 @@ Item {
                                     readonly property bool isFocusedWin: modelData.isFocused === true
                                     readonly property bool isMinimizedWin: modelData.isMinimized === true
                                     readonly property bool beingDragged: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                                    readonly property bool isHoveredWin: miniWinMouse.containsMouse || miniCloseMouse.containsMouse
+                                    readonly property bool isHoveredWin: miniWinMouse.containsMouse || miniCloseBtn.containsCloseHover
 
                                     x: Math.round((modelData.normX || 0.04) * spreadFlick.contentWidth)
                                     y: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight)
@@ -1001,23 +1166,38 @@ Item {
                                                      : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16)))
                                     border.width: isFocusedWin ? 1.8 : 1
 
-                                    // Mini Window Titlebar Chrome
+                                    // Mini Window Titlebar Chrome (inset inside miniWin border so focus border wraps cleanly)
                                     Rectangle {
                                         id: miniTitleBar
+                                        readonly property real bInset: Math.round(miniWin.border.width)
+                                        readonly property real fullTitleH: Math.min(26, Math.max(22, Math.round(parent.height * 0.13)))
                                         anchors.top: parent.top
                                         anchors.left: parent.left
                                         anchors.right: parent.right
-                                        height: Math.min(22, Math.max(14, Math.round(parent.height * 0.13)))
-                                        radius: 8
+                                        anchors.topMargin: bInset
+                                        anchors.leftMargin: bInset
+                                        anchors.rightMargin: bInset
+                                        height: Math.max(20, fullTitleH - bInset)
+                                        radius: Math.max(0, 10 - bInset)
                                         z: 2
-                                        color: isFocusedWin
-                                               ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.28)
-                                               : (root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.88) : Qt.rgba(252/255, 251/255, 248/255, 0.88))
+                                        color: {
+                                            var br = root.isDark ? 28 / 255.0 : 252 / 255.0;
+                                            var bg = root.isDark ? 27 / 255.0 : 251 / 255.0;
+                                            var bb = root.isDark ? 24 / 255.0 : 248 / 255.0;
+                                            var ba = root.isDark ? 0.92 : 0.94;
+                                            if (!isFocusedWin) return Qt.rgba(br, bg, bb, ba);
+                                            var ac = Qt.color(root.acc.primary);
+                                            var t = root.isDark ? 0.24 : 0.16;
+                                            return Qt.rgba(br * (1.0 - t) + ac.r * t,
+                                                           bg * (1.0 - t) + ac.g * t,
+                                                           bb * (1.0 - t) + ac.b * t,
+                                                           ba);
+                                        }
 
                                         Text {
                                             anchors.fill: parent
                                             anchors.leftMargin: 9
-                                            anchors.rightMargin: miniWin.isHoveredWin ? 28 : 9
+                                            anchors.rightMargin: miniCloseBtn.visible ? (miniCloseBtn.width + miniCloseBtn.anchors.rightMargin + 6) : 9
                                             verticalAlignment: Text.AlignVCenter
                                             text: (miniWin.modelData.title || miniWin.modelData.appId || "") +
                                                   (miniWin.isMinimizedWin ? " (Minimized)" : "")
@@ -1027,6 +1207,27 @@ Item {
                                             font.weight: Font.Medium
                                             elide: Text.ElideRight
                                             visible: miniWin.width >= 90 && miniTitleBar.height >= 14
+                                        }
+
+                                        // Reuse canonical Tinexus window close button (vertically centered, even right padding)
+                                        WindowControls {
+                                            id: miniCloseBtn
+                                            objectName: "miniCloseBtn_" + (miniWin.modelData.windowId || "")
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Math.max(2, Math.round((parent.height - height) * 0.5))
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            z: 6
+                                            showMaximize: false
+                                            showMinimize: false
+                                            emitCloseSignal: true
+                                            isDark: root.isDark
+                                            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+                                            visible: miniWin.isHoveredWin && !miniWin.beingDragged && !!miniWin.modelData.windowId && miniWin.width >= 60
+                                            onCloseRequested: {
+                                                if (typeof bridge !== "undefined" && bridge && miniWin.modelData.windowId) {
+                                                    bridge.closeWindow(miniWin.modelData.windowId);
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1137,55 +1338,6 @@ Item {
                                             sourceSize.height: 48
                                             fillMode: Image.PreserveAspectFit
                                             source: "image://icon/" + (miniWin.modelData.iconName || "application-x-executable")
-                                        }
-                                    }
-
-                                    // Hover-only OS close button (top-right, above live preview)
-                                    Rectangle {
-                                        id: miniCloseBtn
-                                        anchors.top: parent.top
-                                        anchors.right: parent.right
-                                        anchors.topMargin: 4
-                                        anchors.rightMargin: 4
-                                        width: 20
-                                        height: 20
-                                        radius: 10
-                                        z: 6
-                                        visible: miniWin.isHoveredWin && !miniWin.beingDragged && miniWin.modelData.windowId
-                                        color: miniCloseMouse.containsMouse ? "#DC2626" : "#EF4444"
-                                        border.color: Qt.rgba(1, 1, 1, miniCloseMouse.containsMouse ? 0.55 : 0.30)
-                                        border.width: 1
-
-                                        Canvas {
-                                            anchors.centerIn: parent
-                                            width: 9
-                                            height: 9
-                                            onPaint: {
-                                                var ctx = getContext("2d");
-                                                ctx.clearRect(0, 0, width, height);
-                                                ctx.strokeStyle = "#FFFFFF";
-                                                ctx.lineWidth = 1.7;
-                                                ctx.lineCap = "round";
-                                                ctx.beginPath();
-                                                ctx.moveTo(2, 2);
-                                                ctx.lineTo(7, 7);
-                                                ctx.moveTo(7, 2);
-                                                ctx.lineTo(2, 7);
-                                                ctx.stroke();
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: miniCloseMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: (mouse) => {
-                                                mouse.accepted = true;
-                                                if (typeof bridge !== "undefined" && bridge && miniWin.modelData.windowId) {
-                                                    bridge.closeWindow(miniWin.modelData.windowId);
-                                                }
-                                            }
                                         }
                                     }
 

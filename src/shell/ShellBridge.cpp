@@ -655,6 +655,28 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
         pubSceneH = static_cast<float>(refWin->height());
     }
     m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0, pubSceneW, pubSceneH);
+
+    // One-shot diagnostic snapshot when Overview preview slot set changes (never spams per frame)
+    static bool s_lastDiagOvOpen = false;
+    static uint32_t s_lastDiagCount = 0;
+    static uint64_t s_lastDiagFirstWid = 0;
+    const uint64_t firstWid = (count > 0) ? out[0].window_id : 0;
+    if (overviewOpen && count > 0 &&
+        (!s_lastDiagOvOpen || s_lastDiagCount != count || s_lastDiagFirstWid != firstWid)) {
+        tinexus::log::info("[OverviewMaskDiag] shm_publish slots={} scene={}x{} liveGpu={}",
+                           count, static_cast<int>(pubSceneW), static_cast<int>(pubSceneH),
+                           m_livePreviewGpuActive);
+        for (uint32_t i = 0; i < count && i < 12; ++i) {
+            const auto& s = out[i];
+            tinexus::log::info("[OverviewMaskDiag]   slot[{}] wid={} rect=({:.1f},{:.1f} {:.1f}x{:.1f}) clip=({:.1f},{:.1f} {:.1f}x{:.1f}) r={:.1f} op={:.2f} z={}",
+                               i, s.window_id, s.x, s.y, s.w, s.h,
+                               s.clip_x, s.clip_y, s.clip_w, s.clip_h,
+                               s.corner_radius, s.opacity, s.z_order);
+        }
+    }
+    s_lastDiagOvOpen = overviewOpen;
+    s_lastDiagCount = count;
+    s_lastDiagFirstWid = firstWid;
 }
 
 void ShellBridge::setShellWindow(QQuickWindow* window) {
