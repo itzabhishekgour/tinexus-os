@@ -41,6 +41,29 @@ std::mutex g_state_mutex;
 std::atomic<bool> g_running{true};
 volatile sig_atomic_t g_wake_fd{-1};
 
+// Single live owner tracking so secondary/test IPC clients cannot hijack shell state
+// and disconnecting/crashing clients always have their state reset by subscribers.
+int g_shell_owner_fd{-1};
+uint32_t g_shell_owner_pid{0};
+int g_shortcuts_inhibit_owner_fd{-1};
+std::unordered_map<std::string, int> g_blur_ns_owners;
+
+bool is_shell_owned_msg(uint16_t raw_msg_type) noexcept {
+    using DT = tinexus::ipcd::protocol::DisplayMessageType;
+    return raw_msg_type == static_cast<uint16_t>(DT::PREVIEW_SLOTS_SHM_INFO) ||
+           raw_msg_type == static_cast<uint16_t>(DT::PREVIEW_CLIENT_ACK) ||
+           raw_msg_type == static_cast<uint16_t>(DT::SHELL_BLUR_STATE);
+}
+
+std::string safe_blur_namespace(const std::vector<uint8_t>& payload) {
+    using tinexus::ipcd::protocol::SurfaceBlurRegionPayload;
+    if (payload.size() < sizeof(SurfaceBlurRegionPayload)) return {};
+    const auto* p = reinterpret_cast<const SurfaceBlurRegionPayload*>(payload.data());
+    char buf[sizeof(p->wl_namespace) + 1]{};
+    std::memcpy(buf, p->wl_namespace, sizeof(p->wl_namespace));
+    return std::string(buf);
+}
+
 void signal_handler(int) {
     g_running = false;
     const int fd = static_cast<int>(g_wake_fd);
@@ -99,6 +122,50 @@ void dispatch_message(int sender_fd,
     if ((raw_msg_type >= static_cast<uint16_t>(DM::DOCK_QUERY_ICON_POSITION) &&
          raw_msg_type <= static_cast<uint16_t>(DM::DOCK_BLUR_REGION)) ||
         protocol::is_routed_display_message(raw_msg_type)) {
+        using DT = protocol::DisplayMessageType;
+        if (raw_msg_type == static_cast<uint16_t>(DT::SHELL_CLIENT_DISCONNECTED)) {
+            tinexus::log::warn("[ipcd] Rejected client-originated SHELL_CLIENT_DISCONNECTED from fd={}", sender_fd);
+            return;
+        }
+        if (is_shell_owned_msg(raw_msg_type)) {
+            auto peer = tinexus::ipcd::security::PeerValidator::get_peer_identity(sender_fd);
+            const uint32_t peer_pid = peer ? static_cast<uint32_t>(peer->pid) : 0u;
+            if (g_shell_owner_fd == -1) {
+                g_shell_owner_fd = sender_fd;
+                g_shell_owner_pid = peer_pid;
+                tinexus::log::info("[ipcd] Shell state owner set to fd={} pid={}", sender_fd, peer_pid);
+            } else if (g_shell_owner_fd != sender_fd) {
+                tinexus::log::warn("[ipcd] Rejected shell state msg_type=0x{:04x} from fd={} pid={} (owned by fd={} pid={})",
+                                   raw_msg_type, sender_fd, peer_pid, g_shell_owner_fd, g_shell_owner_pid);
+                return;
+            }
+        } else if (raw_msg_type == static_cast<uint16_t>(DT::SHELL_BLUR_REGION)) {
+            const std::string ns = safe_blur_namespace(payload);
+            if (!ns.empty()) {
+                auto it = g_blur_ns_owners.find(ns);
+                if (it == g_blur_ns_owners.end()) {
+                    g_blur_ns_owners.emplace(ns, sender_fd);
+                } else if (it->second != sender_fd) {
+                    tinexus::log::warn("[ipcd] Rejected SHELL_BLUR_REGION for '{}' from fd={} (owned by fd={})",
+                                       ns, sender_fd, it->second);
+                    return;
+                }
+            }
+        } else if (raw_msg_type == static_cast<uint16_t>(DT::SHORTCUTS_INHIBIT) &&
+                   payload.size() >= sizeof(protocol::ShortcutInhibitPayload)) {
+            const auto* p = reinterpret_cast<const protocol::ShortcutInhibitPayload*>(payload.data());
+            if (p->inhibited != 0) {
+                if (g_shortcuts_inhibit_owner_fd == -1) {
+                    g_shortcuts_inhibit_owner_fd = sender_fd;
+                } else if (g_shortcuts_inhibit_owner_fd != sender_fd) {
+                    tinexus::log::warn("[ipcd] Rejected SHORTCUTS_INHIBIT from fd={} (owned by fd={})",
+                                       sender_fd, g_shortcuts_inhibit_owner_fd);
+                    return;
+                }
+            } else if (g_shortcuts_inhibit_owner_fd == sender_fd) {
+                g_shortcuts_inhibit_owner_fd = -1;
+            }
+        }
         auto subscribers = broker::PubSubBroker::instance().get_subscribers(raw_msg_type);
         for (int sub_fd : subscribers) {
             if (sub_fd == sender_fd) continue;
@@ -490,9 +557,59 @@ void handle_client_data(int fd,
     }
 
     if (peer_closed) {
+        using DT = tinexus::ipcd::protocol::DisplayMessageType;
+        using MT = tinexus::ipcd::protocol::MessageType;
         tinexus::log::debug("[ipcd] Client fd={} disconnected", fd);
+
+        // Notify subscribers to reset any state owned by this client before unregistering.
+        const bool was_shell = (fd == g_shell_owner_fd);
+        const bool was_inhibit = (fd == g_shortcuts_inhibit_owner_fd);
+        const uint32_t lost_pid = was_shell ? g_shell_owner_pid : 0u;
+        if (was_shell) {
+            tinexus::log::info("[ipcd] Shell state owner fd={} pid={} disconnected — releasing ownership", fd, lost_pid);
+            g_shell_owner_fd = -1;
+            g_shell_owner_pid = 0;
+        }
+        if (was_inhibit) {
+            tinexus::log::info("[ipcd] Shortcuts inhibitor fd={} disconnected — releasing inhibit", fd);
+            g_shortcuts_inhibit_owner_fd = -1;
+        }
+
         tinexus::ipcd::registry::ServiceRegistry::instance().unregister_by_fd(fd);
         tinexus::ipcd::broker::PubSubBroker::instance().unsubscribe_all(fd);
+
+        if (was_shell || was_inhibit) {
+            tinexus::ipcd::protocol::ShellClientDisconnectedPayload disc{};
+            disc.owner_fd = static_cast<uint32_t>(fd);
+            disc.owner_pid = lost_pid;
+            disc.was_shell_owner = was_shell ? 1 : 0;
+            disc.was_shortcuts_inhibitor = was_inhibit ? 1 : 0;
+            auto subs = tinexus::ipcd::broker::PubSubBroker::instance().get_subscribers(
+                static_cast<uint16_t>(DT::SHELL_CLIENT_DISCONNECTED));
+            for (int sub_fd : subs) {
+                send_frame(sub_fd, static_cast<MT>(DT::SHELL_CLIENT_DISCONNECTED), 0,
+                           reinterpret_cast<const uint8_t*>(&disc), sizeof(disc));
+            }
+        }
+
+        for (auto it = g_blur_ns_owners.begin(); it != g_blur_ns_owners.end();) {
+            if (it->second == fd) {
+                tinexus::ipcd::protocol::SurfaceBlurRegionPayload clr{};
+                std::strncpy(clr.wl_namespace, it->first.c_str(), sizeof(clr.wl_namespace) - 1);
+                clr.visible = 0;
+                clr.count = 0;
+                auto subs = tinexus::ipcd::broker::PubSubBroker::instance().get_subscribers(
+                    static_cast<uint16_t>(DT::SHELL_BLUR_REGION));
+                for (int sub_fd : subs) {
+                    send_frame(sub_fd, static_cast<MT>(DT::SHELL_BLUR_REGION), 0,
+                               reinterpret_cast<const uint8_t*>(&clr), sizeof(clr));
+                }
+                it = g_blur_ns_owners.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
         loop.unregister_fd(fd);
 
         for (int pfd : state.pending_fds) {

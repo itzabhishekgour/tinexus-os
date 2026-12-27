@@ -2770,6 +2770,15 @@ public:
 
     void set_preview_slots_shm_name(const std::string& shm_name) noexcept override {
         if (shm_name.empty()) return;
+        // Defense in depth: refuse takeover while a different live owner PID still holds the slot table.
+        if (m_preview_shm_reader.is_open() && m_preview_shm_reader.shm_name() != shm_name) {
+            const uint64_t existing_pid = m_preview_shm_reader.surface_pid();
+            if (existing_pid > 0 && ::kill(static_cast<pid_t>(existing_pid), 0) == 0) {
+                log::warn("[LivePreview] Refusing preview SHM takeover '{}' while owner pid={} is alive ('{}')",
+                          shm_name, existing_pid, m_preview_shm_reader.shm_name());
+                return;
+            }
+        }
         m_preview_shell_acked_gpu = false;
         if (m_preview_shm_reader.open(shm_name)) {
             log::info("[LivePreview] Opened preview slot SHM '{}' (can_use_gpu={})",
@@ -2787,6 +2796,44 @@ public:
             }
         }
         update_thumb_timer_state();
+    }
+
+    void on_shell_client_disconnected(uint32_t owner_pid) noexcept override {
+        m_preview_shm_reader.close();
+        m_preview_shell_acked_gpu = false;
+        m_shell_appgrid_blur_active = false;
+        m_shell_appgrid_blur_opacity = 0.0f;
+        m_surface_blur_regions.erase("tinexus-shell");
+        m_surface_blur_regions.erase("tinexus-alttab");
+
+        if (m_swipe_ws_engaged) {
+            WorkspaceManager::instance().end_gesture_swipe(true);
+            m_swipe_ws_engaged = false;
+        }
+        m_active_swipe_gesture = false;
+        m_swipe_axis = SwipeAxis::Undecided;
+        m_swipe_started_in_appgrid = false;
+        m_swipe_vertical_triggered = false;
+        m_swipe_accum_dx = 0.0;
+        m_swipe_accum_dy = 0.0;
+
+        if (m_seat && m_seat->keyboard_state.focused_surface) {
+            struct wl_resource* res = m_seat->keyboard_state.focused_surface->resource;
+            if (res && owner_pid != 0) {
+                pid_t focused_pid = 0;
+                wl_client_get_credentials(wl_resource_get_client(res), &focused_pid, nullptr, nullptr);
+                if (focused_pid == static_cast<pid_t>(owner_pid)) {
+                    wlr_seat_keyboard_clear_focus(m_seat);
+                }
+            }
+        }
+
+        sync_dock_layer_visibility();
+        update_thumb_timer_state();
+        mark_all_outputs_overlay_dirty(true);
+        log::info("[LivePreview] Shell client disconnected (pid={}) — reset preview SHM, overview/blur state, and gesture/focus grabs",
+                  owner_pid);
+        log_preview_mode_status("shell-disconnected");
     }
 
     void on_preview_client_ack(bool live_gpu_active, uint32_t session_id) noexcept override {

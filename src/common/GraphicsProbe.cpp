@@ -153,13 +153,15 @@ int parse_card_index(const std::string& card_name) {
 
 } // namespace
 
-std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base_drm) {
+std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base_drm,
+                                                         const std::string& dev_dri_dir) {
     std::vector<GpuDeviceInfo> devices;
 
     if (!fs::exists(base_drm)) {
         return devices;
     }
 
+    const fs::path dri_root = dev_dri_dir.empty() ? fs::path("/dev/dri") : fs::path(dev_dri_dir);
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(base_drm, ec)) {
         if (ec) break;
@@ -169,7 +171,7 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
         if (filename.rfind("card", 0) == 0 && filename.find('-') == std::string::npos) {
             GpuDeviceInfo info;
             info.card_name = filename;
-            info.card_path = "/dev/dri/" + filename;
+            info.card_path = (dri_root / filename).string();
 
             // 1. Read PCI Vendor ID
             fs::path vendor_path = entry.path() / "device" / "vendor";
@@ -216,7 +218,7 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
                 for (const auto& drm_entry : fs::directory_iterator(drm_subsystem, ec)) {
                     std::string dname = drm_entry.path().filename().string();
                     if (dname.rfind("renderD", 0) == 0) {
-                        info.render_path = "/dev/dri/" + dname;
+                        info.render_path = (dri_root / dname).string();
                         break;
                     }
                 }
@@ -225,9 +227,8 @@ std::vector<GpuDeviceInfo> GraphicsProbe::enumerate_gpus(const std::string& base
 
             // If not found in device/drm, check if standard render node exists
             if (info.render_path.empty()) {
-                fs::path dev_dri("/dev/dri");
-                if (fs::exists(dev_dri, ec)) {
-                    for (const auto& dev_entry : fs::directory_iterator(dev_dri, ec)) {
+                if (fs::exists(dri_root, ec)) {
+                    for (const auto& dev_entry : fs::directory_iterator(dri_root, ec)) {
                         std::string dname = dev_entry.path().filename().string();
                         if (dname.rfind("renderD", 0) == 0) {
                             info.render_path = dev_entry.path().string();
@@ -450,7 +451,8 @@ std::string GraphicsProbe::select_drm_devices(const std::vector<GpuDeviceInfo>& 
     return env_list;
 }
 
-GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
+GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm,
+                                             const std::string& dev_dri_dir) {
     GraphicsProbeResult result;
     result.decision = RendererDecision::Pixman;
     result.selected_renderer = "pixman";
@@ -459,7 +461,7 @@ GraphicsProbeResult GraphicsProbe::evaluate(const std::string& base_drm) {
     result.hardware_available = false;
 
     // 1. Enumerate GPUs (already excluding non-real DRM devices like simpledrm)
-    auto devices = enumerate_gpus(base_drm);
+    auto devices = enumerate_gpus(base_drm, dev_dri_dir);
     if (devices.empty()) {
         result.reason = "No DRM graphics cards detected in " + base_drm;
         return result;

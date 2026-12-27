@@ -193,6 +193,8 @@ public:
     }
 
     [[nodiscard]] bool is_open() const noexcept { return m_hdr != nullptr; }
+    [[nodiscard]] const std::string& shm_name() const noexcept { return m_name; }
+    [[nodiscard]] uint64_t surface_pid() const noexcept { return m_hdr ? m_hdr->surface_pid : 0; }
 
     bool read_snapshot(std::vector<PreviewSlotEntry>& out_slots, bool& out_active,
                        float* out_scene_w = nullptr, float* out_scene_h = nullptr) const noexcept {

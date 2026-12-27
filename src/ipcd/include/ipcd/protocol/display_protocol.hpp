@@ -42,9 +42,10 @@ enum class DisplayMessageType : uint16_t {
     DISPLAY_IDENTIFY_REQ       = 0x0091, // settings-ui -> comp: show output number overlays on all screens
     DISPLAY_IDENTIFY_STATE     = 0x0092, // comp -> shell: broadcast output identify badges
     SHELL_BLUR_REGION          = 0x0093, // client -> comp: per-namespace exact rounded blur rect list
+    SHELL_CLIENT_DISCONNECTED  = 0x0094, // ipcd -> comp: shell/inhibitor client disconnected; reset owned state
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = SHELL_BLUR_REGION,
+    DISPLAY_MSG_LAST           = SHELL_CLIENT_DISCONNECTED,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -81,6 +82,18 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "DISPLAY_IDENTIFY_STATE must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::SHELL_BLUR_REGION)),
               "SHELL_BLUR_REGION must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::SHELL_CLIENT_DISCONNECTED)),
+              "SHELL_CLIENT_DISCONNECTED must be inside ipcd routed display range");
+
+struct __attribute__((packed)) ShellClientDisconnectedPayload {
+    uint32_t owner_fd;
+    uint32_t owner_pid;
+    uint8_t  was_shell_owner;
+    uint8_t  was_shortcuts_inhibitor;
+    uint8_t  reserved[2];
+};
+
+static_assert(sizeof(ShellClientDisconnectedPayload) == 12, "ShellClientDisconnectedPayload size mismatch");
 
 inline constexpr uint32_t kMaxBlurRegionRects = 24u;
 
