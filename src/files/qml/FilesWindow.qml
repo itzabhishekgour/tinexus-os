@@ -1018,38 +1018,53 @@ Window {
                         }
                     }
 
-                    // ── VIEW 0: ICONS / GRID VIEW ───────────────────────
-                    FilesGridView {
-                        id: gridViewComp
-                        appWin: rootWindow
-                        viewportArea: viewportArea
-                        rubberBandVisible: rubberBand.visible
+                    // ── STANDARD 4 FILE VIEWS (hidden on special pages) ─
+                    Item {
                         anchors.fill: parent
+                        visible: typeof bridge === "undefined" || !bridge.isSpecialPage
+
+                        // ── VIEW 0: ICONS / GRID VIEW ───────────────────
+                        FilesGridView {
+                            id: gridViewComp
+                            appWin: rootWindow
+                            viewportArea: viewportArea
+                            rubberBandVisible: rubberBand.visible
+                            anchors.fill: parent
+                        }
+
+                        // ── VIEW 1: LIST / TABLE VIEW ───────────────────
+                        FilesListView {
+                            id: listViewComp
+                            appWin: rootWindow
+                            viewportArea: viewportArea
+                            rubberBandVisible: rubberBand.visible
+                            anchors.fill: parent
+                        }
+
+                        // ── VIEW 2: MULTI-COLUMN BROWSER ────────────────
+                        FilesColumnView {
+                            id: columnViewComp
+                            appWin: rootWindow
+                            anchors.fill: parent
+                        }
+
+                        // ── VIEW 3: GALLERY VIEW ────────────────────────
+                        FilesGalleryView {
+                            id: galleryViewComp
+                            appWin: rootWindow
+                            viewportArea: viewportArea
+                            rubberBandVisible: rubberBand.visible
+                            anchors.fill: parent
+                        }
                     }
 
-                    // ── VIEW 1: LIST / TABLE VIEW ───────────────────────
-                    FilesListView {
-                        id: listViewComp
-                        appWin: rootWindow
-                        viewportArea: viewportArea
-                        rubberBandVisible: rubberBand.visible
-                        anchors.fill: parent
-                    }
-
-                    // ── VIEW 2: MULTI-COLUMN BROWSER ────────────────────
-                    FilesColumnView {
-                        id: columnViewComp
+                    // ── SPECIAL PAGE: THIS COMPUTER ─────────────────────
+                    FilesThisComputerView {
+                        id: thisComputerView
                         appWin: rootWindow
                         anchors.fill: parent
-                    }
-
-                    // ── VIEW 3: GALLERY VIEW ────────────────────────────
-                    FilesGalleryView {
-                        id: galleryViewComp
-                        appWin: rootWindow
-                        viewportArea: viewportArea
-                        rubberBandVisible: rubberBand.visible
-                        anchors.fill: parent
+                        z: 20
+                        visible: typeof bridge !== "undefined" && bridge.isThisComputer
                     }
 
                     // Type-to-jump transient pill

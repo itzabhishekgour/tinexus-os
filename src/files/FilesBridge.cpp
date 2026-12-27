@@ -351,8 +351,230 @@ FilesBridge::~FilesBridge() {
 }
 
 QString FilesBridge::currentDirName() const {
+    if (m_currentPath == QStringLiteral("tinexus://computer")) return QStringLiteral("This Computer");
     if (m_currentPath == QStringLiteral("/")) return QStringLiteral("Root");
     return QFileInfo(m_currentPath).fileName();
+}
+
+bool FilesBridge::isThisComputer() const {
+    return m_currentPath == QStringLiteral("tinexus://computer");
+}
+
+bool FilesBridge::isSpecialPage() const {
+    return isThisComputer();
+}
+
+QString FilesBridge::osDisplayName() const {
+    for (const char* path : {"/etc/os-release", "/usr/lib/os-release"}) {
+        QFile f(QString::fromLatin1(path));
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("PRETTY_NAME="))) {
+                QString val = line.mid(12).trimmed();
+                if (val.size() >= 2 &&
+                    ((val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"'))) ||
+                     (val.startsWith(QLatin1Char('\'')) && val.endsWith(QLatin1Char('\''))))) {
+                    val = val.mid(1, val.size() - 2);
+                }
+                if (!val.isEmpty()) return val;
+            }
+        }
+    }
+    return QStringLiteral("Tinexus OS");
+}
+
+QVariantList FilesBridge::quickFolders() const {
+    QVariantList out;
+    const QString home = homePath();
+    if (home.isEmpty()) return out;
+    const struct {
+        const char* label;
+        const char* suffix;
+        const char* icon;
+    } defs[] = {
+        {"Home",      "",          "sidebar/home"},
+        {"Desktop",   "/Desktop",  "sidebar/desktop"},
+        {"Documents", "/Documents","sidebar/documents"},
+        {"Downloads", "/Downloads","sidebar/downloads"},
+        {"Pictures",  "/Pictures", "sidebar/pictures"},
+        {"Videos",    "/Videos",   "sidebar/videos"},
+    };
+    for (const auto& d : defs) {
+        const QString p = home + QString::fromLatin1(d.suffix);
+        if (!QFileInfo::exists(p)) continue;
+        QVariantMap m;
+        m[QStringLiteral("label")] = QString::fromLatin1(d.label);
+        m[QStringLiteral("path")] = p;
+        m[QStringLiteral("iconName")] = QString::fromLatin1(d.icon);
+        out.append(m);
+    }
+    return out;
+}
+
+QVariantList FilesBridge::systemDrives() const {
+    QVariantList out;
+    std::set<QString> seenPaths;
+
+    auto formatBytes = [](qint64 bytes) -> QString {
+        if (bytes < 0) return QString();
+        constexpr double kTiB = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
+        constexpr double kMiB = 1024.0 * 1024.0;
+        const double b = static_cast<double>(bytes);
+        if (b >= kTiB) return QString::number(b / kTiB, 'f', 1) + QStringLiteral(" TB");
+        if (b >= kGiB) return QString::number(b / kGiB, 'f', 1) + QStringLiteral(" GB");
+        return QString::number(std::max(1.0, b / kMiB), 'f', 0) + QStringLiteral(" MB");
+    };
+
+    for (const QStorageInfo& vol : QStorageInfo::mountedVolumes()) {
+        if (!vol.isValid() || !vol.isReady()) continue;
+        const QString root = QDir::cleanPath(vol.rootPath());
+        if (root.isEmpty()) continue;
+
+        const bool isSystem = (root == QStringLiteral("/"));
+        if (!isSystem) {
+            if (root.startsWith(QStringLiteral("/boot")) ||
+                root.startsWith(QStringLiteral("/snap")) ||
+                root.startsWith(QStringLiteral("/var")) ||
+                root.startsWith(QStringLiteral("/usr")) ||
+                root.startsWith(QStringLiteral("/dev")) ||
+                root.startsWith(QStringLiteral("/proc")) ||
+                root.startsWith(QStringLiteral("/sys")) ||
+                root == QStringLiteral("/tmp") ||
+                (root.startsWith(QStringLiteral("/run")) && !root.startsWith(QStringLiteral("/run/media")))) {
+                continue;
+            }
+        }
+
+        const QString fsType = QString::fromLatin1(vol.fileSystemType()).toLower();
+        if (!isSystem && (fsType == QStringLiteral("overlay") || fsType == QStringLiteral("squashfs") ||
+                          fsType == QStringLiteral("tmpfs") || fsType == QStringLiteral("devtmpfs") ||
+                          fsType == QStringLiteral("proc") || fsType == QStringLiteral("sysfs") ||
+                          fsType == QStringLiteral("cgroup2") || fsType == QStringLiteral("efivarfs"))) {
+            continue;
+        }
+        if (fsType == QStringLiteral("iso9660") &&
+            !root.startsWith(QStringLiteral("/media/")) &&
+            !root.startsWith(QStringLiteral("/run/media/"))) {
+            continue;
+        }
+
+        const QString dev = QString::fromUtf8(vol.device());
+        const bool isMediaMount = root.startsWith(QStringLiteral("/media/")) ||
+                                  root.startsWith(QStringLiteral("/run/media/")) ||
+                                  root.startsWith(QStringLiteral("/mnt/"));
+        const bool isBlockDev = dev.startsWith(QStringLiteral("/dev/sd")) ||
+                                dev.startsWith(QStringLiteral("/dev/nvme")) ||
+                                dev.startsWith(QStringLiteral("/dev/mmcblk"));
+        if (!isSystem && !isMediaMount && !isBlockDev) continue;
+
+        if (!seenPaths.insert(root).second) continue;
+
+        QString label = vol.name().trimmed();
+        if (label.isEmpty()) {
+            label = isSystem ? QStringLiteral("System") : QFileInfo(root).fileName();
+        }
+        if (label.isEmpty()) label = vol.displayName();
+
+        const qint64 total = vol.bytesTotal();
+        const qint64 freeB = vol.bytesAvailable();
+        const qint64 usedB = (total >= freeB && freeB >= 0) ? (total - freeB) : 0;
+        const double frac = (total > 0) ? std::clamp(static_cast<double>(usedB) / static_cast<double>(total), 0.0, 1.0) : 0.0;
+
+        QVariantMap m;
+        m[QStringLiteral("label")] = label;
+        m[QStringLiteral("mountPath")] = root;
+        m[QStringLiteral("deviceNode")] = dev;
+        m[QStringLiteral("fsType")] = fsType.toUpper();
+        m[QStringLiteral("totalBytes")] = total;
+        m[QStringLiteral("freeBytes")] = freeB;
+        m[QStringLiteral("usedBytes")] = usedB;
+        m[QStringLiteral("usedFraction")] = frac;
+        m[QStringLiteral("totalStr")] = formatBytes(total);
+        m[QStringLiteral("freeStr")] = formatBytes(freeB);
+        m[QStringLiteral("usedStr")] = formatBytes(usedB);
+        m[QStringLiteral("isSystem")] = isSystem;
+        m[QStringLiteral("isRemovable")] = isMediaMount;
+        m[QStringLiteral("isMounted")] = true;
+        m[QStringLiteral("canMount")] = false;
+        m[QStringLiteral("canEject")] = isMediaMount;
+        m[QStringLiteral("iconName")] = isSystem ? QStringLiteral("sidebar/drive") : QStringLiteral("sidebar/usb");
+        out.append(m);
+    }
+
+    // GVfs mounts (phones, cameras, shares)
+    const QString rtDir = qEnvironmentVariable("XDG_RUNTIME_DIR",
+                                               QStringLiteral("/run/user/%1").arg(static_cast<qulonglong>(::getuid())));
+    QDir gvfsDir(rtDir + QStringLiteral("/gvfs"));
+    if (gvfsDir.exists()) {
+        for (const auto& ge : gvfsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QString clean = QDir::cleanPath(ge.absoluteFilePath());
+            if (!seenPaths.insert(clean).second) continue;
+            const QString rawName = ge.fileName();
+            const bool isPhone = rawName.startsWith(QStringLiteral("mtp:")) || rawName.startsWith(QStringLiteral("gphoto2:"));
+            QString friendly = rawName;
+            const qsizetype eq = friendly.indexOf(QLatin1Char('='));
+            if (eq >= 0) friendly = friendly.mid(eq + 1);
+            friendly = QUrl::fromPercentEncoding(friendly.toUtf8()).replace(QLatin1Char('_'), QLatin1Char(' ')).simplified();
+            if (friendly.isEmpty()) friendly = isPhone ? QStringLiteral("Mobile Device") : rawName;
+            QStorageInfo st(clean);
+            const qint64 total = st.isValid() ? st.bytesTotal() : 0;
+            const qint64 freeB = st.isValid() ? st.bytesAvailable() : 0;
+            const qint64 usedB = (total >= freeB && freeB >= 0) ? (total - freeB) : 0;
+            const double frac = (total > 0) ? std::clamp(static_cast<double>(usedB) / static_cast<double>(total), 0.0, 1.0) : 0.0;
+            QVariantMap m;
+            m[QStringLiteral("label")] = friendly;
+            m[QStringLiteral("mountPath")] = clean;
+            m[QStringLiteral("deviceNode")] = rawName;
+            m[QStringLiteral("fsType")] = isPhone ? QStringLiteral("MTP") : QStringLiteral("GVFS");
+            m[QStringLiteral("totalBytes")] = total;
+            m[QStringLiteral("freeBytes")] = freeB;
+            m[QStringLiteral("usedBytes")] = usedB;
+            m[QStringLiteral("usedFraction")] = frac;
+            m[QStringLiteral("totalStr")] = total > 0 ? formatBytes(total) : QString();
+            m[QStringLiteral("freeStr")] = freeB > 0 ? formatBytes(freeB) : QString();
+            m[QStringLiteral("usedStr")] = usedB > 0 ? formatBytes(usedB) : QString();
+            m[QStringLiteral("isSystem")] = false;
+            m[QStringLiteral("isRemovable")] = true;
+            m[QStringLiteral("isMounted")] = true;
+            m[QStringLiteral("canMount")] = false;
+            m[QStringLiteral("canEject")] = true;
+            m[QStringLiteral("iconName")] = isPhone ? QStringLiteral("sidebar/phone") : QStringLiteral("sidebar/usb");
+            out.append(m);
+        }
+    }
+
+    // Unmounted removable volumes discovered asynchronously via lsblk
+    for (const auto& uv : m_unmountedVolumes) {
+        QVariantMap m;
+        m[QStringLiteral("label")] = uv.label;
+        m[QStringLiteral("mountPath")] = QString();
+        m[QStringLiteral("deviceNode")] = uv.deviceNode;
+        m[QStringLiteral("fsType")] = QStringLiteral("REMOVABLE");
+        m[QStringLiteral("totalBytes")] = qint64(0);
+        m[QStringLiteral("freeBytes")] = qint64(0);
+        m[QStringLiteral("usedBytes")] = qint64(0);
+        m[QStringLiteral("usedFraction")] = 0.0;
+        m[QStringLiteral("totalStr")] = uv.sizeStr;
+        m[QStringLiteral("freeStr")] = QString();
+        m[QStringLiteral("usedStr")] = QString();
+        m[QStringLiteral("isSystem")] = false;
+        m[QStringLiteral("isRemovable")] = true;
+        m[QStringLiteral("isMounted")] = false;
+        m[QStringLiteral("canMount")] = true;
+        m[QStringLiteral("canEject")] = false;
+        m[QStringLiteral("iconName")] = QStringLiteral("sidebar/usb");
+        out.append(m);
+    }
+
+    return out;
+}
+
+void FilesBridge::refreshSystemDrives() {
+    onStorageMountsChanged();
+    refreshUnmountedVolumesAsync();
+    emit sidebarLocationsChanged();
 }
 
 QString FilesBridge::homePath() const {
@@ -364,6 +586,7 @@ QString FilesBridge::homePath() const {
 }
 
 QString FilesBridge::freeSpaceStr() const {
+    if (isSpecialPage()) return QString();
     const QString target = m_currentPath.isEmpty() ? homePath() : m_currentPath;
     QStorageInfo storage(target);
     if (!storage.isValid() || storage.bytesAvailable() < 0) return QString();
@@ -387,6 +610,13 @@ bool FilesBridge::isInTrash() const {
 
 QVariantList FilesBridge::breadcrumbs() const {
     QVariantList list;
+    if (isThisComputer()) {
+        QVariantMap c;
+        c[QStringLiteral("label")] = QStringLiteral("This Computer");
+        c[QStringLiteral("path")] = QStringLiteral("tinexus://computer");
+        list.append(c);
+        return list;
+    }
     const QString home = homePath();
     const QString trashFiles = trashFilesPath();
 
@@ -493,6 +723,7 @@ QVariantList FilesBridge::sidebarLocations() const {
 
     // LOCATIONS
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
+    addLoc(QStringLiteral("This Computer"), QStringLiteral("tinexus://computer"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/drive"));
     addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/filesystem"));
 
     // EXTERNAL STORAGE — live QStorageInfo volumes + /media /mnt /run/media fallback
@@ -1535,6 +1766,36 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     if (m_isSearching) {
         clearSearch();
     }
+    if (path == QStringLiteral("tinexus://computer")) {
+        unwatchDirectory();
+        m_currentPath = path;
+        clearAddressError();
+        clearSelection();
+        m_dirEntries.clear();
+        m_fileModel.resetEntries(m_dirEntries);
+        if (addToHistory) {
+            if (m_historyIndex >= 0 && m_historyIndex + 1 < static_cast<int>(m_history.size())) {
+                m_history.erase(m_history.begin() + m_historyIndex + 1, m_history.end());
+            }
+            m_history.push_back(path);
+            m_historyIndex = static_cast<int>(m_history.size()) - 1;
+            emit navigationChanged();
+        }
+        emit currentPathChanged();
+        emit fileListChanged();
+        refreshUnmountedVolumesAsync();
+        emit sidebarLocationsChanged();
+        if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+            auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];
+            active.currentPath = m_currentPath;
+            active.title = currentDirName();
+            active.history = m_history;
+            active.historyIndex = m_historyIndex;
+            active.selectedPaths = m_selectedPaths;
+            emit tabsChanged();
+        }
+        return;
+    }
     QDir dir(path);
     if (!dir.exists()) {
         QDir().mkpath(path);
@@ -1652,6 +1913,7 @@ void FilesBridge::cd(const QString& path) {
 }
 
 void FilesBridge::goUp() {
+    if (isSpecialPage()) return;
     QDir dir(m_currentPath);
     if (dir.cdUp()) {
         loadDirectory(dir.absolutePath(), true, true);
@@ -4267,6 +4529,11 @@ void FilesBridge::startSearch(const QString& query, bool recursive) {
 bool FilesBridge::navigateToPath(const QString& rawPath) {
     QString p = rawPath.trimmed();
     if (p.isEmpty()) return false;
+
+    if (p == QStringLiteral("tinexus://computer")) {
+        cd(p);
+        return true;
+    }
 
     // 1. Tilde expansion
     if (p == QStringLiteral("~") || p.startsWith(QStringLiteral("~/"))) {
