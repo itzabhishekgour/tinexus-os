@@ -26,7 +26,8 @@ Item {
         width: root.iconSize
         height: root.iconSize
         radius: Math.max(4, Math.round(root.iconSize * 0.12))
-        visible: root.showRealThumb && thumbImg.status === Image.Ready
+        visible: root.showRealThumb && thumbImg.status === Image.Ready &&
+                 thumbImg.implicitWidth > 0 && thumbImg.implicitHeight > 0
         color: Qt.rgba(0, 0, 0, 0.18)
         border.color: Qt.rgba(1, 1, 1, 0.14)
         border.width: 1

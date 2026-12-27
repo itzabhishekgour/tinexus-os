@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// FilesContextMenu.qml — Mockup-Matched Context Menu, Submenus & Color Tags
+// FilesContextMenu.qml — Files App Context Menu built on shared TinexusContextMenu
 // ============================================================================
 import QtQuick
-import QtQuick.Layouts
+import "../../common/qml"
 
 Item {
     id: ctxRoot
@@ -11,479 +11,223 @@ Item {
     anchors.fill: parent
     z: 219
 
-    property string openSubmenu: "" // "" | "view" | "sort"
-    property real submenuAnchorY: 0
+    readonly property bool inTrash: typeof bridge !== "undefined" && bridge.isInTrash
+    readonly property int selCount: typeof bridge !== "undefined" ? bridge.selectedCount : 0
+    readonly property bool isMulti: !appWin.contextMenuIsBg && selCount > 1
 
-    Connections {
-        target: appWin
-        function onContextMenuVisibleChanged() {
-            if (!appWin.contextMenuVisible) {
-                ctxRoot.openSubmenu = "";
-            }
-        }
-    }
+    TinexusContextMenu {
+        id: sharedMenu
+        menuOpen: appWin.contextMenuVisible
+        anchorX: appWin.contextMenuX
+        anchorY: appWin.contextMenuY
+        darkMode: appWin.isDark
+        accentColor: appWin.accentColor
+        accentBtnText: appWin.accentBtnText
+        compositorBlurActive: false
+        showFooter: !appWin.contextMenuIsBg && !ctxRoot.inTrash
+        onCloseRequested: appWin.contextMenuVisible = false
 
-    // Inline reusable MenuRow component for consistent icons + shortcut alignment
-    component MenuRowItem: Rectangle {
-        id: rowItem
-        property string iconName: ""
-        property string label: ""
-        property string shortcutText: ""
-        property bool destructive: false
-        property bool positive: false
-        property bool itemEnabled: true
-        property bool hasSubmenu: false
-        property bool boldLabel: false
-        property bool isActiveCheck: false
-        signal triggered()
-        signal hovered()
-
-        width: parent ? parent.width : 212
-        height: 28
-        radius: 6
-        color: {
-            if (!itemEnabled) return "transparent";
-            if (rowMouse.containsMouse || (hasSubmenu && ((ctxRoot.openSubmenu === "view" && label === "View") || (ctxRoot.openSubmenu === "sort" && label === "Sort By")))) {
-                if (destructive) return appWin.errorColor;
-                if (positive) return appWin.successColor;
-                return appWin.selectedBg;
-            }
-            return "transparent";
-        }
-        opacity: itemEnabled ? 1.0 : 0.42
-
-        readonly property color fgColor: {
-            if (rowMouse.containsMouse && itemEnabled && (destructive || positive)) return "#FFFFFF";
-            if (destructive) return appWin.errorColor;
-            if (positive) return appWin.successColor;
-            return appWin.textPrimary;
-        }
-
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            spacing: 8
-
+        iconDelegate: Component {
             TinexusVectorIcon {
-                visible: rowItem.iconName.length > 0
-                name: rowItem.iconName
-                size: 14
-                color: rowItem.destructive || rowItem.positive
-                       ? rowItem.fgColor
-                       : (rowItem.isActiveCheck ? appWin.accentColor : appWin.textSecondary)
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: rowItem.label
-                color: rowItem.fgColor
-                font.pixelSize: 12
-                font.weight: rowItem.boldLabel ? Font.DemiBold : Font.Normal
-                elide: Text.ElideRight
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            Text {
-                visible: rowItem.shortcutText.length > 0 && !rowItem.hasSubmenu
-                text: rowItem.shortcutText
-                color: (rowMouse.containsMouse && (rowItem.destructive || rowItem.positive)) ? "#FFFFFF" : appWin.textMuted
-                font.pixelSize: 11
-                Layout.alignment: Qt.AlignVCenter
-            }
-
-            TinexusVectorIcon {
-                visible: rowItem.hasSubmenu
-                name: "chevron-right-small"
-                size: 11
-                color: appWin.textMuted
-                Layout.alignment: Qt.AlignVCenter
+                property string iconName: ""
+                property color iconColor: appWin.textSecondary
+                property real iconSize: 14
+                name: iconName
+                size: iconSize
+                color: iconColor
             }
         }
 
-        MouseArea {
-            id: rowMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            enabled: rowItem.itemEnabled
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onEntered: rowItem.hovered()
-            onClicked: rowItem.triggered()
+        items: {
+            var list = [];
+            const hasBridge = (typeof bridge !== "undefined");
+            const viewMode = hasBridge ? bridge.currentViewMode : 0;
+            const sortCol = hasBridge ? bridge.sortColumn : "name";
+            const inTrash = ctxRoot.inTrash;
+            const selCount = ctxRoot.selCount;
+            const isMulti = ctxRoot.isMulti;
+
+            if (appWin.contextMenuIsBg) {
+                if (!inTrash) {
+                    list.push({ id: "newFolder", label: "New Folder", icon: "actions/new-folder", shortcut: "Ctrl+Shift+N" });
+                    list.push({ id: "newFile", label: "New File", icon: "actions/new-file" });
+                    list.push({ separator: true });
+                    list.push({ id: "paste", label: "Paste", icon: "actions/paste", shortcut: "Ctrl+V", enabled: hasBridge && bridge.hasClipboard });
+                    list.push({ id: "undo", label: (hasBridge && bridge.canUndo && bridge.undoLabel !== "") ? ("Undo " + bridge.undoLabel) : "Undo", icon: "actions/undo", shortcut: "Ctrl+Z", enabled: hasBridge && bridge.canUndo });
+                } else {
+                    list.push({ id: "emptyTrash", label: "Empty Trash", icon: "actions/empty-trash", danger: true, bold: true, enabled: hasBridge && bridge.itemCount > 0 });
+                }
+                list.push({ separator: true });
+                list.push({
+                    id: "view",
+                    label: "View",
+                    icon: "view-grid",
+                    submenu: [
+                        { id: "view:0", label: "Grid", icon: "view-grid", shortcut: "Ctrl+1", checked: viewMode === 0, bold: viewMode === 0 },
+                        { id: "view:1", label: "List", icon: "view-list", shortcut: "Ctrl+2", checked: viewMode === 1, bold: viewMode === 1 },
+                        { id: "view:2", label: "Columns", icon: "view-columns", shortcut: "Ctrl+3", checked: viewMode === 2, bold: viewMode === 2 },
+                        { id: "view:3", label: "Gallery", icon: "view-gallery", shortcut: "Ctrl+4", checked: viewMode === 3, bold: viewMode === 3 }
+                    ]
+                });
+                list.push({
+                    id: "sort",
+                    label: "Sort By",
+                    icon: "sort",
+                    submenu: [
+                        { id: "sort:name", label: "Name", checked: sortCol === "name", bold: sortCol === "name" },
+                        { id: "sort:modified", label: "Date Modified", checked: sortCol === "modified", bold: sortCol === "modified" },
+                        { id: "sort:size", label: "Size", checked: sortCol === "size", bold: sortCol === "size" },
+                        { id: "sort:kind", label: "Kind", checked: sortCol === "kind", bold: sortCol === "kind" }
+                    ]
+                });
+                list.push({ id: "refresh", label: "Refresh", icon: "refresh", shortcut: "F5" });
+                list.push({ separator: true });
+                if (!inTrash) {
+                    list.push({ id: "newWindow", label: "Open in New Window", icon: "actions/new-window", shortcut: "Ctrl+N" });
+                    list.push({ id: "terminal", label: "Open in Terminal", icon: "actions/terminal" });
+                }
+                list.push({ id: "properties", label: "Properties", icon: "actions/info", shortcut: "Alt+Enter" });
+            } else {
+                if (inTrash) {
+                    list.push({ id: "restore", label: isMulti ? ("Restore " + selCount + " Items") : "Restore from Trash", icon: "actions/restore", positive: true, bold: true });
+                }
+                if (!inTrash && !isMulti) {
+                    list.push({ id: "open", label: "Open", icon: "actions/open", shortcut: "Enter", bold: true });
+                    if (!appWin.contextMenuIsDir) {
+                        list.push({ id: "openWith", label: "Open With...", icon: "actions/open-with" });
+                    } else {
+                        list.push({ id: "newWindowTarget", label: "Open in New Window", icon: "actions/new-window" });
+                        const isFav = hasBridge && bridge.isFavorite(appWin.contextMenuTarget);
+                        list.push({ id: "toggleFav", label: isFav ? "Remove from Favorites" : "Add to Favorites", icon: isFav ? "actions/favorite-remove" : "actions/favorite-add" });
+                        list.push({ id: "terminalTarget", label: "Open in Terminal", icon: "actions/terminal" });
+                    }
+                }
+                if (!isMulti) {
+                    list.push({ id: "quickLook", label: "Quick Look", icon: "actions/preview", shortcut: "Space" });
+                    if (!inTrash && !appWin.contextMenuIsDir && hasBridge && bridge.isArchiveFile(appWin.contextMenuTarget)) {
+                        list.push({ id: "extract", label: "Extract Here", icon: "actions/extract" });
+                    }
+                    list.push({ separator: true });
+                }
+                if (!inTrash) {
+                    list.push({ id: "cut", label: isMulti ? ("Cut (" + selCount + " items)") : "Cut", icon: "actions/cut", shortcut: "Ctrl+X" });
+                    list.push({ id: "copy", label: isMulti ? ("Copy (" + selCount + " items)") : "Copy", icon: "actions/copy", shortcut: "Ctrl+C" });
+                    list.push({ id: "duplicate", label: isMulti ? ("Duplicate (" + selCount + " items)") : "Duplicate", icon: "actions/duplicate", shortcut: "Ctrl+D" });
+                }
+                list.push({ id: "copyPath", label: isMulti ? "Copy Paths" : "Copy Path", icon: "actions/copy-path" });
+                if (!inTrash && !isMulti && appWin.contextMenuIsDir) {
+                    list.push({ id: "pasteInto", label: "Paste Into Folder", icon: "actions/paste", enabled: hasBridge && bridge.hasClipboard });
+                }
+                if (!inTrash) {
+                    list.push({ separator: true });
+                    if (!isMulti) {
+                        list.push({ id: "rename", label: "Rename", icon: "actions/rename", shortcut: "F2" });
+                    }
+                    list.push({ id: "compress", label: isMulti ? ("Compress (" + selCount + " items)") : "Compress", icon: "actions/compress" });
+                    list.push({ separator: true });
+                }
+                list.push({
+                    id: "delete",
+                    label: inTrash
+                           ? (isMulti ? ("Delete " + selCount + " Items Permanently") : "Delete Permanently")
+                           : (isMulti ? ("Move " + selCount + " Items to Trash") : "Move to Trash"),
+                    icon: inTrash ? "actions/empty-trash" : "actions/delete",
+                    shortcut: "Del",
+                    danger: true
+                });
+                if (!isMulti) {
+                    list.push({ separator: true });
+                    list.push({ id: "properties", label: "Properties", icon: "actions/info", shortcut: "Alt+Enter" });
+                }
+            }
+            return list;
         }
-    }
 
-    component MenuDivider: Rectangle {
-        width: parent ? (parent.width - 12) : 200
-        height: 1
-        anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
-        color: appWin.borderSubtle
-    }
-
-    // Backdrop click catcher
-    MouseArea {
-        id: contextMenuBackdrop
-        anchors.fill: parent
-        visible: appWin.contextMenuVisible
-        enabled: appWin.contextMenuVisible
-        acceptedButtons: Qt.AllButtons
-        z: 219
-        onPressed: appWin.contextMenuVisible = false
-    }
-
-    Rectangle {
-        id: contextMenu
-        opacity: appWin.contextMenuVisible ? 1.0 : 0.0
-        scale: appWin.contextMenuVisible ? 1.0 : 0.96
-        transformOrigin: Item.TopLeft
-        visible: opacity > 0.01 || appWin.contextMenuVisible
-        width: 228
-        height: Math.min(appWin.height - 16, ctxCol.implicitHeight + 10)
-        // Flip near right and bottom window edges so menu always stays inside screen
-        x: (appWin.contextMenuX + width + 8 > appWin.width)
-           ? Math.max(8, appWin.contextMenuX - width)
-           : Math.max(8, appWin.contextMenuX)
-        y: (appWin.contextMenuY + height + 8 > appWin.height)
-           ? Math.max(8, appWin.contextMenuY - height)
-           : Math.max(8, appWin.contextMenuY)
-        radius: 9
-        color: appWin.menuBg
-        border.color: appWin.borderSubtle
-        border.width: 1
-        z: 220
-        Behavior on opacity { NumberAnimation { duration: appWin.contextMenuVisible ? 130 : 95; easing.type: appWin.contextMenuVisible ? Easing.OutCubic : Easing.InCubic } }
-        Behavior on scale { NumberAnimation { duration: appWin.contextMenuVisible ? 140 : 95; easing.type: appWin.contextMenuVisible ? Easing.OutCubic : Easing.InCubic } }
-
-        readonly property bool inTrash: typeof bridge !== "undefined" && bridge.isInTrash
-        readonly property int selCount: typeof bridge !== "undefined" ? bridge.selectedCount : 0
-        readonly property bool isMulti: !appWin.contextMenuIsBg && selCount > 1
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            hoverEnabled: true
+        onItemTriggered: function(itemId) {
+            if (typeof bridge === "undefined") return;
+            if (itemId.indexOf("view:") === 0) {
+                bridge.currentViewMode = parseInt(itemId.slice(5), 10);
+                return;
+            }
+            if (itemId.indexOf("sort:") === 0) {
+                const col = itemId.slice(5);
+                const asc = bridge.sortColumn !== col ? true : !bridge.sortAscending;
+                bridge.sortBy(col, asc);
+                return;
+            }
+            const tgt = appWin.contextMenuTarget;
+            switch (itemId) {
+            case "newFolder": appWin.newFolderDialogVisible = true; break;
+            case "newFile": if (bridge.createNewFile("Untitled.txt")) bridge.beginInlineRename(bridge.selectedPath); break;
+            case "paste": bridge.pasteItem(); break;
+            case "pasteInto": bridge.pasteItem(tgt); break;
+            case "undo": bridge.undoLastAction(); break;
+            case "emptyTrash": appWin.requestEmptyTrash(); break;
+            case "refresh": bridge.refresh(); break;
+            case "newWindow": bridge.openNewWindow(tgt); break;
+            case "newWindowTarget": bridge.openNewWindow(tgt); break;
+            case "terminal": bridge.openInTerminal(tgt); break;
+            case "terminalTarget": bridge.openInTerminal(tgt); break;
+            case "restore":
+                if (ctxRoot.isMulti) bridge.restoreSelected();
+                else bridge.restoreItem(tgt);
+                break;
+            case "open": bridge.openItem(tgt, appWin.contextMenuIsDir); break;
+            case "openWith": appWin.openOpenWithDialog(tgt); break;
+            case "toggleFav":
+                if (bridge.isFavorite(tgt)) bridge.removeFavorite(tgt);
+                else bridge.addFavorite(tgt);
+                break;
+            case "quickLook":
+                bridge.selectItem(tgt);
+                appWin.openQuickLook(tgt);
+                break;
+            case "extract": bridge.extractArchive(tgt); break;
+            case "cut":
+                if (ctxRoot.isMulti) bridge.cutSelected();
+                else bridge.cutItem(tgt);
+                break;
+            case "copy":
+                if (ctxRoot.isMulti) bridge.copySelected();
+                else bridge.copyItem(tgt);
+                break;
+            case "duplicate":
+                if (ctxRoot.isMulti) bridge.duplicateSelected();
+                else bridge.duplicateItem(tgt);
+                break;
+            case "copyPath": bridge.copyPath(tgt); break;
+            case "rename": bridge.beginInlineRename(tgt); break;
+            case "compress":
+                if (ctxRoot.isMulti) bridge.compressToZip(bridge.selectedPaths);
+                else bridge.compressItem(tgt);
+                break;
+            case "delete":
+                if (ctxRoot.inTrash) {
+                    if (ctxRoot.isMulti) appWin.requestPermanentDeleteSelected();
+                    else appWin.requestPermanentDeleteSingle(tgt);
+                } else {
+                    if (ctxRoot.isMulti) bridge.deleteSelected();
+                    else bridge.deleteItem(tgt);
+                }
+                break;
+            case "properties":
+                if (!appWin.contextMenuIsBg) bridge.selectItem(tgt);
+                appWin.openGetInfo(tgt);
+                break;
+            }
         }
 
-        Column {
-            id: ctxCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 5
-            spacing: 2
-
-            // ── EMPTY AREA MENU (Mockup 4 + Trash empty area) ──────────────
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/new-folder"
-                label: "New Folder"
-                shortcutText: "Ctrl+Shift+N"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; appWin.newFolderDialogVisible = true; }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/new-file"
-                label: "New File"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined" && bridge.createNewFile("Untitled.txt")) {
-                        bridge.beginInlineRename(bridge.selectedPath);
-                    }
-                }
-            }
-            MenuDivider { visible: appWin.contextMenuIsBg && !contextMenu.inTrash }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/paste"
-                label: "Paste"
-                shortcutText: "Ctrl+V"
-                itemEnabled: typeof bridge !== "undefined" && bridge.hasClipboard
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.pasteItem(); }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/undo"
-                label: (typeof bridge !== "undefined" && bridge.canUndo && bridge.undoLabel !== "")
-                       ? ("Undo " + bridge.undoLabel) : "Undo"
-                shortcutText: "Ctrl+Z"
-                itemEnabled: typeof bridge !== "undefined" && bridge.canUndo
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.undoLastAction(); }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && contextMenu.inTrash
-                iconName: "actions/empty-trash"
-                label: "Empty Trash"
-                destructive: true
-                boldLabel: true
-                itemEnabled: typeof bridge !== "undefined" && bridge.itemCount > 0
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; appWin.requestEmptyTrash(); }
-            }
-            MenuDivider { visible: appWin.contextMenuIsBg }
-            MenuRowItem {
-                id: viewMenuTrigger
-                visible: appWin.contextMenuIsBg
-                iconName: "view-grid"
-                label: "View"
-                hasSubmenu: true
-                onHovered: { ctxRoot.openSubmenu = "view"; ctxRoot.submenuAnchorY = y; }
-                onTriggered: { ctxRoot.openSubmenu = "view"; ctxRoot.submenuAnchorY = y; }
-            }
-            MenuRowItem {
-                id: sortMenuTrigger
-                visible: appWin.contextMenuIsBg
-                iconName: "sort"
-                label: "Sort By"
-                hasSubmenu: true
-                onHovered: { ctxRoot.openSubmenu = "sort"; ctxRoot.submenuAnchorY = y; }
-                onTriggered: { ctxRoot.openSubmenu = "sort"; ctxRoot.submenuAnchorY = y; }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg
-                iconName: "refresh"
-                label: "Refresh"
-                shortcutText: "F5"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.refresh(); }
-            }
-            MenuDivider { visible: appWin.contextMenuIsBg }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/new-window"
-                label: "Open in New Window"
-                shortcutText: "Ctrl+N"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openNewWindow(appWin.contextMenuTarget); }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/terminal"
-                label: "Open in Terminal"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openInTerminal(appWin.contextMenuTarget); }
-            }
-            MenuRowItem {
-                visible: appWin.contextMenuIsBg
-                iconName: "actions/info"
-                label: "Properties"
-                shortcutText: "Alt+Enter"
-                onHovered: ctxRoot.openSubmenu = ""
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    appWin.openGetInfo(appWin.contextMenuTarget);
-                }
-            }
-
-            // ── TRASH ITEM / MULTI-TRASH ACTIONS ───────────────────────────
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && contextMenu.inTrash
-                iconName: "actions/restore"
-                label: contextMenu.isMulti ? ("Restore " + contextMenu.selCount + " Items") : "Restore from Trash"
-                positive: true
-                boldLabel: true
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.isMulti) bridge.restoreSelected();
-                        else bridge.restoreItem(appWin.contextMenuTarget);
-                    }
-                }
-            }
-
-            // ── SINGLE FILE / FOLDER ACTIONS (Mockups 5 & 6) ───────────────
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti
-                iconName: "actions/open"
-                label: "Open"
-                shortcutText: "Enter"
-                boldLabel: true
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openItem(appWin.contextMenuTarget, appWin.contextMenuIsDir); }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && !appWin.contextMenuIsDir
-                iconName: "actions/open-with"
-                label: "Open With..."
-                onTriggered: {
-                    var t = appWin.contextMenuTarget;
-                    appWin.contextMenuVisible = false;
-                    appWin.openOpenWithDialog(t);
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
-                iconName: "actions/new-window"
-                label: "Open in New Window"
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openNewWindow(appWin.contextMenuTarget); }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
-                iconName: (typeof bridge !== "undefined" && bridge.isFavorite(appWin.contextMenuTarget)) ? "actions/favorite-remove" : "actions/favorite-add"
-                label: (typeof bridge !== "undefined" && bridge.isFavorite(appWin.contextMenuTarget)) ? "Remove from Favorites" : "Add to Favorites"
-                onTriggered: {
-                    var tgt = appWin.contextMenuTarget;
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (bridge.isFavorite(tgt)) bridge.removeFavorite(tgt);
-                        else bridge.addFavorite(tgt);
-                    }
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
-                iconName: "actions/terminal"
-                label: "Open in Terminal"
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.openInTerminal(appWin.contextMenuTarget); }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.isMulti
-                iconName: "actions/preview"
-                label: "Quick Look"
-                shortcutText: "Space"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") bridge.selectItem(appWin.contextMenuTarget);
-                    appWin.openQuickLook(appWin.contextMenuTarget);
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && !appWin.contextMenuIsDir && typeof bridge !== "undefined" && bridge.isArchiveFile(appWin.contextMenuTarget)
-                iconName: "actions/extract"
-                label: "Extract Here"
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.extractArchive(appWin.contextMenuTarget); }
-            }
-            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/cut"
-                label: contextMenu.isMulti ? ("Cut (" + contextMenu.selCount + " items)") : "Cut"
-                shortcutText: "Ctrl+X"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.isMulti) bridge.cutSelected();
-                        else bridge.cutItem(appWin.contextMenuTarget);
-                    }
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/copy"
-                label: contextMenu.isMulti ? ("Copy (" + contextMenu.selCount + " items)") : "Copy"
-                shortcutText: "Ctrl+C"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.isMulti) bridge.copySelected();
-                        else bridge.copyItem(appWin.contextMenuTarget);
-                    }
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/duplicate"
-                label: contextMenu.isMulti ? ("Duplicate (" + contextMenu.selCount + " items)") : "Duplicate"
-                shortcutText: "Ctrl+D"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.isMulti) bridge.duplicateSelected();
-                        else bridge.duplicateItem(appWin.contextMenuTarget);
-                    }
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg
-                iconName: "actions/copy-path"
-                label: contextMenu.isMulti ? "Copy Paths" : "Copy Path"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") bridge.copyPath(appWin.contextMenuTarget);
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti && appWin.contextMenuIsDir
-                iconName: "actions/paste"
-                label: "Paste Into Folder"
-                itemEnabled: typeof bridge !== "undefined" && bridge.hasClipboard
-                onTriggered: { appWin.contextMenuVisible = false; if (typeof bridge !== "undefined") bridge.pasteItem(appWin.contextMenuTarget); }
-            }
-            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.inTrash }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash && !contextMenu.isMulti
-                iconName: "actions/rename"
-                label: "Rename"
-                shortcutText: "F2"
-                onTriggered: {
-                    var target = appWin.contextMenuTarget;
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        bridge.beginInlineRename(target);
-                    }
-                }
-            }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
-                iconName: "actions/compress"
-                label: contextMenu.isMulti ? ("Compress (" + contextMenu.selCount + " items)") : "Compress"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.isMulti) bridge.compressToZip(bridge.selectedPaths);
-                        else bridge.compressItem(appWin.contextMenuTarget);
-                    }
-                }
-            }
-            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.inTrash }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg
-                iconName: contextMenu.inTrash ? "actions/empty-trash" : "actions/delete"
-                label: contextMenu.inTrash
-                       ? (contextMenu.isMulti ? ("Delete " + contextMenu.selCount + " Items Permanently") : "Delete Permanently")
-                       : (contextMenu.isMulti ? ("Move " + contextMenu.selCount + " Items to Trash") : "Move to Trash")
-                shortcutText: "Del"
-                destructive: true
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") {
-                        if (contextMenu.inTrash) {
-                            if (contextMenu.isMulti) appWin.requestPermanentDeleteSelected();
-                            else appWin.requestPermanentDeleteSingle(appWin.contextMenuTarget);
-                        } else {
-                            if (contextMenu.isMulti) bridge.deleteSelected();
-                            else bridge.deleteItem(appWin.contextMenuTarget);
-                        }
-                    }
-                }
-            }
-            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.isMulti }
-            MenuRowItem {
-                visible: !appWin.contextMenuIsBg && !contextMenu.isMulti
-                iconName: "actions/info"
-                label: "Properties"
-                shortcutText: "Alt+Enter"
-                onTriggered: {
-                    appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") bridge.selectItem(appWin.contextMenuTarget);
-                    appWin.openGetInfo(appWin.contextMenuTarget);
-                }
-            }
-
-            // Color Tags Divider & Row
-            MenuDivider { visible: !appWin.contextMenuIsBg && !contextMenu.inTrash }
-
+        footerComponent: Component {
             Row {
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
                 spacing: 6
-                visible: !appWin.contextMenuIsBg && !contextMenu.inTrash
-                height: 28
+                height: 30
 
                 Repeater {
                     model: ["#FF453A", "#FF9F0A", "#FFD60A", "#30D158", "#0A84FF", "#BF5AF2", "#8E8E93"]
                     delegate: Rectangle {
+                        required property string modelData
+                        required property int index
                         width: 16; height: 16; radius: 8
                         color: modelData
                         anchors.verticalCenter: parent.verticalCenter
@@ -491,7 +235,7 @@ Item {
                         readonly property bool isApplied: {
                             if (typeof bridge === "undefined" || appWin.contextMenuTarget === "") return false;
                             void(bridge.tagRevision);
-                            var tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
+                            const tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
                             return bridge.getTagForItem(appWin.contextMenuTarget) === tagNames[index];
                         }
 
@@ -499,7 +243,7 @@ Item {
                         border.width: isApplied ? 2 : 1.5
 
                         TinexusVectorIcon {
-                            visible: isApplied
+                            visible: parent.isApplied
                             anchors.centerIn: parent
                             name: "check"
                             size: 9
@@ -513,12 +257,12 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    var tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
-                                    var tagName = tagNames[index];
+                                    const tagNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"];
+                                    const tagName = tagNames[index];
                                     if (bridge.selectedCount > 1) {
                                         bridge.setTagOnSelected(tagName);
                                     } else if (appWin.contextMenuTarget !== "") {
-                                        var current = bridge.getTagForItem(appWin.contextMenuTarget);
+                                        const current = bridge.getTagForItem(appWin.contextMenuTarget);
                                         if (current === tagName) bridge.setTagOnItem(appWin.contextMenuTarget, "");
                                         else bridge.setTagOnItem(appWin.contextMenuTarget, tagName);
                                     }
@@ -526,78 +270,6 @@ Item {
                                 appWin.contextMenuVisible = false;
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    // ── View / Sort Submenu (Flips Left or Up near Window Edges) ───────────
-    Rectangle {
-        id: subMenu
-        visible: appWin.contextMenuVisible && ctxRoot.openSubmenu !== ""
-        width: 176
-        height: subCol.implicitHeight + 10
-        x: (contextMenu.x + contextMenu.width + width + 8 > appWin.width)
-           ? Math.max(8, contextMenu.x - width - 4)
-           : Math.min(appWin.width - width - 8, contextMenu.x + contextMenu.width + 4)
-        y: Math.max(8, Math.min(appWin.height - height - 8, contextMenu.y + ctxRoot.submenuAnchorY))
-        radius: 9
-        color: appWin.menuBg
-        border.color: appWin.borderSubtle
-        border.width: 1
-        z: 221
-
-        Column {
-            id: subCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 5
-            spacing: 2
-
-            // View Mode choices
-            Repeater {
-                model: ctxRoot.openSubmenu === "view" ? [
-                    { mode: 0, label: "Grid", icon: "view-grid", sc: "Ctrl+1" },
-                    { mode: 1, label: "List", icon: "view-list", sc: "Ctrl+2" },
-                    { mode: 2, label: "Columns", icon: "view-columns", sc: "Ctrl+3" },
-                    { mode: 3, label: "Gallery", icon: "view-gallery", sc: "Ctrl+4" }
-                ] : []
-
-                delegate: MenuRowItem {
-                    iconName: modelData.icon
-                    label: modelData.label
-                    shortcutText: modelData.sc
-                    isActiveCheck: typeof bridge !== "undefined" && bridge.currentViewMode === modelData.mode
-                    boldLabel: isActiveCheck
-                    onTriggered: {
-                        if (typeof bridge !== "undefined") bridge.currentViewMode = modelData.mode;
-                        appWin.contextMenuVisible = false;
-                    }
-                }
-            }
-
-            // Sort By choices
-            Repeater {
-                model: ctxRoot.openSubmenu === "sort" ? [
-                    { col: "name", label: "Name" },
-                    { col: "modified", label: "Date Modified" },
-                    { col: "size", label: "Size" },
-                    { col: "kind", label: "Kind" }
-                ] : []
-
-                delegate: MenuRowItem {
-                    iconName: (typeof bridge !== "undefined" && bridge.sortColumn === modelData.col) ? "check" : ""
-                    label: modelData.label
-                    isActiveCheck: typeof bridge !== "undefined" && bridge.sortColumn === modelData.col
-                    boldLabel: isActiveCheck
-                    onTriggered: {
-                        if (typeof bridge !== "undefined") {
-                            var asc = bridge.sortColumn !== modelData.col ? true : !bridge.sortAscending;
-                            bridge.sortBy(modelData.col, asc);
-                        }
-                        appWin.contextMenuVisible = false;
                     }
                 }
             }

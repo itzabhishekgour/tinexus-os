@@ -2470,15 +2470,17 @@ public:
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-tray-popup") == 0) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 28.0f;
+            else if (ns && strcmp(ns, "tinexus-desktop-menu") == 0) cr = 12.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);
+            const bool is_desktop_menu_ns = (ns && strcmp(ns, "tinexus-desktop-menu") == 0);
             const bool is_dock_ns_tint = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
             const bool is_launcher_ns_tint = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
             const bool is_notif_ns_tint = (ns && (strcmp(ns, "notifications") == 0 || strcmp(ns, "tinexus-notifications") == 0));
             const auto ns_blur_it = m_surface_blur_regions.find(ns_str);
             const bool has_ipc_blur_regions = (ns_blur_it != m_surface_blur_regions.end());
-            if (is_tray_popup_ns && !has_ipc_blur_regions && !(st && st->has_custom_region)) {
+            if ((is_tray_popup_ns || is_desktop_menu_ns) && !has_ipc_blur_regions && !(st && st->has_custom_region)) {
                 // Full-screen overlay: never blur unless client sent a tight custom region
                 continue;
             }
@@ -2492,7 +2494,7 @@ public:
             }
             const bool is_alttab_ns_tint = (ns && strcmp(ns, "tinexus-alttab") == 0);
             const bool clear_qml_owned_tint =
-                is_tray_popup_ns || is_alttab_ns_tint ||
+                is_tray_popup_ns || is_desktop_menu_ns || is_alttab_ns_tint ||
                 (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0)) ||
                 ((is_dock_ns_tint || is_launcher_ns_tint || is_notif_ns_tint) && has_tight_region);
 
@@ -9084,10 +9086,12 @@ private:
 
         struct wlr_box usable_area = full_area;
 
+        // Configure TOP before BOTTOM so exclusive zones (top bar, dock) shrink usable_area
+        // before LayerBottom desktop surfaces receive their configure bounds.
         const enum zwlr_layer_shell_v1_layer order[] = {
             ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
-            ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
             ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+            ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
             ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
         };
 

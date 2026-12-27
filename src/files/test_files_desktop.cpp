@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// test_files_desktop.cpp — Desktop Icons Suite: ~/Desktop Layer, DnD & QML
+// test_files_desktop.cpp — Desktop Icons Suite: Layout, Selection, Menu & QML
 // ============================================================================
-#include "FilesBridge.hpp"
-#include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
+#include "DesktopLayoutStore.hpp"
+#include "FileIconProvider.hpp"
+#include "FilesBridge.hpp"
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -60,15 +61,18 @@ int main(int argc, char* argv[]) {
     const QString docsDir = homeDir + QStringLiteral("/Documents");
     const QString xdgData = root + QStringLiteral("/xdg_data");
     const QString xdgConfig = root + QStringLiteral("/xdg_config");
+    const QString xdgState = root + QStringLiteral("/xdg_state");
     QDir().mkpath(desktopDir);
     QDir().mkpath(docsDir);
     QDir().mkpath(xdgData + QStringLiteral("/Trash/files"));
     QDir().mkpath(xdgData + QStringLiteral("/Trash/info"));
     QDir().mkpath(xdgConfig + QStringLiteral("/tinexus"));
+    QDir().mkpath(xdgState + QStringLiteral("/tinexus"));
 
     qputenv("HOME", homeDir.toUtf8());
     qputenv("XDG_DATA_HOME", xdgData.toUtf8());
     qputenv("XDG_CONFIG_HOME", xdgConfig.toUtf8());
+    qputenv("XDG_STATE_HOME", xdgState.toUtf8());
     qputenv("TINEXUS_FILE_ICONS_DIR", QByteArrayLiteral(TINEXUS_FILE_ICONS_DIR));
     qputenv("TINEXUS_NO_DETACHED_LAUNCH", "1");
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -77,22 +81,79 @@ int main(int argc, char* argv[]) {
 
     const QString deskFolder = desktopDir + QStringLiteral("/DeskProject");
     const QString deskFile = desktopDir + QStringLiteral("/note.txt");
+    const QString deskPdf = desktopDir + QStringLiteral("/report_final_2026_approved_copy.pdf");
     const QString docFile = docsDir + QStringLiteral("/from_files.txt");
     QDir().mkpath(deskFolder);
     CHECK_TRUE(writeFile(deskFile, "desktop-note"));
+    CHECK_TRUE(writeFile(deskPdf, "not-a-real-pdf-forces-icon-fallback"));
     CHECK_TRUE(writeFile(docFile, "files-app-note"));
 
     FilesBridge bridge(desktopDir);
     bridge.setDesktopMode(true);
     CHECK_TRUE(bridge.desktopMode());
     CHECK_TRUE(bridge.currentPath() == QDir(desktopDir).canonicalPath());
-    CHECK_TRUE(bridge.fileModel()->count() == 2);
+    CHECK_TRUE(bridge.fileModel()->count() == 3);
+
+    // 0. No item auto-selected on desktop startup
+    CHECK_TRUE(bridge.selectedCount() == 0);
 
     // 1. Desktop openItem on a directory keeps Desktop pinned to ~/Desktop
     bridge.openItem(deskFolder, true);
     CHECK_TRUE(bridge.currentPath() == QDir(desktopDir).canonicalPath());
 
-    // 2. Bidirectional DnD: Files App -> Desktop & Undo
+    // 2. Free placement persistence, clamping on resolution shrink, Clean Up & Sort By
+    bridge.setDesktopViewport(1200, 640);
+    bridge.moveDesktopItem(deskFile, 920, 460);
+    auto movedPos = bridge.desktopIconPosition(deskFile);
+    CHECK_TRUE(movedPos.value(QStringLiteral("x")).toInt() == 920);
+    CHECK_TRUE(movedPos.value(QStringLiteral("y")).toInt() == 460);
+
+    // Shrink viewport -> icon MUST clamp inside new usable bounds (never off-screen)
+    bridge.setDesktopViewport(640, 360);
+    auto clampedPos = bridge.desktopIconPosition(deskFile);
+    CHECK_TRUE(clampedPos.value(QStringLiteral("x")).toInt() <= 640 - DesktopLayoutStore::kDefaultCellWidth);
+    CHECK_TRUE(clampedPos.value(QStringLiteral("y")).toInt() <= 360 - DesktopLayoutStore::kDefaultCellHeight);
+
+    // Persistence survives reload in a fresh DesktopLayoutStore instance
+    DesktopLayoutStore reloaded;
+    CHECK_TRUE(reloaded.load());
+    CHECK_TRUE(reloaded.hasPosition(QStringLiteral("note.txt")));
+    CHECK_TRUE(reloaded.positionFor(QStringLiteral("note.txt")).x() == clampedPos.value(QStringLiteral("x")).toInt());
+
+    // Sort By & Clean Up persist order and snap to grid
+    bridge.sortDesktopBy(QStringLiteral("name"), false);
+    CHECK_TRUE(bridge.sortColumn() == QStringLiteral("name"));
+    CHECK_TRUE(bridge.sortAscending() == false);
+    bridge.cleanUpDesktop();
+    auto cleanPos = bridge.desktopIconPosition(bridge.entryPathAt(0));
+    CHECK_TRUE(cleanPos.value(QStringLiteral("x")).toInt() == 0);
+    CHECK_TRUE(cleanPos.value(QStringLiteral("y")).toInt() == 0);
+
+    // 3. Arrow key navigation & Select All
+    bridge.clearSelection();
+    bridge.navigateDesktopArrow(0, 1, false);
+    CHECK_TRUE(bridge.selectedCount() == 1);
+    const QString firstSel = bridge.selectedPath();
+    bridge.navigateDesktopArrow(0, 1, true);
+    CHECK_TRUE(bridge.selectedCount() == 2);
+    CHECK_TRUE(firstSel != bridge.selectedPath() || bridge.selectedCount() == 2);
+    bridge.selectAll();
+    CHECK_TRUE(bridge.selectedCount() == 3);
+
+    // 4. Multi-select Get Info summary
+    const QVariantMap multiSum = bridge.getMultiFileSummary(bridge.selectedPaths());
+    CHECK_TRUE(multiSum.value(QStringLiteral("count")).toInt() == 3);
+    CHECK_TRUE(multiSum.value(QStringLiteral("fileCount")).toInt() == 2);
+    CHECK_TRUE(multiSum.value(QStringLiteral("dirCount")).toInt() == 1);
+
+    // 5. Open Terminal failure reporting when no terminal is available
+    qputenv("TINEXUS_TEST_NO_TERMINAL", "1");
+    bridge.openInTerminal(desktopDir);
+    CHECK_TRUE(!bridge.operationError().isEmpty());
+    bridge.clearOperationError();
+    qunsetenv("TINEXUS_TEST_NO_TERMINAL");
+
+    // 6. Bidirectional DnD: Files App -> Desktop & Undo
     CHECK_TRUE(bridge.canDropPaths({docFile}, desktopDir, 0));
     CHECK_TRUE(bridge.performDropPaths({docFile}, desktopDir, 0));
     const QString droppedOnDesk = desktopDir + QStringLiteral("/from_files.txt");
@@ -103,7 +164,7 @@ int main(int argc, char* argv[]) {
     CHECK_TRUE(QFileInfo::exists(docFile));
     CHECK_TRUE(!QFileInfo::exists(droppedOnDesk));
 
-    // 3. Desktop -> Files App folder & Undo
+    // 7. Desktop -> Files App folder & Undo
     CHECK_TRUE(bridge.performDropPaths({deskFile}, docsDir, 0));
     const QString movedToDocs = docsDir + QStringLiteral("/note.txt");
     CHECK_TRUE(QFileInfo::exists(movedToDocs));
@@ -111,7 +172,7 @@ int main(int argc, char* argv[]) {
     CHECK_TRUE(bridge.undoLastAction());
     CHECK_TRUE(QFileInfo::exists(deskFile));
 
-    // 4. DesktopWindow.qml load + 0 warnings + selection + inline rename + perm delete guard
+    // 8. DesktopWindow.qml load + 0 warnings + ellipsis + validation + modals + secondary mode
     static std::vector<QString> qmlWarnings;
     qmlWarnings.clear();
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
@@ -132,6 +193,25 @@ int main(int argc, char* argv[]) {
     win->show();
     QTest::qWait(120);
 
+    // Label ellipsis helper preserves ellipsis and extension
+    QVariant formatted;
+    CHECK_TRUE(QMetaObject::invokeMethod(win, "formatDisplayLabel",
+                                         Q_RETURN_ARG(QVariant, formatted),
+                                         Q_ARG(QVariant, QStringLiteral("report_final_2026_approved_copy.pdf"))));
+    CHECK_TRUE(formatted.toString().contains(QStringLiteral("…")));
+    CHECK_TRUE(formatted.toString().endsWith(QStringLiteral(".pdf")));
+
+    // New Folder inline validation helper
+    QVariant badVal, okVal;
+    CHECK_TRUE(QMetaObject::invokeMethod(win, "validateFolderName",
+                                         Q_RETURN_ARG(QVariant, badVal),
+                                         Q_ARG(QVariant, QStringLiteral("bad/name"))));
+    CHECK_TRUE(!badVal.toString().isEmpty());
+    CHECK_TRUE(QMetaObject::invokeMethod(win, "validateFolderName",
+                                         Q_RETURN_ARG(QVariant, okVal),
+                                         Q_ARG(QVariant, QStringLiteral("Valid Folder"))));
+    CHECK_TRUE(okVal.toString().isEmpty());
+
     // Inline rename commit on Desktop
     bridge.selectItem(deskFile);
     bridge.beginInlineRename(deskFile);
@@ -142,12 +222,79 @@ int main(int argc, char* argv[]) {
     CHECK_TRUE(bridge.undoLastAction());
     CHECK_TRUE(QFileInfo::exists(deskFile));
 
-    // Confirm permanent delete modal gate (no unconfirmed delete)
-    bridge.selectItem(deskFile);
+    // Confirm permanent delete modal gate lists exact filenames
+    bridge.setSelectedPaths({deskFile, deskPdf});
     CHECK_TRUE(QMetaObject::invokeMethod(win, "requestPermanentDeleteSelected"));
     CHECK_TRUE(win->property("confirmDestroyVisible").toBool() == true);
-    CHECK_TRUE(QFileInfo::exists(deskFile)); // still alive until confirmed!
+    CHECK_TRUE(win->property("confirmDestroyPaths").toStringList().size() == 2);
+    CHECK_TRUE(QFileInfo::exists(deskFile));
     win->setProperty("confirmDestroyVisible", false);
+
+    // Multi-select Get Info opens summary mode
+    CHECK_TRUE(QMetaObject::invokeMethod(win, "openProperties", Q_ARG(QVariant, QString())));
+    CHECK_TRUE(win->property("propertiesVisible").toBool() == true);
+    CHECK_TRUE(win->property("propertiesIsMulti").toBool() == true);
+    win->setProperty("propertiesVisible", false);
+
+    // Secondary screen hides icons while remaining valid
+    win->setProperty("isPrimaryScreen", false);
+    QTest::qWait(40);
+    win->setProperty("isPrimaryScreen", true);
+    QTest::qWait(40);
+
+    // 9. Real Qt pointer verification: single click, Ctrl+click, Shift+click (single signal!),
+    //    rubber-band marquee drag, and free icon drag persisted to disk
+    bridge.cleanUpDesktop();
+    bridge.clearSelection();
+    QTest::qWait(60);
+    // Item 0 sits at canvas (0,0) -> window (12,12) .. (102,108) -> center (57,60)
+    // Item 1 at (57,164), Item 2 at (57,268)
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(57, 60));
+    QTest::qWait(40);
+    CHECK_TRUE(bridge.selectedCount() == 1);
+
+    // Ctrl+click on item 2 toggles it into selection (multi-select = 2)
+    QTest::mouseClick(win, Qt::LeftButton, Qt::ControlModifier, QPoint(57, 268));
+    QTest::qWait(40);
+    CHECK_TRUE(bridge.selectedCount() == 2);
+
+    // Shift+click after selecting item 0 must emit selectedPathsChanged ONCE (no double selectRange)
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(57, 60));
+    QTest::qWait(30);
+    int rangeSignals = 0;
+    auto conn = QObject::connect(&bridge, &FilesBridge::selectedPathsChanged,
+                                 [&]() { ++rangeSignals; });
+    QTest::mouseClick(win, Qt::LeftButton, Qt::ShiftModifier, QPoint(57, 268));
+    QTest::qWait(40);
+    QObject::disconnect(conn);
+    CHECK_TRUE(bridge.selectedCount() == 3);
+    CHECK_TRUE(rangeSignals == 1);
+
+    // Click empty space clears selection
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(760, 420));
+    QTest::qWait(40);
+    CHECK_TRUE(bridge.selectedCount() == 0);
+
+    // Rubber-band drag covering items 0 & 1
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(240, 20));
+    QTest::mouseMove(win, QPoint(120, 120), 15);
+    QTest::mouseMove(win, QPoint(16, 200), 15);
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(16, 200));
+    QTest::qWait(40);
+    CHECK_TRUE(bridge.selectedCount() >= 2);
+
+    // Free-drag item 0 to right side and confirm new coordinates persisted
+    const QString dragTarget = bridge.entryPathAt(0);
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, QPoint(57, 60));
+    QTest::qWait(30);
+    QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, QPoint(57, 60));
+    QTest::mouseMove(win, QPoint(280, 190), 15);
+    QTest::mouseMove(win, QPoint(520, 310), 15);
+    QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, QPoint(520, 310));
+    QTest::qWait(50);
+    const auto draggedPos = bridge.desktopIconPosition(dragTarget);
+    CHECK_TRUE(draggedPos.value(QStringLiteral("x")).toInt() > 350);
+    CHECK_TRUE(draggedPos.value(QStringLiteral("y")).toInt() > 180);
 
     // Live inotify detection on ~/Desktop
     const QString liveFile = desktopDir + QStringLiteral("/live_created.txt");

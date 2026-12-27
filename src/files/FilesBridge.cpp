@@ -1517,12 +1517,15 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
     m_fileModel.resetEntries(m_dirEntries);
 
-    if (!m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
+    if (!m_desktopMode && !m_dirEntries.empty() && m_selectedPaths.isEmpty()) {
         m_selectedPaths = QStringList{m_dirEntries.front().path};
         m_selectionAnchorPath = m_selectedPaths.first();
         m_selectionLeadPath = m_selectedPaths.first();
         emit selectedPathsChanged();
         emit selectedPathChanged();
+    }
+    if (m_desktopMode) {
+        syncDesktopLayout(false);
     }
 
     emit currentPathChanged();
@@ -1573,11 +1576,248 @@ void FilesBridge::goForward() {
     }
 }
 
+QStringList FilesBridge::currentEntryNames() const {
+    QStringList names;
+    names.reserve(static_cast<qsizetype>(m_dirEntries.size()));
+    for (const auto& entry : m_dirEntries) {
+        names.append(entry.name);
+    }
+    return names;
+}
+
+void FilesBridge::syncDesktopLayout(bool forceSave) {
+    if (!m_desktopMode) return;
+    if (!m_desktopLayoutLoaded) {
+        m_desktopLayout.load();
+        m_desktopLayoutLoaded = true;
+        if (m_sortColumn != m_desktopLayout.sortColumn() ||
+            m_sortAscending != m_desktopLayout.sortAscending()) {
+            m_sortColumn = m_desktopLayout.sortColumn();
+            m_sortAscending = m_desktopLayout.sortAscending();
+            sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+            m_fileModel.resetEntries(m_dirEntries);
+            emit sortChanged();
+        }
+    }
+    const QStringList names = currentEntryNames();
+    m_desktopLayout.removeMissing(names);
+    const bool changed = m_desktopLayout.ensurePositions(names, m_desktopViewportW, m_desktopViewportH);
+    if (changed || forceSave) {
+        m_desktopLayout.save();
+    }
+    ++m_desktopLayoutVersion;
+    emit desktopPositionsChanged();
+}
+
 void FilesBridge::setDesktopMode(bool enabled) {
     if (m_desktopMode != enabled) {
         m_desktopMode = enabled;
+        if (m_desktopMode) {
+            // Never leave item 0 auto-selected on desktop startup.
+            clearSelection();
+            syncDesktopLayout(false);
+        }
         emit desktopModeChanged();
     }
+}
+
+void FilesBridge::setDesktopLayoutPath(const QString& path) {
+    m_desktopLayout.setStoragePath(path);
+    m_desktopLayoutLoaded = false;
+    if (m_desktopMode) {
+        syncDesktopLayout(false);
+    }
+}
+
+void FilesBridge::setDesktopViewport(int width, int height) {
+    const int safeW = std::max(DesktopLayoutStore::kDefaultCellWidth, width);
+    const int safeH = std::max(DesktopLayoutStore::kDefaultCellHeight, height);
+    if (m_desktopViewportW == safeW && m_desktopViewportH == safeH) return;
+    m_desktopViewportW = safeW;
+    m_desktopViewportH = safeH;
+    if (m_desktopMode) {
+        syncDesktopLayout(false);
+    }
+}
+
+QVariantMap FilesBridge::desktopPositions() const {
+    return m_desktopLayout.positionsAsVariantMap(currentEntryNames(), m_desktopViewportW, m_desktopViewportH);
+}
+
+QVariantMap FilesBridge::desktopIconPosition(const QString& path) const {
+    const QString name = QFileInfo(path).fileName();
+    QPoint pt = m_desktopLayout.positionFor(name);
+    pt = DesktopLayoutStore::clampPosition(pt.x(), pt.y(), m_desktopViewportW, m_desktopViewportH);
+    QVariantMap out;
+    out.insert(QStringLiteral("x"), pt.x());
+    out.insert(QStringLiteral("y"), pt.y());
+    return out;
+}
+
+void FilesBridge::moveDesktopItem(const QString& path, int x, int y) {
+    if (path.isEmpty()) return;
+    const QString name = QFileInfo(path).fileName();
+    m_desktopLayout.setPosition(name, x, y, m_desktopViewportW, m_desktopViewportH);
+    m_desktopLayout.save();
+    ++m_desktopLayoutVersion;
+    emit desktopPositionsChanged();
+}
+
+void FilesBridge::moveDesktopItems(const QStringList& paths, int dx, int dy) {
+    if (paths.isEmpty()) return;
+    for (const QString& p : paths) {
+        const QString name = QFileInfo(p).fileName();
+        const QPoint cur = m_desktopLayout.positionFor(name);
+        m_desktopLayout.setPosition(name, cur.x() + dx, cur.y() + dy,
+                                    m_desktopViewportW, m_desktopViewportH);
+    }
+    m_desktopLayout.save();
+    ++m_desktopLayoutVersion;
+    emit desktopPositionsChanged();
+}
+
+void FilesBridge::cleanUpDesktop() {
+    m_desktopLayout.cleanUpPositions(currentEntryNames(), m_desktopViewportW, m_desktopViewportH);
+    m_desktopLayout.save();
+    ++m_desktopLayoutVersion;
+    emit desktopPositionsChanged();
+}
+
+void FilesBridge::sortDesktopBy(const QString& column, bool ascending) {
+    const QString col = column.toLower();
+    m_sortColumn = col;
+    m_sortAscending = ascending;
+    m_desktopLayout.setSort(col, ascending);
+    sort_entry_records(m_dirEntries, m_sortColumn, m_sortAscending);
+    m_fileModel.resetEntries(m_dirEntries);
+    m_desktopLayout.cleanUpPositions(currentEntryNames(), m_desktopViewportW, m_desktopViewportH);
+    m_desktopLayout.save();
+    ++m_desktopLayoutVersion;
+    emit sortChanged();
+    emit fileListChanged();
+    emit desktopPositionsChanged();
+}
+
+void FilesBridge::navigateDesktopArrow(int dx, int dy, bool extendSelection) {
+    if (m_dirEntries.empty()) return;
+    if (dx == 0 && dy == 0) return;
+
+    QString curPath = !m_selectionLeadPath.isEmpty()
+        ? m_selectionLeadPath
+        : (!m_selectedPaths.isEmpty() ? m_selectedPaths.last() : QString());
+
+    if (curPath.isEmpty()) {
+        // Pick top-leftmost icon when nothing is selected yet.
+        int bestIdx = 0;
+        QPoint bestPt = DesktopLayoutStore::clampPosition(
+            m_desktopLayout.positionFor(m_dirEntries[0].name).x(),
+            m_desktopLayout.positionFor(m_dirEntries[0].name).y(),
+            m_desktopViewportW, m_desktopViewportH);
+        for (int i = 1; i < static_cast<int>(m_dirEntries.size()); ++i) {
+            const QPoint pt = m_desktopLayout.positionFor(m_dirEntries[static_cast<size_t>(i)].name);
+            if (pt.x() < bestPt.x() || (pt.x() == bestPt.x() && pt.y() < bestPt.y())) {
+                bestPt = pt;
+                bestIdx = i;
+            }
+        }
+        selectItem(m_dirEntries[static_cast<size_t>(bestIdx)].path);
+        return;
+    }
+
+    const QString curName = QFileInfo(curPath).fileName();
+    const QPoint curPt = m_desktopLayout.positionFor(curName);
+    int bestIdx = -1;
+    double bestScore = 1e18;
+
+    for (int i = 0; i < static_cast<int>(m_dirEntries.size()); ++i) {
+        const auto& rec = m_dirEntries[static_cast<size_t>(i)];
+        if (rec.path == curPath) continue;
+        const QPoint pt = m_desktopLayout.positionFor(rec.name);
+        const double vx = static_cast<double>(pt.x() - curPt.x());
+        const double vy = static_cast<double>(pt.y() - curPt.y());
+        const double primary = vx * dx + vy * dy;
+        if (primary <= 4.0) continue; // strictly in requested direction
+        const double perp = std::abs(vx * dy - vy * dx);
+        const double score = primary + perp * 2.2;
+        if (score < bestScore) {
+            bestScore = score;
+            bestIdx = i;
+        }
+    }
+
+    if (bestIdx < 0) return;
+    const QString targetPath = m_dirEntries[static_cast<size_t>(bestIdx)].path;
+    if (extendSelection) {
+        if (!m_selectedPaths.contains(targetPath)) {
+            m_selectedPaths.append(targetPath);
+        }
+        m_selectionLeadPath = targetPath;
+        emit selectedPathsChanged();
+        emit selectedPathChanged();
+    } else {
+        selectItem(targetPath);
+    }
+}
+
+bool FilesBridge::openSettingsAppearance() {
+    if (qEnvironmentVariableIsSet("TINEXUS_NO_DETACHED_LAUNCH")) {
+        tinexus::log::info("[files] Simulated Settings Appearance launch");
+        return true;
+    }
+    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/tinexus-settings-ui");
+    QString exe = QFileInfo::exists(sibling) ? sibling : QStringLiteral("/usr/bin/tinexus-settings-ui");
+    if (!QFileInfo::exists(exe)) exe = QStringLiteral("tinexus-settings-ui");
+    if (!QProcess::startDetached(exe, {QStringLiteral("--page"), QStringLiteral("personalization")})) {
+        setOperationError(QStringLiteral("Could not open Settings -> Appearance."));
+        return false;
+    }
+    return true;
+}
+
+QVariantMap FilesBridge::getMultiFileSummary(const QStringList& paths) const {
+    QVariantMap out;
+    int fileCount = 0;
+    int dirCount = 0;
+    qint64 totalBytes = 0;
+    QString parentDir;
+    QStringList names;
+    for (const QString& p : paths) {
+        QFileInfo fi(p);
+        if (!fi.exists()) continue;
+        names.append(fi.fileName());
+        if (parentDir.isEmpty()) parentDir = fi.absolutePath();
+        else if (parentDir != fi.absolutePath()) parentDir = QStringLiteral("Multiple locations");
+        if (fi.isDir()) {
+            ++dirCount;
+        } else {
+            ++fileCount;
+            totalBytes += fi.size();
+        }
+    }
+    const int total = fileCount + dirCount;
+    out[QStringLiteral("count")] = total;
+    out[QStringLiteral("fileCount")] = fileCount;
+    out[QStringLiteral("dirCount")] = dirCount;
+    out[QStringLiteral("names")] = names;
+    out[QStringLiteral("location")] = parentDir.isEmpty() ? m_currentPath : parentDir;
+    QString sizeStr;
+    if (totalBytes < 1024) sizeStr = QStringLiteral("%1 B").arg(totalBytes);
+    else if (totalBytes < 1024 * 1024) sizeStr = QStringLiteral("%1 KB").arg(static_cast<double>(totalBytes) / 1024.0, 0, 'f', 1);
+    else if (totalBytes < 1024 * 1024 * 1024) sizeStr = QStringLiteral("%1 MB").arg(static_cast<double>(totalBytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    else sizeStr = QStringLiteral("%1 GB").arg(static_cast<double>(totalBytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+    out[QStringLiteral("sizeStr")] = dirCount > 0
+        ? QStringLiteral("%1 (%2 folder%3)").arg(sizeStr).arg(dirCount).arg(dirCount == 1 ? QString() : QStringLiteral("s"))
+        : sizeStr;
+    QString kindStr;
+    if (fileCount > 0 && dirCount > 0) kindStr = QStringLiteral("%1 files, %2 folders").arg(fileCount).arg(dirCount);
+    else if (dirCount > 0) kindStr = (dirCount == 1) ? QStringLiteral("Folder") : QStringLiteral("%1 folders").arg(dirCount);
+    else if (fileCount > 0) kindStr = (fileCount == 1) ? QStringLiteral("File") : QStringLiteral("%1 files").arg(fileCount);
+    else kindStr = QStringLiteral("Empty selection");
+    out[QStringLiteral("kind")] = kindStr;
+    out[QStringLiteral("name")] = (total == 1 && !names.isEmpty())
+        ? names.first()
+        : QStringLiteral("%1 items").arg(total);
+    return out;
 }
 
 bool FilesBridge::openNewWindow(const QString& path) {
@@ -1661,9 +1901,49 @@ void FilesBridge::openInTerminal(const QString& path) {
         dirPath = fi.absolutePath();
     }
     if (!QDir(dirPath).exists()) dirPath = m_currentPath;
-    if (!QProcess::startDetached(QStringLiteral("/usr/bin/foot"), {QStringLiteral("--working-directory"), dirPath})) {
-        QProcess::startDetached(QStringLiteral("foot"), {QStringLiteral("--working-directory"), dirPath});
+
+    if (qEnvironmentVariableIsSet("TINEXUS_TEST_NO_TERMINAL")) {
+        setOperationError(QStringLiteral("Could not launch a terminal emulator."));
+        return;
     }
+
+    auto tryLaunch = [&](const QString& exe, const QStringList& args) -> bool {
+        if (exe.isEmpty()) return false;
+        const bool isAbs = exe.startsWith(QLatin1Char('/'));
+        if (isAbs && !QFileInfo::exists(exe)) return false;
+        if (!isAbs && QStandardPaths::findExecutable(exe).isEmpty()) return false;
+        return QProcess::startDetached(exe, args);
+    };
+
+    const QString siblingTx = QCoreApplication::applicationDirPath() + QStringLiteral("/tinexus-terminal");
+    if (tryLaunch(siblingTx, {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("/usr/bin/tinexus-terminal"), {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("tinexus-terminal"), {QStringLiteral("--working-directory"), dirPath})) {
+        clearOperationError();
+        return;
+    }
+
+    const QString envTerm = qEnvironmentVariable("TERMINAL").trimmed();
+    if (!envTerm.isEmpty() && !envTerm.contains(QLatin1Char(' '))) {
+        if (tryLaunch(envTerm, {QStringLiteral("--working-directory"), dirPath}) ||
+            tryLaunch(envTerm, {dirPath})) {
+            clearOperationError();
+            return;
+        }
+    }
+
+    if (tryLaunch(QStringLiteral("x-terminal-emulator"), {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("/usr/bin/foot"), {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("foot"), {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("kitty"), {QStringLiteral("--directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("alacritty"), {QStringLiteral("--working-directory"), dirPath}) ||
+        tryLaunch(QStringLiteral("gnome-terminal"), {QStringLiteral("--working-directory=") + dirPath}) ||
+        tryLaunch(QStringLiteral("konsole"), {QStringLiteral("--workdir"), dirPath})) {
+        clearOperationError();
+        return;
+    }
+
+    setOperationError(QStringLiteral("Could not launch a terminal emulator. Install tinexus-terminal or set TERMINAL."));
 }
 
 void FilesBridge::setOperationError(const QString& error) {

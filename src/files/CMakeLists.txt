@@ -17,6 +17,8 @@ find_package(LayerShellQt QUIET)
 set(TINEXUS_FILES_COMMON_SOURCES
     FilesBridge.cpp
     FilesBridge.hpp
+    DesktopLayoutStore.cpp
+    DesktopLayoutStore.hpp
     FileEntryListModel.cpp
     FileEntryListModel.hpp
     TagManager.cpp
@@ -64,8 +66,13 @@ install(TARGETS tinexus-files RUNTIME DESTINATION bin)
 
 add_executable(tinexus-desktop
     desktop_main.cpp
+    DesktopBlurClient.cpp
+    DesktopBlurClient.hpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
+)
+target_include_directories(tinexus-desktop PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 target_link_libraries(tinexus-desktop PRIVATE
     tinexus_files_core
@@ -206,6 +213,7 @@ target_link_libraries(test_files_desktop PRIVATE
     Qt6::Test
 )
 set_target_properties(test_files_desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test_files_desktop COMMAND test_files_desktop)
 
 # ── Search Filters & Batch Ops Suite: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
 add_executable(test-files-features

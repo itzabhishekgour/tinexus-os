@@ -13,12 +13,19 @@ Rectangle {
     required property string itemName
     required property bool isDir
     property int horizontalAlign: Text.AlignLeft
+    property int fontPixelSize: 12
+    property bool allowMultilineWidth: false
+    property real minBoxWidth: 0
+    property real maxBoxWidth: 260
 
     readonly property bool isRenaming: renameBox.viewActive &&
                                        typeof bridge !== "undefined" &&
                                        bridge.inlineRenamePath !== "" &&
                                        bridge.inlineRenamePath === renameBox.itemPath
     visible: isRenaming
+    width: allowMultilineWidth
+           ? Math.max(minBoxWidth, Math.min(maxBoxWidth, editMetrics.advanceWidth + 24))
+           : implicitWidth
     z: 25
     radius: 5
     color: appWin.inputBg
@@ -26,6 +33,12 @@ Rectangle {
     border.width: 1.5
 
     property bool cancelled: false
+
+    TextMetrics {
+        id: editMetrics
+        font: editField.font
+        text: editField.text
+    }
 
     function commitOrCancel(commit) {
         if (renameBox.cancelled) return;
@@ -67,7 +80,7 @@ Rectangle {
         selectionColor: appWin.accentColor
         selectedTextColor: "#FFFFFF"
         font.family: "Inter"
-        font.pixelSize: 12
+        font.pixelSize: renameBox.fontPixelSize
         clip: true
         selectByMouse: true
 

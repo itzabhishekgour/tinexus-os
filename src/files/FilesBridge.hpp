@@ -22,6 +22,7 @@
 #include <mutex>
 #include <files/file_model.hpp>
 #include <files/file_operations.hpp>
+#include "DesktopLayoutStore.hpp"
 #include "FileEntryListModel.hpp"
 #include <unordered_map>
 
@@ -94,6 +95,8 @@ class FilesBridge : public QObject {
     Q_PROPERTY(int tabCount READ tabCount NOTIFY tabsChanged)
     Q_PROPERTY(bool isDragging READ isDragging NOTIFY isDraggingChanged)
     Q_PROPERTY(bool desktopMode READ desktopMode WRITE setDesktopMode NOTIFY desktopModeChanged)
+    Q_PROPERTY(QVariantMap desktopPositions READ desktopPositions NOTIFY desktopPositionsChanged)
+    Q_PROPERTY(int desktopLayoutVersion READ desktopLayoutVersion NOTIFY desktopPositionsChanged)
     Q_PROPERTY(QString computedFolderSizeStr READ computedFolderSizeStr NOTIFY folderSizeComputed)
     Q_PROPERTY(QString computedFolderSizePath READ computedFolderSizePath NOTIFY folderSizeComputed)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
@@ -185,7 +188,19 @@ public:
     Q_INVOKABLE void duplicateTab(int index);
     bool desktopMode() const { return m_desktopMode; }
     void setDesktopMode(bool enabled);
+    QVariantMap desktopPositions() const;
+    int desktopLayoutVersion() const { return m_desktopLayoutVersion; }
+    Q_INVOKABLE void setDesktopViewport(int width, int height);
+    Q_INVOKABLE void setDesktopLayoutPath(const QString& path);
+    Q_INVOKABLE void moveDesktopItem(const QString& path, int x, int y);
+    Q_INVOKABLE void moveDesktopItems(const QStringList& paths, int dx, int dy);
+    Q_INVOKABLE void cleanUpDesktop();
+    Q_INVOKABLE void sortDesktopBy(const QString& column, bool ascending);
+    Q_INVOKABLE QVariantMap desktopIconPosition(const QString& path) const;
+    Q_INVOKABLE void navigateDesktopArrow(int dx, int dy, bool extendSelection = false);
     Q_INVOKABLE bool openNewWindow(const QString& path = QString());
+    Q_INVOKABLE bool openSettingsAppearance();
+    Q_INVOKABLE QVariantMap getMultiFileSummary(const QStringList& paths) const;
 
     Q_INVOKABLE void cancelCurrentOperation();
 
@@ -352,6 +367,7 @@ signals:
     void activeTabIndexChanged();
     void isDraggingChanged();
     void desktopModeChanged();
+    void desktopPositionsChanged();
 
 private:
     void loadDirectory(const QString& path, bool addToHistory = true, bool applyFolderMemory = true);
@@ -360,6 +376,8 @@ private:
     void loadFolderViewPrefs();
     void saveFolderViewPrefs() const;
     void recordCurrentFolderPref();
+    void syncDesktopLayout(bool forceSave = false);
+    QStringList currentEntryNames() const;
     void setOperationError(const QString& error);
     bool renameItemInternal(const QString& oldPath, const QString& newName, bool recordUndo);
     bool startTransferWorker(const std::vector<std::filesystem::path>& srcPaths,
@@ -478,6 +496,11 @@ private:
     int m_nextTabId{0};
     bool m_isDragging{false};
     bool m_desktopMode{false};
+    DesktopLayoutStore m_desktopLayout;
+    int m_desktopViewportW{1244};
+    int m_desktopViewportH{560};
+    int m_desktopLayoutVersion{0};
+    bool m_desktopLayoutLoaded{false};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
