@@ -537,7 +537,20 @@ OperationResult copy_path_internal(
             continue;
         }
 
-        const fs::path rel = fs::relative(cur_src, src, entry_ec);
+        // Use lexically_relative so symlinks (e.g. "." or "../outside") are NEVER resolved
+        // into paths outside the destination tree or onto the root target directory.
+        const fs::path rel = cur_src.lexically_relative(src);
+        if (rel.empty() || rel == "." || *rel.begin() == "..") {
+            had_error = true;
+            if (first_error.empty()) first_error = "Invalid relative entry path during copy.";
+            it.increment(ec);
+            if (ec) {
+                had_error = true;
+                if (first_error.empty()) first_error = describe_errno(ec.value(), "Directory traversal error");
+                break;
+            }
+            continue;
+        }
         fs::path dest_item = target / rel;
 
         if (st.type() == fs::file_type::directory) {
