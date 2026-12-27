@@ -370,14 +370,21 @@ Item {
         closeOnBackdropClick: true
         closeOnEscape: true
         cardWidth: Math.min(width - 32, 320)
-        cardHeight: 140
+        cardHeight: newFolderModal.errorMsg !== "" ? 168 : 140
         cardRadius: 12
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.6
         initialFocusItem: newFolderInput
-        onCloseRequested: appWin.newFolderDialogVisible = false
-        onOpened: newFolderInput.selectAll()
+        onCloseRequested: {
+            appWin.newFolderTargetDir = "";
+            appWin.newFolderDialogVisible = false;
+        }
+        onOpened: {
+            newFolderModal.errorMsg = "";
+            newFolderInput.text = "Untitled Folder";
+            newFolderInput.selectAll();
+        }
 
         Column {
             anchors.fill: parent
@@ -479,7 +486,7 @@ Item {
         closeOnBackdropClick: true
         closeOnEscape: true
         cardWidth: Math.min(width - 32, 320)
-        cardHeight: 140
+        cardHeight: renameModal.errorMsg !== "" ? 168 : 140
         cardRadius: 12
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
@@ -1071,6 +1078,7 @@ Item {
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.65
+        initialFocusItem: skipBtn
         z: 9999
 
         Column {
