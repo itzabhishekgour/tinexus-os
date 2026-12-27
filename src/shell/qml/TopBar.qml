@@ -137,9 +137,13 @@ Item {
             height: 20
             width: visible ? (Math.min(spaceText.implicitWidth, 120) + 16) : 0
             radius: 10
-            color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
-                   ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.22 : 0.14)
-                   : (spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill)
+            color: {
+                if (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen) {
+                    const c = Qt.color(root.acc.primary);
+                    return Qt.rgba(c.r, c.g, c.b, root.isDark ? 0.22 : 0.14);
+                }
+                return spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill;
+            }
             border.color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen) ? root.acc.primary : root.pal.borderSubtle
             border.width: 1
             anchors.verticalCenter: parent.verticalCenter
