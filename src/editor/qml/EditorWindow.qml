@@ -20,6 +20,7 @@ ApplicationWindow {
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property color accent: acc.primary
     readonly property color accentBtnText: acc.btn_text
+    readonly property bool modalBlocking: confirmCloseOverlay.open
     property bool findBarVisible: false
     property string findQuery: ""
     property bool findCaseSensitive: false
@@ -46,68 +47,88 @@ ApplicationWindow {
     }
 
     function updateCursorLocation() {
-        var pos = codeEditor.cursorPosition
-        var txt = codeEditor.text
+        let pos = codeEditor.cursorPosition
+        const txt = codeEditor.text
         if (pos < 0) pos = 0
         if (pos > txt.length) pos = txt.length
-        var prefix = txt.slice(0, pos)
-        var lastNl = prefix.lastIndexOf("\n")
-        var lines = prefix.split("\n")
-        currentLine = lines.length
+        let line = 1
+        let lastNl = -1
+        for (let i = 0; i < pos; ++i) {
+            if (txt.charCodeAt(i) === 10) {
+                ++line
+                lastNl = i
+            }
+        }
+        currentLine = line
         currentColumn = (lastNl === -1) ? (pos + 1) : (pos - lastNl)
     }
 
-    function runFind(backward) {
+    function runFind(backward, keepFindFocus) {
         if (typeof bridge === "undefined" || !findQuery) {
             matchCount = 0
             return
         }
         matchCount = bridge.countOccurrences(findQuery, findCaseSensitive)
-        var startPos = backward ? Math.max(0, codeEditor.selectionStart - 1) : codeEditor.selectionEnd
-        var idx = bridge.findNext(findQuery, startPos, backward, findCaseSensitive)
+        // Pass -1 when backward at offset 0 so findNext wraps cleanly to the last match.
+        const startPos = backward ? (codeEditor.selectionStart - 1) : codeEditor.selectionEnd
+        const idx = bridge.findNext(findQuery, startPos, backward, findCaseSensitive)
         if (idx >= 0) {
-            codeEditor.forceActiveFocus()
             codeEditor.select(idx, idx + findQuery.length)
             updateCursorLocation()
+            const rect = codeEditor.positionToRectangle(idx)
+            if (rect.y < editorFlickable.contentY || rect.y + rect.height > editorFlickable.contentY + editorFlickable.height) {
+                editorFlickable.contentY = Math.max(0, rect.y - 40)
+            }
+            if (!keepFindFocus) {
+                codeEditor.forceActiveFocus()
+            }
         }
     }
 
     Connections {
-        target: bridge
+        target: (typeof bridge !== "undefined" && bridge) ? bridge : null
         function onActiveContentChanged() {
             syncingFromBridge = true
             codeEditor.text = bridge.activeContent
-            codeEditor.cursorPosition = 0
+            const restorePos = Math.max(0, Math.min(codeEditor.text.length, bridge.activeCursorPosition))
+            codeEditor.cursorPosition = restorePos
             updateCursorLocation()
             syncingFromBridge = false
             if (findBarVisible && findQuery) {
                 matchCount = bridge.countOccurrences(findQuery, findCaseSensitive)
+            } else {
+                matchCount = 0
             }
         }
         function onCloseConfirmationRequested(index, title) {
-            rootWindow.pendingCloseWindow = false
+            if (rootWindow.pendingCloseWindow) return
             rootWindow.pendingCloseTabIndex = index
             rootWindow.pendingCloseTabTitle = title
+            saveModalBtn.forceActiveFocus()
         }
     }
 
-    // Global Keyboard Shortcuts
-    Shortcut { sequence: "Ctrl+N"; onActivated: if (typeof bridge !== "undefined") bridge.newTab() }
-    Shortcut { sequence: "Ctrl+O"; onActivated: if (typeof bridge !== "undefined") bridge.openFileDialog() }
-    Shortcut { sequence: "Ctrl+S"; onActivated: if (typeof bridge !== "undefined") bridge.saveCurrent() }
-    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: if (typeof bridge !== "undefined") bridge.saveAsDialog() }
-    Shortcut { sequence: "Ctrl+W"; onActivated: if (typeof bridge !== "undefined") bridge.closeTab(bridge.activeTabIndex) }
+    // Global Keyboard Shortcuts (blocked while any modal is open)
+    Shortcut { sequence: "Ctrl+N"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.newTab() }
+    Shortcut { sequence: "Ctrl+O"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.openFileDialog() }
+    Shortcut { sequence: "Ctrl+S"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.saveCurrent() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.saveAsDialog() }
+    Shortcut { sequence: "Ctrl+W"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.closeTab(bridge.activeTabIndex) }
     Shortcut {
         sequence: "Ctrl+F"
+        enabled: !rootWindow.modalBlocking
         onActivated: {
             findBarVisible = true
+            if (typeof bridge !== "undefined" && findQuery) {
+                matchCount = bridge.countOccurrences(findQuery, findCaseSensitive)
+            }
             findInput.forceActiveFocus()
             findInput.selectAll()
         }
     }
-    Shortcut { sequence: "Ctrl+="; onActivated: if (typeof bridge !== "undefined") bridge.zoomIn() }
-    Shortcut { sequence: "Ctrl+-"; onActivated: if (typeof bridge !== "undefined") bridge.zoomOut() }
-    Shortcut { sequence: "Ctrl+0"; onActivated: if (typeof bridge !== "undefined") bridge.resetZoom() }
+    Shortcut { sequence: "Ctrl+="; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.zoomIn() }
+    Shortcut { sequence: "Ctrl+-"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.zoomOut() }
+    Shortcut { sequence: "Ctrl+0"; enabled: !rootWindow.modalBlocking; onActivated: if (typeof bridge !== "undefined") bridge.resetZoom() }
 
     RoundedWindowFrame {
         cornerRadius: 12
@@ -371,7 +392,8 @@ ApplicationWindow {
                                     rootWindow.matchCount = bridge.countOccurrences(text, rootWindow.findCaseSensitive)
                                 }
                             }
-                            Keys.onReturnPressed: rootWindow.runFind(false)
+                            Keys.onReturnPressed: rootWindow.runFind(false, true)
+                            Keys.onEnterPressed: rootWindow.runFind(false, true)
                             Keys.onEscapePressed: {
                                 rootWindow.findBarVisible = false
                                 codeEditor.forceActiveFocus()
@@ -402,7 +424,7 @@ ApplicationWindow {
                         border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         Text { id: prevTxt; anchors.centerIn: parent; text: "Prev"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
-                        MouseArea { id: prevBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(true) }
+                        MouseArea { id: prevBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(true, true) }
                     }
 
                     Rectangle {
@@ -413,7 +435,7 @@ ApplicationWindow {
                         border.color: rootWindow.pal.borderHairline
                         border.width: 1
                         Text { id: nextTxt; anchors.centerIn: parent; text: "Next"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
-                        MouseArea { id: nextBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(false) }
+                        MouseArea { id: nextBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.runFind(false, true) }
                     }
 
                     Rectangle {
@@ -459,6 +481,89 @@ ApplicationWindow {
                                 rootWindow.findBarVisible = false
                                 codeEditor.forceActiveFocus()
                             }
+                        }
+                    }
+                }
+            }
+
+            // ── Data-Safety Banner (Binary Read-Only / External Change) ──
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                visible: typeof bridge !== "undefined" && (bridge.activeBinary || bridge.activeExternalModified || bridge.activeExternalDeleted)
+                color: Qt.rgba(rootWindow.pal.warning.r, rootWindow.pal.warning.g, rootWindow.pal.warning.b, rootWindow.isDark ? 0.16 : 0.12)
+
+                Rectangle {
+                    anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                    height: 1; color: rootWindow.pal.borderHairline
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.pixelSize: 12
+                        color: rootWindow.pal.textPrimary
+                        text: {
+                            if (typeof bridge === "undefined") return ""
+                            if (bridge.activeBinary) return "Binary file opened read-only to prevent data loss. Use Save As to write a copy."
+                            if (bridge.activeExternalDeleted) return "This file was deleted or moved outside Text Editor."
+                            if (bridge.activeExternalModified) return "This file changed on disk outside Text Editor."
+                            return ""
+                        }
+                    }
+
+                    Rectangle {
+                        visible: typeof bridge !== "undefined" && bridge.activeExternalModified
+                        Layout.preferredHeight: 22
+                        Layout.preferredWidth: reloadTxt.implicitWidth + 16
+                        radius: 5
+                        color: reloadMa.containsMouse ? rootWindow.accent : rootWindow.pal.bgCard
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text {
+                            id: reloadTxt
+                            anchors.centerIn: parent
+                            text: "Reload"
+                            font.pixelSize: 11
+                            color: reloadMa.containsMouse ? rootWindow.accentBtnText : rootWindow.pal.textPrimary
+                        }
+                        MouseArea {
+                            id: reloadMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.reloadActiveFile()
+                        }
+                    }
+
+                    Rectangle {
+                        visible: typeof bridge !== "undefined" && (bridge.activeExternalModified || bridge.activeExternalDeleted)
+                        Layout.preferredHeight: 22
+                        Layout.preferredWidth: keepTxt.implicitWidth + 16
+                        radius: 5
+                        color: keepMa.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text {
+                            id: keepTxt
+                            anchors.centerIn: parent
+                            text: "Keep Mine"
+                            font.pixelSize: 11
+                            color: rootWindow.pal.textPrimary
+                        }
+                        MouseArea {
+                            id: keepMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (typeof bridge !== "undefined") bridge.dismissExternalChange()
                         }
                     }
                 }
@@ -531,6 +636,7 @@ ApplicationWindow {
                             leftPadding: 14
                             rightPadding: 16
                             focus: true
+                            readOnly: typeof bridge !== "undefined" && bridge.activeReadOnly
                             selectByMouse: true
                             wrapMode: TextEdit.NoWrap
                             tabStopDistance: 32
@@ -557,6 +663,9 @@ ApplicationWindow {
                                 rootWindow.updateCursorLocation()
                             }
                             onCursorPositionChanged: {
+                                if (!rootWindow.syncingFromBridge && typeof bridge !== "undefined") {
+                                    bridge.setActiveCursorPosition(cursorPosition)
+                                }
                                 rootWindow.updateCursorLocation()
                                 var rect = positionToRectangle(cursorPosition)
                                 if (rect.y < editorFlickable.contentY) {
@@ -600,7 +709,8 @@ ApplicationWindow {
 
                     Text {
                         text: typeof bridge !== "undefined" ? bridge.statusMessage : ""
-                        color: rootWindow.accent
+                        textFormat: Text.PlainText
+                        color: (typeof bridge !== "undefined" && bridge.statusIsError) ? rootWindow.pal.error : rootWindow.accent
                         font.pixelSize: 11
                         visible: text.length > 0
                     }
@@ -612,7 +722,9 @@ ApplicationWindow {
                     }
 
                     Text {
-                        text: "UTF-8  •  " + (typeof bridge !== "undefined" ? bridge.fontSize : 13) + "px"
+                        textFormat: Text.PlainText
+                        text: (typeof bridge !== "undefined" ? (bridge.activeEncodingLabel + "  •  " + bridge.activeLineEndingLabel) : "UTF-8  •  LF")
+                              + "  •  " + (typeof bridge !== "undefined" ? bridge.fontSize : 13) + "px"
                         color: rootWindow.pal.textSecondary
                         font.pixelSize: 11
                     }
@@ -666,30 +778,67 @@ ApplicationWindow {
                         Item { Layout.fillWidth: true }
 
                         Rectangle {
+                            id: cancelModalBtn
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Cancel"
                             height: 30
                             width: cancelBtnTxt.implicitWidth + 20
                             radius: 7
                             color: cancelBtnMa.pressed ? rootWindow.pal.pressedFill : (cancelBtnMa.containsMouse ? rootWindow.pal.hoverFill : "transparent")
-                            border.color: rootWindow.pal.borderHairline
-                            border.width: 1
+                            border.color: activeFocus ? rootWindow.accent : rootWindow.pal.borderHairline
+                            border.width: activeFocus ? 2 : 1
+                            function activate() {
+                                rootWindow.pendingCloseTabIndex = -1
+                                rootWindow.pendingCloseWindow = false
+                                codeEditor.forceActiveFocus()
+                            }
+                            Keys.onReturnPressed: activate()
+                            Keys.onEnterPressed: activate()
+                            Keys.onSpacePressed: activate()
                             Text { id: cancelBtnTxt; anchors.centerIn: parent; text: "Cancel"; color: rootWindow.pal.textPrimary; font.pixelSize: 12 }
                             MouseArea {
                                 id: cancelBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    rootWindow.pendingCloseTabIndex = -1
-                                    rootWindow.pendingCloseWindow = false
-                                    codeEditor.forceActiveFocus()
-                                }
+                                onClicked: cancelModalBtn.activate()
                             }
                         }
 
                         Rectangle {
+                            id: discardModalBtn
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Discard changes"
                             height: 30
                             width: discardBtnTxt.implicitWidth + 20
                             radius: 7
                             color: discardBtnMa.pressed ? "#B91C1C" : (discardBtnMa.containsMouse ? "#DC2626" : rootWindow.pal.hoverFill)
-                            border.color: discardBtnMa.containsMouse ? "#DC2626" : rootWindow.pal.borderHairline
-                            border.width: 1
+                            border.color: activeFocus ? rootWindow.accent : (discardBtnMa.containsMouse ? "#DC2626" : rootWindow.pal.borderHairline)
+                            border.width: activeFocus ? 2 : 1
+                            function activate() {
+                                const idx = rootWindow.pendingCloseTabIndex
+                                const quitAfter = rootWindow.pendingCloseWindow
+                                rootWindow.pendingCloseTabIndex = -1
+                                rootWindow.pendingCloseWindow = false
+                                if (typeof bridge !== "undefined") {
+                                    bridge.forceCloseTab(idx)
+                                    if (quitAfter) {
+                                        if (bridge.hasDirtyTabs()) {
+                                            const nextIdx = bridge.firstDirtyTabIndex()
+                                            bridge.switchTab(nextIdx)
+                                            rootWindow.pendingCloseWindow = true
+                                            rootWindow.pendingCloseTabIndex = nextIdx
+                                            rootWindow.pendingCloseTabTitle = bridge.activeTitle
+                                            saveModalBtn.forceActiveFocus()
+                                        } else {
+                                            rootWindow.allowForceQuit = true
+                                            rootWindow.close()
+                                        }
+                                    }
+                                }
+                            }
+                            Keys.onReturnPressed: activate()
+                            Keys.onEnterPressed: activate()
+                            Keys.onSpacePressed: activate()
                             Text {
                                 id: discardBtnTxt; anchors.centerIn: parent; text: "Discard"
                                 color: discardBtnMa.containsMouse ? "#FFFFFF" : rootWindow.pal.error
@@ -697,56 +846,47 @@ ApplicationWindow {
                             }
                             MouseArea {
                                 id: discardBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    var idx = rootWindow.pendingCloseTabIndex
-                                    var quitAfter = rootWindow.pendingCloseWindow
-                                    rootWindow.pendingCloseTabIndex = -1
-                                    rootWindow.pendingCloseWindow = false
-                                    if (typeof bridge !== "undefined") {
-                                        bridge.forceCloseTab(idx)
-                                        if (quitAfter) {
-                                            if (bridge.hasDirtyTabs()) {
-                                                var nextIdx = bridge.firstDirtyTabIndex()
-                                                bridge.switchTab(nextIdx)
-                                                rootWindow.pendingCloseWindow = true
-                                                rootWindow.pendingCloseTabIndex = nextIdx
-                                                rootWindow.pendingCloseTabTitle = bridge.activeTitle
-                                            } else {
-                                                rootWindow.allowForceQuit = true
-                                                rootWindow.close()
-                                            }
-                                        }
-                                    }
-                                }
+                                onClicked: discardModalBtn.activate()
                             }
                         }
 
                         Rectangle {
+                            id: saveModalBtn
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Save changes"
                             height: 30
                             width: saveBtnTxt.implicitWidth + 22
                             radius: 7
                             color: saveBtnMa.pressed ? Qt.darker(rootWindow.accent, 1.1) : rootWindow.accent
+                            border.color: activeFocus ? rootWindow.pal.textPrimary : "transparent"
+                            border.width: activeFocus ? 1.5 : 0
+                            function activate() {
+                                const idx = rootWindow.pendingCloseTabIndex
+                                const quitAfter = rootWindow.pendingCloseWindow
+                                rootWindow.pendingCloseTabIndex = -1
+                                rootWindow.pendingCloseWindow = false
+                                if (typeof bridge !== "undefined" && bridge.saveAndCloseTab(idx) && quitAfter) {
+                                    if (bridge.hasDirtyTabs()) {
+                                        const nextIdx = bridge.firstDirtyTabIndex()
+                                        bridge.switchTab(nextIdx)
+                                        rootWindow.pendingCloseWindow = true
+                                        rootWindow.pendingCloseTabIndex = nextIdx
+                                        rootWindow.pendingCloseTabTitle = bridge.activeTitle
+                                        saveModalBtn.forceActiveFocus()
+                                    } else {
+                                        rootWindow.allowForceQuit = true
+                                        rootWindow.close()
+                                    }
+                                }
+                            }
+                            Keys.onReturnPressed: activate()
+                            Keys.onEnterPressed: activate()
+                            Keys.onSpacePressed: activate()
                             Text { id: saveBtnTxt; anchors.centerIn: parent; text: "Save"; color: rootWindow.accentBtnText; font.pixelSize: 12; font.weight: Font.DemiBold }
                             MouseArea {
                                 id: saveBtnMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    var idx = rootWindow.pendingCloseTabIndex
-                                    var quitAfter = rootWindow.pendingCloseWindow
-                                    rootWindow.pendingCloseTabIndex = -1
-                                    rootWindow.pendingCloseWindow = false
-                                    if (typeof bridge !== "undefined" && bridge.saveAndCloseTab(idx) && quitAfter) {
-                                        if (bridge.hasDirtyTabs()) {
-                                            var nextIdx = bridge.firstDirtyTabIndex()
-                                            bridge.switchTab(nextIdx)
-                                            rootWindow.pendingCloseWindow = true
-                                            rootWindow.pendingCloseTabIndex = nextIdx
-                                            rootWindow.pendingCloseTabTitle = bridge.activeTitle
-                                        } else {
-                                            rootWindow.allowForceQuit = true
-                                            rootWindow.close()
-                                        }
-                                    }
-                                }
+                                onClicked: saveModalBtn.activate()
                             }
                         }
                     }
