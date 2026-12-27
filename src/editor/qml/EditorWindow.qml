@@ -51,7 +51,14 @@ ApplicationWindow {
                 pendingCloseTabIndex = idx
                 pendingCloseTabTitle = bridge.activeTitle
             }
+            return
         }
+        // Close any separate child windows so the process never lingers with an orphaned dialog.
+        if (fileChooserOpen) {
+            fileChooserOpen = false
+            if (typeof chooserBridge !== "undefined" && chooserBridge) chooserBridge.cancel()
+        }
+        if (editorAboutWin.visible) editorAboutWin.close()
     }
 
     function updateCursorLocation() {

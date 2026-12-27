@@ -39,6 +39,15 @@ ApplicationWindow {
     property bool fileChooserOpen: false
     readonly property bool hasQmlChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0)
 
+    onClosing: {
+        // Close any separate child windows so the process never lingers with an orphaned dialog.
+        if (fileChooserOpen) {
+            fileChooserOpen = false
+            if (typeof chooserBridge !== "undefined" && chooserBridge) chooserBridge.cancel()
+        }
+        if (photosAboutWin.visible) photosAboutWin.close()
+    }
+
     function toggleFullscreen() {
         isFullscreen = !isFullscreen
         if (isFullscreen) rootWindow.showFullScreen()

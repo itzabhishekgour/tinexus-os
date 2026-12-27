@@ -15,7 +15,89 @@
 #include <QQuickWindow>
 #include <QUrl>
 #include <QVector>
+#include <cstring>
 #include <iostream>
+
+#if __has_include(<qpa/qplatformnativeinterface.h>)
+#include <qpa/qplatformnativeinterface.h>
+#define TINEXUS_CHOOSER_HAS_QPA_NATIVE 1
+#else
+#define TINEXUS_CHOOSER_HAS_QPA_NATIVE 0
+#endif
+
+extern "C" {
+#include <wayland-client.h>
+#include "xdg-foreign-unstable-v2-client-protocol.h"
+}
+
+namespace {
+
+struct ForeignParentImporter {
+    struct wl_display* display{nullptr};
+    struct wl_registry* registry{nullptr};
+    struct zxdg_importer_v2* importer{nullptr};
+    struct zxdg_imported_v2* imported{nullptr};
+
+    ~ForeignParentImporter() {
+        if (imported) zxdg_imported_v2_destroy(imported);
+        if (importer) zxdg_importer_v2_destroy(importer);
+        if (registry) wl_registry_destroy(registry);
+    }
+
+    static void onGlobal(void* data, struct wl_registry* reg, uint32_t name,
+                         const char* iface, uint32_t version) {
+        auto* self = static_cast<ForeignParentImporter*>(data);
+        if (std::strcmp(iface, zxdg_importer_v2_interface.name) == 0 && !self->importer) {
+            self->importer = static_cast<struct zxdg_importer_v2*>(
+                wl_registry_bind(reg, name, &zxdg_importer_v2_interface, version < 1 ? version : 1));
+        }
+    }
+
+    static void onGlobalRemove(void*, struct wl_registry*, uint32_t) {}
+
+    static inline const struct wl_registry_listener kRegListener = {
+        .global = onGlobal,
+        .global_remove = onGlobalRemove,
+    };
+
+    void attachParent(QQuickWindow* win, const QString& parentHandle) {
+        if (!win || !parentHandle.startsWith(QStringLiteral("wayland:"))) return;
+        const QByteArray handleUtf8 = parentHandle.mid(8).toUtf8();
+        if (handleUtf8.isEmpty()) return;
+
+#if !TINEXUS_CHOOSER_HAS_QPA_NATIVE
+        Q_UNUSED(win);
+        tinexus::log::warn("[tinexus-chooser-ui] Built without qpa/qplatformnativeinterface.h (qt6-base-private-dev); cannot import xdg-foreign parent handle");
+        return;
+#else
+        auto* wlApp = qGuiApp ? qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
+        if (!wlApp) return;
+        display = wlApp->display();
+        if (!display) return;
+        registry = wl_display_get_registry(display);
+        if (!registry) return;
+        wl_registry_add_listener(registry, &kRegListener, this);
+        wl_display_roundtrip(display);
+        if (!importer) {
+            tinexus::log::warn("[tinexus-chooser-ui] Compositor does not advertise zxdg_importer_v2");
+            return;
+        }
+        auto* pni = QGuiApplication::platformNativeInterface();
+        if (!pni) return;
+        auto* surf = static_cast<struct wl_surface*>(
+            pni->nativeResourceForWindow(QByteArrayLiteral("surface"), win));
+        if (!surf) return;
+        imported = zxdg_importer_v2_import_toplevel(importer, handleUtf8.constData());
+        if (imported) {
+            zxdg_imported_v2_set_parent_of(imported, surf);
+            wl_display_flush(display);
+            tinexus::log::info("[tinexus-chooser-ui] Imported xdg-foreign parent handle");
+        }
+#endif
+    }
+};
+
+} // namespace
 
 static QString findChooserQmlPath() {
     if (qEnvironmentVariableIsSet("TINEXUS_CHOOSER_QML")) {
@@ -179,7 +261,11 @@ int main(int argc, char* argv[]) {
         app.exit(1);
     });
 
+    ForeignParentImporter foreignParent;
     win->show();
+    if (portalIpc && parser.isSet(parentWindowOpt)) {
+        foreignParent.attachParent(win, parser.value(parentWindowOpt));
+    }
     win->raise();
     win->requestActivate();
     if (win->isVisible()) reportShown();

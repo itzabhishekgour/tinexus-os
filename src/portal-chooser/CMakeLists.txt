@@ -56,6 +56,7 @@ target_include_directories(tinexus-chooser-ui PRIVATE
 
 target_link_libraries(tinexus-chooser-ui PRIVATE
     tinexus_chooser_core
+    tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
     Qt6::Quick
