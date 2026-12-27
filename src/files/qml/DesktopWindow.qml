@@ -384,23 +384,30 @@ Window {
 
                     Item {
                         width: 82
-                        height: 28
+                        height: 32
 
                         Rectangle {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width, tileText.paintedWidth + 10)
-                            height: Math.min(parent.height, tileText.paintedHeight + 4)
+                            id: labelPill
+                            anchors.top: parent.top
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: Math.min(parent.width, Math.ceil(tileText.paintedWidth) + 10)
+                            height: Math.min(parent.height, Math.ceil(tileText.paintedHeight) + 4)
                             radius: 5
                             visible: !tileRename.visible && tileText.text !== ""
-                            color: isSelected ? Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.72) : Qt.rgba(0, 0, 0, 0.36)
+                            color: isSelected
+                                   ? Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.90)
+                                   : (desktopWin.isDark ? Qt.rgba(0, 0, 0, 0.44) : Qt.rgba(0, 0, 0, 0.50))
                         }
 
                         Text {
                             id: tileText
-                            anchors.fill: parent
+                            anchors.top: parent.top
+                            anchors.topMargin: 2
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: parent.width - 10
                             visible: !tileRename.visible
                             text: model.name || ""
-                            color: "#FFFFFF"
+                            color: isSelected ? desktopWin.accentBtnText : "#FFFFFF"
                             font.family: "Inter"
                             font.pixelSize: 11
                             font.weight: isSelected ? Font.Medium : Font.Normal
