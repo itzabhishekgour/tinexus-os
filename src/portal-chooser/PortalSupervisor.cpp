@@ -221,6 +221,12 @@ void PortalSupervisor::startRequest(const QString& method,
     connect(m_child, &QProcess::errorOccurred, this, &PortalSupervisor::onChildErrorOccurred);
 
     m_readyTimer.start(readyTimeoutMs());
+    tinexus::log::info("[tinexus-portal-chooser] {} app_id='{}' parent_window='{}' modal={} -> launching {}",
+                       method.toStdString(),
+                       app_id.toStdString(),
+                       parent_window.toStdString(),
+                       options.value(QStringLiteral("modal"), true).toBool(),
+                       uiBin.toStdString());
     m_child->start(uiBin, childArgs);
 }
 
@@ -353,8 +359,9 @@ void PortalSupervisor::finishWithReply(uint responseCode, const QVariantMap& res
     cleanupRequestObject();
     if (m_child) {
         m_child->disconnect(this);
-        if (m_child->state() != QProcess::NotRunning) {
+        if (m_child->state() != QProcess::NotRunning && !m_child->waitForFinished(300)) {
             m_child->kill();
+            m_child->waitForFinished(500);
         }
         m_child->deleteLater();
         m_child = nullptr;

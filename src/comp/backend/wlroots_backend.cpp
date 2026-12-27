@@ -6543,8 +6543,12 @@ private:
         w->dialog_set_modal.notify = [](struct wl_listener* l, void* /*data*/) {
             ToplevelWrapper* tw = wl_container_of(l, tw, dialog_set_modal);
             if (!tw || !tw->backend || !tw->dialog) return;
+            log::info("[XDGDialog] set_modal={} app_id='{}' has_parent={} mapped={}",
+                      tw->dialog->modal,
+                      (tw->toplevel && tw->toplevel->app_id) ? tw->toplevel->app_id : "unknown",
+                      (tw->toplevel && tw->toplevel->parent != nullptr),
+                      is_toplevel_mapped_live(tw));
             if (tw->dialog->modal && is_toplevel_mapped_live(tw)) {
-                log::info("[XDGDialog] Dialog became modal — raising above parent");
                 tw->backend->raise_family_above(tw);
                 if (tw->toplevel && tw->toplevel->parent) {
                     ToplevelWrapper* parent = tw->backend->find_wrapper_for_xdg_toplevel(tw->toplevel->parent);
@@ -11748,6 +11752,10 @@ private:
         }
 
         if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
+            log::info("[XDGDialog] set_parent app_id='{}' -> parent_app_id='{}' modal={}",
+                      wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "unknown",
+                      wrapper->toplevel->parent->app_id ? wrapper->toplevel->parent->app_id : "unknown",
+                      is_toplevel_modal(wrapper));
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
             if (is_toplevel_mapped_live(wrapper)) {
                 wrapper->backend->raise_family_above(wrapper);
@@ -11829,6 +11837,10 @@ private:
             cur = cur->parent;
         }
         if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
+            log::info("[XDGDialog] set_parent app_id='{}' -> parent_app_id='{}' modal={}",
+                      wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "unknown",
+                      wrapper->toplevel->parent->app_id ? wrapper->toplevel->parent->app_id : "unknown",
+                      is_toplevel_modal(wrapper));
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
             if (is_toplevel_mapped_live(wrapper)) {
                 wrapper->backend->raise_family_above(wrapper);

@@ -56,16 +56,34 @@ struct ForeignParentImporter {
     };
 
     void attachParent(QQuickWindow* win, const QString& parentHandle) {
-        if (!win || !parentHandle.startsWith(QStringLiteral("wayland:"))) return;
+        tinexus::log::info("[tinexus-chooser-ui] attachParent received parent_window='{}'",
+                           parentHandle.toStdString());
+        if (!win || !parentHandle.startsWith(QStringLiteral("wayland:"))) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: parent_window='{}' is not a wayland: handle",
+                               parentHandle.toStdString());
+            return;
+        }
         const QByteArray handleUtf8 = parentHandle.mid(8).toUtf8();
-        if (handleUtf8.isEmpty()) return;
+        if (handleUtf8.isEmpty()) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: empty wayland handle");
+            return;
+        }
 
         auto* wlApp = qGuiApp ? qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
-        if (!wlApp) return;
+        if (!wlApp) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: no QWaylandApplication native interface");
+            return;
+        }
         display = wlApp->display();
-        if (!display) return;
+        if (!display) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: null wl_display");
+            return;
+        }
         registry = wl_display_get_registry(display);
-        if (!registry) return;
+        if (!registry) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: null wl_registry");
+            return;
+        }
         wl_registry_add_listener(registry, &kRegListener, this);
         wl_display_roundtrip(display);
         if (!importer) {
@@ -73,15 +91,25 @@ struct ForeignParentImporter {
             return;
         }
         auto* pni = QGuiApplication::platformNativeInterface();
-        if (!pni) return;
+        if (!pni) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: null platformNativeInterface");
+            return;
+        }
         auto* surf = static_cast<struct wl_surface*>(
             pni->nativeResourceForWindow(QByteArrayLiteral("surface"), win));
-        if (!surf) return;
+        if (!surf) {
+            tinexus::log::warn("[tinexus-chooser-ui] skipping set_parent_of: null wl_surface for chooser window");
+            return;
+        }
         imported = zxdg_importer_v2_import_toplevel(importer, handleUtf8.constData());
         if (imported) {
             zxdg_imported_v2_set_parent_of(imported, surf);
             wl_display_flush(display);
-            tinexus::log::info("[tinexus-chooser-ui] Imported xdg-foreign parent handle");
+            tinexus::log::info("[tinexus-chooser-ui] zxdg_imported_v2_set_parent_of succeeded for handle='{}'",
+                               handleUtf8.toStdString());
+        } else {
+            tinexus::log::warn("[tinexus-chooser-ui] zxdg_importer_v2_import_toplevel returned null for handle='{}'",
+                               handleUtf8.toStdString());
         }
     }
 };
@@ -252,7 +280,7 @@ int main(int argc, char* argv[]) {
 
     ForeignParentImporter foreignParent;
     win->show();
-    if (portalIpc && parser.isSet(parentWindowOpt)) {
+    if (portalIpc) {
         foreignParent.attachParent(win, parser.value(parentWindowOpt));
     }
     win->raise();
