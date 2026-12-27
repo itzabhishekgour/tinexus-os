@@ -20,11 +20,8 @@ Item {
     readonly property Item appTriggerItem: appsPill
     readonly property Item briTriggerItem: briTrigger
     readonly property Item volTriggerItem: volTrigger
-    readonly property Item batTriggerItem: batTrigger
     readonly property Item wifiTriggerItem: wifiTrigger
     readonly property Item notifTriggerItem: notifTrigger
-    readonly property Item auraHubTriggerItem: auraHubTrigger
-    readonly property Item centerNotchItem: centerNotch
 
     JellyFluid {
         id: barBg
@@ -33,6 +30,7 @@ Item {
         jellyStyleV1: true
         elevation: 1
         cornerRadius: 0
+        rimEnabled: false
         darkMode: root.isDark
         accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
         shadowEnabled: true
@@ -137,11 +135,15 @@ Item {
             id: spacePill
             visible: typeof bridge !== "undefined" && (bridge.activeSpaceFullscreen || bridge.activeWorkspaceId > 1)
             height: 20
-            width: visible ? (spaceText.implicitWidth + 16) : 0
+            width: visible ? (Math.min(spaceText.implicitWidth, 120) + 16) : 0
             radius: 10
-            color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
-                   ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, root.isDark ? 0.22 : 0.14)
-                   : (spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill)
+            color: {
+                if (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen) {
+                    const c = Qt.color(root.acc.primary);
+                    return Qt.rgba(c.r, c.g, c.b, root.isDark ? 0.22 : 0.14);
+                }
+                return spaceMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill;
+            }
             border.color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen) ? root.acc.primary : root.pal.borderSubtle
             border.width: 1
             anchors.verticalCenter: parent.verticalCenter
@@ -188,9 +190,15 @@ Item {
                 }
                 return rawTitle.length > 0 ? rawTitle : rawApp;
             }
-            visible: displayTitle.length > 0
+            readonly property real maxAvailWidth: {
+                const spaceW = spacePill.visible ? (spacePill.width + 10) : 0
+                const usedLeft = 12 + logoBtn.width + 10 + appsPill.width + 10 + spaceW
+                const rightLimit = centerNotch.x - 10
+                return Math.max(0, Math.min(240, rightLimit - usedLeft))
+            }
+            visible: displayTitle.length > 0 && maxAvailWidth >= 32
             height: 20
-            width: Math.min(240, focusedAppText.implicitWidth + 16)
+            width: Math.min(maxAvailWidth, focusedAppText.implicitWidth + 16)
             radius: 10
             color: (typeof bridge !== "undefined" && bridge && bridge.activeSpaceFullscreen)
                    ? root.pal.hoverFill
@@ -221,9 +229,7 @@ Item {
     // ── Center: Aura Status Capsule ───────────────────────────────
     AuraStatusCapsule {
         id: centerNotch
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: 2
+        anchors.centerIn: parent
     }
 
     // ── Right: Quick Controls & Status Tray ─────────────────────

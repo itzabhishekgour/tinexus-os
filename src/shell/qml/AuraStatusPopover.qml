@@ -30,9 +30,20 @@ Item {
     readonly property real mediaProgress: typeof bridge !== "undefined" ? bridge.mediaProgress : 0.0
     readonly property string mediaTimeStr: typeof bridge !== "undefined" ? bridge.mediaTimeStr : "--:--"
 
+    Timer {
+        id: mediaPollTimer
+        interval: 1000
+        repeat: true
+        running: root.visible && root.openState && root.mediaPlaying
+        onTriggered: {
+            if (typeof bridge !== "undefined" && typeof bridge.syncMediaState === "function") {
+                bridge.syncMediaState()
+            }
+        }
+    }
+
     Item {
         id: popoverCard
-        objectName: "auraStatusPopover"
         x: root.shadowPad
         y: root.shadowPad
         width: root.cardWidth
@@ -104,6 +115,7 @@ Item {
                             ]
 
                             delegate: Rectangle {
+                                id: vizBar
                                 width: 2.5
                                 height: modelData.minH
                                 radius: 1.25
@@ -111,8 +123,11 @@ Item {
                                 anchors.bottom: parent.bottom
 
                                 SequentialAnimation on height {
-                                    running: root.visible && root.mediaPlaying
+                                    running: root.visible && root.mediaPlaying && !root.reducedMotion
                                     loops: Animation.Infinite
+                                    onRunningChanged: {
+                                        if (!running) vizBar.height = modelData.minH
+                                    }
                                     NumberAnimation { to: modelData.maxH; duration: modelData.dur; easing.type: Easing.InOutSine }
                                     NumberAnimation { to: modelData.minH; duration: modelData.dur; easing.type: Easing.InOutSine }
                                 }
@@ -132,9 +147,9 @@ Item {
                         spacing: 8
 
                         Text {
-                            id: titleText
                             Layout.fillWidth: true
                             text: root.mediaTitle
+                            textFormat: Text.PlainText
                             color: root.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
@@ -144,6 +159,7 @@ Item {
 
                         Text {
                             text: root.mediaTimeStr
+                            textFormat: Text.PlainText
                             color: root.pal.glassTextSecondary
                             font.family: "Inter"
                             font.pixelSize: 10
@@ -155,6 +171,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: root.mediaArtist
+                        textFormat: Text.PlainText
                         color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
@@ -299,7 +316,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.setNotchExpanded(false);
+                                    bridge.notchExpanded = false;
                                 }
                             }
                         }

@@ -3,6 +3,7 @@
 // main.cpp — tinexus-shell (Qt6 / Layer-shell)
 // ============================================================================
 #include "ShellBridge.hpp"
+#include "ShellFocusFilter.hpp"
 #include "TinexusIconProvider.hpp"
 #include "WindowThumbnailProvider.hpp"
 #include <common/logger.hpp>
@@ -25,6 +26,7 @@
 #include <iostream>
 #include <cmath>
 #include <functional>
+#include <mutex>
 
 #include <QtCore/QEvent>
 #include <QtCore/QElapsedTimer>
@@ -33,42 +35,6 @@
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
 #include <LayerShellQt/Window>
 #endif
-
-namespace {
-class ShellFocusFilter : public QObject {
-public:
-    ShellFocusFilter(QQuickWindow* win, tinexus::shell::ShellBridge* bridge)
-        : m_win(win), m_bridge(bridge) {}
-protected:
-    bool eventFilter(QObject* obj, QEvent* ev) override {
-        if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::ActivationChange) {
-            if (m_win && !m_win->isActive() && m_bridge) {
-                if (!m_win->property("flyoutFocusArmed").toBool() ||
-                    ((m_bridge->clipboardHistoryOpen() || m_bridge->appGridOpen()) &&
-                     !m_win->property("allowFocusDismiss").toBool())) {
-                    return QObject::eventFilter(obj, ev);
-                }
-                bool anyOpen = m_bridge->logoMenuOpen() || m_bridge->appMenuOpen() ||
-                               m_bridge->appGridOpen() ||
-                               m_bridge->calendarOpen() || m_bridge->notificationsOpen() ||
-                               m_bridge->volumeFlyoutOpen() || m_bridge->brightnessFlyoutOpen() ||
-                               m_bridge->wifiFlyoutOpen() || m_bridge->auraHubOpen() ||
-                               m_bridge->clipboardHistoryOpen() ||
-                               m_bridge->powerConfirmationOpen() ||
-                               m_bridge->powerMenuOpen() || m_bridge->notchExpanded();
-                if (anyOpen && !m_bridge->aptUpdateOpen()) {
-                    tinexus::log::debug("[shell] Focus lost — auto-dismissing active flyout");
-                    m_bridge->closeAllFlyouts();
-                }
-            }
-        }
-        return QObject::eventFilter(obj, ev);
-    }
-private:
-    QQuickWindow* m_win{nullptr};
-    tinexus::shell::ShellBridge* m_bridge{nullptr};
-};
-} // namespace
 
 int main(int argc, char* argv[]) {
     tinexus::log::set_component_name("shell");
@@ -186,14 +152,75 @@ int main(int argc, char* argv[]) {
         // synchronized so blur & pointer routing follow animated flyouts cleanly.
 
         constexpr int kBarH = 32; // flat bar height (exclusive zone)
-        int lastShellKbMode = 0;
-        int lastExclusiveZone = kBarH;
-        int lastShellLayer = 0; // 0 = Top, 1 = Overlay (AppGrid active)
+        struct ShellMaskState {
+            int lastShellKbMode{0};
+            int lastExclusiveZone{32};
+            int lastShellLayer{0}; // 0 = Top, 1 = Overlay (AppGrid active)
+            QRegion lastAppliedMask;
+            QVector<tinexus::shell::ShellBridge::SurfaceBlurRect> lastAppliedBlurRects;
+            QVector<tinexus::shell::ShellBridge::SurfaceBlurRect> pendingBlurRects;
+            bool hasPendingBlur{false};
+            bool hasAppliedInitialMask{false};
+            bool lastHadOverlay{false};
+            std::mutex pendingMutex;
+        };
+        auto maskState = std::make_shared<ShellMaskState>();
+        maskState->lastExclusiveZone = kBarH;
+
+        auto itemCornerRadius = [](QQuickItem* mat, float fallback = 28.0f) -> float {
+            if (mat && mat->parentItem()) {
+                const QVariant rv = mat->parentItem()->property("cornerRadius");
+                if (rv.isValid()) return std::max(0.0f, rv.toFloat());
+            }
+            return fallback;
+        };
+
+        auto itemEffectiveOpacity = [](QQuickItem* item) -> float {
+            double op = 1.0;
+            for (QQuickItem* p = item; p; p = p->parentItem()) {
+                op *= std::clamp(p->opacity(), 0.0, 1.0);
+                if (op <= 0.001) return 0.0f;
+            }
+            return static_cast<float>(op);
+        };
+
+        auto mapItemRectToBounds = [](QQuickItem* item, const QRect& bounds) -> QRect {
+            if (!item || item->width() <= 0.0 || item->height() <= 0.0) return QRect();
+            const QRectF r = item->mapRectToScene(QRectF(0.0, 0.0, item->width(), item->height()));
+            const int rx0 = static_cast<int>(std::lround(r.left()));
+            const int ry0 = static_cast<int>(std::lround(r.top()));
+            const int rx1 = static_cast<int>(std::lround(r.right()));
+            const int ry1 = static_cast<int>(std::lround(r.bottom()));
+            if (rx1 <= rx0 || ry1 <= ry0) return QRect();
+            return QRect(rx0, ry0, rx1 - rx0, ry1 - ry0).intersected(bounds);
+        };
+
+        auto findVisibleJellyMaterial = [](QQuickItem* root) -> QQuickItem* {
+            if (!root) return nullptr;
+            QVector<QQuickItem*> stack;
+            stack.push_back(root);
+            while (!stack.isEmpty()) {
+                QQuickItem* node = stack.takeLast();
+                if (!node || !node->isVisible()) continue;
+                if (node->objectName() == QLatin1String("jellyMaterialLayer") &&
+                    node->width() > 0.0 && node->height() > 0.0) {
+                    return node;
+                }
+                const auto children = node->childItems();
+                for (qsizetype i = children.size() - 1; i >= 0; --i) {
+                    stack.push_back(children[i]);
+                }
+            }
+            return nullptr;
+        };
 
         // Lambda: compute and apply the exact compound mask for current state
-        auto applyInputMask = [window, &bridge, kBarH, &lastShellKbMode, &lastExclusiveZone, &lastShellLayer]() {
+        auto applyInputMask = [window, &bridge, kBarH, maskState,
+                               mapItemRectToBounds, findVisibleJellyMaterial,
+                               itemCornerRadius, itemEffectiveOpacity](bool sendBlurOnly = false) {
             int w  = window->width();
             int cx = w / 2;
+            const QRect bounds(0, 0, w, std::max(1, window->height()));
             QRegion mask;
 
             bool appGridVisible = bridge.appGridOpen();
@@ -217,8 +244,10 @@ int main(int argc, char* argv[]) {
                 bridge.clipboardHistoryOpen() ||
                 bridge.powerConfirmationOpen() ||
                 bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
-            const bool fsHideTopBar =
-                bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive;
+            const QVariant qmlFsHide = window->property("fullscreenBarHidden");
+            const bool fsHideTopBar = qmlFsHide.isValid()
+                ? qmlFsHide.toBool()
+                : (bridge.activeSpaceFullscreen() && !bridge.fullscreenBarPeeking() && !anyFlyoutActive);
 
             // 1. Mask TopBar: 32px normally, 1px top-edge peek strip in Dedicated Fullscreen Space, hidden in AppGridOverview
             if (!appGridVisible) {
@@ -226,95 +255,149 @@ int main(int argc, char* argv[]) {
             }
 
             // 2. Dynamic geometry for open or closing-animation flyouts (including AuraStatusPopover)
-            QRegion blurMask;
+            QVector<tinexus::shell::ShellBridge::SurfaceBlurRect> blurRects;
             if (!appGridVisible && !fsHideTopBar) {
-                blurMask += QRect(0, 0, w, kBarH);
+                blurRects.push_back(tinexus::shell::ShellBridge::SurfaceBlurRect{0, 0, w, kBarH, 0.0f, 1.0f});
             }
-            auto addFlyoutItemMask = [window, w, &mask, &blurMask](const char* objName, const QRect& fallbackRect, bool isOpen) {
+            bool sawVisibleOverlay = appGridVisible;
+            auto addFlyoutItemMask = [window, &bounds, &mask, &blurRects, &sawVisibleOverlay,
+                                      &mapItemRectToBounds, &findVisibleJellyMaterial,
+                                      &itemCornerRadius, &itemEffectiveOpacity](
+                                         const char* objName, const QRect& fallbackRect, bool isOpen) {
                 bool added = false;
-                if (auto* item = window->findChild<QQuickItem*>(QString::fromLatin1(objName))) {
-                    if (item->isVisible() && item->width() > 0.0 && item->height() > 0.0) {
-                        QQuickItem* host = (item->parentItem() && item->parentItem()->parentItem())
-                            ? item->parentItem()->parentItem()
-                            : nullptr;
-                        const double padVal = item->property("shadowPad").isValid()
-                            ? item->property("shadowPad").toDouble()
-                            : 0.0;
-                        const double pad = std::max(0.0, padVal);
-                        const double innerW = std::max(1.0, item->width() - 2.0 * pad);
-                        const double innerH = std::max(1.0, item->height() - 2.0 * pad);
-                        const bool hostVisible = host ? (host->opacity() > 0.005) : (item->opacity() > 0.005);
-                        if (hostVisible) {
-                            // mapRectToScene incorporates host scale + Translate(x/y)
-                            // so blur and input mask track animated drawers cleanly inside bounds.
+                QQuickItem* item = nullptr;
+                const auto matches = window->findChildren<QQuickItem*>(QString::fromLatin1(objName));
+                for (QQuickItem* cand : matches) {
+                    if (cand->property("shadowPad").isValid()) {
+                        item = cand;
+                        break;
+                    }
+                }
+                if (!item && !matches.isEmpty()) {
+                    item = matches.first();
+                }
+
+                if (item && item->isVisible() && item->width() > 0.0 && item->height() > 0.0) {
+                    QQuickItem* maybeHost = (item->parentItem() && item->parentItem()->parentItem())
+                        ? item->parentItem()->parentItem()
+                        : nullptr;
+                    const bool hasFlyoutHost = maybeHost && maybeHost->property("animatingVisible").isValid();
+                    QQuickItem* host = hasFlyoutHost ? maybeHost : nullptr;
+                    const float effOpacity = itemEffectiveOpacity(host ? host : item);
+                    const bool hostVisible = (effOpacity > 0.005f);
+
+                    const double padVal = item->property("shadowPad").isValid()
+                        ? item->property("shadowPad").toDouble()
+                        : 0.0;
+                    const double pad = std::max(0.0, padVal);
+                    const double innerW = std::max(1.0, item->width() - 2.0 * pad);
+                    const double innerH = std::max(1.0, item->height() - 2.0 * pad);
+
+                    if (hostVisible) {
+                        sawVisibleOverlay = true;
+                        // For floating-tile panels (AuraHub / Calendar), blur ONLY each visible tile's
+                        // transformed jellyMaterialLayer intersected with any jellyClipContainer viewport,
+                        // while keeping the outer card rect in input mask so inter-tile gaps close on click
+                        // (absorbsCardInput: false) or absorb clicks (Calendar D-050).
+                        if (item->property("perTileBlur").toBool()) {
                             const QRectF sceneRect = item->mapRectToScene(QRectF(pad, pad, innerW, innerH));
-                            const int rx = static_cast<int>(std::floor(sceneRect.x()));
-                            const int ry = static_cast<int>(std::floor(sceneRect.y()));
-                            const int rw = std::max(1, static_cast<int>(std::ceil(sceneRect.width())));
-                            const int rh = std::max(1, static_cast<int>(std::ceil(sceneRect.height())));
-                            const QRect bounds(0, 0, w, std::max(1, window->height()));
-                            const QRect clipped = QRect(rx, ry, rw, rh).intersected(bounds);
+                            const int cx0 = static_cast<int>(std::lround(sceneRect.left()));
+                            const int cy0 = static_cast<int>(std::lround(sceneRect.top()));
+                            const int cx1 = static_cast<int>(std::lround(sceneRect.right()));
+                            const int cy1 = static_cast<int>(std::lround(sceneRect.bottom()));
+                            const QRect clipped = (cx1 > cx0 && cy1 > cy0)
+                                ? QRect(cx0, cy0, cx1 - cx0, cy1 - cy0).intersected(bounds)
+                                : QRect();
                             if (!clipped.isEmpty()) {
                                 mask += clipped;
-                                // For floating-tile panels (AuraHub / Calendar), blur ONLY each visible tile/card
-                                // so inter-tile gaps and shadows stay completely clear & unblurred.
-                                if (item->property("perTileBlur").toBool()) {
-                                    // Walk the visual childItems() tree (ListView delegates live in contentItem,
-                                    // which QObject::findChildren() skips) and intersect with any
-                                    // jellyClipContainer viewport so mid-scroll cards clip cleanly.
-                                    std::function<void(QQuickItem*, const QRect&)> collectBlurTiles =
-                                        [&](QQuickItem* node, const QRect& activeClip) {
-                                            if (!node || !node->isVisible()) return;
-                                            QRect nextClip = activeClip;
-                                            if (node->property("jellyClipContainer").toBool() &&
-                                                node->width() > 0.0 && node->height() > 0.0) {
-                                                const QRectF cRect = node->mapRectToScene(QRectF(0.0, 0.0, node->width(), node->height()));
-                                                const QRect cInt(
-                                                    static_cast<int>(std::floor(cRect.x())),
-                                                    static_cast<int>(std::floor(cRect.y())),
-                                                    std::max(1, static_cast<int>(std::ceil(cRect.width()))),
-                                                    std::max(1, static_cast<int>(std::ceil(cRect.height())))
-                                                );
-                                                nextClip = activeClip.intersected(cInt);
-                                                if (nextClip.isEmpty()) return;
-                                            }
-                                            if (node->property("jellyBlurTile").toBool() &&
-                                                node->width() > 0.0 && node->height() > 0.0) {
-                                                const QRectF tRect = node->mapRectToScene(QRectF(0.0, 0.0, node->width(), node->height()));
-                                                const int tx = static_cast<int>(std::floor(tRect.x()));
-                                                const int ty = static_cast<int>(std::floor(tRect.y()));
-                                                const int tw = std::max(1, static_cast<int>(std::ceil(tRect.width())));
-                                                const int th = std::max(1, static_cast<int>(std::ceil(tRect.height())));
-                                                const QRect tClipped = QRect(tx, ty, tw, th).intersected(nextClip);
-                                                if (!tClipped.isEmpty()) {
-                                                    blurMask += tClipped;
+                                std::function<void(QQuickItem*, const QRect&)> collectBlurTiles =
+                                    [&](QQuickItem* node, const QRect& activeClip) {
+                                        if (!node || !node->isVisible()) return;
+                                        QRect nextClip = activeClip;
+                                        if (node->property("jellyClipContainer").toBool() &&
+                                            node->width() > 0.0 && node->height() > 0.0) {
+                                            const QRect cInt = mapItemRectToBounds(node, bounds);
+                                            nextClip = activeClip.intersected(cInt);
+                                            if (nextClip.isEmpty()) return;
+                                        }
+                                        if (node->property("jellyBlurTile").toBool() &&
+                                            node->width() > 0.0 && node->height() > 0.0) {
+                                            QQuickItem* tileMat = findVisibleJellyMaterial(node);
+                                            QQuickItem* target = tileMat ? tileMat : node;
+                                            const QRect tClipped = mapItemRectToBounds(target, nextClip);
+                                            if (!tClipped.isEmpty()) {
+                                                const float tOp = itemEffectiveOpacity(target);
+                                                if (tOp > 0.005f) {
+                                                    const float tCr = itemCornerRadius(tileMat, 26.0f);
+                                                    blurRects.push_back(tinexus::shell::ShellBridge::SurfaceBlurRect{
+                                                        tClipped.x(), tClipped.y(),
+                                                        tClipped.width(), tClipped.height(),
+                                                        tCr, tOp
+                                                    });
                                                 }
                                             }
-                                            for (QQuickItem* ch : node->childItems()) {
-                                                collectBlurTiles(ch, nextClip);
-                                            }
-                                        };
-                                    collectBlurTiles(item, clipped);
-                                } else {
-                                    blurMask += clipped;
+                                            return;
+                                        }
+                                        for (QQuickItem* ch : node->childItems()) {
+                                            collectBlurTiles(ch, nextClip);
+                                        }
+                                    };
+                                collectBlurTiles(item, clipped);
+                            }
+                        } else {
+                            // Non-tiled surfaces: track the actual transformed jellyMaterialLayer
+                            // so host alignment, openOffsetY, slideX/swipeX, and jelly scale all match 1:1.
+                            QQuickItem* mat = findVisibleJellyMaterial(item);
+                            QRect clipped;
+                            if (mat) {
+                                clipped = mapItemRectToBounds(mat, bounds);
+                            } else {
+                                const QRectF sceneRect = item->mapRectToScene(QRectF(pad, pad, innerW, innerH));
+                                const int rx0 = static_cast<int>(std::lround(sceneRect.left()));
+                                const int ry0 = static_cast<int>(std::lround(sceneRect.top()));
+                                const int rx1 = static_cast<int>(std::lround(sceneRect.right()));
+                                const int ry1 = static_cast<int>(std::lround(sceneRect.bottom()));
+                                if (rx1 > rx0 && ry1 > ry0) {
+                                    clipped = QRect(rx0, ry0, rx1 - rx0, ry1 - ry0).intersected(bounds);
                                 }
                             }
-                            added = true;
-                        } else if (host && !isOpen) {
-                            // Host intentionally hidden / closing smoothly: do not add fallback rect
-                            added = true;
+                            if (!clipped.isEmpty()) {
+                                mask += clipped;
+                                const float cr = itemCornerRadius(mat, 28.0f);
+                                const float bOp = itemEffectiveOpacity(mat ? mat : item);
+                                if (bOp > 0.005f) {
+                                    blurRects.push_back(tinexus::shell::ShellBridge::SurfaceBlurRect{
+                                        clipped.x(), clipped.y(),
+                                        clipped.width(), clipped.height(),
+                                        cr, bOp
+                                    });
+                                }
+                            }
                         }
+                        added = true;
+                    } else if (!isOpen) {
+                        // Host intentionally hidden / closing smoothly: do not add fallback rect
+                        added = true;
+                    } else {
+                        // Open but opacity not yet > 0.005 (frame 0): keep pumping until visible
+                        sawVisibleOverlay = true;
+                        added = true;
                     }
                 }
                 if (!added && isOpen) {
+                    // Item not instantiated yet (frame 0 before Loader.onLoaded): keep input fallback
+                    // but never emit a stale hardcoded blur rect on empty desktop.
+                    sawVisibleOverlay = true;
                     mask += fallbackRect;
-                    blurMask += fallbackRect;
                 }
             };
 
             if (appGridVisible) {
-                mask = QRegion(0, 0, w, std::max(1, window->height()));
-                blurMask = mask;
+                mask = bounds;
+                // AppGrid backdrop opacity is driven by SHELL_BLUR_STATE from AppGridOverview.qml.
+                blurRects.push_back(tinexus::shell::ShellBridge::SurfaceBlurRect{
+                    bounds.x(), bounds.y(), bounds.width(), bounds.height(), 0.0f, 1.0f
+                });
             } else {
                 addFlyoutItemMask("auraStatusPopover", QRect(cx - 224, 40, 448, 86), bridge.notchExpanded());
                 addFlyoutItemMask("logoFlyout",   QRect(8, 40, 224, 274),        bridge.logoMenuOpen());
@@ -322,81 +405,99 @@ int main(int argc, char* argv[]) {
                 addFlyoutItemMask("calFlyout",    QRect(cx - 144, 40, 288, 216), bridge.calendarOpen());
                 addFlyoutItemMask("notifFlyout",  QRect(w - 376, 40, 360, 182),  bridge.notificationsOpen());
                 addFlyoutItemMask("volFlyout",    QRect(w - 310, 40, 272, 178),  bridge.volumeFlyoutOpen());
-                addFlyoutItemMask("briFlyout",    QRect(w - 340, 40, 272, 122),  bridge.brightnessFlyoutOpen());
+                addFlyoutItemMask("briFlyout",    QRect(w - 340, 40, 272, 118),  bridge.brightnessFlyoutOpen());
                 addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 40, 300, 310),  bridge.wifiFlyoutOpen());
                 addFlyoutItemMask("auraHubFlyout", QRect(w - 304, 40, 288, 196), bridge.auraHubOpen());
                 addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
                 addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.powerConfirmationOpen() || bridge.powerMenuOpen());
                 addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
-                addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 68),   bridge.toastVisible());
+                addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 76),   bridge.toastVisible());
             }
+            maskState->lastHadOverlay = sawVisibleOverlay || anyFlyoutActive || bridge.toastVisible();
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
-            const int desiredLayer = appGridVisible ? 1 : 0;
-            if (desiredLayer != lastShellLayer) {
-                lastShellLayer = desiredLayer;
-                if (auto* lsShell = LayerShellQt::Window::get(window)) {
-                    lsShell->setLayer(appGridVisible
-                        ? LayerShellQt::Window::LayerOverlay
-                        : LayerShellQt::Window::LayerTop);
+            bool wantExclusiveKb = false;
+            if (!sendBlurOnly) {
+                const int desiredLayer = appGridVisible ? 1 : 0;
+                if (desiredLayer != maskState->lastShellLayer) {
+                    maskState->lastShellLayer = desiredLayer;
+                    if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                        lsShell->setLayer(appGridVisible
+                            ? LayerShellQt::Window::LayerOverlay
+                            : LayerShellQt::Window::LayerTop);
+                    }
+                }
+                const int desiredExcl = appGridVisible ? -1 : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
+                if (desiredExcl != maskState->lastExclusiveZone) {
+                    maskState->lastExclusiveZone = desiredExcl;
+                    if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                        lsShell->setExclusiveZone(desiredExcl);
+                    }
+                }
+                wantExclusiveKb = bridge.clipboardHistoryOpen() || appGridVisible;
+                const bool wantKbInteractive =
+                    wantExclusiveKb ||
+                    bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
+                    bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
+                    bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
+                    bridge.auraHubOpen() ||
+                    bridge.powerConfirmationOpen() ||
+                    bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
+                const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
+                if (kbMode != maskState->lastShellKbMode) {
+                    maskState->lastShellKbMode = kbMode;
+                    if (auto* lsShell = LayerShellQt::Window::get(window)) {
+                        lsShell->setKeyboardInteractivity(
+                            wantExclusiveKb
+                                ? LayerShellQt::Window::KeyboardInteractivityExclusive
+                                : (wantKbInteractive
+                                    ? LayerShellQt::Window::KeyboardInteractivityOnDemand
+                                    : LayerShellQt::Window::KeyboardInteractivityNone));
+                    }
                 }
             }
-            const int desiredExcl = appGridVisible ? -1 : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
-            if (desiredExcl != lastExclusiveZone) {
-                lastExclusiveZone = desiredExcl;
-                if (auto* lsShell = LayerShellQt::Window::get(window)) {
-                    lsShell->setExclusiveZone(desiredExcl);
+#endif
+
+            const bool maskChanged = !sendBlurOnly && (!maskState->hasAppliedInitialMask || (mask != maskState->lastAppliedMask));
+            bool blurChanged = false;
+            {
+                std::lock_guard<std::mutex> lk(maskState->pendingMutex);
+                blurChanged = !maskState->hasAppliedInitialMask || (blurRects != maskState->lastAppliedBlurRects);
+                if (blurChanged) {
+                    maskState->lastAppliedBlurRects = blurRects;
                 }
             }
-            const bool wantExclusiveKb = bridge.clipboardHistoryOpen() || appGridVisible;
-            const bool wantKbInteractive =
-                wantExclusiveKb ||
-                bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
-                bridge.notificationsOpen() || bridge.volumeFlyoutOpen() ||
-                bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
-                bridge.auraHubOpen() ||
-                bridge.powerConfirmationOpen() ||
-                bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
-            const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
-            if (kbMode != lastShellKbMode) {
-                lastShellKbMode = kbMode;
-                if (kbMode == 0) {
-                    window->setProperty("flyoutFocusArmed", false);
-                } else if (!window->isActive()) {
-                    window->setProperty("flyoutFocusArmed", false);
-                }
-                if (wantExclusiveKb) {
-                    window->setProperty("allowFocusDismiss", false);
-                    QTimer::singleShot(300, window, [window]() {
-                        window->setProperty("allowFocusDismiss", true);
-                    });
+            if (maskChanged) {
+                maskState->lastAppliedMask = mask;
+                window->setMask(mask);
+                window->requestUpdate();
+            }
+            if (blurChanged) {
+                if (!sendBlurOnly && (!window->isVisible() || blurRects.isEmpty())) {
+                    {
+                        std::lock_guard<std::mutex> lk(maskState->pendingMutex);
+                        maskState->hasPendingBlur = false;
+                        maskState->pendingBlurRects.clear();
+                    }
+                    bridge.syncShellBlurRectsDirect(!blurRects.isEmpty(), blurRects);
                 } else {
-                    window->setProperty("allowFocusDismiss", true);
-                }
-                if (auto* lsShell = LayerShellQt::Window::get(window)) {
-                    lsShell->setKeyboardInteractivity(
-                        wantExclusiveKb
-                            ? LayerShellQt::Window::KeyboardInteractivityExclusive
-                            : (wantKbInteractive
-                                ? LayerShellQt::Window::KeyboardInteractivityOnDemand
-                                : LayerShellQt::Window::KeyboardInteractivityNone));
+                    std::lock_guard<std::mutex> lk(maskState->pendingMutex);
+                    maskState->pendingBlurRects = blurRects;
+                    maskState->hasPendingBlur = true;
                 }
             }
-#else
-            Q_UNUSED(lastShellKbMode);
-            Q_UNUSED(lastExclusiveZone);
-            Q_UNUSED(lastShellLayer);
-#endif
-
-            window->setMask(mask);
-            window->requestUpdate();
-            bridge.syncBlurRegion(blurMask);
+            if (!sendBlurOnly) {
+                maskState->hasAppliedInitialMask = true;
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
-            if (wantExclusiveKb && !window->isActive()) {
-                window->requestActivate();
-            }
+                if (wantExclusiveKb && !window->isActive()) {
+                    window->requestActivate();
+                }
 #endif
-            tinexus::log::debug("[shell] Applied dynamic compound input/blur mask (rect count={})", mask.rectCount());
+            }
+            if (maskChanged || blurChanged) {
+                tinexus::log::debug("[shell] Applied dynamic compound input/blur mask (maskRects={} blurRects={} blurOnly={})",
+                                    mask.rectCount(), blurRects.size(), sendBlurOnly);
+            }
         };
 
         // Coalesce multiple QML layout/loader/flyout signals within the same frame into one
@@ -404,23 +505,31 @@ int main(int argc, char* argv[]) {
         auto* maskSyncTimer = new QTimer(window);
         maskSyncTimer->setSingleShot(true);
         maskSyncTimer->setInterval(0);
-        QObject::connect(maskSyncTimer, &QTimer::timeout, window, applyInputMask);
+        QObject::connect(maskSyncTimer, &QTimer::timeout, window, [applyInputMask]() { applyInputMask(false); });
         auto scheduleInputMask = [maskSyncTimer]() {
             if (!maskSyncTimer->isActive()) {
                 maskSyncTimer->start();
             }
         };
 
-        // Install event filter for auto-dismissing flyouts on focus loss
-        auto* focusFilter = new ShellFocusFilter(window, &bridge);
+        // Install single-owner event filter for auto-dismissing flyouts on focus loss
+        auto* focusFilter = new tinexus::shell::ShellFocusFilter(window, &bridge);
         window->installEventFilter(focusFilter);
 
         // Apply initial idle mask
         applyInputMask();
 
-        // Re-apply whenever flyout state changes
+        // Re-apply mask and sync focus-dismiss arm state whenever flyout or notch state changes
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::flyoutStateChanged,
-                         window, scheduleInputMask);
+                         window, [focusFilter, scheduleInputMask]() {
+                             focusFilter->syncArmState();
+                             scheduleInputMask();
+                         });
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::notchExpandedChanged,
+                         window, [focusFilter, scheduleInputMask]() {
+                             focusFilter->syncArmState();
+                             scheduleInputMask();
+                         });
 
         // Re-apply whenever toast visibility changes
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::toastVisibleChanged,
@@ -439,6 +548,37 @@ int main(int argc, char* argv[]) {
         // Re-apply when QML flyout loaders / spring animations settle
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::overlayGeometrySyncRequested,
                          window, scheduleInputMask);
+
+        // Track animated glass cards right at afterSynchronizing (GUI thread is paused while
+        // the exact scene-graph frame about to be drawn and swapped is locked in), then
+        // tinexus-comp promotes slot.pending atomically on the matching WLR_SURFACE_STATE_BUFFER commit.
+        // Idle desktop returns immediately in O(1); commits only occur when mask/blur rects change.
+        QObject::connect(window, &QQuickWindow::frameSwapped, window,
+                         [&bridge, maskState]() {
+                             QVector<tinexus::shell::ShellBridge::SurfaceBlurRect> toSend;
+                             {
+                                 std::lock_guard<std::mutex> lk(maskState->pendingMutex);
+                                 if (!maskState->hasPendingBlur) return;
+                                 toSend = std::move(maskState->pendingBlurRects);
+                                 maskState->hasPendingBlur = false;
+                             }
+                             bridge.syncShellBlurRectsDirect(!toSend.isEmpty(), toSend);
+                         }, Qt::DirectConnection);
+
+        QObject::connect(window, &QQuickWindow::afterSynchronizing, window,
+                         [&bridge, maskState, applyInputMask]() {
+                             const bool anyActive =
+                                 maskState->lastHadOverlay || bridge.toastVisible() || bridge.appGridOpen() ||
+                                 bridge.logoMenuOpen() || bridge.appMenuOpen() ||
+                                 bridge.calendarOpen() || bridge.notificationsOpen() ||
+                                 bridge.volumeFlyoutOpen() || bridge.brightnessFlyoutOpen() ||
+                                 bridge.wifiFlyoutOpen() || bridge.auraHubOpen() ||
+                                 bridge.clipboardHistoryOpen() ||
+                                 bridge.powerConfirmationOpen() || bridge.powerMenuOpen() ||
+                                 bridge.aptUpdateOpen() || bridge.notchExpanded();
+                             if (!anyActive) return;
+                             applyInputMask(true);
+                         }, Qt::DirectConnection);
 
         // Re-apply if window width/height changes (e.g. dynamic output resize or AppGridOverview expansion)
         QObject::connect(window, &QWindow::widthChanged, window,
@@ -473,35 +613,98 @@ int main(int argc, char* argv[]) {
                 lsAlt->setWantsToBeOnActiveScreen(true);
             }
 #endif
-            auto applyAltTabMask = [altWin, &bridge]() {
+            struct AltTabMaskState {
+                QRegion lastAltTabMask;
+                QRect lastAltTabBlurRect;
+                float lastAltTabBlurOpacity{0.0f};
+                bool lastAltTabBlurVisible{false};
+                bool hasAppliedAltTab{false};
+            };
+            auto altState = std::make_shared<AltTabMaskState>();
+            auto applyAltTabMask = [altWin, &bridge, altState]() {
                 QRegion mask;
-                if (bridge.alttabVisible()) {
-                    if (auto* card = altWin->findChild<QQuickItem*>(QStringLiteral("altTabHudCard"))) {
-                        const QRectF r = card->mapRectToScene(QRectF(0.0, 0.0, card->width(), card->height()));
-                        mask = QRegion(QRect(
-                            std::max(0, static_cast<int>(std::floor(r.x()))),
-                            std::max(0, static_cast<int>(std::floor(r.y()))),
-                            std::max(1, static_cast<int>(std::ceil(r.width()))),
-                            std::max(1, static_cast<int>(std::ceil(r.height())))));
-                    } else {
-                        const int count = std::min(32, static_cast<int>(bridge.alttabEntries().size()));
-                        const int cols = (count <= 5) ? std::max(1, count) : (count <= 9 ? 3 : 5);
-                        const int rows = std::max(1, (count + cols - 1) / cols);
-                        const int cw = std::min(altWin->width() - 48, std::max(380, cols * 196 + (cols - 1) * 12 + 40));
-                        const int ch = std::min(altWin->height() - 64, std::max(220, rows * 144 + (rows - 1) * 12 + 76));
-                        mask = QRegion(QRect(
-                            std::max(0, (altWin->width() - cw) / 2),
-                            std::max(0, (altWin->height() - ch) / 2),
-                            cw, ch));
+                QRect blurRect;
+                bool blurVis = false;
+                float blurOp = 0.0f;
+                const QRect bounds(0, 0, std::max(1, altWin->width()), std::max(1, altWin->height()));
+                if (auto* card = altWin->findChild<QQuickItem*>(QStringLiteral("altTabHudCard"))) {
+                    QQuickItem* mat = nullptr;
+                    QVector<QQuickItem*> stack;
+                    stack.push_back(card);
+                    while (!stack.isEmpty()) {
+                        QQuickItem* node = stack.takeLast();
+                        if (!node || !node->isVisible()) continue;
+                        if (node->objectName() == QLatin1String("jellyMaterialLayer") &&
+                            node->width() > 0.0 && node->height() > 0.0) {
+                            mat = node;
+                            break;
+                        }
+                        const auto children = node->childItems();
+                        for (qsizetype i = children.size() - 1; i >= 0; --i) {
+                            stack.push_back(children[i]);
+                        }
                     }
+                    QQuickItem* target = mat ? mat : card;
+                    const QRectF r = target->mapRectToScene(QRectF(0.0, 0.0, target->width(), target->height()));
+                    const int rx0 = static_cast<int>(std::lround(r.left()));
+                    const int ry0 = static_cast<int>(std::lround(r.top()));
+                    const int rx1 = static_cast<int>(std::lround(r.right()));
+                    const int ry1 = static_cast<int>(std::lround(r.bottom()));
+                    if (rx1 > rx0 && ry1 > ry0) {
+                        const QRect clipped = QRect(rx0, ry0, rx1 - rx0, ry1 - ry0).intersected(bounds);
+                        if (!clipped.isEmpty()) {
+                            if (bridge.alttabVisible()) {
+                                mask = QRegion(clipped);
+                            }
+                            const float op = static_cast<float>(std::clamp(card->opacity(), 0.0, 1.0));
+                            if (altWin->isVisible() && op > 0.005f) {
+                                blurVis = true;
+                                blurRect = clipped;
+                                blurOp = op;
+                            }
+                        }
+                    }
+                } else if (bridge.alttabVisible()) {
+                    const int count = std::min(32, static_cast<int>(bridge.alttabEntries().size()));
+                    const int cols = (count <= 5) ? std::max(1, count) : (count <= 9 ? 3 : 5);
+                    const int rows = std::max(1, (count + cols - 1) / cols);
+                    const int cw = std::min(altWin->width() - 48, std::max(380, cols * 196 + (cols - 1) * 12 + 40));
+                    const int ch = std::min(altWin->height() - 64, std::max(220, rows * 144 + (rows - 1) * 12 + 76));
+                    mask = QRegion(QRect(
+                        std::max(0, (altWin->width() - cw) / 2),
+                        std::max(0, (altWin->height() - ch) / 2),
+                        cw, ch));
                 }
-                altWin->setMask(mask);
+                if (!altState->hasAppliedAltTab || mask != altState->lastAltTabMask) {
+                    altState->lastAltTabMask = mask;
+                    altWin->setMask(mask);
+                }
+                if (!altState->hasAppliedAltTab || blurVis != altState->lastAltTabBlurVisible ||
+                    blurRect != altState->lastAltTabBlurRect ||
+                    std::fabs(blurOp - altState->lastAltTabBlurOpacity) > 0.01f) {
+                    altState->lastAltTabBlurVisible = blurVis;
+                    altState->lastAltTabBlurRect = blurRect;
+                    altState->lastAltTabBlurOpacity = blurOp;
+                    bridge.syncAltTabBlur(blurVis, blurRect.x(), blurRect.y(), blurRect.width(), blurRect.height(), blurOp);
+                }
+                altState->hasAppliedAltTab = true;
             };
             applyAltTabMask();
+            QObject::connect(altWin, &QQuickWindow::afterAnimating, altWin,
+                             [altWin, altState, applyAltTabMask]() {
+                                 if (!altWin->isVisible() && !altState->lastAltTabBlurVisible) return;
+                                 applyAltTabMask();
+                             });
             QObject::connect(&bridge, &tinexus::shell::ShellBridge::alttabChanged, altWin, [altWin, applyAltTabMask]() {
                 QTimer::singleShot(0, altWin, applyAltTabMask);
             });
+            QObject::connect(&bridge, &tinexus::shell::ShellBridge::appearanceChanged, altWin, [altWin, applyAltTabMask]() {
+                QTimer::singleShot(0, altWin, applyAltTabMask);
+            });
             QObject::connect(altWin, &QWindow::widthChanged, altWin, [applyAltTabMask](int) {
+                applyAltTabMask();
+            });
+            QObject::connect(altWin, &QWindow::heightChanged, altWin, [applyAltTabMask](int) {
                 applyAltTabMask();
             });
         } else if (altComp.isError()) {

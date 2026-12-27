@@ -5,12 +5,16 @@
 #pragma once
 
 #include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtCore/QRect>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
 #include <QtCore/QVariantList>
+#include <QtGui/QRegion>
 #include <QtQml/QQmlApplicationEngine>
+#include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
+#include <functional>
 #include <memory>
 
 namespace tinexus::common::ui {
@@ -58,6 +62,9 @@ public:
     void updateScreenGeometry(double width, double height);
     void hideImmediate();
 
+    using BlurRegionCallback = std::function<void(bool visible, const QRect& rect, float cornerRadius, float opacity)>;
+    void setBlurRegionCallback(BlurRegionCallback cb) { m_blurCallback = std::move(cb); }
+
     Q_INVOKABLE void scheduleHide(int delayMs = 200);
     Q_INVOKABLE void cancelHide();
     Q_INVOKABLE void setPopupHovered(bool hovered);
@@ -74,7 +81,12 @@ private:
     void applyBlurRegion();
 
     QQuickWindow* m_window{nullptr};
+    QPointer<QQuickItem> m_materialLayer;
     std::unique_ptr<tinexus::common::ui::WaylandBlurHelper> m_blurHelper;
+    QRegion m_lastBlurRegion;
+    float   m_lastBlurOpacity{0.0f};
+    bool    m_lastBlurEnabled{false};
+    BlurRegionCallback m_blurCallback;
     QTimer m_hideTimer;
     QTimer m_closeTimer;
     bool m_isOpen{false};

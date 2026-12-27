@@ -20,16 +20,10 @@ Item {
     readonly property bool reducedMotion: Theme.motion.reducedMotion ||
                                           (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
 
-    property int localVolume: (typeof bridge !== "undefined" && bridge) ? bridge.volume : 75
-
-    Connections {
-        target: typeof bridge !== "undefined" ? bridge : null
-        function onVolumeChanged() {
-            if (!sliderMouseArea.pressed) {
-                root.localVolume = bridge.volume
-            }
-        }
-    }
+    property int _dragVolume: 75
+    readonly property int localVolume: sliderMouseArea.pressed
+                                       ? _dragVolume
+                                       : ((typeof bridge !== "undefined" && bridge) ? bridge.volume : 75)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -250,18 +244,21 @@ Item {
                     cursorShape: Qt.PointingHandCursor
 
                     function applyFromMouse(mx) {
-                        var pad = knob.width * 0.5
-                        var usable = Math.max(1, sliderTrack.width - knob.width)
-                        var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
-                        var pct = Math.round(norm * 100)
-                        root.localVolume = pct
+                        const pad = knob.width * 0.5
+                        const usable = Math.max(1, sliderTrack.width - knob.width)
+                        const norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
+                        const pct = Math.round(norm * 100)
+                        root._dragVolume = pct
                         if (typeof bridge !== "undefined" && bridge) {
                             bridge.volume = pct
                         }
                     }
 
                     onPressed: function(mouse) {
-                        if (typeof bridge !== "undefined" && bridge) bridge.beginVolumeDrag()
+                        if (typeof bridge !== "undefined" && bridge) {
+                            root._dragVolume = bridge.volume
+                            bridge.beginVolumeDrag()
+                        }
                         applyFromMouse(mouse.x)
                     }
                     onPositionChanged: function(mouse) {

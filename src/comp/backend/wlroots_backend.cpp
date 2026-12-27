@@ -2469,26 +2469,30 @@ public:
             else if (ns && (strcmp(ns, "tinexus-notifications") == 0 || strcmp(ns, "notifications") == 0)) cr = 16.0f;
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-tray-popup") == 0) cr = 28.0f;
-            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 22.0f;
+            else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 28.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);
             const bool is_dock_ns_tint = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
             const bool is_launcher_ns_tint = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
             const bool is_notif_ns_tint = (ns && (strcmp(ns, "notifications") == 0 || strcmp(ns, "tinexus-notifications") == 0));
-            if (is_tray_popup_ns && !(st && st->has_custom_region)) {
+            const auto ns_blur_it = m_surface_blur_regions.find(ns_str);
+            const bool has_ipc_blur_regions = (ns_blur_it != m_surface_blur_regions.end());
+            if (is_tray_popup_ns && !has_ipc_blur_regions && !(st && st->has_custom_region)) {
                 // Full-screen overlay: never blur unless client sent a tight custom region
                 continue;
             }
-            const bool has_tight_region = (st && st->has_custom_region) ||
+            const bool has_tight_region = has_ipc_blur_regions ||
+                                          (st && st->has_custom_region) ||
                                           (is_dock_ns_tint && m_has_dock_blur_rect) ||
                                           (is_launcher_ns_tint && m_has_launcher_blur_rect);
             if (is_notif_ns_tint && !has_tight_region) {
                 // Avoid accidental full-screen blur for notifications without a tight region
                 continue;
             }
+            const bool is_alttab_ns_tint = (ns && strcmp(ns, "tinexus-alttab") == 0);
             const bool clear_qml_owned_tint =
-                is_tray_popup_ns ||
+                is_tray_popup_ns || is_alttab_ns_tint ||
                 (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0)) ||
                 ((is_dock_ns_tint || is_launcher_ns_tint || is_notif_ns_tint) && has_tight_region);
 
@@ -2530,6 +2534,30 @@ public:
                 backdrop_tb.radius = 7;
                 backdrop_tb.is_snap_preview = false;
                 out_info.blur_targets.push_back(backdrop_tb);
+            }
+
+            if (has_ipc_blur_regions) {
+                const auto& entry = ns_blur_it->second;
+                if (!entry.has_active || !entry.active.visible || entry.active.rects.empty()) {
+                    continue;
+                }
+                for (const auto& br : entry.active.rects) {
+                    const int rx0 = std::max(0, br.x);
+                    const int ry0 = std::max(0, br.y);
+                    const int rx1 = std::min(sw, br.x + br.w);
+                    const int ry1 = std::min(sh, br.y + br.h);
+                    const int rw  = rx1 - rx0;
+                    const int rh  = ry1 - ry0;
+                    if (rw <= 0 || rh <= 0) continue;
+                    const float eff_op = std::clamp(br.opacity, 0.0f, 1.0f);
+                    if (eff_op <= 0.005f) continue;
+                    const float rect_cr = (br.corner_radius >= 0.0f) ? br.corner_radius : cr;
+                    emit_blur_box(sx + rx0, sy + ry0, rw, rh, rect_cr, tint_hex, radius);
+                    if (!out_info.blur_targets.empty()) {
+                        out_info.blur_targets.back().opacity = eff_op;
+                    }
+                }
+                continue;
             }
 
             if (st && st->has_custom_region) {
@@ -3281,6 +3309,51 @@ public:
         mark_layer_namespace_outputs_dirty("launcher", "tinexus-launcher", true);
     }
 
+    void update_surface_blur_regions(
+        const tinexus::ipcd::protocol::SurfaceBlurRegionPayload& payload) noexcept override {
+        char safe_ns[33]{};
+        std::memcpy(safe_ns, payload.wl_namespace, sizeof(payload.wl_namespace));
+        if (safe_ns[0] == '\0') return;
+        const std::string ns(safe_ns);
+
+        SurfaceBlurState next;
+        next.visible = (payload.visible != 0);
+        const uint32_t cnt = std::min<uint32_t>(
+            payload.count, tinexus::ipcd::protocol::kMaxBlurRegionRects);
+        next.rects.reserve(cnt);
+        for (uint32_t i = 0; i < cnt; ++i) {
+            const auto& r = payload.rects[i];
+            if (r.w <= 0 || r.h <= 0) continue;
+            next.rects.push_back(SurfaceBlurRect{
+                r.x, r.y, r.w, r.h, r.corner_radius, std::clamp(r.opacity, 0.0f, 1.0f)
+            });
+        }
+
+        bool has_mapped_surface = false;
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || !lw->layer_surface->surface) continue;
+            if (!lw->layer_surface->surface->mapped) continue;
+            const char* lns = lw->layer_surface->wl_namespace;
+            if (lns && ns == lns) {
+                has_mapped_surface = true;
+                break;
+            }
+        }
+
+        auto& slot = m_surface_blur_regions[ns];
+        if (!slot.has_active || !has_mapped_surface) {
+            slot.active = std::move(next);
+            slot.has_active = true;
+            slot.has_pending = false;
+            mark_layer_namespace_outputs_dirty(ns.c_str(), ns.c_str(), true);
+        } else {
+            // Double-buffer until the client's matching WLR_SURFACE_STATE_BUFFER commit arrives
+            // so moving blur rects never lead the rendered pixels by a frame.
+            slot.pending = std::move(next);
+            slot.has_pending = true;
+        }
+    }
+
     void update_shell_blur_opacity(float opacity, bool app_grid_active) noexcept override {
         const float clamped = std::clamp(opacity, 0.0f, 1.0f);
         const bool active_changed = (m_shell_appgrid_blur_active != app_grid_active);
@@ -3744,6 +3817,22 @@ private:
     float   m_launcher_blur_radius{28.0f};
     bool    m_shell_appgrid_blur_active{false};
     float   m_shell_appgrid_blur_opacity{1.0f};
+    struct SurfaceBlurRect {
+        int32_t x{0}, y{0}, w{0}, h{0};
+        float   corner_radius{0.0f};
+        float   opacity{1.0f};
+    };
+    struct SurfaceBlurState {
+        bool visible{false};
+        std::vector<SurfaceBlurRect> rects;
+    };
+    struct SurfaceBlurRegions {
+        SurfaceBlurState active;
+        SurfaceBlurState pending;
+        bool has_active{false};
+        bool has_pending{false};
+    };
+    std::unordered_map<std::string, SurfaceBlurRegions> m_surface_blur_regions;
 
     struct ThumbSlotEntry {
         uint32_t slot_index{0};
@@ -5553,6 +5642,17 @@ private:
                             FocusManager::instance().set_keyboard_focus(w->backend->m_lock_surface);
                         }
                     }
+                }
+            }
+
+            const bool has_buf_commit =
+                (w->layer_surface->surface->current.committed & WLR_SURFACE_STATE_BUFFER) != 0;
+            if (has_buf_commit && w->layer_surface->wl_namespace) {
+                auto bit = w->backend->m_surface_blur_regions.find(w->layer_surface->wl_namespace);
+                if (bit != w->backend->m_surface_blur_regions.end() && bit->second.has_pending) {
+                    bit->second.active = std::move(bit->second.pending);
+                    bit->second.has_active = true;
+                    bit->second.has_pending = false;
                 }
             }
 

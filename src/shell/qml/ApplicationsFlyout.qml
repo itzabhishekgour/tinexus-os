@@ -11,7 +11,9 @@ Item {
     id: root
     readonly property int shadowPad: 72
     readonly property int cardWidth: 248
-    readonly property int cardHeight: Math.min(372, Math.max(88, 56 + (appList.count * 34)))
+    readonly property int chromeInCol: Theme.jelly.headerHeight + Theme.jelly.spaceSm * 2 + 1
+    readonly property int chromeTotal: chromeInCol + Theme.jelly.pad * 2
+    readonly property int cardHeight: Math.min(372, Math.max(chromeTotal + 32, chromeTotal + (appList.count * 34)))
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
 
@@ -86,7 +88,7 @@ Item {
             ListView {
                 id: appList
                 width: parent.width
-                height: Math.max(24, parent.height - 39)
+                height: Math.max(32, parent.height - root.chromeInCol)
                 clip: true
                 spacing: 2
                 model: typeof bridge !== "undefined" ? bridge.applicationsList : []

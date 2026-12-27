@@ -19,15 +19,6 @@ Window {
         bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )
-    readonly property bool anyFlyoutVisible: anyFlyoutOpen ||
-        statusPopoverHost.animatingVisible ||
-        logoFlyoutHost.animatingVisible || appsFlyoutHost.animatingVisible ||
-        appGridOverlayHost.animatingVisible ||
-        calFlyoutHost.animatingVisible || notifFlyoutHost.animatingVisible ||
-        volFlyoutHost.animatingVisible || briFlyoutHost.animatingVisible ||
-        wifiFlyoutHost.animatingVisible || auraHubFlyoutHost.animatingVisible ||
-        clipFlyoutHost.animatingVisible ||
-        powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
     readonly property bool anyNonGridFlyoutVisible: (typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
@@ -40,9 +31,6 @@ Window {
         briFlyoutHost.animatingVisible || wifiFlyoutHost.animatingVisible ||
         auraHubFlyoutHost.animatingVisible || clipFlyoutHost.animatingVisible ||
         powerDialogHost.animatingVisible || aptUpdateDialogHost.animatingVisible
-    readonly property bool toastVisible: typeof bridge !== "undefined" && bridge.toastVisible
-    readonly property bool notchExpanded: topBar.notchExpanded
-    readonly property bool appGridActive: typeof bridge !== "undefined" && (bridge.appGridOpen || appGridOverlayHost.animatingVisible)
     readonly property bool activeSpaceFullscreenNow: typeof bridge !== "undefined" && bridge.activeSpaceFullscreen
     readonly property bool fullscreenBarHidden: activeSpaceFullscreenNow && !anyNonGridFlyoutVisible && !(typeof bridge !== "undefined" && bridge.fullscreenBarPeeking)
 
@@ -72,51 +60,7 @@ Window {
     }
 
     // Auto-dismiss open flyouts when shell window loses focus to an application window
-    // (Exempt active APT update dialog so Polkit password prompts do not close it,
-    //  and avoid dismissing any flyout before the shell window gains active focus.)
-    property bool flyoutFocusArmed: false
-    Connections {
-        target: typeof bridge !== "undefined" ? bridge : null
-        function onFlyoutStateChanged() {
-            if (!rootWindow.anyFlyoutOpen) {
-                rootWindow.flyoutFocusArmed = false;
-                exclusiveFocusArmTimer.stop();
-            } else if (bridge.clipboardHistoryOpen || bridge.appGridOpen) {
-                rootWindow.flyoutFocusArmed = false;
-                exclusiveFocusArmTimer.restart();
-            } else if (rootWindow.active) {
-                rootWindow.flyoutFocusArmed = true;
-                exclusiveFocusArmTimer.stop();
-            } else {
-                rootWindow.flyoutFocusArmed = false;
-                exclusiveFocusArmTimer.stop();
-            }
-        }
-    }
-    Timer {
-        id: exclusiveFocusArmTimer
-        interval: 300
-        onTriggered: {
-            if (rootWindow.anyFlyoutOpen && rootWindow.active) {
-                rootWindow.flyoutFocusArmed = true;
-            }
-        }
-    }
-    onActiveChanged: {
-        if (active && anyFlyoutOpen && typeof bridge !== "undefined") {
-            if (!(bridge.clipboardHistoryOpen || bridge.appGridOpen)) {
-                flyoutFocusArmed = true;
-            } else if (!exclusiveFocusArmTimer.running) {
-                flyoutFocusArmed = true;
-            }
-        }
-        if (!active && anyFlyoutOpen && typeof bridge !== "undefined" && !bridge.aptUpdateOpen) {
-            if (!flyoutFocusArmed) {
-                return;
-            }
-            bridge.closeAllFlyouts();
-        }
-    }
+    // Focus-loss auto-dismiss is owned by ShellFocusFilter in main.cpp (single shared grace timer).
 
     // Reusable GPU-composited flyout container (critically-damped slide/scale + opacity)
     // Underlying layer-shell window height stays fixed at 490 during the entire
@@ -127,12 +71,26 @@ Window {
         property bool open: false
         property bool delegateMotionToContent: false
         property bool absorbsCardInput: true
+        property Item alignTrigger: null
+        property bool alignCenter: false
+        property real alignFallbackX: 8
         property alias sourceComponent: loader.sourceComponent
         property bool animatingVisible: open || (fadeOpacity > 0.005)
         property real fadeOpacity: 0.0
         property real animScale: 0.97
         property real animOffsetY: -6.0
         readonly property real cardPad: (loader.item && loader.item.shadowPad !== undefined) ? loader.item.shadowPad : 0
+
+        function updateAlignedX() {
+            if (!alignTrigger) return;
+            const cw = width > cardPad * 2 ? (width - cardPad * 2) : (loader.item ? loader.item.width - cardPad * 2 : 240);
+            const pt = alignTrigger.mapToItem(container, 0, 0);
+            const rawX = alignCenter
+                ? (pt.x + alignTrigger.width * 0.5 - cw * 0.5)
+                : pt.x;
+            const maxX = Math.max(8, container.width - cw - 16);
+            host.x = Math.min(maxX, Math.max(8, Math.round(rawX))) - cardPad;
+        }
 
         width: loader.item ? loader.item.width : 0
         height: loader.item ? loader.item.height : 0
@@ -165,7 +123,7 @@ Window {
             SpringAnimation {
                 target: host
                 property: "animScale"
-                to: 1.0
+                to: host.delegateMotionToContent ? host.animScale : 1.0
                 spring: 6.2
                 damping: 0.86
                 epsilon: 0.001
@@ -173,7 +131,7 @@ Window {
             SpringAnimation {
                 target: host
                 property: "animOffsetY"
-                to: 0.0
+                to: host.delegateMotionToContent ? host.animOffsetY : 0.0
                 spring: 6.2
                 damping: 0.86
                 epsilon: 0.05
@@ -214,15 +172,24 @@ Window {
         onAnimatingVisibleChanged: host.scheduleGeometrySync()
         onXChanged: host.scheduleGeometrySync()
         onYChanged: host.scheduleGeometrySync()
-        onAnimScaleChanged: host.scheduleGeometrySync()
-        onAnimOffsetYChanged: host.scheduleGeometrySync()
+        onWidthChanged: if (host.open && host.alignTrigger) host.updateAlignedX()
+        Connections {
+            target: container
+            function onWidthChanged() {
+                if (host.open && host.alignTrigger) host.updateAlignedX()
+            }
+        }
+        onAnimScaleChanged: if (!host.delegateMotionToContent) host.scheduleGeometrySync()
+        onAnimOffsetYChanged: if (!host.delegateMotionToContent) host.scheduleGeometrySync()
 
         onOpenChanged: {
             if (open) {
                 closeAnim.stop();
                 loader.active = true;
+                host.updateAlignedX();
                 Qt.callLater(function() {
                     if (host.open) {
+                        host.updateAlignedX();
                         openAnim.restart();
                         host.scheduleGeometrySync();
                     }
@@ -517,11 +484,12 @@ Window {
                 if (open) {
                     exitAnimating = false;
                     appGridPreheatTimer.stop();
+                    const wasActive = appGridLoader.active;
                     appGridLoader.active = true;
                     if (typeof bridge !== "undefined" && bridge && typeof bridge.setAppGridVisualOpen === "function") {
                         bridge.setAppGridVisualOpen(true);
                     }
-                    if (appGridLoader.item) {
+                    if (wasActive && appGridLoader.item) {
                         appGridLoader.item.resetAndFocus();
                     }
                     scheduleGeometrySync();
@@ -592,7 +560,9 @@ Window {
             id: logoFlyoutHost
             delegateMotionToContent: true
             readonly property real pad: 72
-            x: (topBar.logoTriggerItem ? Math.max(8, Math.round(topBar.logoTriggerItem.mapToItem(container, 0, 0).x)) : 8) - pad
+            alignTrigger: topBar.logoTriggerItem
+            alignCenter: false
+            x: 8 - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.logoMenuOpen
             sourceComponent: Component {
@@ -609,7 +579,9 @@ Window {
             id: appsFlyoutHost
             delegateMotionToContent: true
             readonly property real pad: 72
-            x: (topBar.appTriggerItem ? Math.max(8, Math.round(topBar.appTriggerItem.mapToItem(container, 0, 0).x)) : 48) - pad
+            alignTrigger: topBar.appTriggerItem
+            alignCenter: false
+            x: 48 - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.appMenuOpen
             sourceComponent: Component {
@@ -646,9 +618,9 @@ Window {
             delegateMotionToContent: true
             readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 360
-            x: (topBar.notifTriggerItem
-                ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.notifTriggerItem.mapToItem(container, 0, 0).x + (topBar.notifTriggerItem.width / 2) - (cardW / 2))))
-                : (container.width - cardW - 16)) - pad
+            alignTrigger: topBar.notifTriggerItem
+            alignCenter: true
+            x: (container.width - cardW - 16) - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.notificationsOpen
             sourceComponent: Component {
@@ -666,9 +638,9 @@ Window {
             delegateMotionToContent: true
             readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 272
-            x: (topBar.volTriggerItem
-                ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.volTriggerItem.mapToItem(container, 0, 0).x + (topBar.volTriggerItem.width / 2) - (cardW / 2))))
-                : (container.width - cardW - 40)) - pad
+            alignTrigger: topBar.volTriggerItem
+            alignCenter: true
+            x: (container.width - cardW - 40) - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.volumeFlyoutOpen
             sourceComponent: Component {
@@ -686,9 +658,9 @@ Window {
             delegateMotionToContent: true
             readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 272
-            x: (topBar.briTriggerItem
-                ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.briTriggerItem.mapToItem(container, 0, 0).x + (topBar.briTriggerItem.width / 2) - (cardW / 2))))
-                : (container.width - cardW - 70)) - pad
+            alignTrigger: topBar.briTriggerItem
+            alignCenter: true
+            x: (container.width - cardW - 70) - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.brightnessFlyoutOpen
             sourceComponent: Component {
@@ -706,9 +678,9 @@ Window {
             delegateMotionToContent: true
             readonly property real pad: 72
             readonly property real cardW: width > pad * 2 ? (width - pad * 2) : 336
-            x: (topBar.wifiTriggerItem
-                ? Math.min(container.width - cardW - 16, Math.max(8, Math.round(topBar.wifiTriggerItem.mapToItem(container, 0, 0).x + (topBar.wifiTriggerItem.width / 2) - (cardW / 2))))
-                : (container.width - cardW - 48)) - pad
+            alignTrigger: topBar.wifiTriggerItem
+            alignCenter: true
+            x: (container.width - cardW - 48) - pad
             y: topBar.height + 8 - pad
             open: typeof bridge !== "undefined" && bridge.wifiFlyoutOpen
             sourceComponent: Component {

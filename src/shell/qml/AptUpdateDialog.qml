@@ -82,7 +82,8 @@ Item {
 
                     Text {
                         text: root.statusText
-                        color: !root.online && !root.running ? root.pal.error : root.pal.glassTextSecondary
+                        textFormat: Text.PlainText
+                        color: !root.succeeded && !root.running ? root.pal.error : root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -103,14 +104,23 @@ Item {
                     id: barFill
                     height: parent.height
                     radius: 2
-                    width: root.running ? parent.width * 0.35 : (root.succeeded ? parent.width : 0)
+                    width: root.running ? parent.width * 0.35 : parent.width
                     color: root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error)
                     x: 0
 
                     SequentialAnimation on x {
+                        id: barIndetAnim
                         loops: Animation.Infinite
                         running: root.running
-                        NumberAnimation { from: -160; to: 420; duration: 1100; easing.type: Easing.InOutQuad }
+                        NumberAnimation {
+                            from: -barFill.width
+                            to: barFill.parent ? barFill.parent.width : 404
+                            duration: 1100
+                            easing.type: Easing.InOutQuad
+                        }
+                        onRunningChanged: {
+                            if (!running) barFill.x = 0
+                        }
                     }
                 }
             }
@@ -143,6 +153,7 @@ Item {
                         id: logArea
                         width: logFlick.width
                         text: root.logText.length > 0 ? root.logText : "Waiting for status..."
+                        textFormat: Text.PlainText
                         color: root.pal.textPrimary
                         font.family: "JetBrains Mono"
                         font.pixelSize: 11

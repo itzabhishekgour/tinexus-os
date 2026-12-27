@@ -18,16 +18,10 @@ Item {
     readonly property bool reducedMotion: Theme.motion.reducedMotion ||
                                           (typeof bridge !== "undefined" && bridge && bridge.reducedMotion === true)
 
-    property int localBrightness: (typeof bridge !== "undefined") ? bridge.brightness : 80
-
-    Connections {
-        target: typeof bridge !== "undefined" ? bridge : null
-        function onBrightnessChanged() {
-            if (!sliderMouseArea.pressed) {
-                root.localBrightness = bridge.brightness
-            }
-        }
-    }
+    property int _dragBrightness: 80
+    readonly property int localBrightness: sliderMouseArea.pressed
+                                           ? _dragBrightness
+                                           : ((typeof bridge !== "undefined") ? bridge.brightness : 80)
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -207,24 +201,28 @@ Item {
                     cursorShape: Qt.PointingHandCursor
 
                     function applyFromMouse(mx) {
-                        var pad = knob.width * 0.5
-                        var usable = Math.max(1, sliderTrack.width - knob.width)
-                        var norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
-                        var pct = Math.max(5, Math.min(100, Math.round(5 + norm * 95)))
-                        root.localBrightness = pct
+                        const pad = knob.width * 0.5
+                        const usable = Math.max(1, sliderTrack.width - knob.width)
+                        const norm = Math.max(0.0, Math.min(1.0, (mx - pad) / usable))
+                        const pct = Math.max(5, Math.min(100, Math.round(5 + norm * 95)))
+                        root._dragBrightness = pct
                         if (typeof bridge !== "undefined") {
                             bridge.brightness = pct
                         }
                     }
 
                     onPressed: function(mouse) {
-                        if (typeof bridge !== "undefined") bridge.beginBrightnessDrag()
+                        if (typeof bridge !== "undefined") {
+                            root._dragBrightness = bridge.brightness
+                            bridge.beginBrightnessDrag()
+                        }
                         applyFromMouse(mouse.x)
                     }
                     onPositionChanged: function(mouse) {
                         if (pressed) applyFromMouse(mouse.x)
                     }
-                    onReleased: {
+                    onReleased: function(mouse) {
+                        applyFromMouse(mouse.x)
                         if (typeof bridge !== "undefined") bridge.endBrightnessDrag()
                     }
                     onCanceled: {

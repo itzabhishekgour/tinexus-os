@@ -53,7 +53,7 @@ Item {
         for (var i = 0; i < notifModel.length; ++i) {
             var n = notifModel[i]
             if (!n) continue
-            var key = (n.appName && String(n.appName).length > 0) ? String(n.appName) : "System"
+            var key = (n.appId && String(n.appId).length > 0) ? String(n.appId) : "System"
             if (!byApp.hasOwnProperty(key)) {
                 var g = { appKey: key, items: [] }
                 byApp[key] = g
@@ -199,6 +199,12 @@ Item {
                 cornerRadius: root.calCardR
                 reducedMotion: root.reducedMotion
                 traceLabel: "CalendarGridCard"
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onWheel: (wheel) => { wheel.accepted = true }
             }
 
             ColumnLayout {
@@ -411,6 +417,12 @@ Item {
                 traceLabel: "CalendarNotifHeader"
             }
 
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                onWheel: (wheel) => { wheel.accepted = true }
+            }
+
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
@@ -480,19 +492,79 @@ Item {
             height: root.notifListH
             clip: true
 
+            ListModel { id: notifListModel }
+
+            function syncNotifModel() {
+                const src = root.displayRows
+                const common = Math.min(notifListModel.count, src.length)
+                for (let i = 0; i < common; ++i) {
+                    const row = src[i]
+                    const cur = notifListModel.get(i)
+                    if (cur.appKey !== row.appKey || cur.origIndex !== row.origIndex ||
+                        cur.isStacked !== row.isStacked || cur.extraCount !== row.extraCount ||
+                        cur.isExpandedHead !== row.isExpandedHead || cur.title !== (row.item.title || "") ||
+                        cur.message !== (row.item.message || "") ||
+                        cur.icon !== (row.item.icon || "")) {
+                        notifListModel.set(i, {
+                            appKey: row.appKey,
+                            origIndex: row.origIndex,
+                            isStacked: row.isStacked,
+                            extraCount: row.extraCount,
+                            isExpandedHead: row.isExpandedHead,
+                            title: row.item.title || "",
+                            message: row.item.message || "",
+                            time: row.item.time || "",
+                            icon: row.item.icon || ""
+                        })
+                    }
+                }
+                while (notifListModel.count > src.length) {
+                    notifListModel.remove(notifListModel.count - 1)
+                }
+                for (let i = common; i < src.length; ++i) {
+                    const row = src[i]
+                    notifListModel.append({
+                        appKey: row.appKey,
+                        origIndex: row.origIndex,
+                        isStacked: row.isStacked,
+                        extraCount: row.extraCount,
+                        isExpandedHead: row.isExpandedHead,
+                        title: row.item.title || "",
+                        message: row.item.message || "",
+                        time: row.item.time || "",
+                        icon: row.item.icon || ""
+                    })
+                }
+            }
+
+            Connections {
+                target: root
+                function onDisplayRowsChanged() { notifListViewport.syncNotifModel() }
+            }
+            Component.onCompleted: syncNotifModel()
+
             ListView {
                 id: calNotifList
                 anchors.fill: parent
+                bottomMargin: 4
                 spacing: root.gap
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
-                model: root.displayRows
+                model: notifListModel
 
                 onContentYChanged: root.requestOverlaySync()
                 onContentHeightChanged: Qt.callLater(root.requestOverlaySync)
 
                 delegate: Item {
                     id: notifCardItem
+                    required property string appKey
+                    required property int origIndex
+                    required property bool isStacked
+                    required property int extraCount
+                    required property bool isExpandedHead
+                    required property string title
+                    required property string message
+                    required property string icon
                     property bool jellyBlurTile: true
                     width: calNotifList.width // exact 288px (matches calendar & header)
                     height: root.notifCardH
@@ -522,7 +594,7 @@ Item {
 
                     // Thin stacked back-card edge (no blue border on the card!)
                     Rectangle {
-                        visible: modelData.isStacked
+                        visible: notifCardItem.isStacked
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.leftMargin: 12
@@ -555,10 +627,10 @@ Item {
                         id: rowHoverMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: (modelData.isStacked || modelData.isExpandedHead) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        cursorShape: (notifCardItem.isStacked || notifCardItem.isExpandedHead) ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
-                            if (modelData.isStacked || modelData.isExpandedHead) {
-                                root.toggleAppStack(modelData.appKey)
+                            if (notifCardItem.isStacked || notifCardItem.isExpandedHead) {
+                                root.toggleAppStack(notifCardItem.appKey)
                             }
                         }
                     }
@@ -581,8 +653,8 @@ Item {
                                 width: 14
                                 height: 14
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/" + ((modelData.item.icon && modelData.item.icon.length > 0)
-                                    ? modelData.item.icon
+                                source: "image://icon/" + ((notifCardItem.icon && notifCardItem.icon.length > 0)
+                                    ? String(notifCardItem.icon).split(/[?#]/)[0]
                                     : "dialog-information-symbolic") + "?color=" + encodeURIComponent(root.acc.primary)
                             }
                         }
@@ -597,7 +669,8 @@ Item {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: modelData.item.title || "Notification"
+                                    text: notifCardItem.title || "Notification"
+                                    textFormat: Text.PlainText
                                     color: root.pal.textPrimary
                                     font.family: "Inter"
                                     font.pixelSize: 11
@@ -606,7 +679,7 @@ Item {
                                 }
 
                                 Rectangle {
-                                    visible: modelData.isStacked
+                                    visible: notifCardItem.isStacked
                                     Layout.preferredWidth: stackLbl.implicitWidth + 8
                                     Layout.preferredHeight: 15
                                     radius: 7.5
@@ -617,7 +690,7 @@ Item {
                                     Text {
                                         id: stackLbl
                                         anchors.centerIn: parent
-                                        text: "+" + modelData.extraCount + " more"
+                                        text: "+" + notifCardItem.extraCount + " more"
                                         color: root.pal.glassTextSecondary
                                         font.family: "Inter"
                                         font.pixelSize: 9
@@ -626,7 +699,7 @@ Item {
                                 }
 
                                 Text {
-                                    visible: modelData.isExpandedHead
+                                    visible: notifCardItem.isExpandedHead
                                     text: "Hide"
                                     color: root.acc.primary
                                     font.family: "Inter"
@@ -637,7 +710,8 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: modelData.item.message || ""
+                                text: notifCardItem.message || ""
+                                textFormat: Text.PlainText
                                 color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
@@ -666,7 +740,7 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     if (typeof bridge !== "undefined" && typeof bridge.dismissNotification === "function") {
-                                        bridge.dismissNotification(modelData.origIndex)
+                                        bridge.dismissNotification(notifCardItem.origIndex)
                                     }
                                 }
                             }

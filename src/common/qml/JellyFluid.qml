@@ -79,6 +79,7 @@ Item {
     property color tintColor:         _presetConfig.tint
     property real rimOpacity:         _presetConfig.rimOp
     property real rimWidth:           root.jellyStyleV1 ? Theme.jelly.rimWidth : 1.0
+    property bool rimEnabled:         true
     property real blurAmount:         28 // >= 22px Dual-Kawase blur for compositor
     property real topSpecularOpacity: root.darkMode ? 0.14 : 0.55
     property bool shadowEnabled:      (materialType === "popover" || root.jellyStyleV1)
@@ -280,6 +281,7 @@ Item {
     // ── Material Layer ONLY (text/icons sit outside in caller, never distorted) ──
     Item {
         id: materialLayer
+        objectName: "jellyMaterialLayer"
         anchors.fill: parent
         transform: [
             Scale {
@@ -420,8 +422,8 @@ Item {
             color: root.reduceTransparency
                    ? root.fallbackColor
                    : Qt.rgba(root.tintColor.r, root.tintColor.g, root.tintColor.b, root.fluidOpacity)
-            border.color: root.jellyStyleV1 ? "transparent" : root._pal.borderHairline
-            border.width: root.jellyStyleV1 ? 0 : root.rimWidth
+            border.color: (root.jellyStyleV1 || !root.rimEnabled) ? "transparent" : root._pal.borderHairline
+            border.width: (root.jellyStyleV1 || !root.rimEnabled) ? 0 : root.rimWidth
 
             // Lower inner accent glow (~16% alpha, JellyFluid v1) — full-height rounded rect avoids seam
             Rectangle {
@@ -461,7 +463,7 @@ Item {
                 GradientStop { position: 0.88; color: root.darkMode ? Qt.rgba(244/255, 242/255, 237/255, root.topSpecularOpacity) : Qt.rgba(1, 1, 1, 0.72) }
                 GradientStop { position: 1.00; color: root.darkMode ? Qt.rgba(244/255, 242/255, 237/255, root.cornerRadius > 2 ? 0.04 : root.topSpecularOpacity) : Qt.rgba(1, 1, 1, root.cornerRadius > 2 ? 0.18 : 0.55) }
             }
-            visible: !root.jellyStyleV1 && !root.reduceTransparency
+            visible: !root.jellyStyleV1 && root.rimEnabled && !root.reduceTransparency
         }
 
         // Faint vertical side inner lights (JellyFluid v1) — straight lines removed;
@@ -474,7 +476,7 @@ Item {
             anchors.topMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 2
             anchors.bottomMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 2
             width: 1
-            visible: root.jellyStyleV1 && !root.reduceTransparency
+            visible: root.jellyStyleV1 && root.rimEnabled && !root.reduceTransparency
             gradient: Gradient {
                 orientation: Gradient.Vertical
                 GradientStop { position: 0.0; color: Qt.rgba(Qt.color(root._pal.jellyHighlight).r, Qt.color(root._pal.jellyHighlight).g, Qt.color(root._pal.jellyHighlight).b, root.darkMode ? 0.14 : 0.34) }
@@ -491,7 +493,7 @@ Item {
             anchors.topMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 2
             anchors.bottomMargin: root.cornerRadius > 2 ? Math.round(root.cornerRadius) : 2
             width: 1
-            visible: root.jellyStyleV1 && !root.reduceTransparency
+            visible: root.jellyStyleV1 && root.rimEnabled && !root.reduceTransparency
             gradient: Gradient {
                 orientation: Gradient.Vertical
                 GradientStop { position: 0.0; color: Qt.rgba(Qt.color(root._pal.jellyHighlight).r, Qt.color(root._pal.jellyHighlight).g, Qt.color(root._pal.jellyHighlight).b, root.darkMode ? 0.14 : 0.34) }
@@ -520,7 +522,7 @@ Item {
         Canvas {
             id: gradientRim
             anchors.fill: parent
-            visible: root.jellyStyleV1 && !root.reduceTransparency
+            visible: root.jellyStyleV1 && root.rimEnabled && !root.reduceTransparency
             antialiasing: true
             renderTarget: Canvas.Image
             renderStrategy: Canvas.Cooperative

@@ -88,7 +88,16 @@ Item {
     property real dragGhostX: 0
     property real dragGhostY: 0
 
+    function flushPendingClose() {
+        if (pendingCloseWinId.length > 0 && typeof bridge !== "undefined" && bridge) {
+            const closeId = pendingCloseWinId;
+            pendingCloseWinId = "";
+            bridge.closeWindow(closeId);
+        }
+    }
+
     function startAppDrag(name, icon, exec, gx, gy) {
+        flushPendingClose();
         trashSwallowAnim.stop();
         trashDropping = false;
         hoveredDropTrash = false;
@@ -105,6 +114,7 @@ Item {
     }
 
     function startWindowDrag(windowId, title, icon, srcWsId, gx, gy) {
+        flushPendingClose();
         trashSwallowAnim.stop();
         trashDropping = false;
         hoveredDropTrash = false;
@@ -199,6 +209,7 @@ Item {
     }
 
     function cancelDrag() {
+        flushPendingClose();
         dragMorphTimer.stop();
         trashSwallowAnim.stop();
         dragMorphActive = false;
@@ -248,12 +259,31 @@ Item {
     }
 
     function stepStripHorizontal(deltaCols) {
-        var maxX = Math.max(0, appsFlickable.contentWidth - appsFlickable.width);
-        if (maxX <= 0) return;
-        var step = Math.max(126 * deltaCols, Math.round(appsFlickable.width * 0.65) * (deltaCols > 0 ? 1 : -1));
-        var nextX = Math.max(0, Math.min(maxX, appsFlickable.contentX + step));
+        const maxX = Math.max(0, appsFlickable.contentWidth - appsFlickable.width);
+        if (maxX <= 0 || deltaCols === 0) return;
+        const mag = Math.max(126 * Math.abs(deltaCols), Math.round(appsFlickable.width * 0.65));
+        const step = deltaCols > 0 ? mag : -mag;
+        const nextX = Math.max(0, Math.min(maxX, appsFlickable.contentX + step));
         stripScrollAnim.to = nextX;
         stripScrollAnim.restart();
+    }
+
+    function handleSearchActivate() {
+        if (root.folderOpen) return;
+        const card = (root.stageIndex >= 0 && root.stageIndex < root.workspaceCards.length)
+            ? root.workspaceCards[root.stageIndex] : null;
+        const onDifferentSpace = !!card && card.wsId !== root.currentWorkspaceId;
+        if (!root.isSearchActive && (root.stageNavActive || onDifferentSpace)) {
+            root.activateSelectedStageWorkspace();
+        } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
+            bridge.launchApp(root.filteredApps[0].exec);
+            bridge.closeAllFlyouts();
+        } else if (!root.isSearchActive && root.activeSourceList.length > 0 &&
+                   root.activeSourceList[0].type !== "folder" &&
+                   typeof bridge !== "undefined" && bridge) {
+            bridge.launchApp(root.activeSourceList[0].exec);
+            bridge.closeAllFlyouts();
+        }
     }
 
     function resetAndFocus() {
@@ -275,6 +305,15 @@ Item {
     }
 
     onCurrentWorkspaceIdChanged: syncStageToWorkspace()
+    onWorkspaceCardsChanged: {
+        if (workspaceCards.length === 0) {
+            stageIndex = 0;
+        } else if (stageIndex >= workspaceCards.length) {
+            stageIndex = workspaceCards.length - 1;
+        } else if (stageIndex < 0) {
+            stageIndex = 0;
+        }
+    }
 
     onSearchTextChanged: {
         appsFlickable.contentX = 0;
@@ -314,7 +353,7 @@ Item {
                     root.activeFolder = null;
                     root.cancelDrag();
                     stageExitAnim.restart();
-                } else {
+                } else if (root.bgEnterOpacity > 0.005 || stageExitAnim.running) {
                     root.bgEnterOpacity = 0.0;
                     root.enterProgress = 0.0;
                     if (typeof bridge.syncAppGridBlurOpacity === "function") {
@@ -505,20 +544,28 @@ Item {
                         radius: 8
                         readonly property real cw: cItem ? (cItem.width - 12) : 1
                         readonly property real ch: cItem ? (stageHost.cardH - 12) : 1
+                        readonly property real cScale: cItem ? cItem.scale : 1.0
+                        readonly property real cCx: cItem ? (contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5) : 0
+                        readonly property real cCy: cItem ? (contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5) : 0
                         readonly property real hRatio: (maskCardRef.cardData && maskCardRef.cardData.spreadHeightRatio > 1.0)
                                                        ? maskCardRef.cardData.spreadHeightRatio : 1.0
                         readonly property real viewTop: cItem ? (contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12) : 0
                         readonly property real viewBot: viewTop + ch
+                        readonly property real rawWinW: Math.max(48, (modelData.normW || 0.44) * cw)
+                        readonly property real rawWinH: Math.max(40, (modelData.normH || 0.50) * ch * hRatio)
+                        readonly property real titleH: Math.min(22, Math.max(14, Math.round(rawWinH * 0.13)))
                         readonly property real rawX: cItem ? (contentArea.x + stageHost.x + cItem.x + 6 + (modelData.normX || 0.04) * cw) : 0
-                        readonly property real rawY: viewTop + (modelData.normY || 0.06) * ch * hRatio + 20
-                        readonly property real rawW: Math.max(44, (modelData.normW || 0.44) * cw)
-                        readonly property real rawH: Math.max(12, (modelData.normH || 0.50) * ch * hRatio - 22)
+                        readonly property real scrollY: (cItem && cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0
+                        readonly property real rawY: viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + titleH + 2
                         readonly property real cy0: Math.max(viewTop, rawY)
-                        readonly property real cy1: Math.min(viewBot, rawY + rawH)
-                        x: Math.round(rawX + 2)
-                        y: Math.round(cy0)
-                        width: Math.max(8, Math.round(rawW - 4))
-                        height: Math.max(0, Math.round(cy1 - cy0))
+                        readonly property real cy1: Math.min(viewBot, viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + rawWinH - 2)
+                        readonly property real ux: rawX + 2
+                        readonly property real uw: Math.max(8, rawWinW - 4)
+                        readonly property real uh: Math.max(0, cy1 - cy0)
+                        x: Math.round(cCx + (ux - cCx) * cScale)
+                        y: Math.round(cCy + (cy0 - cCy) * cScale)
+                        width: Math.max(0, Math.round(uw * cScale))
+                        height: Math.max(0, Math.round(uh * cScale))
                         opacity: cItem ? cItem.opacity : 1.0
                     }
                 }
@@ -575,18 +622,18 @@ Item {
                 bridge.closeAllFlyouts();
             }
             event.accepted = true;
-        } else if (event.key === Qt.Key_Left && (!searchInput.activeFocus || root.searchText.length === 0)) {
+        } else if (event.key === Qt.Key_Left && !root.folderOpen && (!searchInput.activeFocus || root.searchText.length === 0)) {
             if (root.stageIndex > 0) root.selectCarouselWorkspace(root.stageIndex - 1, true);
             event.accepted = true;
-        } else if (event.key === Qt.Key_Right && (!searchInput.activeFocus || root.searchText.length === 0)) {
+        } else if (event.key === Qt.Key_Right && !root.folderOpen && (!searchInput.activeFocus || root.searchText.length === 0)) {
             if (root.stageIndex < root.workspaceCards.length - 1) root.selectCarouselWorkspace(root.stageIndex + 1, true);
             event.accepted = true;
-        } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && root.searchText.length === 0) {
+        } else if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && !root.folderOpen && root.searchText.length === 0) {
             var step = (event.key === Qt.Key_Backtab || (event.modifiers & Qt.ShiftModifier)) ? -1 : 1;
             var nextIdx = (root.stageIndex + step + root.workspaceCards.length) % Math.max(1, root.workspaceCards.length);
             root.selectCarouselWorkspace(nextIdx, true);
             event.accepted = true;
-        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && root.searchText.trim().length === 0 &&
+        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !root.folderOpen && root.searchText.trim().length === 0 &&
                    (root.stageNavActive ||
                     (root.stageIndex >= 0 && root.stageIndex < root.workspaceCards.length &&
                      root.workspaceCards[root.stageIndex].wsId !== root.currentWorkspaceId))) {
@@ -681,6 +728,7 @@ Item {
                     readonly property int wsId: modelData.wsId || (index + 1)
                     readonly property bool isCentered: index === root.stageIndex
                     readonly property bool isCurrent: root.currentWorkspaceId === wsId
+                    readonly property real spreadScrollY: spreadFlick.contentY
                     readonly property bool isFullscreenSpace: modelData.isFullscreen === true
                     readonly property bool isDropTarget: root.dragKind.length > 0 && root.hoveredDropWsId === wsId
                     readonly property bool dropValid: isDropTarget && !isFullscreenSpace && !(root.dragKind === "window" && root.dragSourceWsId === wsId)
@@ -825,6 +873,7 @@ Item {
                         Item {
                             id: cardHoleMask
                             anchors.fill: parent
+                            anchors.margins: thumbBackdropGroup.anchors.margins
                             visible: false
                             layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
                             layer.smooth: true
@@ -1007,6 +1056,12 @@ Item {
                                         }
 
                                         onVisibleChanged: syncRegistration()
+                                        readonly property int previewZOrder: 100 - Math.round(spaceCard.absDelta * 10)
+                                        readonly property bool previewIsCentered: spaceCard.isCentered
+                                        readonly property string previewWinId: miniWin.modelData.windowId ? String(miniWin.modelData.windowId) : ""
+                                        onPreviewZOrderChanged: if (visible) syncRegistration()
+                                        onPreviewIsCenteredChanged: if (visible) syncRegistration()
+                                        onPreviewWinIdChanged: if (visible) syncRegistration()
                                         Component.onCompleted: syncRegistration()
                                         Component.onDestruction: {
                                             if (typeof bridge !== "undefined" && bridge &&
@@ -1375,64 +1430,49 @@ Item {
                         font.pixelSize: 14
                         clip: true
                         focus: true
-                        onTextChanged: root.searchText = text
+                        onTextEdited: root.searchText = text
 
                         Keys.onReturnPressed: (event) => {
-                            if (!root.isSearchActive && (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
-                                root.activateSelectedStageWorkspace();
-                            } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
-                                bridge.launchApp(root.filteredApps[0].exec);
-                                bridge.closeAllFlyouts();
-                            } else if (!root.isSearchActive && root.activeSourceList.length > 0 &&
-                                       root.activeSourceList[0].type !== "folder" &&
-                                       typeof bridge !== "undefined" && bridge) {
-                                bridge.launchApp(root.activeSourceList[0].exec);
-                                bridge.closeAllFlyouts();
-                            }
+                            root.handleSearchActivate();
                             event.accepted = true;
                         }
                         Keys.onEnterPressed: (event) => {
-                            if (!root.isSearchActive && (root.stageNavActive || root.stageIndex !== (root.currentWorkspaceId - 1))) {
-                                root.activateSelectedStageWorkspace();
-                            } else if (root.filteredApps.length > 0 && typeof bridge !== "undefined" && bridge) {
-                                bridge.launchApp(root.filteredApps[0].exec);
-                                bridge.closeAllFlyouts();
-                            }
+                            root.handleSearchActivate();
                             event.accepted = true;
                         }
                         Keys.onEscapePressed: (event) => {
                             if (root.folderOpen) {
                                 root.activeFolder = null;
-                            } else if (text.length > 0) {
-                                text = "";
+                            } else if (root.searchText.length > 0) {
+                                root.searchText = "";
                             } else if (typeof bridge !== "undefined" && bridge) {
                                 bridge.closeAllFlyouts();
                             }
                             event.accepted = true;
                         }
                         Keys.onLeftPressed: (event) => {
-                            if (text.length === 0 && root.stageIndex > 0) {
+                            if (!root.folderOpen && text.length === 0 && root.stageIndex > 0) {
                                 root.selectCarouselWorkspace(root.stageIndex - 1, true);
                                 event.accepted = true;
                             }
                         }
                         Keys.onRightPressed: (event) => {
-                            if (text.length === 0 && root.stageIndex < root.workspaceCards.length - 1) {
+                            if (!root.folderOpen && text.length === 0 && root.stageIndex < root.workspaceCards.length - 1) {
                                 root.selectCarouselWorkspace(root.stageIndex + 1, true);
                                 event.accepted = true;
                             }
                         }
                         Keys.onTabPressed: (event) => {
-                            if (text.length === 0 && root.workspaceCards.length > 0) {
-                                var dir = (event.modifiers & Qt.ShiftModifier) ? -1 : 1;
-                                var nxt = (root.stageIndex + dir + root.workspaceCards.length) % root.workspaceCards.length;
+                            if (!root.folderOpen && text.length === 0 && root.workspaceCards.length > 0) {
+                                const dir = (event.modifiers & Qt.ShiftModifier) ? -1 : 1;
+                                const nxt = (root.stageIndex + dir + root.workspaceCards.length) % root.workspaceCards.length;
                                 root.selectCarouselWorkspace(nxt, true);
                                 event.accepted = true;
                             }
                         }
                         Keys.onBacktabPressed: (event) => {
-                            if (text.length === 0 && root.workspaceCards.length > 0) {
-                                var prv = (root.stageIndex - 1 + root.workspaceCards.length) % root.workspaceCards.length;
+                            if (!root.folderOpen && text.length === 0 && root.workspaceCards.length > 0) {
+                                const prv = (root.stageIndex - 1 + root.workspaceCards.length) % root.workspaceCards.length;
                                 root.selectCarouselWorkspace(prv, true);
                                 event.accepted = true;
                             }
@@ -1461,7 +1501,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            searchInput.text = "";
+                            root.searchText = "";
                             searchInput.forceActiveFocus();
                         }
                     }
@@ -1579,20 +1619,18 @@ Item {
                                     if (draggingApp) {
                                         draggingApp = false;
                                         root.finishDrag();
+                                    } else {
+                                        if (tileRoot.isFolder) {
+                                            root.activeFolder = tileRoot.modelData;
+                                        } else if (typeof bridge !== "undefined" && bridge) {
+                                            bridge.launchApp(tileRoot.modelData.exec);
+                                            bridge.closeAllFlyouts();
+                                        }
                                     }
                                 }
                                 onCanceled: {
                                     draggingApp = false;
                                     root.cancelDrag();
-                                }
-                                onClicked: {
-                                    if (draggingApp) return;
-                                    if (tileRoot.isFolder) {
-                                        root.activeFolder = tileRoot.modelData;
-                                    } else if (typeof bridge !== "undefined" && bridge) {
-                                        bridge.launchApp(tileRoot.modelData.exec);
-                                        bridge.closeAllFlyouts();
-                                    }
                                 }
                             }
 
@@ -1918,13 +1956,23 @@ Item {
                     color: root.pal.borderSubtle
                 }
 
-                Grid {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    columns: folderCard.fCols
-                    columnSpacing: 14
-                    rowSpacing: 14
+                Flickable {
+                    width: parent.width
+                    height: Math.max(0, parent.height - 57)
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: width
+                    contentHeight: folderGrid.implicitHeight
+                    interactive: contentHeight > height
 
-                    Repeater {
+                    Grid {
+                        id: folderGrid
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        columns: folderCard.fCols
+                        columnSpacing: 14
+                        rowSpacing: 14
+
+                        Repeater {
                         model: folderCard.folderApps
 
                         delegate: Item {
@@ -1965,18 +2013,14 @@ Item {
                                     if (draggingApp) {
                                         draggingApp = false;
                                         root.finishDrag();
+                                    } else if (typeof bridge !== "undefined" && bridge) {
+                                        bridge.launchApp(fAppTile.modelData.exec);
+                                        bridge.closeAllFlyouts();
                                     }
                                 }
                                 onCanceled: {
                                     draggingApp = false;
                                     root.cancelDrag();
-                                }
-                                onClicked: {
-                                    if (draggingApp) return;
-                                    if (typeof bridge !== "undefined" && bridge) {
-                                        bridge.launchApp(fAppTile.modelData.exec);
-                                        bridge.closeAllFlyouts();
-                                    }
                                 }
                             }
 
@@ -2026,6 +2070,7 @@ Item {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

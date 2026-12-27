@@ -242,6 +242,7 @@ Item {
                                 text: modelData.summary && modelData.summary.length > 0
                                     ? modelData.summary
                                     : (modelData.mime || "Clipboard Item")
+                                textFormat: Text.PlainText
                                 color: root.pal.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 12
@@ -253,6 +254,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: (modelData.mime || "text/plain") + "  •  " + root.formatBytes(modelData.bytes || 0) +
                                       (index === 0 ? "  •  Latest" : "")
+                                textFormat: Text.PlainText
                                 color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
