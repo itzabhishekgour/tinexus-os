@@ -81,7 +81,8 @@ int main(int argc, char* argv[]) {
         window->show();
     }
 
-    // Automated Test Hooks (Triggered only if specific test env vars are set)
+#ifdef TINEXUS_DEV_BUILD
+    // Automated Test Hooks (compiled only into dev/test builds, never release builds)
     if (qEnvironmentVariableIsSet("TINEXUS_TRIGGER_TEST_CONFLICT")) {
         QTimer::singleShot(1000, [&bridge, targetPath]() {
             QString testSrc = targetPath + QStringLiteral("/report_q3.pdf");
@@ -103,6 +104,7 @@ int main(int argc, char* argv[]) {
             bridge.switchTab(1); // Set active to Documents
         });
     }
+#endif
 
     return app.exec();
 }

@@ -38,6 +38,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <cerrno>
 #include <cstring>
 #include <algorithm>
@@ -1410,6 +1411,44 @@ void FilesBridge::selectRange(const QString& targetPath) {
         if (!anchorPath.isEmpty() && p == anchorPath) anchorIdx = i;
     }
 
+    if (targetIdx == -1 && m_viewMode == 2) {
+        // Column View Shift+Click support for subfolder columns (colIdx >= 1) (H-6).
+        for (int c = 0; c < m_columnsData.size(); ++c) {
+            const QVariantMap colMap = m_columnsData[c].toMap();
+            const QVariantList items = colMap.value(QStringLiteral("items")).toList();
+            int cTarget = -1;
+            int cAnchor = -1;
+            for (int i = 0; i < items.size(); ++i) {
+                const QString p = items[i].toMap().value(QStringLiteral("path")).toString();
+                if (p == targetPath) cTarget = i;
+                if (!anchorPath.isEmpty() && p == anchorPath) cAnchor = i;
+            }
+            if (cTarget != -1) {
+                if (cAnchor == -1) {
+                    cAnchor = 0;
+                    m_selectionAnchorPath = items[0].toMap().value(QStringLiteral("path")).toString();
+                } else if (m_selectionAnchorPath.isEmpty()) {
+                    m_selectionAnchorPath = anchorPath;
+                }
+                m_selectionLeadPath = targetPath;
+                const int start = std::min(cAnchor, cTarget);
+                const int end = std::max(cAnchor, cTarget);
+                m_selectedPaths.clear();
+                m_selectedPaths.reserve(end - start + 1);
+                for (int i = start; i <= end; ++i) {
+                    m_selectedPaths.append(items[i].toMap().value(QStringLiteral("path")).toString());
+                }
+                m_activeColumnIndex = c;
+                if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+                    m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
+                }
+                emit selectedPathsChanged();
+                emit selectedPathChanged();
+                return;
+            }
+        }
+    }
+
     if (targetIdx == -1) return;
     if (anchorIdx == -1) {
         anchorIdx = 0;
@@ -1460,6 +1499,20 @@ void FilesBridge::clearSelection() {
         }
         emit selectedPathsChanged();
         emit selectedPathChanged();
+    }
+    // Clear stale column cursor highlight (H-7).
+    bool colsChanged = false;
+    for (int i = 0; i < m_columnsData.size(); ++i) {
+        QVariantMap col = m_columnsData[i].toMap();
+        if (col.value(QStringLiteral("selectedIndex"), -1).toInt() != -1) {
+            col[QStringLiteral("selectedIndex")] = -1;
+            m_columnsData[i] = col;
+            colsChanged = true;
+        }
+    }
+    if (colsChanged) {
+        m_columnsVersion++;
+        emit columnsDataChanged();
     }
 }
 
@@ -1529,6 +1582,24 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     }
 
     m_dirEntries.clear();
+
+    // Detect unreadable folders (e.g. chmod 000) explicitly instead of showing an empty folder.
+    const QByteArray dirNative = QFile::encodeName(canonical);
+    if (DIR* probe = ::opendir(dirNative.constData())) {
+        ::closedir(probe);
+        if (m_operationError.startsWith(QStringLiteral("Permission denied opening folder ")) ||
+            m_operationError.startsWith(QStringLiteral("Cannot open folder "))) {
+            clearOperationError();
+        }
+    } else {
+        const int err = errno;
+        if (err == EACCES || err == EPERM) {
+            setOperationError(QStringLiteral("Permission denied opening folder \"%1\".").arg(QFileInfo(canonical).fileName()));
+        } else {
+            setOperationError(QStringLiteral("Cannot open folder \"%1\": %2")
+                                  .arg(QFileInfo(canonical).fileName(), QString::fromUtf8(std::strerror(err))));
+        }
+    }
 
     QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System;
     if (m_showHiddenFiles || isInTrash()) {
@@ -2041,6 +2112,11 @@ bool FilesBridge::commitInlineRename(const QString& newName) {
 }
 
 bool FilesBridge::createNewFolder(const QString& folderName) {
+    return createNewFolderIn(m_currentPath, folderName);
+}
+
+bool FilesBridge::createNewFolderIn(const QString& parentDir, const QString& folderName) {
+    const QString targetParent = parentDir.isEmpty() ? m_currentPath : QDir::cleanPath(parentDir);
     const QString cleanName = folderName.trimmed();
     if (cleanName.isEmpty() || cleanName == QStringLiteral(".") ||
         cleanName == QStringLiteral("..") || cleanName.contains(QLatin1Char('/'))) {
@@ -2048,17 +2124,18 @@ bool FilesBridge::createNewFolder(const QString& folderName) {
         return false;
     }
 
-    QDir dir(m_currentPath);
+    QDir dir(targetParent);
     const QString target = dir.filePath(cleanName);
     if (QFileInfo::exists(target) || QFileInfo(target).isSymLink()) {
         if (cleanName == QStringLiteral("Untitled Folder") || cleanName == QStringLiteral("New Folder")) {
-            auto res = FileOperations::create_folder(m_currentPath.toStdString(), cleanName.toStdString());
+            auto res = FileOperations::create_folder(targetParent.toStdString(), cleanName.toStdString());
             if (!res.success) {
                 setOperationError(QString::fromStdString(res.error_message));
                 return false;
             }
             clearOperationError();
-            refresh();
+            if (targetParent == m_currentPath) refresh();
+            else if (m_viewMode == 2) rebuildColumnsData();
             selectItem(QString::fromStdString(res.resulting_path.string()));
             return true;
         }
@@ -2081,18 +2158,24 @@ bool FilesBridge::createNewFolder(const QString& folderName) {
     }
 
     clearOperationError();
-    refresh();
+    if (targetParent == m_currentPath) refresh();
+    else if (m_viewMode == 2) rebuildColumnsData();
     selectItem(target);
     return true;
 }
 
 bool FilesBridge::createNewFile(const QString& fileName) {
+    return createNewFileIn(m_currentPath, fileName);
+}
+
+bool FilesBridge::createNewFileIn(const QString& parentDir, const QString& fileName) {
+    const QString targetParent = parentDir.isEmpty() ? m_currentPath : QDir::cleanPath(parentDir);
     const QString cleanName = fileName.trimmed();
     if (cleanName.isEmpty()) {
         setOperationError(QStringLiteral("Invalid file name."));
         return false;
     }
-    auto res = FileOperations::create_file(m_currentPath.toStdString(), cleanName.toStdString());
+    auto res = FileOperations::create_file(targetParent.toStdString(), cleanName.toStdString());
     if (!res.success) {
         const QString err = QString::fromStdString(res.error_message);
         tinexus::log::warn("[files] Failed to create file '{}': {}", cleanName.toStdString(), res.error_message);
@@ -2100,7 +2183,8 @@ bool FilesBridge::createNewFile(const QString& fileName) {
         return false;
     }
     clearOperationError();
-    refresh();
+    if (targetParent == m_currentPath) refresh();
+    else if (m_viewMode == 2) rebuildColumnsData();
     selectItem(QString::fromStdString(res.resulting_path.string()));
     return true;
 }

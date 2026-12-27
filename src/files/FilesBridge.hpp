@@ -230,7 +230,9 @@ public:
 
     // File operations & context actions
     Q_INVOKABLE bool createNewFolder(const QString& folderName);
+    Q_INVOKABLE bool createNewFolderIn(const QString& parentDir, const QString& folderName);
     Q_INVOKABLE bool createNewFile(const QString& fileName);
+    Q_INVOKABLE bool createNewFileIn(const QString& parentDir, const QString& fileName);
     Q_INVOKABLE bool renameItem(const QString& oldPath, const QString& newName);
     Q_INVOKABLE void beginInlineRename(const QString& path = QString());
     Q_INVOKABLE bool commitInlineRename(const QString& newName);
