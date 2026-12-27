@@ -24,6 +24,7 @@
 #include <QtCore/QJsonObject>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QStorageInfo>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QClipboard>
@@ -2710,8 +2711,10 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
         return cur;
     };
 
-    QObject* owner = sourceObj ? sourceObj : static_cast<QObject*>(this);
-    QDrag* drag = new QDrag(owner);
+    // Own QDrag on the long-lived bridge (never a delegate item) so a model refresh
+    // during drag->exec()'s nested event loop cannot destroy QDrag synchronously.
+    Q_UNUSED(sourceObj);
+    QDrag* drag = new QDrag(this);
     QMimeData* mime = new QMimeData();
     mime->setUrls(urls);
     mime->setData(QStringLiteral("application/x-tinexus-paths"), cleanPaths.join(QLatin1Char('\n')).toUtf8());
@@ -2737,9 +2740,29 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
     m_isDragging = true;
     emit isDraggingChanged();
     const Qt::DropAction result = drag->exec(Qt::CopyAction, Qt::CopyAction);
+    drag->deleteLater();
     m_isDragging = false;
     emit isDraggingChanged();
     return static_cast<int>(result);
+}
+
+void FilesBridge::scheduleExternalDrag(const QStringList& paths, int initialModifiers, QObject* sourceObj) {
+    Q_UNUSED(sourceObj);
+    if (paths.isEmpty() || m_isDragging || m_dragPending) return;
+    m_dragPending = true;
+    // Defer drag->exec() out of the QML MouseArea signal handler so a model refresh
+    // inside drag->exec()'s nested event loop cannot destroy a delegate while its
+    // onPositionChanged handler is still on the call stack (Qt6 QML SIGABRT).
+    QTimer::singleShot(0, this, [this, paths, initialModifiers]() {
+        m_dragPending = false;
+        if (m_isDragging) return;
+        if (!(QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+            emit externalDragFinished(Qt::IgnoreAction);
+            return;
+        }
+        const int action = beginExternalDrag(paths, initialModifiers, nullptr);
+        emit externalDragFinished(action);
+    });
 }
 
 bool FilesBridge::duplicateItem(const QString& path) {

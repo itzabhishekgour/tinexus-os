@@ -296,8 +296,14 @@ Window {
             dragPaths = [pressedPath];
         }
         if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
-        bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
-        rootWindow.clearDndHover();
+        bridge.scheduleExternalDrag(dragPaths, modifiers, rootWindow);
+    }
+
+    Connections {
+        target: (typeof bridge !== "undefined") ? bridge : null
+        function onExternalDragFinished() {
+            rootWindow.clearDndHover();
+        }
     }
 
     // Immediate press selection preserving multi-selection during drag

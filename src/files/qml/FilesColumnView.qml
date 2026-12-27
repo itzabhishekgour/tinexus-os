@@ -230,7 +230,7 @@ RowLayout {
                                     if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                                         if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                             dragArmed = false;
-                                            appWin.startItemDrag(modelData.path, mouse.modifiers, cMouse);
+                                            appWin.startItemDrag(modelData.path, mouse.modifiers, appWin);
                                         }
                                     }
                                 }

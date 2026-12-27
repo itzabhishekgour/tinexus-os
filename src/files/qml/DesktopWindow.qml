@@ -182,8 +182,18 @@ Window {
         }
         if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
         bridge.setDesktopDragOrigin(Math.round(originX || 0), Math.round(originY || 0));
-        bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
-        desktopWin.clearDndHover();
+        bridge.scheduleExternalDrag(dragPaths, modifiers, desktopWin);
+    }
+
+    Connections {
+        target: (typeof bridge !== "undefined") ? bridge : null
+        function onExternalDragFinished() {
+            desktopWin.clearDndHover();
+            desktopWin.itemDragging = false;
+            desktopWin.draggingPath = "";
+            desktopWin.dragDeltaX = 0;
+            desktopWin.dragDeltaY = 0;
+        }
     }
 
     function requestPermanentDeleteSelected() {

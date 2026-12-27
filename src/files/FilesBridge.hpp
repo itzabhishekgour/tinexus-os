@@ -248,6 +248,7 @@ public:
     Q_INVOKABLE bool performDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1, int explicitAction = -1);
     Q_INVOKABLE QString dropActionLabel(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1) const;
     Q_INVOKABLE int beginExternalDrag(const QStringList& paths, int initialModifiers = 0, QObject* sourceObj = nullptr);
+    Q_INVOKABLE void scheduleExternalDrag(const QStringList& paths, int initialModifiers = 0, QObject* sourceObj = nullptr);
     Q_INVOKABLE void setDesktopDragOrigin(int x, int y);
     Q_INVOKABLE bool platformSupportsSystemDrag() const;
     Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
@@ -369,6 +370,7 @@ signals:
     void tabsChanged();
     void activeTabIndexChanged();
     void isDraggingChanged();
+    void externalDragFinished(int dropAction);
     void desktopModeChanged();
     void desktopPositionsChanged();
 
@@ -498,6 +500,7 @@ private:
     int m_activeTabIndex{0};
     int m_nextTabId{0};
     bool m_isDragging{false};
+    bool m_dragPending{false};
     bool m_desktopMode{false};
     DesktopLayoutStore m_desktopLayout;
     int m_desktopViewportW{1244};

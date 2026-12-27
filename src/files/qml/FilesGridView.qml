@@ -186,7 +186,7 @@ ScrollView {
                     if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                         if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                             dragArmed = false;
-                            appWin.startItemDrag(model.path, mouse.modifiers, itemMouse);
+                            appWin.startItemDrag(model.path, mouse.modifiers, appWin);
                         }
                     }
                 }

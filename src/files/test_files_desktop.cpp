@@ -16,6 +16,7 @@
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
+#include <QtTest/QSignalSpy>
 #include <QtTest/QTest>
 #include <iostream>
 #include <vector>
@@ -435,6 +436,47 @@ int main(int argc, char* argv[]) {
     const QString liveFile = desktopDir + QStringLiteral("/live_created.txt");
     CHECK_TRUE(writeFile(liveFile, "live"));
     CHECK_TRUE(QTest::qWaitFor([&]() { return bridge.fileModel()->indexOfPath(liveFile) >= 0; }, 1500));
+
+    // Deferred external drag regression: scheduling a drag from QML must defer out
+    // of onPositionChanged, safely bail when LeftButton is no longer held, clear
+    // drag hover state via externalDragFinished, and survive model deletion/refresh.
+    {
+        QSignalSpy dragDoneSpy(&bridge, &FilesBridge::externalDragFinished);
+        win->setProperty("dndHoverTarget", desktopDir);
+        win->setProperty("itemDragging", true);
+        win->setProperty("draggingPath", liveFile);
+        // Simulate fast click-release (no LeftButton held when timer fires)
+        bridge.scheduleExternalDrag({liveFile}, 0, nullptr);
+        bridge.scheduleExternalDrag({liveFile}, 0, nullptr); // duplicate suppressed by m_dragPending
+        QFile::remove(liveFile);
+        bridge.refresh();
+        CHECK_TRUE(QTest::qWaitFor([&]() { return dragDoneSpy.count() >= 1; }, 1000));
+        QTest::qWait(30);
+        CHECK_TRUE(dragDoneSpy.count() == 1);
+        CHECK_TRUE(!bridge.isDragging());
+        CHECK_TRUE(win->property("dndHoverTarget").toString().isEmpty());
+        CHECK_TRUE(!win->property("itemDragging").toBool());
+        CHECK_TRUE(win->property("draggingPath").toString().isEmpty());
+
+        // Direct startItemDrag path through real DesktopWindow.qml uses deferred schedule
+        const QString dragAgain = desktopDir + QStringLiteral("/drag_again.txt");
+        CHECK_TRUE(writeFile(dragAgain, "again"));
+        CHECK_TRUE(QTest::qWaitFor([&]() { return bridge.fileModel()->indexOfPath(dragAgain) >= 0; }, 1500));
+        QSignalSpy dragDoneSpy2(&bridge, &FilesBridge::externalDragFinished);
+        QMetaObject::invokeMethod(win, "startItemDrag",
+                                  Q_ARG(QVariant, dragAgain),
+                                  Q_ARG(QVariant, 0),
+                                  Q_ARG(QVariant, QVariant::fromValue<QObject*>(win)),
+                                  Q_ARG(QVariant, 10),
+                                  Q_ARG(QVariant, 10));
+        // Right after invokeMethod returns, drag must NOT have run synchronously
+        CHECK_TRUE(!bridge.isDragging());
+        CHECK_TRUE(dragDoneSpy2.count() == 0);
+        QFile::remove(dragAgain);
+        bridge.refresh();
+        CHECK_TRUE(QTest::qWaitFor([&]() { return dragDoneSpy2.count() >= 1; }, 1000));
+        CHECK_TRUE(!bridge.isDragging());
+    }
 
     if (!qmlWarnings.empty()) {
         for (const auto& w : qmlWarnings) {
