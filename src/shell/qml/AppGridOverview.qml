@@ -558,8 +558,8 @@ Item {
                 var winY = Math.round((w.normY || 0.06) * contentH);
                 var winW = Math.max(48, Math.round((w.normW || 0.44) * cw));
                 var winH = Math.max(40, Math.round((w.normH || 0.50) * contentH));
-                var bInset = (w.isFocused === true) ? 2 : 1;
-                var fullTitleH = Math.min(26, Math.max(22, Math.round(winH * 0.13)));
+                var bInset = (w.borderW !== undefined) ? w.borderW : ((w.isFocused === true) ? 2 : 1);
+                var fullTitleH = (w.titleBarH !== undefined) ? w.titleBarH : Math.min(26, Math.max(22, Math.round(winH * 0.13)));
 
                 var ux = cardLeft + winX + bInset;
                 var uw = Math.max(0, winW - 2 * bInset);
@@ -869,6 +869,17 @@ Item {
             readonly property real fullScreenCardScale: (cardW > 0 && cardH > 0)
                                                         ? Math.max(root.width / cardW, root.height / cardH) : 1.75
 
+            function pushCardMetrics() {
+                if (typeof bridge !== "undefined" && bridge &&
+                    typeof bridge.setOverviewCardMetrics === "function" &&
+                    cardW > 160 && cardH > 100) {
+                    bridge.setOverviewCardMetrics(cardW - 12, cardH - 12);
+                }
+            }
+            onCardWChanged: pushCardMetrics()
+            onCardHChanged: pushCardMetrics()
+            Component.onCompleted: pushCardMetrics()
+
             // Horizontal wheel / trackpad swipe switches workspaces in carousel
             MouseArea {
                 anchors.fill: parent
@@ -1065,10 +1076,10 @@ Item {
                                 delegate: Rectangle {
                                     required property var modelData
                                     readonly property bool isMin: modelData.isMinimized === true
-                                    readonly property real bInset: (modelData.isFocused === true) ? 2 : 1
+                                    readonly property real bInset: (modelData.borderW !== undefined) ? modelData.borderW : ((modelData.isFocused === true) ? 2 : 1)
                                     readonly property real rawW: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
                                     readonly property real rawH: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
-                                    readonly property real titleH: Math.min(26, Math.max(22, Math.round(rawH * 0.13)))
+                                    readonly property real titleH: (modelData.titleBarH !== undefined) ? modelData.titleBarH : Math.min(26, Math.max(22, Math.round(rawH * 0.13)))
                                     readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH
                                     readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - bInset
                                     readonly property real cy0: Math.max(0, relTop)
@@ -1176,20 +1187,22 @@ Item {
                                                   : (isHoveredWin
                                                      ? (root.isDark ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.30))
                                                      : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16)))
-                                    border.width: isFocusedWin ? 2 : 1
+                                    border.width: (modelData.borderW !== undefined) ? modelData.borderW : (isFocusedWin ? 2 : 1)
 
                                     // Mini Window Titlebar Chrome (one unified card: rounded top, straight bottom seam)
                                     Rectangle {
                                         id: miniTitleBar
                                         readonly property real bInset: miniWin.border.width
-                                        readonly property real fullTitleH: Math.min(26, Math.max(22, Math.round(parent.height * 0.13)))
+                                        readonly property real fullTitleH: (miniWin.modelData.titleBarH !== undefined)
+                                                                           ? miniWin.modelData.titleBarH
+                                                                           : Math.min(26, Math.max(22, Math.round(parent.height * 0.13)))
                                         anchors.top: parent.top
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.topMargin: bInset
                                         anchors.leftMargin: bInset
                                         anchors.rightMargin: bInset
-                                        height: Math.max(20, fullTitleH - bInset)
+                                        height: Math.max(14, fullTitleH - bInset)
                                         topLeftRadius: Math.max(0, 10 - bInset)
                                         topRightRadius: Math.max(0, 10 - bInset)
                                         bottomLeftRadius: 0

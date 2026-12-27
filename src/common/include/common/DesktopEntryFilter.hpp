@@ -420,16 +420,33 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
 
 inline std::vector<std::filesystem::path> standard_desktop_dirs() {
     std::vector<std::filesystem::path> dirs;
+    auto push_unique = [&](const std::filesystem::path& p) {
+        if (p.empty()) return;
+        for (const auto& existing : dirs) {
+            if (existing == p) return;
+        }
+        dirs.push_back(p);
+    };
     if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
-        dirs.emplace_back(std::filesystem::path(xdg_home) / "applications");
-        dirs.emplace_back(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
+        push_unique(std::filesystem::path(xdg_home) / "applications");
+        push_unique(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
     } else if (const char* home = std::getenv("HOME"); home && *home) {
-        dirs.emplace_back(std::filesystem::path(home) / ".local/share/applications");
-        dirs.emplace_back(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
+        push_unique(std::filesystem::path(home) / ".local/share/applications");
+        push_unique(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
     }
-    dirs.emplace_back("/var/lib/flatpak/exports/share/applications");
-    dirs.emplace_back("/usr/local/share/applications");
-    dirs.emplace_back("/usr/share/applications");
+    if (const char* xdg_dirs = std::getenv("XDG_DATA_DIRS"); xdg_dirs && *xdg_dirs) {
+        std::stringstream ss(xdg_dirs);
+        std::string item;
+        while (std::getline(ss, item, ':')) {
+            if (!item.empty()) {
+                push_unique(std::filesystem::path(item) / "applications");
+            }
+        }
+    }
+    push_unique("/var/lib/flatpak/exports/share/applications");
+    push_unique("/var/lib/snapd/desktop/applications");
+    push_unique("/usr/local/share/applications");
+    push_unique("/usr/share/applications");
     return dirs;
 }
 

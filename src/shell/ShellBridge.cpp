@@ -475,9 +475,6 @@ void ShellBridge::setWindowThumbnailProvider(WindowThumbnailProvider* provider) 
 
 void ShellBridge::setupAppAndIconWatcher() {
     QStringList dirs = {
-        QStringLiteral("/usr/share/applications"),
-        QStringLiteral("/usr/local/share/applications"),
-        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
         QStringLiteral("/usr/share/icons/hicolor"),
         QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
@@ -487,19 +484,32 @@ void ShellBridge::setupAppAndIconWatcher() {
         QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
         QStringLiteral("/usr/share/pixmaps"),
     };
+    for (const auto& p : tinexus::common::desktop::standard_desktop_dirs()) {
+        dirs << QString::fromStdString(p.string());
+    }
     const QString home = QDir::homePath();
     if (!home.isEmpty()) {
         QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-        dirs << (home + QStringLiteral("/.local/share/applications"))
-             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
-             << (home + QStringLiteral("/.local/share/icons"))
+        dirs << (home + QStringLiteral("/.local/share/icons"))
              << (home + QStringLiteral("/.local/share"));
     }
     const QStringList currentlyWatched = m_appWatcher.directories();
-    for (const auto& dir : dirs) {
-        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
-            m_appWatcher.addPath(dir);
+    auto watchOrNearestParent = [&](const QString& rawPath) {
+        QString cur = QDir::cleanPath(rawPath);
+        for (int depth = 0; depth < 4 && !cur.isEmpty() && cur != QLatin1String("/"); ++depth) {
+            if (QFileInfo(cur).isDir()) {
+                if (!currentlyWatched.contains(cur)) {
+                    m_appWatcher.addPath(cur);
+                }
+                return;
+            }
+            const QString parent = QFileInfo(cur).absolutePath();
+            if (parent == cur) return;
+            cur = parent;
         }
+    };
+    for (const auto& dir : dirs) {
+        watchOrNearestParent(dir);
     }
 }
 
@@ -1070,41 +1080,114 @@ void ShellBridge::scanApplications() {
                 return 0; // Top-level app
             };
 
+            QHash<QString, QVariantMap> rootAppById;
+            QHash<QString, QHash<QString, QVariantMap>> folderAppsById;
+            const QString sysFolder = QStringLiteral("System & Admin");
+            const QString utilFolder = QStringLiteral("Utilities");
+
             for (const QVariant& entryVar : newList) {
                 const QVariantMap entry = entryVar.toMap();
+                const QString did = entry.value(QStringLiteral("desktopId")).toString();
                 if (isPrimaryRootApp(entry)) {
-                    topApps.append(entry);
+                    rootAppById.insert(did, entry);
                     continue;
                 }
                 const int bucket = classifyFolder(entry);
-                if (bucket == 1) systemFolderApps.append(entry);
-                else if (bucket == 2) utilityFolderApps.append(entry);
-                else topApps.append(entry);
+                if (bucket == 1) folderAppsById[sysFolder].insert(did, entry);
+                else if (bucket == 2) folderAppsById[utilFolder].insert(did, entry);
+                else rootAppById.insert(did, entry);
+            }
+
+            // First scan seeds deterministic alphabetical order & folder grouping.
+            // Later scans preserve the exact relative order & folder membership of surviving apps
+            // so hiding/removing one entry never shuffles or unwraps the remaining items.
+            if (!self->m_appGridOrderSeeded) {
+                self->m_appGridOrderSeeded = true;
+                self->m_appGridRootOrder.clear();
+                self->m_appGridFolderOrders.clear();
+                for (const QVariant& entryVar : newList) {
+                    const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                    if (rootAppById.contains(did)) {
+                        self->m_appGridRootOrder.append(did);
+                    }
+                }
+                auto seedFolder = [&](const QString& title) {
+                    const auto map = folderAppsById.value(title);
+                    if (map.size() >= 2) {
+                        QStringList ids;
+                        for (const QVariant& entryVar : newList) {
+                            const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                            if (map.contains(did)) ids.append(did);
+                        }
+                        self->m_appGridFolderOrders.insert(title, ids);
+                        self->m_appGridRootOrder.append(QStringLiteral("folder:") + title);
+                    } else {
+                        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+                            rootAppById.insert(it.key(), it.value());
+                            self->m_appGridRootOrder.append(it.key());
+                        }
+                    }
+                };
+                seedFolder(sysFolder);
+                seedFolder(utilFolder);
+            } else {
+                // Keep previously unwrapped apps at root if they stayed in the same folder bucket
+                for (const QString& title : {sysFolder, utilFolder}) {
+                    if (!self->m_appGridFolderOrders.contains(title)) {
+                        const auto map = folderAppsById.value(title);
+                        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+                            rootAppById.insert(it.key(), it.value());
+                        }
+                        folderAppsById.remove(title);
+                    }
+                }
+                // Append any newly discovered folder apps without reordering existing ones
+                for (const QString& title : {sysFolder, utilFolder}) {
+                    if (!self->m_appGridFolderOrders.contains(title)) continue;
+                    QStringList& fOrder = self->m_appGridFolderOrders[title];
+                    const auto map = folderAppsById.value(title);
+                    for (const QVariant& entryVar : newList) {
+                        const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                        if (map.contains(did) && !fOrder.contains(did)) {
+                            fOrder.append(did);
+                        }
+                    }
+                }
+                // Append newly discovered root apps without reordering existing ones
+                for (const QVariant& entryVar : newList) {
+                    const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                    if (rootAppById.contains(did) && !self->m_appGridRootOrder.contains(did)) {
+                        self->m_appGridRootOrder.append(did);
+                    }
+                }
             }
 
             QVariantList gridList;
-            for (const QVariant& v : topApps) gridList.append(v);
-
-            auto appendFolderOrUnwrap = [&](const QString& folderTitle, QVariantList& bucketApps) {
-                if (bucketApps.size() >= 2) {
-                    QVariantMap folder;
-                    folder[QStringLiteral("type")] = QStringLiteral("folder");
-                    folder[QStringLiteral("name")] = folderTitle;
-                    folder[QStringLiteral("apps")] = bucketApps;
-                    QStringList previewIcons;
-                    for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
-                        previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+            for (const QString& key : std::as_const(self->m_appGridRootOrder)) {
+                if (key.startsWith(QLatin1String("folder:"))) {
+                    const QString title = key.mid(7);
+                    const auto fOrder = self->m_appGridFolderOrders.value(title);
+                    const auto map = folderAppsById.value(title);
+                    QVariantList bucketApps;
+                    for (const QString& did : fOrder) {
+                        if (map.contains(did)) bucketApps.append(map.value(did));
                     }
-                    folder[QStringLiteral("previewIcons")] = previewIcons;
-                    gridList.append(folder);
-                } else {
-                    for (const QVariant& v : bucketApps) {
-                        gridList.append(v);
+                    if (!bucketApps.isEmpty()) {
+                        QVariantMap folder;
+                        folder[QStringLiteral("type")] = QStringLiteral("folder");
+                        folder[QStringLiteral("name")] = title;
+                        folder[QStringLiteral("apps")] = bucketApps;
+                        QStringList previewIcons;
+                        for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
+                            previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+                        }
+                        folder[QStringLiteral("previewIcons")] = previewIcons;
+                        gridList.append(folder);
                     }
+                } else if (rootAppById.contains(key)) {
+                    gridList.append(rootAppById.value(key));
                 }
-            };
-            appendFolderOrUnwrap(QStringLiteral("System & Admin"), systemFolderApps);
-            appendFolderOrUnwrap(QStringLiteral("Utilities"), utilityFolderApps);
+            }
 
             self->m_applicationsList = std::move(newList);
             self->m_appGridModel = std::move(gridList);
@@ -3912,12 +3995,23 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
     m_ipcSocket->write(frame);
 }
 
+void ShellBridge::setOverviewCardMetrics(double cardWidth, double cardHeight) {
+    const double cw = std::max(160.0, cardWidth);
+    const double ch = std::max(100.0, cardHeight);
+    if (std::fabs(m_ovCardW - cw) >= 1.0 || std::fabs(m_ovCardH - ch) >= 1.0) {
+        m_ovCardW = cw;
+        m_ovCardH = ch;
+        rebuildWorkspaceCards();
+    }
+}
+
 void ShellBridge::rebuildWorkspaceCards() {
     const double outW = static_cast<double>(std::max(320, m_wsOutputW));
     const double outH = static_cast<double>(std::max(240, m_wsOutputH));
-    // Virtual stage aspect matches AppGridOverview card frame (16:10) for accurate non-overlapping spread math.
-    const double stageRefW = 1040.0;
-    const double stageRefH = 650.0;
+    // Use actual QML stage card inner dimensions (fallback 1040x650 before first layout)
+    // so title bar height and 1px/2px border chrome are solved in real logical pixels.
+    const double stageRefW = m_ovCardW;
+    const double stageRefH = m_ovCardH;
 
     auto prettyAppName = [](const QString& raw) -> QString {
         QString s = raw.trimmed();
@@ -3944,6 +4038,7 @@ void ShellBridge::rebuildWorkspaceCards() {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
             rawWins.append(w);
+            const bool isFocused = w.value(QStringLiteral("isFocused")).toBool();
             layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
                 w.value(QStringLiteral("windowId")).toString().toULongLong(),
                 std::max(120.0, w.value(QStringLiteral("width")).toDouble()),
@@ -3952,7 +4047,8 @@ void ShellBridge::rebuildWorkspaceCards() {
                 w.value(QStringLiteral("y")).toDouble(),
                 w.value(QStringLiteral("isMaximized")).toBool(),
                 w.value(QStringLiteral("isMinimized")).toBool(),
-                w.contains(QStringLiteral("x")) && w.contains(QStringLiteral("y"))
+                w.contains(QStringLiteral("x")) && w.contains(QStringLiteral("y")),
+                isFocused ? 2.0 : 1.0
             });
         }
 
@@ -3969,6 +4065,8 @@ void ShellBridge::rebuildWorkspaceCards() {
             item[QStringLiteral("normY")] = slot.y / contentH;
             item[QStringLiteral("normW")] = slot.w / stageRefW;
             item[QStringLiteral("normH")] = slot.h / contentH;
+            item[QStringLiteral("titleBarH")] = slot.title_bar_h;
+            item[QStringLiteral("borderW")] = slot.border_w;
             item[QStringLiteral("normAspect")] = (item.value(QStringLiteral("width")).toDouble() / outW) /
                                                  std::max(0.05, item.value(QStringLiteral("height")).toDouble() / outH);
             wins.append(item);

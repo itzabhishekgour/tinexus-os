@@ -82,7 +82,11 @@ int main() {
     CHECK(tiled_res.items.size() == 2);
     CHECK(!overlaps(tiled_res.items[0], tiled_res.items[1]));
     CHECK(std::fabs(tiled_res.items[0].w - tiled_res.items[1].w) < 1.0);
-    CHECK(tiled_res.items[0].h > 650.0 * 0.95);
+    // Exact aspect-preserving fit inside title_bar_h + border_w (zero side strips):
+    const double cw0 = tiled_res.items[0].w - 2.0 * tiled_res.items[0].border_w;
+    const double ch0 = tiled_res.items[0].h - tiled_res.items[0].title_bar_h - tiled_res.items[0].border_w;
+    CHECK(std::fabs((cw0 / ch0) - (960.0 / 1048.0)) < 0.002);
+    CHECK(tiled_res.items[0].h > 650.0 * 0.85);
     CHECK(tiled_res.items[1].x > tiled_res.items[0].x + tiled_res.items[0].w - 1.0);
 
     // 3. Overlapping floating windows spread cleanly with zero pairwise overlap.

@@ -26,6 +26,7 @@ struct SpreadWindowInput {
     bool     is_maximized{false};
     bool     is_minimized{false};
     bool     has_geometry{false};
+    double   border_w{1.0};
 };
 
 struct SpreadSlot {
@@ -34,7 +35,34 @@ struct SpreadSlot {
     double   y{0.0};
     double   w{0.0};
     double   h{0.0};
+    double   title_bar_h{26.0};
+    double   border_w{1.0};
 };
+
+// Exact aspect-preserving card fit inside box, accounting for border_w (left/right/bottom)
+// and title_bar_h (top) so content, hole mask, scrim cutout, and GPU preview match 1:1.
+inline SpreadSlot fit_window_in_box(uint64_t id,
+                                    double box_x,
+                                    double box_y,
+                                    double box_w,
+                                    double box_h,
+                                    double src_w,
+                                    double src_h,
+                                    double title_bar_h,
+                                    double border_w) {
+    const double eff_b = std::clamp(border_w, 0.0, 6.0);
+    const double eff_title = std::min(std::max(14.0, title_bar_h), std::max(14.0, box_h * 0.25));
+    const double sw = std::max(1.0, src_w);
+    const double sh = std::max(1.0, src_h);
+    const double max_cw = std::max(16.0, box_w - 2.0 * eff_b);
+    const double max_ch = std::max(16.0, box_h - eff_title - eff_b);
+    const double fit_scale = std::min(max_cw / sw, max_ch / sh);
+    const double tile_w = std::clamp(sw * fit_scale + 2.0 * eff_b, std::min(box_w, 48.0), box_w);
+    const double tile_h = std::clamp(sh * fit_scale + eff_title + eff_b, std::min(box_h, 40.0), box_h);
+    const double sx = box_x + (box_w - tile_w) * 0.5;
+    const double sy = box_y + (box_h - tile_h) * 0.5;
+    return SpreadSlot{id, sx, sy, tile_w, tile_h, eff_title, eff_b};
+}
 
 struct SpreadLayoutResult {
     std::vector<SpreadSlot> items;
@@ -160,24 +188,11 @@ inline SpreadLayoutResult compute_overview_spread_layout(
             const auto& win = windows[idx];
             const double max_w = final_cell_w * single_cap;
             const double max_h = cell_h * single_cap;
-
-            const double src_w = std::max(1.0, win.width);
-            const double src_h = std::max(1.0, win.height);
-            const double eff_title = std::min(title_bar_h, max_h * 0.25);
-            const double content_max_h = std::max(16.0, max_h - eff_title);
-
-            const double fit_scale = std::min(max_w / src_w, content_max_h / src_h);
-            double tile_w = std::clamp(src_w * fit_scale, std::min(max_w, 48.0), max_w);
-            double tile_h = std::clamp(src_h * fit_scale + eff_title, std::min(max_h, 40.0), max_h);
-
-            // Guarantee strictly inside its cell bounds (never overlaps neighbor cells).
-            tile_w = std::min(tile_w, final_cell_w);
-            tile_h = std::min(tile_h, cell_h);
-
-            const double sx = x_cursor + (final_cell_w - tile_w) * 0.5;
-            const double sy = y_cursor + (cell_h - tile_h) * 0.5;
-
-            result.items.push_back(SpreadSlot{win.id, sx, sy, tile_w, tile_h});
+            const double bx = x_cursor + (final_cell_w - max_w) * 0.5;
+            const double by = y_cursor + (cell_h - max_h) * 0.5;
+            result.items.push_back(fit_window_in_box(
+                win.id, bx, by, max_w, max_h,
+                win.width, win.height, title_bar_h, win.border_w));
             x_cursor += final_cell_w + eff_gap;
         }
         y_cursor += cell_h + eff_gap;
@@ -223,18 +238,10 @@ inline SpreadLayoutResult compute_overview_workspace_layout(
         const double eff_pad = std::clamp(pad * 0.35, 0.0, std::min(stage_w, stage_h) * 0.04);
         const double avail_w = std::max(40.0, stage_w - 2.0 * eff_pad);
         const double avail_h = std::max(40.0, stage_h - 2.0 * eff_pad);
-        const double eff_b = std::clamp(border_w, 0.0, 6.0);
-        const double eff_title = std::min(title_bar_h, avail_h * 0.20);
-        const double src_w = std::max(1.0, windows[0].width);
-        const double src_h = std::max(1.0, windows[0].height);
-        const double max_cw = std::max(16.0, avail_w - 2.0 * eff_b);
-        const double max_ch = std::max(16.0, avail_h - eff_title - eff_b);
-        const double fit_scale = std::min(max_cw / src_w, max_ch / src_h);
-        const double tile_w = std::min(avail_w, src_w * fit_scale + 2.0 * eff_b);
-        const double tile_h = std::min(avail_h, src_h * fit_scale + eff_title + eff_b);
-        const double sx = eff_pad + (avail_w - tile_w) * 0.5;
-        const double sy = eff_pad + (avail_h - tile_h) * 0.5;
-        result.items.push_back(SpreadSlot{windows[0].id, sx, sy, tile_w, tile_h});
+        const double eff_b = (windows[0].border_w > 0.0) ? windows[0].border_w : border_w;
+        result.items.push_back(fit_window_in_box(
+            windows[0].id, eff_pad, eff_pad, avail_w, avail_h,
+            windows[0].width, windows[0].height, title_bar_h, eff_b));
         result.rows = 1;
         result.max_cols = 1;
         result.content_height = stage_h;
@@ -283,7 +290,9 @@ inline SpreadLayoutResult compute_overview_workspace_layout(
                 const double ry = eff_pad + ny * avail_h;
                 const double rw = std::max(48.0, nw * avail_w);
                 const double rh = std::max(40.0, nh * avail_h);
-                result.items.push_back(SpreadSlot{w.id, rx, ry, rw, rh});
+                result.items.push_back(fit_window_in_box(
+                    w.id, rx, ry, rw, rh,
+                    w.width, w.height, title_bar_h, w.border_w));
             }
             result.rows = 1;
             result.max_cols = n;
