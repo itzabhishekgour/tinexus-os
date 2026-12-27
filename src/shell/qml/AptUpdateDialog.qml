@@ -83,7 +83,7 @@ Item {
                     Text {
                         text: root.statusText
                         textFormat: Text.PlainText
-                        color: !root.online && !root.running ? root.pal.error : root.pal.glassTextSecondary
+                        color: !root.succeeded && !root.running ? root.pal.error : root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -104,7 +104,7 @@ Item {
                     id: barFill
                     height: parent.height
                     radius: 2
-                    width: root.running ? parent.width * 0.35 : (root.succeeded ? parent.width : 0)
+                    width: root.running ? parent.width * 0.35 : parent.width
                     color: root.running ? root.acc.primary : (root.succeeded ? root.pal.success : root.pal.error)
                     x: 0
 
