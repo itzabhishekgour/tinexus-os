@@ -166,9 +166,6 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
         }
 
         if (std::isalpha(static_cast<unsigned char>(ch))) {
-            if (need_implicit_mul(tokens)) {
-                tokens.push_back({TokType::Op, 0.0, "*"});
-            }
             size_t start = i;
             while (i < n && (std::isalnum(static_cast<unsigned char>(s[i])) || s[i] == '_')) {
                 ++i;
@@ -176,18 +173,26 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
             std::string ident = s.substr(start, i - start);
             std::transform(ident.begin(), ident.end(), ident.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (ident == "pi") {
-                tokens.push_back({TokType::Number, kPi, ident});
-            } else if (ident == "e") {
-                tokens.push_back({TokType::Number, kEuler, ident});
-            } else if (ident == "mod") {
+            if (ident == "mod") {
                 size_t look = i;
                 while (look < n && std::isspace(static_cast<unsigned char>(s[look]))) ++look;
                 if (look < n && s[look] == '(') {
+                    if (need_implicit_mul(tokens)) {
+                        tokens.push_back({TokType::Op, 0.0, "*"});
+                    }
                     tokens.push_back({TokType::Ident, 0.0, "mod"});
                 } else {
                     tokens.push_back({TokType::Op, 0.0, "mod"});
                 }
+                continue;
+            }
+            if (need_implicit_mul(tokens)) {
+                tokens.push_back({TokType::Op, 0.0, "*"});
+            }
+            if (ident == "pi") {
+                tokens.push_back({TokType::Number, kPi, ident});
+            } else if (ident == "e") {
+                tokens.push_back({TokType::Number, kEuler, ident});
             } else {
                 tokens.push_back({TokType::Ident, 0.0, ident});
             }

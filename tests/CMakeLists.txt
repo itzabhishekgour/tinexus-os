@@ -1353,6 +1353,49 @@ if(Qt6_FOUND AND Qt6Qml_FOUND)
 endif()
 
 if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
+    find_package(Qt6 QUIET COMPONENTS Test Widgets Svg DBus)
+    if(Qt6Test_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND)
+        add_executable(unit_test_apps_and_chooser
+            unit/test_apps_and_chooser.cpp
+            ${CMAKE_SOURCE_DIR}/src/calc/CalcEngine.cpp
+            ${CMAKE_SOURCE_DIR}/src/calc/CalcBridge.cpp
+            ${CMAKE_SOURCE_DIR}/src/calc/CalcBridge.hpp
+            ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.cpp
+            ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.hpp
+            ${CMAKE_SOURCE_DIR}/src/photos/PhotosBridge.cpp
+            ${CMAKE_SOURCE_DIR}/src/photos/PhotosBridge.hpp
+        )
+        set_target_properties(unit_test_apps_and_chooser PROPERTIES AUTOMOC ON)
+        target_include_directories(unit_test_apps_and_chooser PRIVATE
+            ${CMAKE_SOURCE_DIR}/src/calc
+            ${CMAKE_SOURCE_DIR}/src/editor
+            ${CMAKE_SOURCE_DIR}/src/photos
+            ${CMAKE_SOURCE_DIR}/src/portal-chooser
+            ${CMAKE_SOURCE_DIR}/src/files/include
+            ${CMAKE_SOURCE_DIR}/src/common/include
+        )
+        target_compile_definitions(unit_test_apps_and_chooser PRIVATE
+            TINEXUS_DEV_BUILD=1
+        )
+        target_link_libraries(unit_test_apps_and_chooser PRIVATE
+            tinexus_chooser_core
+            tinexus_files_core
+            tinexus_common
+            tinexus_warnings
+            tinexus_sanitizers
+            Qt6::Core
+            Qt6::Gui
+            Qt6::Widgets
+            Qt6::Svg
+            Qt6::DBus
+            Qt6::Test
+        )
+        add_test(NAME unit_test_apps_and_chooser COMMAND unit_test_apps_and_chooser)
+        set_tests_properties(unit_test_apps_and_chooser PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;TINEXUS_EDITOR_WHATS_NEW=${CMAKE_SOURCE_DIR}/src/editor/data/whats-new.json;TINEXUS_PHOTOS_WHATS_NEW=${CMAKE_SOURCE_DIR}/src/photos/data/whats-new.json;TINEXUS_CALC_WHATS_NEW=${CMAKE_SOURCE_DIR}/src/calc/data/whats-new.json"
+        )
+    endif()
+
     add_subdirectory(shell_integration)
     message(STATUS "Shell integration suite: test-shell-integration enabled")
     message(STATUS "  Run: cmake --build . --target test-shell-integration")

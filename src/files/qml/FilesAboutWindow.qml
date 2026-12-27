@@ -7,7 +7,7 @@ import QtQuick
 import "../../common/qml"
 
 TinexusAboutWindow {
-    required property var appWin
+    title: "About Files"
     appName: "Tinexus Files"
     appIcon: "tinexus-files"
     appVersion: (typeof bridge !== "undefined" && bridge) ? bridge.appVersion : "0.1.0"

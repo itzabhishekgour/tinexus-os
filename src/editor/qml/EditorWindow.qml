@@ -306,6 +306,7 @@ ApplicationWindow {
                                 { label: "About",  icon: "",              act: "about" }
                             ]
                             delegate: Rectangle {
+                                id: tbBtn
                                 readonly property bool toggled: modelData.act === "wrap" && rootWindow.wordWrapEnabled
                                 height: 26
                                 width: btnRow.implicitWidth + 16
@@ -330,7 +331,7 @@ ApplicationWindow {
                                     Text {
                                         text: modelData.label
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: parent.parent.toggled ? rootWindow.accent : rootWindow.pal.textPrimary
+                                        color: tbBtn.toggled ? rootWindow.accent : rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                     }
                                 }
