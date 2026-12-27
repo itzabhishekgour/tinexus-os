@@ -2,8 +2,8 @@
 // ============================================================================
 // FilesProgressWindow.qml — Floating Multi-Operation Transfer Progress Window
 // Follows Theme.qml; appears only for paste/DnD/extract/compress > ~500 ms.
-// Supports stacked rows, collapsible details, indeterminate archive bars,
-// smooth animated progress, and real per-operation Stop button.
+// Window controls: Minimize (to RestInTray) and Close only (no Stop button).
+// Close (X) or Escape asks before stopping, using the right action verb.
 // ============================================================================
 import QtQuick
 import QtQuick.Layouts
@@ -19,21 +19,142 @@ Window {
     readonly property bool hasOps: ops.length > 0
     // Per-operation expanded state map keyed by op id string (collapsed by default)
     property var expandedIds: ({})
+    // 0 = no confirm open, -1 = confirm stop all, > 0 = confirm stop single op id
+    property int confirmTargetOpId: 0
+    readonly property bool confirmOpen: confirmTargetOpId !== 0
+    property bool allowCloseNow: false
 
-    width: 380
-    height: Math.max(92, Math.min(460, bodyCol.implicitHeight + 28))
+    readonly property var confirmOp: {
+        if (confirmTargetOpId <= 0) return null;
+        for (var i = 0; i < ops.length; ++i) {
+            if ((ops[i].id || 0) === confirmTargetOpId) return ops[i];
+        }
+        return null;
+    }
+
+    function verbIng(kind) {
+        if (kind === "move") return "moving";
+        if (kind === "extract") return "extracting";
+        if (kind === "compress") return "compressing";
+        return "copying";
+    }
+
+    function verbCap(kind) {
+        if (kind === "move") return "Moving";
+        if (kind === "extract") return "Extracting";
+        if (kind === "compress") return "Compressing";
+        return "Copying";
+    }
+
+    readonly property string confirmTitle: {
+        if (confirmTargetOpId === -1) {
+            if (ops.length === 1) return "Stop " + verbIng(ops[0].kind) + "?";
+            return "Stop all " + ops.length + " operations?";
+        }
+        if (confirmOp) return "Stop " + verbIng(confirmOp.kind) + "?";
+        return "Stop operation?";
+    }
+
+    readonly property string confirmBody: {
+        if (confirmTargetOpId === -1 && ops.length > 1) {
+            return "All running operations will be stopped. Files that existed before will not be deleted.";
+        }
+        return "Progress so far will be discarded. Files that existed before will not be deleted.";
+    }
+
+    readonly property string confirmKeepLabel: {
+        if (confirmTargetOpId === -1) {
+            if (ops.length === 1) return "Keep " + verbCap(ops[0].kind);
+            return "Keep Running";
+        }
+        if (confirmOp) return "Keep " + verbCap(confirmOp.kind);
+        return "Keep Running";
+    }
+
+    readonly property string confirmStopLabel: {
+        if (confirmTargetOpId === -1 && ops.length > 1) return "Stop All";
+        return "Stop";
+    }
+
+    function requestStopConfirmation(opId) {
+        if (!hasOps) return;
+        if (opId === -1 && ops.length === 1) {
+            confirmTargetOpId = ops[0].id || 0;
+        } else {
+            confirmTargetOpId = opId;
+        }
+        keepBtn.forceActiveFocus();
+    }
+
+    function confirmStopAction() {
+        var tgt = confirmTargetOpId;
+        confirmTargetOpId = 0;
+        if (typeof bridge === "undefined" || !bridge) return;
+        if (tgt === -1) {
+            bridge.cancelAllOperations();
+        } else if (tgt > 0) {
+            bridge.cancelOperation(tgt);
+        }
+    }
+
+    function dismissConfirmation() {
+        confirmTargetOpId = 0;
+    }
+
+    width: 392
+    height: Math.max(confirmOpen ? 186 : 116, Math.min(480, bodyCol.implicitHeight + 60))
     minimumWidth: 340
     maximumWidth: 460
-    minimumHeight: 80
+    minimumHeight: 112
     title: "File Operations"
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     visible: hasOps
 
+    onOpsChanged: {
+        // Auto-close the warning if the target operation finishes while the warning is open.
+        if (confirmTargetOpId === -1 && ops.length === 0) {
+            confirmTargetOpId = 0;
+        } else if (confirmTargetOpId > 0) {
+            var found = false;
+            for (var i = 0; i < ops.length; ++i) {
+                if ((ops[i].id || 0) === confirmTargetOpId) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                confirmTargetOpId = 0;
+            }
+        }
+    }
+
     onVisibleChanged: {
         if (visible && appWin && appWin.visible) {
             progWin.x = appWin.x + Math.max(16, appWin.width - progWin.width - 20);
             progWin.y = appWin.y + Math.max(24, appWin.height - progWin.height - 40);
+        }
+        if (!visible) {
+            confirmTargetOpId = 0;
+        }
+    }
+
+    onClosing: function(close) {
+        if (!allowCloseNow && hasOps) {
+            close.accepted = false;
+            requestStopConfirmation(-1);
+        }
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.WindowShortcut
+        onActivated: {
+            if (progWin.confirmOpen) {
+                progWin.dismissConfirmation();
+            } else if (progWin.hasOps) {
+                progWin.requestStopConfirmation(-1);
+            }
         }
     }
 
@@ -73,12 +194,59 @@ Window {
             onPressed: progWin.startSystemMove()
         }
 
+        // Top Titlebar: label + Minimize / Close only (no maximize, no Stop button)
+        RowLayout {
+            id: titleBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 14
+            anchors.rightMargin: 12
+            anchors.topMargin: 10
+            height: 24
+            z: 3
+
+            Text {
+                Layout.fillWidth: true
+                text: progWin.ops.length > 1
+                      ? ("File Operations (" + progWin.ops.length + ")")
+                      : "File Operations"
+                color: progWin.appWin.textSecondary
+                font.family: "Inter"
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+
+            WindowControls {
+                id: winControls
+                targetWindow: progWin
+                showMaximize: false
+                showMinimize: true
+                isDark: progWin.appWin.isDark
+                accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+            }
+        }
+
+        Rectangle {
+            id: titleDivider
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: titleBar.bottom
+            anchors.topMargin: 6
+            height: 1
+            color: progWin.appWin.borderSubtle
+            z: 2
+        }
+
         ColumnLayout {
             id: bodyCol
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 14
+            anchors.top: titleDivider.bottom
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            anchors.topMargin: 10
             spacing: 10
             z: 2
 
@@ -107,7 +275,7 @@ Window {
                         color: progWin.appWin.borderSubtle
                     }
 
-                    // Header row: title + Stop button
+                    // Header row: title + per-row small ✕ (only when 2+ ops are active)
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -122,40 +290,41 @@ Window {
                             elide: Text.ElideMiddle
                         }
 
-                        Rectangle {
-                            id: stopBtn
-                            objectName: "progressStopBtn_" + opRow.opId
-                            Layout.preferredWidth: 52
-                            Layout.preferredHeight: 22
-                            radius: 6
-                            color: stopMouse.pressed
-                                   ? Qt.darker(progWin.appWin.errorColor, 1.15)
-                                   : (stopMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.hoverBg)
-                            border.color: stopMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.borderSubtle
-                            border.width: 1
+                        Item {
+                            id: rowCloseBtn
+                            objectName: "progressRowCloseBtn_" + opRow.opId
+                            visible: progWin.ops.length > 1
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10
+                                color: rowCloseMouse.pressed
+                                       ? Qt.rgba(progWin.appWin.errorColor.r, progWin.appWin.errorColor.g, progWin.appWin.errorColor.b, 0.28)
+                                       : (rowCloseMouse.containsMouse
+                                              ? Qt.rgba(progWin.appWin.errorColor.r, progWin.appWin.errorColor.g, progWin.appWin.errorColor.b, 0.16)
+                                              : "transparent")
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "✕"
+                                color: rowCloseMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
 
                             Accessible.role: Accessible.Button
                             Accessible.name: "Stop " + (opRow.modelData.title || "operation")
 
-                            Text {
-                                anchors.centerIn: parent
-                                text: "Stop"
-                                color: stopMouse.containsMouse ? "#FFFFFF" : progWin.appWin.textPrimary
-                                font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
-                            }
-
                             MouseArea {
-                                id: stopMouse
+                                id: rowCloseMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (typeof bridge !== "undefined" && bridge) {
-                                        bridge.cancelOperation(opRow.opId);
-                                    }
-                                }
+                                onClicked: progWin.requestStopConfirmation(opRow.opId)
                             }
                         }
                     }
@@ -305,6 +474,137 @@ Window {
                                     font.family: "Inter"
                                     font.pixelSize: 11
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Confirmation overlay when Close (X), per-row ✕, or Escape is pressed
+        Rectangle {
+            id: confirmScrim
+            objectName: "progressConfirmOverlay"
+            anchors.fill: parent
+            radius: 12
+            z: 20
+            visible: progWin.confirmOpen
+            color: progWin.appWin.isDark ? Qt.rgba(0, 0, 0, 0.58) : Qt.rgba(0, 0, 0, 0.34)
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 24, 344)
+                height: confirmCol.implicitHeight + 32
+                radius: 11
+                color: progWin.appWin.modalBg
+                border.color: progWin.appWin.borderSubtle
+                border.width: 1
+
+                ColumnLayout {
+                    id: confirmCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 16
+                    spacing: 8
+
+                    Text {
+                        id: confirmTitleText
+                        objectName: "progressConfirmTitle"
+                        Layout.fillWidth: true
+                        text: progWin.confirmTitle
+                        color: progWin.appWin.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: progWin.confirmBody
+                        color: progWin.appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        lineHeight: 1.3
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 6
+                        spacing: 8
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            id: stopConfirmBtn
+                            objectName: "progressConfirmStopBtn"
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.max(68, stopConfirmText.implicitWidth + 24)
+                            radius: 7
+                            color: stopConfirmMouse.pressed
+                                   ? Qt.darker(progWin.appWin.errorColor, 1.15)
+                                   : (stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.hoverBg)
+                            border.color: stopConfirmMouse.containsMouse ? progWin.appWin.errorColor : progWin.appWin.borderSubtle
+                            border.width: 1
+
+                            Text {
+                                id: stopConfirmText
+                                anchors.centerIn: parent
+                                text: progWin.confirmStopLabel
+                                color: stopConfirmMouse.containsMouse ? "#FFFFFF" : progWin.appWin.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
+
+                            MouseArea {
+                                id: stopConfirmMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: progWin.confirmStopAction()
+                            }
+                        }
+
+                        Rectangle {
+                            id: keepBtn
+                            objectName: "progressConfirmKeepBtn"
+                            activeFocusOnTab: true
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.max(96, keepConfirmText.implicitWidth + 24)
+                            radius: 7
+                            color: keepMouse.pressed
+                                   ? Qt.darker(progWin.appWin.accentColor, 1.12)
+                                   : (keepMouse.containsMouse ? Qt.lighter(progWin.appWin.accentColor, 1.06) : progWin.appWin.accentColor)
+                            border.color: keepBtn.activeFocus ? progWin.appWin.textPrimary : "transparent"
+                            border.width: keepBtn.activeFocus ? 1 : 0
+
+                            Keys.onReturnPressed: progWin.dismissConfirmation()
+                            Keys.onEnterPressed: progWin.dismissConfirmation()
+                            Keys.onSpacePressed: progWin.dismissConfirmation()
+
+                            Text {
+                                id: keepConfirmText
+                                anchors.centerIn: parent
+                                text: progWin.confirmKeepLabel
+                                color: progWin.appWin.accentBtnText
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+
+                            MouseArea {
+                                id: keepMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: progWin.dismissConfirmation()
                             }
                         }
                     }

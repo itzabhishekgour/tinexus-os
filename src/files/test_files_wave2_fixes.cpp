@@ -845,6 +845,126 @@ private slots:
         mainWin->setProperty("allowWindowClose", true);
         mainWin->close();
     }
+
+    void testProgressWindowCloseConfirmVerbsAndAutoDismiss() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path dst1 = root / "dst1";
+        const fs::path dst2 = root / "dst2";
+        fs::create_directories(dst1);
+        fs::create_directories(dst2);
+        const fs::path preExisting = dst1 / "keep_me.txt";
+        writeBytes(preExisting, "existing-file");
+        const fs::path big1 = root / "big1.bin";
+        const fs::path big2 = root / "big2.bin";
+        writeBytes(big1, std::string(10 * 1024 * 1024, 'A')); // 40 chunks * 95ms = ~3.8s
+        writeBytes(big2, std::string(10 * 1024 * 1024, 'B'));
+        qputenv("TINEXUS_COPY_CHUNK_DELAY_MS", "95");
+
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* mainWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(mainWin != nullptr);
+        mainWin->show();
+
+        QQuickWindow* progWin = nullptr;
+        for (auto* w : mainWin->findChildren<QQuickWindow*>()) {
+            if (w->title() == QStringLiteral("File Operations")) {
+                progWin = w;
+                break;
+            }
+        }
+        QVERIFY(progWin != nullptr);
+
+        // Start 1 copy operation -> wait past 500ms threshold
+        bridge.copyItem(QString::fromStdString(big1.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst1.string())));
+        QTest::qWait(750);
+        QVERIFY(progWin->isVisible());
+        QCOMPARE(bridge.activeOperations().size(), 1);
+
+        // Verbs check
+        QVariant out;
+        QVERIFY(QMetaObject::invokeMethod(progWin, "verbIng", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QStringLiteral("copy"))));
+        QCOMPARE(out.toString(), QStringLiteral("copying"));
+        QVERIFY(QMetaObject::invokeMethod(progWin, "verbIng", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QStringLiteral("move"))));
+        QCOMPARE(out.toString(), QStringLiteral("moving"));
+        QVERIFY(QMetaObject::invokeMethod(progWin, "verbIng", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QStringLiteral("extract"))));
+        QCOMPARE(out.toString(), QStringLiteral("extracting"));
+        QVERIFY(QMetaObject::invokeMethod(progWin, "verbIng", Q_RETURN_ARG(QVariant, out), Q_ARG(QVariant, QStringLiteral("compress"))));
+        QCOMPARE(out.toString(), QStringLiteral("compressing"));
+
+        // Close on 1 op opens "Stop copying?" / "Keep Copying" / "Stop"
+        progWin->close();
+        QTest::qWait(60);
+        QVERIFY(progWin->property("confirmOpen").toBool());
+        QCOMPARE(progWin->property("confirmTitle").toString(), QStringLiteral("Stop copying?"));
+        QCOMPARE(progWin->property("confirmKeepLabel").toString(), QStringLiteral("Keep Copying"));
+        QCOMPARE(progWin->property("confirmStopLabel").toString(), QStringLiteral("Stop"));
+
+        // Escape inside warning keeps copying (dismisses warning only)
+        QTest::keyClick(progWin, Qt::Key_Escape);
+        QTest::qWait(60);
+        QVERIFY(!progWin->property("confirmOpen").toBool());
+        QVERIFY(bridge.hasActiveOperations());
+
+        // Start 2nd op -> window X warns about stopping all 2 operations
+        bridge.copyItem(QString::fromStdString(big2.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst2.string())));
+        QTest::qWait(650);
+        QCOMPARE(bridge.activeOperations().size(), 2);
+
+        const int op1Id = bridge.activeOperations().at(0).toMap().value(QStringLiteral("id")).toInt();
+        QVERIFY(QMetaObject::invokeMethod(progWin, "requestStopConfirmation", Q_ARG(QVariant, op1Id)));
+        QTest::qWait(40);
+        QCOMPARE(progWin->property("confirmTitle").toString(), QStringLiteral("Stop copying?"));
+        QCOMPARE(progWin->property("confirmStopLabel").toString(), QStringLiteral("Stop"));
+
+        // Window close targets all 2 ops
+        progWin->close();
+        QTest::qWait(40);
+        QCOMPARE(progWin->property("confirmTitle").toString(), QStringLiteral("Stop all 2 operations?"));
+        QCOMPARE(progWin->property("confirmStopLabel").toString(), QStringLiteral("Stop All"));
+
+        // Confirm stop all -> stops ops, keeps pre-existing file untouched
+        QVERIFY(QMetaObject::invokeMethod(progWin, "confirmStopAction"));
+        QTest::qWait(80);
+        QVERIFY(!bridge.hasActiveOperations());
+        QVERIFY(!progWin->property("confirmOpen").toBool());
+        QVERIFY(fs::exists(preExisting));
+        QCOMPARE(QByteArray::fromStdString(readBytes(preExisting)), QByteArray("existing-file"));
+        QVERIFY(!fs::exists(dst1 / "big1.bin"));
+        QVERIFY(!fs::exists(dst2 / "big2.bin"));
+
+        // Verify warning auto-closes if operation finishes while warning is open
+        qputenv("TINEXUS_COPY_CHUNK_DELAY_MS", "60");
+        const fs::path med = root / "med.bin";
+        writeBytes(med, std::string(3 * 1024 * 1024, 'M')); // 12 chunks * 60ms = ~720ms
+        bridge.copyItem(QString::fromStdString(med.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst1.string())));
+        QTest::qWait(580);
+        QVERIFY2(bridge.hasActiveOperations(), "med.bin copy should still be running at 580ms");
+        progWin->close();
+        QTest::qWait(20);
+        QVERIFY(progWin->property("confirmOpen").toBool());
+        QVERIFY(waitForOpDone(bridge, 10000));
+        QTest::qWait(80);
+        QVERIFY2(!progWin->property("confirmOpen").toBool(),
+                 "Warning must close automatically when operation finishes");
+
+        qunsetenv("TINEXUS_COPY_CHUNK_DELAY_MS");
+        mainWin->setProperty("allowWindowClose", true);
+        mainWin->close();
+    }
 };
 
 QTEST_MAIN(FilesWave2FixesTest)

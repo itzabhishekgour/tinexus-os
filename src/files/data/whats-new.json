@@ -2,7 +2,7 @@
   {
     "title": "What's New",
     "items": [
-      "Long file copies, moves, and archive tasks now show a small progress window with details and a Stop button.",
+      "Long file copies, moves, and archive tasks now show a small progress window with details and close confirmation.",
       "Copy and cut now use the system clipboard so pasting works across Files windows, the desktop, and other apps.",
       "Open in Terminal now opens directly in the folder you selected, including names with spaces.",
       "Dragging a selection box now works in every view, including Columns, with edge auto-scrolling.",
