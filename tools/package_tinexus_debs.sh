@@ -30,6 +30,25 @@ info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
 fatal()   { echo -e "\e[1;31m[FATAL]\e[0m $1"; exit 1; }
 
+# ── Pre-Packaging Build Step ──────────────────────────────────────────────────
+# Build BUILD_DIR first so stale binaries are never packaged, aborting on any error.
+BUILD_FIRST="${BUILD_FIRST:-1}"
+if [ "$BUILD_FIRST" -eq 1 ]; then
+    if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
+        fatal "BUILD_DIR ($BUILD_DIR) is not configured (missing CMakeCache.txt). Configure with CMake before packaging."
+    fi
+    if [ ! -f "$BUILD_DIR/build.ninja" ] && [ ! -f "$BUILD_DIR/Makefile" ]; then
+        fatal "BUILD_DIR ($BUILD_DIR) has no build.ninja or Makefile."
+    fi
+    info "Building $BUILD_DIR before packaging (BUILD_FIRST=1)..."
+    if ! cmake --build "$BUILD_DIR" -j"$(nproc)"; then
+        fatal "Build failed in $BUILD_DIR! Refusing to package stale binaries."
+    fi
+    success "Build completed cleanly in $BUILD_DIR."
+else
+    info "Skipping pre-packaging build (BUILD_FIRST=0)."
+fi
+
 mkdir -p "$OUT_DEB_DIR"
 WORK_DIR=$(mktemp -d /tmp/tinexus_debs_XXXXXX)
 cleanup() {
