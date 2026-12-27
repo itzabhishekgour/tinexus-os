@@ -295,17 +295,12 @@ Window {
         }
     }
 
-    // Usable-area canvas: the compositor already shrinks LayerBottom surfaces by
-    // exclusive zones (top bar, dock), so only a slim outer breathing margin is needed.
+    // Full usable-area canvas: covers every edge pixel so rubber-band selection
+    // and right-click work along all edges and corners without a dead border strip.
     Item {
         id: desktopCanvas
         anchors.fill: parent
-        anchors.margins: 12
         focus: true
-
-        onWidthChanged: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
-        onHeightChanged: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
-        Component.onCompleted: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
 
         Keys.onLeftPressed: function(e) {
             if (!desktopWin.isPrimaryScreen || desktopWin.contextMenuVisible || desktopWin.isModalOpen || desktopWin.isInputFocused) return;
@@ -414,8 +409,8 @@ Window {
                         var ox = parseInt(parts[0], 10);
                         var oy = parseInt(parts[1], 10);
                         if (!isNaN(ox) && !isNaN(oy)) {
-                            var dx = Math.round(drop.x - ox);
-                            var dy = Math.round(drop.y - oy);
+                            var dx = Math.round((drop.x - iconLayer.x) - ox);
+                            var dy = Math.round((drop.y - iconLayer.y) - oy);
                             bridge.moveDesktopItems(paths, dx, dy);
                             drop.acceptProposedAction();
                             return;
@@ -434,10 +429,10 @@ Window {
             id: rubberBand
             visible: false
             z: 30
-            color: Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.22)
-            border.color: desktopWin.accentColor
-            border.width: 1.5
-            radius: 4
+            color: Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.12)
+            border.color: Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.65)
+            border.width: 1
+            radius: 2
             property real startX: 0
             property real startY: 0
         }
@@ -448,6 +443,8 @@ Window {
             if (!desktopWin.isPrimaryScreen || typeof bridge === "undefined" || !bridge.fileModel) return;
             const posMap = bridge.desktopPositions;
             const count = bridge.fileModel.count;
+            const rx = rubberBand.x - iconLayer.x;
+            const ry = rubberBand.y - iconLayer.y;
             const hits = [];
             for (var i = 0; i < count; ++i) {
                 const p = bridge.entryPathAt(i);
@@ -456,8 +453,8 @@ Window {
                 if (!pt) continue;
                 const ix = pt.x;
                 const iy = pt.y;
-                if (!(rubberBand.x > ix + desktopWin.tileW || rubberBand.x + rubberBand.width < ix ||
-                      rubberBand.y > iy + desktopWin.tileH || rubberBand.y + rubberBand.height < iy)) {
+                if (!(rx > ix + desktopWin.tileW || rx + rubberBand.width < ix ||
+                      ry > iy + desktopWin.tileH || ry + rubberBand.height < iy)) {
                     hits.push(p);
                 }
             }
@@ -522,12 +519,17 @@ Window {
             }
         }
 
-        // Free-placement icon canvas (primary display only)
+        // Free-placement icon canvas (primary display only) with 12px outer breathing margin
         Item {
             id: iconLayer
             anchors.fill: parent
+            anchors.margins: 12
             z: 4
             visible: desktopWin.isPrimaryScreen
+
+            onWidthChanged: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
+            onHeightChanged: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
+            Component.onCompleted: if (desktopWin.isPrimaryScreen && typeof bridge !== "undefined" && width > 0 && height > 0) bridge.setDesktopViewport(Math.floor(width), Math.floor(height))
 
             Repeater {
                 id: iconRepeater
