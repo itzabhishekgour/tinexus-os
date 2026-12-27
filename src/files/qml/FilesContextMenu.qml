@@ -43,6 +43,7 @@ Item {
             const hasBridge = (typeof bridge !== "undefined");
             const viewMode = hasBridge ? bridge.currentViewMode : 0;
             const sortCol = hasBridge ? bridge.sortColumn : "name";
+            const sortAsc = hasBridge ? bridge.sortAscending : true;
             const inTrash = ctxRoot.inTrash;
             const selCount = ctxRoot.selCount;
             const isMulti = ctxRoot.isMulti;
@@ -74,10 +75,10 @@ Item {
                     label: "Sort By",
                     icon: "sort",
                     submenu: [
-                        { id: "sort:name", label: "Name", checked: sortCol === "name", bold: sortCol === "name" },
-                        { id: "sort:modified", label: "Date Modified", checked: sortCol === "modified", bold: sortCol === "modified" },
-                        { id: "sort:size", label: "Size", checked: sortCol === "size", bold: sortCol === "size" },
-                        { id: "sort:kind", label: "Kind", checked: sortCol === "kind", bold: sortCol === "kind" }
+                        { id: "sort:name", label: "Name" + (sortCol === "name" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "name", bold: sortCol === "name" },
+                        { id: "sort:modified", label: "Date Modified" + (sortCol === "modified" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "modified", bold: sortCol === "modified" },
+                        { id: "sort:size", label: "Size" + (sortCol === "size" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "size", bold: sortCol === "size" },
+                        { id: "sort:kind", label: "Kind" + (sortCol === "kind" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "kind", bold: sortCol === "kind" }
                     ]
                 });
                 list.push({ id: "refresh", label: "Refresh", icon: "refresh", shortcut: "F5" });

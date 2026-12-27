@@ -952,112 +952,127 @@ Item {
             }
     }
 
-    // ── Phase 2A: Async File Operation Progress Toast / Card ────────────────
-    Rectangle {
-        id: operationCard
-        visible: typeof bridge !== "undefined" && bridge.isOperating
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 20
-        width: 320
-        height: 74
-        radius: 10
-        color: appWin.modalBg
-        border.color: appWin.borderSubtle
-        border.width: 1
-        z: 9999
+    // ── Close-Window Guard when File Operations are Running ────────────────
+    BaseModal {
+        id: closeOpModal
+        open: appWin.closeWhileOperatingVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        onCloseRequested: appWin.closeWhileOperatingVisible = false
+        cardWidth: Math.min(width - 32, 420)
+        cardHeight: closeOpCol.implicitHeight + 40
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.55
 
-        Column {
+        ColumnLayout {
+            id: closeOpCol
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 6
+            anchors.margins: 20
+            spacing: 12
 
-            Row {
-                width: parent.width
+            Text {
+                Layout.fillWidth: true
+                text: "File operation in progress"
+                color: appWin.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 15
+                font.weight: Font.Bold
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Closing now will stop the active file transfer or archive task unless you let it finish in the background."
+                color: appWin.textSecondary
+                font.family: "Inter"
+                font.pixelSize: 12
+                lineHeight: 1.3
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
                 spacing: 8
 
-                Text {
-                    id: opTitle
-                    text: typeof bridge !== "undefined" ? bridge.currentOperationName : "Working..."
-                    color: appWin.textPrimary
-                    font.pixelSize: 12
-                    font.bold: true
-                    elide: Text.ElideRight
-                    width: parent.width - cancelBtn.width - 8
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
                 Rectangle {
-                    id: cancelBtn
-                    width: 54
-                    height: 20
-                    radius: 4
-                    color: cancelMouse.containsMouse ? appWin.errorColor : appWin.hoverBg
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: cancelCloseText.implicitWidth + 24
+                    radius: 7
+                    color: cancelCloseMouse.containsMouse ? appWin.hoverBg : "transparent"
                     border.color: appWin.borderSubtle
                     border.width: 1
-                    anchors.verticalCenter: parent.verticalCenter
-
                     Text {
+                        id: cancelCloseText
                         anchors.centerIn: parent
-                        text: "Cancel"
-                        color: cancelMouse.containsMouse ? "#FFFFFF" : appWin.textPrimary
-                        font.pixelSize: 11
+                        text: "Stay Open"
+                        color: appWin.textPrimary
+                        font.pixelSize: 12
                     }
-
                     MouseArea {
-                        id: cancelMouse
+                        id: cancelCloseMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.cancelCurrentOperation()
-                            }
-                        }
+                        onClicked: appWin.closeWhileOperatingVisible = false
                     }
-                }
-            }
-
-            // Progress bar track
-            Rectangle {
-                width: parent.width
-                height: 6
-                radius: 3
-                color: appWin.hoverBg
-
-                Rectangle {
-                    height: parent.height
-                    radius: 3
-                    color: appWin.accentColor
-                    width: parent.width * (typeof bridge !== "undefined" ? Math.min(Math.max(bridge.operationProgress, 0.0), 1.0) : 0.0)
-
-                    Behavior on width {
-                        NumberAnimation { duration: 100 }
-                    }
-                }
-            }
-
-            // Telemetry label: % and speed
-            RowLayout {
-                width: parent.width
-
-                Text {
-                    text: {
-                        if (typeof bridge === "undefined") return "0%"
-                        var pct = Math.round(bridge.operationProgress * 100)
-                        return pct + "%"
-                    }
-                    color: appWin.textSecondary
-                    font.pixelSize: 10
                 }
 
                 Item { Layout.fillWidth: true }
 
-                Text {
-                    text: typeof bridge !== "undefined" && bridge.operationSpeedStr !== "" ? bridge.operationSpeedStr : ""
-                    color: appWin.successColor
-                    font.pixelSize: 10
-                    font.bold: true
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: stopCloseText.implicitWidth + 24
+                    radius: 7
+                    color: stopCloseMouse.containsMouse ? Qt.darker(appWin.errorColor, 1.1) : appWin.errorColor
+                    Text {
+                        id: stopCloseText
+                        anchors.centerIn: parent
+                        text: "Stop & Close"
+                        color: "#FFFFFF"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: stopCloseMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            appWin.closeWhileOperatingVisible = false;
+                            if (typeof bridge !== "undefined") bridge.cancelAllOperations();
+                            appWin.allowWindowClose = true;
+                            appWin.close();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: keepRunText.implicitWidth + 24
+                    radius: 7
+                    color: keepRunMouse.containsMouse ? Qt.darker(appWin.accentColor, 1.08) : appWin.accentColor
+                    Text {
+                        id: keepRunText
+                        anchors.centerIn: parent
+                        text: "Keep Running"
+                        color: appWin.accentBtnText
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        id: keepRunMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            appWin.closeWhileOperatingVisible = false;
+                            appWin.visible = false;
+                            if (typeof bridge !== "undefined") bridge.quitWhenOperationsFinish();
+                        }
+                    }
                 }
             }
         }

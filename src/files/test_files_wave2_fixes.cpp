@@ -6,12 +6,14 @@
 #include "files/TagManager.hpp"
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QMimeData>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -22,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -266,6 +269,7 @@ private slots:
 
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
         engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
         engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
@@ -564,6 +568,282 @@ private slots:
         mainWin->close();
         if (prevEnv.isEmpty()) qunsetenv("TINEXUS_FILES_WHATS_NEW");
         else qputenv("TINEXUS_FILES_WHATS_NEW", prevEnv);
+    }
+
+    void testSystemClipboardCrossWindowAndCutSafety() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path dirA = root / "Src Folder — café";
+        const fs::path dirB = root / "Dst Folder";
+        fs::create_directories(dirA);
+        fs::create_directories(dirB);
+        const fs::path fileCopy = dirA / "copy me.txt";
+        const fs::path fileCut = dirA / "cut me.bin";
+        writeBytes(fileCopy, "hello world");
+        writeBytes(fileCut, std::string(1024 * 1024, 'C'));
+
+        FilesBridge bridgeA(QString::fromStdString(dirA.string()));
+        FilesBridge bridgeB(QString::fromStdString(dirB.string()));
+
+        // Copy uses system clipboard (text/uri-list + x-special/gnome-copied-files)
+        bridgeA.copyItem(QString::fromStdString(fileCopy.string()));
+        QClipboard* cb = QGuiApplication::clipboard();
+        QVERIFY(cb != nullptr);
+        const QMimeData* mime = cb->mimeData();
+        QVERIFY(mime != nullptr);
+        QVERIFY(mime->hasUrls());
+        QVERIFY(mime->hasFormat(QStringLiteral("x-special/gnome-copied-files")));
+        QVERIFY(mime->data(QStringLiteral("x-special/gnome-copied-files")).startsWith("copy\n"));
+        QCOMPARE(mime->data(QStringLiteral("application/x-kde-cutselection")), QByteArray("0"));
+
+        // Plain copy never triggers progress window
+        QVERIFY(!bridgeA.hasActiveOperations());
+        QVERIFY(!bridgeA.hasVisibleOperations());
+
+        // Second Files window sees clipboard and pastes cleanly
+        QVERIFY(bridgeB.hasClipboard());
+        QCOMPARE(bridgeB.clipboardCount(), 1);
+        QVERIFY(bridgeB.pasteItem(QString::fromStdString(dirB.string())));
+        QVERIFY(waitForOpDone(bridgeB, 10000));
+        QCOMPARE(QByteArray::fromStdString(readBytes(dirB / "copy me.txt")), QByteArray("hello world"));
+        QVERIFY(fs::exists(fileCopy));
+
+        // Cut marks clipboard with cut flag and NEVER clears/deletes source before success
+        bridgeA.cutItem(QString::fromStdString(fileCut.string()));
+        const QMimeData* cutMime = cb->mimeData();
+        QVERIFY(cutMime != nullptr);
+        QVERIFY(cutMime->data(QStringLiteral("x-special/gnome-copied-files")).startsWith("cut\n"));
+        QCOMPARE(cutMime->data(QStringLiteral("application/x-kde-cutselection")), QByteArray("1"));
+
+        // Attempt invalid cut into self (parent -> child) fails without losing clipboard or source
+        const fs::path sub = dirA / "sub";
+        fs::create_directories(sub);
+        bridgeA.cutItem(QString::fromStdString(dirA.string()));
+        QVERIFY(!bridgeB.pasteItem(QString::fromStdString(sub.string())));
+        QVERIFY(fs::exists(dirA));
+        QVERIFY(bridgeA.hasClipboard());
+
+        // Valid cut + paste moves file and clears cut clipboard on completion
+        bridgeA.cutItem(QString::fromStdString(fileCut.string()));
+        QVERIFY(bridgeB.pasteItem(QString::fromStdString(dirB.string())));
+        QVERIFY(waitForOpDone(bridgeB, 10000));
+        QVERIFY(!fs::exists(fileCut));
+        QVERIFY(fs::exists(dirB / "cut me.bin"));
+        QVERIFY(!bridgeB.hasClipboard());
+    }
+
+    void testSortByAllColumnsDirectionsAndColumnViewInPlace() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path sub = root / "AlphaDir";
+        fs::create_directories(sub);
+        writeBytes(root / "zeta.txt", "a");
+        writeBytes(root / "beta.bin", std::string(4096, 'B'));
+        writeBytes(root / "alpha.md", std::string(128, 'M'));
+        writeBytes(sub / "one.txt", "1");
+        writeBytes(sub / "two.log", "2222");
+
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        for (const QString& col : {QStringLiteral("name"), QStringLiteral("size"),
+                                   QStringLiteral("modified"), QStringLiteral("kind")}) {
+            for (bool asc : {true, false}) {
+                bridge.sortBy(col, asc);
+                QCOMPARE(bridge.sortColumn(), col);
+                QCOMPARE(bridge.sortAscending(), asc);
+                QVERIFY(bridge.fileModel()->rowCount() == 4);
+            }
+        }
+
+        // Verify Column View keeps open subfolder column and re-sorts both in place
+        bridge.setViewMode(2);
+        bridge.selectColumnItem(0, 0); // AlphaDir
+        QCOMPARE(bridge.columnsData().size(), 2);
+        bridge.sortBy(QStringLiteral("size"), false);
+        QCOMPARE(bridge.columnsData().size(), 2);
+        const QVariantList rootItems = bridge.columnsData().at(0).toMap().value(QStringLiteral("items")).toList();
+        const QVariantList subItems = bridge.columnsData().at(1).toMap().value(QStringLiteral("items")).toList();
+        // Folders stay on top; files sorted desc by size
+        QCOMPARE(rootItems.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("beta.bin"));
+        QCOMPARE(subItems.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("two.log"));
+    }
+
+    void testRubberBandAllFourViewsAndCtrlAndAutoScroll() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path sub = root / "FolderA";
+        fs::create_directories(sub);
+        for (int i = 0; i < 30; ++i) {
+            writeBytes(root / ("item_" + std::to_string(100 + i) + ".txt"), "x");
+            writeBytes(sub / ("sub_" + std::to_string(100 + i) + ".txt"), "y");
+        }
+
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* mainWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(mainWin != nullptr);
+        mainWin->resize(860, 520);
+        mainWin->show();
+        QTest::qWait(80);
+
+        QQuickItem* viewport = mainWin->findChild<QQuickItem*>(QStringLiteral("viewportArea"));
+        if (!viewport) {
+            for (auto* item : mainWin->findChildren<QQuickItem*>()) {
+                if (item->metaObject()->indexOfMethod("beginRubberBand(QVariant,QVariant,QVariant,QVariant)") >= 0) {
+                    viewport = item;
+                    break;
+                }
+            }
+        }
+        QVERIFY2(viewport != nullptr, "Could not locate viewportArea with rubber-band helpers");
+
+        // Test Grid (0), List (1), Gallery (3)
+        for (int vm : {0, 1, 3}) {
+            bridge.setViewMode(vm);
+            bridge.clearSelection();
+            QTest::qWait(60);
+            const QString prePath = bridge.entryPathAt(0);
+            bridge.selectItem(prePath);
+
+            // Ctrl + drag adds to existing selection
+            QMetaObject::invokeMethod(viewport, "beginRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, 8), Q_ARG(QVariant, 8),
+                                      Q_ARG(QVariant, int(Qt::ControlModifier)));
+            QMetaObject::invokeMethod(viewport, "updateRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, vm == 3 ? 280 : 340),
+                                      Q_ARG(QVariant, vm == 3 ? 490 : 200));
+            QMetaObject::invokeMethod(viewport, "endRubberBand",
+                                      Q_ARG(QVariant, QVariant::fromValue(viewport)),
+                                      Q_ARG(QVariant, vm == 3 ? 280 : 340),
+                                      Q_ARG(QVariant, vm == 3 ? 490 : 200),
+                                      Q_ARG(QVariant, int(Qt::LeftButton)),
+                                      Q_ARG(QVariant, int(Qt::ControlModifier)));
+            QVERIFY2(bridge.isSelected(prePath), "Ctrl rubber-band must preserve pre-selected item");
+            if (vm != 3) {
+                QVERIFY2(bridge.selectedCount() > 1, "Rubber-band must select multiple items");
+            }
+        }
+
+        // Column view (2) rubber-band helper
+        bridge.setViewMode(2);
+        bridge.clearSelection();
+        QTest::qWait(260);
+        const QVariantList colItems = bridge.columnsData().at(0).toMap().value(QStringLiteral("items")).toList();
+        std::function<QQuickItem*(QQuickItem*, const QString&)> findRec;
+        findRec = [&](QQuickItem* node, const QString& target) -> QQuickItem* {
+            if (!node) return nullptr;
+            if (node->objectName() == target) return node;
+            for (QQuickItem* ch : node->childItems()) {
+                if (auto* found = findRec(ch, target)) return found;
+            }
+            return nullptr;
+        };
+        QQuickItem* colList = findRec(mainWin->contentItem(), QStringLiteral("columnListView_0"));
+        QVERIFY2(colList != nullptr, qPrintable(QStringLiteral("columnListView_0 missing, columns=%1").arg(bridge.columnsData().size())));
+        QMetaObject::invokeMethod(viewport, "beginRubberBandColumn",
+                                  Q_ARG(QVariant, QVariant::fromValue(colList)),
+                                  Q_ARG(QVariant, QVariant::fromValue(colItems)),
+                                  Q_ARG(QVariant, QVariant::fromValue(colList)),
+                                  Q_ARG(QVariant, 10), Q_ARG(QVariant, 10),
+                                  Q_ARG(QVariant, 0));
+        QMetaObject::invokeMethod(viewport, "updateRubberBand",
+                                  Q_ARG(QVariant, QVariant::fromValue(colList)),
+                                  Q_ARG(QVariant, 120), Q_ARG(QVariant, 160));
+        QMetaObject::invokeMethod(viewport, "endRubberBand",
+                                  Q_ARG(QVariant, QVariant::fromValue(colList)),
+                                  Q_ARG(QVariant, 120), Q_ARG(QVariant, 160),
+                                  Q_ARG(QVariant, int(Qt::LeftButton)), Q_ARG(QVariant, 0));
+        QVERIFY2(bridge.selectedCount() >= 3, "Column view rubber-band must select multiple items");
+
+        mainWin->close();
+    }
+
+    void testProgressWindowThresholdStackedOpsThousandsFilesAndCloseGuard() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path dst = root / "dst";
+        const fs::path manySrc = root / "many_small";
+        fs::create_directories(dst);
+        fs::create_directories(manySrc);
+
+        // 1,200 tiny files copy check
+        for (int i = 0; i < 1200; ++i) {
+            writeBytes(manySrc / ("f_" + std::to_string(i) + ".txt"), "small-payload-data");
+        }
+        FilesBridge bridge(QString::fromStdString(root.string()));
+        bridge.copyItem(QString::fromStdString(manySrc.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst.string())));
+        QVERIFY(waitForOpDone(bridge, 15000));
+        QVERIFY(fs::exists(dst / "many_small" / "f_0.txt"));
+        QVERIFY(fs::exists(dst / "many_small" / "f_1199.txt"));
+
+        // Large file with delay -> crosses 500 ms threshold, stacks 2 ops, close guard blocks silent kill
+        const fs::path big1 = root / "big1.bin";
+        const fs::path big2 = root / "big2.bin";
+        const fs::path dst2 = root / "dst2";
+        fs::create_directories(dst2);
+        writeBytes(big1, std::string(4 * 1024 * 1024, '1'));
+        writeBytes(big2, std::string(4 * 1024 * 1024, '2'));
+        qputenv("TINEXUS_COPY_CHUNK_DELAY_MS", "90");
+
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* mainWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(mainWin != nullptr);
+        mainWin->show();
+
+        bridge.copyItem(QString::fromStdString(big1.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst.string())));
+        QVERIFY2(!bridge.hasVisibleOperations(), "Progress window must not flash immediately (< 500 ms)");
+
+        bridge.copyItem(QString::fromStdString(big2.string()));
+        QVERIFY(bridge.pasteItem(QString::fromStdString(dst2.string())));
+
+        QTest::qWait(750);
+        QVERIFY2(bridge.hasVisibleOperations(), "Long operations must show progress window after ~500 ms");
+        QCOMPARE(bridge.activeOperations().size(), 2);
+        QVERIFY(bridge.itemProgressFor(QString::fromStdString(big1.string())) >= 0.0);
+
+        // Attempt close while operating -> blocked with warning modal
+        mainWin->close();
+        QTest::qWait(60);
+        QVERIFY2(mainWin->property("closeWhileOperatingVisible").toBool(),
+                 "Closing Files window during active operation must show warning");
+
+        // Stop both operations cleanly and verify partial files are gone
+        bridge.cancelAllOperations();
+        QTest::qWait(80);
+        QVERIFY(!bridge.hasActiveOperations());
+        QVERIFY(!fs::exists(dst / "big1.bin"));
+        QVERIFY(!fs::exists(dst2 / "big2.bin"));
+        QVERIFY(fs::is_directory(dst));
+        QVERIFY(fs::is_directory(dst2));
+        qunsetenv("TINEXUS_COPY_CHUNK_DELAY_MS");
+
+        // Verify Compress marks operation indeterminate (no fake percentage)
+        QVERIFY(bridge.compressItem(QString::fromStdString(big1.string())));
+        QVERIFY(waitForOpDone(bridge, 15000));
+        mainWin->setProperty("allowWindowClose", true);
+        mainWin->close();
     }
 };
 

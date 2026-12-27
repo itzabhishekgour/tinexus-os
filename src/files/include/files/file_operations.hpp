@@ -22,6 +22,9 @@ struct CopyProgress {
     uint64_t total_bytes{0};
     double progress_fraction{0.0};
     double bytes_per_sec{0.0};
+    std::string current_file{};
+    uint64_t items_done{0};
+    uint64_t items_total{0};
 };
 
 enum class ConflictResolution {

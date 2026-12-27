@@ -310,6 +310,16 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
     }
 
+    m_opsPublishTimer.setInterval(100); // Max ~10 Hz UI telemetry updates
+    m_opsPublishTimer.setSingleShot(false);
+    connect(&m_opsPublishTimer, &QTimer::timeout, this, [this]() {
+        publishOperationsSnapshot(false);
+    });
+
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        connect(cb, &QClipboard::dataChanged, this, &FilesBridge::onSystemClipboardChanged);
+    }
+
     setupStorageMonitor();
 }
 
@@ -344,7 +354,7 @@ FilesBridge::~FilesBridge() {
         m_mountinfoFd = -1;
     }
     clearSearch();
-    cancelCurrentOperation();
+    cancelAllOperations();
     if (m_sizeThread.joinable()) {
         m_sizeThread.request_stop();
         m_sizeThread.join();
@@ -3352,15 +3362,195 @@ bool FilesBridge::undoLastAction() {
     return ok;
 }
 
+namespace {
+QString formatBytesHuman(qint64 bytes) {
+    if (bytes < 0) bytes = 0;
+    if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
+    if (bytes < 1024LL * 1024LL) return QStringLiteral("%1 KB").arg(double(bytes) / 1024.0, 0, 'f', 1);
+    if (bytes < 1024LL * 1024LL * 1024LL) return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
+    return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+QString formatSpeedHuman(double bytesPerSec) {
+    if (bytesPerSec <= 0.0) return QString();
+    if (bytesPerSec >= 1024.0 * 1024.0 * 1024.0) {
+        return QStringLiteral("%1 GB/s").arg(bytesPerSec / (1024.0 * 1024.0 * 1024.0), 0, 'f', 1);
+    }
+    if (bytesPerSec >= 1024.0 * 1024.0) {
+        return QStringLiteral("%1 MB/s").arg(bytesPerSec / (1024.0 * 1024.0), 0, 'f', 1);
+    }
+    if (bytesPerSec >= 1024.0) {
+        return QStringLiteral("%1 KB/s").arg(bytesPerSec / 1024.0, 0, 'f', 1);
+    }
+    return QStringLiteral("%1 B/s").arg(bytesPerSec, 0, 'f', 0);
+}
+
+QString formatEtaHuman(double remainingBytes, double bytesPerSec, bool indeterminate) {
+    if (indeterminate) return QString();
+    if (remainingBytes <= 0.0) return QStringLiteral("Finishing...");
+    if (bytesPerSec < 1024.0) return QStringLiteral("Calculating...");
+    const qint64 secs = static_cast<qint64>(std::ceil(remainingBytes / bytesPerSec));
+    if (secs <= 1) return QStringLiteral("About 1 second left");
+    if (secs < 60) return QStringLiteral("About %1 seconds left").arg(secs);
+    const qint64 mins = secs / 60;
+    const qint64 remSecs = secs % 60;
+    if (mins < 60) {
+        if (remSecs == 0) return mins == 1 ? QStringLiteral("About 1 minute left") : QStringLiteral("About %1 minutes left").arg(mins);
+        return QStringLiteral("About %1m %2s left").arg(mins).arg(remSecs);
+    }
+    const qint64 hrs = mins / 60;
+    const qint64 remMins = mins % 60;
+    return QStringLiteral("About %1h %2m left").arg(hrs).arg(remMins);
+}
+
+QStringList parseUriListBytes(const QByteArray& raw) {
+    QStringList out;
+    const QList<QByteArray> lines = raw.split('\n');
+    for (QByteArray line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        const QUrl url = QUrl::fromEncoded(line);
+        if (url.isLocalFile()) {
+            const QString p = QDir::cleanPath(url.toLocalFile());
+            if (!p.isEmpty()) out.append(p);
+        }
+    }
+    return out;
+}
+} // namespace
+
+bool FilesBridge::readSystemClipboard(QStringList& outPaths, bool& outIsCut) const {
+    outPaths.clear();
+    outIsCut = false;
+    QClipboard* cb = QGuiApplication::clipboard();
+    if (!cb) {
+        outPaths = m_clipboardPaths;
+        outIsCut = m_clipboardIsCut;
+        return !outPaths.isEmpty();
+    }
+
+    const QMimeData* mime = cb->mimeData();
+    if (!mime) {
+        return false;
+    }
+
+    if (mime->hasFormat(QStringLiteral("x-special/gnome-copied-files"))) {
+        const QByteArray raw = mime->data(QStringLiteral("x-special/gnome-copied-files"));
+        const qsizetype nl = raw.indexOf('\n');
+        if (nl > 0) {
+            const QByteArray action = raw.left(nl).trimmed().toLower();
+            outIsCut = (action == "cut");
+            outPaths = parseUriListBytes(raw.mid(nl + 1));
+        }
+    }
+
+    if (outPaths.isEmpty() && mime->hasUrls()) {
+        for (const QUrl& url : mime->urls()) {
+            if (url.isLocalFile()) {
+                const QString p = QDir::cleanPath(url.toLocalFile());
+                if (!p.isEmpty()) outPaths.append(p);
+            }
+        }
+    }
+
+    if (outPaths.isEmpty() && mime->hasFormat(QStringLiteral("text/uri-list"))) {
+        outPaths = parseUriListBytes(mime->data(QStringLiteral("text/uri-list")));
+    }
+
+    if (!outIsCut && mime->hasFormat(QStringLiteral("application/x-kde-cutselection"))) {
+        const QByteArray flag = mime->data(QStringLiteral("application/x-kde-cutselection")).trimmed();
+        if (flag == "1") outIsCut = true;
+    }
+
+    return !outPaths.isEmpty();
+}
+
+void FilesBridge::writeSystemClipboard(const QStringList& paths, bool isCut) {
+    QStringList cleanPaths;
+    cleanPaths.reserve(paths.size());
+    QList<QUrl> urls;
+    QByteArray encodedUris;
+    for (const QString& raw : paths) {
+        if (raw.isEmpty()) continue;
+        const QString clean = QDir::cleanPath(QFileInfo(raw).absoluteFilePath());
+        cleanPaths.append(clean);
+        const QUrl u = QUrl::fromLocalFile(clean);
+        urls.append(u);
+        if (!encodedUris.isEmpty()) encodedUris.append('\n');
+        encodedUris.append(u.toEncoded());
+    }
+    m_clipboardPaths = cleanPaths;
+    m_clipboardIsCut = isCut;
+
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        auto* mime = new QMimeData();
+        mime->setUrls(urls);
+        QByteArray gnomePayload = isCut ? QByteArray("cut\n") : QByteArray("copy\n");
+        gnomePayload.append(encodedUris);
+        mime->setData(QStringLiteral("x-special/gnome-copied-files"), gnomePayload);
+        mime->setData(QStringLiteral("application/x-kde-cutselection"), isCut ? QByteArray("1") : QByteArray("0"));
+        cb->setMimeData(mime);
+    }
+    emit clipboardChanged();
+}
+
+void FilesBridge::clearSystemClipboardIfMatching(const QStringList& paths) {
+    QStringList curPaths;
+    bool curIsCut = false;
+    if (readSystemClipboard(curPaths, curIsCut) && curIsCut) {
+        QSet<QString> doneSet(paths.begin(), paths.end());
+        bool allMatch = !curPaths.isEmpty();
+        for (const QString& p : curPaths) {
+            if (!doneSet.contains(QDir::cleanPath(p))) {
+                allMatch = false;
+                break;
+            }
+        }
+        if (allMatch) {
+            m_clipboardPaths.clear();
+            m_clipboardIsCut = false;
+            if (QClipboard* cb = QGuiApplication::clipboard()) {
+                cb->clear();
+            }
+            emit clipboardChanged();
+        }
+    }
+}
+
+void FilesBridge::onSystemClipboardChanged() {
+    QStringList paths;
+    bool isCut = false;
+    if (readSystemClipboard(paths, isCut)) {
+        m_clipboardPaths = paths;
+        m_clipboardIsCut = isCut;
+    } else {
+        m_clipboardPaths.clear();
+        m_clipboardIsCut = false;
+    }
+    emit clipboardChanged();
+}
+
+bool FilesBridge::hasClipboard() const {
+    QStringList paths;
+    bool isCut = false;
+    return readSystemClipboard(paths, isCut);
+}
+
+int FilesBridge::clipboardCount() const {
+    QStringList paths;
+    bool isCut = false;
+    if (!readSystemClipboard(paths, isCut)) return 0;
+    return static_cast<int>(paths.size());
+}
+
 void FilesBridge::copyItem(const QString& path) {
     if (path.isEmpty()) return;
     copyItems(QStringList{path});
 }
 
 void FilesBridge::copyItems(const QStringList& paths) {
-    m_clipboardPaths = paths;
-    m_clipboardIsCut = false;
-    emit clipboardChanged();
+    if (paths.isEmpty()) return;
+    writeSystemClipboard(paths, false);
 }
 
 void FilesBridge::cutItem(const QString& path) {
@@ -3369,9 +3559,8 @@ void FilesBridge::cutItem(const QString& path) {
 }
 
 void FilesBridge::cutItems(const QStringList& paths) {
-    m_clipboardPaths = paths;
-    m_clipboardIsCut = true;
-    emit clipboardChanged();
+    if (paths.isEmpty()) return;
+    writeSystemClipboard(paths, true);
 }
 
 void FilesBridge::copySelected() {
@@ -3444,45 +3633,302 @@ void FilesBridge::setBatchConflictPolicy(int policy) {
     m_batchConflictPolicy = static_cast<BatchConflictPolicy>(policy);
 }
 
-void FilesBridge::cancelCurrentOperation() {
-    m_opGeneration.fetch_add(1, std::memory_order_release);
-    if (m_workerThread.joinable()) {
-        m_workerThread.request_stop();
+double FilesBridge::itemProgressFor(const QString& path) const {
+    if (path.isEmpty()) return -1.0;
+    const auto it = m_publishedItemProgress.find(path);
+    if (it == m_publishedItemProgress.end()) return -1.0;
+    return it.value().toDouble();
+}
+
+bool FilesBridge::isSourceInActiveMove(const QString& path) const {
+    const QString clean = QDir::cleanPath(path);
+    for (const auto& op : m_activeOps) {
+        if (!op || !op->isCut || op->finished.load(std::memory_order_acquire)) continue;
+        for (const QString& sp : op->sourcePaths) {
+            if (QDir::cleanPath(sp) == clean) return true;
+        }
+    }
+    return false;
+}
+
+void FilesBridge::publishOperationsSnapshot(bool force) {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    bool anyDirty = force;
+    bool anyVisible = false;
+    for (const auto& op : m_activeOps) {
+        if (!op || op->finished.load(std::memory_order_acquire)) {
+            anyDirty = true;
+            continue;
+        }
+        const qint64 elapsed = nowMs - op->startedMs;
+        // Never flash the progress window for quick ops (< 500 ms).
+        if (!op->visible && elapsed >= 500) {
+            op->visible = true;
+            anyDirty = true;
+        }
+        if (op->visible) anyVisible = true;
+        std::lock_guard<std::mutex> lock(op->statsMu);
+        if (op->dirty) anyDirty = true;
+    }
+
+    const bool hasActive = !m_activeOps.empty();
+    if (hasActive && !m_opsPublishTimer.isActive()) {
+        m_opsPublishTimer.start();
+    } else if (!hasActive && m_opsPublishTimer.isActive()) {
+        m_opsPublishTimer.stop();
+    }
+
+    if (!anyDirty && hasActive == m_hasActiveOps && anyVisible == m_hasVisibleOps) {
+        return;
+    }
+
+    QVariantList opsList;
+    QVariantMap itemProg;
+    double primaryProg = 0.0;
+    qint64 primaryDone = 0;
+    qint64 primaryTotal = 0;
+    QString primarySpeed;
+    QString primaryTitle;
+    bool havePrimary = false;
+
+    for (const auto& op : m_activeOps) {
+        if (!op || op->finished.load(std::memory_order_acquire)) continue;
+        double prog = 0.0;
+        qint64 done = 0;
+        qint64 total = 0;
+        double bps = 0.0;
+        QString curFile;
+        int itemsDone = 0;
+        int itemsTotal = 0;
+        {
+            std::lock_guard<std::mutex> lock(op->statsMu);
+            prog = op->progress;
+            done = op->bytesTransferred;
+            total = op->totalBytes;
+            bps = op->bytesPerSec;
+            curFile = op->currentFile;
+            itemsDone = op->itemsDone;
+            itemsTotal = op->itemsTotal;
+            op->dirty = false;
+        }
+
+        if (!havePrimary) {
+            havePrimary = true;
+            primaryProg = op->indeterminate ? 0.0 : prog;
+            primaryDone = done;
+            primaryTotal = total;
+            primarySpeed = formatSpeedHuman(bps);
+            primaryTitle = op->title;
+        }
+
+        if (op->visible) {
+            for (const QString& sp : op->sourcePaths) {
+                itemProg.insert(sp, op->indeterminate ? -2.0 : std::clamp(prog, 0.0, 1.0));
+            }
+            const int remaining = std::max(0, itemsTotal - itemsDone);
+            QVariantMap m;
+            m.insert(QStringLiteral("id"), op->id);
+            m.insert(QStringLiteral("kind"), op->kind);
+            m.insert(QStringLiteral("title"), op->title);
+            m.insert(QStringLiteral("currentFile"), curFile);
+            m.insert(QStringLiteral("destDir"), op->destDir);
+            m.insert(QStringLiteral("indeterminate"), op->indeterminate);
+            m.insert(QStringLiteral("progress"), op->indeterminate ? -1.0 : std::clamp(prog, 0.0, 1.0));
+            m.insert(QStringLiteral("bytesTransferred"), done);
+            m.insert(QStringLiteral("totalBytes"), total);
+            m.insert(QStringLiteral("sizeSummary"),
+                     op->indeterminate
+                         ? QString()
+                         : (total > 0
+                                ? QStringLiteral("%1 of %2").arg(formatBytesHuman(done), formatBytesHuman(total))
+                                : formatBytesHuman(done)));
+            m.insert(QStringLiteral("speedStr"), op->indeterminate ? QString() : formatSpeedHuman(bps));
+            m.insert(QStringLiteral("etaStr"),
+                     formatEtaHuman(double(std::max<qint64>(0, total - done)), bps, op->indeterminate));
+            m.insert(QStringLiteral("itemsDone"), itemsDone);
+            m.insert(QStringLiteral("itemsTotal"), itemsTotal);
+            m.insert(QStringLiteral("itemsRemaining"), remaining);
+            m.insert(QStringLiteral("elapsedSec"), static_cast<int>(std::max<qint64>(0, (nowMs - op->startedMs) / 1000)));
+            opsList.append(m);
+        }
+    }
+
+    const bool operatingChanged = (m_isOperating != hasActive) || (m_currentOperationName != primaryTitle);
+    m_hasActiveOps = hasActive;
+    m_hasVisibleOps = anyVisible;
+    m_isOperating = hasActive;
+    m_operationProgress = primaryProg;
+    m_bytesTransferred = primaryDone;
+    m_totalBytes = primaryTotal;
+    m_operationSpeedStr = primarySpeed;
+    m_currentOperationName = primaryTitle;
+    m_publishedOperations = opsList;
+    m_publishedItemProgress = itemProg;
+
+    emit activeOperationsChanged();
+    emit operationProgressChanged();
+    if (operatingChanged) emit operationStateChanged();
+}
+
+void FilesBridge::finalizeOperation(const std::shared_ptr<ActiveOpEntry>& op,
+                                    bool ok,
+                                    const QString& errMsg,
+                                    const QStringList& createdCopies,
+                                    const std::vector<std::pair<QString, QString>>& movedPairs,
+                                    const QStringList& cutSourcePaths) {
+    op->finished.store(true, std::memory_order_release);
+    if (op->thread.joinable()) {
+        op->thread.join();
+    }
+
+    auto it = std::find(m_activeOps.begin(), m_activeOps.end(), op);
+    if (it != m_activeOps.end()) {
+        m_activeOps.erase(it);
+    }
+
+    if (m_activeOps.empty()) {
+        m_conflictDialogVisible = false;
         {
             std::lock_guard<std::mutex> lock(m_conflictMutex);
-            m_conflictResolved = true;
-            m_chosenResolution = ConflictResolution::Abort;
-            m_conflictCv.notify_all();
+            m_batchConflictPolicy = BatchConflictPolicy::AskEach;
         }
-        m_workerThread.join(); // Cooperative wait until thread exits and partial files are removed
-    }
-    if (m_isOperating) {
-        m_isOperating = false;
-        m_operationProgress = 0.0;
-        m_bytesTransferred = 0;
-        m_totalBytes = 0;
-        m_operationSpeedStr.clear();
-        m_conflictDialogVisible = false;
-        emit operationStateChanged();
-        emit operationProgressChanged();
         emit conflictDialogVisibleChanged();
+    }
+
+    // Clear the cut clipboard ONLY after the move succeeded completely and was not cancelled.
+    if (op->isCut && ok && !op->cancelRequested.load(std::memory_order_acquire) && !cutSourcePaths.isEmpty()) {
+        clearSystemClipboardIfMatching(cutSourcePaths);
+    }
+
+    if (op->isCut && !movedPairs.empty()) {
+        UndoEntry u;
+        u.kind = UndoEntry::Kind::Move;
+        u.label = movedPairs.size() > 1
+            ? QStringLiteral("Move (%1 items)").arg(movedPairs.size())
+            : QStringLiteral("Move \"%1\"").arg(QFileInfo(movedPairs.front().first).fileName());
+        u.movedPairs = movedPairs;
+        pushUndo(std::move(u));
+    } else if (!op->isCut && !createdCopies.isEmpty()) {
+        UndoEntry u;
+        u.kind = UndoEntry::Kind::CopyCreated;
+        u.label = createdCopies.size() > 1
+            ? QStringLiteral("Copy (%1 items)").arg(createdCopies.size())
+            : QStringLiteral("Copy \"%1\"").arg(QFileInfo(createdCopies.first()).fileName());
+        u.createdPaths = createdCopies;
+        pushUndo(std::move(u));
+    }
+
+    if (!ok && !errMsg.isEmpty()) setOperationError(errMsg);
+    else if (ok) clearOperationError();
+
+    publishOperationsSnapshot(true);
+    emit operationCompleted(ok, errMsg);
+    refresh();
+
+    if (m_activeOps.empty()) {
+        emit allOperationsFinished();
+        if (m_quitWhenOpsFinish) {
+            QCoreApplication::quit();
+        }
+    }
+}
+
+void FilesBridge::cancelOperation(int opId) {
+    std::shared_ptr<ActiveOpEntry> target;
+    for (const auto& op : m_activeOps) {
+        if (op && op->id == opId) {
+            target = op;
+            break;
+        }
+    }
+    if (!target) return;
+
+    target->cancelRequested.store(true, std::memory_order_release);
+    target->stopSource.request_stop();
+    {
+        std::lock_guard<std::mutex> lock(m_conflictMutex);
+        m_conflictResolved = true;
+        m_chosenResolution = ConflictResolution::Abort;
+        m_conflictCv.notify_all();
+    }
+    if (target->thread.joinable()) {
+        target->thread.join();
+    }
+    target->finished.store(true, std::memory_order_release);
+
+    auto it = std::find(m_activeOps.begin(), m_activeOps.end(), target);
+    if (it != m_activeOps.end()) {
+        m_activeOps.erase(it);
+    }
+    if (m_activeOps.empty()) {
+        m_conflictDialogVisible = false;
+        emit conflictDialogVisibleChanged();
+    }
+    publishOperationsSnapshot(true);
+    if (m_activeOps.empty()) {
+        emit allOperationsFinished();
+    }
+    refresh();
+}
+
+void FilesBridge::cancelAllOperations() {
+    m_opGeneration.fetch_add(1, std::memory_order_release);
+    auto ops = m_activeOps;
+    for (const auto& op : ops) {
+        if (!op) continue;
+        op->cancelRequested.store(true, std::memory_order_release);
+        op->stopSource.request_stop();
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_conflictMutex);
+        m_conflictResolved = true;
+        m_chosenResolution = ConflictResolution::Abort;
+        m_conflictCv.notify_all();
+    }
+    for (const auto& op : ops) {
+        if (op && op->thread.joinable()) {
+            op->thread.join();
+        }
+        if (op) op->finished.store(true, std::memory_order_release);
+    }
+    m_activeOps.clear();
+    if (m_workerThread.joinable()) {
+        m_workerThread.request_stop();
+        m_workerThread.join();
+    }
+    m_conflictDialogVisible = false;
+    publishOperationsSnapshot(true);
+    emit conflictDialogVisibleChanged();
+    emit allOperationsFinished();
+}
+
+void FilesBridge::cancelCurrentOperation() {
+    cancelAllOperations();
+}
+
+void FilesBridge::quitWhenOperationsFinish() {
+    m_quitWhenOpsFinish = true;
+    if (m_activeOps.empty()) {
+        QCoreApplication::quit();
     }
 }
 
 bool FilesBridge::pasteItem(const QString& targetDir) {
-    if (m_clipboardPaths.isEmpty()) return false;
-    if (m_isOperating) {
-        tinexus::log::warn("[files] Cannot paste: another operation is in progress");
-        return false;
-    }
+    QStringList clipPaths;
+    bool isCut = false;
+    if (!readSystemClipboard(clipPaths, isCut)) return false;
 
     QString destDir = targetDir.isEmpty() ? m_currentPath : targetDir;
     const QString cleanDest = QDir::cleanPath(destDir);
     std::vector<std::filesystem::path> srcPaths;
-    for (const auto& cp : m_clipboardPaths) {
+    for (const auto& cp : clipPaths) {
         QFileInfo srcInfo(cp);
         if (!srcInfo.exists() && !srcInfo.isSymLink()) continue;
         const QString cleanSrc = QDir::cleanPath(srcInfo.absoluteFilePath());
+        if (isCut && isSourceInActiveMove(cleanSrc)) {
+            setOperationError(QStringLiteral("That item is already being moved."));
+            return false;
+        }
         if (srcInfo.isDir() && !srcInfo.isSymLink() && isPathOrDescendant(cleanDest, cleanSrc)) {
             setOperationError(QStringLiteral("Cannot move or copy a folder into itself or one of its subfolders."));
             return false;
@@ -3492,17 +3938,16 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
     if (srcPaths.empty()) return false;
 
     const std::filesystem::path destDirFs = cleanDest.toStdString();
-    const bool isCut = m_clipboardIsCut;
+    const QString destName = QFileInfo(cleanDest).fileName().isEmpty() ? cleanDest : QFileInfo(cleanDest).fileName();
     const QString opTitle = isCut
-        ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
-        : (srcPaths.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcPaths.size()) : QStringLiteral("Copying item..."));
+        ? (srcPaths.size() > 1
+               ? QStringLiteral("Moving %1 items to %2").arg(srcPaths.size()).arg(destName)
+               : QStringLiteral("Moving \"%1\" to %2").arg(QString::fromStdString(srcPaths.front().filename().string()), destName))
+        : (srcPaths.size() > 1
+               ? QStringLiteral("Copying %1 items to %2").arg(srcPaths.size()).arg(destName)
+               : QStringLiteral("Copying \"%1\" to %2").arg(QString::fromStdString(srcPaths.front().filename().string()), destName));
 
-    if (isCut) {
-        m_clipboardPaths.clear();
-        m_clipboardIsCut = false;
-        emit clipboardChanged();
-    }
-
+    // Do NOT clear the cut clipboard here — clear only after move succeeds!
     return startTransferWorker(srcPaths, destDirFs, isCut, opTitle);
 }
 
@@ -3511,13 +3956,9 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
                                       bool isCut,
                                       const QString& opTitle) {
     if (srcPaths.empty() || destDirFs.empty()) return false;
-    if (m_isOperating) {
-        setOperationError(QStringLiteral("Another file transfer is already in progress."));
-        return false;
-    }
 
     bool emitApplyReset = false;
-    {
+    if (m_activeOps.empty()) {
         std::lock_guard<std::mutex> lock(m_conflictMutex);
         m_batchConflictPolicy = BatchConflictPolicy::AskEach;
         m_conflictResolved = false;
@@ -3531,56 +3972,75 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
         emit applyToAllChanged();
     }
 
-    m_isOperating = true;
-    m_operationProgress = 0.0;
-    m_bytesTransferred = 0;
-    m_totalBytes = 0;
-    m_operationSpeedStr.clear();
-    m_currentOperationName = opTitle.isEmpty()
+    auto op = std::make_shared<ActiveOpEntry>();
+    op->id = m_nextOpId++;
+    op->kind = isCut ? QStringLiteral("move") : QStringLiteral("copy");
+    op->destDir = QString::fromStdString(destDirFs.string());
+    op->isCut = isCut;
+    op->indeterminate = false;
+    op->startedMs = QDateTime::currentMSecsSinceEpoch();
+    op->itemsTotal = static_cast<int>(srcPaths.size());
+    const QString destName = QFileInfo(op->destDir).fileName().isEmpty() ? op->destDir : QFileInfo(op->destDir).fileName();
+    op->title = opTitle.isEmpty()
         ? (isCut
-            ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
-            : (srcPaths.size() > 1 ? QStringLiteral("Copying %1 items...").arg(srcPaths.size()) : QStringLiteral("Copying item...")))
+            ? (srcPaths.size() > 1
+                   ? QStringLiteral("Moving %1 items to %2").arg(srcPaths.size()).arg(destName)
+                   : QStringLiteral("Moving \"%1\" to %2").arg(QString::fromStdString(srcPaths.front().filename().string()), destName))
+            : (srcPaths.size() > 1
+                   ? QStringLiteral("Copying %1 items to %2").arg(srcPaths.size()).arg(destName)
+                   : QStringLiteral("Copying \"%1\" to %2").arg(QString::fromStdString(srcPaths.front().filename().string()), destName)))
         : opTitle;
-    emit operationStateChanged();
-    emit operationProgressChanged();
-
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
+    QStringList cutSourcePaths;
+    for (const auto& s : srcPaths) {
+        const QString sq = QString::fromStdString(s.string());
+        op->sourcePaths.append(sq);
+        cutSourcePaths.append(sq);
     }
 
-    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
+    m_activeOps.push_back(op);
+    publishOperationsSnapshot(true);
 
-    // Launch background worker thread with cooperative std::stop_token
-    m_workerThread = std::jthread([this, srcPaths, destDirFs, isCut, opGen](std::stop_token st) {
-        auto progress_cb = [this, opGen](const CopyProgress& p) {
-            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
-            // Marshalling to main UI thread
-            QMetaObject::invokeMethod(this, [this, p, opGen]() {
-                if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
-                m_bytesTransferred = static_cast<qint64>(p.bytes_transferred);
-                m_totalBytes = static_cast<qint64>(p.total_bytes);
-                m_operationProgress = p.progress_fraction;
+    const uint64_t opGen = m_opGeneration.load(std::memory_order_acquire);
+    const std::stop_token st = op->stopSource.get_token();
 
-                if (p.bytes_per_sec >= 1024.0 * 1024.0 * 1024.0) {
-                    m_operationSpeedStr = QStringLiteral("%1 GB/s").arg(p.bytes_per_sec / (1024.0 * 1024.0 * 1024.0), 0, 'f', 1);
-                } else if (p.bytes_per_sec >= 1024.0 * 1024.0) {
-                    m_operationSpeedStr = QStringLiteral("%1 MB/s").arg(p.bytes_per_sec / (1024.0 * 1024.0), 0, 'f', 1);
-                } else if (p.bytes_per_sec >= 1024.0) {
-                    m_operationSpeedStr = QStringLiteral("%1 KB/s").arg(p.bytes_per_sec / 1024.0, 0, 'f', 1);
-                } else {
-                    m_operationSpeedStr = QStringLiteral("%1 B/s").arg(p.bytes_per_sec, 0, 'f', 0);
+    op->thread = std::jthread([this, op, srcPaths, destDirFs, isCut, cutSourcePaths, opGen, st]() {
+        uint64_t grandTotalBytes = 0;
+        uint64_t grandTotalItems = 0;
+        for (const auto& s : srcPaths) {
+            if (st.stop_requested()) break;
+            std::error_code ec;
+            const auto fst = std::filesystem::symlink_status(s, ec);
+            if (ec) continue;
+            if (fst.type() == std::filesystem::file_type::directory) {
+                uint64_t dc = 0, ds = 0;
+                FileOperations::compute_dir_stats(s, dc, ds, st);
+                grandTotalItems += std::max<uint64_t>(1, dc);
+                grandTotalBytes += ds;
+            } else {
+                grandTotalItems += 1;
+                if (fst.type() == std::filesystem::file_type::regular) {
+                    const auto sz = std::filesystem::file_size(s, ec);
+                    if (!ec) grandTotalBytes += sz;
                 }
-                emit operationProgressChanged();
-            }, Qt::QueuedConnection);
-        };
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(op->statsMu);
+            op->totalBytes = static_cast<qint64>(grandTotalBytes);
+            op->itemsTotal = static_cast<int>(std::max<uint64_t>(1, grandTotalItems));
+            op->dirty = true;
+        }
 
-        auto conflict_cb = [this, opGen](const ConflictInfo& info, std::stop_token token) -> ConflictResolution {
+        uint64_t completedBytesBefore = 0;
+        uint64_t completedItemsBefore = 0;
+        const auto opStartTime = std::chrono::steady_clock::now();
+
+        auto conflict_cb = [this, opGen, st](const ConflictInfo& info, std::stop_token token) -> ConflictResolution {
             std::unique_lock<std::mutex> lock(m_conflictMutex);
-            if (token.stop_requested() || opGen != m_opGeneration.load(std::memory_order_acquire)) {
+            if (token.stop_requested() || st.stop_requested() || opGen != m_opGeneration.load(std::memory_order_acquire)) {
                 return ConflictResolution::Abort;
             }
 
-            // Fast-path for batch policy (never silently replace on type mismatch)
             if (m_batchConflictPolicy == BatchConflictPolicy::SkipAll) {
                 return ConflictResolution::Skip;
             }
@@ -3593,21 +4053,13 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
 
             m_conflictResolved = false;
 
-            auto formatSize = [](uint64_t bytes) -> QString {
-                if (bytes < 1024) return QStringLiteral("%1 B").arg(bytes);
-                if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(double(bytes) / 1024.0, 0, 'f', 1);
-                if (bytes < 1024 * 1024 * 1024) return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
-                return QStringLiteral("%1 GB").arg(double(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
-            };
-
             auto formatTime = [](int64_t sec) -> QString {
                 if (sec <= 0) return QStringLiteral("Unknown");
                 QDateTime dt = QDateTime::fromSecsSinceEpoch(sec);
                 return dt.toString(QStringLiteral("MMM d, yyyy h:mm AP"));
             };
 
-            // Marshal to main GUI thread: zero direct QML mutation from worker thread
-            QMetaObject::invokeMethod(this, [this, info, formatSize, formatTime, opGen]() {
+            QMetaObject::invokeMethod(this, [this, info, formatTime, opGen]() {
                 if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
                 QVariantMap map;
                 map[QStringLiteral("sourcePath")] = QString::fromStdString(info.source_path.string());
@@ -3616,13 +4068,13 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
                 map[QStringLiteral("isDir")] = info.is_directory;
                 map[QStringLiteral("sourceSize")] = static_cast<qint64>(info.source_size);
                 map[QStringLiteral("destSize")] = static_cast<qint64>(info.dest_size);
-                map[QStringLiteral("sourceSizeStr")] = formatSize(info.source_size);
-                map[QStringLiteral("destSizeStr")] = formatSize(info.dest_size);
+                map[QStringLiteral("sourceSizeStr")] = formatBytesHuman(static_cast<qint64>(info.source_size));
+                map[QStringLiteral("destSizeStr")] = formatBytesHuman(static_cast<qint64>(info.dest_size));
                 map[QStringLiteral("sourceMtimeStr")] = formatTime(info.source_mtime);
                 map[QStringLiteral("destMtimeStr")] = formatTime(info.dest_mtime);
                 map[QStringLiteral("isTypeMismatch")] = info.is_type_mismatch;
                 map[QStringLiteral("destDirItemCount")] = static_cast<int>(info.dest_dir_item_count);
-                map[QStringLiteral("destDirTotalSizeStr")] = formatSize(info.dest_dir_total_size);
+                map[QStringLiteral("destDirTotalSizeStr")] = formatBytesHuman(static_cast<qint64>(info.dest_dir_total_size));
 
                 m_conflictDetails = map;
                 m_conflictDialogVisible = true;
@@ -3630,29 +4082,66 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
                 emit conflictDialogVisibleChanged();
             }, Qt::QueuedConnection);
 
-            // Wait with C++20 stop_token awareness: unblocks immediately if operation is cancelled
             m_conflictCv.wait(lock, token, [this] {
                 return m_conflictResolved;
             });
 
-            if (token.stop_requested()) {
+            if (token.stop_requested() || st.stop_requested()) {
                 return ConflictResolution::Abort;
             }
-
             return m_chosenResolution;
         };
 
         bool allSucceeded = true;
         std::string lastError;
-        auto undoMoves = std::make_shared<std::vector<std::pair<QString, QString>>>();
-        auto undoCopies = std::make_shared<QStringList>();
+        std::vector<std::pair<QString, QString>> undoMoves;
+        QStringList undoCopies;
 
         for (size_t i = 0; i < srcPaths.size(); ++i) {
             if (st.stop_requested()) {
                 allSucceeded = false;
+                lastError = "Operation cancelled by user.";
                 break;
             }
             const auto& srcFs = srcPaths[i];
+            std::error_code szEc;
+            uint64_t thisBytes = 0;
+            uint64_t thisItems = 1;
+            const auto fst = std::filesystem::symlink_status(srcFs, szEc);
+            if (!szEc && fst.type() == std::filesystem::file_type::directory) {
+                FileOperations::compute_dir_stats(srcFs, thisItems, thisBytes, st);
+                thisItems = std::max<uint64_t>(1, thisItems);
+            } else if (!szEc && fst.type() == std::filesystem::file_type::regular) {
+                const auto sz = std::filesystem::file_size(srcFs, szEc);
+                if (!szEc) thisBytes = sz;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(op->statsMu);
+                op->currentFile = QString::fromStdString(srcFs.filename().string());
+                op->dirty = true;
+            }
+
+            auto progress_cb = [op, completedBytesBefore, completedItemsBefore, grandTotalBytes, grandTotalItems, opStartTime](const CopyProgress& p) {
+                const uint64_t totalDone = completedBytesBefore + p.bytes_transferred;
+                const auto now = std::chrono::steady_clock::now();
+                const double elapsed = std::chrono::duration<double>(now - opStartTime).count();
+                const double speed = (elapsed > 0.001) ? (double(totalDone) / elapsed) : p.bytes_per_sec;
+                const double frac = (grandTotalBytes > 0)
+                    ? std::clamp(double(totalDone) / double(grandTotalBytes), 0.0, 1.0)
+                    : (grandTotalItems > 0 ? std::clamp(double(completedItemsBefore + p.items_done) / double(grandTotalItems), 0.0, 1.0) : 1.0);
+                std::lock_guard<std::mutex> lock(op->statsMu);
+                op->bytesTransferred = static_cast<qint64>(totalDone);
+                op->totalBytes = static_cast<qint64>(std::max<uint64_t>(grandTotalBytes, totalDone));
+                op->bytesPerSec = speed;
+                op->progress = frac;
+                if (!p.current_file.empty()) {
+                    op->currentFile = QString::fromStdString(p.current_file);
+                }
+                op->itemsDone = static_cast<int>(completedItemsBefore + p.items_done);
+                op->dirty = true;
+            };
+
             OperationResult res;
             if (isCut) {
                 res = FileOperations::move_path(srcFs, destDirFs, st, progress_cb, conflict_cb);
@@ -3662,50 +4151,34 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
             if (!res.success) {
                 allSucceeded = false;
                 lastError = res.error_message;
-            } else if (res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
-                const QString dstQ = QString::fromStdString(res.resulting_path.string());
-                if (isCut) {
-                    const QString origParent = QFileInfo(QString::fromStdString(srcFs.string())).absolutePath();
-                    undoMoves->push_back({dstQ, origParent});
-                } else {
-                    undoCopies->append(dstQ);
+            } else {
+                completedBytesBefore += thisBytes;
+                completedItemsBefore += thisItems;
+                {
+                    std::lock_guard<std::mutex> lock(op->statsMu);
+                    op->bytesTransferred = static_cast<qint64>(completedBytesBefore);
+                    op->itemsDone = static_cast<int>(completedItemsBefore);
+                    op->progress = (grandTotalBytes > 0)
+                        ? std::clamp(double(completedBytesBefore) / double(grandTotalBytes), 0.0, 1.0)
+                        : 1.0;
+                    op->dirty = true;
+                }
+                if (res.error_message != "Skipped by user." && !res.resulting_path.empty()) {
+                    const QString dstQ = QString::fromStdString(res.resulting_path.string());
+                    if (isCut) {
+                        const QString origParent = QFileInfo(QString::fromStdString(srcFs.string())).absolutePath();
+                        undoMoves.push_back({dstQ, origParent});
+                    } else {
+                        undoCopies.append(dstQ);
+                    }
                 }
             }
         }
 
-        // Completion dispatched to main UI thread
-        QMetaObject::invokeMethod(this, [this, allSucceeded, lastError, isCut, undoMoves, undoCopies, opGen]() {
-            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
-            m_isOperating = false;
-            m_conflictDialogVisible = false;
-            {
-                std::lock_guard<std::mutex> lock(m_conflictMutex);
-                m_batchConflictPolicy = BatchConflictPolicy::AskEach;
-            }
-            if (isCut && !undoMoves->empty()) {
-                UndoEntry u;
-                u.kind = UndoEntry::Kind::Move;
-                u.label = undoMoves->size() > 1
-                    ? QStringLiteral("Move (%1 items)").arg(undoMoves->size())
-                    : QStringLiteral("Move \"%1\"").arg(QFileInfo(undoMoves->front().first).fileName());
-                u.movedPairs = *undoMoves;
-                pushUndo(std::move(u));
-            } else if (!isCut && !undoCopies->isEmpty()) {
-                UndoEntry u;
-                u.kind = UndoEntry::Kind::CopyCreated;
-                u.label = undoCopies->size() > 1
-                    ? QStringLiteral("Copy (%1 items)").arg(undoCopies->size())
-                    : QStringLiteral("Copy \"%1\"").arg(QFileInfo(undoCopies->first()).fileName());
-                u.createdPaths = *undoCopies;
-                pushUndo(std::move(u));
-            }
-            const QString errQ = QString::fromStdString(lastError);
-            if (!allSucceeded && !errQ.isEmpty()) setOperationError(errQ);
-            else if (allSucceeded) clearOperationError();
-            emit operationStateChanged();
-            emit conflictDialogVisibleChanged();
-            emit operationCompleted(allSucceeded, errQ);
-            refresh();
+        const QString errQ = QString::fromStdString(lastError);
+        QMetaObject::invokeMethod(this, [this, op, allSucceeded, errQ, undoCopies, undoMoves, cutSourcePaths]() {
+            if (op->cancelRequested.load(std::memory_order_acquire)) return;
+            finalizeOperation(op, allSucceeded, errQ, undoCopies, undoMoves, cutSourcePaths);
         }, Qt::QueuedConnection);
     });
 
@@ -3791,8 +4264,11 @@ bool runProcessDrainingPipes(QProcess& proc,
     while (!proc.waitForFinished(50)) {
         drain();
         if (st.stop_requested()) {
-            proc.kill();
-            proc.waitForFinished(1000);
+            proc.terminate();
+            if (!proc.waitForFinished(250)) {
+                proc.kill();
+                proc.waitForFinished(1000);
+            }
             drain();
             outErrMsg = cancelMsg;
             return false;
@@ -3848,7 +4324,6 @@ bool FilesBridge::isArchiveFile(const QString& path) const {
 }
 
 bool FilesBridge::extractArchive(const QString& archivePath) {
-    if (m_isOperating) return false;
     QFileInfo fi(archivePath);
     if (!fi.exists() || !fi.isFile() || !isArchiveFile(archivePath)) {
         emit operationCompleted(false, QStringLiteral("Unsupported or missing archive file."));
@@ -3865,21 +4340,21 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
         return false;
     }
 
-    m_isOperating = true;
-    m_operationProgress = 0.0;
-    m_bytesTransferred = 0;
-    m_totalBytes = 0;
-    m_operationSpeedStr.clear();
-    m_currentOperationName = QStringLiteral("Extracting %1...").arg(fi.fileName());
-    emit operationStateChanged();
-    emit operationProgressChanged();
+    auto op = std::make_shared<ActiveOpEntry>();
+    op->id = m_nextOpId++;
+    op->kind = QStringLiteral("extract");
+    op->title = QStringLiteral("Extracting %1").arg(fi.fileName());
+    op->destDir = destDir;
+    op->sourcePaths = QStringList{absArchive};
+    op->indeterminate = true; // Real byte percentage unavailable from unzip/tar
+    op->startedMs = QDateTime::currentMSecsSinceEpoch();
+    op->currentFile = fi.fileName();
+    op->itemsTotal = 1;
+    m_activeOps.push_back(op);
+    publishOperationsSnapshot(true);
 
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
-    }
-
-    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
-    m_workerThread = std::jthread([this, absArchive, destDir, opGen](std::stop_token st) {
+    const std::stop_token st = op->stopSource.get_token();
+    op->thread = std::jthread([this, op, absArchive, destDir, st]() {
         bool ok = false;
         QString errMsg;
         const QString lower = absArchive.toLower();
@@ -3920,15 +4395,9 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
             QDir(destDir).removeRecursively();
         }
 
-        QMetaObject::invokeMethod(this, [this, ok, errMsg, opGen]() {
-            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
-            m_isOperating = false;
-            m_operationProgress = ok ? 1.0 : 0.0;
-            m_currentOperationName.clear();
-            emit operationProgressChanged();
-            emit operationStateChanged();
-            emit operationCompleted(ok, errMsg);
-            refresh();
+        QMetaObject::invokeMethod(this, [this, op, ok, errMsg]() {
+            if (op->cancelRequested.load(std::memory_order_acquire)) return;
+            finalizeOperation(op, ok, errMsg, {}, {}, {});
         }, Qt::QueuedConnection);
     });
 
@@ -3941,10 +4410,11 @@ bool FilesBridge::compressItem(const QString& path) {
 }
 
 bool FilesBridge::compressToZip(const QStringList& paths) {
-    if (m_isOperating || paths.isEmpty()) return false;
+    if (paths.isEmpty()) return false;
 
     QString parentDir;
     QStringList relNames;
+    QStringList absSources;
     for (const auto& rawPath : paths) {
         QFileInfo fi(rawPath);
         if (!fi.exists()) continue;
@@ -3953,6 +4423,7 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         }
         if (fi.absolutePath() == parentDir) {
             relNames.append(fi.fileName());
+            absSources.append(fi.absoluteFilePath());
         }
     }
     if (relNames.isEmpty() || parentDir.isEmpty()) {
@@ -3972,21 +4443,21 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
     const QString stagedZip = QDir(stageDir).filePath(QStringLiteral("archive.zip"));
     const QString displayZip = uniqueSiblingPath(parentDir, base, QStringLiteral(".zip"));
 
-    m_isOperating = true;
-    m_operationProgress = 0.0;
-    m_bytesTransferred = 0;
-    m_totalBytes = 0;
-    m_operationSpeedStr.clear();
-    m_currentOperationName = QStringLiteral("Compressing to %1...").arg(QFileInfo(displayZip).fileName());
-    emit operationStateChanged();
-    emit operationProgressChanged();
+    auto op = std::make_shared<ActiveOpEntry>();
+    op->id = m_nextOpId++;
+    op->kind = QStringLiteral("compress");
+    op->title = QStringLiteral("Compressing to %1").arg(QFileInfo(displayZip).fileName());
+    op->destDir = parentDir;
+    op->sourcePaths = absSources;
+    op->indeterminate = true; // Real byte percentage unavailable from zip/7z
+    op->startedMs = QDateTime::currentMSecsSinceEpoch();
+    op->currentFile = QFileInfo(displayZip).fileName();
+    op->itemsTotal = static_cast<int>(relNames.size());
+    m_activeOps.push_back(op);
+    publishOperationsSnapshot(true);
 
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
-    }
-
-    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
-    m_workerThread = std::jthread([this, parentDir, relNames, stageDir, stagedZip, base, opGen](std::stop_token st) {
+    const std::stop_token st = op->stopSource.get_token();
+    op->thread = std::jthread([this, op, parentDir, relNames, stageDir, stagedZip, base, st]() {
         bool ok = false;
         QString errMsg;
 
@@ -4044,15 +4515,9 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
 
         QDir(stageDir).removeRecursively();
 
-        QMetaObject::invokeMethod(this, [this, ok, errMsg, opGen]() {
-            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
-            m_isOperating = false;
-            m_operationProgress = ok ? 1.0 : 0.0;
-            m_currentOperationName.clear();
-            emit operationProgressChanged();
-            emit operationStateChanged();
-            emit operationCompleted(ok, errMsg);
-            refresh();
+        QMetaObject::invokeMethod(this, [this, op, ok, errMsg]() {
+            if (op->cancelRequested.load(std::memory_order_acquire)) return;
+            finalizeOperation(op, ok, errMsg, {}, {}, {});
         }, Qt::QueuedConnection);
     });
 
@@ -4265,6 +4730,41 @@ void FilesBridge::computeFolderSizeAsync(const QString& path) {
 // ============================================================================
 namespace tinexus::files {
 
+void FilesBridge::reSortOpenColumnsInPlace() {
+    if (m_columnsData.isEmpty()) {
+        rebuildColumnsData();
+        return;
+    }
+    QVariantList updatedCols;
+    updatedCols.reserve(m_columnsData.size());
+    for (int i = 0; i < m_columnsData.size(); ++i) {
+        QVariantMap col = m_columnsData[i].toMap();
+        const QString colPath = col.value(QStringLiteral("path")).toString();
+        const int oldSelIdx = col.value(QStringLiteral("selectedIndex"), -1).toInt();
+        const QVariantList oldItems = col.value(QStringLiteral("items")).toList();
+        QString selectedPath;
+        if (oldSelIdx >= 0 && oldSelIdx < oldItems.size()) {
+            selectedPath = oldItems[oldSelIdx].toMap().value(QStringLiteral("path")).toString();
+        }
+        QVariantList newItems = (i == 0 && m_isSearching) ? fileList() : getFolderContents(colPath);
+        int newSelIdx = -1;
+        if (!selectedPath.isEmpty()) {
+            for (int r = 0; r < newItems.size(); ++r) {
+                if (newItems[r].toMap().value(QStringLiteral("path")).toString() == selectedPath) {
+                    newSelIdx = r;
+                    break;
+                }
+            }
+        }
+        col[QStringLiteral("items")] = newItems;
+        col[QStringLiteral("selectedIndex")] = newSelIdx;
+        updatedCols.append(col);
+    }
+    m_columnsData = updatedCols;
+    m_columnsVersion++;
+    emit columnsDataChanged();
+}
+
 void FilesBridge::sortBy(const QString& column, bool ascending) {
     const QString col = column.toLower();
     m_sortColumn = col;
@@ -4289,7 +4789,7 @@ void FilesBridge::sortBy(const QString& column, bool ascending) {
 
     emit sortChanged();
     emit fileListChanged();
-    if (m_viewMode == 2) rebuildColumnsData();
+    if (m_viewMode == 2) reSortOpenColumnsInPlace();
 }
 
 void FilesBridge::setTagOnItem(const QString& path, const QString& tagName) {

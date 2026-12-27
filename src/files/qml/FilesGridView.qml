@@ -96,6 +96,18 @@ ScrollView {
                         iconSize: 52
                     }
 
+                    ItemProgressRing {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: -2
+                        ringSize: 18
+                        strokeWidth: 2.6
+                        fillColor: appWin.accentColor
+                        bgColor: appWin.isDark ? "#2A2926" : "#FFFFFF"
+                        trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(0, 0, 0, 0.16)
+                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                    }
+
                     Rectangle {
                         visible: {
                             if (typeof bridge === "undefined") return false;

@@ -247,7 +247,9 @@ OperationResult copy_regular_file_atomic(
     ProgressCallback on_progress,
     uint64_t& bytes_transferred,
     uint64_t total_bytes,
-    std::chrono::steady_clock::time_point start_time
+    std::chrono::steady_clock::time_point start_time,
+    uint64_t items_done = 0,
+    uint64_t items_total = 1
 ) {
     if (exists_nofollow(target) && is_same_inode_nofollow(src, target)) {
         return {true, "", target};
@@ -287,9 +289,27 @@ OperationResult copy_regular_file_atomic(
     constexpr size_t CHUNK_SIZE = 256 * 1024;
     std::vector<char> buffer(CHUNK_SIZE);
     uint64_t file_written = 0;
+    const std::string cur_file_name = src.filename().string();
+    auto last_emit = std::chrono::steady_clock::time_point{};
 
     const char* delay_env = std::getenv("TINEXUS_COPY_CHUNK_DELAY_MS");
     const int delay_ms = (delay_env && *delay_env) ? std::atoi(delay_env) : 0;
+
+    auto emit_prog = [&](bool force) {
+        if (!on_progress) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!force && last_emit.time_since_epoch().count() != 0 &&
+            (now - last_emit) < std::chrono::milliseconds(60)) {
+            return;
+        }
+        last_emit = now;
+        const double elapsed = std::chrono::duration<double>(now - start_time).count();
+        const double speed = (elapsed > 0.001) ? (double(bytes_transferred) / elapsed) : 0.0;
+        const double frac = (total_bytes > 0) ? std::min(1.0, double(bytes_transferred) / double(total_bytes)) : 1.0;
+        on_progress({bytes_transferred, total_bytes, frac, speed, cur_file_name, items_done, items_total});
+    };
+
+    emit_prog(true);
 
     while (true) {
         if (stop_token.stop_requested()) {
@@ -317,14 +337,9 @@ OperationResult copy_regular_file_atomic(
 
         file_written += static_cast<uint64_t>(n);
         bytes_transferred += static_cast<uint64_t>(n);
-        if (on_progress) {
-            const auto now = std::chrono::steady_clock::now();
-            const double elapsed = std::chrono::duration<double>(now - start_time).count();
-            const double speed = (elapsed > 0.001) ? (double(bytes_transferred) / elapsed) : 0.0;
-            const double frac = (total_bytes > 0) ? (double(bytes_transferred) / double(total_bytes)) : 1.0;
-            on_progress({bytes_transferred, total_bytes, frac, speed});
-        }
+        emit_prog(false);
     }
+    emit_prog(true);
 
     if (static_cast<uint64_t>(src_st.st_size) != file_written) {
         out_fd.reset();
@@ -470,8 +485,12 @@ OperationResult copy_path_internal(
         const auto sz = fs::file_size(src, ec);
         if (!ec) total_bytes = sz;
         uint64_t transferred = 0;
-        return copy_regular_file_atomic(src, target, stop_token, on_progress, transferred, total_bytes,
-                                        std::chrono::steady_clock::now());
+        auto res = copy_regular_file_atomic(src, target, stop_token, on_progress, transferred, total_bytes,
+                                            std::chrono::steady_clock::now(), 0, 1);
+        if (res.success && on_progress) {
+            on_progress({transferred, total_bytes, 1.0, 0.0, src.filename().string(), 1, 1});
+        }
+        return res;
     }
 
     // Directory copy / merge.
@@ -495,13 +514,16 @@ OperationResult copy_path_internal(
         created_dirs.push_back(target);
     }
 
-    uint64_t total_bytes = FileOperations::compute_tree_size(src, stop_token);
+    uint64_t total_items = 0;
+    uint64_t total_bytes = 0;
+    FileOperations::compute_dir_stats(src, total_items, total_bytes, stop_token);
     if (stop_token.stop_requested()) {
         cleanup_created_entries(target, target_dir_existed, created_files, created_dirs);
         return {false, "Operation cancelled by user.", {}};
     }
 
     uint64_t bytes_transferred = 0;
+    uint64_t items_done = 0;
     const auto start_time = std::chrono::steady_clock::now();
     bool had_skip = false;
     bool had_error = false;
@@ -622,7 +644,8 @@ OperationResult copy_path_internal(
                     item_res = copy_symlink_atomic(cur_src, dest_item);
                 } else {
                     item_res = copy_regular_file_atomic(cur_src, dest_item, stop_token, on_progress,
-                                                        bytes_transferred, total_bytes, start_time);
+                                                        bytes_transferred, total_bytes, start_time,
+                                                        items_done, std::max<uint64_t>(1, total_items));
                 }
                 if (!item_res.success) {
                     if (stop_token.stop_requested()) {
@@ -631,8 +654,11 @@ OperationResult copy_path_internal(
                     }
                     had_error = true;
                     if (first_error.empty()) first_error = item_res.error_message;
-                } else if (!dest_existed) {
-                    created_files.push_back(dest_item);
+                } else {
+                    ++items_done;
+                    if (!dest_existed) {
+                        created_files.push_back(dest_item);
+                    }
                 }
             }
         } else {

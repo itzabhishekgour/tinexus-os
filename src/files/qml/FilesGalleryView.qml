@@ -165,14 +165,32 @@ ColumnLayout {
                         anchors.centerIn: parent
                         spacing: 4
 
-                        FileVectorIcon {
+                        Item {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            iconKind: model.iconKind
-                            iconName: model.iconName ? model.iconName : ""
-                            filePath: model.path ? model.path : ""
-                            isDir: model.isDir
-                            isSymLink: model.isSymLink === true
-                            iconSize: 32
+                            width: 32
+                            height: 32
+
+                            FileVectorIcon {
+                                anchors.centerIn: parent
+                                iconKind: model.iconKind
+                                iconName: model.iconName ? model.iconName : ""
+                                filePath: model.path ? model.path : ""
+                                isDir: model.isDir
+                                isSymLink: model.isSymLink === true
+                                iconSize: 32
+                            }
+
+                            ItemProgressRing {
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: -2
+                                ringSize: 14
+                                strokeWidth: 2.0
+                                fillColor: appWin.accentColor
+                                bgColor: appWin.modalBg
+                                trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
+                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                            }
                         }
 
                         Text {

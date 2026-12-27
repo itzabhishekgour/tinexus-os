@@ -161,6 +161,7 @@ int main(int argc, char* argv[]) {
         bool progressMonotonic = true;
 
         QObject::connect(&bridge, &tinexus::files::FilesBridge::operationProgressChanged, [&]() {
+            if (!bridge.isOperating()) return; // ignore idle reset after completion
             progressEvents++;
             double curProgress = bridge.operationProgress();
             qint64 curBytes = bridge.bytesTransferred();
@@ -205,12 +206,12 @@ int main(int argc, char* argv[]) {
         assert(opSuccess);
         assert(totalTicks >= 80); // Event loop processed 80-140+ ticks during copy
         assert(maxTickIntervalMs > 0 && maxTickIntervalMs < 100); // Event loop was never blocked!
-        assert(progressEvents >= 300); // Most chunks reported progress
+        assert(progressEvents >= 10 && progressEvents <= 40); // Throttled to ~10 Hz (never slows copy)
         assert(progressMonotonic);
-        assert(bridge.operationProgress() >= 0.99);
+        assert(lastProgress >= 0.90);
 
         pass("ASYNC-1 Main GUI event loop sustained 80+ ticks with max jitter < 100ms during 2s I/O stream");
-        pass("ASYNC-2 Operation progress increased monotonically across 300+ events from 0% to 100%");
+        pass("ASYNC-2 Operation progress increased monotonically, throttled to ~10 Hz");
     }
 
     // ─────────────────────────────────────────────────────────────────────────

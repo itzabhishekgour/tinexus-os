@@ -2,11 +2,11 @@
   {
     "title": "What's New",
     "items": [
-      "New \"This Computer\" view shows all your folders and drives in one place.",
-      "Right-click any drive to view its details, mount it, or safely eject it.",
-      "Moving, copying, and extracting files is now safer if cancelled or interrupted.",
-      "Trash now handles special names, very long names, and broken links safely.",
-      "Unreadable folders now show a clear message instead of looking empty."
+      "Long file copies, moves, and archive tasks now show a small progress window with details and a Stop button.",
+      "Copy and cut now use the system clipboard so pasting works across Files windows, the desktop, and other apps.",
+      "Open in Terminal now opens directly in the folder you selected, including names with spaces.",
+      "Dragging a selection box now works in every view, including Columns, with edge auto-scrolling.",
+      "About Files now scrolls cleanly in small windows and uses the Files app icon."
     ]
   }
 ]
