@@ -92,6 +92,7 @@ bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::str
 
 ssize_t PtyProcess::read_bytes(char* buffer, size_t max_len) {
     if (m_master_fd < 0) return -1;
+    errno = 0;
     ssize_t n = read(m_master_fd, buffer, max_len);
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
         return 0;

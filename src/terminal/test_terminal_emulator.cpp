@@ -65,7 +65,33 @@ static void test_scrollback_resize_no_hang() {
     std::cout << "[PASS] test_scrollback_resize_no_hang\n";
 }
 
+static void test_dirty_rects_bounded() {
+    tinexus::terminal::TerminalEmulator emu(24, 80);
+    for (int i = 0; i < 500; ++i) {
+        const std::string line = "output line " + std::to_string(i) + "\r\n";
+        emu.write_input(line.c_str(), line.size());
+    }
+    assert(emu.dirty_rects().size() <= 256);
+    emu.clear_dirty_rects();
+    assert(emu.dirty_rects().empty());
+    std::cout << "[PASS] test_dirty_rects_bounded\n";
+}
+
+static void test_pty_eagain_distinct_from_exit() {
+    tinexus::terminal::PtyProcess pty;
+    assert(pty.spawn("/bin/sleep", {"5"}, 80, 24));
+    char buf[64];
+    const ssize_t n = pty.read_bytes(buf, sizeof(buf));
+    assert(n == 0);
+    assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    assert(pty.is_running());
+    pty.terminate();
+    std::cout << "[PASS] test_pty_eagain_distinct_from_exit\n";
+}
+
 int main() {
     test_scrollback_resize_no_hang();
+    test_dirty_rects_bounded();
+    test_pty_eagain_distinct_from_exit();
     return 0;
 }

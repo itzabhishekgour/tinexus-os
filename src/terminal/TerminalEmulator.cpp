@@ -210,6 +210,7 @@ void TerminalEmulator::get_cursor_pos(int& row, int& col) const {
 void TerminalEmulator::mark_all_dirty() {
     VTermPos size;
     vterm_get_size(m_vterm, &size.row, &size.col);
+    m_dirty_rects.clear();
     m_dirty_rects.push_back({0, size.row, 0, size.col});
     if (on_damage) on_damage();
 }
@@ -238,7 +239,14 @@ void TerminalEmulator::reset_scroll() noexcept {
 
 int TerminalEmulator::damage_cb(VTermRect rect, void* user) {
     auto* emulator = static_cast<TerminalEmulator*>(user);
-    emulator->m_dirty_rects.push_back(rect);
+    if (emulator->m_dirty_rects.size() >= MAX_DIRTY_RECTS) {
+        VTermPos size{};
+        vterm_get_size(emulator->m_vterm, &size.row, &size.col);
+        emulator->m_dirty_rects.clear();
+        emulator->m_dirty_rects.push_back({0, size.row, 0, size.col});
+    } else {
+        emulator->m_dirty_rects.push_back(rect);
+    }
     if (emulator->on_damage) {
         emulator->on_damage();
     }
@@ -247,9 +255,16 @@ int TerminalEmulator::damage_cb(VTermRect rect, void* user) {
 
 int TerminalEmulator::moverect_cb(VTermRect dest, VTermRect src, void* user) {
     auto* emulator = static_cast<TerminalEmulator*>(user);
-    // Since we don't have a fast blit in txui, we just mark both regions dirty
-    emulator->m_dirty_rects.push_back(dest);
-    emulator->m_dirty_rects.push_back(src);
+    // Since we don't have a fast blit, coalesce once dirty rect queue hits cap.
+    if (emulator->m_dirty_rects.size() + 2 > MAX_DIRTY_RECTS) {
+        VTermPos size{};
+        vterm_get_size(emulator->m_vterm, &size.row, &size.col);
+        emulator->m_dirty_rects.clear();
+        emulator->m_dirty_rects.push_back({0, size.row, 0, size.col});
+    } else {
+        emulator->m_dirty_rects.push_back(dest);
+        emulator->m_dirty_rects.push_back(src);
+    }
     if (emulator->on_damage) {
         emulator->on_damage();
     }
