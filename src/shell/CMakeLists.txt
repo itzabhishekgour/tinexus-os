@@ -187,6 +187,21 @@ if(Qt6Test_FOUND)
     set_target_properties(test-aurahub-gaps PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME shell-aurahub-gaps COMMAND test-aurahub-gaps "${CMAKE_SOURCE_DIR}")
+
+    add_executable(test-power-dialog-cancel
+        test_power_dialog_cancel.cpp
+    )
+    target_link_libraries(test-power-dialog-cancel PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::Test
+        tinexus_warnings
+    )
+    set_target_properties(test-power-dialog-cancel PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME shell-power-dialog-cancel COMMAND test-power-dialog-cancel "${CMAKE_SOURCE_DIR}")
 endif()
 
 # ── Live Functional Verification Test ─────────────────────────────────────────
