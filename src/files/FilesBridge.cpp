@@ -2027,7 +2027,7 @@ bool FilesBridge::createNewFolder(const QString& folderName) {
 
     QDir dir(m_currentPath);
     const QString target = dir.filePath(cleanName);
-    if (QFileInfo::exists(target)) {
+    if (QFileInfo::exists(target) || QFileInfo(target).isSymLink()) {
         if (cleanName == QStringLiteral("Untitled Folder") || cleanName == QStringLiteral("New Folder")) {
             auto res = FileOperations::create_folder(m_currentPath.toStdString(), cleanName.toStdString());
             if (!res.success) {
@@ -2128,6 +2128,16 @@ bool FilesBridge::renameItem(const QString& oldPath, const QString& newName) {
     return renameItemInternal(oldPath, newName, true);
 }
 
+static bool isDirectTrashFile(const std::filesystem::path& target) {
+    const std::filesystem::path trashDir = TrashManager::instance().get_trash_dir();
+    if (trashDir.empty() || target.parent_path().empty()) return false;
+    std::error_code ec1;
+    std::error_code ec2;
+    const auto canonTrashFiles = std::filesystem::weakly_canonical(trashDir / "files", ec1);
+    const auto canonParent = std::filesystem::weakly_canonical(target.parent_path(), ec2);
+    return !ec1 && !ec2 && canonParent == canonTrashFiles;
+}
+
 bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
     if (path.isEmpty()) return false;
     bool ok = false;
@@ -2142,12 +2152,12 @@ bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
         }
         std::error_code ec;
         std::filesystem::path target(path.toStdString());
+        const bool directTrashEntry = isDirectTrashFile(target);
         std::filesystem::remove_all(target, ec);
         ok = !ec;
         if (!ok) {
             setOperationError(QStringLiteral("Failed to delete item permanently: %1").arg(QString::fromStdString(ec.message())));
-        }
-        if (inTrash) {
+        } else if (directTrashEntry) {
             std::error_code infoEc;
             std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
             std::filesystem::remove(infoFile, infoEc);
@@ -2202,12 +2212,12 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
         if (permanent) {
             std::error_code ec;
             std::filesystem::path target(p.toStdString());
+            const bool directTrashEntry = isDirectTrashFile(target);
             std::filesystem::remove_all(target, ec);
             if (ec) {
                 allOk = false;
                 if (firstError.isEmpty()) firstError = QString::fromStdString(ec.message());
-            }
-            if (inTrash) {
+            } else if (directTrashEntry) {
                 std::error_code infoEc;
                 std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
                 std::filesystem::remove(infoFile, infoEc);
@@ -2246,7 +2256,6 @@ bool FilesBridge::deletePathsPermanently(const QStringList& paths, bool confirme
         setOperationError(QStringLiteral("Confirmation required to delete items permanently."));
         return false;
     }
-    const bool inTrash = isInTrash();
     bool allOk = true;
     QString firstError;
     bool selectionChanged = false;
@@ -2254,13 +2263,14 @@ bool FilesBridge::deletePathsPermanently(const QStringList& paths, bool confirme
         if (p.isEmpty()) continue;
         std::error_code ec;
         std::filesystem::path target(p.toStdString());
+        const bool directTrashEntry = isDirectTrashFile(target);
         std::filesystem::remove_all(target, ec);
         if (ec) {
             allOk = false;
             if (firstError.isEmpty()) firstError = QString::fromStdString(ec.message());
             continue;
         }
-        if (inTrash) {
+        if (directTrashEntry) {
             std::error_code infoEc;
             std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
             std::filesystem::remove(infoFile, infoEc);
@@ -2554,8 +2564,9 @@ bool FilesBridge::performDropPaths(const QStringList& sourcePaths, const QString
         if (canFastMove) {
             for (const QString& rawSrc : sourcePaths) {
                 const QFileInfo sfi(QDir::cleanPath(rawSrc));
+                const QString dstCandidate = QDir(cleanTarget).filePath(sfi.fileName());
                 if (!areSameVolume(sfi.absolutePath(), cleanTarget) ||
-                    QFileInfo::exists(QDir(cleanTarget).filePath(sfi.fileName()))) {
+                    QFileInfo::exists(dstCandidate) || QFileInfo(dstCandidate).isSymLink()) {
                     canFastMove = false;
                     break;
                 }
@@ -2974,10 +2985,12 @@ void FilesBridge::setApplyToAll(bool val) {
 }
 
 void FilesBridge::resolveConflict(int resolution, bool applyToAll) {
+    bool emitApplyReset = false;
     {
         std::lock_guard<std::mutex> lock(m_conflictMutex);
         m_chosenResolution = static_cast<ConflictResolution>(resolution);
-        if (applyToAll) {
+        const bool isTypeMismatch = m_conflictDetails.value(QStringLiteral("isTypeMismatch")).toBool();
+        if (applyToAll && !(isTypeMismatch && m_chosenResolution == ConflictResolution::Replace)) {
             if (m_chosenResolution == ConflictResolution::Skip) {
                 m_batchConflictPolicy = BatchConflictPolicy::SkipAll;
             } else if (m_chosenResolution == ConflictResolution::Replace) {
@@ -2986,8 +2999,15 @@ void FilesBridge::resolveConflict(int resolution, bool applyToAll) {
                 m_batchConflictPolicy = BatchConflictPolicy::KeepBothAll;
             }
         }
+        if (m_applyToAll) {
+            m_applyToAll = false;
+            emitApplyReset = true;
+        }
         m_conflictResolved = true;
         m_conflictCv.notify_all();
+    }
+    if (emitApplyReset) {
+        emit applyToAllChanged();
     }
     m_conflictDialogVisible = false;
     emit conflictDialogVisibleChanged();
@@ -3030,16 +3050,21 @@ bool FilesBridge::pasteItem(const QString& targetDir) {
     }
 
     QString destDir = targetDir.isEmpty() ? m_currentPath : targetDir;
+    const QString cleanDest = QDir::cleanPath(destDir);
     std::vector<std::filesystem::path> srcPaths;
     for (const auto& cp : m_clipboardPaths) {
         QFileInfo srcInfo(cp);
-        if (srcInfo.exists()) {
-            srcPaths.push_back(srcInfo.absoluteFilePath().toStdString());
+        if (!srcInfo.exists() && !srcInfo.isSymLink()) continue;
+        const QString cleanSrc = QDir::cleanPath(srcInfo.absoluteFilePath());
+        if (srcInfo.isDir() && !srcInfo.isSymLink() && isPathOrDescendant(cleanDest, cleanSrc)) {
+            setOperationError(QStringLiteral("Cannot move or copy a folder into itself or one of its subfolders."));
+            return false;
         }
+        srcPaths.push_back(cleanSrc.toStdString());
     }
     if (srcPaths.empty()) return false;
 
-    const std::filesystem::path destDirFs = destDir.toStdString();
+    const std::filesystem::path destDirFs = cleanDest.toStdString();
     const bool isCut = m_clipboardIsCut;
     const QString opTitle = isCut
         ? (srcPaths.size() > 1 ? QStringLiteral("Moving %1 items...").arg(srcPaths.size()) : QStringLiteral("Moving item..."))
@@ -3064,12 +3089,19 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
         return false;
     }
 
+    bool emitApplyReset = false;
     {
         std::lock_guard<std::mutex> lock(m_conflictMutex);
         m_batchConflictPolicy = BatchConflictPolicy::AskEach;
         m_conflictResolved = false;
         m_conflictDialogVisible = false;
-        m_applyToAll = false;
+        if (m_applyToAll) {
+            m_applyToAll = false;
+            emitApplyReset = true;
+        }
+    }
+    if (emitApplyReset) {
+        emit applyToAllChanged();
     }
 
     m_isOperating = true;
@@ -3114,11 +3146,11 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
         auto conflict_cb = [this](const ConflictInfo& info, std::stop_token token) -> ConflictResolution {
             std::unique_lock<std::mutex> lock(m_conflictMutex);
 
-            // Fast-path for batch policy
+            // Fast-path for batch policy (never silently replace on type mismatch)
             if (m_batchConflictPolicy == BatchConflictPolicy::SkipAll) {
                 return ConflictResolution::Skip;
             }
-            if (m_batchConflictPolicy == BatchConflictPolicy::ReplaceAll) {
+            if (m_batchConflictPolicy == BatchConflictPolicy::ReplaceAll && !info.is_type_mismatch) {
                 return ConflictResolution::Replace;
             }
             if (m_batchConflictPolicy == BatchConflictPolicy::KeepBothAll) {
@@ -3450,16 +3482,26 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         bool ok = false;
         QString errMsg;
 
+        QStringList safeNames;
+        safeNames.reserve(relNames.size());
+        for (const QString& n : relNames) {
+            if (n.startsWith(QLatin1Char('-')) || n.startsWith(QLatin1Char('@'))) {
+                safeNames.append(QStringLiteral("./") + n);
+            } else {
+                safeNames.append(n);
+            }
+        }
+
         QString exe = resolveExe({"zip"});
         QStringList args;
         if (!exe.isEmpty()) {
-            args = {QStringLiteral("-r"), QStringLiteral("-q"), destZip};
-            args.append(relNames);
+            args = {QStringLiteral("-r"), QStringLiteral("-q"), destZip, QStringLiteral("--")};
+            args.append(safeNames);
         } else {
             exe = resolveExe({"7z", "7zz"});
             if (!exe.isEmpty()) {
-                args = {QStringLiteral("a"), QStringLiteral("-tzip"), QStringLiteral("-y"), destZip};
-                args.append(relNames);
+                args = {QStringLiteral("a"), QStringLiteral("-tzip"), QStringLiteral("-y"), destZip, QStringLiteral("--")};
+                args.append(safeNames);
             }
         }
 
@@ -3516,7 +3558,7 @@ QVariantList FilesBridge::getFolderContents(const QString& folderPath) {
     QDir dir(folderPath);
     if (!dir.exists()) return list;
 
-    QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot;
+    QDir::Filters filters = QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot;
     if (m_showHiddenFiles) filters |= QDir::Hidden;
     const QFileInfoList entries = dir.entryInfoList(filters, QDir::NoSort);
     std::vector<FileEntryRecord> recs;
@@ -3535,7 +3577,7 @@ QVariantList FilesBridge::getFolderContents(const QString& folderPath) {
 QVariantMap FilesBridge::getFileDetails(const QString& path) {
     QVariantMap map;
     QFileInfo fi(path);
-    if (!fi.exists()) {
+    if (!fi.exists() && !fi.isSymLink()) {
         map[QStringLiteral("name")] = QStringLiteral("No selection");
         map[QStringLiteral("path")] = QString();
         map[QStringLiteral("isDir")] = false;
@@ -4443,7 +4485,7 @@ void FilesBridge::onInotifyEvent() {
                     break;
                 }
             }
-            if (!alreadyExists && fi.exists()) {
+            if (!alreadyExists && (fi.exists() || fi.isSymLink())) {
                 m_dirEntries.push_back(buildEntryRecord(fi));
                 modifiedList = true;
             }
@@ -4466,7 +4508,7 @@ void FilesBridge::onInotifyEvent() {
         } else if ((event->mask & IN_MODIFY) || (event->mask & IN_ATTRIB)) {
             for (size_t i = 0; i < m_dirEntries.size(); ++i) {
                 if (m_dirEntries[i].name == name) {
-                    if (fi.exists()) {
+                    if (fi.exists() || fi.isSymLink()) {
                         m_dirEntries[i] = buildEntryRecord(fi);
                         if (!m_isSearching) {
                             const int modelRow = m_fileModel.indexOfPath(m_dirEntries[i].path);
