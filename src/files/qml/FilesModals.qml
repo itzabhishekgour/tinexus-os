@@ -573,7 +573,10 @@ Item {
                         Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
                         MouseArea {
                             id: cdCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: appWin.confirmDestroyVisible = false
+                            onClicked: {
+                                appWin.confirmDestroyPaths = [];
+                                appWin.confirmDestroyVisible = false;
+                            }
                         }
                     }
 
@@ -593,6 +596,8 @@ Item {
                             onClicked: {
                                 var mode = appWin.confirmDestroyMode;
                                 var tgt = appWin.confirmDestroyTarget;
+                                var pathsSnapshot = appWin.confirmDestroyPaths.slice();
+                                appWin.confirmDestroyPaths = [];
                                 appWin.confirmDestroyVisible = false;
                                 if (typeof bridge === "undefined") return;
                                 if (mode === "empty_trash") {
@@ -600,7 +605,7 @@ Item {
                                 } else if (mode === "perm_single") {
                                     bridge.deleteItem(tgt, true);
                                 } else if (mode === "perm_selected") {
-                                    bridge.deleteSelected(true);
+                                    bridge.deletePathsPermanently(pathsSnapshot, true);
                                 }
                             }
                         }
@@ -1207,7 +1212,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(0, bridge.applyToAll); // 0 = Skip
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(0, isTM ? false : bridge.applyToAll); // 0 = Skip
                                 }
                             }
                         }
@@ -1237,7 +1243,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(2, bridge.applyToAll); // 2 = KeepBoth
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(2, isTM ? false : bridge.applyToAll); // 2 = KeepBoth
                                 }
                             }
                         }
@@ -1267,7 +1274,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(1, bridge.applyToAll); // 1 = Replace
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(1, isTM ? false : bridge.applyToAll); // 1 = Replace
                                 }
                             }
                         }

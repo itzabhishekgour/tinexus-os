@@ -96,6 +96,7 @@ Window {
                                         (typeof bridge !== "undefined" && bridge.conflictDialogVisible)
     property string confirmDestroyMode: "" // "empty_trash" | "perm_single" | "perm_selected"
     property string confirmDestroyTarget: ""
+    property var confirmDestroyPaths: []
     property string confirmDestroyTitle: ""
     property string confirmDestroyBody: ""
     property string confirmDestroyButtonLabel: "Delete Permanently"
@@ -104,6 +105,7 @@ Window {
         var count = (typeof bridge !== "undefined") ? bridge.itemCount : 0;
         rootWindow.confirmDestroyMode = "empty_trash";
         rootWindow.confirmDestroyTarget = "";
+        rootWindow.confirmDestroyPaths = [];
         rootWindow.confirmDestroyTitle = "Empty Trash?";
         rootWindow.confirmDestroyBody = count > 0
             ? ("All " + count + " item" + (count === 1 ? "" : "s") + " in the Trash will be permanently deleted. This action cannot be undone.")
@@ -117,6 +119,7 @@ Window {
         var baseName = path.split("/").pop();
         rootWindow.confirmDestroyMode = "perm_single";
         rootWindow.confirmDestroyTarget = path;
+        rootWindow.confirmDestroyPaths = [path];
         rootWindow.confirmDestroyTitle = "Delete \"" + baseName + "\" Permanently?";
         rootWindow.confirmDestroyBody = "This item will be permanently removed from disk. This action cannot be undone.";
         rootWindow.confirmDestroyButtonLabel = "Delete Permanently";
@@ -125,16 +128,18 @@ Window {
 
     function requestPermanentDeleteSelected() {
         if (typeof bridge === "undefined") return;
-        var count = bridge.selectedCount;
+        var snapshot = bridge.selectedPaths ? bridge.selectedPaths.slice() : [];
+        var count = snapshot.length;
         if (count <= 0) return;
-        if (count === 1 && bridge.selectedPath !== "") {
-            requestPermanentDeleteSingle(bridge.selectedPath);
+        if (count === 1 && snapshot[0] !== "") {
+            requestPermanentDeleteSingle(snapshot[0]);
             return;
         }
         rootWindow.confirmDestroyMode = "perm_selected";
         rootWindow.confirmDestroyTarget = "";
+        rootWindow.confirmDestroyPaths = snapshot;
         rootWindow.confirmDestroyTitle = "Delete " + count + " Items Permanently?";
-        rootWindow.confirmDestroyBody = "All " + count + " selected items in the Trash will be permanently removed from disk. This action cannot be undone.";
+        rootWindow.confirmDestroyBody = "All " + count + " selected items will be permanently removed from disk. This action cannot be undone.";
         rootWindow.confirmDestroyButtonLabel = "Delete Permanently";
         rootWindow.confirmDestroyVisible = true;
     }
@@ -520,6 +525,7 @@ Window {
     }
     Shortcut {
         sequence: "Ctrl+T"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.createTab();
@@ -529,6 +535,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+W"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.closeTab(bridge.activeTabIndex);
@@ -538,6 +545,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+Tab"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.tabCount > 1) {
                 bridge.switchTab((bridge.activeTabIndex + 1) % bridge.tabCount);
@@ -547,6 +555,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+Shift+Tab"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.tabCount > 1) {
                 bridge.switchTab((bridge.activeTabIndex - 1 + bridge.tabCount) % bridge.tabCount);
@@ -556,6 +565,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+Backtab"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.tabCount > 1) {
                 bridge.switchTab((bridge.activeTabIndex - 1 + bridge.tabCount) % bridge.tabCount);
@@ -563,15 +573,15 @@ Window {
         }
     }
 
-    Shortcut { sequence: "Alt+1"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 0) bridge.switchTab(0); }
-    Shortcut { sequence: "Alt+2"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 1) bridge.switchTab(1); }
-    Shortcut { sequence: "Alt+3"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 2) bridge.switchTab(2); }
-    Shortcut { sequence: "Alt+4"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 3) bridge.switchTab(3); }
-    Shortcut { sequence: "Alt+5"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 4) bridge.switchTab(4); }
-    Shortcut { sequence: "Alt+6"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 5) bridge.switchTab(5); }
-    Shortcut { sequence: "Alt+7"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 6) bridge.switchTab(6); }
-    Shortcut { sequence: "Alt+8"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 7) bridge.switchTab(7); }
-    Shortcut { sequence: "Alt+9"; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 8) bridge.switchTab(8); }
+    Shortcut { sequence: "Alt+1"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 0) bridge.switchTab(0); }
+    Shortcut { sequence: "Alt+2"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 1) bridge.switchTab(1); }
+    Shortcut { sequence: "Alt+3"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 2) bridge.switchTab(2); }
+    Shortcut { sequence: "Alt+4"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 3) bridge.switchTab(3); }
+    Shortcut { sequence: "Alt+5"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 4) bridge.switchTab(4); }
+    Shortcut { sequence: "Alt+6"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 5) bridge.switchTab(5); }
+    Shortcut { sequence: "Alt+7"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 6) bridge.switchTab(6); }
+    Shortcut { sequence: "Alt+8"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 7) bridge.switchTab(7); }
+    Shortcut { sequence: "Alt+9"; enabled: !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined" && bridge.tabCount > 8) bridge.switchTab(8); }
 
     // Files Keyboard Shortcuts: Direct execution via existing bridge methods
     readonly property bool isInputFocused: toolbarBar.addressInput.activeFocus ||
@@ -582,7 +592,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+A"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.selectAll();
         }
@@ -590,7 +600,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+C"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.copySelected();
         }
@@ -598,7 +608,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+X"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.cutSelected();
         }
@@ -606,7 +616,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+V"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.pasteItem();
         }
@@ -614,7 +624,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+Z"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.canUndo
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.canUndo
         onActivated: {
             if (typeof bridge !== "undefined") bridge.undoLastAction();
         }
@@ -622,7 +632,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+D"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount > 0 && !bridge.isInTrash
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount > 0 && !bridge.isInTrash
         onActivated: {
             if (typeof bridge !== "undefined") bridge.duplicateSelected();
         }
@@ -630,7 +640,7 @@ Window {
 
     Shortcut {
         sequence: "Delete"
-        enabled: !rootWindow.isInputFocused && !rootWindow.confirmDestroyVisible
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 if (bridge.isInTrash) {
@@ -644,7 +654,7 @@ Window {
 
     Shortcut {
         sequence: "Shift+Delete"
-        enabled: !rootWindow.isInputFocused && !rootWindow.confirmDestroyVisible && typeof bridge !== "undefined" && bridge.selectedCount > 0
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount > 0
         onActivated: {
             rootWindow.requestPermanentDeleteSelected();
         }
@@ -652,7 +662,7 @@ Window {
 
     Shortcut {
         sequence: "F2"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1 && !bridge.isInTrash
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1 && !bridge.isInTrash
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.selectedPath !== "") {
                 bridge.beginInlineRename(bridge.selectedPath);
@@ -662,7 +672,7 @@ Window {
 
     Shortcut {
         sequence: "Return"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.selectedPath !== "") {
                 var details = bridge.selectedItemDetails;
@@ -673,7 +683,7 @@ Window {
 
     Shortcut {
         sequence: "Enter"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
         onActivated: {
             if (typeof bridge !== "undefined" && bridge.selectedPath !== "") {
                 var details = bridge.selectedItemDetails;
@@ -684,7 +694,7 @@ Window {
 
     Shortcut {
         sequence: "Backspace"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.goUp();
         }
@@ -692,7 +702,7 @@ Window {
 
     Shortcut {
         sequence: "Alt+Up"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.goUp();
         }
@@ -700,7 +710,7 @@ Window {
 
     Shortcut {
         sequence: "Alt+Left"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.goBack();
         }
@@ -708,16 +718,13 @@ Window {
 
     Shortcut {
         sequence: "Alt+Right"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") bridge.goForward();
         }
     }
 
-    readonly property bool allowNavArrows: !rootWindow.isInputFocused && !rootWindow.contextMenuVisible &&
-                                           !rootWindow.quickLookVisible && !rootWindow.getInfoVisible &&
-                                           !rootWindow.newFolderDialogVisible && !rootWindow.renameDialogVisible &&
-                                           !rootWindow.openWithDialogVisible
+    readonly property bool allowNavArrows: !rootWindow.isInputFocused && !rootWindow.contextMenuVisible && !rootWindow.isModalOpen
     Shortcut { sequence: "Up"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, -1, false) }
     Shortcut { sequence: "Down"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(0, 1, false) }
     Shortcut { sequence: "Left"; enabled: rootWindow.allowNavArrows; onActivated: rootWindow.moveKeyboardSelection(-1, 0, false) }
