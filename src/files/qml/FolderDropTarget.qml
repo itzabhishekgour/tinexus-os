@@ -59,6 +59,20 @@ DropArea {
             springTimer.stop();
             return false;
         }
+        // Dragging a desktop folder around the desktop passes over its own tile first;
+        // ignore self-hover silently so it never flashes red or blocks repositioning.
+        if (appWin && typeof appWin.isDesktopOriginDrag === "function" &&
+            appWin.isDesktopOriginDrag(dragObj) && paths.indexOf(targetPath) >= 0) {
+            dragObj.accepted = false;
+            activeDragHover = false;
+            dropAllowed = false;
+            springArmed = false;
+            springTimer.stop();
+            if (appWin.dndHoverTarget === targetPath) {
+                appWin.clearDndHover();
+            }
+            return false;
+        }
         var allowed = bridge.canDropPaths(paths, targetPath, -1);
         activeDragHover = true;
         dropAllowed = allowed;

@@ -6,6 +6,7 @@
 #include "DesktopLayoutStore.hpp"
 #include "FileIconProvider.hpp"
 #include "FilesBridge.hpp"
+#include <files/trash_manager.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -351,6 +352,32 @@ int main(int argc, char* argv[]) {
         CHECK_TRUE(bridge.commitInlineRename(QStringLiteral("")));
         CHECK_TRUE(bridge.operationError().isEmpty());
         CHECK_TRUE(QFileInfo::exists(nfPath));
+    }
+
+    // Permanent delete outside Trash must actually remove the item, NOT trash it and NOT push Undo
+    {
+        const QString permFile = desktopDir + QStringLiteral("/perm_delete_me.txt");
+        CHECK_TRUE(writeFile(permFile, "gone"));
+        bridge.refresh();
+        const QString trashFilesDir = QDir::cleanPath(
+            QString::fromStdString((TrashManager::instance().get_trash_dir() / "files").string()));
+        const int undoBefore = bridge.canUndo() ? 1 : 0;
+        const qsizetype trashBefore = QDir(trashFilesDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size();
+        bridge.selectItem(permFile);
+        CHECK_TRUE(bridge.deleteSelected(true));
+        CHECK_TRUE(!QFileInfo::exists(permFile));
+        const qsizetype trashAfter = QDir(trashFilesDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size();
+        CHECK_TRUE(trashAfter == trashBefore);
+        if (undoBefore == 0) {
+            CHECK_TRUE(!bridge.canUndo());
+        }
+        // Single-item deleteItem(path, true) outside Trash must also permanently delete
+        const QString permSingle = desktopDir + QStringLiteral("/perm_single.txt");
+        CHECK_TRUE(writeFile(permSingle, "gone2"));
+        bridge.refresh();
+        CHECK_TRUE(bridge.deleteItem(permSingle, true));
+        CHECK_TRUE(!QFileInfo::exists(permSingle));
+        CHECK_TRUE(QDir(trashFilesDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size() == trashBefore);
     }
 
     // Live inotify detection on ~/Desktop

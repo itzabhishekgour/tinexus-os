@@ -3,6 +3,7 @@
 // InlineRenameField.qml — Shared Inline Rename TextInput Overlay
 // ============================================================================
 import QtQuick
+import QtQuick.Window
 
 Rectangle {
     id: renameBox
@@ -98,6 +99,15 @@ Rectangle {
         }
         onActiveFocusChanged: {
             if (!activeFocus && renameBox.visible && !renameBox.cancelled) {
+                renameBox.commitOrCancel(true);
+            }
+        }
+    }
+
+    Connections {
+        target: renameBox.Window.window
+        function onActiveChanged() {
+            if (target && !target.active && renameBox.visible && !renameBox.cancelled) {
                 renameBox.commitOrCancel(true);
             }
         }

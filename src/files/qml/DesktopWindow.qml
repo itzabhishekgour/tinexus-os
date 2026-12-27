@@ -122,6 +122,12 @@ Window {
         return "";
     }
 
+    function isDesktopOriginDrag(dragObj) {
+        if (!dragObj || typeof dragObj.getDataAsString !== "function") return false;
+        var meta = dragObj.getDataAsString("application/x-tinexus-desktop-drag");
+        return Boolean(meta && meta.indexOf(",") >= 0);
+    }
+
     function extractDropPaths(dragObj) {
         if (!dragObj || typeof bridge === "undefined") return [];
         if (dragObj.hasUrls && dragObj.urls && dragObj.urls.length > 0) {
@@ -375,11 +381,6 @@ Window {
             id: desktopBgDrop
             anchors.fill: parent
             z: 1
-            function isDesktopOriginDrag(dragObj) {
-                if (!dragObj || typeof dragObj.getDataAsString !== "function") return false;
-                var meta = dragObj.getDataAsString("application/x-tinexus-desktop-drag");
-                return Boolean(meta && meta.indexOf(",") >= 0);
-            }
             function evaluateHover(drag) {
                 if (typeof bridge === "undefined") { drag.accepted = false; return false; }
                 var paths = desktopWin.extractDropPaths(drag);
@@ -388,7 +389,7 @@ Window {
                     desktopWin.clearDndHover();
                     return false;
                 }
-                if (isDesktopOriginDrag(drag)) {
+                if (desktopWin.isDesktopOriginDrag(drag)) {
                     desktopWin.clearDndHover();
                     drag.accepted = true;
                     return true;
@@ -407,7 +408,7 @@ Window {
                 var paths = desktopWin.extractDropPaths(drop);
                 desktopWin.clearDndHover();
                 if (typeof bridge === "undefined" || !paths || paths.length === 0) return;
-                if (isDesktopOriginDrag(drop)) {
+                if (desktopWin.isDesktopOriginDrag(drop)) {
                     var parts = drop.getDataAsString("application/x-tinexus-desktop-drag").split(",");
                     if (parts.length === 2) {
                         var ox = parseInt(parts[0], 10);
@@ -1049,98 +1050,146 @@ Window {
         cardHeight: Math.min(360, destroyCol.implicitHeight + 32)
         cardRadius: 12
         cardColor: desktopWin.modalBg
-        cardBorderColor: Qt.rgba(desktopWin.errorColor.r, desktopWin.errorColor.g, desktopWin.errorColor.b, 0.55)
+        cardBorderColor: desktopWin.borderSubtle
         scrimOpacity: 0.58
+        initialFocusItem: destroyKeyScope
         onCloseRequested: desktopWin.confirmDestroyVisible = false
 
-        ColumnLayout {
-            id: destroyCol
+        property int focusedBtn: 0 // 0 = Cancel (safe default), 1 = Delete Permanently
+
+        onOpenChanged: {
+            if (open) {
+                focusedBtn = 0;
+                Qt.callLater(function() {
+                    if (desktopConfirmDestroyModal.open) destroyKeyScope.forceActiveFocus();
+                });
+            }
+        }
+
+        FocusScope {
+            id: destroyKeyScope
             anchors.fill: parent
-            anchors.margins: 16
-            spacing: 10
+            focus: desktopConfirmDestroyModal.open
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Rectangle {
-                    Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: 12
-                    color: Qt.rgba(desktopWin.errorColor.r, desktopWin.errorColor.g, desktopWin.errorColor.b, 0.18)
-                    Text { anchors.centerIn: parent; text: "!"; color: desktopWin.errorColor; font.pixelSize: 14; font.bold: true }
+            Keys.onPressed: function(event) {
+                if (!desktopConfirmDestroyModal.open) return;
+                if (event.key === Qt.Key_Left || event.key === Qt.Key_Right ||
+                    event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    desktopConfirmDestroyModal.focusedBtn = desktopConfirmDestroyModal.focusedBtn === 0 ? 1 : 0;
+                    event.accepted = true;
+                    return;
                 }
-                Text {
-                    text: desktopWin.confirmDestroyPaths.length === 1
-                          ? "Delete Item Permanently?"
-                          : ("Delete " + desktopWin.confirmDestroyPaths.length + " Items Permanently?")
-                    color: desktopWin.errorColor
-                    font.family: "Inter"
-                    font.pixelSize: 14
-                    font.bold: true
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    if (desktopConfirmDestroyModal.focusedBtn === 1) {
+                        desktopWin.confirmDestroyVisible = false;
+                        if (typeof bridge !== "undefined") bridge.deleteSelected(true);
+                    } else {
+                        desktopWin.confirmDestroyVisible = false;
+                    }
+                    event.accepted = true;
+                    return;
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                text: "These items will be removed immediately and cannot be recovered from Trash:"
-                color: desktopWin.textSecondary
-                font.family: "Inter"
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
-            }
+            ColumnLayout {
+                id: destroyCol
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 10
 
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(140, Math.max(36, desktopWin.confirmDestroyPaths.length * 22 + 12))
-                radius: 8
-                color: desktopWin.inputBg
-                border.color: desktopWin.borderSubtle
-                border.width: 1
-                clip: true
-
-                ListView {
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    model: desktopWin.confirmDestroyPaths
-                    spacing: 2
-                    clip: true
-                    delegate: Text {
-                        required property string modelData
-                        width: ListView.view.width
-                        height: 20
-                        verticalAlignment: Text.AlignVCenter
-                        text: "• " + modelData.split("/").pop()
-                        textFormat: Text.PlainText
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Rectangle {
+                        Layout.preferredWidth: 24; Layout.preferredHeight: 24; radius: 12
+                        color: Qt.rgba(desktopWin.errorColor.r, desktopWin.errorColor.g, desktopWin.errorColor.b, 0.16)
+                        Text { anchors.centerIn: parent; text: "!"; color: desktopWin.errorColor; font.pixelSize: 14; font.bold: true }
+                    }
+                    Text {
+                        text: desktopWin.confirmDestroyPaths.length === 1
+                              ? "Delete Item Permanently?"
+                              : ("Delete " + desktopWin.confirmDestroyPaths.length + " Items Permanently?")
                         color: desktopWin.textPrimary
                         font.family: "Inter"
-                        font.pixelSize: 12
-                        elide: Text.ElideMiddle
+                        font.pixelSize: 14
+                        font.bold: true
                     }
                 }
-            }
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Item { Layout.fillWidth: true }
-
-                Rectangle {
-                    Layout.preferredWidth: 82; Layout.preferredHeight: 30; radius: 7
-                    color: delCancelMouse.containsMouse ? desktopWin.hoverBg : "transparent"
-                    border.color: desktopWin.borderSubtle; border.width: 1
-                    Text { anchors.centerIn: parent; text: "Cancel"; color: desktopWin.textPrimary; font.family: "Inter"; font.pixelSize: 12 }
-                    MouseArea { id: delCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: desktopWin.confirmDestroyVisible = false }
+                Text {
+                    Layout.fillWidth: true
+                    text: "These items will be removed immediately and cannot be recovered from Trash:"
+                    color: desktopWin.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
                 }
+
                 Rectangle {
-                    Layout.preferredWidth: 146; Layout.preferredHeight: 30; radius: 7
-                    color: delConfirmMouse.pressed ? Qt.darker(desktopWin.errorColor, 1.15) : desktopWin.errorColor
-                    Text { anchors.centerIn: parent; text: "Delete Permanently"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.DemiBold }
-                    MouseArea {
-                        id: delConfirmMouse
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(140, Math.max(36, desktopWin.confirmDestroyPaths.length * 22 + 12))
+                    radius: 8
+                    color: desktopWin.inputBg
+                    border.color: desktopWin.borderSubtle
+                    border.width: 1
+                    clip: true
+
+                    ListView {
                         anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            desktopWin.confirmDestroyVisible = false;
-                            if (typeof bridge !== "undefined") bridge.deleteSelected(true);
+                        anchors.margins: 6
+                        model: desktopWin.confirmDestroyPaths
+                        spacing: 2
+                        clip: true
+                        delegate: Text {
+                            required property string modelData
+                            width: ListView.view.width
+                            height: 20
+                            verticalAlignment: Text.AlignVCenter
+                            text: "• " + modelData.split("/").pop()
+                            textFormat: Text.PlainText
+                            color: desktopWin.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            elide: Text.ElideMiddle
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Item { Layout.fillWidth: true }
+
+                    Rectangle {
+                        Layout.preferredWidth: 82; Layout.preferredHeight: 30; radius: 7
+                        color: (delCancelMouse.containsMouse || desktopConfirmDestroyModal.focusedBtn === 0)
+                               ? desktopWin.hoverBg : "transparent"
+                        border.color: desktopConfirmDestroyModal.focusedBtn === 0
+                                      ? desktopWin.accentColor : desktopWin.borderSubtle
+                        border.width: desktopConfirmDestroyModal.focusedBtn === 0 ? 2 : 1
+                        Text { anchors.centerIn: parent; text: "Cancel"; color: desktopWin.textPrimary; font.family: "Inter"; font.pixelSize: 12; font.weight: desktopConfirmDestroyModal.focusedBtn === 0 ? Font.Medium : Font.Normal }
+                        MouseArea {
+                            id: delCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onEntered: desktopConfirmDestroyModal.focusedBtn = 0
+                            onClicked: desktopWin.confirmDestroyVisible = false
+                        }
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: 146; Layout.preferredHeight: 30; radius: 7
+                        color: delConfirmMouse.pressed ? Qt.darker(desktopWin.errorColor, 1.15) : desktopWin.errorColor
+                        border.color: desktopConfirmDestroyModal.focusedBtn === 1 ? "#FFFFFF" : "transparent"
+                        border.width: desktopConfirmDestroyModal.focusedBtn === 1 ? 2 : 0
+                        Text { anchors.centerIn: parent; text: "Delete Permanently"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                        MouseArea {
+                            id: delConfirmMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onEntered: desktopConfirmDestroyModal.focusedBtn = 1
+                            onClicked: {
+                                desktopWin.confirmDestroyVisible = false;
+                                if (typeof bridge !== "undefined") bridge.deleteSelected(true);
+                            }
                         }
                     }
                 }

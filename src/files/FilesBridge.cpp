@@ -2131,8 +2131,10 @@ bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
     if (path.isEmpty()) return false;
     bool ok = false;
     QString trashedName;
-    if (isInTrash()) {
-        if (!confirmedPermanent) {
+    const bool inTrash = isInTrash();
+    const bool permanent = confirmedPermanent || inTrash;
+    if (permanent) {
+        if (inTrash && !confirmedPermanent) {
             tinexus::log::warn("[files] Refusing unconfirmed permanent delete for '{}'", path.toStdString());
             setOperationError(QStringLiteral("Confirmation required to delete permanently."));
             return false;
@@ -2144,9 +2146,11 @@ bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
         if (!ok) {
             setOperationError(QStringLiteral("Failed to delete item permanently: %1").arg(QString::fromStdString(ec.message())));
         }
-        std::error_code infoEc;
-        std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
-        std::filesystem::remove(infoFile, infoEc);
+        if (inTrash) {
+            std::error_code infoEc;
+            std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
+            std::filesystem::remove(infoFile, infoEc);
+        }
     } else {
         auto res = FileOperations::trash_path(path.toStdString());
         ok = res.success;
@@ -2158,7 +2162,7 @@ bool FilesBridge::deleteItem(const QString& path, bool confirmedPermanent) {
         }
     }
     if (ok) {
-        if (!isInTrash() && !trashedName.isEmpty()) {
+        if (!permanent && !trashedName.isEmpty()) {
             UndoEntry u;
             u.kind = UndoEntry::Kind::Trash;
             u.label = QStringLiteral("Move \"%1\" to Trash").arg(QFileInfo(path).fileName());
@@ -2186,8 +2190,9 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
     bool allOk = true;
     QString firstError;
     QStringList trashedNames;
-    const bool permanent = isInTrash();
-    if (permanent && !confirmedPermanent) {
+    const bool inTrash = isInTrash();
+    const bool permanent = confirmedPermanent || inTrash;
+    if (inTrash && !confirmedPermanent) {
         tinexus::log::warn("[files] Refusing unconfirmed permanent batch delete ({} items)", toDelete.size());
         setOperationError(QStringLiteral("Confirmation required to delete items permanently."));
         return false;
@@ -2201,9 +2206,11 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
                 allOk = false;
                 if (firstError.isEmpty()) firstError = QString::fromStdString(ec.message());
             }
-            std::error_code infoEc;
-            std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
-            std::filesystem::remove(infoFile, infoEc);
+            if (inTrash) {
+                std::error_code infoEc;
+                std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
+                std::filesystem::remove(infoFile, infoEc);
+            }
         } else {
             auto res = FileOperations::trash_path(p.toStdString());
             if (!res.success) {
