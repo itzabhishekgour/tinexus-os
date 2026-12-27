@@ -138,6 +138,8 @@ public:
         bool     high_quality_filter{true};
         bool     force_opaque{false};
         bool     invert_y{false};
+        bool     is_solid_color{false};
+        float    solid_color[4]{0.0f, 0.0f, 0.0f, 1.0f}; // Premultiplied RGBA
     };
 
     // Runtime check for software GL rasterizers (llvmpipe, softpipe, swrast, swiftshader)

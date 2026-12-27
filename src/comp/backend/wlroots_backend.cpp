@@ -3005,12 +3005,14 @@ public:
         auto find_window_by_id = [&](uint64_t wid,
                                      struct wlr_surface*& out_root,
                                      struct wlr_scene_tree*& out_tree,
+                                     TinexusWindowFrame*& out_ssd_frame,
                                      int32_t& out_w,
                                      int32_t& out_h,
                                      int32_t& out_gx,
                                      int32_t& out_gy,
                                      bool& out_has_explicit_geom) -> bool {
             out_has_explicit_geom = false;
+            out_ssd_frame = nullptr;
             for (const auto& w : m_toplevels) {
                 if (reinterpret_cast<uint64_t>(w.get()) != wid) continue;
                 if (!w || w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
@@ -3029,8 +3031,13 @@ public:
                 const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
                 out_w = gw + (has_ssd ? 2 : 0);
                 out_h = gh + (has_ssd ? 30 : 0);
-                if (!has_ssd && w->toplevel->base->current.geometry.width > 0 &&
-                    w->toplevel->base->current.geometry.height > 0) {
+                if (has_ssd) {
+                    out_ssd_frame = w->frame;
+                    out_gx = 0;
+                    out_gy = 0;
+                    out_has_explicit_geom = (gw > 0 && gh > 0);
+                } else if (w->toplevel->base->current.geometry.width > 0 &&
+                           w->toplevel->base->current.geometry.height > 0) {
                     out_gx = w->toplevel->base->current.geometry.x;
                     out_gy = w->toplevel->base->current.geometry.y;
                     out_has_explicit_geom = true;
@@ -3050,6 +3057,7 @@ public:
                 const bool has_ssd = (xw->frame != nullptr && !xw->is_fullscreen);
                 out_w = gw + (has_ssd ? 2 : 0);
                 out_h = gh + (has_ssd ? 30 : 0);
+                out_ssd_frame = has_ssd ? xw->frame : nullptr;
                 out_gx = 0;
                 out_gy = 0;
                 out_has_explicit_geom = has_explicit;
@@ -3060,8 +3068,8 @@ public:
 
         std::vector<BlurManager::PreviewQuadItem> quads;
         std::vector<struct wlr_texture*> drawn_tex;
-        quads.reserve(slots.size() * 2);
-        drawn_tex.reserve(slots.size() * 2);
+        quads.reserve(slots.size() * 4);
+        drawn_tex.reserve(slots.size() * 4);
         bool any_drawn = false;
 
         for (const auto& slot : slots) {
@@ -3071,14 +3079,112 @@ public:
 
             struct wlr_surface* root_surface = nullptr;
             struct wlr_scene_tree* scene_tree = nullptr;
+            TinexusWindowFrame* ssd_frame = nullptr;
             int32_t win_w = 0, win_h = 0, gx = 0, gy = 0;
             bool has_explicit_geom = false;
-            if (!find_window_by_id(slot.window_id, root_surface, scene_tree, win_w, win_h, gx, gy, has_explicit_geom)) {
+            if (!find_window_by_id(slot.window_id, root_surface, scene_tree, ssd_frame, win_w, win_h, gx, gy, has_explicit_geom)) {
                 continue;
             }
 
             LiveCollectCtx ctx{};
-            if (scene_tree && scene_tree->node.enabled) {
+            auto push_scene_buffer_local = [&](struct wlr_scene_buffer* sb, int32_t lx, int32_t ly) {
+                if (!sb || !sb->node.enabled || !sb->buffer) return;
+                const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                if (dw <= 0 || dh <= 0) return;
+                LiveBufItem it{};
+                if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                    ss && ss->surface) {
+                    it.borrowed_tex = wlr_surface_get_texture(ss->surface);
+                }
+                it.buf = sb->buffer;
+                it.lx = lx;
+                it.ly = ly;
+                it.dw = dw;
+                it.dh = dh;
+                it.src_box = sb->src_box;
+                it.opacity = sb->opacity;
+                ctx.items.push_back(it);
+            };
+
+            if (ssd_frame) {
+                // Collect SSD chrome + client buffers explicitly, skipping shadow_tree so
+                // drop-shadow slices never bleed behind rounded corners or expand bounds.
+                push_scene_buffer_local(ssd_frame->corner_tl,
+                                        ssd_frame->corner_tl ? ssd_frame->corner_tl->node.x : 0,
+                                        ssd_frame->corner_tl ? ssd_frame->corner_tl->node.y : 0);
+                push_scene_buffer_local(ssd_frame->corner_tr,
+                                        ssd_frame->corner_tr ? ssd_frame->corner_tr->node.x : 0,
+                                        ssd_frame->corner_tr ? ssd_frame->corner_tr->node.y : 0);
+                if (ssd_frame->controls_tree && ssd_frame->controls_tree->node.enabled) {
+                    const int32_t cx = ssd_frame->controls_tree->node.x;
+                    const int32_t cy = ssd_frame->controls_tree->node.y;
+                    push_scene_buffer_local(ssd_frame->btn_max, cx + (ssd_frame->btn_max ? ssd_frame->btn_max->node.x : 0),
+                                            cy + (ssd_frame->btn_max ? ssd_frame->btn_max->node.y : 0));
+                    push_scene_buffer_local(ssd_frame->btn_min, cx + (ssd_frame->btn_min ? ssd_frame->btn_min->node.x : 0),
+                                            cy + (ssd_frame->btn_min ? ssd_frame->btn_min->node.y : 0));
+                    push_scene_buffer_local(ssd_frame->btn_close, cx + (ssd_frame->btn_close ? ssd_frame->btn_close->node.x : 0),
+                                            cy + (ssd_frame->btn_close ? ssd_frame->btn_close->node.y : 0));
+                }
+                const size_t client_start = ctx.items.size();
+                if (ssd_frame->frame_tree && ssd_frame->client_tree && ssd_frame->client_tree->node.enabled) {
+                    // wlr_scene_node_for_each_buffer reports coordinates relative to the given
+                    // node's parent (frame_tree), so client_tree buffers already start at (1, 29).
+                    ctx.origin_x = 0;
+                    ctx.origin_y = 0;
+                    wlr_scene_node_for_each_buffer(&ssd_frame->client_tree->node,
+                        [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
+                            if (!sb || !sb->buffer) return;
+                            auto* c = static_cast<LiveCollectCtx*>(data);
+                            const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
+                            const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                            if (dw <= 0 || dh <= 0) return;
+                            LiveBufItem it{};
+                            if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                                ss && ss->surface) {
+                                it.borrowed_tex = wlr_surface_get_texture(ss->surface);
+                            }
+                            it.buf = sb->buffer;
+                            it.lx = sx - c->origin_x;
+                            it.ly = sy - c->origin_y;
+                            it.dw = dw;
+                            it.dh = dh;
+                            it.src_box = sb->src_box;
+                            it.opacity = sb->opacity;
+                            c->items.push_back(it);
+                        }, &ctx);
+                }
+                if (ctx.items.size() == client_start) {
+                    // Inactive workspace SSD window: offset wl_surface tree by client_tree position.
+                    const int32_t off_x = ssd_frame->client_tree ? ssd_frame->client_tree->node.x : 1;
+                    const int32_t off_y = ssd_frame->client_tree ? ssd_frame->client_tree->node.y : 29;
+                    ctx.origin_x = -off_x;
+                    ctx.origin_y = -off_y;
+                    wlr_surface_for_each_surface(root_surface,
+                        [](struct wlr_surface* s, int sx, int sy, void* data) {
+                            if (!s || !s->buffer || !s->mapped) return;
+                            auto* c = static_cast<LiveCollectCtx*>(data);
+                            const int32_t dw = s->current.width > 0 ? s->current.width : s->buffer->base.width;
+                            const int32_t dh = s->current.height > 0 ? s->current.height : s->buffer->base.height;
+                            if (dw <= 0 || dh <= 0) return;
+                            LiveBufItem it{};
+                            it.borrowed_tex = wlr_surface_get_texture(s);
+                            it.buf = s->buffer->source ? s->buffer->source : &s->buffer->base;
+                            it.lx = sx - c->origin_x;
+                            it.ly = sy - c->origin_y;
+                            it.dw = dw;
+                            it.dh = dh;
+                            it.opacity = 1.0f;
+                            c->items.push_back(it);
+                        }, &ctx);
+                }
+                push_scene_buffer_local(ssd_frame->corner_bl,
+                                        ssd_frame->corner_bl ? ssd_frame->corner_bl->node.x : 0,
+                                        ssd_frame->corner_bl ? ssd_frame->corner_bl->node.y : 0);
+                push_scene_buffer_local(ssd_frame->corner_br,
+                                        ssd_frame->corner_br ? ssd_frame->corner_br->node.x : 0,
+                                        ssd_frame->corner_br ? ssd_frame->corner_br->node.y : 0);
+            } else if (scene_tree && scene_tree->node.enabled) {
                 int tree_lx = 0, tree_ly = 0;
                 // Only use wlr_scene_node_for_each_buffer coordinates when the node AND all
                 // ancestor workspace trees are enabled; otherwise fall back to wl_surface tree.
@@ -3187,6 +3293,48 @@ public:
             const float ry1 = std::min(slot_y + slot_h, clip_y + clip_h);
             if (rx1 <= rx0 || ry1 <= ry0) continue;
 
+            // Draw SSD frame solid rects (titlebar band, divider, 1px borders) underneath the
+            // corner sprites, window control buttons, and client surface so the blurred backdrop
+            // never shows through the server-side titlebar band in live previews.
+            if (ssd_frame) {
+                auto push_ssd_rect = [&](struct wlr_scene_rect* r) {
+                    if (!r || !r->node.enabled || r->width <= 0 || r->height <= 0 || r->color[3] <= 0.001f) {
+                        return;
+                    }
+                    BlurManager::PreviewQuadItem q{};
+                    q.is_solid_color = true;
+                    q.solid_color[0] = r->color[0];
+                    q.solid_color[1] = r->color[1];
+                    q.solid_color[2] = r->color[2];
+                    q.solid_color[3] = r->color[3];
+                    q.dst_x = std::round(mapped_x + static_cast<float>(r->node.x) * fit_scale);
+                    q.dst_y = std::round(mapped_y + static_cast<float>(r->node.y) * fit_scale);
+                    q.dst_w = std::max(1.0f, std::round(static_cast<float>(r->width) * fit_scale));
+                    q.dst_h = std::max(1.0f, std::round(static_cast<float>(r->height) * fit_scale));
+                    q.clip_x = static_cast<int32_t>(std::floor(rx0));
+                    q.clip_y = static_cast<int32_t>(std::floor(ry0));
+                    q.clip_w = static_cast<int32_t>(std::ceil(rx1 - rx0));
+                    q.clip_h = static_cast<int32_t>(std::ceil(ry1 - ry0));
+                    q.sdf_rect_x = std::round(slot_x);
+                    q.sdf_rect_y = std::round(slot_y);
+                    q.sdf_rect_w = std::max(1.0f, std::round(slot_w));
+                    q.sdf_rect_h = std::max(1.0f, std::round(slot_h));
+                    q.corner_radius = slot.corner_radius * scale_r;
+                    q.top_corner_radius = (slot.flags & tinexus::common::shm::kPreviewSlotSquareTop)
+                        ? 0.0f : q.corner_radius;
+                    q.opacity = std::clamp(slot.opacity, 0.0f, 1.0f);
+                    quads.push_back(q);
+                    any_drawn = true;
+                };
+                push_ssd_rect(ssd_frame->titlebar_top_bg);
+                push_ssd_rect(ssd_frame->titlebar_bg);
+                push_ssd_rect(ssd_frame->titlebar_divider);
+                push_ssd_rect(ssd_frame->border_top);
+                push_ssd_rect(ssd_frame->border_bottom);
+                push_ssd_rect(ssd_frame->border_left);
+                push_ssd_rect(ssd_frame->border_right);
+            }
+
             for (const auto& it : ctx.items) {
                 struct wlr_texture* tex = it.borrowed_tex;
                 bool owns_tex = false;
@@ -3249,7 +3397,9 @@ public:
                 q.top_corner_radius = (slot.flags & tinexus::common::shm::kPreviewSlotSquareTop)
                     ? 0.0f : q.corner_radius;
                 q.opacity = std::clamp(slot.opacity * it.opacity, 0.0f, 1.0f);
-                q.force_opaque = !attribs.has_alpha || (!is_alttab_slot && slot.opacity >= 0.99f);
+                // Preserve buffer alpha so rounded/transparent corners and SSD control icons
+                // composite cleanly instead of turning into solid black notches.
+                q.force_opaque = !attribs.has_alpha;
                 q.invert_y = false;
                 quads.push_back(q);
                 any_drawn = true;
