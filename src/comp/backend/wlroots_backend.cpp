@@ -3224,7 +3224,7 @@ public:
                 q.sdf_rect_h = std::max(1.0f, std::round(slot_h));
                 q.corner_radius = slot.corner_radius * scale_r;
                 q.opacity = std::clamp(slot.opacity * it.opacity, 0.0f, 1.0f);
-                q.force_opaque = !attribs.has_alpha;
+                q.force_opaque = !attribs.has_alpha || (!is_alttab_slot && slot.opacity >= 0.99f);
                 q.invert_y = false;
                 quads.push_back(q);
                 any_drawn = true;
@@ -6811,6 +6811,7 @@ private:
 
         auto append_entry = [&](uint64_t win_id, uint32_t ws_id, int32_t wx, int32_t wy,
                                 int32_t ww, int32_t wh, bool focused, bool minimized, bool fullscreen,
+                                bool maximized, bool has_ssd,
                                 const std::string& app_id, const std::string& title) {
             if (out.count >= 24) return;
             auto& ent = out.entries[out.count++];
@@ -6825,6 +6826,8 @@ private:
             ent.is_focused = focused ? 1 : 0;
             ent.is_minimized = minimized ? 1 : 0;
             ent.is_fullscreen = fullscreen ? 1 : 0;
+            ent.reserved = (maximized ? tinexus::ipcd::protocol::kWsWinFlagMaximized : 0u) |
+                           (has_ssd   ? tinexus::ipcd::protocol::kWsWinFlagHasSsd   : 0u);
             if (!app_id.empty()) {
                 std::strncpy(ent.app_id, app_id.c_str(), sizeof(ent.app_id) - 1);
             }
@@ -6865,20 +6868,24 @@ private:
                 continue;
             }
             const bool is_min = (w->state_machine.state() == WindowState::Minimized);
+            const bool is_max = w->is_maximized || (w->state_machine.state() == WindowState::Maximized);
+            const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
             const int32_t wx = w->scene_tree ? w->scene_tree->node.x : w->saved_x;
             const int32_t wy = w->scene_tree ? w->scene_tree->node.y : w->saved_y;
-            const int32_t ww = (w->toplevel->base->current.geometry.width > 0)
+            const int32_t gw = (w->toplevel->base->current.geometry.width > 0)
                 ? w->toplevel->base->current.geometry.width
                 : (w->saved_width > 0 ? w->saved_width : 800);
-            const int32_t wh = (w->toplevel->base->current.geometry.height > 0)
+            const int32_t gh = (w->toplevel->base->current.geometry.height > 0)
                 ? w->toplevel->base->current.geometry.height
                 : (w->saved_height > 0 ? w->saved_height : 600);
+            const int32_t ww = gw + (has_ssd ? 2 : 0);
+            const int32_t wh = gh + (has_ssd ? 30 : 0);
             const std::string aid = raw_aid[0] ? get_canonical_app_id(raw_aid) : "application-x-executable";
             const std::string ttl = raw_ttl[0] ? raw_ttl : aid;
             // Keep each window in its real Space (including Dedicated Fullscreen Spaces >= 100)
             // so Overview renders every fullscreen app inside its own dedicated space card.
             append_entry(reinterpret_cast<uint64_t>(w.get()), w->workspace_id, wx, wy, ww, wh,
-                         m_active_toplevel == w.get(), is_min, w->is_fullscreen, aid, ttl);
+                         m_active_toplevel == w.get(), is_min, w->is_fullscreen, is_max, has_ssd, aid, ttl);
         }
 
         for (const auto& xw : m_xwayland_surfaces) {
@@ -6890,16 +6897,20 @@ private:
                 continue;
             }
             const bool is_min = (xw->state_machine.state() == WindowState::Minimized);
+            const bool is_max = xw->is_maximized;
+            const bool has_ssd = (xw->frame != nullptr && !xw->is_fullscreen);
             const int32_t wx = xw->scene_tree ? xw->scene_tree->node.x : xw->xsurface->x;
             const int32_t wy = xw->scene_tree ? xw->scene_tree->node.y : xw->xsurface->y;
-            const int32_t ww = xw->xsurface->width > 0 ? xw->xsurface->width : (xw->saved_width > 0 ? xw->saved_width : 800);
-            const int32_t wh = xw->xsurface->height > 0 ? xw->xsurface->height : (xw->saved_height > 0 ? xw->saved_height : 600);
+            const int32_t gw = xw->xsurface->width > 0 ? xw->xsurface->width : (xw->saved_width > 0 ? xw->saved_width : 800);
+            const int32_t gh = xw->xsurface->height > 0 ? xw->xsurface->height : (xw->saved_height > 0 ? xw->saved_height : 600);
+            const int32_t ww = gw + (has_ssd ? 2 : 0);
+            const int32_t wh = gh + (has_ssd ? 30 : 0);
             const std::string aid = (xw->xsurface->c_class && xw->xsurface->c_class[0])
                 ? get_canonical_app_id(xw->xsurface->c_class) : "application-x-executable";
             const std::string ttl = (xw->xsurface->title && xw->xsurface->title[0]) ? xw->xsurface->title : aid;
             // Keep each XWayland window in its real Space (including Dedicated Fullscreen Spaces).
             append_entry(reinterpret_cast<uint64_t>(xw.get()), xw->workspace_id, wx, wy, ww, wh,
-                         m_active_xwayland == xw.get(), is_min, xw->is_fullscreen, aid, ttl);
+                         m_active_xwayland == xw.get(), is_min, xw->is_fullscreen, is_max, has_ssd, aid, ttl);
         }
     }
 
@@ -7008,6 +7019,44 @@ private:
             arm_pending_close();
             wlr_xwayland_surface_close(xw->xsurface);
             log::info("[Workspace] Requested graceful close for XWayland window {}", window_id);
+            return true;
+        }
+        return false;
+    }
+
+    bool focus_window_by_id(uint64_t window_id) noexcept override {
+        if (m_is_locked || window_id == 0) {
+            return false;
+        }
+        for (const auto& w : m_toplevels) {
+            if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
+            if (w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface ||
+                !w->toplevel->base->surface->mapped) {
+                return false;
+            }
+            if (w->workspace_id > 0 && w->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
+                WorkspaceManager::instance().switch_workspace(w->workspace_id);
+            }
+            if (w->state_machine.state() == WindowState::Minimized) {
+                toplevel_set_minimized(w.get(), false);
+            }
+            focus_toplevel(w.get());
+            log::info("[Workspace] Focused native toplevel {} (ws={})", window_id, w->workspace_id);
+            return true;
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || reinterpret_cast<uint64_t>(xw.get()) != window_id) continue;
+            if (xw->is_closing || !xw->xsurface || !xw->xsurface->surface || !xw->xsurface->surface->mapped) {
+                return false;
+            }
+            if (xw->workspace_id > 0 && xw->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
+                WorkspaceManager::instance().switch_workspace(xw->workspace_id);
+            }
+            if (xw->state_machine.state() == WindowState::Minimized) {
+                xwayland_set_minimized(xw.get(), false);
+            }
+            focus_xwayland(xw.get());
+            log::info("[Workspace] Focused XWayland window {} (ws={})", window_id, xw->workspace_id);
             return true;
         }
         return false;

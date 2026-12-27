@@ -28,6 +28,7 @@ Item {
     property bool dragMorphActive: false
     property bool exiting: false
     property bool stageNavActive: false
+    property int spacesRev: 0
     signal exitCompleted()
     readonly property real dockSlideProgress: Math.max(0.0, Math.min(1.0, (enterProgress - 0.08) / 0.92))
 
@@ -306,6 +307,7 @@ Item {
 
     onCurrentWorkspaceIdChanged: syncStageToWorkspace()
     onWorkspaceCardsChanged: {
+        spacesRev += 1;
         if (workspaceCards.length === 0) {
             stageIndex = 0;
         } else if (stageIndex >= workspaceCards.length) {
@@ -527,7 +529,8 @@ Item {
             delegate: Item {
                 id: maskCardRef
                 required property int index
-                readonly property var cardItem: (index < spacesRepeater.count) ? spacesRepeater.itemAt(index) : null
+                readonly property int _rev: root.spacesRev
+                readonly property var cardItem: (_rev >= 0 && index < spacesRepeater.count) ? spacesRepeater.itemAt(index) : null
                 readonly property var cardData: (index >= 0 && index < root.workspaceCards.length) ? root.workspaceCards[index] : null
                 readonly property var wins: (cardData && cardData.windows) ? cardData.windows : []
                 visible: !!cardItem && cardItem.visible
@@ -586,8 +589,8 @@ Item {
             maskEnabled: true
             maskInverted: true
             maskSource: overviewHoleMask
-            maskThresholdMin: 0.2
-            maskSpreadAtMin: 0.15
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 0.0
         }
     }
 
@@ -720,6 +723,9 @@ Item {
             Repeater {
                 id: spacesRepeater
                 model: root.workspaceCards.length
+                onItemAdded: root.spacesRev += 1
+                onItemRemoved: root.spacesRev += 1
+                onCountChanged: root.spacesRev += 1
 
                 delegate: Item {
                     id: spaceCard
@@ -869,7 +875,7 @@ Item {
                         border.width: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
                                       : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
 
-                        // Per-card hole mask so desktop wallpaper stays visible outside live preview slots
+                        // Per-card hole mask sized identically to thumbBackdropGroup so MultiEffect UVs align 1:1
                         Item {
                             id: cardHoleMask
                             anchors.fill: parent
@@ -878,21 +884,28 @@ Item {
                             layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
                             layer.smooth: true
 
+                            readonly property real padDelta: 6.0 - thumbBackdropGroup.anchors.margins
+
                             Repeater {
                                 model: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0) ? spaceCard.wsWindows : []
                                 delegate: Rectangle {
                                     required property var modelData
                                     readonly property bool isMin: modelData.isMinimized === true
                                     readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                                    visible: !isMin && !isDrag && !!modelData.windowId
+                                    readonly property real rawW: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
+                                    readonly property real rawH: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
+                                    readonly property real titleH: Math.min(22, Math.max(14, Math.round(rawH * 0.13)))
+                                    readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH + 2
+                                    readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - 2
+                                    readonly property real cy0: Math.max(0, relTop)
+                                    readonly property real cy1: Math.min(spreadFlick.height, relBot)
+                                    visible: !isMin && !isDrag && !!modelData.windowId && cy1 > cy0
                                     color: "#FFFFFF"
                                     radius: 8
-                                    x: Math.round(6 + (modelData.normX || 0.04) * spreadFlick.contentWidth + 2)
-                                    y: Math.round(6 + (modelData.normY || 0.06) * spreadFlick.contentHeight - spreadFlick.contentY +
-                                                  Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) + 2)
-                                    width: Math.max(12, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth) - 4)
-                                    height: Math.max(12, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight) -
-                                                       Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) - 4)
+                                    x: Math.round(cardHoleMask.padDelta + (modelData.normX || 0.04) * spreadFlick.contentWidth + 2)
+                                    y: Math.round(cardHoleMask.padDelta + cy0)
+                                    width: Math.max(8, rawW - 4)
+                                    height: Math.max(0, Math.round(cy1 - cy0))
                                 }
                             }
                         }
@@ -909,8 +922,8 @@ Item {
                                 maskEnabled: true
                                 maskInverted: true
                                 maskSource: cardHoleMask
-                                maskThresholdMin: 0.2
-                                maskSpreadAtMin: 0.15
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 0.0
                             }
 
                             Image {
@@ -977,7 +990,7 @@ Item {
                                     height: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
                                     radius: 10
                                     clip: true
-                                    opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 0.98)
+                                    opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 1.0)
                                     color: miniWin.useLiveGpuHole
                                            ? "transparent"
                                            : (root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95))
@@ -998,8 +1011,8 @@ Item {
                                         radius: 8
                                         z: 2
                                         color: isFocusedWin
-                                               ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
-                                               : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
+                                               ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.28)
+                                               : (root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.88) : Qt.rgba(252/255, 251/255, 248/255, 0.88))
 
                                         Text {
                                             anchors.fill: parent
@@ -1043,7 +1056,7 @@ Item {
                                                     livePreviewSlot,
                                                     String(miniWin.modelData.windowId),
                                                     8.0,
-                                                    true,
+                                                    false,
                                                     spaceCard.isCentered,
                                                     100 - Math.round(spaceCard.absDelta * 10),
                                                     "overview",
@@ -1214,7 +1227,11 @@ Item {
                                                 root.finishDrag();
                                             } else if (typeof bridge !== "undefined" && bridge) {
                                                 if (spaceCard.isCentered) {
-                                                    bridge.switchWorkspace(spaceCard.wsId);
+                                                    if (miniWin.modelData.windowId && typeof bridge.focusWindow === "function") {
+                                                        bridge.focusWindow(String(miniWin.modelData.windowId));
+                                                    } else {
+                                                        bridge.switchWorkspace(spaceCard.wsId);
+                                                    }
                                                     bridge.closeAllFlyouts();
                                                 } else {
                                                     root.selectCarouselWorkspace(spaceCard.index);

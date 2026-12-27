@@ -284,6 +284,7 @@ Window {
                                             : ((entryData && entryData.appId) ? entryData.appId : "Window")
         readonly property string winId: (entryData && entryData.windowId) ? entryData.windowId : ""
         readonly property string iconSrc: (entryData && entryData.iconUrl) ? entryData.iconUrl : ""
+        readonly property bool isMinimized: !!(entryData && entryData.isMinimized)
         readonly property bool isHovered: showHoverForce || tileMouse.containsMouse || closeMouse.containsMouse
 
         readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && winId.length > 0)
@@ -331,7 +332,8 @@ Window {
             radius: 9
             clip: true
             readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
-                                                   tile.winId.length > 0 && tile.slotModeActive && hudWindow.visible
+                                                   tile.winId.length > 0 && tile.slotModeActive &&
+                                                   hudWindow.hudOpen && !tile.isMinimized
             color: useLiveGpuHole ? "transparent" : (hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : Qt.rgba(0, 0, 0, 0.07))
 
             Item {
@@ -579,14 +581,16 @@ Window {
                     readonly property real tileH: hudWindow.stageCenterH * sc
                     readonly property real cx: hudCard.width * 0.5 + (slotObj ? (slotObj.x + slotObj.width * 0.5 - stageArea.width * 0.5) : hudWindow.stageSlotCenterDelta(index))
                     readonly property real cy: hudWindow.stagePad + hudWindow.stageViewportH * 0.5
-                    readonly property real overlap: (hudWindow.itemCount >= 3 && absOff > 0.05 && absOff < 1.25)
-                                                    ? Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0) : 0.0
+                    readonly property real rawOverlap: Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0)
+                    readonly property real overlapFactor: (hudWindow.itemCount >= 3 && absOff < 1.25)
+                                                          ? Math.max(0.0, Math.min(1.0, (absOff - 0.02) / 0.18)) : 0.0
+                    readonly property real overlap: rawOverlap * overlapFactor
                     visible: slotObj ? slotObj.visible : hudWindow.stageSlotVisibleFor(index)
-                    x: Math.round(cx - tileW * 0.5 + 8 * sc + (off > 0.05 ? overlap : 0.0))
+                    x: Math.round(cx - tileW * 0.5 + 8 * sc + (off > 0.02 ? overlap : 0.0))
                     y: Math.round(cy - tileH * 0.5 + 8 * sc)
                     width: Math.max(4, Math.round(tileW - 16 * sc - overlap))
                     height: Math.max(4, Math.round(tileH - 37 * sc))
-                    radius: 9
+                    radius: Math.max(2, Math.round(9 * sc))
                     color: "#FFFFFF"
                 }
             }

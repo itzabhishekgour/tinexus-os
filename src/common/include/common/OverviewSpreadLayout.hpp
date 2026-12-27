@@ -21,6 +21,11 @@ struct SpreadWindowInput {
     uint64_t id{0};
     double   width{800.0};
     double   height{600.0};
+    double   x{0.0};
+    double   y{0.0};
+    bool     is_maximized{false};
+    bool     is_minimized{false};
+    bool     has_geometry{false};
 };
 
 struct SpreadSlot {
@@ -183,6 +188,108 @@ inline SpreadLayoutResult compute_overview_spread_layout(
     result.content_height = std::max(stage_h, total_grid_h + 2.0 * eff_pad);
     result.needs_scroll = needs_scroll || (result.content_height > stage_h + 0.5);
     return result;
+}
+
+// Geometry-aware Overview layout:
+// - Single maximized window fills the desktop card (preserving exact aspect ratio).
+// - Non-overlapping tiled windows preserve their real proportional rects (e.g. halves).
+// - Overlapping floating windows or 10+ windows spread via compute_overview_spread_layout.
+inline SpreadLayoutResult compute_overview_workspace_layout(
+    double stage_w,
+    double stage_h,
+    double out_w,
+    double out_h,
+    double usable_top,
+    const std::vector<SpreadWindowInput>& windows,
+    double pad = 12.0,
+    double gap = 12.0,
+    double title_bar_h = 20.0,
+    double min_tile_w = 110.0,
+    double min_tile_h = 74.0) {
+    const int n = static_cast<int>(windows.size());
+    if (n == 0 || stage_w <= 2.0 || stage_h <= 2.0 || out_w <= 2.0 || out_h <= 2.0) {
+        return compute_overview_spread_layout(stage_w, stage_h, windows, pad, gap, title_bar_h, min_tile_w, min_tile_h);
+    }
+
+    const double eff_usable_y = std::clamp(usable_top, 0.0, out_h * 0.25);
+    const double usable_w = std::max(1.0, out_w);
+    const double usable_h = std::max(1.0, out_h - eff_usable_y);
+
+    // Case 1: Single maximized window -> fill desktop card (no 0.86 shrink), exact aspect ratio
+    if (n == 1 && windows[0].is_maximized) {
+        SpreadLayoutResult result;
+        const double eff_pad = std::clamp(pad * 0.5, 0.0, std::min(stage_w, stage_h) * 0.05);
+        const double avail_w = std::max(40.0, stage_w - 2.0 * eff_pad);
+        const double avail_h = std::max(40.0, stage_h - 2.0 * eff_pad);
+        const double eff_title = std::min(title_bar_h, avail_h * 0.20);
+        const double src_w = std::max(1.0, windows[0].width);
+        const double src_h = std::max(1.0, windows[0].height);
+        const double fit_scale = std::min(avail_w / src_w, std::max(16.0, avail_h - eff_title) / src_h);
+        const double tile_w = std::min(avail_w, src_w * fit_scale);
+        const double tile_h = std::min(avail_h, src_h * fit_scale + eff_title);
+        const double sx = eff_pad + (avail_w - tile_w) * 0.5;
+        const double sy = eff_pad + (avail_h - tile_h) * 0.5;
+        result.items.push_back(SpreadSlot{windows[0].id, sx, sy, tile_w, tile_h});
+        result.rows = 1;
+        result.max_cols = 1;
+        result.content_height = stage_h;
+        result.needs_scroll = false;
+        return result;
+    }
+
+    // Case 2: 2..9 non-overlapping tiled windows with real geometry -> preserve real rects!
+    bool all_have_geom = (n >= 2 && n <= 9);
+    for (const auto& w : windows) {
+        if (!w.has_geometry || w.is_minimized) {
+            all_have_geom = false;
+            break;
+        }
+    }
+    if (all_have_geom) {
+        bool overlaps = false;
+        for (int i = 0; i < n && !overlaps; ++i) {
+            const auto& a = windows[static_cast<size_t>(i)];
+            const double ax0 = a.x, ay0 = a.y, ax1 = a.x + a.width, ay1 = a.y + a.height;
+            for (int j = i + 1; j < n; ++j) {
+                const auto& b = windows[static_cast<size_t>(j)];
+                const double ix0 = std::max(ax0, b.x);
+                const double iy0 = std::max(ay0, b.y);
+                const double ix1 = std::min(ax1, b.x + b.width);
+                const double iy1 = std::min(ay1, b.y + b.height);
+                // Allow <= 6px border touch tolerance
+                if ((ix1 - ix0) > 6.0 && (iy1 - iy0) > 6.0) {
+                    overlaps = true;
+                    break;
+                }
+            }
+        }
+        if (!overlaps) {
+            SpreadLayoutResult result;
+            const double eff_pad = std::clamp(pad * 0.5, 0.0, std::min(stage_w, stage_h) * 0.05);
+            const double avail_w = std::max(40.0, stage_w - 2.0 * eff_pad);
+            const double avail_h = std::max(40.0, stage_h - 2.0 * eff_pad);
+            result.items.reserve(static_cast<size_t>(n));
+            for (const auto& w : windows) {
+                const double nx = std::clamp(w.x / usable_w, 0.0, 0.98);
+                const double ny = std::clamp((w.y - eff_usable_y) / usable_h, 0.0, 0.98);
+                const double nw = std::clamp(w.width / usable_w, 0.08, 1.0 - nx);
+                const double nh = std::clamp(w.height / usable_h, 0.08, 1.0 - ny);
+                const double rx = eff_pad + nx * avail_w;
+                const double ry = eff_pad + ny * avail_h;
+                const double rw = std::max(48.0, nw * avail_w);
+                const double rh = std::max(40.0, nh * avail_h);
+                result.items.push_back(SpreadSlot{w.id, rx, ry, rw, rh});
+            }
+            result.rows = 1;
+            result.max_cols = n;
+            result.content_height = stage_h;
+            result.needs_scroll = false;
+            return result;
+        }
+    }
+
+    // Case 3: Overlapping floating windows or 10+ windows -> spread cleanly
+    return compute_overview_spread_layout(stage_w, stage_h, windows, pad, gap, title_bar_h, min_tile_w, min_tile_h);
 }
 
 } // namespace tinexus::common::overview
