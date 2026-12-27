@@ -3874,6 +3874,35 @@ void ShellBridge::onIpcdReadyRead() {
                 return {};
             };
 
+            auto resolveAltTabAppName = [](const QString& appId) -> QString {
+                const QString trimmed = appId.trimmed();
+                if (!trimmed.isEmpty()) {
+                    if (auto info = tinexus::common::DesktopEntryResolver::instance().resolve(trimmed.toStdString())) {
+                        const QString desktopName = QString::fromStdString(info->name).trimmed();
+                        if (!desktopName.isEmpty()) {
+                            return desktopName;
+                        }
+                    }
+                    // Sensible human-readable fallback from raw app_id (e.g. "my-cool-app.desktop" -> "My Cool App")
+                    QString clean = trimmed;
+                    if (clean.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+                        clean.chop(8);
+                    }
+                    clean.replace(QLatin1Char('-'), QLatin1Char(' '));
+                    clean.replace(QLatin1Char('_'), QLatin1Char(' '));
+                    QStringList parts = clean.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                    for (QString& part : parts) {
+                        if (!part.isEmpty()) {
+                            part[0] = part[0].toUpper();
+                        }
+                    }
+                    if (!parts.isEmpty()) {
+                        return parts.join(QLatin1Char(' '));
+                    }
+                }
+                return QStringLiteral("Window");
+            };
+
             const int cnt = std::min<int>(pld.count, static_cast<int>(tinexus::ipcd::protocol::kMaxAltTabEntries));
             const int nextTotalCount = static_cast<int>(std::max<int>(cnt, pld.total_count));
             for (int i = 0; i < cnt; ++i) {
@@ -3882,6 +3911,7 @@ void ShellBridge::onIpcdReadyRead() {
                 std::memcpy(safeApp, pld.entries[i].app_id, sizeof(pld.entries[i].app_id));
                 std::memcpy(safeTitle, pld.entries[i].title, sizeof(pld.entries[i].title));
                 const QString appId = QString::fromUtf8(safeApp);
+                const QString appName = resolveAltTabAppName(appId);
                 const QString winIdStr = QString::number(static_cast<qulonglong>(pld.entries[i].window_id));
                 if (pld.entries[i].thumb_rev > 0 && pld.entries[i].window_id != 0) {
                     nextThumbRevs[winIdStr] = static_cast<uint>(pld.entries[i].thumb_rev);
@@ -3889,6 +3919,7 @@ void ShellBridge::onIpcdReadyRead() {
                 QVariantMap row;
                 row[QStringLiteral("windowId")] = winIdStr;
                 row[QStringLiteral("appId")] = appId;
+                row[QStringLiteral("appName")] = appName;
                 row[QStringLiteral("title")] = QString::fromUtf8(safeTitle);
                 row[QStringLiteral("iconUrl")] = resolveAltTabIconUrl(appId);
                 bool winMinimized = false;

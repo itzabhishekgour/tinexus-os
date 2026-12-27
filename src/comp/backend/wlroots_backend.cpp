@@ -3136,12 +3136,20 @@ public:
                         [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
                             if (!sb || !sb->buffer) return;
                             auto* c = static_cast<LiveCollectCtx*>(data);
-                            const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
-                            const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                            struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                            const int32_t dw = sb->dst_width > 0
+                                ? sb->dst_width
+                                : ((ss && ss->surface && ss->surface->current.width > 0)
+                                    ? ss->surface->current.width
+                                    : sb->buffer->width);
+                            const int32_t dh = sb->dst_height > 0
+                                ? sb->dst_height
+                                : ((ss && ss->surface && ss->surface->current.height > 0)
+                                    ? ss->surface->current.height
+                                    : sb->buffer->height);
                             if (dw <= 0 || dh <= 0) return;
                             LiveBufItem it{};
-                            if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                                ss && ss->surface) {
+                            if (ss && ss->surface) {
                                 it.borrowed_tex = wlr_surface_get_texture(ss->surface);
                             }
                             it.buf = sb->buffer;
@@ -3195,12 +3203,20 @@ public:
                         [](struct wlr_scene_buffer* sb, int sx, int sy, void* data) {
                             if (!sb || !sb->buffer) return;
                             auto* c = static_cast<LiveCollectCtx*>(data);
-                            const int32_t dw = sb->dst_width > 0 ? sb->dst_width : sb->buffer->width;
-                            const int32_t dh = sb->dst_height > 0 ? sb->dst_height : sb->buffer->height;
+                            struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
+                            const int32_t dw = sb->dst_width > 0
+                                ? sb->dst_width
+                                : ((ss && ss->surface && ss->surface->current.width > 0)
+                                    ? ss->surface->current.width
+                                    : sb->buffer->width);
+                            const int32_t dh = sb->dst_height > 0
+                                ? sb->dst_height
+                                : ((ss && ss->surface && ss->surface->current.height > 0)
+                                    ? ss->surface->current.height
+                                    : sb->buffer->height);
                             if (dw <= 0 || dh <= 0) return;
                             LiveBufItem it{};
-                            if (struct wlr_scene_surface* ss = wlr_scene_surface_try_from_buffer(sb);
-                                ss && ss->surface) {
+                            if (ss && ss->surface) {
                                 it.borrowed_tex = wlr_surface_get_texture(ss->surface);
                             }
                             it.buf = sb->buffer;
@@ -3277,7 +3293,15 @@ public:
             const float clip_w = (slot.clip_w > 0.5f) ? (slot.clip_w * scale_x) : slot_w;
             const float clip_h = (slot.clip_h > 0.5f) ? (slot.clip_h * scale_y) : slot_h;
 
-            const bool is_crop = (slot.flags & tinexus::common::shm::kPreviewSlotAspectCrop) != 0;
+            const float src_aspect = static_cast<float>(win_w) / std::max(1.0f, static_cast<float>(win_h));
+            const float dst_aspect = slot_w / std::max(1.0f, slot_h);
+            const float aspect_diff = (src_aspect > 0.01f && dst_aspect > 0.01f)
+                ? std::max(src_aspect / dst_aspect, dst_aspect / src_aspect) : 99.0f;
+            // For Alt+Tab tiles, fill-crop standard landscape windows so cards have zero
+            // empty strips up to the inner border, while keeping aspectFit for narrow/portrait
+            // windows (e.g. Calculator) so their layout stays intact.
+            const bool is_crop = (slot.flags & tinexus::common::shm::kPreviewSlotAspectCrop) != 0 ||
+                                 (is_alttab_slot && aspect_diff <= 1.35f);
             const float sx_scale = slot_w / static_cast<float>(win_w);
             const float sy_scale = slot_h / static_cast<float>(win_h);
             const float fit_scale = is_crop ? std::max(sx_scale, sy_scale) : std::min(sx_scale, sy_scale);

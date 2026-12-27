@@ -32,11 +32,14 @@ Window {
     property int debugHoverIndex: -1
 
     // ── Grid metrics ────────────────────────────────────────────────────────
-    readonly property int gridGap: 12
+    readonly property int tileCaptionGap: 6
+    readonly property int tileCaptionH: 18
+    readonly property int tileOuterRadius: 14
+    readonly property int gridGap: 14
     readonly property int gridPad: 20
     readonly property int headerH: 26
     readonly property int footerH: 30
-    readonly property int maxPanelW: Math.max(400, Math.min(width - 64, 1280))
+    readonly property int maxPanelW: Math.max(400, Math.min(width - 64, 1400))
     readonly property int maxPanelH: Math.max(260, Math.min(height - 96, 680))
     readonly property int gridCols: {
         if (itemCount <= 1) return 1;
@@ -53,7 +56,7 @@ Window {
         const cap = (gridCols <= 3) ? 248 : ((gridCols === 4) ? 216 : 196);
         return Math.max(136, Math.min(cap, Math.floor(avail / Math.max(1, gridCols))));
     }
-    readonly property int gridTileH: Math.round(gridTileW * 0.66)
+    readonly property int gridTileH: Math.round(gridTileW * 0.60) + tileCaptionGap + tileCaptionH
     readonly property int gridContentW: gridCols * gridTileW + Math.max(0, gridCols - 1) * gridGap
     readonly property int gridContentH: gridRows * gridTileH + Math.max(0, gridRows - 1) * gridGap
     readonly property int gridViewportMaxH: maxPanelH - gridPad * 2 - headerH - footerH - 16
@@ -61,10 +64,11 @@ Window {
     readonly property int gridCardWidth: Math.max(400, Math.min(maxPanelW, gridContentW + gridPad * 2))
     readonly property int gridCardHeight: Math.min(maxPanelH, gridViewportH + gridPad * 2 + headerH + footerH + 16)
 
-    // ── Jelly stage metrics (single source of truth: every visible card fits fully inside panel) ─
+    // ── Jelly stage metrics (non-overlapping cards when they fit; clipped whole-tile otherwise) ─
     readonly property int stagePad: 22
-    readonly property int stageSideMargin: 16
+    readonly property int stageSideMargin: 14
     readonly property int stagePairGap: 18
+    readonly property int stageCardGap: 14
     readonly property real stagePairSideScale: 0.84
     readonly property int stageMaxAreaW: Math.max(240, maxPanelW - stagePad * 2)
     readonly property int stageCenterW: {
@@ -75,21 +79,21 @@ Window {
         }
         return Math.max(180, Math.min(base, stageMaxAreaW - stageSideMargin * 2));
     }
-    readonly property int stageCenterH: Math.round(stageCenterW * 0.64)
-    readonly property int stageViewportH: stageCenterH + 28
+    readonly property int stageCenterH: Math.round(stageCenterW * 0.58) + tileCaptionGap + tileCaptionH
+    readonly property int stageViewportH: stageCenterH + 22
     readonly property int stageStripH: 48
+    readonly property real stageStrideNoOverlap1: stageCenterW * (1.0 + 0.78) * 0.5 + stageCardGap
+    readonly property real stageStrideNoOverlap2: stageCenterW * (0.78 + 0.56) * 0.5 + stageCardGap
     readonly property int stageMaxSideOff: {
         if (itemCount <= 1) return 0;
-        if (itemCount === 2) return 1;
         if (itemCount <= 3) return 1;
-        // Show ±2 cards only when 5 cards fit without ±1/±2 overlap ((0.78 + 0.56) / 2 = 0.67).
-        const minStrideFor2 = stageCenterW * 0.67;
-        const needFor2 = Math.ceil(4 * minStrideFor2 + stageCenterW * 0.56 + stageSideMargin * 2);
+        // Show ±2 cards only when all 5 fit cleanly with no overlap
+        const needFor2 = Math.ceil(2.0 * (stageStrideNoOverlap1 + stageStrideNoOverlap2) + stageCenterW * 0.56 + stageSideMargin * 2);
         return (stageMaxAreaW >= needFor2) ? 2 : 1;
     }
     readonly property real stageStride: {
         if (itemCount <= 2) return 0.0;
-        const pref = stageCenterW * ((stageMaxSideOff >= 2) ? 0.72 : 0.80);
+        const pref = (stageMaxSideOff >= 2) ? Math.max(stageStrideNoOverlap1, stageStrideNoOverlap2) : stageStrideNoOverlap1;
         const outerScale = Math.max(0.56, 1.0 - stageMaxSideOff * 0.22);
         const maxFit = (stageMaxAreaW - stageSideMargin * 2 - stageCenterW * outerScale) / (2.0 * stageMaxSideOff);
         return Math.max(60.0, Math.min(pref, maxFit));
@@ -152,6 +156,17 @@ Window {
             const by = Math.max(0, Math.round((hudWindow.height - hudWindow.cardHeight) * 0.5));
             bridge.syncAltTabBlur(en, bx, by, hudWindow.cardWidth, hudWindow.cardHeight, hudWindow.fadeOpacity);
         }
+    }
+
+    function entryAppName(entry) {
+        if (!entry) return "";
+        if (entry.appName && entry.appName.length > 0) return entry.appName;
+        if (!entry.appId || entry.appId.length === 0) return "Window";
+        var s = String(entry.appId);
+        if (s.toLowerCase().endsWith(".desktop")) s = s.slice(0, -8);
+        s = s.replace(/[-_]+/g, " ").trim();
+        if (s.length === 0) return "Window";
+        return s.replace(/\b\w/g, function(ch) { return ch.toUpperCase(); });
     }
 
     function activeEntry() {
@@ -261,8 +276,9 @@ Window {
         }
     }
 
-    // Reusable switcher card preview content (single close control on hover only)
-    component SwitcherTile: Rectangle {
+    // Reusable switcher card: preview fills strictly up to border inner edge
+    // (innerRadius = outerRadius - borderW) with title caption centered below the border.
+    component SwitcherTile: Item {
         id: tile
         property var entryData: null
         property int tileIndex: 0
@@ -273,41 +289,32 @@ Window {
         property int previewZOrder: 100
         property real previewClipLeft: 0.0
         property real previewClipRight: 0.0
+        property real previewRadiusScale: 1.0
         property bool previewHighRate: false
         property Item previewClipItem: null
         signal tileHovered(int idx)
         signal tileClicked(int idx)
         signal closeClicked(string windowId)
 
+        readonly property string appName: hudWindow.entryAppName(entryData)
         readonly property string cardLabel: (entryData && entryData.title && entryData.title.length > 0)
                                             ? entryData.title
-                                            : ((entryData && entryData.appId) ? entryData.appId : "Window")
+                                            : (appName.length > 0 ? appName : "Window")
         readonly property string winId: (entryData && entryData.windowId) ? entryData.windowId : ""
         readonly property string iconSrc: (entryData && entryData.iconUrl) ? entryData.iconUrl : ""
         readonly property bool isMinimized: !!(entryData && entryData.isMinimized)
         readonly property bool isHovered: showHoverForce || tileMouse.containsMouse || closeMouse.containsMouse
 
+        // Single source of truth shared by preview, hole mask, and border overlay
+        readonly property int outerRadius: hudWindow.tileOuterRadius
+        readonly property int borderW: isSelected ? 2 : 1
+        readonly property real cardInset: borderW
+        readonly property real innerRadius: Math.max(0, outerRadius - cardInset)
+        readonly property real previewH: Math.max(24, height - hudWindow.tileCaptionGap - hudWindow.tileCaptionH)
+
         readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && winId.length > 0)
                                             ? (bridge.thumbRevs[winId] || 0) : 0
         readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
-
-        radius: 14
-        color: {
-            if (previewFrame.useLiveGpuHole) return "transparent";
-            const base = hudWindow.isDark ? Qt.rgba(24/255, 26/255, 32/255, 0.96) : Qt.rgba(240/255, 242/255, 246/255, 0.97);
-            if (isSelected) return Qt.tint(base, Qt.rgba(hudWindow.acc.primary.r, hudWindow.acc.primary.g, hudWindow.acc.primary.b, hudWindow.isDark ? 0.22 : 0.16));
-            if (isHovered) return Qt.tint(base, hudWindow.pal.hoverFill);
-            return base;
-        }
-        border.color: isSelected
-                      ? hudWindow.acc.primary
-                      : (isHovered
-                         ? (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0, 0, 0, 0.28))
-                         : hudWindow.pal.borderHairline)
-        border.width: isSelected ? 2 : 1
-
-        Behavior on color { ColorAnimation { duration: 90 } }
-        Behavior on border.color { ColorAnimation { duration: 90 } }
 
         MouseArea {
             id: tileMouse
@@ -318,27 +325,34 @@ Window {
             onClicked: tile.tileClicked(tile.tileIndex)
         }
 
-        // Live preview area (falls back gracefully to app icon + initial monogram)
-        Rectangle {
+        // Card preview frame (fills up to border inner edge, zero light gap!)
+        Item {
             id: previewFrame
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: titleRow.top
-            anchors.topMargin: 8
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            anchors.bottomMargin: 6
-            radius: 9
-            clip: true
+            x: 0
+            y: 0
+            width: parent.width
+            height: tile.previewH
             readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
                                                    tile.winId.length > 0 && tile.slotModeActive &&
                                                    hudWindow.hudOpen && !tile.isMinimized
-            color: useLiveGpuHole ? "transparent" : (hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.34) : Qt.rgba(0, 0, 0, 0.07))
 
+            Rectangle {
+                anchors.fill: parent
+                radius: tile.outerRadius
+                visible: !previewFrame.useLiveGpuHole
+                color: {
+                    const base = hudWindow.isDark ? Qt.rgba(24/255, 26/255, 32/255, 0.96) : Qt.rgba(240/255, 242/255, 246/255, 0.97);
+                    if (tile.isSelected) return Qt.tint(base, Qt.rgba(hudWindow.acc.primary.r, hudWindow.acc.primary.g, hudWindow.acc.primary.b, hudWindow.isDark ? 0.22 : 0.16));
+                    if (tile.isHovered) return Qt.tint(base, hudWindow.pal.hoverFill);
+                    return base;
+                }
+            }
+
+            // Live preview slot fills strictly to cardInset with exact innerRadius
             Item {
                 id: tileLiveSlot
                 anchors.fill: parent
+                anchors.margins: tile.cardInset
                 visible: previewFrame.useLiveGpuHole
 
                 function syncReg() {
@@ -348,7 +362,7 @@ Window {
                         bridge.registerPreviewItem(
                             tileLiveSlot,
                             tile.winId,
-                            9.0,
+                            tile.innerRadius * tile.previewRadiusScale,
                             false,
                             tile.previewHighRate || tile.isSelected,
                             tile.previewZOrder,
@@ -371,6 +385,8 @@ Window {
                     function onWinIdChanged() { tileLiveSlot.syncReg(); }
                     function onPreviewHighRateChanged() { tileLiveSlot.syncReg(); }
                     function onPreviewClipItemChanged() { tileLiveSlot.syncReg(); }
+                    function onInnerRadiusChanged() { tileLiveSlot.syncReg(); }
+                    function onPreviewRadiusScaleChanged() { tileLiveSlot.syncReg(); }
                 }
                 Component.onCompleted: syncReg()
                 Component.onDestruction: {
@@ -381,144 +397,171 @@ Window {
                 }
             }
 
-            Image {
-                id: tileThumb
+            Item {
+                id: tileThumbWrap
                 anchors.fill: parent
-                asynchronous: false
-                cache: false
-                smooth: true
-                fillMode: Image.PreserveAspectFit
-                source: (!previewFrame.useLiveGpuHole && hudWindow.visible && tile.slotModeActive &&
-                         tile.liveThumbRev > 0 && tile.winId.length > 0)
-                        ? ("image://windowthumb/" + tile.winId + "?rev=" + tile.liveThumbRev + "_" + tile.liveThumbEpoch)
-                        : ""
-                visible: !previewFrame.useLiveGpuHole && source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
-            }
-
-            Image {
-                id: tileIconFallback
-                anchors.centerIn: parent
-                width: Math.min(48, Math.round(previewFrame.height * 0.44))
-                height: width
-                sourceSize.width: 96
-                sourceSize.height: 96
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                source: tile.iconSrc
-                visible: !previewFrame.useLiveGpuHole && !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
-            }
-
-            Rectangle {
-                anchors.centerIn: parent
-                width: Math.min(48, Math.round(previewFrame.height * 0.44))
-                height: width
-                radius: Math.round(width * 0.28)
-                visible: !previewFrame.useLiveGpuHole && !tileThumb.visible && !tileIconFallback.visible
-                color: tile.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
-                border.color: hudWindow.pal.borderHairline
-                border.width: 1
-
-                Text {
-                    anchors.centerIn: parent
-                    text: tile.cardLabel.substring(0, 1).toUpperCase()
-                    color: hudWindow.pal.textPrimary
-                    font.family: "Inter"
-                    font.pixelSize: Math.max(14, Math.round(parent.height * 0.42))
-                    font.weight: Font.Bold
-                }
-            }
-
-            // Corner app icon badge when live preview is active
-            Rectangle {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.margins: 5
-                width: 22
-                height: 22
-                radius: 6
-                visible: tileThumb.visible && tile.iconSrc.length > 0
-                color: hudWindow.isDark ? Qt.rgba(16 / 255, 16 / 255, 18 / 255, 0.80) : Qt.rgba(1, 1, 1, 0.88)
-                border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
-                border.width: 1
+                anchors.margins: tile.cardInset
+                clip: true
+                visible: !previewFrame.useLiveGpuHole
 
                 Image {
+                    id: tileThumb
                     anchors.fill: parent
-                    anchors.margins: 3
-                    sourceSize.width: 48
-                    sourceSize.height: 48
+                    asynchronous: false
+                    cache: false
+                    smooth: true
                     fillMode: Image.PreserveAspectFit
+                    source: (!previewFrame.useLiveGpuHole && hudWindow.visible && tile.slotModeActive &&
+                             tile.liveThumbRev > 0 && tile.winId.length > 0)
+                            ? ("image://windowthumb/" + tile.winId + "?rev=" + tile.liveThumbRev + "_" + tile.liveThumbEpoch)
+                            : ""
+                    visible: source.toString().length > 0 && status === Image.Ready && implicitWidth > 4
+                }
+
+                Image {
+                    id: tileIconFallback
+                    anchors.centerIn: parent
+                    width: Math.min(48, Math.round(parent.height * 0.44))
+                    height: width
+                    sourceSize.width: 96
+                    sourceSize.height: 96
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
                     source: tile.iconSrc
+                    visible: !tileThumb.visible && source.toString().length > 0 && status === Image.Ready
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Math.min(48, Math.round(parent.height * 0.44))
+                    height: width
+                    radius: Math.round(width * 0.28)
+                    visible: !tileThumb.visible && !tileIconFallback.visible
+                    color: tile.isSelected ? hudWindow.acc.selected_tint : hudWindow.pal.hoverFill
+                    border.color: hudWindow.pal.borderHairline
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: tile.cardLabel.substring(0, 1).toUpperCase()
+                        color: hudWindow.pal.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: Math.max(14, Math.round(parent.height * 0.42))
+                        font.weight: Font.Bold
+                    }
+                }
+
+                // Corner app icon badge when SHM thumbnail preview is active
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 5
+                    width: 22
+                    height: 22
+                    radius: 6
+                    visible: tileThumb.visible && tile.iconSrc.length > 0
+                    color: hudWindow.isDark ? Qt.rgba(16 / 255, 16 / 255, 18 / 255, 0.80) : Qt.rgba(1, 1, 1, 0.88)
+                    border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.12)
+                    border.width: 1
+
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        sourceSize.width: 48
+                        sourceSize.height: 48
+                        fillMode: Image.PreserveAspectFit
+                        source: tile.iconSrc
+                    }
                 }
             }
-        }
 
-        // Single OS-style close button (appears on hover only; no minimize or maximize)
-        Rectangle {
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.topMargin: 12
-            anchors.rightMargin: 12
-            width: 22
-            height: 22
-            radius: 11
-            z: 5
-            visible: tile.isHovered && tile.winId.length > 0
-            color: closeMouse.containsMouse ? "#DC2626" : "#EF4444"
-            border.color: Qt.rgba(1, 1, 1, closeMouse.containsMouse ? 0.55 : 0.30)
-            border.width: 1
-
-            Canvas {
-                anchors.centerIn: parent
-                width: 10
-                height: 10
-                onPaint: {
-                    var ctx = getContext("2d");
-                    ctx.clearRect(0, 0, width, height);
-                    ctx.strokeStyle = "#FFFFFF";
-                    ctx.lineWidth = 1.8;
-                    ctx.lineCap = "round";
-                    ctx.beginPath();
-                    ctx.moveTo(2, 2);
-                    ctx.lineTo(8, 8);
-                    ctx.moveTo(8, 2);
-                    ctx.lineTo(2, 8);
-                    ctx.stroke();
-                }
-            }
-
-            MouseArea {
-                id: closeMouse
+            // Crisp border rendered above preview so inner rounded corners never show an AA fringe
+            Rectangle {
                 anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    if (tile.winId.length > 0) {
-                        tile.closeClicked(tile.winId);
+                z: 6
+                radius: tile.outerRadius
+                color: "transparent"
+                border.color: tile.isSelected
+                              ? hudWindow.acc.primary
+                              : (tile.isHovered
+                                 ? (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(0, 0, 0, 0.28))
+                                 : (hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.18)))
+                border.width: tile.borderW
+                Behavior on border.color { ColorAnimation { duration: 90 } }
+            }
+
+            // Single OS-style close button (appears on hover only; no minimize or maximize)
+            Rectangle {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: tile.cardInset + 6
+                anchors.rightMargin: tile.cardInset + 6
+                width: 22
+                height: 22
+                radius: 11
+                z: 7
+                visible: tile.isHovered && tile.winId.length > 0
+                color: closeMouse.containsMouse ? "#DC2626" : "#EF4444"
+                border.color: Qt.rgba(1, 1, 1, closeMouse.containsMouse ? 0.55 : 0.30)
+                border.width: 1
+
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 10
+                    height: 10
+                    onPaint: {
+                        var ctx = getContext("2d");
+                        ctx.clearRect(0, 0, width, height);
+                        ctx.strokeStyle = "#FFFFFF";
+                        ctx.lineWidth = 1.8;
+                        ctx.lineCap = "round";
+                        ctx.beginPath();
+                        ctx.moveTo(2, 2);
+                        ctx.lineTo(8, 8);
+                        ctx.moveTo(8, 2);
+                        ctx.lineTo(2, 8);
+                        ctx.stroke();
+                    }
+                }
+
+                MouseArea {
+                    id: closeMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (tile.winId.length > 0) {
+                            tile.closeClicked(tile.winId);
+                        }
                     }
                 }
             }
         }
 
-        // Compact footer label inside card
-        Row {
+        // Window title caption cleanly below the card border, elided strictly within visible width
+        Item {
             id: titleRow
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            anchors.bottomMargin: 7
-            height: 16
-            spacing: 6
+            x: Math.max(0, tile.previewClipLeft)
+            width: Math.max(0, tile.width - Math.max(0, tile.previewClipLeft) - Math.max(0, tile.previewClipRight))
+            y: previewFrame.height + hudWindow.tileCaptionGap
+            height: hudWindow.tileCaptionH
+            clip: true
 
             Text {
-                width: parent.width
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 4
+                anchors.rightMargin: 4
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 text: tile.cardLabel
-                color: tile.isSelected ? hudWindow.pal.textPrimary : hudWindow.pal.textSecondary
+                color: tile.isSelected
+                       ? hudWindow.pal.textPrimary
+                       : Qt.rgba(Qt.color(hudWindow.pal.textPrimary).r,
+                                 Qt.color(hudWindow.pal.textPrimary).g,
+                                 Qt.color(hudWindow.pal.textPrimary).b, 0.86)
                 font.family: "Inter"
                 font.pixelSize: tile.titlePixelSize
                 font.weight: tile.isSelected ? Font.DemiBold : Font.Normal
@@ -535,6 +578,70 @@ Window {
         opacity: hudWindow.fadeOpacity
 
         readonly property bool liveGpuOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
+
+        // Outer soft shadow masked strictly OUTSIDE the HUD panel so it never darkens live preview holes
+        Item {
+            id: hudOuterShadowClip
+            x: -56
+            y: -44
+            width: parent.width + 112
+            height: parent.height + 112
+            z: -1
+            visible: hudWindow.visible
+            layer.enabled: hudWindow.visible
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskInverted: true
+                maskSource: hudPanelShadowCutout
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 0.0
+            }
+
+            Item {
+                id: hudShadowSrc
+                x: 56
+                y: 44
+                width: hudCard.width
+                height: hudCard.height
+                visible: false
+                layer.enabled: hudWindow.visible
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Theme.jelly.radiusPopup
+                    color: "#000000"
+                }
+            }
+
+            MultiEffect {
+                source: hudShadowSrc
+                anchors.fill: hudShadowSrc
+                shadowEnabled: true
+                shadowBlur: 0.85
+                shadowHorizontalOffset: 0
+                shadowVerticalOffset: 10
+                shadowColor: hudWindow.isDark ? Qt.rgba(0, 0, 0, 0.72) : Qt.rgba(28/255, 27/255, 24/255, 0.32)
+            }
+        }
+
+        Item {
+            id: hudPanelShadowCutout
+            x: -56
+            y: -44
+            width: parent.width + 112
+            height: parent.height + 112
+            visible: false
+            layer.enabled: hudWindow.visible
+            layer.smooth: true
+
+            Rectangle {
+                x: 56
+                y: 44
+                width: hudCard.width
+                height: hudCard.height
+                radius: Theme.jelly.radiusPopup
+                color: "#FFFFFF"
+            }
+        }
 
         // Punch alpha=0 holes in the glass panel strictly behind live preview frames
         Item {
@@ -558,39 +665,43 @@ Window {
                         required property int index
                         readonly property int col: index % Math.max(1, hudWindow.gridCols)
                         readonly property int row: Math.floor(index / Math.max(1, hudWindow.gridCols))
+                        readonly property bool isSel: hudWindow.activeIndex === index
+                        readonly property real bInset: isSel ? 2 : 1
+                        readonly property real prevH: Math.max(24, hudWindow.gridTileH - hudWindow.tileCaptionGap - hudWindow.tileCaptionH)
                         x: (hudCard.width - hudWindow.gridPad * 2 - hudWindow.gridContentW) * 0.5 +
-                           col * (hudWindow.gridTileW + hudWindow.gridGap) + 8
-                        y: row * (hudWindow.gridTileH + hudWindow.gridGap) + 8 - gridFlick.contentY
-                        width: hudWindow.gridTileW - 16
-                        height: hudWindow.gridTileH - 37
-                        radius: 9
+                           col * (hudWindow.gridTileW + hudWindow.gridGap) + bInset
+                        y: row * (hudWindow.gridTileH + hudWindow.gridGap) + bInset - gridFlick.contentY
+                        width: Math.max(4, hudWindow.gridTileW - 2 * bInset)
+                        height: Math.max(4, prevH - 2 * bInset)
+                        radius: Math.max(2, hudWindow.tileOuterRadius - bInset)
                         color: "#FFFFFF"
                     }
                 }
             }
-            // Jelly Stage holes (exact shared helper — matches stageSlot & border 1:1)
+            // Jelly Stage holes (exact shared geometry — matches SwitcherTile preview & border 1:1)
             Repeater {
                 model: (hudCard.liveGpuOn && hudWindow.isStage) ? hudWindow.itemCount : 0
                 delegate: Rectangle {
                     required property int index
                     readonly property Item slotObj: (index < stageRepeater.count) ? stageRepeater.itemAt(index) : null
                     readonly property real off: (hudWindow.itemCount <= 2) ? 0.0 : (slotObj ? slotObj.animOffset : hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount))
-                    readonly property real absOff: Math.abs(off)
+                    readonly property bool isSel: hudWindow.activeIndex === index
+                    readonly property real bInset: isSel ? 2 : 1
                     readonly property real sc: slotObj ? slotObj.slotScale : hudWindow.stageSlotScaleFor(index)
                     readonly property real tileW: hudWindow.stageCenterW * sc
                     readonly property real tileH: hudWindow.stageCenterH * sc
+                    readonly property real prevH: Math.max(24, hudWindow.stageCenterH - hudWindow.tileCaptionGap - hudWindow.tileCaptionH) * sc
                     readonly property real cx: hudCard.width * 0.5 + (slotObj ? (slotObj.x + slotObj.width * 0.5 - stageArea.width * 0.5) : hudWindow.stageSlotCenterDelta(index))
                     readonly property real cy: hudWindow.stagePad + hudWindow.stageViewportH * 0.5
-                    readonly property real rawOverlap: Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0)
-                    readonly property real overlapFactor: (hudWindow.itemCount >= 3 && absOff < 1.25)
-                                                          ? Math.max(0.0, Math.min(1.0, (absOff - 0.02) / 0.18)) : 0.0
-                    readonly property real overlap: rawOverlap * overlapFactor
-                    visible: slotObj ? slotObj.visible : hudWindow.stageSlotVisibleFor(index)
-                    x: Math.round(cx - tileW * 0.5 + 8 * sc + (off > 0.02 ? overlap : 0.0))
-                    y: Math.round(cy - tileH * 0.5 + 8 * sc)
-                    width: Math.max(4, Math.round(tileW - 16 * sc - overlap))
-                    height: Math.max(4, Math.round(tileH - 37 * sc))
-                    radius: Math.max(2, Math.round(9 * sc))
+                    readonly property real clipL: slotObj ? (slotObj.localClipLeft * sc) : 0.0
+                    readonly property real clipR: slotObj ? (slotObj.localClipRight * sc) : 0.0
+                    readonly property real insetPx: bInset * sc
+                    visible: slotObj ? (slotObj.visible && slotObj.wrapFade > 0.05) : hudWindow.stageSlotVisibleFor(index)
+                    x: Math.round(cx - tileW * 0.5 + insetPx + clipL)
+                    y: Math.round(cy - tileH * 0.5 + insetPx)
+                    width: Math.max(0, Math.round(tileW - 2 * insetPx - clipL - clipR))
+                    height: Math.max(4, Math.round(prevH - 2 * insetPx))
+                    radius: Math.max(2, Math.round((hudWindow.tileOuterRadius - bInset) * sc))
                     color: "#FFFFFF"
                 }
             }
@@ -601,6 +712,7 @@ Window {
             anchors.fill: parent
             materialType: "popover"
             jellyStyleV1: true
+            usePanelOpacity: true
             jellyEnabled: false
             elevation: 3
             darkMode: hudWindow.isDark
@@ -610,12 +722,22 @@ Window {
                 maskEnabled: true
                 maskInverted: true
                 maskSource: hudHoleMask
-                maskThresholdMin: 0.2
-                maskSpreadAtMin: 0.15
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 0.0
             }
             cornerRadius: Theme.jelly.radiusPopup
-            shadowEnabled: !(hudCard.liveGpuOn && hudWindow.visible)
+            shadowEnabled: false
             traceLabel: "AltTabHudWindow"
+        }
+
+        // Crisp hairline panel border visible over pure white and pure black backgrounds
+        Rectangle {
+            anchors.fill: parent
+            z: 20
+            color: "transparent"
+            radius: Theme.jelly.radiusPopup
+            border.width: 1
+            border.color: hudWindow.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
         }
 
         // ── Style 1: Live grid (default) ────────────────────────────────────
@@ -727,7 +849,7 @@ Window {
                     Rectangle {
                         id: gridAppPill
                         height: 22
-                        width: gridAppTxt.implicitWidth + 14
+                        width: gridAppTxt.implicitWidth + 16
                         radius: 7
                         anchors.verticalCenter: parent.verticalCenter
                         visible: gridAppTxt.text.length > 0
@@ -738,29 +860,11 @@ Window {
                         Text {
                             id: gridAppTxt
                             anchors.centerIn: parent
-                            text: {
-                                var e = hudWindow.activeEntry();
-                                return e ? (e.appId || "") : "";
-                            }
+                            text: hudWindow.entryAppName(hudWindow.activeEntry())
                             color: hudWindow.pal.textPrimary
                             font.family: "Inter"
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                             font.weight: Font.DemiBold
-                        }
-                    }
-
-                    Text {
-                        width: Math.max(40, parent.width - (gridAppPill.visible ? gridAppPill.width + 8 : 0))
-                        anchors.verticalCenter: parent.verticalCenter
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        color: hudWindow.pal.textPrimary
-                        font.family: "Inter"
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        text: {
-                            var e = hudWindow.activeEntry();
-                            return e ? (e.title || e.appId || "") : "";
                         }
                     }
                 }
@@ -823,18 +927,40 @@ Window {
                         readonly property bool isPair: hudWindow.itemCount === 2
                         readonly property real rawOffset: isPair ? 0.0 : hudWindow.shortestOffset(index, hudWindow.activeIndex, hudWindow.itemCount)
                         readonly property real clampedOffset: Math.max(-2.6, Math.min(2.6, rawOffset))
-                        property real animOffset: clampedOffset
-                        property real lastTargetOffset: clampedOffset
+                        property real animOffset: 0.0
+                        property real lastTargetOffset: 0.0
+                        property bool offsetInitialized: false
+                        property real wrapFade: 1.0
+
+                        Component.onCompleted: {
+                            animOffset = clampedOffset;
+                            lastTargetOffset = clampedOffset;
+                            offsetInitialized = true;
+                        }
 
                         onClampedOffsetChanged: {
+                            if (!offsetInitialized) {
+                                animOffset = clampedOffset;
+                                lastTargetOffset = clampedOffset;
+                                return;
+                            }
                             const delta = Math.abs(clampedOffset - lastTargetOffset);
                             lastTargetOffset = clampedOffset;
-                            // Prevent tiles from flying across the panel on wrap-around
-                            if (hudWindow.reducedMotion || isPair || delta > 1.5) {
+                            // Prevent tiles from flying across the panel on wrap-around; fade in cleanly
+                            if (hudWindow.reducedMotion || isPair) {
                                 offsetAnim.stop();
+                                wrapFadeAnim.stop();
                                 animOffset = clampedOffset;
+                                wrapFade = 1.0;
+                            } else if (delta > 1.5) {
+                                offsetAnim.stop();
+                                wrapFadeAnim.stop();
+                                animOffset = clampedOffset;
+                                wrapFade = 0.0;
+                                wrapFadeAnim.start();
                             } else {
                                 offsetAnim.stop();
+                                offsetAnim.from = animOffset;
                                 offsetAnim.to = clampedOffset;
                                 offsetAnim.start();
                             }
@@ -844,8 +970,21 @@ Window {
                             id: offsetAnim
                             target: stageSlot
                             property: "animOffset"
-                            duration: 165
+                            duration: 150
                             easing.type: Easing.OutCubic
+                        }
+
+                        SequentialAnimation {
+                            id: wrapFadeAnim
+                            PauseAnimation { duration: 75 }
+                            NumberAnimation {
+                                target: stageSlot
+                                property: "wrapFade"
+                                from: 0.0
+                                to: 1.0
+                                duration: 95
+                                easing.type: Easing.OutCubic
+                            }
                         }
 
                         readonly property real targetDeltaX: hudWindow.stageSlotCenterDelta(index)
@@ -853,9 +992,30 @@ Window {
                         readonly property real slotScale: isPair
                             ? hudWindow.stageSlotScaleFor(index)
                             : Math.max(0.56, 1.0 - absOff * 0.22)
-                        readonly property real slotOpacity: isPair
-                            ? (hudWindow.activeIndex === index ? 1.0 : 0.90)
-                            : ((absOff > hudWindow.stageMaxSideOff + 0.15) ? 0.0 : Math.max(0.0, 1.0 - absOff * 0.28))
+                        readonly property real baseOpacity: isPair
+                            ? (hudWindow.activeIndex === index ? 1.0 : 0.92)
+                            : ((absOff > hudWindow.stageMaxSideOff + 0.15) ? 0.0 : Math.max(0.0, 1.0 - absOff * 0.14))
+                        readonly property real slotOpacity: baseOpacity * wrapFade
+
+                        // Dynamic whole-tile clip against the actual moving focused card edges
+                        // (only activates when narrow screens force stageStride to overlap)
+                        readonly property Item focusSlotItem: (!isPair && hudWindow.activeIndex >= 0 && hudWindow.activeIndex < stageRepeater.count)
+                            ? stageRepeater.itemAt(hudWindow.activeIndex) : null
+                        readonly property real myCenterX: stageArea.width * 0.5 + (isPair ? targetDeltaX : (animOffset * hudWindow.stageStride))
+                        readonly property real myLeftInStage: myCenterX - (width * slotScale) * 0.5
+                        readonly property real myRightInStage: myCenterX + (width * slotScale) * 0.5
+                        readonly property real focusLeftInStage: focusSlotItem
+                            ? (focusSlotItem.myLeftInStage - 2.0)
+                            : (stageArea.width * 0.5 - hudWindow.stageCenterW * 0.5 - 2.0)
+                        readonly property real focusRightInStage: focusSlotItem
+                            ? (focusSlotItem.myRightInStage + 2.0)
+                            : (stageArea.width * 0.5 + hudWindow.stageCenterW * 0.5 + 2.0)
+                        readonly property bool needsOverlapClip: !isPair && hudWindow.activeIndex !== index && absOff > 0.05 &&
+                                                                 hudWindow.stageStride < (hudWindow.stageStrideNoOverlap1 - 0.5)
+                        readonly property real localClipRight: (needsOverlapClip && myCenterX < (focusSlotItem ? focusSlotItem.myCenterX : stageArea.width * 0.5) && myRightInStage > focusLeftInStage)
+                            ? Math.max(0.0, (myRightInStage - focusLeftInStage) / Math.max(0.01, slotScale)) : 0.0
+                        readonly property real localClipLeft: (needsOverlapClip && myCenterX > (focusSlotItem ? focusSlotItem.myCenterX : stageArea.width * 0.5) && myLeftInStage < focusRightInStage)
+                            ? Math.max(0.0, (focusRightInStage - myLeftInStage) / Math.max(0.01, slotScale)) : 0.0
 
                         width: hudWindow.stageCenterW
                         height: hudWindow.stageCenterH
@@ -864,40 +1024,51 @@ Window {
                         z: 100 - Math.round(absOff * 20)
                         scale: slotScale
                         opacity: slotOpacity
-                        visible: opacity > 0.01
+                        visible: opacity > 0.01 && (localClipLeft + localClipRight) < (width - 8)
 
                         Behavior on x { enabled: stageSlot.isPair && !hudWindow.reducedMotion; NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
                         Behavior on scale { enabled: stageSlot.isPair && !hudWindow.reducedMotion; NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
 
-                        SwitcherTile {
-                            anchors.fill: parent
-                            entryData: stageSlot.modelData
-                            tileIndex: stageSlot.index
-                            isSelected: hudWindow.activeIndex === stageSlot.index
-                            slotModeActive: hudWindow.isStage
-                            showHoverForce: hudWindow.debugHoverIndex === stageSlot.index
-                            titlePixelSize: 12
-                            previewZOrder: 100 - Math.round(stageSlot.absOff * 20)
-                            previewHighRate: stageSlot.absOff < 0.05
-                            previewClipItem: stageArea
-                            // Trim side card overlap in scene pixels (matches ShellBridge mapRectToScene coords)
-                            readonly property real overlapAmount: (hudWindow.itemCount >= 3)
-                                ? Math.max(0.0, (hudWindow.stageCenterW * (1.0 + Math.max(0.56, 1.0 - 0.22)) * 0.5) - hudWindow.stageStride - 6.0) : 0.0
-                            previewClipRight: (!stageSlot.isPair && stageSlot.animOffset < -0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
-                            previewClipLeft: (!stageSlot.isPair && stageSlot.animOffset > 0.05 && stageSlot.absOff < 1.25) ? overlapAmount : 0.0
-                            onTileHovered: (_) => {
-                                // Hover ONLY highlights — never moves or changes centered tile
-                            }
-                            onTileClicked: (idx) => {
-                                if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
-                                    // Side tile centers it; center tile activates it
-                                    const commit = (idx === hudWindow.activeIndex);
-                                    bridge.selectAltTabIndex(idx, commit);
+                        // Clips the entire side-card tile (border, preview, caption) outside the focused card
+                        Item {
+                            id: stageTileClipWrap
+                            x: stageSlot.localClipLeft
+                            y: 0
+                            width: Math.max(0, stageSlot.width - stageSlot.localClipLeft - stageSlot.localClipRight)
+                            height: stageSlot.height
+                            clip: (stageSlot.localClipLeft > 0.5 || stageSlot.localClipRight > 0.5)
+
+                            SwitcherTile {
+                                x: -stageSlot.localClipLeft
+                                y: 0
+                                width: stageSlot.width
+                                height: stageSlot.height
+                                entryData: stageSlot.modelData
+                                tileIndex: stageSlot.index
+                                isSelected: hudWindow.activeIndex === stageSlot.index
+                                slotModeActive: hudWindow.isStage
+                                showHoverForce: hudWindow.debugHoverIndex === stageSlot.index
+                                titlePixelSize: 12
+                                previewZOrder: 100 - Math.round(stageSlot.absOff * 20)
+                                previewHighRate: stageSlot.absOff < 0.05
+                                previewClipItem: stageArea
+                                previewClipRight: stageSlot.localClipRight * stageSlot.slotScale
+                                previewClipLeft: stageSlot.localClipLeft * stageSlot.slotScale
+                                previewRadiusScale: stageSlot.slotScale
+                                onTileHovered: (_) => {
+                                    // Hover ONLY highlights — never moves or changes centered tile
                                 }
-                            }
-                            onCloseClicked: (wid) => {
-                                if (typeof bridge !== "undefined" && bridge && typeof bridge.closeWindow === "function") {
-                                    bridge.closeWindow(wid);
+                                onTileClicked: (idx) => {
+                                    if (typeof bridge !== "undefined" && bridge && hudWindow.hudOpen) {
+                                        // Side tile centers it; center tile activates it
+                                        const commit = (idx === hudWindow.activeIndex);
+                                        bridge.selectAltTabIndex(idx, commit);
+                                    }
+                                }
+                                onCloseClicked: (wid) => {
+                                    if (typeof bridge !== "undefined" && bridge && typeof bridge.closeWindow === "function") {
+                                        bridge.closeWindow(wid);
+                                    }
                                 }
                             }
                         }
@@ -1003,7 +1174,7 @@ Window {
                     Rectangle {
                         id: stageAppPill
                         height: 22
-                        width: stageAppTxt.implicitWidth + 14
+                        width: stageAppTxt.implicitWidth + 16
                         radius: 7
                         anchors.verticalCenter: parent.verticalCenter
                         visible: stageAppTxt.text.length > 0
@@ -1014,29 +1185,11 @@ Window {
                         Text {
                             id: stageAppTxt
                             anchors.centerIn: parent
-                            text: {
-                                var e = hudWindow.activeEntry();
-                                return e ? (e.appId || "") : "";
-                            }
+                            text: hudWindow.entryAppName(hudWindow.activeEntry())
                             color: hudWindow.pal.textPrimary
                             font.family: "Inter"
-                            font.pixelSize: 10
+                            font.pixelSize: 11
                             font.weight: Font.DemiBold
-                        }
-                    }
-
-                    Text {
-                        width: Math.max(40, parent.width - (stageAppPill.visible ? stageAppPill.width + 8 : 0))
-                        anchors.verticalCenter: parent.verticalCenter
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        color: hudWindow.pal.textPrimary
-                        font.family: "Inter"
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        text: {
-                            var e = hudWindow.activeEntry();
-                            return e ? (e.title || e.appId || "") : "";
                         }
                     }
                 }
