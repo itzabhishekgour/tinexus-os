@@ -228,6 +228,20 @@ public:
             pixmap = loadViaQIconThemes(cleanName, targetSize);
         }
 
+        // Fall back to generic application-x-executable icon when an absolute path or icon name is missing
+        // (do not cache fallback so newly installed icons appear immediately on reload).
+        bool usedFallback = false;
+        if (pixmap.isNull() && colorParam.isEmpty() && cleanName != QStringLiteral("application-x-executable")) {
+            usedFallback = true;
+            const QString genFile = findIconFile(QStringLiteral("application-x-executable"));
+            if (!genFile.isEmpty()) {
+                pixmap = loadIconFromFile(genFile, targetSize);
+            }
+            if (pixmap.isNull()) {
+                pixmap = loadViaQIconThemes(QStringLiteral("application-x-executable"), targetSize);
+            }
+        }
+
         if (!colorParam.isEmpty() && !pixmap.isNull()) {
             QColor tint(colorParam);
             if (tint.isValid()) {
@@ -247,7 +261,7 @@ public:
             *size = pixmap.size();
         }
 
-        if (!pixmap.isNull()) {
+        if (!usedFallback && !pixmap.isNull()) {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_cache.insert(cacheKey, pixmap);
         }
