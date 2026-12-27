@@ -173,8 +173,8 @@ Item {
                     { label: "Lock",      color: root.isDark ? "#33312D" : "#5E5C56", hover: root.isDark ? "#46433E" : "#3F3D38", textCol: "#F4F2ED", act: "lock" }
                 ]
                 delegate: Rectangle {
-                    width: 82
-                    height: 32
+                    Layout.preferredWidth: 82
+                    Layout.preferredHeight: 32
                     radius: 8
                     color: pBtnMouse.containsMouse ? modelData.hover : modelData.color
                     border.color: root.pal.borderSubtle
