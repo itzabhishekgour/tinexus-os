@@ -1902,7 +1902,8 @@ void ShellBridge::syncBluetoothState() {
                 }
             }
         }
-        if (!resolved && fs::exists("/usr/bin/bluetoothctl", ec)) {
+        if (!resolved && QDBusConnection::systemBus().isConnected() &&
+            fs::exists("/usr/bin/bluetoothctl", ec)) {
             QProcess p;
             p.start(QStringLiteral("/usr/bin/bluetoothctl"), {QStringLiteral("show")});
             if (p.waitForFinished(800) && p.exitCode() == 0) {
@@ -1982,7 +1983,8 @@ void ShellBridge::toggleBluetooth() {
                 updated = (reply.type() != QDBusMessage::ErrorMessage);
             }
         }
-        if (!updated && fs::exists("/usr/bin/bluetoothctl", ec)) {
+        if (!updated && QDBusConnection::systemBus().isConnected() &&
+            fs::exists("/usr/bin/bluetoothctl", ec)) {
             QProcess p;
             p.start(QStringLiteral("/usr/bin/bluetoothctl"),
                     {QStringLiteral("power"), next ? QStringLiteral("on") : QStringLiteral("off")});
