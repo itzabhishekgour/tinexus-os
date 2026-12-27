@@ -92,7 +92,7 @@ chmod 1777 /mnt/rootfs/tmp /mnt/rootfs/var/tmp /mnt/rootfs/tmp/build_apps 2>/dev
 info "Checking / Installing dependencies and dev packages in rootfs..."
 chroot /mnt/rootfs /usr/bin/apt-get update || true
 chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
-    g++ qt6-base-dev-tools qt6-declarative-dev qml6-module-qtquick-shapes liblayershellqtinterface-dev layer-shell-qt \
+    g++ qt6-base-dev-tools qt6-base-private-dev qt6-declarative-dev qml6-module-qtquick-shapes liblayershellqtinterface-dev layer-shell-qt \
     isc-dhcp-client procps libcap2-bin wget ca-certificates libssl-dev libwayland-dev libpixman-1-dev libfreetype-dev \
     libwlroots-0.19-dev libdrm-dev libvulkan-dev libxkbcommon-dev libpam0g-dev \
     systemd systemd-sysv libpam-systemd calamares calamares-settings-ubuntu-common \

@@ -18,12 +18,7 @@
 #include <cstring>
 #include <iostream>
 
-#if __has_include(<qpa/qplatformnativeinterface.h>)
 #include <qpa/qplatformnativeinterface.h>
-#define TINEXUS_CHOOSER_HAS_QPA_NATIVE 1
-#else
-#define TINEXUS_CHOOSER_HAS_QPA_NATIVE 0
-#endif
 
 extern "C" {
 #include <wayland-client.h>
@@ -65,11 +60,6 @@ struct ForeignParentImporter {
         const QByteArray handleUtf8 = parentHandle.mid(8).toUtf8();
         if (handleUtf8.isEmpty()) return;
 
-#if !TINEXUS_CHOOSER_HAS_QPA_NATIVE
-        Q_UNUSED(win);
-        tinexus::log::warn("[tinexus-chooser-ui] Built without qpa/qplatformnativeinterface.h (qt6-base-private-dev); cannot import xdg-foreign parent handle");
-        return;
-#else
         auto* wlApp = qGuiApp ? qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>() : nullptr;
         if (!wlApp) return;
         display = wlApp->display();
@@ -93,7 +83,6 @@ struct ForeignParentImporter {
             wl_display_flush(display);
             tinexus::log::info("[tinexus-chooser-ui] Imported xdg-foreign parent handle");
         }
-#endif
     }
 };
 

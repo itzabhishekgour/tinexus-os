@@ -6,6 +6,7 @@ project(tinexus-shell VERSION 1.0.0 LANGUAGES CXX)
 find_package(Qt6 REQUIRED COMPONENTS
     Core
     Gui
+    GuiPrivate
     Quick
     Qml
     DBus
@@ -40,6 +41,7 @@ target_link_libraries(tinexus-shell PRIVATE
     tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Quick
     Qt6::Qml
     Qt6::DBus
@@ -159,6 +161,7 @@ target_link_libraries(test-shell-render PRIVATE
     tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Quick
     Qt6::Qml
     Qt6::DBus
@@ -223,6 +226,7 @@ target_link_libraries(test-shell-live PRIVATE
     tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Quick
     Qt6::Qml
     Qt6::DBus

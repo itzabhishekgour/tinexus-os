@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.28)
 
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Quick Qml Svg DBus)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Quick Qml Svg DBus)
 
 add_library(tinexus_chooser_core STATIC
     FileChooserBridge.cpp
@@ -59,6 +59,7 @@ target_link_libraries(tinexus-chooser-ui PRIVATE
     tinexus_protocols_client
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Quick
     Qt6::Qml
     Qt6::Svg
