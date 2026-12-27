@@ -316,7 +316,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.setNotchExpanded(false);
+                                    bridge.notchExpanded = false;
                                 }
                             }
                         }
