@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsBridge.hpp"
 #include <common/AppearanceUtils.hpp>
+#include <common/AtomicFile.hpp>
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>
 #include <QtDBus/QDBusConnection>
@@ -8,6 +9,7 @@
 #include <QtDBus/QDBusVariant>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <algorithm>
 
 namespace tinexus::settings_ui {
@@ -448,9 +450,7 @@ void SettingsBridge::saveConfig() {
         std::filesystem::create_directories(config_dir + "/tinexus", ec);
         std::string config_path = config_dir + "/tinexus/settings.toml";
 
-        std::string tmp_path = config_path + ".tmp";
-        std::ofstream out(tmp_path);
-        if (!out.is_open()) return;
+        std::ostringstream out;
 
         QString resStr = m_display->resolution();
         const qsizetype parenIdx = resStr.indexOf(QLatin1Char('('));
@@ -533,9 +533,11 @@ void SettingsBridge::saveConfig() {
         out << "dock_show_hover_title = " << (m_dock->dockShowHoverTitle() ? "true" : "false") << "\n";
         out << "dock_show_running_indicators = " << (m_dock->dockShowRunningIndicators() ? "true" : "false") << "\n";
         out << "dock_show_indicators = " << (m_dock->dockShowHoverTitle() ? "true" : "false") << "\n";
-        out.close();
 
-        std::filesystem::rename(tmp_path, config_path, ec);
+        std::string write_err;
+        if (!tinexus::common::write_file_atomic_locked(config_path, out.str(), &write_err, 0644)) {
+            tinexus::log::error("[settings-ui] Atomic write of settings.toml failed: {}", write_err);
+        }
     } catch (...) {}
 }
 

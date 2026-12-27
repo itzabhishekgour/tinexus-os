@@ -2,11 +2,11 @@
 #include "settings/config_store.hpp"
 #include "settings/schema_validator.hpp"
 #include "common/AppearanceUtils.hpp"
+#include "common/AtomicFile.hpp"
 #include "common/logger.hpp"
 #include <algorithm>
 #include <fstream>
-#include <unistd.h>
-#include <fcntl.h>
+#include <sstream>
 
 namespace tinexus::settings {
 
@@ -217,14 +217,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         return escaped;
     };
 
-    auto tmp_path = config_path.string() + ".tmp";
-
-    std::ofstream out(tmp_path, std::ios::trunc);
-    if (!out.is_open()) {
-        log::error("ConfigStore: Failed to open temp config file '{}'", tmp_path);
-        return false;
-    }
-
+    std::ostringstream out;
     out << "version = " << m_settings.version << "\n"
         << "accent_index = " << m_settings.accent_index << "\n"
         << "font_size_idx = " << m_settings.font_size_idx << "\n"
@@ -277,28 +270,10 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "dock_show_hover_title = " << (m_settings.dock_show_hover_title ? "true" : "false") << "\n"
         << "dock_show_running_indicators = " << (m_settings.dock_show_running_indicators ? "true" : "false") << "\n"
         << "dock_show_indicators = " << (m_settings.dock_show_hover_title ? "true" : "false") << "\n";
-    out.flush();
-    if (out.fail()) {
-        out.close();
-        std::filesystem::remove(tmp_path, ec);
-        log::error("ConfigStore: Failed writing temp config file '{}'", tmp_path);
-        return false;
-    }
-    out.close();
 
-    // Flush OS file buffers via fsync
-    int fd = open(tmp_path.c_str(), O_RDONLY);
-    if (fd != -1) {
-        fsync(fd);
-        close(fd);
-    }
-
-    // Atomic rename
-    std::filesystem::rename(tmp_path, config_path, ec);
-    if (ec) {
-        std::error_code rm_ec;
-        std::filesystem::remove(tmp_path, rm_ec);
-        log::error("ConfigStore: Atomic rename failed: {}", ec.message());
+    std::string write_err;
+    if (!tinexus::common::write_file_atomic_locked(config_path, out.str(), &write_err, 0644)) {
+        log::error("ConfigStore: Atomic write failed for '{}': {}", config_path.string(), write_err);
         return false;
     }
 
