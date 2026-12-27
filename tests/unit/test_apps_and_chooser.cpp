@@ -533,6 +533,34 @@ private slots:
         const int wClosed = cWin->minimumWidth();
         cb.setHistoryOpen(true);
         QCOMPARE(cWin->minimumWidth(), wClosed + 236);
+
+        // Verify close button stays fully inside CalcWindow at minimumWidth (Std & Sci, with & without Tape)
+        auto checkControlsInside = [&](const char* label) {
+            QTest::qWait(40);
+            QQuickItem* controls = cWin->findChild<QQuickItem*>(QStringLiteral("calcWindowControls"));
+            if (!controls) {
+                for (auto* it : cWin->contentItem()->findChildren<QQuickItem*>()) {
+                    if (it->property("showClose").isValid() || it->objectName() == QStringLiteral("calcWindowControls")) {
+                        controls = it; break;
+                    }
+                }
+            }
+            if (controls) {
+                const QPointF rightPt = controls->mapToScene(QPointF(controls->width(), 0));
+                QVERIFY2(rightPt.x() <= cWin->width() - 4.0,
+                         qPrintable(QStringLiteral("[%1] WindowControls clipped: right=%2 > winWidth=%3")
+                                    .arg(QLatin1String(label)).arg(rightPt.x()).arg(cWin->width())));
+            }
+        };
+        cb.setHistoryOpen(false);
+        cWin->setWidth(cWin->minimumWidth());
+        checkControlsInside("Std-min");
+        cb.toggleScientificMode();
+        cWin->setWidth(cWin->minimumWidth());
+        checkControlsInside("Sci-min");
+        cb.setHistoryOpen(true);
+        cWin->setWidth(cWin->minimumWidth());
+        checkControlsInside("Sci-Tape-min");
         delete cWin;
     }
 
@@ -597,6 +625,34 @@ private slots:
         fc.confirmOverwrite();
         QCOMPARE(accSpy.count(), 1);
         QCOMPARE(accSpy.at(0).at(0).toStringList(), QStringList{ txtPath });
+    }
+
+    void chooser_window_is_separate_close_only_modal_and_blocks_no_backdrop_close() {
+        const QString srcRoot = QStringLiteral(TINEXUS_SOURCE_DIR);
+        QQmlEngine engine;
+        engine.addImportPath(srcRoot + QStringLiteral("/src/common/qml"));
+        engine.addImportPath(srcRoot + QStringLiteral("/src/portal-chooser/qml"));
+
+        FileChooserBridge fc;
+        QQmlComponent comp(&engine, QUrl::fromLocalFile(srcRoot + QStringLiteral("/src/portal-chooser/qml/PortalChooserWindow.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        engine.rootContext()->setContextProperty(QStringLiteral("chooserBridge"), &fc);
+        auto* win = qobject_cast<QQuickWindow*>(comp.create());
+        QVERIFY(win != nullptr);
+        QCOMPARE(win->modality(), Qt::WindowModal);
+        QVERIFY((win->flags() & Qt::Dialog) == Qt::Dialog);
+        // Close button only (no minimize, no maximize)
+        QQuickItem* controls = nullptr;
+        for (auto* it : win->findChildren<QQuickItem*>()) {
+            if (it->property("showMinimize").isValid() && it->property("showMaximize").isValid()) {
+                controls = it;
+                break;
+            }
+        }
+        QVERIFY(controls != nullptr);
+        QCOMPARE(controls->property("showMinimize").toBool(), false);
+        QCOMPARE(controls->property("showMaximize").toBool(), false);
+        delete win;
     }
 };
 
