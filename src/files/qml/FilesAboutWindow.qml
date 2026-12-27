@@ -20,7 +20,7 @@ Window {
     transientParent: appWin
     flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint | Qt.WindowSystemMenuHint
 
-    readonly property var whatsNewGroups: typeof bridge !== "undefined" ? bridge.whatsNewEntries : []
+    readonly property var whatsNewGroups: (typeof bridge !== "undefined" && bridge && bridge.whatsNewEntries) ? bridge.whatsNewEntries : []
     readonly property var shortcutsList: [
         { keys: "Ctrl+T / Ctrl+W",  desc: "New / Close tab" },
         { keys: "Ctrl+I",           desc: "Toggle preview inspector" },
