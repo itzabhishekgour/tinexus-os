@@ -808,8 +808,6 @@ public:
             log::warn("[Renderer] Failed to write runtime renderer state: unknown exception");
         }
 
-        wlr_renderer_init_wl_display(m_wlr_renderer, m_display);
-
         // 4. Create compositor
         m_wlr_compositor = wlr_compositor_create(m_display, 6, m_wlr_renderer);
         if (!m_wlr_compositor) {
@@ -822,9 +820,10 @@ public:
             return false;
         }
 
-        // 5. Create wlr_shm with renderer (critical for SHM buffer type recognition)
-        // wl_display_init_shm alone doesn't register renderer-supported formats
-        m_wlr_shm = wlr_shm_create_with_renderer(m_display, 1, m_wlr_renderer);
+        // 5. Create the single wl_shm global (v2) from renderer formats.
+        // Do NOT also call wlr_renderer_init_wl_display(), which would register
+        // duplicate wl_shm and zwp_linux_dmabuf_v1 globals alongside ours below.
+        m_wlr_shm = wlr_shm_create_with_renderer(m_display, 2, m_wlr_renderer);
         if (!m_wlr_shm) {
             log::error("[Backend] Failed to create wlr_shm with renderer.");
             return false;
@@ -1226,17 +1225,24 @@ public:
             log::warn("[Backend] Failed to create ext_image_copy_capture_v1 protocols.");
         }
 
-        m_linux_dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, m_wlr_renderer);
-        if (m_linux_dmabuf) {
-            if (m_scene) {
-                wlr_scene_set_linux_dmabuf_v1(m_scene, m_linux_dmabuf);
+        // Create the single zwp_linux_dmabuf_v1 global (v4) and attach it directly
+        // to both scenes so dmabuf feedback and GPU client buffers use the same instance.
+        if (wlr_renderer_get_texture_formats(m_wlr_renderer, WLR_BUFFER_CAP_DMABUF) &&
+            wlr_renderer_get_drm_fd(m_wlr_renderer) >= 0) {
+            m_linux_dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, m_wlr_renderer);
+            if (m_linux_dmabuf) {
+                if (m_scene) {
+                    wlr_scene_set_linux_dmabuf_v1(m_scene, m_linux_dmabuf);
+                }
+                if (m_overlay_scene) {
+                    wlr_scene_set_linux_dmabuf_v1(m_overlay_scene, m_linux_dmabuf);
+                }
+                log::info("[Backend] wlr_linux_dmabuf_v1 created.");
+            } else {
+                log::warn("[Backend] Failed to create wlr_linux_dmabuf_v1.");
             }
-            if (m_overlay_scene) {
-                wlr_scene_set_linux_dmabuf_v1(m_overlay_scene, m_linux_dmabuf);
-            }
-            log::info("[Backend] wlr_linux_dmabuf_v1 created.");
         } else {
-            log::warn("[Backend] Failed to create wlr_linux_dmabuf_v1.");
+            log::info("[Backend] Renderer does not expose DMA-BUF fd/formats; skipping zwp_linux_dmabuf_v1.");
         }
 
         m_request_set_selection_listener.notify = handle_request_set_selection;
