@@ -480,6 +480,9 @@ if ! chroot /mnt/rootfs dpkg -s sddm >/dev/null 2>&1; then
     fi
 fi
 [ -x /mnt/rootfs/usr/bin/sddm ] || { echo "[FATAL] /usr/bin/sddm missing after install (check apt network or tools/debs/sddm*.deb offline fallback)"; exit 1; }
+# Ensure every external runtime Depends package declared in tools/package_tinexus_debs.sh (incl. fonts-noto-cjk) is installed.
+bash "$PROJECT_DIR/tools/check_deb_depends.sh" --install --from-script "$PROJECT_DIR/tools/package_tinexus_debs.sh" /mnt/rootfs \
+    || { echo "[FATAL] Missing external Tinexus Depends package(s) in rootfs"; exit 1; }
 if [ -f "$PROJECT_DIR"/data/sddm/tinexus.conf ]; then
     mkdir -p /mnt/rootfs/etc/sddm.conf.d
     tr -d '\r' < "$PROJECT_DIR"/data/sddm/tinexus.conf > /mnt/rootfs/etc/sddm.conf.d/tinexus.conf

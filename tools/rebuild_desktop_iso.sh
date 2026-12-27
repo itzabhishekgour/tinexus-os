@@ -99,7 +99,7 @@ chroot /mnt/rootfs /usr/bin/apt-get install -y --no-install-recommends \
     linux-firmware shim-signed grub-efi-amd64-signed grub-pc-bin libnotify-bin \
     xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk grim slurp wl-clipboard \
     libgl1-mesa-dri mesa-vulkan-drivers mesa-va-drivers libegl-mesa0 libgbm1 zstd initramfs-tools \
-    fonts-inter fonts-jetbrains-mono fonts-dejavu-core libqt6opengl6 qml6-module-qtquick-effects \
+    fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-noto-cjk libqt6opengl6 qml6-module-qtquick-effects \
     papirus-icon-theme librsvg2-common gtk-update-icon-cache \
     pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils libpulse0 libasound2-plugins alsa-utils \
     bluez upower network-manager usbmuxd usb-modeswitch usb-modeswitch-data pkexec libpolkit-qt6-1-1 libpolkit-qt6-1-dev power-profiles-daemon \
@@ -627,6 +627,13 @@ success "All desktop binaries successfully compiled and deployed to /workspace/b
 info "Regenerating Debian packages..."
 chroot /mnt/rootfs /usr/bin/bash /workspace/tools/package_tinexus_debs.sh /workspace/build/debs
 
+info "Installing every external Tinexus .deb dependency BEFORE dpkg -i..."
+bash /workspace/tools/check_deb_depends.sh --install /mnt/rootfs \
+    /workspace/build/debs/tinexus-core_1.0.0_amd64.deb \
+    /workspace/build/debs/tinexus-compositor_1.0.0_amd64.deb \
+    /workspace/build/debs/tinexus-desktop_1.0.0_amd64.deb \
+    /workspace/build/debs/tinexus-apps_1.0.0_amd64.deb \
+    || fatal "Missing external Tinexus .deb dependency before dpkg -i"
 info "Installing generated Debian packages into rootfs..."
 chroot /mnt/rootfs /usr/bin/dpkg -i \
     /workspace/build/debs/tinexus-core_1.0.0_amd64.deb \
