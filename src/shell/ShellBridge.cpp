@@ -950,56 +950,20 @@ void ShellBridge::scanApplications() {
         const std::vector<fs::path> dirs = tinexus::common::desktop::standard_desktop_dirs();
         const std::vector<fs::path> effective_files = tinexus::common::desktop::collect_effective_desktop_files(dirs);
 
+        std::unordered_set<std::string> seen_desktop_ids;
         for (const auto& entry_path : effective_files) {
             const std::string base_id = entry_path.filename().string();
+            const std::string dedup_key = tinexus::common::desktop::to_lower(base_id);
             if (tinexus::common::desktop::is_blocked_desktop_entry(base_id)) continue;
+            if (!seen_desktop_ids.insert(dedup_key).second) continue;
 
             auto parsed = tinexus::common::desktop::parse_desktop_entry(entry_path);
             if (!parsed) continue;
 
-            const std::string name_low = tinexus::common::desktop::to_lower(parsed->name);
-            const std::string exec_key = parsed->exec_key;
-            const bool is_tinexus_entry = (base_id.rfind("tinexus-", 0) == 0);
-
-            bool dup = false;
-            for (auto& existing : scanned) {
-                if (tinexus::common::desktop::to_lower(existing.name) == name_low ||
-                    (!exec_key.empty() && existing.exec_key == exec_key)) {
-                    if (is_tinexus_entry && !existing.is_tinexus) {
-                        existing = {parsed->name, parsed->exec, exec_key, parsed->icon,
-                                    parsed->comment, parsed->categories_raw, base_id, true};
-                    }
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) continue;
-
-            scanned.push_back({std::move(parsed->name), std::move(parsed->exec), std::move(exec_key),
+            const bool is_tinexus_entry = (dedup_key.rfind("tinexus-", 0) == 0);
+            scanned.push_back({std::move(parsed->name), std::move(parsed->exec), std::move(parsed->exec_key),
                                std::move(parsed->icon), std::move(parsed->comment),
                                std::move(parsed->categories_raw), base_id, is_tinexus_entry});
-        }
-
-        bool has_firefox = false;
-        for (const auto& existing : scanned) {
-            if (tinexus::common::desktop::to_lower(existing.name).find("firefox") != std::string::npos ||
-                existing.exec_key == "firefox") {
-                has_firefox = true;
-                break;
-            }
-        }
-        std::error_code ec;
-        if (!has_firefox && (fs::exists("/usr/bin/firefox", ec) || fs::exists("/usr/share/applications/firefox.desktop", ec))) {
-            scanned.push_back({
-                "Firefox",
-                "env MOZ_ENABLE_WAYLAND=1 firefox",
-                "firefox",
-                "firefox",
-                "Mozilla Firefox Web Browser",
-                "Network;WebBrowser;",
-                "firefox.desktop",
-                false
-            });
         }
 
         if (!self) {
