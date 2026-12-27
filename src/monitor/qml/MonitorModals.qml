@@ -134,8 +134,7 @@ Item {
 
                     Text { text: "Disk Throughput"; color: appWin.pal.textSecondary; font.pixelSize: 11 }
                     Text {
-                        text: "R: " + (monitorBridge.inspectedProcess.diskRead || "0 KB/s")
-                              + "  W: " + (monitorBridge.inspectedProcess.diskWrite || "0 KB/s")
+                        text: monitorBridge.inspectedProcess.diskStr || "R: 0 KB/s  W: 0 KB/s"
                         color: appWin.pal.textPrimary
                         font.pixelSize: 11
                     }

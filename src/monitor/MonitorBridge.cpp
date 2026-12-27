@@ -37,10 +37,10 @@ QString resolveRuntimeSocketPath() {
     return QString::fromStdString(dir + "/runtime.sock");
 }
 
-// Queries tinexus-serviced runtime.sock (non-blocking 150ms timeout). Returns empty if unreachable.
+// Queries tinexus-serviced runtime.sock (non-blocking 150ms connect + read loop up to 64 KB).
 std::string queryServicedSocket(const std::string& command) {
     const std::string sockPath = resolveRuntimeSocketPath().toStdString();
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return {};
 
     struct sockaddr_un addr{};
@@ -51,19 +51,58 @@ std::string queryServicedSocket(const std::string& command) {
     }
     std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
 
-    if (connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
-        close(fd);
-        return {};
+    int crc = connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+    if (crc != 0) {
+        if (errno != EINPROGRESS) {
+            close(fd);
+            return {};
+        }
+        struct pollfd cpfd{fd, POLLOUT, 0};
+        if (poll(&cpfd, 1, 150) <= 0 || !(cpfd.revents & POLLOUT)) {
+            close(fd);
+            return {};
+        }
+        int soErr = 0;
+        socklen_t soLen = sizeof(soErr);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen) != 0 || soErr != 0) {
+            close(fd);
+            return {};
+        }
     }
 
-    (void)!write(fd, command.data(), command.size());
+    size_t sent = 0;
+    while (sent < command.size()) {
+        ssize_t wn = send(fd, command.data() + sent, command.size() - sent, MSG_NOSIGNAL);
+        if (wn > 0) {
+            sent += static_cast<size_t>(wn);
+        } else if (wn < 0 && errno == EAGAIN) {
+            struct pollfd wpfd{fd, POLLOUT, 0};
+            if (poll(&wpfd, 1, 150) <= 0) break;
+        } else {
+            close(fd);
+            return {};
+        }
+    }
 
+    constexpr size_t kMaxRespBytes = 65536;
     std::string resp;
-    struct pollfd pfd{fd, POLLIN, 0};
-    if (poll(&pfd, 1, 180) > 0 && (pfd.revents & POLLIN)) {
-        char buf[1024];
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        if (n > 0) resp.assign(buf, static_cast<size_t>(n));
+    char buf[4096];
+    while (resp.size() < kMaxRespBytes) {
+        struct pollfd pfd{fd, POLLIN, 0};
+        int pr = poll(&pfd, 1, 180);
+        if (pr <= 0) break;
+        if (pfd.revents & POLLIN) {
+            ssize_t n = recv(fd, buf, std::min(sizeof(buf), kMaxRespBytes - resp.size()), 0);
+            if (n > 0) {
+                resp.append(buf, static_cast<size_t>(n));
+            } else if (n == 0) {
+                break;
+            } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                break;
+            }
+        } else {
+            break;
+        }
     }
     close(fd);
     return resp;
