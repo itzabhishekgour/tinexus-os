@@ -840,6 +840,7 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::WORKSPACE_SNAPSHOT_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_STATE),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_BLUR_REGION),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_CLIENT_DISCONNECTED),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
@@ -1005,6 +1006,17 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         const auto* p = static_cast<const SurfaceBlurRegionPayload*>(payload);
         if (m_backend) {
             m_backend->update_surface_blur_regions(*p);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::SHELL_CLIENT_DISCONNECTED) &&
+        payload_len >= sizeof(ShellClientDisconnectedPayload)) {
+        const auto* p = static_cast<const ShellClientDisconnectedPayload*>(payload);
+        if (p->was_shortcuts_inhibitor != 0) {
+            ShortcutEngine::instance().set_inhibited(false);
+        }
+        if (p->was_shell_owner != 0 && m_backend) {
+            m_backend->on_shell_client_disconnected(p->owner_pid);
         }
         return;
     }

@@ -47,6 +47,7 @@ public:
     virtual void refresh_window_thumbnails(bool /*force*/) noexcept {}
     virtual void set_preview_slots_shm_name(const std::string& /*shm_name*/) noexcept {}
     virtual void on_preview_client_ack(bool /*live_gpu_active*/, uint32_t /*session_id*/) noexcept {}
+    virtual void on_shell_client_disconnected(uint32_t /*owner_pid*/) noexcept {}
     [[nodiscard]] virtual bool is_live_preview_gpu_active() const noexcept { return false; }
     virtual bool has_app(const std::string& app_id) const noexcept { return false; }
     virtual bool toggle_launcher() noexcept { return false; }
