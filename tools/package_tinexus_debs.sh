@@ -590,6 +590,7 @@ for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-p
 done
 
 # Stage xdg-desktop-portal FileChooser supervisor (non-QML) + child UI binary
+mkdir -p "$DESK_DIR/usr/libexec"
 stage_bin "tinexus-chooser-ui" "$DESK_DIR/usr/libexec"
 mkdir -p "$DESK_DIR/usr/share/xdg-desktop-portal/portals" \
          "$DESK_DIR/usr/share/dbus-1/services" \
