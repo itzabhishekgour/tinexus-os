@@ -95,6 +95,7 @@ add_executable(test-files-live
 )
 target_link_libraries(test-files-live PRIVATE tinexus_files_core)
 set_target_properties(test-files-live PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-live COMMAND test-files-live)
 
 # ── Sort & Tag Suite: Sort-by-column + Tag apply/persist ──────────────────
 add_executable(test-files-sort-tag
@@ -102,46 +103,55 @@ add_executable(test-files-sort-tag
 )
 target_link_libraries(test-files-sort-tag PRIVATE tinexus_files_core)
 set_target_properties(test-files-sort-tag PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-sort-tag COMMAND test-files-sort-tag)
 
 # ── Async Engine Suite: Async Streaming File Engine & Non-Blocking GUI ─────
 add_executable(test-files-async test_files_async.cpp)
 target_link_libraries(test-files-async PRIVATE tinexus_files_core)
 set_target_properties(test-files-async PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-async COMMAND test-files-async)
 
 # ── Conflict Resolution Suite: Interactive Conflict Resolution & Modal Dialog ─────
 add_executable(test-files-conflict test_files_conflict.cpp)
 target_link_libraries(test-files-conflict PRIVATE tinexus_files_core)
 set_target_properties(test-files-conflict PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-conflict COMMAND test-files-conflict)
 
 # ── Search & Address Bar Suite: Instant Search & Interactive Address Bar ─────────────
 add_executable(test-files-search test_files_search.cpp)
 target_link_libraries(test-files-search PRIVATE tinexus_files_core)
 set_target_properties(test-files-search PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-search COMMAND test-files-search)
 
 # ── Multi-Tab Navigation Suite: Multi-Tab Navigation ─────────────────────────────────
 add_executable(test-files-tabs test_files_tabs.cpp)
 target_link_libraries(test-files-tabs PRIVATE tinexus_files_core)
 set_target_properties(test-files-tabs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-tabs COMMAND test-files-tabs)
 
 # ── Search Filters & Batch Ops Suite: Multi-Select & Batch Operations ──────────────────────
 add_executable(test-files-multiselect test_files_multiselect.cpp)
 target_link_libraries(test-files-multiselect PRIVATE tinexus_files_core)
 set_target_properties(test-files-multiselect PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-multiselect COMMAND test-files-multiselect)
 
 # ── inotify Live Watcher Suite: inotify Live File Watcher ────────────────────────────
 add_executable(test-files-watcher test_files_watcher.cpp)
 target_link_libraries(test-files-watcher PRIVATE tinexus_files_core)
 set_target_properties(test-files-watcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-watcher COMMAND test-files-watcher)
 
 # ── Files Shortcuts Suite: Keyboard Shortcuts Verification ──────────────────────
 add_executable(test-files-shortcuts test_files_shortcuts.cpp)
 target_link_libraries(test-files-shortcuts PRIVATE tinexus_files_core)
 set_target_properties(test-files-shortcuts PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-shortcuts COMMAND test-files-shortcuts)
 
 # ── Data-Loss Safety Suite: Data-Loss Safety Verification ─────────────────────
 add_executable(test-files-dataloss test_files_dataloss.cpp)
 target_link_libraries(test-files-dataloss PRIVATE tinexus_files_core)
 set_target_properties(test-files-dataloss PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-dataloss COMMAND test-files-dataloss)
 
 # ── Model & Sorting Suite: QAbstractListModel, Sorting, View Memory, Shortcuts ──
 add_executable(test-files-views-model
@@ -149,7 +159,11 @@ add_executable(test-files-views-model
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-files-views-model PRIVATE TINEXUS_DEV_BUILD)
+target_compile_definitions(test-files-views-model PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
 target_link_libraries(test-files-views-model PRIVATE
     tinexus_files_core
     Qt6::Quick
@@ -158,6 +172,7 @@ target_link_libraries(test-files-views-model PRIVATE
     Qt6::Test
 )
 set_target_properties(test-files-views-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-views-model COMMAND test-files-views-model)
 
 # ── File Operations & Undo Suite: Inline Rename, Duplicate, Undo, Clear Errors ──
 add_executable(test-files-ops-undo
@@ -200,6 +215,7 @@ target_link_libraries(test-files-dnd PRIVATE
     Qt6::Test
 )
 set_target_properties(test-files-dnd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-dnd COMMAND test-files-dnd)
 
 # ── Desktop Icons Suite: Desktop Icons Layer (~/Desktop) & Bidirectional DnD ─
 add_executable(test_files_desktop
@@ -263,6 +279,7 @@ target_link_libraries(test-files-features PRIVATE
     Qt6::Test
 )
 set_target_properties(test-files-features PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-features COMMAND test-files-features)
 
 
 

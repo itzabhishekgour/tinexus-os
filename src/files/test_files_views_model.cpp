@@ -218,7 +218,7 @@ int main(int argc, char* argv[]) {
         engine.addImageProvider(QStringLiteral("thumb"), new tinexus::files::FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
         const QString qmlPath = qEnvironmentVariable("TINEXUS_FILES_QML").isEmpty()
-            ? QStringLiteral("/workspace/src/files/qml/FilesWindow.qml")
+            ? QStringLiteral(TINEXUS_FILES_QML_MAIN)
             : qEnvironmentVariable("TINEXUS_FILES_QML");
         engine.load(QUrl::fromLocalFile(qmlPath));
         if (engine.rootObjects().isEmpty()) {

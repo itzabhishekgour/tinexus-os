@@ -326,8 +326,7 @@ int main(int argc, char* argv[]) {
         }
         assert(QFile::exists(fileToTrash));
 
-        const char* home = std::getenv("HOME");
-        const QString trashBase = QString::fromUtf8(home ? home : "/root") + QStringLiteral("/.local/share/Trash");
+        const QString trashBase = QString::fromStdString(tinexus::files::TrashManager::instance().get_trash_dir().string());
         const QString trashFiles = trashBase + QStringLiteral("/files");
         const QString trashInfo = trashBase + QStringLiteral("/info");
 
