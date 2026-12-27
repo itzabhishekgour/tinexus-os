@@ -2,7 +2,9 @@
 // ============================================================================
 // AuraHubFlyout.qml — Floating Tile Controls Panel (no outer glass container)
 // 4 toggle tiles (2x2, identical y/height per row) + 1 slider card.
-// Width: 288px, gap: 8px (unblurred, untinted, click-through to dismiss).
+// Width: 288px, gap: 8px (unblurred via perTileBlur SHELL_BLUR_REGION, untinted;
+// outer rect stays in input mask with absorbsCardInput: false so gap clicks hit
+// the backdrop MouseArea and close the hub while tile shadows remain intact).
 // Compositor corner radius for tinexus-shell is 28px (clamped to h/2 in shader).
 // ============================================================================
 import QtQuick
@@ -159,6 +161,7 @@ Item {
         y: root.shadowPad
         width: root.cardWidth
         height: root.cardHeight
+        // Keep cardsRoot strictly fill-free; each tile owns its own JellyFluid material + shadow.
 
         // Row 1 (exact same y = 0, h = 52 -> clean unbanded blur rects)
         ControlTile {

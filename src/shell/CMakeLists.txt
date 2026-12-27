@@ -170,6 +170,25 @@ target_link_libraries(test-shell-render PRIVATE
 set_target_properties(test-shell-render PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# ── Aura Hub Gap Click-to-Close & Per-Tile Blur Test ─────────────────────────
+find_package(Qt6 QUIET COMPONENTS Test)
+if(Qt6Test_FOUND)
+    add_executable(test-aurahub-gaps
+        test_aurahub_gaps.cpp
+    )
+    target_link_libraries(test-aurahub-gaps PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::Test
+        tinexus_warnings
+    )
+    set_target_properties(test-aurahub-gaps PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME shell-aurahub-gaps COMMAND test-aurahub-gaps "${CMAKE_SOURCE_DIR}")
+endif()
+
 # ── Live Functional Verification Test ─────────────────────────────────────────
 add_executable(test-shell-live
     test_shell_live.cpp
