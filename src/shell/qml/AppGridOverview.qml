@@ -1956,13 +1956,23 @@ Item {
                     color: root.pal.borderSubtle
                 }
 
-                Grid {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    columns: folderCard.fCols
-                    columnSpacing: 14
-                    rowSpacing: 14
+                Flickable {
+                    width: parent.width
+                    height: Math.max(0, parent.height - 57)
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    contentWidth: width
+                    contentHeight: folderGrid.implicitHeight
+                    interactive: contentHeight > height
 
-                    Repeater {
+                    Grid {
+                        id: folderGrid
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        columns: folderCard.fCols
+                        columnSpacing: 14
+                        rowSpacing: 14
+
+                        Repeater {
                         model: folderCard.folderApps
 
                         delegate: Item {
@@ -2060,6 +2070,7 @@ Item {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
