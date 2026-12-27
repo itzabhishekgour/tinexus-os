@@ -1,37 +1,12 @@
 [
   {
-    "badge": "NEW",
-    "badgeKind": "new",
-    "title": "This Computer & About Files",
+    "title": "What's New",
     "items": [
-      "Added the \"This Computer\" page showing personal folders, internal and removable drives, usage bars, 1-click Mount / safe Eject controls, and right-click Get Info on drives.",
-      "Filtered out snap, loop, tmpfs, and EFI mounts and deduplicated bind mounts and btrfs subvolumes so each drive is counted once.",
-      "Added this standalone \"About Files\" window with version details, runtime info, packaged What's New release notes, keyboard shortcuts, and license info."
-    ]
-  },
-  {
-    "badge": "SAFETY",
-    "badgeKind": "safety",
-    "title": "Data Safety & Reliability Fixes",
-    "items": [
-      "Copy, move, replace, and merge are atomic and verified: pre-existing folders stay intact on Cancel, and sources are never deleted on partial or unreadable copies.",
-      "Directory copy uses lexical relative paths so circular or relative symlinks never escape or target the destination root.",
-      "Trash follows percent-encoded .trashinfo, writes atomically with rollback on failure, handles 246–255 byte names, and supports broken symlinks safely.",
-      "Archive extract uses exclusive mkdir so a failed extract never removes a pre-existing folder; zip staging protects existing archives, prevents flag injection with -- and ./, and drains child pipes to avoid >64 KB deadlocks.",
-      "Permanent delete confirms against an immutable path snapshot and keeps top-level .trashinfo intact when deleting inside a trashed subfolder.",
-      "Fixed async thumbnail use-after-free and deadlock, detached storage thread safety, concurrent TagManager JSON escaping/atomic saves, and stale operation callbacks after Cancel."
-    ]
-  },
-  {
-    "badge": "FIXES",
-    "badgeKind": "fix",
-    "title": "Views, Modals & Navigation Fixes",
-    "items": [
-      "Fixed the tab bar and notification banners staying latched hidden on launch.",
-      "Unreadable folders now report a clear permission error instead of showing an empty folder.",
-      "Column View drag/click no longer breaks mid-gesture; Shift+Click range selection works in subfolder columns, stale cursors clear, focus returns cleanly, and background menus target the clicked column.",
-      "Modals block background shortcuts, wrap long filenames inside cards, validate inputs with inline errors, add Cancel to conflict prompts, fix Quick Look Fit sizing and type-mismatch warnings, and improve keyboard navigation.",
-      "Gallery view avoids \"undefined\" subtitles, encodes special characters in file URLs, and falls back cleanly on corrupt images; hidden Inspector no longer runs disk I/O or duplicate thumbnail requests."
+      "New \"This Computer\" view shows all your folders and drives in one place.",
+      "Right-click any drive to view its details, mount it, or safely eject it.",
+      "Moving, copying, and extracting files is now safer if cancelled or interrupted.",
+      "Trash now handles special names, very long names, and broken links safely.",
+      "Unreadable folders now show a clear message instead of looking empty."
     ]
   }
 ]
