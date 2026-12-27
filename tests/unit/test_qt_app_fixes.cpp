@@ -73,6 +73,19 @@ static void test_photos_rotation_continuity() {
     tinexus::photos::PhotosBridge pb;
     CHECK(pb.rotationAngle() == 0, "Initial rotation must be 0");
 
+    // Since 7dc6890, rotateLeft/rotateRight are no-ops when no valid image is loaded.
+    pb.rotateLeft();
+    CHECK(pb.rotationAngle() == 0, "rotateLeft with no image must remain 0");
+
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid(), "temp dir must be created");
+    const QString imgPath = tmp.filePath(QStringLiteral("sample.png"));
+    QImage img(16, 16, QImage::Format_ARGB32);
+    img.fill(Qt::blue);
+    CHECK(img.save(imgPath), "sample.png must save");
+    pb.openImage(imgPath);
+    CHECK(pb.imageValid(), "sample.png must load cleanly");
+
     pb.rotateLeft();
     CHECK(pb.rotationAngle() == -90, "rotateLeft -> -90");
     pb.rotateLeft();

@@ -945,21 +945,19 @@ private slots:
         QVERIFY(!fs::exists(dst1 / "big1.bin"));
         QVERIFY(!fs::exists(dst2 / "big2.bin"));
 
-        // Verify warning auto-closes if operation finishes while warning is open
+        // Verify warning auto-closes if operation finishes while warning is open.
+        // Wait specifically for progWin.hasOps (visible op after the 500ms threshold)
+        // rather than bridge.hasActiveOperations (which is true before the UI row exists).
         qputenv("TINEXUS_COPY_CHUNK_DELAY_MS", "60");
         const fs::path med = root / "med.bin";
-        writeBytes(med, std::string(3 * 1024 * 1024, 'M')); // 12 chunks * 60ms = ~720ms
+        writeBytes(med, std::string(4 * 1024 * 1024, 'M')); // 16 chunks * 60ms = ~960ms
         bridge.copyItem(QString::fromStdString(med.string()));
         QVERIFY(bridge.pasteItem(QString::fromStdString(dst1.string())));
-        QTest::qWait(580);
-        QVERIFY2(bridge.hasActiveOperations(), "med.bin copy should still be running at 580ms");
+        QTRY_VERIFY_WITH_TIMEOUT(progWin->property("hasOps").toBool(), 2000);
         progWin->close();
-        QTest::qWait(20);
-        QVERIFY(progWin->property("confirmOpen").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(progWin->property("confirmOpen").toBool(), 500);
         QVERIFY(waitForOpDone(bridge, 10000));
-        QTest::qWait(80);
-        QVERIFY2(!progWin->property("confirmOpen").toBool(),
-                 "Warning must close automatically when operation finishes");
+        QTRY_VERIFY_WITH_TIMEOUT(!progWin->property("confirmOpen").toBool(), 1000);
 
         qunsetenv("TINEXUS_COPY_CHUNK_DELAY_MS");
         mainWin->setProperty("allowWindowClose", true);
