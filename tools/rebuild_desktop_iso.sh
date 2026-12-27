@@ -649,11 +649,11 @@ fi
 
 # Stage Desktop Portals (ScreenCast / Screenshot / FileChooser)
 info "Staging xdg-desktop-portal and xdg-desktop-portal-wlr configuration..."
-mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal /mnt/rootfs/usr/share/xdg-desktop-portal /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
+mkdir -p /mnt/rootfs/usr/share/xdg-desktop-portal /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
 if [ -f "/workspace/assets/portals/tinexus-portals.conf" ]; then
-    cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
+    # Vendor portal defaults live solely in /usr/share so package upgrades take effect
+    # without being shadowed by an unowned copy in /etc/xdg.
     cp -f /workspace/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
-    chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf /mnt/rootfs/usr/share/xdg/xdg-desktop-portal/tinexus-portals.conf 2>/dev/null || true
     chmod 0644 /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
 fi
 cat << 'EOF_PORTAL_WLR' > /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config

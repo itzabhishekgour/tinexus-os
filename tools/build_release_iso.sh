@@ -679,11 +679,12 @@ EOF_HWCFG
         chmod 0644 "$ROOTFS_DIR/usr/share/sounds/tinexus/"*.wav 2>/dev/null || true
     fi
 
-    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr"
+    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr"
     if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
+        # Vendor portal defaults live solely in /usr/share so package upgrades take effect
+        # without being shadowed by an unowned copy in /etc/xdg.
         cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
-        cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
-        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
     fi
     cat << 'EOF_PORTAL_WLR' > "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
 [screencast]

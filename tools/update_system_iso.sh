@@ -575,10 +575,11 @@ if [ -f "$PROJECT_DIR"/data/polkit/io.tinexus.users.policy ]; then
     chmod 0644 /mnt/rootfs/usr/share/polkit-1/actions/io.tinexus.users.policy
 fi
 if [ -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf ]; then
-    mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal /mnt/rootfs/usr/share/xdg-desktop-portal
-    cp -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf
+    # Vendor portal defaults live solely in /usr/share so package upgrades take effect
+    # without being shadowed by an unowned copy in /etc/xdg.
+    mkdir -p /mnt/rootfs/usr/share/xdg-desktop-portal
     cp -f "$PROJECT_DIR"/assets/portals/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
-    chmod 0644 /mnt/rootfs/etc/xdg/xdg-desktop-portal/tinexus-portals.conf /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
+    chmod 0644 /mnt/rootfs/usr/share/xdg-desktop-portal/tinexus-portals.conf
 fi
 mkdir -p /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr
 cat > /mnt/rootfs/etc/xdg/xdg-desktop-portal-wlr/config << 'EOF_PORTAL_WLR'

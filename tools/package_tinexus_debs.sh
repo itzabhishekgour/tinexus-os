@@ -549,6 +549,24 @@ if [ "$1" = "configure" ]; then
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true
     fi
+    # Remove stale unowned /etc/xdg copy of tinexus-portals.conf ONLY if it is a
+    # regular file matching a historical version we shipped from assets/portals/.
+    # Any admin-edited override or symlink is left untouched.
+    LEGACY_CONF="${DPKG_ROOT:-}/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+    if [ -f "$LEGACY_CONF" ] && [ ! -L "$LEGACY_CONF" ] && command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_HASH=$(sha256sum "$LEGACY_CONF" | awk '{print $1}')
+        case "$ACTUAL_HASH" in
+            2c0f4067d6183043c45bb44a6894e28674017f9dab61e6479436f56a9218ac76|\
+            e71d6a1c0445b0bf175e651faaa02173799d185bc662133d9c37fcbd2d9f2727|\
+            f4f024f84bd4879868140c8defb2d67c2c76bf9f88b34181acd72a55e71e7d5a)
+                rm -f "$LEGACY_CONF"
+                echo "tinexus-compositor: removed stale shipped /etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+                ;;
+            *)
+                echo "tinexus-compositor: preserving customized /etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+                ;;
+        esac
+    fi
 fi
 exit 0
 EOF_POSTINST

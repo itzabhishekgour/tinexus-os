@@ -1409,3 +1409,9 @@ else()
     message(STATUS "Shell integration suite: Qt6 not found — test-shell-integration SKIPPED")
     message(STATUS "  Install Qt6 and re-run cmake to enable the migration gate.")
 endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    add_test(NAME unit_test_portal_conf_migration
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_portal_conf_migration.py)
+endif()
