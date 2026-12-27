@@ -290,17 +290,34 @@ int TerminalEmulator::sb_pushline_cb(int cols, const VTermScreenCell* cells, voi
 // We must fill cells[0..cols-1] with the most-recent history line.
 int TerminalEmulator::sb_popline_cb(int cols, VTermScreenCell* cells, void* user) {
     auto* em = static_cast<TerminalEmulator*>(user);
-    if (em->m_scrollback.empty()) {
+    if (em->m_scrollback.empty() || cols <= 0 || !cells) {
         return 0;  // no history to pop
     }
     const auto& line = em->m_scrollback.front();
-    int n = std::min(cols, static_cast<int>(line.size()));
+    const int n = std::min(cols, static_cast<int>(line.size()));
     for (int i = 0; i < n; ++i) {
-        cells[static_cast<size_t>(i)] = line[static_cast<size_t>(i)];
+        VTermScreenCell c = line[static_cast<size_t>(i)];
+        // libvterm 0.3.3 requires width in {1, 2}; width == 0 hangs vterm_set_size().
+        if (c.width < 1 || c.width > 2) {
+            c.width = 1;
+        }
+        // Drop orphaned continuation marker if its leading wide cell was lost.
+        if (c.chars[0] == static_cast<uint32_t>(-1) &&
+            (i == 0 || cells[i - 1].width != 2)) {
+            c = {};
+            c.width = 1;
+        }
+        cells[i] = c;
     }
-    // Zero-fill any remaining columns
+    // If shrinking split a double-width (CJK/emoji) cell at the right edge, replace it.
+    if (n > 0 && n == cols && cells[n - 1].width == 2) {
+        cells[n - 1] = {};
+        cells[n - 1].width = 1;
+    }
+    // Pad any remaining columns with blank single-width cells (width=0 hangs libvterm).
     for (int i = n; i < cols; ++i) {
         cells[i] = {};
+        cells[i].width = 1;
     }
     em->m_scrollback.pop_front();
     return 1;

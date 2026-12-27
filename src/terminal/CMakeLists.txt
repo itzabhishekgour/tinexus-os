@@ -102,3 +102,24 @@ if(VTERM_FOUND)
 else()
     target_link_libraries(test-terminal-pty-e2e PRIVATE vterm)
 endif()
+
+add_executable(unit_test_terminal_emulator
+    test_terminal_emulator.cpp
+    TerminalEmulator.cpp
+    pty_process.cpp
+)
+target_include_directories(unit_test_terminal_emulator PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(unit_test_terminal_emulator PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+if(VTERM_FOUND)
+    target_link_libraries(unit_test_terminal_emulator PRIVATE PkgConfig::VTERM)
+else()
+    target_link_libraries(unit_test_terminal_emulator PRIVATE vterm)
+endif()
+set_target_properties(unit_test_terminal_emulator PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME unit_test_terminal_emulator COMMAND unit_test_terminal_emulator)
