@@ -3296,11 +3296,93 @@ QString uniqueSiblingPath(const QString& dirPath, const QString& baseName, const
     QDir dir(dirPath);
     QString candidate = dir.filePath(baseName + suffix);
     int n = 1;
-    while (QFileInfo::exists(candidate) && n < 1000) {
+    while ((QFileInfo::exists(candidate) || QFileInfo(candidate).isSymLink()) && n < 1000) {
         candidate = dir.filePath(QStringLiteral("%1 (%2)%3").arg(baseName).arg(n).arg(suffix));
         ++n;
     }
     return candidate;
+}
+
+// Exclusively creates a new non-colliding directory using mkdir(2) (no TOCTOU).
+// Never returns a pre-existing directory.
+QString createExclusiveSiblingDir(const QString& dirPath, const QString& baseName) {
+    QDir dir(dirPath);
+    for (int n = 0; n < 1000; ++n) {
+        const QString name = (n == 0)
+            ? baseName
+            : QStringLiteral("%1 (%2)").arg(baseName).arg(n);
+        const QString candidate = dir.filePath(name);
+        const QByteArray native = QFile::encodeName(candidate);
+        if (::mkdir(native.constData(), 0755) == 0) {
+            return candidate;
+        }
+        if (errno != EEXIST) {
+            return {};
+        }
+    }
+    return {};
+}
+
+// Drains stdout and stderr while waiting for QProcess so verbose tools never
+// deadlock on the 64 KB pipe buffer, and keeps only a bounded tail of stderr.
+bool runProcessDrainingPipes(QProcess& proc,
+                             const QString& exe,
+                             const QStringList& args,
+                             std::stop_token st,
+                             const QString& cancelMsg,
+                             QString& outErrMsg) {
+    constexpr qsizetype kMaxStderrBytes = 8192;
+    QByteArray stderrBuf;
+    auto drain = [&]() {
+        (void)proc.readAllStandardOutput();
+        const QByteArray errChunk = proc.readAllStandardError();
+        if (!errChunk.isEmpty()) {
+            stderrBuf.append(errChunk);
+            if (stderrBuf.size() > kMaxStderrBytes) {
+                stderrBuf = stderrBuf.right(kMaxStderrBytes);
+            }
+        }
+    };
+
+    proc.setProcessChannelMode(QProcess::SeparateChannels);
+    proc.start(exe, args);
+    proc.closeWriteChannel();
+    if (!proc.waitForStarted(5000)) {
+        outErrMsg = QStringLiteral("Failed to start %1").arg(exe);
+        return false;
+    }
+
+    while (!proc.waitForFinished(50)) {
+        drain();
+        if (st.stop_requested()) {
+            proc.kill();
+            proc.waitForFinished(1000);
+            drain();
+            outErrMsg = cancelMsg;
+            return false;
+        }
+    }
+    drain();
+
+    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+        return true;
+    }
+    const QString stderrStr = QString::fromUtf8(stderrBuf).trimmed();
+    outErrMsg = stderrStr.isEmpty()
+        ? QStringLiteral("Process exited with code %1").arg(proc.exitCode())
+        : stderrStr;
+    return false;
+}
+
+QString createTempSiblingDir(const QString& parentDir, const char* prefix) {
+    const QByteArray tmpl = QFile::encodeName(
+        QDir(parentDir).filePath(QString::fromLatin1(prefix) + QStringLiteral("XXXXXX")));
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    if (::mkdtemp(buf.data()) == nullptr) {
+        return {};
+    }
+    return QFile::decodeName(buf.data());
 }
 
 QString resolveExe(std::initializer_list<const char*> candidates) {
@@ -3339,8 +3421,10 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
 
     const QString absArchive = fi.absoluteFilePath();
     const QString parentDir = fi.absolutePath();
-    const QString destDir = uniqueSiblingPath(parentDir, archiveBaseName(fi.fileName()), QString());
-    if (!QDir().mkpath(destDir)) {
+    // Atomically create a brand-new directory via mkdir(2) so a failed extract
+    // can never remove a directory that existed before the operation (H-20).
+    const QString destDir = createExclusiveSiblingDir(parentDir, archiveBaseName(fi.fileName()));
+    if (destDir.isEmpty()) {
         emit operationCompleted(false, QStringLiteral("Failed to create extraction directory."));
         return false;
     }
@@ -3391,32 +3475,11 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
             errMsg = QStringLiteral("Required open-source archive tool (unzip/7z/tar) not installed.");
         } else if (!st.stop_requested()) {
             QProcess proc;
-            proc.start(exe, args);
-            if (!proc.waitForStarted(5000)) {
-                errMsg = QStringLiteral("Failed to start %1").arg(exe);
-            } else {
-                while (!proc.waitForFinished(100)) {
-                    if (st.stop_requested()) {
-                        proc.kill();
-                        proc.waitForFinished(1000);
-                        errMsg = QStringLiteral("Extraction cancelled.");
-                        break;
-                    }
-                }
-                if (errMsg.isEmpty()) {
-                    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
-                        ok = true;
-                    } else {
-                        const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-                        errMsg = stderrStr.isEmpty()
-                            ? QStringLiteral("Extraction exited with code %1").arg(proc.exitCode())
-                            : stderrStr;
-                    }
-                }
-            }
+            ok = runProcessDrainingPipes(proc, exe, args, st, QStringLiteral("Extraction cancelled."), errMsg);
         }
 
         if (!ok) {
+            // Safe: destDir was exclusively created by mkdir(2) for this extraction.
             QDir(destDir).removeRecursively();
         }
 
@@ -3463,14 +3526,20 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         ? QFileInfo(relNames.first()).completeBaseName()
         : QStringLiteral("Archive");
     const QString base = stem.isEmpty() ? QStringLiteral("Archive") : stem;
-    const QString destZip = uniqueSiblingPath(parentDir, base, QStringLiteral(".zip"));
+    const QString stageDir = createTempSiblingDir(parentDir, ".tinexus-zip-");
+    if (stageDir.isEmpty()) {
+        emit operationCompleted(false, QStringLiteral("Failed to create temporary staging directory."));
+        return false;
+    }
+    const QString stagedZip = QDir(stageDir).filePath(QStringLiteral("archive.zip"));
+    const QString displayZip = uniqueSiblingPath(parentDir, base, QStringLiteral(".zip"));
 
     m_isOperating = true;
     m_operationProgress = 0.0;
     m_bytesTransferred = 0;
     m_totalBytes = 0;
     m_operationSpeedStr.clear();
-    m_currentOperationName = QStringLiteral("Compressing to %1...").arg(QFileInfo(destZip).fileName());
+    m_currentOperationName = QStringLiteral("Compressing to %1...").arg(QFileInfo(displayZip).fileName());
     emit operationStateChanged();
     emit operationProgressChanged();
 
@@ -3478,7 +3547,7 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         m_workerThread.join();
     }
 
-    m_workerThread = std::jthread([this, parentDir, relNames, destZip](std::stop_token st) {
+    m_workerThread = std::jthread([this, parentDir, relNames, stageDir, stagedZip, base](std::stop_token st) {
         bool ok = false;
         QString errMsg;
 
@@ -3495,12 +3564,12 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         QString exe = resolveExe({"zip"});
         QStringList args;
         if (!exe.isEmpty()) {
-            args = {QStringLiteral("-r"), QStringLiteral("-q"), destZip, QStringLiteral("--")};
+            args = {QStringLiteral("-r"), QStringLiteral("-q"), stagedZip, QStringLiteral("--")};
             args.append(safeNames);
         } else {
             exe = resolveExe({"7z", "7zz"});
             if (!exe.isEmpty()) {
-                args = {QStringLiteral("a"), QStringLiteral("-tzip"), QStringLiteral("-y"), destZip, QStringLiteral("--")};
+                args = {QStringLiteral("a"), QStringLiteral("-tzip"), QStringLiteral("-y"), stagedZip, QStringLiteral("--")};
                 args.append(safeNames);
             }
         }
@@ -3510,34 +3579,31 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         } else {
             QProcess proc;
             proc.setWorkingDirectory(parentDir);
-            proc.start(exe, args);
-            if (!proc.waitForStarted(5000)) {
-                errMsg = QStringLiteral("Failed to start %1").arg(exe);
-            } else {
-                while (!proc.waitForFinished(100)) {
-                    if (st.stop_requested()) {
-                        proc.kill();
-                        proc.waitForFinished(1000);
-                        errMsg = QStringLiteral("Compression cancelled.");
-                        break;
-                    }
+            ok = runProcessDrainingPipes(proc, exe, args, st, QStringLiteral("Compression cancelled."), errMsg);
+        }
+
+        if (ok) {
+            // Publish atomically into a non-colliding final name (never overwrite existing archive).
+            bool placed = false;
+            const QByteArray srcNative = QFile::encodeName(stagedZip);
+            for (int n = 0; n < 1000 && !placed; ++n) {
+                const QString name = (n == 0)
+                    ? (base + QStringLiteral(".zip"))
+                    : QStringLiteral("%1 (%2).zip").arg(base).arg(n);
+                const QString finalZip = QDir(parentDir).filePath(name);
+                if (QFileInfo::exists(finalZip) || QFileInfo(finalZip).isSymLink()) continue;
+                const QByteArray dstNative = QFile::encodeName(finalZip);
+                if (::rename(srcNative.constData(), dstNative.constData()) == 0) {
+                    placed = true;
                 }
-                if (errMsg.isEmpty()) {
-                    if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
-                        ok = true;
-                    } else {
-                        const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-                        errMsg = stderrStr.isEmpty()
-                            ? QStringLiteral("Compression exited with code %1").arg(proc.exitCode())
-                            : stderrStr;
-                    }
-                }
+            }
+            if (!placed) {
+                ok = false;
+                errMsg = QStringLiteral("Failed to place finished archive.");
             }
         }
 
-        if (!ok) {
-            QFile::remove(destZip);
-        }
+        QDir(stageDir).removeRecursively();
 
         QMetaObject::invokeMethod(this, [this, ok, errMsg]() {
             m_isOperating = false;
