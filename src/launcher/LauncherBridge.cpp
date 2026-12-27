@@ -140,8 +140,8 @@ void LauncherBridge::reloadAppearance() {
 }
 
 LauncherBridge::~LauncherBridge() {
-    if (m_fileIndexThread.joinable()) {
-        m_fileIndexThread.join();
+    if (m_fileIndexCancel) {
+        m_fileIndexCancel->store(true, std::memory_order_relaxed);
     }
 }
 
@@ -574,9 +574,14 @@ void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
     enrichEnvironmentWithRuntime(env);
 
     if (inTerminal) {
+        QStringList termArgs = {QStringLiteral("-e")};
+        const QStringList cmdParts = QProcess::splitCommand(execCmd);
+        if (!cmdParts.isEmpty()) {
+            termArgs.append(cmdParts);
+        }
         QProcess process;
         process.setProgram(QStringLiteral("tinexus-terminal"));
-        process.setArguments({QStringLiteral("-e"), execCmd});
+        process.setArguments(termArgs);
         process.setProcessEnvironment(env);
         if (process.startDetached()) {
             sendAppLaunchingIpc(QStringLiteral("tinexus-terminal"));
@@ -640,13 +645,19 @@ bool LauncherBridge::tryEvalCalc(const QString& q, double& outVal) {
 }
 
 void LauncherBridge::indexUserFilesAsync() {
-    if (m_fileIndexThread.joinable()) {
-        m_fileIndexThread.join();
+    if (m_fileIndexRunning.exchange(true, std::memory_order_acq_rel)) {
+        return;
     }
     const QString home = QDir::homePath();
-    if (home.isEmpty()) return;
+    if (home.isEmpty()) {
+        m_fileIndexRunning.store(false, std::memory_order_release);
+        return;
+    }
 
-    m_fileIndexThread = std::thread([this, home]() {
+    QPointer<LauncherBridge> self(this);
+    auto cancelFlag = m_fileIndexCancel;
+    auto runningFlag = &m_fileIndexRunning;
+    std::thread([self, home, cancelFlag, runningFlag]() {
         struct RootDef {
             QString path;
             QString label;
@@ -689,6 +700,7 @@ void LauncherBridge::indexUserFilesAsync() {
         constexpr size_t kMaxIndexedFiles = 2500;
 
         for (const auto& r : roots) {
+            if (cancelFlag->load(std::memory_order_relaxed)) break;
             QDir rootDir(r.path);
             if (!rootDir.exists()) continue;
 
@@ -696,6 +708,7 @@ void LauncherBridge::indexUserFilesAsync() {
                             QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                             QDirIterator::Subdirectories);
             while (it.hasNext() && collected.size() < kMaxIndexedFiles) {
+                if (cancelFlag->load(std::memory_order_relaxed)) break;
                 it.next();
                 const QFileInfo fi = it.fileInfo();
                 const QString name = fi.fileName();
@@ -716,9 +729,17 @@ void LauncherBridge::indexUserFilesAsync() {
             }
         }
 
-        std::lock_guard<std::mutex> lock(m_filesMutex);
-        m_indexedFiles = std::move(collected);
-    });
+        if (!cancelFlag->load(std::memory_order_relaxed) && self) {
+            QMetaObject::invokeMethod(self, [self, data = std::move(collected)]() mutable {
+                if (!self) return;
+                std::lock_guard<std::mutex> lock(self->m_filesMutex);
+                self->m_indexedFiles = std::move(data);
+            }, Qt::QueuedConnection);
+        }
+        if (!cancelFlag->load(std::memory_order_relaxed)) {
+            runningFlag->store(false, std::memory_order_release);
+        }
+    }).detach();
 }
 
 void LauncherBridge::refreshResults() {

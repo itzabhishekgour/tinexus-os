@@ -168,7 +168,8 @@ private:
     std::vector<LauncherItem> m_results;
     std::vector<IndexedFileEntry> m_indexedFiles;
     mutable std::mutex m_filesMutex;
-    std::thread m_fileIndexThread;
+    std::atomic<bool> m_fileIndexRunning{false};
+    std::shared_ptr<std::atomic<bool>> m_fileIndexCancel{std::make_shared<std::atomic<bool>>(false)};
     QFileSystemWatcher m_appWatcher;
     QTimer* m_appWatchDebounceTimer{nullptr};
     tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};

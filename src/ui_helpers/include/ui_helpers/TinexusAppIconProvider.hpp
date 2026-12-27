@@ -180,18 +180,13 @@ public:
         if (clean.isEmpty()) return false;
         static AppIconProvider s_probe;
         if (!s_probe.findIconFile(clean).isEmpty()) return true;
-        const QString origTheme = QIcon::themeName();
-        for (const char* theme : { "Papirus", "Papirus-Dark", "Adwaita", "hicolor" }) {
-            QIcon::setThemeName(QString::fromLatin1(theme));
-            if (!QIcon::fromTheme(clean).isNull() ||
-                (!clean.endsWith(QStringLiteral("-symbolic")) &&
-                 !QIcon::fromTheme(clean + QStringLiteral("-symbolic")).isNull())) {
-                if (!origTheme.isEmpty()) QIcon::setThemeName(origTheme);
-                return true;
-            }
+        // Avoid mutating global QIcon::setThemeName() (thread-unsafe global state).
+        if (!QIcon::fromTheme(clean).isNull()) return true;
+        if (!clean.endsWith(QStringLiteral("-symbolic")) &&
+            !QIcon::fromTheme(clean + QStringLiteral("-symbolic")).isNull()) {
+            return true;
         }
-        if (!origTheme.isEmpty()) QIcon::setThemeName(origTheme);
-        return false;
+        return !findSystemThemeIconFile(clean).isEmpty();
     }
 
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
@@ -324,23 +319,57 @@ private:
         return pm;
     }
 
-    static QPixmap loadViaQIconThemes(const QString& name, const QSize& targetSize) {
-        const QString origTheme = QIcon::themeName();
-        for (const char* theme : { "Papirus", "Papirus-Dark", "Adwaita", "hicolor" }) {
-            QIcon::setThemeName(QString::fromLatin1(theme));
-            QIcon icon = QIcon::fromTheme(name);
-            if (icon.isNull() && !name.endsWith(QStringLiteral("-symbolic"))) {
-                icon = QIcon::fromTheme(name + QStringLiteral("-symbolic"));
-            }
-            if (!icon.isNull()) {
-                QPixmap pm = icon.pixmap(targetSize);
-                if (!pm.isNull()) {
-                    if (!origTheme.isEmpty()) QIcon::setThemeName(origTheme);
-                    return pm;
+    static QString findSystemThemeIconFile(const QString& name) {
+        const QStringList bases = {
+            QStringLiteral("/usr/share/icons/Papirus"),
+            QStringLiteral("/usr/share/icons/Papirus-Dark"),
+            QStringLiteral("/usr/share/icons/Adwaita"),
+            QStringLiteral("/usr/share/icons/hicolor")
+        };
+        const QStringList subdirs = {
+            QStringLiteral("scalable/apps"), QStringLiteral("scalable/actions"),
+            QStringLiteral("scalable/devices"), QStringLiteral("scalable/status"),
+            QStringLiteral("scalable/categories"), QStringLiteral("scalable/places"),
+            QStringLiteral("64x64/apps"), QStringLiteral("48x48/apps"),
+            QStringLiteral("32x32/apps"), QStringLiteral("24x24/apps"),
+            QStringLiteral("16x16/apps"), QStringLiteral("128x128/apps"),
+            QStringLiteral("256x256/apps"),
+            QStringLiteral("symbolic/actions"), QStringLiteral("symbolic/status"),
+            QStringLiteral("symbolic/devices"), QStringLiteral("symbolic/apps")
+        };
+        QStringList files{
+            name + QStringLiteral(".svg"),
+            name + QStringLiteral(".png")
+        };
+        if (!name.endsWith(QStringLiteral("-symbolic"))) {
+            files << (name + QStringLiteral("-symbolic.svg"));
+        }
+        for (const auto& base : bases) {
+            if (!QFileInfo(base).isDir()) continue;
+            for (const auto& sub : subdirs) {
+                const QString dirPath = base + QLatin1Char('/') + sub;
+                for (const auto& f : files) {
+                    const QString full = dirPath + QLatin1Char('/') + f;
+                    if (QFileInfo::exists(full)) return full;
                 }
             }
         }
-        if (!origTheme.isEmpty()) QIcon::setThemeName(origTheme);
+        return {};
+    }
+
+    static QPixmap loadViaQIconThemes(const QString& name, const QSize& targetSize) {
+        QIcon icon = QIcon::fromTheme(name);
+        if (icon.isNull() && !name.endsWith(QStringLiteral("-symbolic"))) {
+            icon = QIcon::fromTheme(name + QStringLiteral("-symbolic"));
+        }
+        if (!icon.isNull()) {
+            QPixmap pm = icon.pixmap(targetSize);
+            if (!pm.isNull()) return pm;
+        }
+        const QString found = findSystemThemeIconFile(name);
+        if (!found.isEmpty()) {
+            return loadIconFromFile(found, targetSize);
+        }
         return {};
     }
 
