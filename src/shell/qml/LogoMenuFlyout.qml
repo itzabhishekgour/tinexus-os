@@ -14,6 +14,71 @@ Item {
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property bool storeAvailable: typeof bridge !== "undefined" && bridge.storeAvailable === true
+    property int focusedIndex: -1
+    readonly property var menuItems: {
+        const items = [
+            { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
+            { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
+            { label: root.isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
+              icon: root.isDark ? "weather-clear-symbolic" : "weather-clear-night-symbolic",
+              shortcut: "", action: "toggle_dark", arg: "", dividerAfter: true },
+            { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false }
+        ]
+        if (root.storeAvailable) {
+            items.push({ label: "App Store", icon: "system-software-install-symbolic", shortcut: "", action: "launch", arg: "tinexus-store", dividerAfter: false })
+        }
+        items.push(
+            { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
+            { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
+            { label: "Log Out...",         icon: "system-log-out-symbolic",     shortcut: "",        action: "logout", arg: "",                    dividerAfter: false },
+            { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
+            { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
+            { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
+        )
+        return items
+    }
+
+    function activateItem(item) {
+        if (typeof bridge === "undefined" || !item) return;
+        if (item.action === "launch") {
+            bridge.launchApp(item.arg);
+            bridge.closeAllFlyouts();
+        } else if (item.action === "apt_update") {
+            bridge.requestAptUpdate();
+        } else if (item.action === "toggle_dark") {
+            bridge.toggleDarkMode();
+        } else if (item.action === "sleep") {
+            bridge.requestSleep();
+        } else if (item.action === "logout") {
+            bridge.requestLogout();
+        } else if (item.action === "reboot") {
+            bridge.requestReboot();
+        } else if (item.action === "power") {
+            bridge.requestShutdown();
+        }
+    }
+
+    focus: true
+    Component.onCompleted: forceActiveFocus()
+    Keys.onPressed: function(event) {
+        const cnt = root.menuItems.length;
+        if (cnt <= 0) return;
+        if (event.key === Qt.Key_Down) {
+            root.focusedIndex = (root.focusedIndex < 0) ? 0 : (root.focusedIndex + 1) % cnt;
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Up) {
+            root.focusedIndex = (root.focusedIndex <= 0) ? cnt - 1 : root.focusedIndex - 1;
+            event.accepted = true;
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (root.focusedIndex >= 0 && root.focusedIndex < cnt) {
+                root.activateItem(root.menuItems[root.focusedIndex]);
+                event.accepted = true;
+            }
+        } else if (event.key === Qt.Key_Escape) {
+            if (typeof bridge !== "undefined") bridge.closeAllFlyouts();
+            event.accepted = true;
+        }
+    }
 
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
@@ -52,30 +117,11 @@ Item {
             spacing: 2
 
             Repeater {
-                model: {
-                    const items = [
-                        { label: "About Tinexus",      icon: "dialog-information-symbolic", shortcut: "",        action: "launch", arg: "tinexus-about",       dividerAfter: false },
-                        { label: "APT Update",         icon: "system-software-update-symbolic", shortcut: "",    action: "apt_update", arg: "",                dividerAfter: true },
-                        { label: root.isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
-                          icon: root.isDark ? "weather-clear-symbolic" : "weather-clear-night-symbolic",
-                          shortcut: "", action: "toggle_dark", arg: "", dividerAfter: true },
-                        { label: "System Settings...", icon: "preferences-system-symbolic", shortcut: "",        action: "launch", arg: "tinexus-settings-ui", dividerAfter: false }
-                    ]
-                    if (root.storeAvailable) {
-                        items.push({ label: "App Store", icon: "system-software-install-symbolic", shortcut: "", action: "launch", arg: "tinexus-store", dividerAfter: false })
-                    }
-                    items.push(
-                        { label: "Activity Monitor",   icon: "utilities-system-monitor-symbolic", shortcut: "", action: "launch", arg: "tinexus-monitor",     dividerAfter: true },
-                        { label: "Lock Screen",        icon: "system-lock-screen-symbolic", shortcut: "Super+L", action: "launch", arg: "tinexus-lock",        dividerAfter: false },
-                        { label: "Log Out...",         icon: "system-log-out-symbolic",     shortcut: "",        action: "logout", arg: "",                    dividerAfter: false },
-                        { label: "Sleep",              icon: "weather-clear-night-symbolic", shortcut: "",       action: "sleep",  arg: "",                    dividerAfter: true },
-                        { label: "Restart...",         icon: "system-reboot-symbolic",      shortcut: "",        action: "reboot", arg: "",                    dividerAfter: false },
-                        { label: "Shut Down...",       icon: "system-shutdown-symbolic",    shortcut: "",        action: "power",  arg: "",                    dividerAfter: false }
-                    )
-                    return items
-                }
+                model: root.menuItems
 
                 delegate: Column {
+                    required property var modelData
+                    required property int index
                     width: menuCol.width
                     spacing: 0
 
@@ -85,7 +131,7 @@ Item {
                         radius: 10
                         color: rowMouse.pressed
                                ? root.pal.pressedFill
-                               : (rowMouse.containsMouse ? root.pal.hoverFill : "transparent")
+                               : ((rowMouse.containsMouse || root.focusedIndex === index) ? root.pal.hoverFill : "transparent")
 
                         Behavior on color {
                             ColorAnimation { duration: 80 }
@@ -131,25 +177,8 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (typeof bridge === "undefined") return;
-                                if (modelData.action === "launch") {
-                                    bridge.launchApp(modelData.arg);
-                                    bridge.closeAllFlyouts();
-                                } else if (modelData.action === "apt_update") {
-                                    bridge.requestAptUpdate();
-                                } else if (modelData.action === "toggle_dark") {
-                                    bridge.toggleDarkMode();
-                                } else if (modelData.action === "sleep") {
-                                    bridge.requestSleep();
-                                } else if (modelData.action === "logout") {
-                                    bridge.requestLogout();
-                                } else if (modelData.action === "reboot") {
-                                    bridge.requestReboot();
-                                } else if (modelData.action === "power") {
-                                    bridge.requestShutdown();
-                                }
-                            }
+                            onEntered: root.focusedIndex = index
+                            onClicked: root.activateItem(modelData)
                         }
                     }
 

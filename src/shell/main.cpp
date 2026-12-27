@@ -379,9 +379,27 @@ int main(int argc, char* argv[]) {
                         // Host intentionally hidden / closing smoothly: do not add fallback rect
                         added = true;
                     } else {
-                        // Open but opacity not yet > 0.005 (frame 0): keep pumping until visible
+                        // Open but opacity not yet > 0.005 (frame 0): MUST still include in input
+                        // mask so clicks never fall through before the fade animation advances!
                         sawVisibleOverlay = true;
-                        added = true;
+                        QRect openRect;
+                        QQuickItem* mat = findVisibleJellyMaterial(item);
+                        if (mat) {
+                            openRect = mapItemRectToBounds(mat, bounds);
+                        } else {
+                            const QRectF sceneRect = item->mapRectToScene(QRectF(pad, pad, innerW, innerH));
+                            const int rx0 = static_cast<int>(std::lround(sceneRect.left()));
+                            const int ry0 = static_cast<int>(std::lround(sceneRect.top()));
+                            const int rx1 = static_cast<int>(std::lround(sceneRect.right()));
+                            const int ry1 = static_cast<int>(std::lround(sceneRect.bottom()));
+                            if (rx1 > rx0 && ry1 > ry0) {
+                                openRect = QRect(rx0, ry0, rx1 - rx0, ry1 - ry0).intersected(bounds);
+                            }
+                        }
+                        if (!openRect.isEmpty()) {
+                            mask += openRect;
+                            added = true;
+                        }
                     }
                 }
                 if (!added && isOpen) {
@@ -563,7 +581,7 @@ int main(int argc, char* argv[]) {
                                  maskState->hasPendingBlur = false;
                              }
                              bridge.syncShellBlurRectsDirect(!toSend.isEmpty(), toSend);
-                         }, Qt::DirectConnection);
+                         }, Qt::QueuedConnection);
 
         QObject::connect(window, &QQuickWindow::afterSynchronizing, window,
                          [&bridge, maskState, applyInputMask]() {

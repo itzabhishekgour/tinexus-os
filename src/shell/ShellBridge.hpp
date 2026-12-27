@@ -337,6 +337,7 @@ public:
     Q_INVOKABLE void switchWorkspace(int workspaceId);
     Q_INVOKABLE void moveWindowToWorkspace(const QString& windowIdStr, int workspaceId);
     Q_INVOKABLE void closeWindow(const QString& windowIdStr);
+    Q_INVOKABLE void focusWindow(const QString& windowIdStr);
     Q_INVOKABLE void launchAppInWorkspace(const QString& execCmd, int workspaceId);
     Q_INVOKABLE void requestWorkspaceSnapshot();
     Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);

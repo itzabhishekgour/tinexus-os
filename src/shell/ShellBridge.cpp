@@ -2961,33 +2961,39 @@ void ShellBridge::powerShutdown() {
 void ShellBridge::powerSleep() {
     tinexus::log::info("[Shell] Executing system Suspend");
     closeAllFlyouts();
+    auto doSuspend = []() {
+        bool dbusSuccess = false;
+        QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
+                              QStringLiteral("/org/freedesktop/login1"),
+                              QStringLiteral("org.freedesktop.login1.Manager"),
+                              QDBusConnection::systemBus());
+        if (login1.isValid()) {
+            QDBusMessage reply = login1.call(QStringLiteral("Suspend"), false);
+            if (reply.type() != QDBusMessage::ErrorMessage) {
+                dbusSuccess = true;
+            } else {
+                tinexus::log::warn("[Shell] logind Suspend D-Bus call returned error: {}",
+                                  reply.errorMessage().toStdString());
+            }
+        }
+        if (!dbusSuccess) {
+            tinexus::log::info("[Shell] Falling back to systemctl suspend");
+            bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("suspend")});
+            if (!ok) {
+                QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
+            }
+        }
+    };
     if (tinexus::common::dbus_power::is_lock_on_sleep_enabled()) {
         if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
-            tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO.");
+            tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO; aborting sleep for security.");
+            return;
         }
-        QThread::msleep(200);
+        // Non-blocking delay so lock surface commits before suspend without stalling GUI thread.
+        QTimer::singleShot(200, this, doSuspend);
+        return;
     }
-    bool dbusSuccess = false;
-    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                          QStringLiteral("/org/freedesktop/login1"),
-                          QStringLiteral("org.freedesktop.login1.Manager"),
-                          QDBusConnection::systemBus());
-    if (login1.isValid()) {
-        QDBusMessage reply = login1.call(QStringLiteral("Suspend"), false);
-        if (reply.type() != QDBusMessage::ErrorMessage) {
-            dbusSuccess = true;
-        } else {
-            tinexus::log::warn("[Shell] logind Suspend D-Bus call returned error: {}",
-                              reply.errorMessage().toStdString());
-        }
-    }
-    if (!dbusSuccess) {
-        tinexus::log::info("[Shell] Falling back to systemctl suspend");
-        bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("suspend")});
-        if (!ok) {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
-        }
-    }
+    doSuspend();
 }
 
 void ShellBridge::powerLock() {
@@ -3001,7 +3007,8 @@ void ShellBridge::powerLock() {
 void ShellBridge::powerLogout() {
     tinexus::log::info("[Shell] Executing session Log Out");
     closeAllFlyouts();
-    QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
+    const QString sessionBin = QStandardPaths::findExecutable(QStringLiteral("tinexus-session"));
+    QProcess::startDetached(sessionBin.isEmpty() ? QStringLiteral("tinexus-session") : sessionBin,
                             {QStringLiteral("logout")});
 }
 
@@ -3640,6 +3647,8 @@ void ShellBridge::onIpcdReadyRead() {
                 wm[QStringLiteral("isFocused")] = (ent.is_focused != 0);
                 wm[QStringLiteral("isMinimized")] = (ent.is_minimized != 0);
                 wm[QStringLiteral("isFullscreen")] = (ent.is_fullscreen != 0);
+                wm[QStringLiteral("isMaximized")] = (ent.reserved & tinexus::ipcd::protocol::kWsWinFlagMaximized) != 0;
+                wm[QStringLiteral("hasSsd")] = (ent.reserved & tinexus::ipcd::protocol::kWsWinFlagHasSsd) != 0;
                 wm[QStringLiteral("appId")] = appId;
                 wm[QStringLiteral("iconName")] = iconName.isEmpty() ? QStringLiteral("application-x-executable") : iconName;
                 wm[QStringLiteral("title")] = title.isEmpty() ? appId : title;
@@ -3716,6 +3725,15 @@ void ShellBridge::onIpcdReadyRead() {
                 row[QStringLiteral("appId")] = appId;
                 row[QStringLiteral("title")] = QString::fromUtf8(safeTitle);
                 row[QStringLiteral("iconUrl")] = resolveAltTabIconUrl(appId);
+                bool winMinimized = false;
+                for (const QVariant& wv : m_workspaceWindowsRaw) {
+                    const QVariantMap wm = wv.toMap();
+                    if (wm.value(QStringLiteral("windowId")).toString() == winIdStr) {
+                        winMinimized = wm.value(QStringLiteral("isMinimized")).toBool();
+                        break;
+                    }
+                }
+                row[QStringLiteral("isMinimized")] = winMinimized;
                 nextEntries.append(row);
             }
             if (m_thumbRevs != nextThumbRevs) {
@@ -3906,12 +3924,18 @@ void ShellBridge::rebuildWorkspaceCards() {
             layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
                 w.value(QStringLiteral("windowId")).toString().toULongLong(),
                 std::max(120.0, w.value(QStringLiteral("width")).toDouble()),
-                std::max(80.0, w.value(QStringLiteral("height")).toDouble())
+                std::max(80.0, w.value(QStringLiteral("height")).toDouble()),
+                w.value(QStringLiteral("x")).toDouble(),
+                w.value(QStringLiteral("y")).toDouble(),
+                w.value(QStringLiteral("isMaximized")).toBool(),
+                w.value(QStringLiteral("isMinimized")).toBool(),
+                w.contains(QStringLiteral("x")) && w.contains(QStringLiteral("y"))
             });
         }
 
-        const auto layout = tinexus::common::overview::compute_overview_spread_layout(
-            stageRefW, stageRefH, layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
+        const auto layout = tinexus::common::overview::compute_overview_workspace_layout(
+            stageRefW, stageRefH, outW, outH, isFullscreen ? 0.0 : 32.0,
+            layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
         const double contentH = std::max(stageRefH, layout.content_height);
 
         QVariantList wins;
@@ -4085,6 +4109,17 @@ void ShellBridge::closeWindow(const QString& windowIdStr) {
     tinexus::ipcd::protocol::CloseWindowPayload pld{};
     pld.window_id = static_cast<uint64_t>(winId);
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::focusWindow(const QString& windowIdStr) {
+    bool ok = false;
+    const quint64 winId = windowIdStr.toULongLong(&ok);
+    if (!ok || winId == 0) return;
+
+    tinexus::ipcd::protocol::CloseWindowPayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUS_WINDOW_REQUEST),
                  &pld, sizeof(pld));
 }
 
