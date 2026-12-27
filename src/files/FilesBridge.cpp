@@ -2238,6 +2238,49 @@ bool FilesBridge::deleteSelected(bool confirmedPermanent) {
     return allOk;
 }
 
+bool FilesBridge::deletePathsPermanently(const QStringList& paths, bool confirmedPermanent) {
+    if (paths.isEmpty()) return false;
+    if (!confirmedPermanent) {
+        tinexus::log::warn("[files] Refusing unconfirmed permanent batch delete ({} items)", paths.size());
+        setOperationError(QStringLiteral("Confirmation required to delete items permanently."));
+        return false;
+    }
+    const bool inTrash = isInTrash();
+    bool allOk = true;
+    QString firstError;
+    bool selectionChanged = false;
+    for (const QString& p : paths) {
+        if (p.isEmpty()) continue;
+        std::error_code ec;
+        std::filesystem::path target(p.toStdString());
+        std::filesystem::remove_all(target, ec);
+        if (ec) {
+            allOk = false;
+            if (firstError.isEmpty()) firstError = QString::fromStdString(ec.message());
+            continue;
+        }
+        if (inTrash) {
+            std::error_code infoEc;
+            std::filesystem::path infoFile = TrashManager::instance().get_trash_dir() / "info" / (target.filename().string() + ".trashinfo");
+            std::filesystem::remove(infoFile, infoEc);
+        }
+        if (m_selectedPaths.removeAll(p) > 0) {
+            selectionChanged = true;
+        }
+    }
+    if (selectionChanged) {
+        if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
+            m_tabs[static_cast<size_t>(m_activeTabIndex)].selectedPaths = m_selectedPaths;
+        }
+        emit selectedPathsChanged();
+        emit selectedPathChanged();
+    }
+    if (!allOk && !firstError.isEmpty()) setOperationError(firstError);
+    else clearOperationError();
+    refresh();
+    return allOk;
+}
+
 bool FilesBridge::restoreItem(const QString& path) {
     if (path.isEmpty()) return false;
     const QString name = QFileInfo(path).fileName();

@@ -378,6 +378,57 @@ int main(int argc, char* argv[]) {
         CHECK_TRUE(bridge.deleteItem(permSingle, true));
         CHECK_TRUE(!QFileInfo::exists(permSingle));
         CHECK_TRUE(QDir(trashFilesDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size() == trashBefore);
+
+        // D-001: Snapshot permanent delete must remove ONLY dialog snapshot paths, never live selection.
+        const QString snapDel = desktopDir + QStringLiteral("/snap_del.txt");
+        const QString snapKeep = desktopDir + QStringLiteral("/snap_keep.txt");
+        CHECK_TRUE(writeFile(snapDel, "remove"));
+        CHECK_TRUE(writeFile(snapKeep, "keep"));
+        bridge.refresh();
+        // Guard: test paths must live strictly inside temp directory.
+        CHECK_TRUE(snapDel.startsWith(root));
+        CHECK_TRUE(snapKeep.startsWith(root));
+        bridge.selectItem(snapDel);
+        const QStringList dialogSnapshot = bridge.selectedPaths();
+        bridge.selectAll(); // simulate selection changing while dialog is open
+        CHECK_TRUE(bridge.selectedPaths().contains(snapKeep));
+        CHECK_TRUE(!bridge.deletePathsPermanently(dialogSnapshot, false));
+        CHECK_TRUE(QFileInfo::exists(snapDel));
+        CHECK_TRUE(bridge.deletePathsPermanently(dialogSnapshot, true));
+        CHECK_TRUE(!QFileInfo::exists(snapDel));
+        CHECK_TRUE(QFileInfo::exists(snapKeep));
+        CHECK_TRUE(QDir(trashFilesDir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size() == trashBefore);
+
+        // D-001: No desktop Shortcut may remain enabled while any modal is open.
+        for (const char* modalProp : {"confirmDestroyVisible", "propertiesVisible", "openWithDialogVisible"}) {
+            win->setProperty(modalProp, true);
+            QTest::qWait(20);
+            const auto shortcuts = win->findChildren<QObject*>();
+            int checkedShortcuts = 0;
+            for (QObject* obj : shortcuts) {
+                if (!obj || QString::fromLatin1(obj->metaObject()->className()).indexOf(QStringLiteral("Shortcut")) < 0) {
+                    continue;
+                }
+                ++checkedShortcuts;
+                if (obj->property("enabled").toBool()) {
+                    std::cerr << "FAIL: Shortcut remained enabled while " << modalProp << "=true: "
+                              << obj->property("sequence").toString().toStdString() << "\n";
+                    return 1;
+                }
+            }
+            CHECK_TRUE(checkedShortcuts >= 12);
+            win->setProperty(modalProp, false);
+            QTest::qWait(20);
+        }
+        // Verify Ctrl+A does not change selection while confirmDestroyVisible is true.
+        bridge.selectItem(snapKeep);
+        win->setProperty("confirmDestroyVisible", true);
+        QTest::qWait(20);
+        QTest::keyClick(win, Qt::Key_A, Qt::ControlModifier);
+        QTest::qWait(20);
+        CHECK_TRUE(bridge.selectedCount() == 1 && bridge.selectedPath() == snapKeep);
+        win->setProperty("confirmDestroyVisible", false);
+        QTest::qWait(20);
     }
 
     // Live inotify detection on ~/Desktop

@@ -274,18 +274,18 @@ Window {
             if (typeof bridge !== "undefined") bridge.clearSelection();
         }
     }
-    Shortcut { sequence: "Ctrl+A"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.selectAll() }
-    Shortcut { sequence: "Ctrl+C"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.copySelected() }
-    Shortcut { sequence: "Ctrl+X"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.cutSelected() }
-    Shortcut { sequence: "Ctrl+V"; enabled: !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.pasteItem("") }
-    Shortcut { sequence: "Ctrl+Z"; enabled: !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.canUndo; onActivated: bridge.undoLastAction() }
-    Shortcut { sequence: "Ctrl+D"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.selectedCount > 0; onActivated: bridge.duplicateSelected() }
-    Shortcut { sequence: "Ctrl+Shift+N"; enabled: !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: desktopWin.openNewFolderModal() }
-    Shortcut { sequence: "F2"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.selectedCount === 1; onActivated: bridge.beginInlineRename(bridge.selectedPath) }
-    Shortcut { sequence: "F5"; enabled: !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
-    Shortcut { sequence: "Delete"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.confirmDestroyVisible && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.deleteSelected(false) }
-    Shortcut { sequence: "Shift+Delete"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.confirmDestroyVisible && !desktopWin.contextMenuVisible; onActivated: desktopWin.requestPermanentDeleteSelected() }
-    Shortcut { sequence: "Alt+Return"; enabled: !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: desktopWin.openProperties("") }
+    Shortcut { sequence: "Ctrl+A"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.selectAll() }
+    Shortcut { sequence: "Ctrl+C"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.copySelected() }
+    Shortcut { sequence: "Ctrl+X"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.cutSelected() }
+    Shortcut { sequence: "Ctrl+V"; enabled: !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.pasteItem("") }
+    Shortcut { sequence: "Ctrl+Z"; enabled: !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.canUndo; onActivated: bridge.undoLastAction() }
+    Shortcut { sequence: "Ctrl+D"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.selectedCount > 0; onActivated: bridge.duplicateSelected() }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: desktopWin.openNewFolderModal() }
+    Shortcut { sequence: "F2"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && typeof bridge !== "undefined" && bridge.selectedCount === 1; onActivated: bridge.beginInlineRename(bridge.selectedPath) }
+    Shortcut { sequence: "F5"; enabled: !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
+    Shortcut { sequence: "Delete"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: if (typeof bridge !== "undefined") bridge.deleteSelected(false) }
+    Shortcut { sequence: "Shift+Delete"; enabled: desktopWin.isPrimaryScreen && !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: desktopWin.requestPermanentDeleteSelected() }
+    Shortcut { sequence: "Alt+Return"; enabled: !desktopWin.isModalOpen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible; onActivated: desktopWin.openProperties("") }
     Shortcut {
         sequence: "Return"
         enabled: desktopWin.isPrimaryScreen && !desktopWin.isInputFocused && !desktopWin.contextMenuVisible && !desktopWin.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
@@ -1083,8 +1083,11 @@ Window {
                 }
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                     if (desktopConfirmDestroyModal.focusedBtn === 1) {
+                        const snapshot = desktopWin.confirmDestroyPaths.slice();
                         desktopWin.confirmDestroyVisible = false;
-                        if (typeof bridge !== "undefined") bridge.deleteSelected(true);
+                        if (typeof bridge !== "undefined" && snapshot.length > 0) {
+                            bridge.deletePathsPermanently(snapshot, true);
+                        }
                     } else {
                         desktopWin.confirmDestroyVisible = false;
                     }
@@ -1189,8 +1192,11 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onEntered: desktopConfirmDestroyModal.focusedBtn = 1
                             onClicked: {
+                                const snapshot = desktopWin.confirmDestroyPaths.slice();
                                 desktopWin.confirmDestroyVisible = false;
-                                if (typeof bridge !== "undefined") bridge.deleteSelected(true);
+                                if (typeof bridge !== "undefined" && snapshot.length > 0) {
+                                    bridge.deletePathsPermanently(snapshot, true);
+                                }
                             }
                         }
                     }

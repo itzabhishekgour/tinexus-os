@@ -252,6 +252,7 @@ public:
     Q_INVOKABLE bool platformSupportsSystemDrag() const;
     Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
     Q_INVOKABLE bool deleteSelected(bool confirmedPermanent = false);
+    Q_INVOKABLE bool deletePathsPermanently(const QStringList& paths, bool confirmedPermanent = false);
     Q_INVOKABLE bool restoreItem(const QString& path);
     Q_INVOKABLE bool restoreSelected();
     Q_INVOKABLE bool emptyTrash(bool confirmed = false);
