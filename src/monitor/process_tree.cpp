@@ -148,9 +148,9 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
         char path_buf[128];
         char read_buf[1024];
 
-        // 1. Single /proc/[pid]/stat read for comm, state, ppid, utime, stime, num_threads, starttime, rss
-        std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/stat", pid);
-        int fd_stat = open(path_buf, O_RDONLY | O_CLOEXEC);
+        // 1. Single /proc/[pid]/stat read via dirfd-relative openat (avoids full path lookup)
+        std::snprintf(path_buf, sizeof(path_buf), "%s/stat", ent->d_name);
+        int fd_stat = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
         if (fd_stat < 0) continue;
 
         ssize_t n_stat = read(fd_stat, read_buf, sizeof(read_buf) - 1);
@@ -186,12 +186,13 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
             : 0;
         const bool is_kthread = (ppid == 2 || pid == 2);
 
-        // 2. Reuse static per-(PID, starttime) metadata on steady-state refreshes
-        CachedStaticMeta meta;
+        // 2. Reuse static per-(PID, starttime) metadata on steady-state refreshes (zero string copy)
         auto cache_it = m_static_cache.find(pid);
+        CachedStaticMeta* metaPtr = nullptr;
         if (cache_it != m_static_cache.end() && cache_it->second.start_time_ticks == start_time_ticks) {
-            meta = cache_it->second;
+            metaPtr = &next_static_cache.emplace(pid, std::move(cache_it->second)).first->second;
         } else {
+            CachedStaticMeta meta;
             meta.start_time_ticks = start_time_ticks;
             meta.uid = 1000;
             struct stat st{};
@@ -207,9 +208,9 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
 
             if (!is_kthread) {
                 // Read untruncated /proc/[pid]/exe first
-                std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/exe", pid);
+                std::snprintf(path_buf, sizeof(path_buf), "%s/exe", ent->d_name);
                 char exe_buf[PATH_MAX];
-                ssize_t n_exe = readlink(path_buf, exe_buf, sizeof(exe_buf) - 1);
+                ssize_t n_exe = readlinkat(dirfd(dir), path_buf, exe_buf, sizeof(exe_buf) - 1);
                 if (n_exe > 0) {
                     exe_buf[n_exe] = '\0';
                     std::string exe_str(exe_buf, static_cast<size_t>(n_exe));
@@ -218,8 +219,8 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
                 }
 
                 // Read /proc/[pid]/cmdline
-                std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/cmdline", pid);
-                int fd_cmd = open(path_buf, O_RDONLY | O_CLOEXEC);
+                std::snprintf(path_buf, sizeof(path_buf), "%s/cmdline", ent->d_name);
+                int fd_cmd = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
                 if (fd_cmd >= 0) {
                     char cmd_buf[512];
                     ssize_t n_cmd = read(fd_cmd, cmd_buf, sizeof(cmd_buf) - 1);
@@ -270,16 +271,17 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
                 to_lower_ascii(meta.name), to_lower_ascii(meta.exe_base));
             meta.icon_name = std::move(iconRes.first);
             meta.has_app_icon = iconRes.second;
+            metaPtr = &next_static_cache.emplace(pid, std::move(meta)).first->second;
         }
-        next_static_cache[pid] = meta;
+        CachedStaticMeta& meta = *metaPtr;
 
-        // 3. Real per-process /proc/[pid]/io throughput parsing (graceful when EACCES)
+        // 3. Real per-process /proc/[pid]/io throughput parsing (skip permanently if EACCES)
         bool has_io = false;
         uint64_t curr_r_bytes = 0;
         uint64_t curr_w_bytes = 0;
-        if (!is_kthread) {
-            std::snprintf(path_buf, sizeof(path_buf), "/proc/%d/io", pid);
-            int fd_io = open(path_buf, O_RDONLY | O_CLOEXEC);
+        if (!is_kthread && !meta.io_denied) {
+            std::snprintf(path_buf, sizeof(path_buf), "%s/io", ent->d_name);
+            int fd_io = openat(dirfd(dir), path_buf, O_RDONLY | O_CLOEXEC);
             if (fd_io >= 0) {
                 char io_buf[512];
                 ssize_t n_io = read(fd_io, io_buf, sizeof(io_buf) - 1);
@@ -293,6 +295,8 @@ std::vector<ProcessInfo> ProcessTree::discover_processes(uint32_t cpu_core_count
                         has_io = true;
                     }
                 }
+            } else if (errno == EACCES || errno == EPERM) {
+                meta.io_denied = true;
             }
         }
 

@@ -241,11 +241,48 @@ MonitorBridge::MonitorBridge(QObject* parent)
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(reloadAppearance()));
     }
 
+    // Persistent worker thread eliminates clone()/join() overhead every refresh tick
+    m_workerThread = std::jthread([this]() {
+        while (true) {
+            CollectOptions opts{};
+            bool needServices = false;
+            {
+                std::unique_lock<std::mutex> lock(m_workerMutex);
+                m_workerCv.wait(lock, [this]() { return m_workerStop || m_workerPending; });
+                if (m_workerStop) return;
+                opts = m_workerOpts;
+                needServices = m_workerNeedServices;
+                m_workerPending = false;
+            }
+            SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(opts);
+            std::vector<tinexus::platform::ServiceInfo> svcs;
+            if (needServices) {
+                svcs = collectServicesWithCapabilities();
+            }
+            if (m_workerStop) return;
+            QPointer<MonitorBridge> self(this);
+            auto refreshingFlag = m_refreshing;
+            QMetaObject::invokeMethod(self, [self, refreshingFlag, snap = std::move(snap), svcs = std::move(svcs), opts, needServices]() {
+                refreshingFlag->store(false);
+                if (!self) return;
+                self->applySnapshot(snap, opts);
+                if (needServices) {
+                    self->applyServicesList(svcs);
+                }
+            }, Qt::QueuedConnection);
+        }
+    });
+
     // Async follow-up sample shortly after startup so initial CPU/Disk/Net deltas aren't stuck at 0%
     QTimer::singleShot(180, this, &MonitorBridge::refresh);
 }
 
 MonitorBridge::~MonitorBridge() {
+    {
+        std::lock_guard<std::mutex> lock(m_workerMutex);
+        m_workerStop = true;
+    }
+    m_workerCv.notify_all();
     if (m_workerThread.joinable()) {
         m_workerThread.join();
     }
@@ -317,31 +354,13 @@ void MonitorBridge::refresh() {
         (m_activeTab == 0) || m_cachedProcesses.empty()
     };
     const bool needServices = (m_activeTab == 2);
-    QPointer<MonitorBridge> self(this);
-    auto refreshingFlag = m_refreshing;
-
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
+    {
+        std::lock_guard<std::mutex> lock(m_workerMutex);
+        m_workerOpts = opts;
+        m_workerNeedServices = needServices;
+        m_workerPending = true;
     }
-    m_workerThread = std::jthread([self, refreshingFlag, opts, needServices]() {
-        SystemSnapshot snap = ResourceMonitor::instance().collect_snapshot(opts);
-        std::vector<tinexus::platform::ServiceInfo> svcs;
-        if (needServices) {
-            svcs = collectServicesWithCapabilities();
-        }
-        if (!self) {
-            refreshingFlag->store(false);
-            return;
-        }
-        QMetaObject::invokeMethod(self, [self, refreshingFlag, snap = std::move(snap), svcs = std::move(svcs), opts, needServices]() {
-            refreshingFlag->store(false);
-            if (!self) return;
-            self->applySnapshot(snap, opts);
-            if (needServices) {
-                self->applyServicesList(svcs);
-            }
-        }, Qt::QueuedConnection);
-    });
+    m_workerCv.notify_one();
 }
 
 void MonitorBridge::applySnapshot(const SystemSnapshot& snap, const CollectOptions& opts) {
