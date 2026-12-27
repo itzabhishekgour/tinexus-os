@@ -4022,6 +4022,27 @@ private:
                       std::strcmp(ns, "dock-stacks") == 0);
     }
 
+    static bool is_transient_menu_namespace(const char* ns) noexcept {
+        return ns && (std::strcmp(ns, "tinexus-desktop-menu") == 0 ||
+                      std::strcmp(ns, "dock-menu") == 0 ||
+                      std::strcmp(ns, "dock-stacks") == 0 ||
+                      std::strcmp(ns, "tinexus-tray-popup") == 0);
+    }
+
+    void dismiss_transient_layer_menus() noexcept {
+        struct wlr_surface* focused = FocusManager::instance().keyboard_focus();
+        if (!focused) return;
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || lw->layer_surface->surface != focused) continue;
+            if (is_transient_menu_namespace(lw->layer_surface->wl_namespace)) {
+                log::info("[LayerShell] Dismissing transient menu '{}' (unfocusing)",
+                          lw->layer_surface->wl_namespace);
+                FocusManager::instance().set_keyboard_focus(nullptr);
+                return;
+            }
+        }
+    }
+
     void sync_dock_layer_visibility() noexcept {
         for (auto* lw : m_layer_surfaces) {
             if (!lw || !lw->layer_surface || !lw->scene_layer || !lw->scene_layer->tree) continue;
@@ -5641,6 +5662,17 @@ private:
                         log::info("[LayerShell] Granting keyboard focus to Launcher");
                         FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                     }
+                }
+            } else if (!w->backend->m_is_locked && ns && strcmp(ns, "tinexus-desktop-menu") == 0 &&
+                       w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                       w->layer_surface->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE &&
+                       w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                }
+                if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                    log::info("[LayerShell] Granting keyboard focus to desktop context menu");
+                    FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                 }
             }
 
@@ -10315,42 +10347,6 @@ private:
                 }
             },
             .on_complete = [wrapper, base_x, base_y](const WindowAnimation&) {
-                // If the client declined close (e.g., confirmation prompt), restore visibility & allow re-closing
-                if (wrapper && wrapper->scene_tree) {
-                    wrapper->is_closing = false;
-                    wrapper->opacity = 1.0;
-                    wlr_scene_node_set_position(&wrapper->scene_tree->node, base_x, base_y);
-                    apply_window_visual_transform(wrapper->scene_tree, wrapper->frame, 1.0, 1.0);
-                }
-            }
-        });
-    }
-
-    void close_xwayland_with_fade(XwaylandWrapper* wrapper) noexcept {
-        if (!wrapper || wrapper->is_closing || !wrapper->xsurface) return;
-        wrapper->is_closing = true;
-        wrapper->state_machine.mark_closing();
-        wrapper->opacity = 1.0;
-
-        // Send X11 close / WM_DELETE_WINDOW immediately
-        wlr_xwayland_surface_close(wrapper->xsurface);
-
-        uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
-        const int32_t base_x = wrapper->scene_tree ? wrapper->scene_tree->node.x : 0;
-        const int32_t base_y = wrapper->scene_tree ? wrapper->scene_tree->node.y : 0;
-        const int32_t cw = wrapper->xsurface->width > 0 ? wrapper->xsurface->width : 800;
-        const int32_t ch = wrapper->xsurface->height > 0 ? wrapper->xsurface->height : 600;
-        const int32_t total_w = cw + (wrapper->frame && !wrapper->is_fullscreen ? 2 : 0);
-        const int32_t total_h = ch + (wrapper->frame && !wrapper->is_fullscreen ? 30 : 0);
-
-        log::info("[Window] Initiating spring close transition for X11 window");
-        AnimationManager::instance().start_animation({
-            .window_id = anim_id,
-            .target_handle = wrapper,
-            .type = WindowAnimationType::Close,
-            .curve = AnimationCurve::EaseDecelerate,
-            .duration_sec = 0.180,
-            .start_opacity = 1.0,
             .target_opacity = 0.0,
             .start_scale = 1.0,
             .target_scale = 0.94,
@@ -14224,6 +14220,7 @@ private:
                     } else {
                         self->m_swipe_axis = SwipeAxis::Horizontal;
                         if (!self->m_swipe_started_in_appgrid && !self->m_shell_appgrid_blur_active) {
+                            self->dismiss_transient_layer_menus();
                             self->m_swipe_ws_engaged = true;
                             WorkspaceManager::instance().begin_gesture_swipe();
                             WorkspaceManager::instance().update_gesture_swipe(self->m_swipe_accum_dx, event->time_msec);
@@ -14236,6 +14233,7 @@ private:
             if (self->m_swipe_axis == SwipeAxis::Vertical) {
                 if (!self->m_swipe_vertical_triggered && TinexusServer::instance()) {
                     if (self->m_swipe_accum_dy <= -18.0 && !self->m_shell_appgrid_blur_active) {
+                        self->dismiss_transient_layer_menus();
                         TinexusServer::instance()->notify_app_grid_gesture(
                             static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
                         self->m_swipe_vertical_triggered = true;
@@ -14278,6 +14276,7 @@ private:
                 }
             } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered && TinexusServer::instance()) {
                 if (self->m_swipe_accum_dy <= -20.0 && !self->m_shell_appgrid_blur_active) {
+                    self->dismiss_transient_layer_menus();
                     TinexusServer::instance()->notify_app_grid_gesture(
                         static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
                 } else if (self->m_swipe_accum_dy >= 20.0 && self->m_shell_appgrid_blur_active) {
