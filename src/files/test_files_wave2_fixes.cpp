@@ -10,10 +10,13 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
@@ -294,6 +297,137 @@ private slots:
                                   Q_ARG(QVariant, tmp.path() + QLatin1Char('/') + longName));
         QTest::qWait(50);
         QVERIFY(win->property("confirmDestroyVisible").toBool());
+        win->close();
+    }
+
+    void testH20_ExtractArchiveOver64KBOutput() {
+        const QString zipExe = QStandardPaths::findExecutable(QStringLiteral("zip"));
+        const QString unzipExe = QStandardPaths::findExecutable(QStringLiteral("unzip"));
+        if (zipExe.isEmpty() || unzipExe.isEmpty()) {
+            QSKIP("zip/unzip not installed in test environment");
+        }
+
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const fs::path root(tmp.path().toStdString());
+        const fs::path stage = root / "payload";
+        fs::create_directories(stage);
+
+        // 1,600 files with ~60-char names -> unzip -o prints well over 100 KB to stdout (>64 KB pipe buffer!)
+        constexpr int kFileCount = 1600;
+        const std::string pad(52, 'p');
+        for (int i = 0; i < kFileCount; ++i) {
+            char name[96];
+            std::snprintf(name, sizeof(name), "entry_%04d_%s.txt", i, pad.c_str());
+            writeBytes(stage / name, "ok-" + std::to_string(i));
+        }
+
+        const QString zipPath = tmp.path() + QStringLiteral("/big_output.zip");
+        QProcess packer;
+        packer.setWorkingDirectory(QString::fromStdString(stage.string()));
+        packer.start(zipExe, {QStringLiteral("-q"), zipPath, QStringLiteral("-r"), QStringLiteral(".")});
+        QVERIFY(packer.waitForFinished(15000));
+        QCOMPARE(packer.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(packer.exitCode(), 0);
+
+        // Confirm unzip stdout would exceed the 64 KB pipe buffer.
+        QProcess lister;
+        lister.start(unzipExe, {QStringLiteral("-l"), zipPath});
+        QVERIFY(lister.waitForFinished(10000));
+        QVERIFY2(lister.readAllStandardOutput().size() > 65536, "Test archive stdout must exceed 64 KB");
+
+        FilesBridge bridge(tmp.path());
+        QSignalSpy doneSpy(&bridge, &FilesBridge::operationCompleted);
+        QVERIFY(bridge.extractArchive(zipPath));
+        QVERIFY2(waitForOpDone(bridge, 20000), "extractArchive deadlocked on >64 KB child stdout");
+        QCOMPARE(doneSpy.count(), 1);
+        QVERIFY2(doneSpy.first().at(0).toBool(), qPrintable(doneSpy.first().at(1).toString()));
+
+        const fs::path outDir = root / "big_output";
+        QVERIFY(fs::is_directory(outDir));
+        int extractedCount = 0;
+        for (const auto& entry : fs::directory_iterator(outDir)) {
+            if (entry.is_regular_file()) ++extractedCount;
+        }
+        QCOMPARE(extractedCount, kFileCount);
+        char sampleName[96];
+        std::snprintf(sampleName, sizeof(sampleName), "entry_0777_%s.txt", pad.c_str());
+        QCOMPARE(QByteArray::fromStdString(readBytes(outDir / sampleName)), QByteArray("ok-777"));
+    }
+
+    void testThisComputerAndAboutFilesPages() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        FilesBridge bridge(tmp.path());
+
+        // This Computer virtual route
+        bridge.cd(QStringLiteral("tinexus://computer"));
+        QVERIFY(bridge.isThisComputer());
+        QVERIFY(bridge.isSpecialPage());
+        QVERIFY(!bridge.isAboutPage());
+        QCOMPARE(bridge.currentDirName(), QStringLiteral("This Computer"));
+        QVERIFY(!bridge.osDisplayName().isEmpty());
+        QVERIFY(!bridge.systemDrives().isEmpty());
+        QVERIFY(!bridge.quickFolders().isEmpty());
+        QCOMPARE(bridge.breadcrumbs().size(), 1);
+        QCOMPARE(bridge.breadcrumbs().first().toMap().value(QStringLiteral("label")).toString(),
+                 QStringLiteral("This Computer"));
+        bridge.goUp(); // Safe no-op on special pages
+        QVERIFY(bridge.isThisComputer());
+
+        // About Files virtual route
+        bridge.cd(QStringLiteral("tinexus://about"));
+        QVERIFY(bridge.isAboutPage());
+        QVERIFY(bridge.isSpecialPage());
+        QVERIFY(!bridge.isThisComputer());
+        QCOMPARE(bridge.currentDirName(), QStringLiteral("About Files"));
+        QVERIFY(!bridge.appVersion().isEmpty());
+        QVERIFY(!bridge.qtRuntimeVersion().isEmpty());
+        QCOMPARE(bridge.breadcrumbs().first().toMap().value(QStringLiteral("label")).toString(),
+                 QStringLiteral("About Files"));
+
+        // History round-trip: About -> Back -> This Computer -> Back -> tmp
+        bridge.goBack();
+        QVERIFY(bridge.isThisComputer());
+        bridge.goBack();
+        QCOMPARE(bridge.currentPath(), QDir(tmp.path()).canonicalPath());
+
+        // Render both pages offscreen in FilesWindow.qml with zero errors
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(win != nullptr);
+        win->resize(980, 640);
+        win->show();
+
+        bridge.cd(QStringLiteral("tinexus://computer"));
+        QTest::qWait(100);
+        bool sawComputer = false;
+        for (auto* item : win->findChildren<QQuickItem*>()) {
+            if (item->property("text").toString() == QStringLiteral("DEVICES & DRIVES") && item->isVisible()) {
+                sawComputer = true;
+                break;
+            }
+        }
+        QVERIFY2(sawComputer, "This Computer page did not render DEVICES & DRIVES");
+
+        bridge.cd(QStringLiteral("tinexus://about"));
+        QTest::qWait(100);
+        bool sawWhatsNew = false;
+        for (auto* item : win->findChildren<QQuickItem*>()) {
+            if (item->property("text").toString() == QStringLiteral("WHAT'S NEW") && item->isVisible()) {
+                sawWhatsNew = true;
+                break;
+            }
+        }
+        QVERIFY2(sawWhatsNew, "About Files page did not render WHAT'S NEW");
+
         win->close();
     }
 };
