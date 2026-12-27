@@ -1607,6 +1607,8 @@ void ShellBridge::setWifiFlyoutOpen(bool open) {
         if (!m_wifiInputActive && !m_wifiConnecting) {
             syncWifiState(true);
         }
+    } else {
+        m_wifiInputActive = false;
     }
     m_wifiFlyoutOpen = open;
     emit flyoutStateChanged();

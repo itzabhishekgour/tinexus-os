@@ -96,6 +96,12 @@ Item {
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
 
+    Component.onDestruction: {
+        if (typeof bridge !== "undefined" && bridge && typeof bridge.setWifiInputActive === "function") {
+            bridge.setWifiInputActive(false)
+        }
+    }
+
     Connections {
         target: typeof bridge !== "undefined" ? bridge : null
         function onWifiFlyoutOpenChanged() {
