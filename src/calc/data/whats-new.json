@@ -1,0 +1,12 @@
+[
+  {
+    "title": "What's New",
+    "items": [
+      "Percentages now work as expected for additions and subtractions like 100+10% and 100-10%.",
+      "Decimals work reliably regardless of system region settings, and tiny values stay accurate.",
+      "Invalid numbers such as 1.2.3 and unclosed parentheses now report clear errors.",
+      "Added CE, paste from clipboard, and memory keys (MC, MR, MS, M+, M-).",
+      "Added a compact About window and edge-resize handles on the frameless window."
+    ]
+  }
+]

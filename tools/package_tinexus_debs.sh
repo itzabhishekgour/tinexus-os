@@ -571,7 +571,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core
+Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core, fonts-noto-cjk
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
@@ -769,9 +769,11 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         [ "$app" = "editor" ] && target_name="tinexus-edit"
         mkdir -p "$APPS_DIR/usr/share/$target_name/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/$target_name/qml/"
-        if [ -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" ]; then
-            cp -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
-        fi
+        for common_qml in WindowControls.qml RoundedWindowFrame.qml TinexusAboutWindow.qml WindowResizeEdges.qml; do
+            if [ -f "$PROJECT_DIR/src/common/qml/$common_qml" ]; then
+                cp -f "$PROJECT_DIR/src/common/qml/$common_qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
+            fi
+        done
         rm -f "$APPS_DIR/usr/share/$target_name/qml/"{MacTrafficLights,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon}.qml 2>/dev/null || true
         mkdir -p "$APPS_DIR/usr/share/tinexus/$app/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus/$app/qml/"
@@ -789,12 +791,17 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         fi
     done
 done
-if [ -f "$PROJECT_DIR/src/files/data/whats-new.json" ]; then
-    mkdir -p "$APPS_DIR/usr/share/tinexus/files" "$APPS_DIR/usr/share/tinexus-files"
-    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus/files/whats-new.json"
-    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
-    chmod 0644 "$APPS_DIR/usr/share/tinexus/files/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
-fi
+for wn_app in files editor photos calc; do
+    wn_src="$PROJECT_DIR/src/$wn_app/data/whats-new.json"
+    if [ -f "$wn_src" ]; then
+        wn_pkg="tinexus-$wn_app"
+        [ "$wn_app" = "editor" ] && wn_pkg="tinexus-edit"
+        mkdir -p "$APPS_DIR/usr/share/tinexus/$wn_app" "$APPS_DIR/usr/share/$wn_pkg"
+        cp -f "$wn_src" "$APPS_DIR/usr/share/tinexus/$wn_app/whats-new.json"
+        cp -f "$wn_src" "$APPS_DIR/usr/share/$wn_pkg/whats-new.json"
+        chmod 0644 "$APPS_DIR/usr/share/tinexus/$wn_app/whats-new.json" "$APPS_DIR/usr/share/$wn_pkg/whats-new.json"
+    fi
+done
 if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
     mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
     cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true

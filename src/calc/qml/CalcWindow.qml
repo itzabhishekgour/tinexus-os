@@ -91,6 +91,7 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Ctrl+C"; onActivated: if (typeof bridge !== "undefined") bridge.copyResult() }
+    Shortcut { sequence: "Ctrl+V"; onActivated: if (typeof bridge !== "undefined") bridge.pasteFromClipboard() }
     Shortcut { sequence: "Ctrl+M"; onActivated: if (typeof bridge !== "undefined") bridge.toggleScientificMode() }
 
     Item {
@@ -189,6 +190,10 @@ ApplicationWindow {
                     MouseArea {
                         anchors.fill: parent
                         onPressed: rootWindow.startSystemMove()
+                        onDoubleClicked: {
+                            if (rootWindow.visibility === Window.Maximized) rootWindow.showNormal()
+                            else rootWindow.showMaximized()
+                        }
                     }
 
                     RowLayout {
@@ -326,6 +331,31 @@ ApplicationWindow {
                             }
                         }
 
+                        // About Button
+                        Rectangle {
+                            height: 24
+                            width: 24
+                            radius: 6
+                            color: aboutBtnMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                            border.color: rootWindow.pal.borderHairline
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "i"
+                                color: rootWindow.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: aboutBtnMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: calcAboutWin.present()
+                            }
+                        }
+
                         WindowControls {
                             targetWindow: rootWindow
                             isDark: rootWindow.isDark
@@ -450,6 +480,60 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     font.features: ({ "tnum": 1 })
                                     elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        // Memory & CE Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { label: "MC", act: "mc" },
+                                    { label: "MR", act: "mr" },
+                                    { label: "MS", act: "ms" },
+                                    { label: "M+", act: "mplus" },
+                                    { label: "M−", act: "mminus" },
+                                    { label: "CE", act: "ce" }
+                                ]
+                                delegate: Rectangle {
+                                    readonly property bool memLit: (modelData.act === "mc" || modelData.act === "mr") && typeof bridge !== "undefined" && bridge.hasMemory
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 6
+                                    color: memKeyMa.pressed
+                                           ? rootWindow.pal.pressedFill
+                                           : (memLit ? rootWindow.acc.selected_tint : (memKeyMa.containsMouse ? rootWindow.pal.hoverFill : rootWindow.pal.bgCard))
+                                    border.color: memLit ? rootWindow.acc.primary : rootWindow.pal.borderHairline
+                                    border.width: 1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: memLit ? rootWindow.acc.primary : rootWindow.pal.textSecondary
+                                        font.family: "Inter"
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+
+                                    MouseArea {
+                                        id: memKeyMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (typeof bridge === "undefined") return
+                                            if (modelData.act === "mc") bridge.memoryClear()
+                                            else if (modelData.act === "mr") bridge.memoryRecall()
+                                            else if (modelData.act === "ms") bridge.memoryStore()
+                                            else if (modelData.act === "mplus") bridge.memoryAdd()
+                                            else if (modelData.act === "mminus") bridge.memorySubtract()
+                                            else if (modelData.act === "ce") bridge.clearEntry()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -652,6 +736,23 @@ ApplicationWindow {
                     }
                 }
             }
+
+            WindowResizeEdges {
+                targetWindow: rootWindow
+            }
         }
+    }
+
+    TinexusAboutWindow {
+        id: calcAboutWin
+        appWin: rootWindow
+        appName: "Tinexus Calculator"
+        appIcon: "tinexus-calc"
+        appVersion: (typeof bridge !== "undefined" && bridge) ? bridge.appVersion : "0.1.0"
+        appDescription: "Standard and scientific calculator for Tinexus OS."
+        appLicense: "GPL-2.0-or-later"
+        isDark: rootWindow.isDark
+        accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+        whatsNewGroups: (typeof bridge !== "undefined" && bridge && bridge.whatsNewEntries) ? bridge.whatsNewEntries : []
     }
 }

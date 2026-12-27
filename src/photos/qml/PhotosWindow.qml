@@ -34,6 +34,46 @@ ApplicationWindow {
     property real panX: 0.0
     property real panY: 0.0
     property bool infoVisible: true
+    property bool trashConfirmOpen: false
+    property bool isFullscreen: false
+
+    function toggleFullscreen() {
+        isFullscreen = !isFullscreen
+        if (isFullscreen) rootWindow.showFullScreen()
+        else rootWindow.showNormal()
+    }
+
+    function fitToWindow() {
+        resetView()
+    }
+
+    function actualSize() {
+        if (typeof bridge === "undefined" || bridge.imageWidth <= 0 || bridge.imageHeight <= 0) {
+            resetView()
+            return
+        }
+        const fitW = Math.max(1, stage.width - 36)
+        const fitH = Math.max(1, stage.height - 36)
+        const fitScale = Math.min(fitW / bridge.imageWidth, fitH / bridge.imageHeight)
+        if (fitScale > 0) {
+            zoomFactor = Math.max(0.15, Math.min(8.0, 1.0 / fitScale))
+            panX = 0.0
+            panY = 0.0
+        }
+    }
+
+    function zoomAt(mult, anchorX, anchorY) {
+        const oldZ = zoomFactor
+        const nextZ = Math.max(0.15, Math.min(8.0, oldZ * mult))
+        if (Math.abs(nextZ - oldZ) < 0.0001) return
+        const ratio = nextZ / oldZ
+        const dx = anchorX - stage.width * 0.5
+        const dy = anchorY - stage.height * 0.5
+        panX = dx - (dx - panX) * ratio
+        panY = dy - (dy - panY) * ratio
+        zoomFactor = nextZ
+        clampPan()
+    }
 
     function clampPan() {
         if (zoomFactor <= 1.01) {
@@ -66,15 +106,24 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "Left";  onActivated: if (typeof bridge !== "undefined") bridge.prevImage() }
-    Shortcut { sequence: "Right"; onActivated: if (typeof bridge !== "undefined") bridge.nextImage() }
-    Shortcut { sequence: "Ctrl+O"; onActivated: if (typeof bridge !== "undefined") bridge.openFileDialog() }
-    Shortcut { sequence: "Ctrl+="; onActivated: rootWindow.zoomBy(1.2) }
-    Shortcut { sequence: "Ctrl+-"; onActivated: rootWindow.zoomBy(1.0 / 1.2) }
-    Shortcut { sequence: "Ctrl+0"; onActivated: rootWindow.resetView() }
-    Shortcut { sequence: "L"; onActivated: if (typeof bridge !== "undefined") bridge.rotateLeft() }
-    Shortcut { sequence: "R"; onActivated: if (typeof bridge !== "undefined") bridge.rotateRight() }
-    Shortcut { sequence: "I"; onActivated: rootWindow.infoVisible = !rootWindow.infoVisible }
+    Shortcut { sequence: "Left";  enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.prevImage() }
+    Shortcut { sequence: "Right"; enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.nextImage() }
+    Shortcut { sequence: "Ctrl+O"; enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.openFileDialog() }
+    Shortcut { sequence: "Ctrl+C"; enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.copyImageToClipboard() }
+    Shortcut { sequence: "Ctrl+="; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.zoomBy(1.2) }
+    Shortcut { sequence: "Ctrl+-"; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.zoomBy(1.0 / 1.2) }
+    Shortcut { sequence: "Ctrl+0"; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.fitToWindow() }
+    Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.actualSize() }
+    Shortcut { sequence: "L"; enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.rotateLeft() }
+    Shortcut { sequence: "R"; enabled: !rootWindow.trashConfirmOpen; onActivated: if (typeof bridge !== "undefined") bridge.rotateRight() }
+    Shortcut { sequence: "I"; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.infoVisible = !rootWindow.infoVisible }
+    Shortcut { sequence: "F11"; enabled: !rootWindow.trashConfirmOpen; onActivated: rootWindow.toggleFullscreen() }
+    Shortcut { sequence: "Escape"; enabled: rootWindow.isFullscreen && !rootWindow.trashConfirmOpen; onActivated: rootWindow.toggleFullscreen() }
+    Shortcut {
+        sequence: "Delete"
+        enabled: !rootWindow.trashConfirmOpen && typeof bridge !== "undefined" && bridge.currentPath !== ""
+        onActivated: rootWindow.trashConfirmOpen = true
+    }
 
     RoundedWindowFrame {
         cornerRadius: 12
@@ -89,6 +138,7 @@ ApplicationWindow {
 
             // ── Top Toolbar ───────────────────────────────────────────────
             Rectangle {
+                visible: !rootWindow.isFullscreen
                 Layout.fillWidth: true
                 Layout.preferredHeight: 46
                 color: rootWindow.pal.ssdTitleBg
@@ -96,6 +146,10 @@ ApplicationWindow {
                 MouseArea {
                     anchors.fill: parent
                     onPressed: rootWindow.startSystemMove()
+                    onDoubleClicked: {
+                        if (rootWindow.visibility === Window.Maximized) rootWindow.showNormal()
+                        else rootWindow.showMaximized()
+                    }
                 }
 
                 RowLayout {
@@ -123,15 +177,23 @@ ApplicationWindow {
                         Repeater {
                             model: [
                                 { label: "Open",   icon: "document-open",       act: "open" },
+                                { label: "Fit",    icon: "",                    act: "fit" },
+                                { label: "1:1",    icon: "",                    act: "actual" },
                                 { label: "-",      icon: "",                    act: "zoomout" },
                                 { label: "100%",   icon: "",                    act: "reset" },
                                 { label: "+",      icon: "",                    act: "zoomin" },
-                                { label: "Rotate", icon: "object-rotate-right", act: "rotateR" }
+                                { label: "Rotate", icon: "object-rotate-right", act: "rotateR" },
+                                { label: "Copy",   icon: "",                    act: "copy" },
+                                { label: "Trash",  icon: "",                    act: "trash" },
+                                { label: "Full",   icon: "",                    act: "fullscreen" },
+                                { label: "About",  icon: "",                    act: "about" }
                             ]
                             delegate: Rectangle {
-                                readonly property bool isActionDisabled: modelData.act === "rotateR" && !rootWindow.hasValidImage
+                                readonly property bool isActionDisabled:
+                                    (modelData.act === "rotateR" || modelData.act === "copy" || modelData.act === "actual") && !rootWindow.hasValidImage ||
+                                    (modelData.act === "trash" && (typeof bridge === "undefined" || bridge.currentPath === ""))
                                 height: 28
-                                width: actRow.implicitWidth + 16
+                                width: actRow.implicitWidth + 14
                                 radius: 7
                                 opacity: isActionDisabled ? 0.45 : 1.0
                                 color: actMouse.pressed && !isActionDisabled
@@ -155,7 +217,7 @@ ApplicationWindow {
                                         textFormat: Text.PlainText
                                         text: modelData.act === "reset" ? (Math.round(rootWindow.zoomFactor * 100) + "%") : modelData.label
                                         anchors.verticalCenter: parent.verticalCenter
-                                        color: rootWindow.pal.textPrimary
+                                        color: modelData.act === "trash" ? rootWindow.pal.error : rootWindow.pal.textPrimary
                                         font.pixelSize: 12
                                     }
                                 }
@@ -167,12 +229,18 @@ ApplicationWindow {
                                     enabled: !parent.isActionDisabled
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
+                                        if (modelData.act === "about") { photosAboutWin.present(); return }
+                                        if (modelData.act === "fullscreen") { rootWindow.toggleFullscreen(); return }
                                         if (typeof bridge === "undefined") return
                                         if (modelData.act === "open") bridge.openFileDialog()
+                                        else if (modelData.act === "fit") rootWindow.fitToWindow()
+                                        else if (modelData.act === "actual") rootWindow.actualSize()
                                         else if (modelData.act === "zoomout") rootWindow.zoomBy(1.0 / 1.2)
                                         else if (modelData.act === "reset") rootWindow.resetView()
                                         else if (modelData.act === "zoomin") rootWindow.zoomBy(1.2)
                                         else if (modelData.act === "rotateR") bridge.rotateRight()
+                                        else if (modelData.act === "copy") bridge.copyImageToClipboard()
+                                        else if (modelData.act === "trash") rootWindow.trashConfirmOpen = true
                                     }
                                 }
                             }
@@ -408,7 +476,7 @@ ApplicationWindow {
                         onWheel: function(wheel) {
                             const dy = wheel.angleDelta.y
                             if (dy !== 0) {
-                                rootWindow.zoomBy(Math.pow(1.15, dy / 120.0))
+                                rootWindow.zoomAt(Math.pow(1.15, dy / 120.0), wheel.x, wheel.y)
                             }
                         }
                     }
@@ -519,5 +587,102 @@ ApplicationWindow {
                 }
             }
         }
+
+        // ── Move to Trash Confirmation Modal ──────────────────────────
+        BaseModal {
+            id: trashConfirmModal
+            open: rootWindow.trashConfirmOpen
+            z: 200
+            scrimOpacity: 0.45
+            cardWidth: 380
+            cardHeight: 152
+            cardRadius: 12
+            onCloseRequested: rootWindow.trashConfirmOpen = false
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 10
+
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: "Move \"" + (typeof bridge !== "undefined" ? bridge.fileName : "image") + "\" to Trash?"
+                    color: rootWindow.pal.textPrimary
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideMiddle
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "You can restore this photo later from Trash in Tinexus Files."
+                    color: rootWindow.pal.textSecondary
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Item { Layout.fillWidth: true }
+                    Rectangle {
+                        height: 30; width: 76; radius: 7
+                        color: rootWindow.pal.hoverFill
+                        border.color: rootWindow.pal.borderHairline; border.width: 1
+                        Text { anchors.centerIn: parent; text: "Cancel"; color: rootWindow.pal.textPrimary; font.pixelSize: 12 }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: rootWindow.trashConfirmOpen = false }
+                    }
+                    Rectangle {
+                        height: 30; width: 118; radius: 7
+                        color: rootWindow.pal.error
+                        Text { anchors.centerIn: parent; text: "Move to Trash"; color: "#FFFFFF"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                rootWindow.trashConfirmOpen = false
+                                if (typeof bridge !== "undefined") bridge.moveCurrentToTrash()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Drag-and-Drop Image Open ──────────────────────────────────
+        DropArea {
+            anchors.fill: parent
+            z: 10
+            onDropped: function(drop) {
+                if (typeof bridge === "undefined" || !drop.hasUrls) return
+                for (let i = 0; i < drop.urls.length; ++i) {
+                    const u = String(drop.urls[i])
+                    if (u.startsWith("file://")) {
+                        bridge.openImage(decodeURIComponent(u.slice(7)))
+                        break
+                    }
+                }
+                drop.acceptProposedAction()
+            }
+        }
+
+        WindowResizeEdges {
+            targetWindow: rootWindow
+        }
+    }
+
+    TinexusAboutWindow {
+        id: photosAboutWin
+        appWin: rootWindow
+        appName: "Tinexus Photos"
+        appIcon: "tinexus-photos"
+        appVersion: (typeof bridge !== "undefined" && bridge) ? bridge.appVersion : "0.1.0"
+        appDescription: "Simple, fast image viewer for Tinexus OS."
+        appLicense: "GPL-2.0-or-later"
+        isDark: rootWindow.isDark
+        accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+        whatsNewGroups: (typeof bridge !== "undefined" && bridge && bridge.whatsNewEntries) ? bridge.whatsNewEntries : []
     }
 }

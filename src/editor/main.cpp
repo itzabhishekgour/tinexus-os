@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QFileInfo>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -46,18 +47,32 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("tinexus-edit"));
     app.setApplicationDisplayName(QStringLiteral("Tinexus Text Editor"));
     app.setDesktopFileName(QStringLiteral("tinexus-edit"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("tinexus-edit")));
 
     tinexus::editor::EditorBridge bridge;
     const QStringList args = app.arguments();
+    bool afterDoubleDash = false;
     for (int i = 1; i < args.size(); ++i) {
         const QString& arg = args.at(i);
-        if (!arg.startsWith(QLatin1Char('-'))) {
-            bridge.openFile(arg);
+        if (!afterDoubleDash && arg == QStringLiteral("--")) {
+            afterDoubleDash = true;
+            continue;
         }
+        if (!afterDoubleDash && arg.startsWith(QLatin1Char('-'))) {
+            continue;
+        }
+        const QUrl url(arg);
+        const QString path = (url.isValid() && url.isLocalFile()) ? url.toLocalFile() : arg;
+        bridge.openFile(path);
     }
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    auto* iconProv = new tinexus::common::ui::AppIconProvider();
+    if (app.windowIcon().isNull()) {
+        const QPixmap pm = iconProv->requestPixmap(QStringLiteral("tinexus-edit"), nullptr, QSize(128, 128));
+        if (!pm.isNull()) app.setWindowIcon(QIcon(pm));
+    }
+    engine.addImageProvider(QStringLiteral("tinexus"), iconProv);
     engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-edit/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));

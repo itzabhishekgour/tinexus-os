@@ -7,6 +7,7 @@
 
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -45,11 +46,17 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("tinexus-calc"));
     app.setApplicationDisplayName(QStringLiteral("Tinexus Calculator"));
     app.setDesktopFileName(QStringLiteral("tinexus-calc"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("tinexus-calc")));
 
     tinexus::calc::CalcBridge bridge;
 
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+    auto* iconProv = new tinexus::common::ui::AppIconProvider();
+    if (app.windowIcon().isNull()) {
+        const QPixmap pm = iconProv->requestPixmap(QStringLiteral("tinexus-calc"), nullptr, QSize(128, 128));
+        if (!pm.isNull()) app.setWindowIcon(QIcon(pm));
+    }
+    engine.addImageProvider(QStringLiteral("tinexus"), iconProv);
     engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-calc/qml"));
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));

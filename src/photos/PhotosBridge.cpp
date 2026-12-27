@@ -4,7 +4,10 @@
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
+#include <files/trash_manager.hpp>
 
+#include <QClipboard>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -14,8 +17,13 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QPainter>
 #include <QSaveFile>
 #include <QSize>
@@ -24,6 +32,7 @@
 #include <QUrlQuery>
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 
 namespace tinexus::photos {
 
@@ -469,6 +478,134 @@ bool PhotosBridge::setAsWallpaper() {
     }
     setStatus(QStringLiteral("Wallpaper applied"), false);
     return true;
+}
+
+bool PhotosBridge::moveCurrentToTrash() {
+    if (m_currentPath.isEmpty() || !QFileInfo::exists(m_currentPath)) {
+        setStatus(QStringLiteral("No image to trash"), true);
+        return false;
+    }
+    const QString oldPath = m_currentPath;
+    const QString oldName = QFileInfo(oldPath).fileName();
+    std::filesystem::path trashed;
+    const bool ok = tinexus::files::TrashManager::instance().move_to_trash(
+        std::filesystem::path(oldPath.toStdString()), &trashed);
+    if (!ok) {
+        setStatus(QStringLiteral("Failed to move %1 to Trash").arg(oldName), true);
+        return false;
+    }
+    const int prevIdx = m_currentIndex;
+    m_folderImages.removeAll(oldPath);
+    if (m_folderImages.isEmpty()) {
+        m_currentPath.clear();
+        m_currentIndex = -1;
+        m_imageWidth = 0;
+        m_imageHeight = 0;
+        m_fileSizeStr.clear();
+        m_formatStr.clear();
+        m_imageValid = false;
+        m_imageError.clear();
+        m_isAnimated = false;
+        m_rotationAngle = 0;
+    } else {
+        m_currentIndex = std::clamp(prevIdx, 0, static_cast<int>(m_folderImages.size()) - 1);
+        m_currentPath = m_folderImages.at(m_currentIndex);
+        ++m_imageRevision;
+        m_rotationAngle = 0;
+        readImageMetadata(m_currentPath);
+    }
+    setStatus(QStringLiteral("Moved %1 to Trash").arg(oldName), false);
+    emit transformChanged();
+    emit imageChanged();
+    return true;
+}
+
+bool PhotosBridge::copyImageToClipboard() {
+    if (m_currentPath.isEmpty() || !m_imageValid) {
+        setStatus(QStringLiteral("No valid image to copy"), true);
+        return false;
+    }
+    auto* cb = QGuiApplication::clipboard();
+    if (!cb) return false;
+    QImageReader reader(m_currentPath);
+    reader.setAutoTransform(true);
+    QImageReader::setAllocationLimit(160);
+    QImage img = reader.read();
+    if (img.isNull()) {
+        setStatus(QStringLiteral("Could not decode image for clipboard"), true);
+        return false;
+    }
+    const int rot = ((m_rotationAngle % 360) + 360) % 360;
+    if (rot != 0) {
+        QTransform tf;
+        tf.rotate(rot);
+        img = img.transformed(tf, Qt::SmoothTransformation);
+    }
+    cb->setImage(img);
+    setStatus(QStringLiteral("Image copied to clipboard"), false);
+    return true;
+}
+
+QString PhotosBridge::activeStartDir() const {
+    if (!m_currentPath.isEmpty()) {
+        const QString dir = QFileInfo(m_currentPath).absolutePath();
+        if (QDir(dir).exists()) return dir;
+    }
+    QString pics = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    return pics.isEmpty() ? QDir::homePath() : pics;
+}
+
+bool PhotosBridge::openFileWithFallback() {
+    openFileDialog();
+    return true;
+}
+
+QString PhotosBridge::appVersion() const {
+    QFile f(QStringLiteral("/etc/tinexus/release"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("VERSION="))) {
+                QString val = line.mid(8).trimmed();
+                if (val.size() >= 2 && val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"'))) {
+                    val = val.mid(1, val.size() - 2);
+                }
+                if (!val.isEmpty()) return val;
+            }
+        }
+    }
+    const QString v = QCoreApplication::applicationVersion();
+    return v.isEmpty() ? QStringLiteral("0.1.0") : v;
+}
+
+QVariantList PhotosBridge::whatsNewEntries() const {
+    QStringList candidates;
+    if (qEnvironmentVariableIsSet("TINEXUS_PHOTOS_WHATS_NEW")) {
+        candidates.append(qEnvironmentVariable("TINEXUS_PHOTOS_WHATS_NEW"));
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    candidates.append(appDir + QStringLiteral("/../share/tinexus/photos/whats-new.json"));
+    candidates.append(QStringLiteral("/usr/share/tinexus/photos/whats-new.json"));
+    candidates.append(QStringLiteral("/usr/share/tinexus-photos/whats-new.json"));
+#if !defined(NDEBUG) || defined(TINEXUS_DEV_BUILD)
+    candidates.append(appDir + QStringLiteral("/../src/photos/data/whats-new.json"));
+    candidates.append(appDir + QStringLiteral("/../../src/photos/data/whats-new.json"));
+    candidates.append(QStringLiteral("src/photos/data/whats-new.json"));
+#endif
+    for (const QString& path : std::as_const(candidates)) {
+        if (path.isEmpty() || !QFileInfo::exists(path)) continue;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isArray()) continue;
+        QVariantList out;
+        for (const QJsonValue& val : doc.array()) {
+            if (val.isObject()) out.append(val.toObject().toVariantMap());
+        }
+        return out;
+    }
+    return {};
 }
 
 } // namespace tinexus::photos

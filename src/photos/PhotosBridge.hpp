@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
 
 namespace tinexus::photos {
 
@@ -28,6 +29,8 @@ class PhotosBridge : public QObject {
     Q_PROPERTY(int rotationAngle READ rotationAngle NOTIFY transformChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusMessageChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY themeChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY themeChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY themeChanged)
@@ -54,6 +57,8 @@ public:
     [[nodiscard]] int rotationAngle() const noexcept { return m_rotationAngle; }
     [[nodiscard]] QString statusMessage() const noexcept { return m_statusMessage; }
     [[nodiscard]] bool statusIsError() const noexcept { return m_statusIsError; }
+    [[nodiscard]] QString appVersion() const;
+    [[nodiscard]] QVariantList whatsNewEntries() const;
     [[nodiscard]] QString accentColor() const noexcept { return m_accentColor; }
     [[nodiscard]] int accentIndex() const noexcept { return m_accentIndex; }
     [[nodiscard]] QString accentBtnText() const noexcept { return m_accentBtnText; }
@@ -69,6 +74,10 @@ public slots:
     Q_INVOKABLE void rotateLeft();
     Q_INVOKABLE void rotateRight();
     Q_INVOKABLE bool setAsWallpaper();
+    Q_INVOKABLE bool moveCurrentToTrash();
+    Q_INVOKABLE bool copyImageToClipboard();
+    Q_INVOKABLE QString activeStartDir() const;
+    Q_INVOKABLE bool openFileWithFallback();
 
 signals:
     void imageChanged();

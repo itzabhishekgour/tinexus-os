@@ -6,13 +6,20 @@
 #include <common/DBusNames.hpp>
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDBusConnection>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QTimer>
 #include <QVariantMap>
+#include <utility>
 
 namespace tinexus::calc {
 
@@ -452,6 +459,138 @@ void CalcBridge::copyResult() {
         emit copiedFeedbackChanged();
         m_copyTimer.start();
     }
+}
+
+void CalcBridge::pasteFromClipboard() {
+    auto* cb = QGuiApplication::clipboard();
+    if (!cb) return;
+    QString raw = cb->text().trimmed();
+    if (raw.isEmpty()) return;
+    // Strip grouping spaces/underscores and normalize unicode operators
+    QString clean;
+    clean.reserve(raw.size());
+    for (const QChar ch : std::as_const(raw)) {
+        if (ch.isSpace() || ch == QLatin1Char('_')) continue;
+        if (ch.isDigit() || ch == QLatin1Char('.') || ch == QLatin1Char('+') ||
+            ch == QLatin1Char('-') || ch == QLatin1Char('*') || ch == QLatin1Char('/') ||
+            ch == QLatin1Char('^') || ch == QLatin1Char('(') || ch == QLatin1Char(')') ||
+            ch == QLatin1Char('%') || ch == QLatin1Char('!') || ch == QLatin1Char(',') ||
+            ch == QChar(0x00D7) || ch == QChar(0x00F7) || ch == QChar(0x2212) ||
+            ch == QChar(0x03C0) || ch == QChar(0x221A) ||
+            (ch >= QLatin1Char('a') && ch <= QLatin1Char('z')) ||
+            (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z'))) {
+            clean.append(ch);
+        }
+    }
+    if (clean.isEmpty()) return;
+    if (!m_errorText.isEmpty() || m_justEvaluated) {
+        m_expression.clear();
+        m_errorText.clear();
+        m_justEvaluated = false;
+    }
+    m_expression.append(clean);
+    updateLivePreview();
+    if (!m_preview.isEmpty()) m_result = m_preview;
+    else m_result = m_expression;
+    emit displayChanged();
+}
+
+void CalcBridge::memoryClear() {
+    if (m_hasMemory || m_memoryValue != 0.0) {
+        m_hasMemory = false;
+        m_memoryValue = 0.0;
+        emit memoryChanged();
+    }
+}
+
+void CalcBridge::memoryRecall() {
+    if (!m_hasMemory) return;
+    const QString memStr = QString::fromStdString(CalcEngine::format_number(m_memoryValue));
+    if (!m_errorText.isEmpty() || m_justEvaluated) {
+        m_expression = memStr;
+        m_errorText.clear();
+        m_justEvaluated = false;
+    } else {
+        m_expression.append(memStr);
+    }
+    updateLivePreview();
+    m_result = m_preview.isEmpty() ? m_expression : m_preview;
+    emit displayChanged();
+}
+
+void CalcBridge::memoryStore() {
+    const QString src = m_expression.trimmed().isEmpty() ? m_result : m_expression.trimmed();
+    const EvalResult res = CalcEngine::evaluate(src.toStdString(), m_degreesMode);
+    if (!res.ok) return;
+    m_memoryValue = res.value;
+    m_hasMemory = true;
+    emit memoryChanged();
+}
+
+void CalcBridge::memoryAdd() {
+    const QString src = m_expression.trimmed().isEmpty() ? m_result : m_expression.trimmed();
+    const EvalResult res = CalcEngine::evaluate(src.toStdString(), m_degreesMode);
+    if (!res.ok) return;
+    m_memoryValue = (m_hasMemory ? m_memoryValue : 0.0) + res.value;
+    m_hasMemory = true;
+    emit memoryChanged();
+}
+
+void CalcBridge::memorySubtract() {
+    const QString src = m_expression.trimmed().isEmpty() ? m_result : m_expression.trimmed();
+    const EvalResult res = CalcEngine::evaluate(src.toStdString(), m_degreesMode);
+    if (!res.ok) return;
+    m_memoryValue = (m_hasMemory ? m_memoryValue : 0.0) - res.value;
+    m_hasMemory = true;
+    emit memoryChanged();
+}
+
+QString CalcBridge::appVersion() const {
+    QFile f(QStringLiteral("/etc/tinexus/release"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("VERSION="))) {
+                QString val = line.mid(8).trimmed();
+                if (val.size() >= 2 && val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"'))) {
+                    val = val.mid(1, val.size() - 2);
+                }
+                if (!val.isEmpty()) return val;
+            }
+        }
+    }
+    const QString v = QCoreApplication::applicationVersion();
+    return v.isEmpty() ? QStringLiteral("0.1.0") : v;
+}
+
+QVariantList CalcBridge::whatsNewEntries() const {
+    QStringList candidates;
+    if (qEnvironmentVariableIsSet("TINEXUS_CALC_WHATS_NEW")) {
+        candidates.append(qEnvironmentVariable("TINEXUS_CALC_WHATS_NEW"));
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    candidates.append(appDir + QStringLiteral("/../share/tinexus/calc/whats-new.json"));
+    candidates.append(QStringLiteral("/usr/share/tinexus/calc/whats-new.json"));
+    candidates.append(QStringLiteral("/usr/share/tinexus-calc/whats-new.json"));
+#if !defined(NDEBUG) || defined(TINEXUS_DEV_BUILD)
+    candidates.append(appDir + QStringLiteral("/../src/calc/data/whats-new.json"));
+    candidates.append(appDir + QStringLiteral("/../../src/calc/data/whats-new.json"));
+    candidates.append(QStringLiteral("src/calc/data/whats-new.json"));
+#endif
+    for (const QString& path : std::as_const(candidates)) {
+        if (path.isEmpty() || !QFileInfo::exists(path)) continue;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error != QJsonParseError::NoError || !doc.isArray()) continue;
+        QVariantList out;
+        for (const QJsonValue& val : doc.array()) {
+            if (val.isObject()) out.append(val.toObject().toVariantMap());
+        }
+        return out;
+    }
+    return {};
 }
 
 void CalcBridge::toggleScientificMode() {

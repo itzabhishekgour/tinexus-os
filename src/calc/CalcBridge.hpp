@@ -20,6 +20,10 @@ class CalcBridge : public QObject {
     Q_PROPERTY(bool historyOpen READ historyOpen WRITE setHistoryOpen NOTIFY historyOpenChanged)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     Q_PROPERTY(bool copiedFeedback READ copiedFeedback NOTIFY copiedFeedbackChanged)
+    Q_PROPERTY(bool hasMemory READ hasMemory NOTIFY memoryChanged)
+    Q_PROPERTY(double memoryValue READ memoryValue NOTIFY memoryChanged)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
 
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY themeChanged)
     Q_PROPERTY(int accentIndex READ accentIndex NOTIFY themeChanged)
@@ -39,6 +43,10 @@ public:
     [[nodiscard]] bool historyOpen() const noexcept { return m_historyOpen; }
     [[nodiscard]] QVariantList history() const noexcept { return m_history; }
     [[nodiscard]] bool copiedFeedback() const noexcept { return m_copiedFeedback; }
+    [[nodiscard]] bool hasMemory() const noexcept { return m_hasMemory; }
+    [[nodiscard]] double memoryValue() const noexcept { return m_memoryValue; }
+    [[nodiscard]] QString appVersion() const;
+    [[nodiscard]] QVariantList whatsNewEntries() const;
 
     [[nodiscard]] QString accentColor() const noexcept { return m_accentColor; }
     [[nodiscard]] int accentIndex() const noexcept { return m_accentIndex; }
@@ -60,6 +68,12 @@ public slots:
     Q_INVOKABLE void useHistoryEntry(int index);
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void copyResult();
+    Q_INVOKABLE void pasteFromClipboard();
+    Q_INVOKABLE void memoryClear();
+    Q_INVOKABLE void memoryRecall();
+    Q_INVOKABLE void memoryStore();
+    Q_INVOKABLE void memoryAdd();
+    Q_INVOKABLE void memorySubtract();
     Q_INVOKABLE void toggleScientificMode();
     Q_INVOKABLE void toggleDegreesMode();
 
@@ -69,6 +83,7 @@ signals:
     void historyOpenChanged();
     void historyChanged();
     void copiedFeedbackChanged();
+    void memoryChanged();
     void themeChanged();
 
 private:
@@ -83,6 +98,8 @@ private:
     bool m_degreesMode{true};
     bool m_historyOpen{false};
     bool m_copiedFeedback{false};
+    bool m_hasMemory{false};
+    double m_memoryValue{0.0};
     QVariantList m_history;
 
     QString m_accentColor{QStringLiteral("#4E88EB")};
