@@ -1414,4 +1414,9 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_FOUND)
     add_test(NAME unit_test_portal_conf_migration
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/unit/test_portal_conf_migration.py)
+    add_test(NAME integration_test_modal_dialog_foreign
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_modal_dialog_foreign.py)
+    set_tests_properties(integration_test_modal_dialog_foreign PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+    )
 endif()
