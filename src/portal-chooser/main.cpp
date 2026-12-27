@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "FileChooserBridge.hpp"
-#include "PortalAdaptor.hpp"
 
 #include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QCommandLineParser>
-#include <QDBusConnection>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -24,6 +25,7 @@ static QString findChooserQmlPath() {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QVector<QString> candidates = {
         appDir + QStringLiteral("/qml/portal-chooser/PortalChooserWindow.qml"),
+        appDir + QStringLiteral("/../share/tinexus/portal-chooser/qml/PortalChooserWindow.qml"),
         QStringLiteral("/usr/share/tinexus/portal-chooser/qml/PortalChooserWindow.qml"),
         appDir + QStringLiteral("/../../src/portal-chooser/qml/PortalChooserWindow.qml"),
         QStringLiteral("src/portal-chooser/qml/PortalChooserWindow.qml")
@@ -34,31 +36,44 @@ static QString findChooserQmlPath() {
     return {};
 }
 
+static void emitIpcEvent(const QJsonObject& obj) {
+    std::cout << QJsonDocument(obj).toJson(QJsonDocument::Compact).toStdString() << '\n' << std::flush;
+}
+
 int main(int argc, char* argv[]) {
-    tinexus::log::set_component_name("tinexus-portal-chooser");
+    tinexus::log::set_component_name("tinexus-chooser-ui");
     if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", "wayland");
     }
 
     QGuiApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("tinexus-portal-chooser"));
+    app.setApplicationName(QStringLiteral("tinexus-chooser-ui"));
     app.setApplicationDisplayName(QStringLiteral("Tinexus File Chooser"));
     app.setQuitOnLastWindowClosed(false);
 
     QCommandLineParser parser;
     parser.addHelpOption();
-    QCommandLineOption modeOpt(QStringLiteral("mode"), QStringLiteral("Standalone mode: open|multi|folder|save"), QStringLiteral("mode"));
+    QCommandLineOption ipcOpt(QStringLiteral("portal-ipc"), QStringLiteral("Emit JSON events on stdout for portal supervisor"));
+    QCommandLineOption modeOpt(QStringLiteral("mode"), QStringLiteral("Mode: open|multi|folder|save"), QStringLiteral("mode"));
     QCommandLineOption titleOpt(QStringLiteral("title"), QStringLiteral("Dialog title"), QStringLiteral("title"));
     QCommandLineOption dirOpt(QStringLiteral("dir"), QStringLiteral("Starting directory or suggested save path"), QStringLiteral("path"));
     QCommandLineOption filterOpt(QStringLiteral("filter"), QStringLiteral("Qt filter string"), QStringLiteral("filter"));
+    QCommandLineOption filtersJsonOpt(QStringLiteral("filters-json"), QStringLiteral("Portal filters JSON array"), QStringLiteral("json"));
+    QCommandLineOption activeFilterOpt(QStringLiteral("active-filter"), QStringLiteral("Active filter index"), QStringLiteral("index"));
+    QCommandLineOption acceptLabelOpt(QStringLiteral("accept-label"), QStringLiteral("Custom accept button label"), QStringLiteral("label"));
+    parser.addOption(ipcOpt);
     parser.addOption(modeOpt);
     parser.addOption(titleOpt);
     parser.addOption(dirOpt);
     parser.addOption(filterOpt);
+    parser.addOption(filtersJsonOpt);
+    parser.addOption(activeFilterOpt);
+    parser.addOption(acceptLabelOpt);
     parser.process(app);
 
-    tinexus::chooser::FileChooserBridge bridge;
+    const bool portalIpc = parser.isSet(ipcOpt);
 
+    tinexus::chooser::FileChooserBridge bridge;
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.addImportPath(QStringLiteral("/usr/share/tinexus/common/qml"));
@@ -69,64 +84,93 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("chooserBridge"), &bridge);
 
     const QString qmlPath = findChooserQmlPath();
-    bool uiLoaded = false;
-    QQuickWindow* win = nullptr;
-    if (!qmlPath.isEmpty()) {
-        engine.load(QUrl::fromLocalFile(qmlPath));
-        if (!engine.rootObjects().isEmpty()) {
-            win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-            uiLoaded = (win != nullptr);
+    if (qmlPath.isEmpty()) {
+        tinexus::log::error("[tinexus-chooser-ui] Could not locate PortalChooserWindow.qml");
+        return 1;
+    }
+    engine.load(QUrl::fromLocalFile(qmlPath));
+    if (engine.rootObjects().isEmpty()) {
+        tinexus::log::error("[tinexus-chooser-ui] Failed to load PortalChooserWindow.qml");
+        return 1;
+    }
+    auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    if (!win) return 1;
+
+    const QString mode = parser.value(modeOpt).toLower();
+    const QString title = parser.value(titleOpt);
+    const QString dir = parser.value(dirOpt);
+    const QString flt = parser.value(filterOpt);
+    if (mode == QStringLiteral("folder")) bridge.configureFolder(title, dir);
+    else if (mode == QStringLiteral("save")) bridge.configureSave(title, dir, flt);
+    else bridge.configureOpen(title, dir, flt, mode == QStringLiteral("multi"));
+
+    if (parser.isSet(filtersJsonOpt)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(parser.value(filtersJsonOpt).toUtf8());
+        if (doc.isArray()) {
+            QList<tinexus::chooser::ChooserFilter> parsed;
+            for (const QJsonValue& v : doc.array()) {
+                if (!v.isObject()) continue;
+                const QJsonObject obj = v.toObject();
+                tinexus::chooser::ChooserFilter f;
+                f.label = obj.value(QStringLiteral("label")).toString();
+                for (const QJsonValue& pv : obj.value(QStringLiteral("patterns")).toArray()) {
+                    f.patterns.append(pv.toString());
+                }
+                if (!f.patterns.isEmpty()) parsed.append(f);
+            }
+            if (!parsed.isEmpty()) {
+                bridge.setRawFilters(parsed, parser.value(activeFilterOpt).toInt());
+            }
         }
     }
+    if (parser.isSet(acceptLabelOpt) && !parser.value(acceptLabelOpt).trimmed().isEmpty()) {
+        bridge.setAcceptLabel(parser.value(acceptLabelOpt).trimmed());
+    }
 
-    if (parser.isSet(modeOpt)) {
-        if (!uiLoaded) {
-            tinexus::log::error("[tinexus-portal-chooser] Failed to load PortalChooserWindow.qml");
-            return 1;
-        }
-        const QString mode = parser.value(modeOpt).toLower();
-        const QString title = parser.value(titleOpt);
-        const QString dir = parser.value(dirOpt);
-        const QString flt = parser.value(filterOpt);
-        if (mode == QStringLiteral("folder")) bridge.configureFolder(title, dir);
-        else if (mode == QStringLiteral("save")) bridge.configureSave(title, dir, flt);
-        else bridge.configureOpen(title, dir, flt, mode == QStringLiteral("multi"));
+    bool shownEmitted = false;
+    auto reportShown = [&]() {
+        if (!portalIpc || shownEmitted) return;
+        shownEmitted = true;
+        QJsonObject ev;
+        ev.insert(QStringLiteral("event"), QStringLiteral("window_shown"));
+        emitIpcEvent(ev);
+    };
+    if (portalIpc) {
+        QObject::connect(win, &QQuickWindow::visibleChanged, &app, [&](bool vis) {
+            if (vis) reportShown();
+        });
+        QObject::connect(win, &QQuickWindow::frameSwapped, &app, [&]() {
+            reportShown();
+        });
+    }
 
-        QObject::connect(&bridge, &tinexus::chooser::FileChooserBridge::accepted, &app, [&](const QStringList& paths) {
+    QObject::connect(&bridge, &tinexus::chooser::FileChooserBridge::accepted, &app, [&](const QStringList& paths) {
+        if (portalIpc) {
+            QJsonObject ev;
+            ev.insert(QStringLiteral("event"), QStringLiteral("accepted"));
+            QJsonArray arr;
+            for (const QString& p : paths) arr.append(p);
+            ev.insert(QStringLiteral("paths"), arr);
+            emitIpcEvent(ev);
+        } else {
             for (const QString& p : paths) {
                 std::cout << p.toStdString() << '\n';
             }
-            app.exit(0);
-        });
-        QObject::connect(&bridge, &tinexus::chooser::FileChooserBridge::cancelled, &app, [&]() {
-            app.exit(1);
-        });
-        win->show();
-        win->raise();
-        win->requestActivate();
-        return app.exec();
-    }
+        }
+        app.exit(0);
+    });
+    QObject::connect(&bridge, &tinexus::chooser::FileChooserBridge::cancelled, &app, [&]() {
+        if (portalIpc) {
+            QJsonObject ev;
+            ev.insert(QStringLiteral("event"), QStringLiteral("cancelled"));
+            emitIpcEvent(ev);
+        }
+        app.exit(1);
+    });
 
-    // D-Bus portal backend mode (proxies to org.freedesktop.impl.portal.desktop.gtk if QML UI fails to load)
-    tinexus::chooser::FileChooserPortalService service(&bridge);
-    if (!uiLoaded) {
-        tinexus::log::warn("[tinexus-portal-chooser] QML UI unavailable; enabling GTK portal proxy fallback");
-        service.setFallbackOnly(true);
-    } else {
-        QObject::connect(&service, &tinexus::chooser::FileChooserPortalService::showWindowRequested, win, [win]() {
-            win->show();
-            win->raise();
-            win->requestActivate();
-        });
-        QObject::connect(&service, &tinexus::chooser::FileChooserPortalService::hideWindowRequested, win, [win]() {
-            win->hide();
-        });
-    }
-
-    if (!service.registerOnBus(QDBusConnection::sessionBus())) {
-        tinexus::log::error("[tinexus-portal-chooser] Failed to register org.freedesktop.impl.portal.desktop.tinexus on session bus");
-        return 1;
-    }
-    tinexus::log::info("Registered org.freedesktop.impl.portal.FileChooser backend");
+    win->show();
+    win->raise();
+    win->requestActivate();
+    if (win->isVisible()) reportShown();
     return app.exec();
 }

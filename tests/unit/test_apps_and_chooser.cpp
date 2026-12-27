@@ -6,11 +6,17 @@
 #include <PhotosBridge.hpp>
 
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QMetaMethod>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -66,6 +72,23 @@ private slots:
         auto m2 = CalcEngine::evaluate("10 mod 3", true);
         QVERIFY(m2.ok);
         QCOMPARE(QString::fromStdString(m2.formatted), QStringLiteral("1"));
+
+        // Overflow & underflow
+        auto ov = CalcEngine::evaluate("1e308*10", true);
+        QVERIFY(!ov.ok);
+        QCOMPARE(QString::fromStdString(ov.error), QStringLiteral("Overflow"));
+
+        auto uf = CalcEngine::evaluate("1e-308/1e30", true);
+        QVERIFY(uf.ok);
+        QCOMPARE(QString::fromStdString(uf.formatted), QStringLiteral("0"));
+        auto sub = CalcEngine::evaluate("1e-308/1e10", true);
+        QVERIFY(sub.ok);
+        QVERIFY(sub.value > 0.0 && sub.formatted != "0");
+
+        // Integers below 1e15 stay non-scientific
+        auto bigInt = CalcEngine::evaluate("12345678901234", true);
+        QVERIFY(bigInt.ok);
+        QCOMPARE(QString::fromStdString(bigInt.formatted), QStringLiteral("12345678901234"));
     }
 
     void calc_tiny_numbers_and_locale() {
@@ -139,6 +162,44 @@ private slots:
         b.appendToken(QStringLiteral("%"));
         b.appendToken(QStringLiteral("!"));
         QVERIFY(b.expression().isEmpty());
+
+        // Compound expression toggleSign with unicode operators
+        b.clearAll();
+        b.appendToken(QStringLiteral("2"));
+        b.appendToken(QStringLiteral("×"));
+        b.appendToken(QStringLiteral("3"));
+        b.toggleSign();
+        QCOMPARE(b.expression(), QStringLiteral("-(2×3)"));
+        b.toggleSign();
+        QCOMPARE(b.expression(), QStringLiteral("2×3"));
+
+        // Backspace removes entire inv( suffix atomically
+        b.clearAll();
+        b.appendToken(QStringLiteral("inv("));
+        b.backspace();
+        QVERIFY(b.expression().isEmpty());
+
+        // Error state cleared before appending next digit
+        b.clearAll();
+        b.appendToken(QStringLiteral("1"));
+        b.appendToken(QStringLiteral("÷"));
+        b.appendToken(QStringLiteral("0"));
+        b.evaluate();
+        QCOMPARE(b.result(), QStringLiteral("Error"));
+        b.appendToken(QStringLiteral("7"));
+        QCOMPARE(b.expression(), QStringLiteral("7"));
+
+        // DEG <-> RAD recomputes result
+        b.clearAll();
+        b.appendToken(QStringLiteral("sin("));
+        b.appendToken(QStringLiteral("90"));
+        b.appendToken(QStringLiteral(")"));
+        b.evaluate();
+        QCOMPARE(b.result(), QStringLiteral("1"));
+        b.toggleDegreesMode();
+        QVERIFY(b.result() != QStringLiteral("1"));
+        b.toggleDegreesMode();
+        QCOMPARE(b.result(), QStringLiteral("1"));
 
         QVERIFY(!b.whatsNewEntries().isEmpty());
     }
@@ -242,6 +303,94 @@ private slots:
         QVERIFY(!ed.whatsNewEntries().isEmpty());
     }
 
+    void editor_encodings_size_cap_symlink_delete_and_stale_save_tab() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        EditorBridge ed;
+
+        // UTF-16 LE round trip
+        const QString u16le = tmp.filePath(QStringLiteral("u16le.txt"));
+        {
+            QFile f(u16le);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QByteArray raw("\xFF\xFE", 2);
+            const QString s = QStringLiteral("hi\r\n");
+            for (QChar ch : s) {
+                const ushort u = ch.unicode();
+                raw.append(static_cast<char>(u & 0xFF));
+                raw.append(static_cast<char>((u >> 8) & 0xFF));
+            }
+            f.write(raw);
+        }
+        QVERIFY(ed.openFile(u16le));
+        QCOMPARE(ed.activeEncodingLabel(), QStringLiteral("UTF-16 LE"));
+        QVERIFY(ed.saveCurrent());
+        {
+            QFile f(u16le); QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(f.readAll().startsWith(QByteArray("\xFF\xFE", 2)));
+        }
+
+        // Lossless Latin-1 round trip
+        const QString lat1 = tmp.filePath(QStringLiteral("lat1.txt"));
+        {
+            QFile f(lat1); QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray("caf\xE9\n", 5));
+        }
+        QVERIFY(ed.openFile(lat1));
+        QCOMPARE(ed.activeEncodingLabel(), QStringLiteral("Latin-1"));
+        QCOMPARE(ed.activeContent(), QStringLiteral("café\n"));
+        QVERIFY(ed.saveCurrent());
+        {
+            QFile f(lat1); QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), QByteArray("caf\xE9\n", 5));
+        }
+
+        // >16 MiB file rejected cleanly
+        const QString huge = tmp.filePath(QStringLiteral("huge.txt"));
+        {
+            QFile f(huge); QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.resize(EditorBridge::kMaxFileBytes + 1024));
+        }
+        QVERIFY(!ed.openFile(huge));
+        QVERIFY(ed.statusIsError());
+
+        // Symlink deduplicates tab via canonicalFilePath()
+        const QString realFile = tmp.filePath(QStringLiteral("real.txt"));
+        const QString linkFile = tmp.filePath(QStringLiteral("link.txt"));
+        {
+            QFile f(realFile); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("one");
+        }
+        QVERIFY(QFile::link(realFile, linkFile));
+        QVERIFY(ed.openFile(realFile));
+        const qsizetype tabsBefore = ed.tabs().size();
+        QVERIFY(ed.openFile(linkFile));
+        QCOMPARE(ed.tabs().size(), tabsBefore);
+
+        // Stale tab reference around save-as chooser saves the ORIGINAL tab
+        ed.newTab();
+        ed.updateActiveContent(QStringLiteral("tabA content"));
+        ed.enableQmlChooser(true);
+        ed.saveAsDialog(); // captures tabA id
+        ed.newTab();       // switches active tab to tabB
+        ed.updateActiveContent(QStringLiteral("tabB content"));
+        const QString savedA = tmp.filePath(QStringLiteral("savedA.txt"));
+        QVERIFY(ed.completeSaveChooser(savedA));
+        {
+            QFile f(savedA); QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), QByteArray("tabA content"));
+        }
+
+        // External deletion detected
+        const QString delFile = tmp.filePath(QStringLiteral("del.txt"));
+        {
+            QFile f(delFile); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("temp");
+        }
+        QVERIFY(ed.openFile(delFile));
+        QTest::qWait(50);
+        QVERIFY(QFile::remove(delFile));
+        QTRY_VERIFY_WITH_TIMEOUT(ed.activeExternalDeleted(), 2000);
+    }
+
     // ── Photos Safety, Trash & Clipboard ────────────────────────────────
     void photos_corrupt_valid_trash_and_copy() {
         QTemporaryDir tmp;
@@ -276,6 +425,115 @@ private slots:
         QVERIFY(pb.moveCurrentToTrash());
         QVERIFY(!QFileInfo::exists(okPath));
         QVERIFY(!pb.whatsNewEntries().isEmpty());
+
+        // setAsWallpaper refuses corrupt image
+        QVERIFY(!pb.openImage(badPath));
+        QVERIFY(!pb.setAsWallpaper());
+
+        // SVG & WebP wallpaper conversion writes full 64-hex SHA-256 cache file
+        const QString cacheTmp = tmp.filePath(QStringLiteral("xdg_cache"));
+        qputenv("XDG_CACHE_HOME", cacheTmp.toUtf8());
+        const QString rtTmp = tmp.filePath(QStringLiteral("xdg_rt"));
+        QDir().mkpath(rtTmp);
+        qputenv("XDG_RUNTIME_DIR", rtTmp.toUtf8());
+
+        const QString svgPath = tmp.filePath(QStringLiteral("wall.svg"));
+        {
+            QFile f(svgPath); QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><rect width='64' height='64' fill='#3366ff'/></svg>");
+        }
+        QVERIFY(pb.openImage(svgPath));
+        QVERIFY(pb.imageValid());
+        pb.setAsWallpaper(); // returns true when no wallpaper daemon on isolated bus, or false if bus error
+        const QStringList svgCached = QDir(cacheTmp + QStringLiteral("/tinexus/wallpaper-converted")).entryList({QStringLiteral("*.png")}, QDir::Files);
+        QVERIFY(!svgCached.isEmpty());
+        QCOMPARE(svgCached.first().size(), 64 + 4); // 64-hex SHA-256 + ".png"
+
+        // EXIF bitmask check: Orientation 2 (Mirror) and 3 (Rotate180) must NOT swap W/H;
+        // Orientation 6 (Rotate90) MUST swap W/H.
+        auto writeExifJpeg = [&](const QString& outPath, quint16 orient) {
+            QImage base(40, 20, QImage::Format_RGB32);
+            base.fill(Qt::green);
+            QByteArray jpeg;
+            QBuffer buf(&jpeg);
+            buf.open(QIODevice::WriteOnly);
+            base.save(&buf, "JPEG");
+            // Minimal big-endian TIFF EXIF APP1 segment with Orientation tag (0x0112)
+            QByteArray app1;
+            app1.append("Exif\0\0", 6);
+            app1.append("MM\x00\x2A\x00\x00\x00\x08", 8);
+            app1.append("\x00\x01", 2); // 1 IFD entry
+            app1.append("\x01\x12\x00\x03\x00\x00\x00\x01", 8);
+            app1.append(static_cast<char>((orient >> 8) & 0xFF));
+            app1.append(static_cast<char>(orient & 0xFF));
+            app1.append("\x00\x00", 2);
+            app1.append("\x00\x00\x00\x00", 4);
+            const quint16 len = static_cast<quint16>(app1.size() + 2);
+            QByteArray seg;
+            seg.append("\xFF\xE1", 2);
+            seg.append(static_cast<char>((len >> 8) & 0xFF));
+            seg.append(static_cast<char>(len & 0xFF));
+            seg.append(app1);
+            jpeg.insert(2, seg);
+            QFile f(outPath); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(jpeg);
+        };
+        const QString mirrorJpg = tmp.filePath(QStringLiteral("mirror.jpg"));
+        const QString rot90Jpg = tmp.filePath(QStringLiteral("rot90.jpg"));
+        writeExifJpeg(mirrorJpg, 2);
+        writeExifJpeg(rot90Jpg, 6);
+        QVERIFY(pb.openImage(mirrorJpg));
+        QCOMPARE(pb.imageWidth(), 40);
+        QCOMPARE(pb.imageHeight(), 20);
+        QVERIFY(pb.openImage(rot90Jpg));
+        QCOMPARE(pb.imageWidth(), 20);
+        QCOMPARE(pb.imageHeight(), 40);
+    }
+
+    void qml_light_mode_pill_and_calc_min_width() {
+        const QString srcRoot = QStringLiteral(TINEXUS_SOURCE_DIR);
+        QTemporaryDir cfgTmp;
+        QVERIFY(cfgTmp.isValid());
+        const QString tinDir = cfgTmp.filePath(QStringLiteral("tinexus"));
+        QDir().mkpath(tinDir);
+        {
+            QFile f(tinDir + QStringLiteral("/settings.toml"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("theme_mode = \"Light\"\naccent_index = 0\n");
+        }
+        qputenv("XDG_CONFIG_HOME", cfgTmp.path().toUtf8());
+
+        QQmlEngine engine;
+        engine.addImportPath(srcRoot + QStringLiteral("/src/common/qml"));
+
+        // Verify Photos light-mode pillBg and arrowBg are bright (NOT rgba(0,0,0,0.88))
+        PhotosBridge pb;
+        pb.loadThemeConfig();
+        QVERIFY(!pb.darkMode());
+        QQmlComponent pComp(&engine, QUrl::fromLocalFile(srcRoot + QStringLiteral("/src/photos/qml/PhotosWindow.qml")));
+        QVERIFY2(pComp.isReady(), qPrintable(pComp.errorString()));
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &pb);
+        auto* pWin = qobject_cast<QQuickWindow*>(pComp.create());
+        QVERIFY(pWin != nullptr);
+        pWin->setProperty("visible", false);
+        const QColor pillLight = pWin->property("pillBg").value<QColor>();
+        const QColor arrowLight = pWin->property("arrowBg").value<QColor>();
+        QVERIFY2(pillLight.red() > 220 && pillLight.green() > 220 && pillLight.blue() > 220,
+                 qPrintable(QStringLiteral("Expected bright light-mode pillBg, got ") + pillLight.name(QColor::HexArgb)));
+        QVERIFY2(arrowLight.red() > 220 && arrowLight.green() > 220 && arrowLight.blue() > 220,
+                 qPrintable(QStringLiteral("Expected bright light-mode arrowBg, got ") + arrowLight.name(QColor::HexArgb)));
+        delete pWin;
+
+        // Verify CalcWindow minimumWidth adds 236 when historyOpen is true
+        CalcBridge cb;
+        QQmlComponent cComp(&engine, QUrl::fromLocalFile(srcRoot + QStringLiteral("/src/calc/qml/CalcWindow.qml")));
+        QVERIFY2(cComp.isReady(), qPrintable(cComp.errorString()));
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &cb);
+        auto* cWin = qobject_cast<QQuickWindow*>(cComp.create());
+        QVERIFY(cWin != nullptr);
+        const int wClosed = cWin->minimumWidth();
+        cb.setHistoryOpen(true);
+        QCOMPARE(cWin->minimumWidth(), wClosed + 236);
+        delete cWin;
     }
 
     // ── Shared FileChooser Security & Modes ─────────────────────────────

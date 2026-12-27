@@ -23,19 +23,38 @@ target_link_libraries(tinexus_chooser_core PUBLIC
     tinexus_warnings
 )
 
+# Non-QML supervisor daemon implementing org.freedesktop.impl.portal.FileChooser
 add_executable(tinexus-portal-chooser
-    main.cpp
-    PortalAdaptor.cpp
-    PortalAdaptor.hpp
+    supervisor_main.cpp
+    PortalSupervisor.cpp
+    PortalSupervisor.hpp
 )
 
 target_include_directories(tinexus-portal-chooser PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src/common/include
-    ${CMAKE_SOURCE_DIR}/src/ui_helpers/include
 )
 
 target_link_libraries(tinexus-portal-chooser PRIVATE
+    Qt6::Core
+    Qt6::DBus
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+# Child UI process hosting PortalChooserWindow.qml / TinexusFileChooser.qml
+add_executable(tinexus-chooser-ui
+    main.cpp
+)
+
+target_include_directories(tinexus-chooser-ui PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ui_helpers/include
+)
+
+target_link_libraries(tinexus-chooser-ui PRIVATE
     tinexus_chooser_core
     Qt6::Core
     Qt6::Gui
@@ -51,7 +70,7 @@ target_link_libraries(tinexus-portal-chooser PRIVATE
 set(TINEXUS_CHOOSER_QML_SRC "${CMAKE_CURRENT_SOURCE_DIR}/qml")
 set(TINEXUS_CHOOSER_QML_DEST "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser")
 set(TINEXUS_COMMON_QML_DEST "${CMAKE_BINARY_DIR}/bin/common/qml")
-add_custom_command(TARGET tinexus-portal-chooser POST_BUILD
+add_custom_command(TARGET tinexus-chooser-ui POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_CHOOSER_QML_DEST}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_COMMON_QML_DEST}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -67,11 +86,12 @@ add_custom_command(TARGET tinexus-portal-chooser POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/BaseModal.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
-    COMMENT "Deploying tinexus-portal-chooser QML files"
+    COMMENT "Deploying tinexus-chooser-ui QML files"
     VERBATIM
 )
 
 install(TARGETS tinexus-portal-chooser RUNTIME DESTINATION bin)
+install(TARGETS tinexus-chooser-ui RUNTIME DESTINATION libexec)
 install(FILES
     "${TINEXUS_CHOOSER_QML_SRC}/TinexusFileChooser.qml"
     "${TINEXUS_CHOOSER_QML_SRC}/PortalChooserWindow.qml"

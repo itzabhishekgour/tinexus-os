@@ -1378,6 +1378,7 @@ if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
         )
         target_compile_definitions(unit_test_apps_and_chooser PRIVATE
             TINEXUS_DEV_BUILD=1
+            TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         )
         target_link_libraries(unit_test_apps_and_chooser PRIVATE
             tinexus_chooser_core
@@ -1387,6 +1388,8 @@ if(Qt6_FOUND AND Qt6Gui_FOUND AND Qt6Quick_FOUND)
             tinexus_sanitizers
             Qt6::Core
             Qt6::Gui
+            Qt6::Qml
+            Qt6::Quick
             Qt6::Widgets
             Qt6::Svg
             Qt6::DBus
