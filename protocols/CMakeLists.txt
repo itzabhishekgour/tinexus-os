@@ -54,6 +54,7 @@ endforeach()
 set(SYSTEM_CLIENT_PROTOCOL_XMLS
     "${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml"
     "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml"
+    "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml"
 )
 
 foreach(xml ${SYSTEM_CLIENT_PROTOCOL_XMLS})

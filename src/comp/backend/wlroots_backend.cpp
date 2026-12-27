@@ -71,6 +71,9 @@ extern "C" {
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_dialog_v1.h>
+#include <wlr/types/wlr_xdg_foreign_registry.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 #include <wlr/xwayland/server.h>
 #define class c_class
 #include <wlr/xwayland/xwayland.h>
@@ -848,6 +851,19 @@ public:
             DisplayConfigStore::default_legacy_settings_path());
         m_foreign_toplevel_mgr = wlr_foreign_toplevel_manager_v1_create(m_display);
         m_ext_foreign_toplevel_list = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
+        m_foreign_registry = wlr_xdg_foreign_registry_create(m_display);
+        if (m_foreign_registry) {
+            m_foreign_v2 = wlr_xdg_foreign_v2_create(m_display, m_foreign_registry);
+            if (m_foreign_v2) {
+                log::info("[Backend] zxdg_exporter_v2 / zxdg_importer_v2 protocol initialized.");
+            }
+        }
+        m_xdg_wm_dialog = wlr_xdg_wm_dialog_v1_create(m_display, 1);
+        if (m_xdg_wm_dialog) {
+            m_xdg_new_dialog.notify = handle_xdg_new_dialog;
+            wl_signal_add(&m_xdg_wm_dialog->events.new_dialog, &m_xdg_new_dialog);
+            log::info("[Backend] xdg_wm_dialog_v1 protocol initialized.");
+        }
         m_fractional_scale_mgr = wlr_fractional_scale_manager_v1_create(m_display, 1);
         m_presentation = wlr_presentation_create(m_display, m_wlr_backend, 2);
         if (wlr_viewporter_create(m_display)) {
@@ -1420,6 +1436,7 @@ public:
                 if (t->set_app_id.link.next) { wl_list_remove(&t->set_app_id.link); t->set_app_id.link.next = nullptr; }
                 if (t->set_title.link.next) { wl_list_remove(&t->set_title.link); t->set_title.link.next = nullptr; }
                 if (t->set_parent.link.next) { wl_list_remove(&t->set_parent.link); t->set_parent.link.next = nullptr; }
+                detach_xdg_dialog(t.get());
                 if (t->destroy.link.next) { wl_list_remove(&t->destroy.link); t->destroy.link.next = nullptr; }
                 if (t->request_maximize.link.next) { wl_list_remove(&t->request_maximize.link); t->request_maximize.link.next = nullptr; }
                 if (t->request_fullscreen.link.next) { wl_list_remove(&t->request_fullscreen.link); t->request_fullscreen.link.next = nullptr; }
@@ -1637,6 +1654,13 @@ public:
             m_applied_client_cursor = nullptr;
             m_layer_shell = nullptr;
             m_xdg_shell = nullptr;
+            if (m_xdg_new_dialog.link.next) {
+                wl_list_remove(&m_xdg_new_dialog.link);
+                m_xdg_new_dialog.link.next = nullptr;
+            }
+            m_xdg_wm_dialog = nullptr;
+            m_foreign_v2 = nullptr;
+            m_foreign_registry = nullptr;
             m_session_lock_mgr = nullptr;
             m_fractional_scale_mgr = nullptr;
             m_presentation = nullptr;
@@ -3531,6 +3555,10 @@ private:
     struct wlr_scene_tree* m_scene_tree_overlay{nullptr};
     struct wlr_scene_tree* m_drag_icons_tree{nullptr};
     struct wlr_foreign_toplevel_manager_v1* m_foreign_toplevel_mgr{nullptr};
+    struct wlr_xdg_foreign_registry* m_foreign_registry{nullptr};
+    struct wlr_xdg_foreign_v2* m_foreign_v2{nullptr};
+    struct wlr_xdg_wm_dialog_v1* m_xdg_wm_dialog{nullptr};
+    struct wl_listener m_xdg_new_dialog{};
     // Dynamic output-layout spanning background rect synchronized across hotplug/unplug
     struct wlr_scene_rect* m_bg_rect{nullptr};
     // KMS splash handover curtain held in m_scene->tree until tinexus-lock / shell maps
@@ -4492,6 +4520,9 @@ private:
         struct wl_listener set_app_id{};
         struct wl_listener set_title{};
         struct wl_listener set_parent{};
+        struct wlr_xdg_dialog_v1* dialog{nullptr};
+        struct wl_listener dialog_set_modal{};
+        struct wl_listener dialog_destroy{};
         struct wlr_output* tracked_assigned_output{nullptr};
         struct wl_listener assigned_output_destroy{};
         WlrootsBackend* backend{nullptr};
@@ -5948,6 +5979,7 @@ private:
             if (!w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
             if (!w->toplevel->base->surface->mapped || w->is_closing) return false;
             if (w->toplevel->base->surface == m_lock_surface) return false;
+            if (has_mapped_live_parent(w)) return false;
             const char* aid = w->toplevel->app_id;
             if (aid && (std::string_view(aid) == "tinexus-launcher" ||
                         std::string_view(aid) == "launcher" ||
@@ -6377,6 +6409,175 @@ private:
             enabled ? "Restoring" : "Hiding", count);
     }
 
+    ToplevelWrapper* find_wrapper_for_xdg_toplevel(const struct wlr_xdg_toplevel* t) const noexcept {
+        if (!t) return nullptr;
+        for (const auto& w : m_toplevels) {
+            if (w && w->toplevel == t) return w.get();
+        }
+        return nullptr;
+    }
+
+    static bool is_toplevel_mapped_live(const ToplevelWrapper* w) noexcept {
+        return w && !w->is_closing &&
+               w->state_machine.state() != WindowState::Closing &&
+               w->toplevel && w->toplevel->base &&
+               w->toplevel->base->surface &&
+               w->toplevel->base->surface->mapped &&
+               w->scene_tree != nullptr;
+    }
+
+    static bool is_toplevel_modal(const ToplevelWrapper* w) noexcept {
+        if (!w || !w->toplevel) return false;
+        if (w->dialog) return w->dialog->modal;
+        struct wlr_xdg_dialog_v1* d = wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(w->toplevel);
+        return d && d->modal;
+    }
+
+    bool has_mapped_live_parent(const ToplevelWrapper* w) const noexcept {
+        if (!w || !w->toplevel || !w->toplevel->parent) return false;
+        ToplevelWrapper* p = find_wrapper_for_xdg_toplevel(w->toplevel->parent);
+        if (!is_toplevel_mapped_live(p)) return false;
+        const Workspace* ws = WorkspaceManager::instance().get_workspace(p->workspace_id);
+        return ws != nullptr && (ws->kind == WorkspaceKind::Desktop || ws->kind == WorkspaceKind::Fullscreen);
+    }
+
+    std::vector<ToplevelWrapper*> collect_descendants(const ToplevelWrapper* root,
+                                                      bool modal_only,
+                                                      bool include_minimized) const {
+        std::vector<ToplevelWrapper*> out;
+        if (!root || !root->toplevel) return out;
+        std::vector<const ToplevelWrapper*> visited{root};
+        std::vector<const ToplevelWrapper*> queue{root};
+        size_t qi = 0;
+        while (qi < queue.size()) {
+            const ToplevelWrapper* cur = queue[qi++];
+            for (const auto& cand : m_toplevels) {
+                ToplevelWrapper* child = cand.get();
+                if (!child || !child->toplevel || child->toplevel->parent != cur->toplevel) continue;
+                if (std::find(visited.begin(), visited.end(), child) != visited.end()) continue;
+                visited.push_back(child);
+                queue.push_back(child);
+                if (!is_toplevel_mapped_live(child)) continue;
+                if (!include_minimized && child->state_machine.state() == WindowState::Minimized) continue;
+                if (modal_only && !is_toplevel_modal(child)) continue;
+                out.push_back(child);
+            }
+        }
+        return out;
+    }
+
+    ToplevelWrapper* find_blocking_modal_descendant(const ToplevelWrapper* root) const {
+        auto modals = collect_descendants(root, true, false);
+        if (modals.empty()) return nullptr;
+        // Prefer the most recently focused modal dialog.
+        for (WindowWrapperBase* mru : m_focus_mru) {
+            if (!mru || mru->wrapper_type != WrapperType::NativeToplevel) continue;
+            auto* w = static_cast<ToplevelWrapper*>(mru);
+            if (std::find(modals.begin(), modals.end(), w) != modals.end()) return w;
+        }
+        return modals.back();
+    }
+
+    ToplevelWrapper* find_root_ancestor(ToplevelWrapper* w) const noexcept {
+        if (!w || !w->toplevel) return w;
+        std::vector<ToplevelWrapper*> seen{w};
+        ToplevelWrapper* cur = w;
+        while (cur && cur->toplevel && cur->toplevel->parent) {
+            ToplevelWrapper* p = find_wrapper_for_xdg_toplevel(cur->toplevel->parent);
+            if (!p || !is_toplevel_mapped_live(p)) break;
+            if (std::find(seen.begin(), seen.end(), p) != seen.end()) break;
+            seen.push_back(p);
+            cur = p;
+        }
+        return cur;
+    }
+
+    void raise_family_above(ToplevelWrapper* anchor) {
+        if (!anchor || !anchor->scene_tree) return;
+        ToplevelWrapper* root = find_root_ancestor(anchor);
+        if (!root || !root->scene_tree) root = anchor;
+        if (root->state_machine.state() != WindowState::Minimized) {
+            wlr_scene_node_set_enabled(&root->scene_tree->node, true);
+            wlr_scene_node_raise_to_top(&root->scene_tree->node);
+        }
+        auto all = collect_descendants(root, false, false);
+        // Non-modal children stay above parent; modal dialogs always stay topmost in the family.
+        for (ToplevelWrapper* c : all) {
+            if (c != anchor && !is_toplevel_modal(c) && c->scene_tree) {
+                wlr_scene_node_set_enabled(&c->scene_tree->node, true);
+                wlr_scene_node_raise_to_top(&c->scene_tree->node);
+            }
+        }
+        if (anchor != root && !is_toplevel_modal(anchor) && anchor->scene_tree &&
+            anchor->state_machine.state() != WindowState::Minimized) {
+            wlr_scene_node_set_enabled(&anchor->scene_tree->node, true);
+            wlr_scene_node_raise_to_top(&anchor->scene_tree->node);
+        }
+        for (ToplevelWrapper* c : all) {
+            if (is_toplevel_modal(c) && c->scene_tree) {
+                wlr_scene_node_set_enabled(&c->scene_tree->node, true);
+                wlr_scene_node_raise_to_top(&c->scene_tree->node);
+            }
+        }
+    }
+
+    static void detach_xdg_dialog(ToplevelWrapper* w) noexcept {
+        if (!w) return;
+        if (w->dialog_set_modal.link.next) {
+            wl_list_remove(&w->dialog_set_modal.link);
+            w->dialog_set_modal.link.next = nullptr;
+        }
+        if (w->dialog_destroy.link.next) {
+            wl_list_remove(&w->dialog_destroy.link);
+            w->dialog_destroy.link.next = nullptr;
+        }
+        w->dialog = nullptr;
+    }
+
+    void attach_xdg_dialog(ToplevelWrapper* w, struct wlr_xdg_dialog_v1* dlg) noexcept {
+        if (!w || !dlg) return;
+        if (w->dialog == dlg) return;
+        detach_xdg_dialog(w);
+        w->dialog = dlg;
+
+        w->dialog_set_modal.notify = [](struct wl_listener* l, void* /*data*/) {
+            ToplevelWrapper* tw = wl_container_of(l, tw, dialog_set_modal);
+            if (!tw || !tw->backend || !tw->dialog) return;
+            if (tw->dialog->modal && is_toplevel_mapped_live(tw)) {
+                log::info("[XDGDialog] Dialog became modal — raising above parent");
+                tw->backend->raise_family_above(tw);
+                if (tw->toplevel && tw->toplevel->parent) {
+                    ToplevelWrapper* parent = tw->backend->find_wrapper_for_xdg_toplevel(tw->toplevel->parent);
+                    if (parent && tw->backend->m_active_toplevel == parent) {
+                        tw->backend->focus_toplevel(tw);
+                    }
+                }
+            }
+        };
+        wl_signal_add(&dlg->events.set_modal, &w->dialog_set_modal);
+
+        w->dialog_destroy.notify = [](struct wl_listener* l, void* /*data*/) {
+            ToplevelWrapper* tw = wl_container_of(l, tw, dialog_destroy);
+            if (!tw) return;
+            detach_xdg_dialog(tw);
+        };
+        wl_signal_add(&dlg->events.destroy, &w->dialog_destroy);
+    }
+
+    static void handle_xdg_new_dialog(struct wl_listener* l, void* data) {
+        WlrootsBackend* self = wl_container_of(l, self, m_xdg_new_dialog);
+        auto* dlg = static_cast<struct wlr_xdg_dialog_v1*>(data);
+        if (!self || !dlg || !dlg->xdg_toplevel) return;
+        ToplevelWrapper* w = self->find_wrapper_for_xdg_toplevel(dlg->xdg_toplevel);
+        if (!w) return;
+        self->attach_xdg_dialog(w, dlg);
+        log::info("[XDGDialog] Attached xdg_dialog_v1 (modal={}) to app_id='{}'",
+                  dlg->modal, (w->toplevel && w->toplevel->app_id) ? w->toplevel->app_id : "unknown");
+        if (dlg->modal && is_toplevel_mapped_live(w)) {
+            self->raise_family_above(w);
+        }
+    }
+
     void focus_toplevel(ToplevelWrapper* wrapper) {
         if (!wrapper || !wrapper->toplevel || !wrapper->toplevel->base || !wrapper->toplevel->base->surface) {
             if (m_active_toplevel != nullptr) {
@@ -6387,6 +6588,14 @@ private:
             }
             FocusManager::instance().set_keyboard_focus(nullptr);
             return;
+        }
+
+        // If a mapped modal dialog is open for this window, redirect focus to it instead of
+        // letting the parent steal focus or rise above its modal dialog.
+        if (ToplevelWrapper* blocking = find_blocking_modal_descendant(wrapper)) {
+            if (blocking != wrapper) {
+                wrapper = blocking;
+            }
         }
 
         if (m_is_locked) {
@@ -6446,8 +6655,7 @@ private:
                   wrapper->toplevel->app_id ? wrapper->toplevel->app_id : "unknown",
                   wrapper->toplevel->title ? wrapper->toplevel->title : "untitled");
         if (wrapper->scene_tree) {
-            wlr_scene_node_set_enabled(&wrapper->scene_tree->node, true);
-            wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
+            raise_family_above(wrapper);
         }
         if (is_xdg_surface_initialized(wrapper->toplevel->base)) {
             wlr_xdg_toplevel_set_activated(wrapper->toplevel, true);
@@ -6713,6 +6921,12 @@ private:
             w->restore_workspace_id = target_workspace_id;
             ws_mgr.add_window_to_workspace(target_workspace_id, window_id);
             restore_window_node(w->scene_tree, target_workspace_id);
+            for (ToplevelWrapper* child : collect_descendants(w.get(), false, true)) {
+                child->workspace_id = target_workspace_id;
+                child->restore_workspace_id = target_workspace_id;
+                ws_mgr.add_window_to_workspace(target_workspace_id, reinterpret_cast<uint64_t>(child));
+                if (child->scene_tree) restore_window_node(child->scene_tree, target_workspace_id);
+            }
             wlr_scene_node_set_enabled(&target_tree->node,
                                        target_ws->is_active || ws_mgr.has_active_animation());
             if (prev_ws == ws_mgr.active_workspace_id() && m_active_toplevel == w.get()) {
@@ -6774,6 +6988,11 @@ private:
         for (const auto& w : m_toplevels) {
             if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
             if (w->is_closing || !w->toplevel) return false;
+            if (ToplevelWrapper* modal = find_blocking_modal_descendant(w.get())) {
+                log::info("[XDGDialog] Blocked close_window_by_id on parent with active modal child");
+                focus_toplevel(modal);
+                return false;
+            }
             arm_pending_close();
             wlr_xdg_toplevel_send_close(w->toplevel);
             log::info("[Workspace] Requested graceful close for native toplevel {}", window_id);
@@ -9266,7 +9485,13 @@ private:
 
         wrapper->foreign_request_close.notify = [](struct wl_listener* l, void* /*data*/) {
             ToplevelWrapper* w = wl_container_of(l, w, foreign_request_close);
-            if (w && w->toplevel) wlr_xdg_toplevel_send_close(w->toplevel);
+            if (!w || !w->toplevel || !w->backend) return;
+            if (ToplevelWrapper* modal = w->backend->find_blocking_modal_descendant(w)) {
+                log::info("[XDGDialog] Blocked foreign close request on parent with active modal child");
+                w->backend->focus_toplevel(modal);
+                return;
+            }
+            wlr_xdg_toplevel_send_close(w->toplevel);
         };
         wl_signal_add(&wrapper->foreign_handle->events.request_close, &wrapper->foreign_request_close);
     }
@@ -10141,8 +10366,21 @@ private:
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
     }
 
-    void toplevel_set_minimized(ToplevelWrapper* wrapper, bool minimize) {
+    void toplevel_set_minimized(ToplevelWrapper* wrapper, bool minimize, bool sync_family = true) {
         if (!wrapper || !wrapper->scene_tree) return;
+        if (sync_family) {
+            auto children = collect_descendants(wrapper, false, true);
+            for (ToplevelWrapper* child : children) {
+                toplevel_set_minimized(child, minimize, false);
+            }
+            if (!minimize && wrapper->toplevel && wrapper->toplevel->parent) {
+                if (ToplevelWrapper* p = find_wrapper_for_xdg_toplevel(wrapper->toplevel->parent)) {
+                    if (p->state_machine.state() == WindowState::Minimized) {
+                        toplevel_set_minimized(p, false, false);
+                    }
+                }
+            }
+        }
         std::string app_id_str = (wrapper->toplevel && wrapper->toplevel->app_id) ?
                                  get_canonical_app_id(wrapper->toplevel->app_id) : "";
         int32_t cur_w = (wrapper->toplevel && wrapper->toplevel->base && wrapper->toplevel->base->current.geometry.width > 0)
@@ -10310,6 +10548,11 @@ private:
 
     void close_toplevel_with_fade(ToplevelWrapper* wrapper) noexcept {
         if (!wrapper || wrapper->is_closing || !wrapper->toplevel) return;
+        if (ToplevelWrapper* modal = find_blocking_modal_descendant(wrapper)) {
+            log::info("[XDGDialog] Blocked close on parent while modal dialog is active");
+            focus_toplevel(modal);
+            return;
+        }
         wrapper->is_closing = true;
         wrapper->state_machine.mark_closing();
         wrapper->opacity = 1.0;
@@ -11175,6 +11418,10 @@ private:
         wrapper->set_parent.notify = handle_toplevel_set_parent;
         wl_signal_add(&xdg_toplevel->events.set_parent, &wrapper->set_parent);
 
+        if (struct wlr_xdg_dialog_v1* existing_dlg = wlr_xdg_dialog_v1_try_from_wlr_xdg_toplevel(xdg_toplevel)) {
+            self->attach_xdg_dialog(wrapper.get(), existing_dlg);
+        }
+
         // destroy — clean up our wrapper
         wrapper->destroy.notify = handle_toplevel_destroy;
         wl_signal_add(&xdg_toplevel->events.destroy, &wrapper->destroy);
@@ -11502,6 +11749,9 @@ private:
 
         if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
+            if (is_toplevel_mapped_live(wrapper)) {
+                wrapper->backend->raise_family_above(wrapper);
+            }
         }
         wrapper->backend->focus_toplevel(wrapper);
         if (TinexusServer::instance()) {
@@ -11580,6 +11830,9 @@ private:
         }
         if (wrapper->backend && wrapper->toplevel && wrapper->toplevel->parent) {
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
+            if (is_toplevel_mapped_live(wrapper)) {
+                wrapper->backend->raise_family_above(wrapper);
+            }
         }
     }
 
@@ -11704,6 +11957,16 @@ private:
         if (wrapper->set_app_id.link.next != nullptr) { wl_list_remove(&wrapper->set_app_id.link); wrapper->set_app_id.link.next = nullptr; }
         if (wrapper->set_title.link.next != nullptr) { wl_list_remove(&wrapper->set_title.link); wrapper->set_title.link.next = nullptr; }
         if (wrapper->set_parent.link.next != nullptr) { wl_list_remove(&wrapper->set_parent.link); wrapper->set_parent.link.next = nullptr; }
+        detach_xdg_dialog(wrapper);
+        // Clear parent pointer on any surviving child so no dangling reference remains.
+        if (wrapper->toplevel) {
+            for (const auto& other : backend->m_toplevels) {
+                if (other && other.get() != wrapper && other->toplevel &&
+                    other->toplevel->parent == wrapper->toplevel) {
+                    other->toplevel->parent = nullptr;
+                }
+            }
+        }
         if (wrapper->destroy.link.next != nullptr) { wl_list_remove(&wrapper->destroy.link); wrapper->destroy.link.next = nullptr; }
         if (wrapper->request_maximize.link.next != nullptr) { wl_list_remove(&wrapper->request_maximize.link); wrapper->request_maximize.link.next = nullptr; }
         if (wrapper->request_fullscreen.link.next != nullptr) { wl_list_remove(&wrapper->request_fullscreen.link); wrapper->request_fullscreen.link.next = nullptr; }
@@ -13930,6 +14193,15 @@ private:
         } else {
             pick = FocusManager::instance().pick_surface(
                 m_cursor->x, m_cursor->y);
+            if (pick.surface) {
+                if (auto* xdg_s = wlr_xdg_surface_try_from_wlr_surface(pick.surface);
+                    xdg_s && xdg_s->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL && xdg_s->toplevel) {
+                    ToplevelWrapper* hw = find_wrapper_for_xdg_toplevel(xdg_s->toplevel);
+                    if (hw && find_blocking_modal_descendant(hw) != nullptr) {
+                        pick = PickResult{nullptr, 0.0, 0.0};
+                    }
+                }
+            }
             if (!FocusManager::instance().update_grabbed_pointer_motion(
                     m_cursor->x, m_cursor->y, pick, time)) {
                 FocusManager::instance().update_pointer_focus(pick, time);
@@ -14050,7 +14322,12 @@ private:
                                    self->m_cursor->x, self->m_cursor->y,
                                    static_cast<void*>(node), static_cast<void*>(resize_target), edges);
                         if (resize_target->wrapper_type == WrapperType::NativeToplevel) {
-                            self->focus_toplevel(static_cast<ToplevelWrapper*>(resize_target));
+                            auto* rt = static_cast<ToplevelWrapper*>(resize_target);
+                            if (ToplevelWrapper* modal = self->find_blocking_modal_descendant(rt)) {
+                                self->focus_toplevel(modal);
+                                return;
+                            }
+                            self->focus_toplevel(rt);
                         } else if (resize_target->wrapper_type == WrapperType::Xwayland) {
                             self->focus_xwayland(static_cast<XwaylandWrapper*>(resize_target));
                         }
@@ -14061,6 +14338,15 @@ private:
                 if (node) {
                     ToplevelWrapper* clicked_wrapper = self->find_toplevel_from_node(node);
                     if (clicked_wrapper != nullptr) {
+                        if (ToplevelWrapper* modal = self->find_blocking_modal_descendant(clicked_wrapper)) {
+                            log::info("[XDGDialog] Blocked pointer click on parent '{}' — focusing modal dialog",
+                                      (clicked_wrapper->toplevel && clicked_wrapper->toplevel->app_id)
+                                          ? clicked_wrapper->toplevel->app_id : "unknown");
+                            if (!exclusive_overlay) {
+                                self->focus_toplevel(modal);
+                            }
+                            return;
+                        }
                         const char* app_name = (clicked_wrapper->toplevel && clicked_wrapper->toplevel->app_id)
                             ? clicked_wrapper->toplevel->app_id : "unknown";
                         log::info("[Window] Click at ({:.1f}, {:.1f}) focused toplevel '{}' ({})",
