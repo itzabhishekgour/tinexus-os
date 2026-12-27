@@ -445,7 +445,12 @@ int main(int argc, char* argv[]) {
                             : LayerShellQt::Window::LayerTop);
                     }
                 }
-                const int desiredExcl = appGridVisible ? -1 : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
+                // Keep TopBar's exclusiveZone stable while Overview is open so maximized windows
+                // never resize between work_area and full output height. LayerOverlay with
+                // exclusive_zone > 0 still anchors to full_area (y=0), covering the top bar.
+                const int desiredExcl = appGridVisible
+                    ? ((maskState->lastExclusiveZone >= 0) ? maskState->lastExclusiveZone : kBarH)
+                    : (bridge.activeSpaceFullscreen() ? 0 : kBarH);
                 if (desiredExcl != maskState->lastExclusiveZone) {
                     maskState->lastExclusiveZone = desiredExcl;
                     if (auto* lsShell = LayerShellQt::Window::get(window)) {

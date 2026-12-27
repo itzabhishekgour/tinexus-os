@@ -1167,6 +1167,11 @@ public:
                 wl_event_source_remove(m_pending_close_timer);
                 m_pending_close_timer = nullptr;
             }
+            if (m_ws_windows_sync_timer) {
+                wl_event_source_remove(m_ws_windows_sync_timer);
+                m_ws_windows_sync_timer = nullptr;
+            }
+            m_ws_windows_sync_pending = false;
             m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
                 wlr_buffer_drop(m_thumb_scratch_buf);
@@ -1182,6 +1187,7 @@ public:
             m_paste_timer = wl_event_loop_add_timer(loop, handle_paste_timer, this);
             m_thumb_timer = wl_event_loop_add_timer(loop, handle_thumb_timer, this);
             m_pending_close_timer = wl_event_loop_add_timer(loop, handle_pending_close_timer, this);
+            m_ws_windows_sync_timer = wl_event_loop_add_timer(loop, handle_ws_windows_sync_timer, this);
         }
         m_thumb_shm.init(tinexus::common::shm::make_window_thumb_shm_name(::getpid()));
 
@@ -1517,6 +1523,11 @@ public:
                 wl_event_source_remove(m_pending_close_timer);
                 m_pending_close_timer = nullptr;
             }
+            if (m_ws_windows_sync_timer) {
+                wl_event_source_remove(m_ws_windows_sync_timer);
+                m_ws_windows_sync_timer = nullptr;
+            }
+            m_ws_windows_sync_pending = false;
             m_pending_close_window_id = 0;
             if (m_thumb_scratch_buf) {
                 wlr_buffer_drop(m_thumb_scratch_buf);
@@ -3033,11 +3044,15 @@ public:
                 if (xw->state_machine.state() == WindowState::Minimized) return false;
                 out_root = xw->xsurface->surface;
                 out_tree = xw->scene_tree;
-                const int32_t gw = xw->xsurface->width > 0 ? xw->xsurface->width : xw->saved_width;
-                const int32_t gh = xw->xsurface->height > 0 ? xw->xsurface->height : xw->saved_height;
+                const bool has_explicit = (xw->xsurface->width > 0 && xw->xsurface->height > 0);
+                const int32_t gw = has_explicit ? xw->xsurface->width : xw->saved_width;
+                const int32_t gh = has_explicit ? xw->xsurface->height : xw->saved_height;
                 const bool has_ssd = (xw->frame != nullptr && !xw->is_fullscreen);
                 out_w = gw + (has_ssd ? 2 : 0);
                 out_h = gh + (has_ssd ? 30 : 0);
+                out_gx = 0;
+                out_gy = 0;
+                out_has_explicit_geom = has_explicit;
                 return out_w > 0 && out_h > 0;
             }
             return false;
@@ -3949,6 +3964,8 @@ private:
     std::vector<uint8_t> m_thumb_pixel_buf;
     struct wl_event_source* m_thumb_timer{nullptr};
     struct wl_event_source* m_pending_close_timer{nullptr};
+    struct wl_event_source* m_ws_windows_sync_timer{nullptr};
+    bool m_ws_windows_sync_pending{false};
     uint64_t m_pending_close_window_id{0};
     bool m_thumb_slow_mode{false};
     size_t m_thumb_rr_cursor{0};
@@ -4025,6 +4042,30 @@ private:
         broadcast_alttab_state(false);
         focus_wrapper_any(dialog_wrapper);
         touch_focus_mru(dialog_wrapper);
+    }
+
+    void schedule_workspace_windows_notify() noexcept {
+        if (m_shutting_down) return;
+        if (!m_ws_windows_sync_timer) {
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_windows_state();
+            }
+            return;
+        }
+        if (!m_ws_windows_sync_pending) {
+            m_ws_windows_sync_pending = true;
+            wl_event_source_timer_update(m_ws_windows_sync_timer, 20);
+        }
+    }
+
+    static int handle_ws_windows_sync_timer(void* data) {
+        auto* self = static_cast<WlrootsBackend*>(data);
+        if (!self || self->m_shutting_down) return 0;
+        self->m_ws_windows_sync_pending = false;
+        if (TinexusServer::instance()) {
+            TinexusServer::instance()->notify_workspace_windows_state();
+        }
+        return 0;
     }
 
     static int handle_pending_close_timer(void* data) {
@@ -4552,6 +4593,9 @@ private:
         int32_t saved_y{100};
         int32_t saved_width{800};
         int32_t saved_height{600};
+        int32_t last_notified_w{0};
+        int32_t last_notified_h{0};
+        bool last_notified_max{false};
 
         // Fade out on close
         bool is_closing{false};
@@ -4621,6 +4665,9 @@ private:
         int32_t saved_y{100};
         int32_t saved_width{800};
         int32_t saved_height{600};
+        int32_t last_notified_w{0};
+        int32_t last_notified_h{0};
+        bool last_notified_max{false};
         bool is_closing{false};
         double opacity{1.0};
 
@@ -6962,6 +7009,7 @@ private:
             if (TinexusServer::instance()) {
                 TinexusServer::instance()->notify_workspace_state();
             }
+            schedule_workspace_windows_notify();
             mark_all_outputs_overlay_dirty(true);
             schedule_all_outputs_frame();
             log::info("[Workspace] Moved native toplevel {} from workspace {} to {}",
@@ -9441,14 +9489,16 @@ private:
         if (wa.width <= 0 || wa.height <= 0) return;
         const std::string wa_key = out->name ? out->name : "unknown";
         auto& last_wa = m_last_logged_work_areas[wa_key];
-        if (last_wa.x != wa.x || last_wa.y != wa.y ||
-            last_wa.width != wa.width || last_wa.height != wa.height) {
+        const bool wa_changed = (last_wa.x != wa.x || last_wa.y != wa.y ||
+                                 last_wa.width != wa.width || last_wa.height != wa.height);
+        if (wa_changed) {
             last_wa = wa;
             log::info("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
                       wa_key, wa.width, wa.height, wa.x, wa.y);
         } else {
             log::debug("[Output] Recalculating work area for output '{}': {}x{} at ({}, {})",
                        wa_key, wa.width, wa.height, wa.x, wa.y);
+            return;
         }
 
         for (auto& top : m_toplevels) {
@@ -9487,6 +9537,7 @@ private:
             }
         }
         update_xwayland_workareas();
+        schedule_workspace_windows_notify();
     }
 
     void setup_foreign_toplevel_for_native(ToplevelWrapper* wrapper) {
@@ -9862,6 +9913,7 @@ private:
             }
         }
         wlr_xdg_surface_schedule_configure(wrapper->toplevel->base);
+        schedule_workspace_windows_notify();
     }
 
     void xwayland_set_maximized(XwaylandWrapper* wrapper, bool maximize, bool animate = true) {
@@ -10013,6 +10065,7 @@ private:
             }
             log::info("[XWayland] Restored window to {}x{} at ({}, {})", rw, rh, rx, ry);
         }
+        schedule_workspace_windows_notify();
     }
 
     void xwayland_set_fullscreen(XwaylandWrapper* wrapper, bool fullscreen) {
@@ -11856,11 +11909,22 @@ private:
                 wlr_xdg_surface_schedule_configure(toplevel->base);
             }
         }
-        if (wrapper->frame && toplevel && toplevel->base) {
+        if (toplevel && toplevel->base) {
             int32_t cur_w = toplevel->base->current.geometry.width;
             int32_t cur_h = toplevel->base->current.geometry.height;
             if (cur_w > 0 && cur_h > 0) {
-                wrapper->frame->update_geometry(cur_w, cur_h);
+                if (wrapper->frame) {
+                    wrapper->frame->update_geometry(cur_w, cur_h);
+                }
+                if (cur_w != wrapper->last_notified_w || cur_h != wrapper->last_notified_h ||
+                    wrapper->is_maximized != wrapper->last_notified_max) {
+                    wrapper->last_notified_w = cur_w;
+                    wrapper->last_notified_h = cur_h;
+                    wrapper->last_notified_max = wrapper->is_maximized;
+                    if (wrapper->backend) {
+                        wrapper->backend->schedule_workspace_windows_notify();
+                    }
+                }
             }
         }
         if (wrapper->scene_tree) {
