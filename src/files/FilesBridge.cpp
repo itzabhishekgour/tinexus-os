@@ -226,6 +226,10 @@ void classify_file_entry(const QFileInfo& info,
 FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     : QObject(parent), m_fileModel(this)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_storageAlive->mu);
+        m_storageAlive->owner = this;
+    }
     loadFolderViewPrefs();
     loadFavorites();
     QString home = homePath();
@@ -324,6 +328,10 @@ void FilesBridge::reloadAppearance() {
 }
 
 FilesBridge::~FilesBridge() {
+    {
+        std::lock_guard<std::mutex> lock(m_storageAlive->mu);
+        m_storageAlive->owner = nullptr;
+    }
     unwatchDirectory();
     if (m_inotifyFd >= 0) {
         ::close(m_inotifyFd);
@@ -758,8 +766,8 @@ void FilesBridge::onStorageMountsChanged() {
 
 void FilesBridge::refreshUnmountedVolumesAsync() {
     if (!QFileInfo::exists(QStringLiteral("/usr/bin/lsblk"))) return;
-    QPointer<FilesBridge> self(this);
-    std::thread([self]() {
+    std::shared_ptr<StorageAliveGuard> alive = m_storageAlive;
+    std::thread([alive]() {
         QProcess proc;
         proc.start(QStringLiteral("/usr/bin/lsblk"), {
                        QStringLiteral("-J"),
@@ -785,25 +793,30 @@ void FilesBridge::refreshUnmountedVolumesAsync() {
                 found.push_back(UnmountedVolume{label, path, obj.value(QStringLiteral("size")).toString()});
             }
         }
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, found = std::move(found)]() mutable {
-                if (!self) return;
-                bool changed = (self->m_unmountedVolumes.size() != found.size());
-                if (!changed) {
-                    for (size_t i = 0; i < found.size(); ++i) {
-                        if (self->m_unmountedVolumes[i].deviceNode != found[i].deviceNode ||
-                            self->m_unmountedVolumes[i].label != found[i].label) {
-                            changed = true;
-                            break;
-                        }
+        std::lock_guard<std::mutex> lock(alive->mu);
+        if (!alive->owner) return;
+        QMetaObject::invokeMethod(alive->owner, [alive, found = std::move(found)]() mutable {
+            FilesBridge* self = nullptr;
+            {
+                std::lock_guard<std::mutex> innerLock(alive->mu);
+                self = alive->owner;
+            }
+            if (!self) return;
+            bool changed = (self->m_unmountedVolumes.size() != found.size());
+            if (!changed) {
+                for (size_t i = 0; i < found.size(); ++i) {
+                    if (self->m_unmountedVolumes[i].deviceNode != found[i].deviceNode ||
+                        self->m_unmountedVolumes[i].label != found[i].label) {
+                        changed = true;
+                        break;
                     }
                 }
-                if (changed) {
-                    self->m_unmountedVolumes = std::move(found);
-                    emit self->sidebarLocationsChanged();
-                }
-            }, Qt::QueuedConnection);
-        }
+            }
+            if (changed) {
+                self->m_unmountedVolumes = std::move(found);
+                emit self->sidebarLocationsChanged();
+            }
+        }, Qt::QueuedConnection);
     }).detach();
 }
 
@@ -817,8 +830,8 @@ bool FilesBridge::mountDevice(const QString& deviceNode) {
         setOperationError(QStringLiteral("Mount helper (udisksctl) is not available."));
         return false;
     }
-    QPointer<FilesBridge> self(this);
-    std::thread([self, dev]() {
+    std::shared_ptr<StorageAliveGuard> alive = m_storageAlive;
+    std::thread([alive, dev]() {
         QProcess proc;
         proc.start(QStringLiteral("/usr/bin/udisksctl"),
                    {QStringLiteral("mount"), QStringLiteral("-b"), dev, QStringLiteral("--no-user-interaction")});
@@ -833,18 +846,23 @@ bool FilesBridge::mountDevice(const QString& deviceNode) {
             mountedPath = stdOut.mid(atIdx + 4).trimmed();
             while (mountedPath.endsWith(QLatin1Char('.'))) mountedPath.chop(1);
         }
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, ok, stdErr, mountedPath]() {
-                if (!self) return;
-                self->onStorageMountsChanged();
-                if (ok && !mountedPath.isEmpty() && QDir(mountedPath).exists()) {
-                    self->clearOperationError();
-                    self->cd(mountedPath);
-                } else if (!ok && !stdErr.isEmpty()) {
-                    self->setOperationError(QStringLiteral("Mount failed: %1").arg(stdErr));
-                }
-            }, Qt::QueuedConnection);
-        }
+        std::lock_guard<std::mutex> lock(alive->mu);
+        if (!alive->owner) return;
+        QMetaObject::invokeMethod(alive->owner, [alive, ok, stdErr, mountedPath]() {
+            FilesBridge* self = nullptr;
+            {
+                std::lock_guard<std::mutex> innerLock(alive->mu);
+                self = alive->owner;
+            }
+            if (!self) return;
+            self->onStorageMountsChanged();
+            if (ok && !mountedPath.isEmpty() && QDir(mountedPath).exists()) {
+                self->clearOperationError();
+                self->cd(mountedPath);
+            } else if (!ok && !stdErr.isEmpty()) {
+                self->setOperationError(QStringLiteral("Mount failed: %1").arg(stdErr));
+            }
+        }, Qt::QueuedConnection);
     }).detach();
     return true;
 }
@@ -901,8 +919,8 @@ bool FilesBridge::ejectDevice(const QString& mountPath, const QString& deviceNod
         }
     }
 
-    QPointer<FilesBridge> self(this);
-    std::thread([self, cleanMount, dev, driveDev]() {
+    std::shared_ptr<StorageAliveGuard> alive = m_storageAlive;
+    std::thread([alive, cleanMount, dev, driveDev]() {
         bool unmounted = false;
         if (QFileInfo::exists(QStringLiteral("/usr/bin/udisksctl")) && dev.startsWith(QStringLiteral("/dev/"))) {
             QProcess proc;
@@ -929,13 +947,18 @@ bool FilesBridge::ejectDevice(const QString& mountPath, const QString& deviceNod
             proc.waitForFinished(10000);
         }
 
-        if (self) {
-            QMetaObject::invokeMethod(self, [self]() {
-                if (self) {
-                    emit self->sidebarLocationsChanged();
-                }
-            }, Qt::QueuedConnection);
-        }
+        std::lock_guard<std::mutex> lock(alive->mu);
+        if (!alive->owner) return;
+        QMetaObject::invokeMethod(alive->owner, [alive]() {
+            FilesBridge* self = nullptr;
+            {
+                std::lock_guard<std::mutex> innerLock(alive->mu);
+                self = alive->owner;
+            }
+            if (self) {
+                emit self->sidebarLocationsChanged();
+            }
+        }, Qt::QueuedConnection);
     }).detach();
 
     return true;
@@ -3019,6 +3042,7 @@ void FilesBridge::setBatchConflictPolicy(int policy) {
 }
 
 void FilesBridge::cancelCurrentOperation() {
+    m_opGeneration.fetch_add(1, std::memory_order_release);
     if (m_workerThread.joinable()) {
         m_workerThread.request_stop();
         {
@@ -3121,11 +3145,15 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
         m_workerThread.join();
     }
 
+    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
+
     // Launch background worker thread with cooperative std::stop_token
-    m_workerThread = std::jthread([this, srcPaths, destDirFs, isCut](std::stop_token st) {
-        auto progress_cb = [this](const CopyProgress& p) {
+    m_workerThread = std::jthread([this, srcPaths, destDirFs, isCut, opGen](std::stop_token st) {
+        auto progress_cb = [this, opGen](const CopyProgress& p) {
+            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
             // Marshalling to main UI thread
-            QMetaObject::invokeMethod(this, [this, p]() {
+            QMetaObject::invokeMethod(this, [this, p, opGen]() {
+                if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
                 m_bytesTransferred = static_cast<qint64>(p.bytes_transferred);
                 m_totalBytes = static_cast<qint64>(p.total_bytes);
                 m_operationProgress = p.progress_fraction;
@@ -3143,8 +3171,11 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
             }, Qt::QueuedConnection);
         };
 
-        auto conflict_cb = [this](const ConflictInfo& info, std::stop_token token) -> ConflictResolution {
+        auto conflict_cb = [this, opGen](const ConflictInfo& info, std::stop_token token) -> ConflictResolution {
             std::unique_lock<std::mutex> lock(m_conflictMutex);
+            if (token.stop_requested() || opGen != m_opGeneration.load(std::memory_order_acquire)) {
+                return ConflictResolution::Abort;
+            }
 
             // Fast-path for batch policy (never silently replace on type mismatch)
             if (m_batchConflictPolicy == BatchConflictPolicy::SkipAll) {
@@ -3173,7 +3204,8 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
             };
 
             // Marshal to main GUI thread: zero direct QML mutation from worker thread
-            QMetaObject::invokeMethod(this, [this, info, formatSize, formatTime]() {
+            QMetaObject::invokeMethod(this, [this, info, formatSize, formatTime, opGen]() {
+                if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
                 QVariantMap map;
                 map[QStringLiteral("sourcePath")] = QString::fromStdString(info.source_path.string());
                 map[QStringLiteral("destPath")] = QString::fromStdString(info.dest_path.string());
@@ -3239,7 +3271,8 @@ bool FilesBridge::startTransferWorker(const std::vector<std::filesystem::path>& 
         }
 
         // Completion dispatched to main UI thread
-        QMetaObject::invokeMethod(this, [this, allSucceeded, lastError, isCut, undoMoves, undoCopies]() {
+        QMetaObject::invokeMethod(this, [this, allSucceeded, lastError, isCut, undoMoves, undoCopies, opGen]() {
+            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
             m_isOperating = false;
             m_conflictDialogVisible = false;
             {
@@ -3442,7 +3475,8 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
         m_workerThread.join();
     }
 
-    m_workerThread = std::jthread([this, absArchive, destDir](std::stop_token st) {
+    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
+    m_workerThread = std::jthread([this, absArchive, destDir, opGen](std::stop_token st) {
         bool ok = false;
         QString errMsg;
         const QString lower = absArchive.toLower();
@@ -3483,7 +3517,8 @@ bool FilesBridge::extractArchive(const QString& archivePath) {
             QDir(destDir).removeRecursively();
         }
 
-        QMetaObject::invokeMethod(this, [this, ok, errMsg]() {
+        QMetaObject::invokeMethod(this, [this, ok, errMsg, opGen]() {
+            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
             m_isOperating = false;
             m_operationProgress = ok ? 1.0 : 0.0;
             m_currentOperationName.clear();
@@ -3547,7 +3582,8 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
         m_workerThread.join();
     }
 
-    m_workerThread = std::jthread([this, parentDir, relNames, stageDir, stagedZip, base](std::stop_token st) {
+    const uint64_t opGen = m_opGeneration.fetch_add(1, std::memory_order_release) + 1;
+    m_workerThread = std::jthread([this, parentDir, relNames, stageDir, stagedZip, base, opGen](std::stop_token st) {
         bool ok = false;
         QString errMsg;
 
@@ -3605,7 +3641,8 @@ bool FilesBridge::compressToZip(const QStringList& paths) {
 
         QDir(stageDir).removeRecursively();
 
-        QMetaObject::invokeMethod(this, [this, ok, errMsg]() {
+        QMetaObject::invokeMethod(this, [this, ok, errMsg, opGen]() {
+            if (opGen != m_opGeneration.load(std::memory_order_acquire)) return;
             m_isOperating = false;
             m_operationProgress = ok ? 1.0 : 0.0;
             m_currentOperationName.clear();

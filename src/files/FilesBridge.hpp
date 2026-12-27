@@ -540,6 +540,16 @@ private:
     std::vector<UnmountedVolume> m_unmountedVolumes;
     void refreshUnmountedVolumesAsync();
 
+    // Thread-safe lifetime guard for detached storage threads (C-9).
+    struct StorageAliveGuard {
+        std::mutex mu;
+        FilesBridge* owner{nullptr};
+    };
+    std::shared_ptr<StorageAliveGuard> m_storageAlive{std::make_shared<StorageAliveGuard>()};
+
+    // Monotonic generation counter to drop stale worker callbacks after Cancel (H-21).
+    std::atomic<uint64_t> m_opGeneration{0};
+
     void setupStorageMonitor();
 };
 
