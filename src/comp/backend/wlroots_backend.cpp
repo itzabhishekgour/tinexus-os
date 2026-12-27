@@ -9396,20 +9396,10 @@ private:
             if (cur_w <= 0) cur_w = 800;
             if (cur_h <= 0) cur_h = 600;
 
-            // Sync current scene position to floating geometry before maximize
-            if (wrapper->state_machine.state() == WindowState::Normal &&
-                wrapper->state_machine.snap_mode() == SnapMode::None) {
-                wrapper->state_machine.update_floating_geometry(
-                    wrapper->scene_tree->node.x,
-                    wrapper->scene_tree->node.y,
-                    cur_w,
-                    cur_h
-                );
-            }
-
             uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
                                 cur_w + frame_dw, cur_h + frame_dh};
+            bool has_geom_anim = false;
             if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
                 prev_anim && !prev_anim->finished &&
                 prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
@@ -9417,6 +9407,20 @@ private:
                  prev_anim->type == WindowAnimationType::Unmaximize ||
                  prev_anim->type == WindowAnimationType::Snap)) {
                 start_box = prev_anim->current_geom;
+                has_geom_anim = true;
+            }
+
+            // Sync current scene position to floating geometry before maximize,
+            // unless a geometry animation is still moving the window toward normal_geom.
+            if (!has_geom_anim &&
+                wrapper->state_machine.state() == WindowState::Normal &&
+                wrapper->state_machine.snap_mode() == SnapMode::None) {
+                wrapper->state_machine.update_floating_geometry(
+                    wrapper->scene_tree->node.x,
+                    wrapper->scene_tree->node.y,
+                    cur_w,
+                    cur_h
+                );
             }
 
             set_wrapper_assigned_output(wrapper, out);
