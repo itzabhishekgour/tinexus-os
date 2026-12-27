@@ -20,6 +20,7 @@ class PersonalizationController : public QObject {
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
+    Q_PROPERTY(QString wallpaperMode READ wallpaperMode WRITE setWallpaperMode NOTIFY wallpaperModeChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QString wallpaperLightPath READ wallpaperLightPath NOTIFY wallpapersChanged)
     Q_PROPERTY(QString wallpaperDarkPath READ wallpaperDarkPath NOTIFY wallpapersChanged)
@@ -63,6 +64,9 @@ public slots:
     void setFontSizeIndexSilent(int index);
     void setAlttabStyle(const QString& style);
     void setAlttabStyleSilent(const QString& style);
+    QString wallpaperMode() const { return m_wallpaperMode; }
+    void setWallpaperMode(const QString& mode);
+    void setWallpaperModeSilent(const QString& mode);
     void setSelectedWallpaperIndex(int index);
     void importAndSelectWallpaper(const QUrl& fileUrl);
     void pickWallpaperFile();
@@ -82,6 +86,7 @@ signals:
     void themeModeChanged();
     void fontSizeIndexChanged();
     void alttabStyleChanged();
+    void wallpaperModeChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
     void wallpaperPickerChanged();
@@ -95,6 +100,7 @@ private:
     QString m_themeMode{"Dark"};
     int m_fontSizeIndex{1};
     QString m_alttabStyle{QStringLiteral("grid")};
+    QString m_wallpaperMode{QStringLiteral("fill")};
     int m_selectedWallpaperIndex{0};
     QString m_wallpaperLightPath;
     QString m_wallpaperDarkPath;

@@ -114,12 +114,12 @@ ScrollView {
                                         // Live selected wallpaper preview in Light / Dark cards
                                         Image {
                                             anchors.fill: parent
-                                            visible: source.toString().length > 0
+                                            visible: source.toString().length > 0 && status !== Image.Error
                                             source: modelData.mode === "Dark" ? root.activeDarkWall : root.activeLightWall
                                             sourceSize.width: 240
                                             sourceSize.height: 140
                                             fillMode: Image.PreserveAspectCrop
-                                            asynchronous: false
+                                            asynchronous: true
                                             cache: true
                                         }
 
@@ -529,6 +529,7 @@ ScrollView {
                             clip: true
 
                             Image {
+                                id: tileThumbImg
                                 anchors.fill: parent
                                 source: wallpaperTile.isDynPair
                                     ? root.fileUrlFromPath(modelData.darkPath)
@@ -536,8 +537,36 @@ ScrollView {
                                 sourceSize.width: 320
                                 sourceSize.height: 180
                                 fillMode: Image.PreserveAspectCrop
-                                asynchronous: false
+                                asynchronous: true
                                 cache: true
+                                visible: status !== Image.Error
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: tileThumbImg.status === Image.Error
+                                color: root.isDark ? "#2A1B1E" : "#FBEAEA"
+
+                                Column {
+                                    anchors.centerIn: parent
+                                    anchors.verticalCenterOffset: -6
+                                    spacing: 2
+
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: "!"
+                                        color: root.pal.error
+                                        font.pixelSize: Theme.sp(18)
+                                        font.weight: Font.Bold
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: "Broken image"
+                                        color: root.pal.error
+                                        font.pixelSize: Theme.sp(10)
+                                        font.weight: Font.Medium
+                                    }
+                                }
                             }
 
                             Canvas {
@@ -625,6 +654,7 @@ ScrollView {
                                 anchors.bottomMargin: 4
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: modelData.name
+                                textFormat: Text.PlainText
                                 color: "#ffffff"
                                 font.pixelSize: Theme.sp(11)
                                 font.weight: isSelected ? Font.Bold : Font.Medium
@@ -635,8 +665,90 @@ ScrollView {
 
                             MouseArea {
                                 anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (typeof bridge !== "undefined") bridge.setSelectedWallpaperIndex(index)
+                                cursorShape: tileThumbImg.status === Image.Error ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                onClicked: {
+                                    if (tileThumbImg.status !== Image.Error && typeof bridge !== "undefined") {
+                                        bridge.setSelectedWallpaperIndex(index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Wallpaper Fit Mode selector ─────────────────────────
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 1
+                    color: root.pal.borderSubtle
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+
+                        Text {
+                            text: "Display Mode"
+                            color: root.pal.textPrimary
+                            font.pixelSize: Theme.sp(12)
+                            font.weight: Font.Medium
+                        }
+                        Text {
+                            text: "How the wallpaper scales to fit the screen"
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(10)
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Row {
+                        id: fitModeRow
+                        spacing: 4
+                        readonly property string curMode: (typeof bridge !== "undefined" && bridge.wallpaperMode) ? bridge.wallpaperMode : "fill"
+
+                        Repeater {
+                            model: [
+                                { id: "fill",    label: "Fill"    },
+                                { id: "fit",     label: "Fit"     },
+                                { id: "center",  label: "Center"  },
+                                { id: "tile",    label: "Tile"    },
+                                { id: "stretch", label: "Stretch" }
+                            ]
+
+                            delegate: Rectangle {
+                                id: fitPill
+                                required property var modelData
+                                readonly property bool active: fitModeRow.curMode === modelData.id
+                                width: Math.max(44, fitLbl.implicitWidth + 14)
+                                height: 26
+                                radius: 6
+                                color: active
+                                       ? root.acc.primary
+                                       : (fitArea.pressed ? root.pal.pressedFill : (fitArea.containsMouse ? root.pal.hoverFill : root.pal.inputBg))
+                                border.color: active ? root.acc.primary : root.pal.borderHairline
+                                border.width: 1
+
+                                Text {
+                                    id: fitLbl
+                                    anchors.centerIn: parent
+                                    text: fitPill.modelData.label
+                                    color: fitPill.active ? root.acc.btn_text : root.pal.textPrimary
+                                    font.pixelSize: Theme.sp(11)
+                                    font.weight: fitPill.active ? Font.DemiBold : Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: fitArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (typeof bridge !== "undefined") bridge.setWallpaperMode(fitPill.modelData.id)
+                                }
                             }
                         }
                     }

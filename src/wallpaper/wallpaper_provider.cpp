@@ -18,6 +18,8 @@
 #include <cmath>
 #include <cstring>
 #include <cassert>
+#include <filesystem>
+#include <limits>
 #include <mutex>
 
 namespace tinexus::wallpaper {
@@ -32,12 +34,57 @@ static std::mutex s_cache_mutex;
 WallpaperCache ImageProvider::s_cache;
 
 const CachedImage* WallpaperCache::get_or_load(const std::string& path) {
+    namespace fs = std::filesystem;
     std::lock_guard<std::mutex> lk(s_cache_mutex);
-    // Cache hit — move to front (most-recently-used)
+
+    // Validate live file metadata before trusting any cache entry (handles deleted/replaced files).
+    std::error_code ec;
+    const bool exists = fs::exists(path, ec) && !ec && fs::is_regular_file(path, ec) && !ec;
+    fs::file_time_type cur_mtime{};
+    std::uintmax_t cur_size = 0;
+    if (exists) {
+        cur_mtime = fs::last_write_time(path, ec);
+        if (!ec) cur_size = fs::file_size(path, ec);
+    }
+
     auto it = m_map.find(path);
     if (it != m_map.end()) {
-        m_lru_list.splice(m_lru_list.begin(), m_lru_list, it->second);
-        return &(*m_lru_list.begin());
+        const CachedImage& cached = *(it->second);
+        if (exists && !ec && cached.mtime == cur_mtime && cached.file_size == cur_size) {
+            m_lru_list.splice(m_lru_list.begin(), m_lru_list, it->second);
+            return &(*m_lru_list.begin());
+        }
+        tinexus::log::info("[cache] Evicting stale/deleted entry '{}'", path);
+        m_total_bytes -= cached.byte_size;
+        m_lru_list.erase(it->second);
+        m_map.erase(it);
+    }
+
+    if (!exists || ec) {
+        tinexus::log::warn("[cache] File missing or unreadable: '{}'", path);
+        return nullptr;
+    }
+
+    // Pre-flight dimension check BEFORE allocating or decoding full pixel buffer
+    int info_w = 0, info_h = 0, info_channels = 0;
+    if (!stbi_info(path.c_str(), &info_w, &info_h, &info_channels)) {
+        tinexus::log::warn("[cache] stbi_info failed for '{}': {}", path, stbi_failure_reason());
+        return nullptr;
+    }
+    if (info_w <= 0 || info_h <= 0 ||
+        static_cast<uint32_t>(info_w) > MAX_IMAGE_DIM ||
+        static_cast<uint32_t>(info_h) > MAX_IMAGE_DIM) {
+        tinexus::log::warn("[cache] Rejecting out-of-bounds wallpaper '{}' ({}x{})", path, info_w, info_h);
+        return nullptr;
+    }
+    const uint64_t pre_pixels = static_cast<uint64_t>(info_w) * static_cast<uint64_t>(info_h);
+    if (pre_pixels > (std::numeric_limits<size_t>::max() / 4) ||
+        static_cast<size_t>(pre_pixels * 4) > MAX_IMAGE_BYTES) {
+        tinexus::log::warn("[cache] Rejecting oversized wallpaper '{}' ({}x{}, {:.1f} MB > limit {:.1f} MB)",
+                           path, info_w, info_h,
+                           static_cast<double>(pre_pixels * 4) / (1024.0 * 1024.0),
+                           static_cast<double>(MAX_IMAGE_BYTES) / (1024.0 * 1024.0));
+        return nullptr;
     }
 
     // Cache miss — decode via stb_image
@@ -45,6 +92,12 @@ const CachedImage* WallpaperCache::get_or_load(const std::string& path) {
     unsigned char* raw = stbi_load(path.c_str(), &w, &h, &channels, 4);
     if (!raw) {
         tinexus::log::warn("[cache] stb_image failed for '{}': {}", path, stbi_failure_reason());
+        return nullptr;
+    }
+    if (w <= 0 || h <= 0 ||
+        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * 4ULL > MAX_IMAGE_BYTES) {
+        stbi_image_free(raw);
+        tinexus::log::warn("[cache] Decoded wallpaper exceeded budget '{}': {}x{}", path, w, h);
         return nullptr;
     }
 
@@ -64,6 +117,8 @@ const CachedImage* WallpaperCache::get_or_load(const std::string& path) {
     entry.width     = static_cast<uint32_t>(w);
     entry.height    = static_cast<uint32_t>(h);
     entry.byte_size = byte_size;
+    entry.mtime     = cur_mtime;
+    entry.file_size = cur_size;
     entry.pixels.resize(pixel_count);
 
     // Convert RGBA → ARGB8888 (Wayland SHM wire format)
@@ -120,9 +175,7 @@ void WallpaperCache::clear() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 bool ImageProvider::load(const std::string& path) {
-    if (path == m_path && m_img != nullptr) {
-        return true; // Same path — already loaded
-    }
+    // Always re-validate through cache so deleted or modified files are never served stale.
     m_img  = s_cache.get_or_load(path);
     m_path = m_img ? path : "";
     return m_img != nullptr;
@@ -271,6 +324,8 @@ WallpaperBuffer ImageProvider::render_buffer(uint32_t target_width,
         // Letterbox (black bars) fill the remaining area.
         // ──────────────────────────────────────────────────────────────────────
         case FitMode::Fit: {
+            // Fill entire canvas with opaque black so letterbox/pillarbox bars never bleed through.
+            std::fill(buf.pixels.begin(), buf.pixels.end(), 0xFF000000u);
             const float scale = std::min(dst_fw / src_fw, dst_fh / src_fh);
 
             const uint32_t scaled_w = static_cast<uint32_t>(std::round(src_fw * scale));

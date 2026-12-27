@@ -81,6 +81,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(int fontSizeIndex READ fontSizeIndex WRITE setFontSizeIndex NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(double fontScale READ fontScale NOTIFY fontSizeIndexChanged)
     Q_PROPERTY(QString alttabStyle READ alttabStyle WRITE setAlttabStyle NOTIFY alttabStyleChanged)
+    Q_PROPERTY(QString wallpaperMode READ wallpaperMode WRITE setWallpaperMode NOTIFY wallpaperModeChanged)
     Q_PROPERTY(QString numLockStartup READ numLockStartup WRITE setNumLockStartup NOTIFY numLockStartupChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
@@ -271,6 +272,7 @@ public:
     int fontSizeIndex() const { return m_personalization->fontSizeIndex(); }
     double fontScale() const { return m_personalization->fontScale(); }
     QString alttabStyle() const { return m_personalization->alttabStyle(); }
+    QString wallpaperMode() const { return m_personalization->wallpaperMode(); }
     int selectedWallpaperIndex() const { return m_personalization->selectedWallpaperIndex(); }
     QVariantList wallpapers() const { return m_personalization->wallpapers(); }
     bool wallpaperPickerOpen() const { return m_personalization->wallpaperPickerOpen(); }
@@ -448,6 +450,7 @@ public slots:
     void setThemeMode(const QString& mode) { m_personalization->setThemeMode(mode); }
     void setFontSizeIndex(int index) { m_personalization->setFontSizeIndex(index); }
     void setAlttabStyle(const QString& style) { m_personalization->setAlttabStyle(style); }
+    void setWallpaperMode(const QString& mode) { m_personalization->setWallpaperMode(mode); }
     void setNumLockStartup(const QString& mode) { m_shortcuts->setNumLockStartup(mode); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
     void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
@@ -602,6 +605,7 @@ signals:
     void themeModeChanged();
     void fontSizeIndexChanged();
     void alttabStyleChanged();
+    void wallpaperModeChanged();
     void numLockStartupChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();

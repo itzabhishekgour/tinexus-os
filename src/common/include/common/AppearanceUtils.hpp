@@ -146,8 +146,60 @@ struct AppearanceState {
     std::string wallpaper_path;
     std::string wallpaper_light_path;
     std::string wallpaper_dark_path;
+    std::string wallpaper_mode{"fill"};
     bool        wallpaper_dynamic{false};
 };
+
+inline std::string toml_escape(std::string_view input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (char c : input) {
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n";  break;
+            case '\r': out += "\\r";  break;
+            case '\t': out += "\\t";  break;
+            default:   out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+inline std::string normalize_wallpaper_mode(std::string_view mode_str) {
+    std::string low(mode_str);
+    size_t b = 0;
+    while (b < low.size() && std::isspace(static_cast<unsigned char>(low[b]))) ++b;
+    size_t e = low.size();
+    while (e > b && std::isspace(static_cast<unsigned char>(low[e - 1]))) --e;
+    low = low.substr(b, e - b);
+    std::transform(low.begin(), low.end(), low.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (low == "fit") return "fit";
+    if (low == "center" || low == "centre") return "center";
+    if (low == "tile") return "tile";
+    if (low == "stretch") return "stretch";
+    return "fill";
+}
+
+inline uint8_t wallpaper_mode_index(std::string_view mode_str) {
+    const std::string norm = normalize_wallpaper_mode(mode_str);
+    if (norm == "fit") return 1;
+    if (norm == "center") return 2;
+    if (norm == "tile") return 3;
+    if (norm == "stretch") return 4;
+    return 0;
+}
+
+inline const char* wallpaper_mode_name(uint8_t idx) {
+    switch (idx) {
+        case 1: return "fit";
+        case 2: return "center";
+        case 3: return "tile";
+        case 4: return "stretch";
+        default: return "fill";
+    }
+}
 
 namespace detail {
 inline std::string trim_copy(const std::string& s) {
@@ -167,9 +219,27 @@ inline std::string lower_copy(std::string_view s) {
 
 inline std::string unquote_toml(const std::string& v) {
     std::string t = trim_copy(v);
-    if (t.size() >= 2 &&
-        ((t.front() == '"' && t.back() == '"') ||
-         (t.front() == '\'' && t.back() == '\''))) {
+    if (t.size() >= 2 && t.front() == '"' && t.back() == '"') {
+        std::string out;
+        out.reserve(t.size() - 2);
+        for (size_t i = 1; i + 1 < t.size(); ++i) {
+            if (t[i] == '\\' && i + 2 < t.size()) {
+                const char next = t[++i];
+                switch (next) {
+                    case '\\': out.push_back('\\'); break;
+                    case '"':  out.push_back('"');  break;
+                    case 'n':  out.push_back('\n'); break;
+                    case 'r':  out.push_back('\r'); break;
+                    case 't':  out.push_back('\t'); break;
+                    default:   out.push_back(next); break;
+                }
+            } else {
+                out.push_back(t[i]);
+            }
+        }
+        return out;
+    }
+    if (t.size() >= 2 && t.front() == '\'' && t.back() == '\'') {
         return t.substr(1, t.size() - 2);
     }
     return t;
@@ -254,14 +324,26 @@ inline AppearanceState load_appearance_settings() {
     std::string parsed_wall_section_path;
     std::string parsed_wall_light;
     std::string parsed_wall_dark;
+    std::string parsed_wall_mode;
+    std::string parsed_wall_section_mode;
 
     if (ifs.is_open()) {
         std::string line;
         std::string section;
         while (std::getline(ifs, line)) {
-            auto hash = line.find('#');
-            if (hash != std::string::npos) {
-                line = line.substr(0, hash);
+            bool in_str = false;
+            bool esc = false;
+            char qch = 0;
+            for (size_t i = 0; i < line.size(); ++i) {
+                const char c = line[i];
+                if (esc) { esc = false; continue; }
+                if (in_str) {
+                    if (qch == '"' && c == '\\') { esc = true; continue; }
+                    if (c == qch) in_str = false;
+                    continue;
+                }
+                if (c == '"' || c == '\'') { in_str = true; qch = c; continue; }
+                if (c == '#') { line = line.substr(0, i); break; }
             }
             std::string t = detail::trim_copy(line);
             if (t.empty()) continue;
@@ -290,12 +372,23 @@ inline AppearanceState load_appearance_settings() {
                 parsed_wall = val;
             } else if (key == "path" && (section == "wallpaper" || section == "personalization") && !val.empty()) {
                 parsed_wall_section_path = val;
+            } else if (key == "wallpaper_mode" && !val.empty()) {
+                parsed_wall_mode = val;
+            } else if (key == "mode" && (section == "wallpaper" || section == "personalization") && !val.empty()) {
+                parsed_wall_section_mode = val;
             }
         }
     }
 
     if (parsed_wall.empty()) {
         parsed_wall = parsed_wall_section_path;
+    }
+    if (!parsed_wall_mode.empty()) {
+        st.wallpaper_mode = normalize_wallpaper_mode(parsed_wall_mode);
+    } else if (!parsed_wall_section_mode.empty()) {
+        st.wallpaper_mode = normalize_wallpaper_mode(parsed_wall_section_mode);
+    } else {
+        st.wallpaper_mode = "fill";
     }
 
     if (!parsed_theme.empty()) {

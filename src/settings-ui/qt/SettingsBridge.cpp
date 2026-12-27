@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "SettingsBridge.hpp"
+#include <common/AppearanceUtils.hpp>
 #include <common/logger.hpp>
 #include <common/DBusNames.hpp>
 #include <QtDBus/QDBusConnection>
@@ -66,6 +67,7 @@ void SettingsBridge::initControllers() {
     connect(m_personalization.get(), &PersonalizationController::themeModeChanged, this, &SettingsBridge::themeModeChanged);
     connect(m_personalization.get(), &PersonalizationController::fontSizeIndexChanged, this, &SettingsBridge::fontSizeIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::alttabStyleChanged, this, &SettingsBridge::alttabStyleChanged);
+    connect(m_personalization.get(), &PersonalizationController::wallpaperModeChanged, this, &SettingsBridge::wallpaperModeChanged);
     connect(m_personalization.get(), &PersonalizationController::selectedWallpaperIndexChanged, this, &SettingsBridge::selectedWallpaperIndexChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpapersChanged, this, &SettingsBridge::wallpapersChanged);
     connect(m_personalization.get(), &PersonalizationController::wallpaperPickerChanged, this, &SettingsBridge::wallpaperPickerChanged);
@@ -302,6 +304,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_dateTime->setClock24hSilent(val.toBool());
     } else if (lower == QStringLiteral("alttab_style")) {
         m_personalization->setAlttabStyleSilent(val.toString());
+    } else if (lower == QStringLiteral("wallpaper_mode") || lower == QStringLiteral("mode")) {
+        m_personalization->setWallpaperModeSilent(val.toString());
     } else if (lower == QStringLiteral("num_lock_startup")) {
         m_shortcuts->setNumLockStartupSilent(val.toString());
     }
@@ -333,13 +337,8 @@ void SettingsBridge::loadConfig() {
         auto pos = line.find('=');
         if (pos == std::string::npos) continue;
 
-        auto stripQuotes = [](std::string raw) -> QString {
-            auto f = raw.find_first_not_of(" \t\"");
-            auto l = raw.find_last_not_of(" \t\"\r");
-            if (f != std::string::npos && l != std::string::npos && l >= f) {
-                return QString::fromStdString(raw.substr(f, l - f + 1));
-            }
-            return {};
+        auto stripQuotes = [](const std::string& raw) -> QString {
+            return QString::fromStdString(tinexus::common::detail::unquote_toml(raw));
         };
 
         if (line.starts_with("accent_index")) {
@@ -352,6 +351,8 @@ void SettingsBridge::loadConfig() {
             loadedWallLightPath = stripQuotes(line.substr(pos + 1));
         } else if (line.starts_with("wallpaper_dark_path")) {
             loadedWallDarkPath = stripQuotes(line.substr(pos + 1));
+        } else if (line.starts_with("wallpaper_mode")) {
+            m_personalization->setWallpaperModeSilent(stripQuotes(line.substr(pos + 1)));
         } else if (line.starts_with("wallpaper_path")) {
             loadedWallPath = stripQuotes(line.substr(pos + 1));
         } else if (line.starts_with("theme_mode")) {
@@ -483,23 +484,30 @@ void SettingsBridge::saveConfig() {
         if (wall_light.empty()) wall_light = wall_path;
         if (wall_dark.empty()) wall_dark = wall_path;
         if (!wall_path.empty()) {
-            out << "wallpaper_path = \"" << wall_path << "\"\n";
-            out << "wallpaper_light_path = \"" << wall_light << "\"\n";
-            out << "wallpaper_dark_path = \"" << wall_dark << "\"\n";
+            const std::string wall_mode = tinexus::common::normalize_wallpaper_mode(
+                m_personalization->wallpaperMode().toStdString());
+            const std::string esc_wall = tinexus::common::toml_escape(wall_path);
+            const std::string esc_light = tinexus::common::toml_escape(wall_light);
+            const std::string esc_dark = tinexus::common::toml_escape(wall_dark);
+            const std::string esc_mode = tinexus::common::toml_escape(wall_mode);
+            out << "wallpaper_path = \"" << esc_wall << "\"\n";
+            out << "wallpaper_light_path = \"" << esc_light << "\"\n";
+            out << "wallpaper_dark_path = \"" << esc_dark << "\"\n";
+            out << "wallpaper_mode = \"" << esc_mode << "\"\n";
             out << "\n[personalization]\n";
-            out << "wallpaper_path = \"" << wall_path << "\"\n";
-            out << "wallpaper_light_path = \"" << wall_light << "\"\n";
-            out << "wallpaper_dark_path = \"" << wall_dark << "\"\n";
-            out << "wallpaper_mode = \"fill\"\n";
+            out << "wallpaper_path = \"" << esc_wall << "\"\n";
+            out << "wallpaper_light_path = \"" << esc_light << "\"\n";
+            out << "wallpaper_dark_path = \"" << esc_dark << "\"\n";
+            out << "wallpaper_mode = \"" << esc_mode << "\"\n";
             out << "selected_wallpaper_idx = " << wallIdx << "\n";
             out << "\n[wallpaper]\n";
-            out << "path = \"" << wall_path << "\"\n";
-            out << "mode = \"fill\"\n";
+            out << "path = \"" << esc_wall << "\"\n";
+            out << "mode = \"" << esc_mode << "\"\n";
         }
-        out << "theme_mode = \"" << m_personalization->themeMode().toStdString() << "\"\n";
-        out << "theme = \"" << m_personalization->themeMode().toLower().toStdString() << "\"\n";
+        out << "theme_mode = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toStdString()) << "\"\n";
+        out << "theme = \"" << tinexus::common::toml_escape(m_personalization->themeMode().toLower().toStdString()) << "\"\n";
         out << "display_scale_idx = " << m_display->displayScaleIndex() << "\n";
-        out << "resolution = \"" << resStr.toStdString() << "\"\n";
+        out << "resolution = \"" << tinexus::common::toml_escape(resStr.toStdString()) << "\"\n";
         if (rateMhz > 0) out << "refresh_mhz = " << rateMhz << "\n";
         out << "night_light = " << (m_display->nightLight() ? "true" : "false") << "\n";
         out << "night_light_temp = " << m_display->nightLightTemp() << "\n";
