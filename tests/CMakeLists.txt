@@ -1302,6 +1302,27 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
         PkgConfig::VTERM_TEST
     )
     add_test(NAME unit_test_qt_app_fixes COMMAND unit_test_qt_app_fixes)
+
+    add_executable(unit_test_editor_recovery
+        unit/test_editor_recovery.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.hpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorRecoveryStore.hpp
+    )
+    target_include_directories(unit_test_editor_recovery PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/editor
+        ${CMAKE_SOURCE_DIR}/src/common/include
+    )
+    target_link_libraries(unit_test_editor_recovery PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::DBus
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_editor_recovery COMMAND unit_test_editor_recovery)
 endif()
 
 # ── Shell Integration Suite ──────────────────────────────────────────────────────

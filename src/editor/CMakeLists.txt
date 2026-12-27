@@ -10,6 +10,7 @@ add_executable(tinexus-edit
     main.cpp
     EditorBridge.cpp
     EditorBridge.hpp
+    EditorRecoveryStore.hpp
 )
 
 target_include_directories(tinexus-edit PRIVATE
