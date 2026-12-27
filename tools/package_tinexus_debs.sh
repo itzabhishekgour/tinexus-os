@@ -832,7 +832,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-about.desktop" << 'EOF'
 Name=About Tinexus
 Comment=System Profiler and Hardware Specifications
 Exec=/usr/bin/tinexus-about
-Icon=tinexus-logo
+Icon=tinexus-about
 Terminal=false
 Type=Application
 Categories=System;Core;
@@ -843,7 +843,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-monitor.desktop" << 'EOF'
 Name=Activity Monitor
 Comment=Platform Resource and Process Monitor
 Exec=/usr/bin/tinexus-monitor
-Icon=utilities-system-monitor
+Icon=tinexus-monitor
 Terminal=false
 Type=Application
 Categories=System;Monitor;Core;

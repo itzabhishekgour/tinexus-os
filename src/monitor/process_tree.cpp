@@ -32,7 +32,7 @@ std::pair<std::string, bool> resolve_icon_for_process(const std::string& name_lo
         return {"chromium", true};
     }
     if (name_lower == "tinexus-files" || exe_lower == "tinexus-files") {
-        return {"system-file-manager", true};
+        return {"tinexus-files", true};
     }
     if (name_lower.rfind("tinexus-setting", 0) == 0 || exe_lower.rfind("tinexus-setting", 0) == 0) {
         return {"preferences-system", true};
