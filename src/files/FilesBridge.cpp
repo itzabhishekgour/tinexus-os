@@ -352,6 +352,7 @@ FilesBridge::~FilesBridge() {
 
 QString FilesBridge::currentDirName() const {
     if (m_currentPath == QStringLiteral("tinexus://computer")) return QStringLiteral("This Computer");
+    if (m_currentPath == QStringLiteral("tinexus://about")) return QStringLiteral("About Files");
     if (m_currentPath == QStringLiteral("/")) return QStringLiteral("Root");
     return QFileInfo(m_currentPath).fileName();
 }
@@ -360,8 +361,34 @@ bool FilesBridge::isThisComputer() const {
     return m_currentPath == QStringLiteral("tinexus://computer");
 }
 
+bool FilesBridge::isAboutPage() const {
+    return m_currentPath == QStringLiteral("tinexus://about");
+}
+
 bool FilesBridge::isSpecialPage() const {
-    return isThisComputer();
+    return isThisComputer() || isAboutPage();
+}
+
+QString FilesBridge::appVersion() const {
+    QFile f(QStringLiteral("/etc/tinexus/release"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QStringLiteral("VERSION="))) {
+                QString val = line.mid(8).trimmed();
+                if (val.size() >= 2 && val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"'))) {
+                    val = val.mid(1, val.size() - 2);
+                }
+                if (!val.isEmpty()) return val;
+            }
+        }
+    }
+    const QString qtVer = QCoreApplication::applicationVersion();
+    return qtVer.isEmpty() ? QStringLiteral("0.1.0") : qtVer;
+}
+
+QString FilesBridge::qtRuntimeVersion() const {
+    return QString::fromLatin1(qVersion());
 }
 
 QString FilesBridge::osDisplayName() const {
@@ -615,6 +642,13 @@ QVariantList FilesBridge::breadcrumbs() const {
         c[QStringLiteral("label")] = QStringLiteral("This Computer");
         c[QStringLiteral("path")] = QStringLiteral("tinexus://computer");
         list.append(c);
+        return list;
+    }
+    if (isAboutPage()) {
+        QVariantMap a;
+        a[QStringLiteral("label")] = QStringLiteral("About Files");
+        a[QStringLiteral("path")] = QStringLiteral("tinexus://about");
+        list.append(a);
         return list;
     }
     const QString home = homePath();
@@ -1766,7 +1800,7 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
     if (m_isSearching) {
         clearSearch();
     }
-    if (path == QStringLiteral("tinexus://computer")) {
+    if (path == QStringLiteral("tinexus://computer") || path == QStringLiteral("tinexus://about")) {
         unwatchDirectory();
         m_currentPath = path;
         clearAddressError();
@@ -1783,8 +1817,10 @@ void FilesBridge::loadDirectory(const QString& path, bool addToHistory, bool app
         }
         emit currentPathChanged();
         emit fileListChanged();
-        refreshUnmountedVolumesAsync();
-        emit sidebarLocationsChanged();
+        if (path == QStringLiteral("tinexus://computer")) {
+            refreshUnmountedVolumesAsync();
+            emit sidebarLocationsChanged();
+        }
         if (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size())) {
             auto& active = m_tabs[static_cast<size_t>(m_activeTabIndex)];
             active.currentPath = m_currentPath;
@@ -4530,7 +4566,7 @@ bool FilesBridge::navigateToPath(const QString& rawPath) {
     QString p = rawPath.trimmed();
     if (p.isEmpty()) return false;
 
-    if (p == QStringLiteral("tinexus://computer")) {
+    if (p == QStringLiteral("tinexus://computer") || p == QStringLiteral("tinexus://about")) {
         cd(p);
         return true;
     }

@@ -1067,6 +1067,15 @@ Window {
                         visible: typeof bridge !== "undefined" && bridge.isThisComputer
                     }
 
+                    // ── SPECIAL PAGE: ABOUT FILES ───────────────────────
+                    FilesAboutPage {
+                        id: aboutPageView
+                        appWin: rootWindow
+                        anchors.fill: parent
+                        z: 20
+                        visible: typeof bridge !== "undefined" && bridge.isAboutPage
+                    }
+
                     // Type-to-jump transient pill
                     Rectangle {
                         visible: rootWindow.typeJumpBuffer !== ""
@@ -1238,7 +1247,9 @@ Window {
                           icon: (typeof bridge !== "undefined" && bridge.showHiddenFiles) ? "eye" : "eye-off", sc: "Ctrl+H" },
                         { id: "inspector", label: (typeof bridge !== "undefined" && bridge.previewVisible) ? "Hide Inspector" : "Show Inspector",
                           icon: "inspector", sc: "Ctrl+I" },
-                        { id: "refresh", label: "Refresh", icon: "refresh", sc: "F5" }
+                        { id: "refresh", label: "Refresh", icon: "refresh", sc: "F5" },
+                        { id: "computer", label: "This Computer", icon: "sidebar/drive", sc: "" },
+                        { id: "about", label: "About Files", icon: "actions/info", sc: "" }
                     ]
 
                     delegate: Rectangle {
@@ -1288,6 +1299,8 @@ Window {
                                 else if (modelData.id === "hidden" && typeof bridge !== "undefined") bridge.toggleHiddenFiles();
                                 else if (modelData.id === "inspector" && typeof bridge !== "undefined") bridge.togglePreview();
                                 else if (modelData.id === "refresh" && typeof bridge !== "undefined") bridge.refresh();
+                                else if (modelData.id === "computer" && typeof bridge !== "undefined") bridge.cd("tinexus://computer");
+                                else if (modelData.id === "about" && typeof bridge !== "undefined") bridge.cd("tinexus://about");
                             }
                         }
                     }

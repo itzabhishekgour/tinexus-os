@@ -28,6 +28,7 @@ Rectangle {
         id: sidebarScroll
         anchors.fill: parent
         anchors.rightMargin: 1
+        anchors.bottomMargin: 36
         clip: true
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
         ScrollBar.vertical.policy: ScrollBar.AsNeeded
@@ -248,6 +249,74 @@ Rectangle {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Compact bottom entry for About Files (always reachable at every window width)
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.rightMargin: 1
+        anchors.bottom: parent.bottom
+        height: 36
+        color: "transparent"
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: appWin.borderSubtle
+        }
+
+        Rectangle {
+            id: aboutBtnRect
+            readonly property bool isActive: typeof bridge !== "undefined" && bridge.isAboutPage
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            anchors.topMargin: 5
+            anchors.bottomMargin: 4
+            radius: 7
+            color: aboutBtnRect.isActive
+                   ? appWin.selectedBg
+                   : (aboutSbMouse.pressed ? appWin.pressBg : (aboutSbMouse.containsMouse ? appWin.hoverBg : "transparent"))
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
+
+                TinexusVectorIcon {
+                    name: "actions/info"
+                    size: 15
+                    color: aboutBtnRect.isActive ? appWin.accentColor : appWin.textSecondary
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "About Files"
+                    color: aboutBtnRect.isActive ? appWin.textPrimary : appWin.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 12
+                    font.weight: aboutBtnRect.isActive ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideRight
+                }
+            }
+
+            MouseArea {
+                id: aboutSbMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    appWin.closeAllToolbarPopups();
+                    appWin.contextMenuVisible = false;
+                    if (typeof bridge !== "undefined") bridge.cd("tinexus://about");
                 }
             }
         }
