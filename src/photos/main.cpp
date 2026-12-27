@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "PhotosBridge.hpp"
+#include <FileChooserBridge.hpp>
 
 #include <common/logger.hpp>
 #include <ui_helpers/TinexusAppIconProvider.hpp>
@@ -78,6 +79,19 @@ int main(int argc, char* argv[]) {
     engine.addImportPath(QStringLiteral("/usr/share/tinexus-common/qml"));
     engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/common/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+    tinexus::chooser::FileChooserBridge chooserBridge;
+    engine.rootContext()->setContextProperty(QStringLiteral("chooserBridge"), &chooserBridge);
+    const QStringList chooserPaths = {
+        QCoreApplication::applicationDirPath() + QStringLiteral("/qml/portal-chooser/TinexusFileChooser.qml"),
+        QStringLiteral("/usr/share/tinexus/portal-chooser/qml/TinexusFileChooser.qml"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../../src/portal-chooser/qml/TinexusFileChooser.qml"),
+        QStringLiteral("src/portal-chooser/qml/TinexusFileChooser.qml")
+    };
+    QString chooserQmlUrl;
+    for (const auto& cp : chooserPaths) {
+        if (QFileInfo::exists(cp)) { chooserQmlUrl = QUrl::fromLocalFile(cp).toString(); break; }
+    }
+    engine.rootContext()->setContextProperty(QStringLiteral("tinexusChooserQmlUrl"), chooserQmlUrl);
 
     const QString qmlPath = findPhotosQmlPath();
     if (qmlPath.isEmpty()) {

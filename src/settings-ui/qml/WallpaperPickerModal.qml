@@ -8,6 +8,7 @@ import "../../common/qml"
 BaseModal {
     id: root
     readonly property bool isOpen: (typeof bridge !== "undefined") ? bridge.wallpaperPickerOpen : false
+    readonly property bool hasSharedChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0 && sharedChooserLoader.status !== Loader.Error)
 
     function fileUrlFromPath(p) {
         if (!p || String(p).length === 0) return ""
@@ -24,8 +25,8 @@ BaseModal {
     open: isOpen
     z: 205
     scrimOpacity: 0.48
-    cardWidth: Math.min(width - 48, 640)
-    cardHeight: Math.min(height - 48, 430)
+    cardWidth: hasSharedChooser ? Math.min(width - 48, 780) : Math.min(width - 48, 640)
+    cardHeight: hasSharedChooser ? Math.min(height - 48, 490) : Math.min(height - 48, 430)
     cardRadius: 12
     clipContent: true
     onCloseRequested: if (typeof bridge !== "undefined") bridge.closeWallpaperPicker()
@@ -36,6 +37,29 @@ BaseModal {
             selectedName = ""
             selectedBroken = false
             selectedReady = false
+        } else if (hasSharedChooser && typeof chooserBridge !== "undefined" && chooserBridge) {
+            const startDir = (typeof bridge !== "undefined" && bridge.pickerCurrentDir) ? bridge.pickerCurrentDir : ""
+            chooserBridge.configureOpen(
+                "Choose Wallpaper",
+                startDir,
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)",
+                false)
+            chooserBridge.viewMode = "grid"
+        }
+    }
+
+    Connections {
+        target: (typeof chooserBridge !== "undefined" && chooserBridge) ? chooserBridge : null
+        function onAccepted(paths) {
+            if (!root.isOpen) return
+            if (paths && paths.length > 0 && typeof bridge !== "undefined") {
+                bridge.selectPickerFile(paths[0])
+            }
+        }
+        function onCancelled() {
+            if (root.isOpen && typeof bridge !== "undefined") {
+                bridge.closeWallpaperPicker()
+            }
         }
     }
 
@@ -49,7 +73,24 @@ BaseModal {
         }
     }
 
+    // Shared TinexusFileChooser (with automatic fallback to legacy layout below if load fails)
+    Loader {
+        id: sharedChooserLoader
+        anchors.fill: parent
+        active: typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0
+        visible: root.hasSharedChooser && status === Loader.Ready
+        source: active ? tinexusChooserQmlUrl : ""
+        onLoaded: {
+            if (item) {
+                item.fcBridge = chooserBridge
+                item.isDark = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.darkMode : true })
+                item.accentIndex = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.accentIndex : 0 })
+            }
+        }
+    }
+
     ColumnLayout {
+        visible: !root.hasSharedChooser || sharedChooserLoader.status !== Loader.Ready
         anchors.fill: parent
         spacing: 0
 

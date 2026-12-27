@@ -585,12 +585,38 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy desktop shell and session binaries (tinexus-settings belongs to tinexus-core)
-for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-portal-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-screenshot; do
     stage_bin "$b" "$DESK_DIR/usr/bin"
 done
 
+# Stage xdg-desktop-portal FileChooser backend & non-destructive browser defaults
+mkdir -p "$DESK_DIR/usr/share/xdg-desktop-portal/portals" \
+         "$DESK_DIR/usr/share/dbus-1/services" \
+         "$DESK_DIR/etc/firefox/policies" \
+         "$DESK_DIR/etc/chromium/policies/recommended"
+if [ -f "$PROJECT_DIR/data/portals/tinexus.portal" ]; then
+    cp -f "$PROJECT_DIR/data/portals/tinexus.portal" "$DESK_DIR/usr/share/xdg-desktop-portal/portals/tinexus.portal"
+    chmod 0644 "$DESK_DIR/usr/share/xdg-desktop-portal/portals/tinexus.portal"
+fi
+if [ -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.service" ]; then
+    cp -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.service" "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
+    chmod 0644 "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
+fi
+if [ -f "$PROJECT_DIR/data/portals/firefox-policies.json" ]; then
+    cp -f "$PROJECT_DIR/data/portals/firefox-policies.json" "$DESK_DIR/etc/firefox/policies/policies.json"
+    chmod 0644 "$DESK_DIR/etc/firefox/policies/policies.json"
+fi
+if [ -f "$PROJECT_DIR/data/portals/chromium-portal.json" ]; then
+    cp -f "$PROJECT_DIR/data/portals/chromium-portal.json" "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
+    chmod 0644 "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
+fi
+cat >> "$DESK_DIR/DEBIAN/conffiles" << 'EOF_PORTAL_CONF'
+/etc/firefox/policies/policies.json
+/etc/chromium/policies/recommended/tinexus-portal.json
+EOF_PORTAL_CONF
+
 # Copy desktop shell QML components
-for comp in common dock shell launcher lock polkit-agent screencast-chooser; do
+for comp in common dock shell launcher lock polkit-agent screencast-chooser portal-chooser; do
     if [ -d "$PROJECT_DIR/src/$comp/qml" ]; then
         mkdir -p "$DESK_DIR/usr/share/tinexus/$comp/qml"
         cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus/$comp/qml/"

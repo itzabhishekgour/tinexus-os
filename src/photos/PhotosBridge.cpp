@@ -250,16 +250,19 @@ bool PhotosBridge::openImage(const QString& path) {
     return m_imageValid;
 }
 
+void PhotosBridge::enableQmlChooser(bool enabled) {
+    m_useQmlChooser = enabled;
+}
+
 void PhotosBridge::openFileDialog() {
-    QString startDir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-    if (startDir.isEmpty()) startDir = QDir::homePath();
-    if (!m_currentPath.isEmpty()) {
-        startDir = QFileInfo(m_currentPath).absolutePath();
+    if (m_useQmlChooser) {
+        emit showOpenChooserRequested(activeStartDir());
+        return;
     }
     const QString chosen = QFileDialog::getOpenFileName(
         nullptr,
         QStringLiteral("Open Image"),
-        startDir,
+        activeStartDir(),
         QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg *.gif);;All Files (*)"));
     if (!chosen.isEmpty()) {
         openImage(chosen);
@@ -556,6 +559,7 @@ QString PhotosBridge::activeStartDir() const {
 }
 
 bool PhotosBridge::openFileWithFallback() {
+    m_useQmlChooser = false;
     openFileDialog();
     return true;
 }

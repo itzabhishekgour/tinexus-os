@@ -124,10 +124,13 @@ public slots:
     Q_INVOKABLE int replaceAll(const QString& query, const QString& replacement, bool caseSensitive);
 
     // Chooser hook (used by Part D shared QML chooser)
+    Q_INVOKABLE void enableQmlChooser(bool enabled);
     Q_INVOKABLE bool openFileWithFallback();
     Q_INVOKABLE bool saveAsWithFallback();
     Q_INVOKABLE QString activeStartDir() const;
     Q_INVOKABLE QString activeSuggestedSavePath() const;
+    Q_INVOKABLE int pendingSaveTabId() const noexcept { return m_pendingSaveTabId; }
+    Q_INVOKABLE bool completeSaveChooser(const QString& filePath);
 
 signals:
     void tabsChanged();
@@ -158,6 +161,8 @@ private:
     bool m_darkMode{true};
     QString m_statusMessage;
     bool m_statusIsError{false};
+    bool m_useQmlChooser{false};
+    int m_pendingSaveTabId{-1};
     QFileSystemWatcher m_settingsWatcher;
     QFileSystemWatcher m_fileWatcher;
 };

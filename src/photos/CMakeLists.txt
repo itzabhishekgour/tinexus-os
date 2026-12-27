@@ -26,6 +26,7 @@ target_link_libraries(tinexus-photos PRIVATE
     Qt6::Svg
     Qt6::DBus
     tinexus_files_core
+    tinexus_chooser_core
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers

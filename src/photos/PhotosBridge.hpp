@@ -77,6 +77,7 @@ public slots:
     Q_INVOKABLE bool moveCurrentToTrash();
     Q_INVOKABLE bool copyImageToClipboard();
     Q_INVOKABLE QString activeStartDir() const;
+    Q_INVOKABLE void enableQmlChooser(bool enabled);
     Q_INVOKABLE bool openFileWithFallback();
 
 signals:
@@ -84,6 +85,7 @@ signals:
     void transformChanged();
     void statusMessageChanged();
     void themeChanged();
+    void showOpenChooserRequested(const QString& startDir);
 
 private:
     void scanFolder(const QString& targetFile);
@@ -105,6 +107,7 @@ private:
     int m_rotationAngle{0};
     QString m_statusMessage;
     bool m_statusIsError{false};
+    bool m_useQmlChooser{false};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};

@@ -25,6 +25,7 @@ target_link_libraries(tinexus-edit PRIVATE
     Qt6::Widgets
     Qt6::Svg
     Qt6::DBus
+    tinexus_chooser_core
     tinexus_common
     tinexus_warnings
     tinexus_sanitizers
@@ -39,6 +40,9 @@ add_custom_command(TARGET tinexus-edit POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TINEXUS_EDITOR_QML_SRC}/EditorWindow.qml"
         "${TINEXUS_EDITOR_QML_DEST}/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/TinexusFileChooser.qml"
+        "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"

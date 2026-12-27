@@ -64,6 +64,8 @@ bool EnvBootstrap::apply_environment() {
         unsetenv("GLYCIN_NO_SANDBOX");
     }
     setenv("QT_QPA_PLATFORMTHEME", "qt5ct", 0);
+    // Use xdg-desktop-portal file chooser in GTK/Chromium apps unless user overrode it
+    setenv("GTK_USE_PORTAL", "1", 0);
 
     log::info("EnvBootstrap: Environment exported (XDG_SESSION_TYPE=wayland, XDG_CURRENT_DESKTOP=Tinexus:wlroots)");
     return true;

@@ -628,17 +628,40 @@ QString EditorBridge::activeSuggestedSavePath() const {
     return QDir::homePath() + QStringLiteral("/untitled.txt");
 }
 
+void EditorBridge::enableQmlChooser(bool enabled) {
+    m_useQmlChooser = enabled;
+}
+
+bool EditorBridge::completeSaveChooser(const QString& filePath) {
+    const int tabId = m_pendingSaveTabId;
+    m_pendingSaveTabId = -1;
+    if (filePath.isEmpty()) return false;
+    if (tabId >= 0) {
+        const int idx = findTabIndexById(tabId);
+        if (idx >= 0 && m_activeTabIndex != idx) {
+            switchTab(idx);
+        }
+    }
+    return saveCurrentAs(filePath);
+}
+
 bool EditorBridge::openFileWithFallback() {
+    m_useQmlChooser = false;
     openFileDialog();
     return true;
 }
 
 bool EditorBridge::saveAsWithFallback() {
+    m_useQmlChooser = false;
     saveAsDialog();
     return true;
 }
 
 void EditorBridge::openFileDialog() {
+    if (m_useQmlChooser) {
+        emit showOpenChooserRequested(activeStartDir());
+        return;
+    }
     const QString chosen = QFileDialog::getOpenFileName(
         nullptr,
         QStringLiteral("Open File"),
@@ -788,6 +811,11 @@ void EditorBridge::saveAsDialog() {
     const int tabId = (m_activeTabIndex >= 0 && m_activeTabIndex < static_cast<int>(m_tabs.size()))
                           ? m_tabs[static_cast<size_t>(m_activeTabIndex)].id
                           : -1;
+    if (m_useQmlChooser) {
+        m_pendingSaveTabId = tabId;
+        emit showSaveChooserRequested(activeSuggestedSavePath());
+        return;
+    }
     const QString chosen = QFileDialog::getSaveFileName(
         nullptr,
         QStringLiteral("Save File As"),

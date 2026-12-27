@@ -36,6 +36,8 @@ ApplicationWindow {
     property bool infoVisible: true
     property bool trashConfirmOpen: false
     property bool isFullscreen: false
+    property bool fileChooserOpen: false
+    readonly property bool hasQmlChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0)
 
     function toggleFullscreen() {
         isFullscreen = !isFullscreen
@@ -103,6 +105,38 @@ ApplicationWindow {
         target: (typeof bridge !== "undefined" && bridge) ? bridge : null
         function onImageChanged() {
             rootWindow.resetView()
+        }
+        function onShowOpenChooserRequested(startDir) {
+            if (photosChooserLoader.status === Loader.Error || !rootWindow.hasQmlChooser) {
+                bridge.openFileWithFallback()
+                return
+            }
+            chooserBridge.configureOpen(
+                "Open Image",
+                startDir,
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg *.gif);;All Files (*)",
+                false)
+            rootWindow.fileChooserOpen = true
+        }
+    }
+
+    Connections {
+        target: (typeof chooserBridge !== "undefined" && chooserBridge) ? chooserBridge : null
+        function onAccepted(paths) {
+            if (!rootWindow.fileChooserOpen) return
+            rootWindow.fileChooserOpen = false
+            if (paths && paths.length > 0 && typeof bridge !== "undefined") {
+                bridge.openImage(paths[0])
+            }
+        }
+        function onCancelled() {
+            rootWindow.fileChooserOpen = false
+        }
+    }
+
+    Component.onCompleted: {
+        if (typeof bridge !== "undefined" && rootWindow.hasQmlChooser) {
+            bridge.enableQmlChooser(true)
         }
     }
 
@@ -665,6 +699,42 @@ ApplicationWindow {
                     }
                 }
                 drop.acceptProposedAction()
+            }
+        }
+
+        // ── Shared Tinexus File Chooser Modal (with QFileDialog fallback) ──
+        BaseModal {
+            id: photosFileChooserModal
+            open: rootWindow.fileChooserOpen
+            z: 220
+            scrimOpacity: 0.50
+            cardWidth: Math.min(rootWindow.width - 48, 860)
+            cardHeight: Math.min(rootWindow.height - 48, 540)
+            cardRadius: 12
+            clipContent: true
+            onCloseRequested: {
+                rootWindow.fileChooserOpen = false
+                if (typeof chooserBridge !== "undefined" && chooserBridge) chooserBridge.cancel()
+            }
+
+            Loader {
+                id: photosChooserLoader
+                anchors.fill: parent
+                active: rootWindow.hasQmlChooser
+                source: rootWindow.hasQmlChooser ? tinexusChooserQmlUrl : ""
+                onLoaded: {
+                    if (item) {
+                        item.fcBridge = chooserBridge
+                        item.isDark = Qt.binding(function() { return rootWindow.isDark })
+                        item.accentIndex = Qt.binding(function() { return (typeof bridge !== "undefined") ? bridge.accentIndex : 0 })
+                    }
+                }
+                onStatusChanged: {
+                    if (status === Loader.Error && typeof bridge !== "undefined") {
+                        rootWindow.fileChooserOpen = false
+                        bridge.openFileWithFallback()
+                    }
+                }
             }
         }
 

@@ -21,7 +21,10 @@ ApplicationWindow {
     readonly property color accent: acc.primary
     readonly property color accentBtnText: acc.btn_text
     readonly property string iconTint: encodeURIComponent(pal.textPrimary)
-    readonly property bool modalBlocking: confirmCloseOverlay.open || goToLineModal.open
+    readonly property bool modalBlocking: confirmCloseOverlay.open || goToLineModal.open || fileChooserOpen
+    property bool fileChooserOpen: false
+    property string fileChooserKind: "open" // open | save
+    readonly property bool hasQmlChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0)
     property bool findBarVisible: false
     property bool replaceRowVisible: false
     property bool wordWrapEnabled: false
@@ -139,6 +142,55 @@ ApplicationWindow {
             rootWindow.pendingCloseTabIndex = index
             rootWindow.pendingCloseTabTitle = title
             saveModalBtn.forceActiveFocus()
+        }
+        function onShowOpenChooserRequested(startDir) {
+            if (chooserLoader.status === Loader.Error || !rootWindow.hasQmlChooser) {
+                bridge.openFileWithFallback()
+                return
+            }
+            rootWindow.fileChooserKind = "open"
+            chooserBridge.configureOpen(
+                "Open File",
+                startDir,
+                "All Files (*);;Text & Code (*.txt *.md *.json *.toml *.yaml *.yml *.sh *.py *.cpp *.hpp *.c *.h *.qml)",
+                false)
+            rootWindow.fileChooserOpen = true
+        }
+        function onShowSaveChooserRequested(startPath) {
+            if (chooserLoader.status === Loader.Error || !rootWindow.hasQmlChooser) {
+                bridge.saveAsWithFallback()
+                return
+            }
+            rootWindow.fileChooserKind = "save"
+            chooserBridge.configureSave(
+                "Save File As",
+                startPath,
+                "All Files (*);;Text Files (*.txt *.md *.json *.toml *.sh *.py *.cpp *.hpp)")
+            rootWindow.fileChooserOpen = true
+        }
+    }
+
+    Connections {
+        target: (typeof chooserBridge !== "undefined" && chooserBridge) ? chooserBridge : null
+        function onAccepted(paths) {
+            if (!rootWindow.fileChooserOpen) return
+            rootWindow.fileChooserOpen = false
+            if (paths && paths.length > 0 && typeof bridge !== "undefined") {
+                if (rootWindow.fileChooserKind === "save") bridge.completeSaveChooser(paths[0])
+                else bridge.openFile(paths[0])
+            }
+            codeEditor.forceActiveFocus()
+        }
+        function onCancelled() {
+            if (!rootWindow.fileChooserOpen) return
+            rootWindow.fileChooserOpen = false
+            codeEditor.forceActiveFocus()
+        }
+    }
+
+    Component.onCompleted: {
+        if (typeof bridge !== "undefined" && rootWindow.hasQmlChooser) {
+            bridge.enableQmlChooser(true)
         }
     }
 
@@ -1184,6 +1236,43 @@ ApplicationWindow {
                     }
                 }
                 drop.acceptProposedAction()
+            }
+        }
+
+        // ── Shared Tinexus File Chooser Modal (with QFileDialog fallback) ──
+        BaseModal {
+            id: fileChooserModal
+            open: rootWindow.fileChooserOpen
+            z: 220
+            scrimOpacity: 0.50
+            cardWidth: Math.min(rootWindow.width - 48, 860)
+            cardHeight: Math.min(rootWindow.height - 48, 540)
+            cardRadius: 12
+            clipContent: true
+            onCloseRequested: {
+                rootWindow.fileChooserOpen = false
+                if (typeof chooserBridge !== "undefined" && chooserBridge) chooserBridge.cancel()
+            }
+
+            Loader {
+                id: chooserLoader
+                anchors.fill: parent
+                active: rootWindow.hasQmlChooser
+                source: rootWindow.hasQmlChooser ? tinexusChooserQmlUrl : ""
+                onLoaded: {
+                    if (item) {
+                        item.fcBridge = chooserBridge
+                        item.isDark = Qt.binding(function() { return rootWindow.isDark })
+                        item.accentIndex = Qt.binding(function() { return (typeof bridge !== "undefined") ? bridge.accentIndex : 0 })
+                    }
+                }
+                onStatusChanged: {
+                    if (status === Loader.Error && typeof bridge !== "undefined") {
+                        rootWindow.fileChooserOpen = false
+                        if (rootWindow.fileChooserKind === "save") bridge.saveAsWithFallback()
+                        else bridge.openFileWithFallback()
+                    }
+                }
             }
         }
 
