@@ -223,9 +223,12 @@ static int method_set_value(sd_bus_message* m, void*, sd_bus_error*) {
                 const bool is_dyn = (!settings.wallpaper_light_path.empty() &&
                                      !settings.wallpaper_dark_path.empty() &&
                                      settings.wallpaper_light_path != settings.wallpaper_dark_path);
+                const uint8_t cur_mode_idx = tinexus::common::wallpaper_mode_index(settings.wallpaper_mode);
                 ConfigStore::instance().update_settings(settings);
-                SettingsDaemon::instance().update_wallpaper(val, 0, 250, is_dyn);
+                SettingsDaemon::instance().update_wallpaper(val, cur_mode_idx, 250, is_dyn);
                 settings = ConfigStore::instance().get_settings();
+            } else if (k == "wallpaper_mode" || k == "mode") {
+                settings.wallpaper_mode = tinexus::common::normalize_wallpaper_mode(val);
             } else if (k == "accent" || k == "accent_color" || k == "accentcolor") {
                 const int idx = tinexus::common::resolve_accent_index(val);
                 const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
@@ -608,6 +611,8 @@ void SettingsDaemon::broadcast_settings_changed(const std::string& category) {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.wallpaper_light_path.c_str());
         } else if (category == "wallpaper_dark_path") {
             sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.wallpaper_dark_path.c_str());
+        } else if (category == "wallpaper_mode" || category == "mode") {
+            sd_bus_emit_signal(bus, path, iface, "ConfigChanged", "sv", category.c_str(), "s", settings.wallpaper_mode.c_str());
         } else if (category == "accent" || category == "accent_color" || category == "accentcolor") {
             const bool dm = tinexus::common::resolve_dark_mode_for_theme(settings.theme);
             const std::string resolved_hex = tinexus::common::accent_variant(settings.accent_index, dm).primary;

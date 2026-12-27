@@ -3,6 +3,7 @@
 #define TINEXUS_WALLPAPER_PROVIDER_HPP
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 #include <list>
@@ -44,16 +45,20 @@ struct WallpaperBuffer {
 //   • Thread safety: single-threaded (only accessed from the wallpaper render path)
 // ─────────────────────────────────────────────────────────────────────────────
 struct CachedImage {
-    std::string             path;
-    uint32_t                width;
-    uint32_t                height;
-    std::vector<uint32_t>   pixels; // decoded ARGB8888 at source resolution
-    size_t                  byte_size; // pixels.size() * 4
+    std::string                      path;
+    uint32_t                         width{0};
+    uint32_t                         height{0};
+    std::vector<uint32_t>            pixels; // decoded ARGB8888 at source resolution
+    size_t                           byte_size{0}; // pixels.size() * 4
+    std::filesystem::file_time_type  mtime{};
+    std::uintmax_t                   file_size{0};
 };
 
 class WallpaperCache {
 public:
-    static constexpr size_t MAX_CACHE_BYTES = 192ULL * 1024ULL * 1024ULL; // 192 MB
+    static constexpr size_t   MAX_CACHE_BYTES = 192ULL * 1024ULL * 1024ULL; // 192 MB
+    static constexpr uint32_t MAX_IMAGE_DIM   = 16384U;                     // reject extreme dimensions pre-decode
+    static constexpr size_t   MAX_IMAGE_BYTES = 160ULL * 1024ULL * 1024ULL; // max single decoded RGBA buffer (~7680x5400)
 
     // Returns a pointer to the cached image for `path`, loading and evicting
     // as necessary. Returns nullptr if the image cannot be loaded.

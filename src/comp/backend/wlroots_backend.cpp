@@ -2470,15 +2470,21 @@ public:
             else if (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0 || strcmp(ns, "tinexus-panel") == 0)) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-tray-popup") == 0) cr = 28.0f;
             else if (ns && strcmp(ns, "tinexus-alttab") == 0) cr = 28.0f;
+            else if (ns && strcmp(ns, "tinexus-desktop-menu") == 0) cr = 12.0f;
 
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);
+            const bool is_desktop_menu_ns = (ns && strcmp(ns, "tinexus-desktop-menu") == 0);
+            if (is_desktop_menu_ns && lw->layer_surface->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+                // Backdrop-scene layers (BACKGROUND/BOTTOM) would have their own pixels blurred by Pass 2b.
+                continue;
+            }
             const bool is_dock_ns_tint = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
             const bool is_launcher_ns_tint = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
             const bool is_notif_ns_tint = (ns && (strcmp(ns, "notifications") == 0 || strcmp(ns, "tinexus-notifications") == 0));
             const auto ns_blur_it = m_surface_blur_regions.find(ns_str);
             const bool has_ipc_blur_regions = (ns_blur_it != m_surface_blur_regions.end());
-            if (is_tray_popup_ns && !has_ipc_blur_regions && !(st && st->has_custom_region)) {
+            if ((is_tray_popup_ns || is_desktop_menu_ns) && !has_ipc_blur_regions && !(st && st->has_custom_region)) {
                 // Full-screen overlay: never blur unless client sent a tight custom region
                 continue;
             }
@@ -2492,7 +2498,7 @@ public:
             }
             const bool is_alttab_ns_tint = (ns && strcmp(ns, "tinexus-alttab") == 0);
             const bool clear_qml_owned_tint =
-                is_tray_popup_ns || is_alttab_ns_tint ||
+                is_tray_popup_ns || is_desktop_menu_ns || is_alttab_ns_tint ||
                 (ns && (strcmp(ns, "tinexus-shell") == 0 || strcmp(ns, "topbar") == 0)) ||
                 ((is_dock_ns_tint || is_launcher_ns_tint || is_notif_ns_tint) && has_tight_region);
 
@@ -4014,6 +4020,27 @@ private:
                       std::strcmp(ns, "tinexus-dock") == 0 ||
                       std::strcmp(ns, "dock-menu") == 0 ||
                       std::strcmp(ns, "dock-stacks") == 0);
+    }
+
+    static bool is_transient_menu_namespace(const char* ns) noexcept {
+        return ns && (std::strcmp(ns, "tinexus-desktop-menu") == 0 ||
+                      std::strcmp(ns, "dock-menu") == 0 ||
+                      std::strcmp(ns, "dock-stacks") == 0 ||
+                      std::strcmp(ns, "tinexus-tray-popup") == 0);
+    }
+
+    void dismiss_transient_layer_menus() noexcept {
+        struct wlr_surface* focused = FocusManager::instance().keyboard_focus();
+        if (!focused) return;
+        for (auto* lw : m_layer_surfaces) {
+            if (!lw || !lw->layer_surface || lw->layer_surface->surface != focused) continue;
+            if (is_transient_menu_namespace(lw->layer_surface->wl_namespace)) {
+                log::info("[LayerShell] Dismissing transient menu '{}' (unfocusing)",
+                          lw->layer_surface->wl_namespace);
+                FocusManager::instance().set_keyboard_focus(nullptr);
+                return;
+            }
+        }
     }
 
     void sync_dock_layer_visibility() noexcept {
@@ -5635,6 +5662,17 @@ private:
                         log::info("[LayerShell] Granting keyboard focus to Launcher");
                         FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                     }
+                }
+            } else if (!w->backend->m_is_locked && ns && strcmp(ns, "tinexus-desktop-menu") == 0 &&
+                       w->layer_surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+                       w->layer_surface->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE &&
+                       w->layer_surface->surface && w->layer_surface->surface->mapped) {
+                if (w->scene_layer && w->scene_layer->tree) {
+                    wlr_scene_node_raise_to_top(&w->scene_layer->tree->node);
+                }
+                if (FocusManager::instance().keyboard_focus() != w->layer_surface->surface) {
+                    log::info("[LayerShell] Granting keyboard focus to desktop context menu");
+                    FocusManager::instance().set_keyboard_focus(w->layer_surface->surface);
                 }
             }
 
@@ -9084,10 +9122,12 @@ private:
 
         struct wlr_box usable_area = full_area;
 
+        // Configure TOP before BOTTOM so exclusive zones (top bar, dock) shrink usable_area
+        // before LayerBottom desktop surfaces receive their configure bounds.
         const enum zwlr_layer_shell_v1_layer order[] = {
             ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND,
-            ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
             ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+            ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM,
             ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
         };
 
@@ -9356,20 +9396,10 @@ private:
             if (cur_w <= 0) cur_w = 800;
             if (cur_h <= 0) cur_h = 600;
 
-            // Sync current scene position to floating geometry before maximize
-            if (wrapper->state_machine.state() == WindowState::Normal &&
-                wrapper->state_machine.snap_mode() == SnapMode::None) {
-                wrapper->state_machine.update_floating_geometry(
-                    wrapper->scene_tree->node.x,
-                    wrapper->scene_tree->node.y,
-                    cur_w,
-                    cur_h
-                );
-            }
-
             uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
                                 cur_w + frame_dw, cur_h + frame_dh};
+            bool has_geom_anim = false;
             if (const WindowAnimation* prev_anim = AnimationManager::instance().get_animation(anim_id);
                 prev_anim && !prev_anim->finished &&
                 prev_anim->current_geom.width > 0 && prev_anim->current_geom.height > 0 &&
@@ -9377,6 +9407,20 @@ private:
                  prev_anim->type == WindowAnimationType::Unmaximize ||
                  prev_anim->type == WindowAnimationType::Snap)) {
                 start_box = prev_anim->current_geom;
+                has_geom_anim = true;
+            }
+
+            // Sync current scene position to floating geometry before maximize,
+            // unless a geometry animation is still moving the window toward normal_geom.
+            if (!has_geom_anim &&
+                wrapper->state_machine.state() == WindowState::Normal &&
+                wrapper->state_machine.snap_mode() == SnapMode::None) {
+                wrapper->state_machine.update_floating_geometry(
+                    wrapper->scene_tree->node.x,
+                    wrapper->scene_tree->node.y,
+                    cur_w,
+                    cur_h
+                );
             }
 
             set_wrapper_assigned_output(wrapper, out);
@@ -14216,6 +14260,7 @@ private:
                     } else {
                         self->m_swipe_axis = SwipeAxis::Horizontal;
                         if (!self->m_swipe_started_in_appgrid && !self->m_shell_appgrid_blur_active) {
+                            self->dismiss_transient_layer_menus();
                             self->m_swipe_ws_engaged = true;
                             WorkspaceManager::instance().begin_gesture_swipe();
                             WorkspaceManager::instance().update_gesture_swipe(self->m_swipe_accum_dx, event->time_msec);
@@ -14228,6 +14273,7 @@ private:
             if (self->m_swipe_axis == SwipeAxis::Vertical) {
                 if (!self->m_swipe_vertical_triggered && TinexusServer::instance()) {
                     if (self->m_swipe_accum_dy <= -18.0 && !self->m_shell_appgrid_blur_active) {
+                        self->dismiss_transient_layer_menus();
                         TinexusServer::instance()->notify_app_grid_gesture(
                             static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
                         self->m_swipe_vertical_triggered = true;
@@ -14270,6 +14316,7 @@ private:
                 }
             } else if (self->m_swipe_axis == SwipeAxis::Vertical && !event->cancelled && !self->m_swipe_vertical_triggered && TinexusServer::instance()) {
                 if (self->m_swipe_accum_dy <= -20.0 && !self->m_shell_appgrid_blur_active) {
+                    self->dismiss_transient_layer_menus();
                     TinexusServer::instance()->notify_app_grid_gesture(
                         static_cast<uint8_t>(tinexus::ipcd::protocol::AppGridGestureAction::Open));
                 } else if (self->m_swipe_accum_dy >= 20.0 && self->m_shell_appgrid_blur_active) {

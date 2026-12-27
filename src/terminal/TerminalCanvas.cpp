@@ -117,6 +117,7 @@ void TerminalCanvas::paint(QPainter* painter) {
     if (!m_bridge || !m_bridge->emulator()) return;
 
     TerminalEmulator* emu = m_bridge->emulator();
+    emu->clear_dirty_rects();
     const int rows = m_bridge->rows();
     const int cols = m_bridge->cols();
 

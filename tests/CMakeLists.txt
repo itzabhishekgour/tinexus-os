@@ -161,6 +161,20 @@ target_link_libraries(unit_test_window_preview_shm PRIVATE
 
 add_test(NAME unit_test_window_preview_shm COMMAND unit_test_window_preview_shm)
 
+add_executable(unit_test_wallpaper_fixes
+    unit/test_wallpaper_fixes.cpp
+    ${CMAKE_SOURCE_DIR}/src/wallpaper/wallpaper_provider.cpp
+)
+target_include_directories(unit_test_wallpaper_fixes PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/wallpaper/include
+)
+target_link_libraries(unit_test_wallpaper_fixes PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+add_test(NAME unit_test_wallpaper_fixes COMMAND unit_test_wallpaper_fixes)
+
 add_executable(integration_test_ipcd_display_routing
     integration/test_ipcd_display_routing.cpp
 )

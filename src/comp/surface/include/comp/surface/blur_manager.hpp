@@ -180,7 +180,8 @@ private:
         "topbar", "tinexus-shell", "tinexus-panel", "tinexus-alttab",
         "launcher", "tinexus-launcher",
         "dock", "tinexus-dock", "dock-menu", "dock-stacks",
-        "notifications", "tinexus-notifications"
+        "notifications", "tinexus-notifications",
+        "tinexus-desktop-menu"
     };
 };
 

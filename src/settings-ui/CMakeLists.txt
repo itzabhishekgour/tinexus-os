@@ -175,6 +175,24 @@ if(Qt6_FOUND)
         tinexus_warnings
     )
     add_test(NAME test_settings_review_regressions COMMAND test-settings-review-regressions)
+    add_executable(test-settings-wallpaper-controller
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_settings_wallpaper_controller.cpp
+        qt/controllers/PersonalizationController.cpp
+        qt/controllers/PersonalizationController.hpp
+    )
+    set_target_properties(test-settings-wallpaper-controller PROPERTIES
+        AUTOMOC ON
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_include_directories(test-settings-wallpaper-controller PRIVATE include qt ${CMAKE_SOURCE_DIR}/include)
+    target_link_libraries(test-settings-wallpaper-controller PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::DBus
+        tinexus_common
+        tinexus_warnings
+    )
+    add_test(NAME test-settings-wallpaper-controller COMMAND test-settings-wallpaper-controller)
 endif()
 
 # Wi-Fi backend contract tests (pure C++20 network logic)

@@ -8,10 +8,12 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QImage>
 #include <QImageReader>
 #include <QSaveFile>
 #include <QSize>
@@ -234,6 +236,64 @@ bool PhotosBridge::setAsWallpaper() {
         return false;
     }
 
+    QImageReader reader(m_currentPath);
+    reader.setAutoTransform(true);
+    const QSize imgSize = reader.size();
+    if (!reader.canRead() ||
+        (imgSize.isValid() && (imgSize.width() <= 0 || imgSize.height() <= 0 ||
+                               imgSize.width() > 16384 || imgSize.height() > 16384))) {
+        setStatus(QStringLiteral("Image is corrupted or unsupported"));
+        return false;
+    }
+    if (QFileInfo(m_currentPath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) != 0) {
+        QImageReader decodeCheck(m_currentPath);
+        decodeCheck.setAutoTransform(true);
+        if (imgSize.isValid()) decodeCheck.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
+        if (decodeCheck.read().isNull()) {
+            setStatus(QStringLiteral("Image is corrupted or unsupported"));
+            return false;
+        }
+    }
+
+    QString targetPath = m_currentPath;
+    if (QFileInfo(m_currentPath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) == 0) {
+        QImage img = reader.read();
+        if (img.isNull()) {
+            setStatus(QStringLiteral("Could not decode WebP image"));
+            return false;
+        }
+        const QString cacheEnv = QString::fromLocal8Bit(
+            std::getenv("XDG_CACHE_HOME") ? std::getenv("XDG_CACHE_HOME") : "");
+        const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+        const QString cacheDir = (!cacheEnv.isEmpty() ? cacheEnv : (homeDir + QStringLiteral("/.cache")))
+                               + QStringLiteral("/tinexus/wallpaper-webp");
+        QDir().mkpath(cacheDir);
+        const QFileInfo fi(m_currentPath);
+        const QString key = QString::fromLatin1(
+            QString(fi.canonicalFilePath() + QLatin1Char('|') +
+                    QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
+                    QString::number(fi.size())).toUtf8().toHex().right(24));
+        const QString outPath = cacheDir + QLatin1Char('/') + fi.completeBaseName() + QLatin1Char('_') + key + QStringLiteral(".png");
+        if (!QFileInfo::exists(outPath)) {
+            const QString tmpPath = outPath + QStringLiteral(".tmp");
+            if (!img.save(tmpPath, "PNG")) {
+                QFile::remove(tmpPath);
+                setStatus(QStringLiteral("Failed to convert WebP wallpaper"));
+                return false;
+            }
+            QFile::remove(outPath);
+            if (!QFile::rename(tmpPath, outPath)) {
+                QFile::remove(tmpPath);
+                setStatus(QStringLiteral("Failed to save converted wallpaper"));
+                return false;
+            }
+        }
+        targetPath = outPath;
+    }
+
+    const auto appState = tinexus::common::load_appearance_settings();
+    const uint8_t modeIdx = tinexus::common::wallpaper_mode_index(appState.wallpaper_mode);
+
     const QString runtimeWall =
         QString::fromStdString(tinexus::common::RuntimePaths::get_runtime_dir()) +
         QStringLiteral("/current_wallpaper");
@@ -241,7 +301,7 @@ bool PhotosBridge::setAsWallpaper() {
     {
         QSaveFile out(runtimeWall);
         if (out.open(QIODevice::WriteOnly)) {
-            out.write((m_currentPath + QLatin1Char('\n')).toUtf8());
+            out.write((targetPath + QLatin1Char('\n')).toUtf8());
             out.commit();
         }
     }
@@ -250,7 +310,7 @@ bool PhotosBridge::setAsWallpaper() {
     if (bus.isConnected()) {
         auto sendWall = [&](const QString& svc, const QString& obj, const QString& iface) {
             QDBusMessage msg = QDBusMessage::createMethodCall(svc, obj, iface, QStringLiteral("SetWallpaper"));
-            msg << m_currentPath << static_cast<uchar>(0) << false << static_cast<ushort>(500);
+            msg << targetPath << static_cast<uchar>(modeIdx) << false << static_cast<ushort>(500);
             bus.send(msg);
         };
         sendWall(tinexus::common::dbus::qservice::Wallpaper(),
@@ -260,13 +320,18 @@ bool PhotosBridge::setAsWallpaper() {
                  tinexus::common::dbus::qpath::legacy::Wallpaper(),
                  tinexus::common::dbus::qinterface::legacy::Wallpaper());
 
-        QDBusMessage setVal = QDBusMessage::createMethodCall(
-            tinexus::common::dbus::qservice::Settings(),
-            tinexus::common::dbus::qpath::Settings(),
-            tinexus::common::dbus::qinterface::Settings(),
-            QStringLiteral("SetValue"));
-        setVal << QStringLiteral("wallpaper_path") << QVariant::fromValue(QDBusVariant(m_currentPath));
-        bus.send(setVal);
+        auto sendSetting = [&](const QString& key, const QString& val) {
+            QDBusMessage setVal = QDBusMessage::createMethodCall(
+                tinexus::common::dbus::qservice::Settings(),
+                tinexus::common::dbus::qpath::Settings(),
+                tinexus::common::dbus::qinterface::Settings(),
+                QStringLiteral("SetValue"));
+            setVal << key << QVariant::fromValue(QDBusVariant(val));
+            bus.send(setVal);
+        };
+        sendSetting(QStringLiteral("wallpaper_path"), targetPath);
+        sendSetting(QStringLiteral("wallpaper_light_path"), targetPath);
+        sendSetting(QStringLiteral("wallpaper_dark_path"), targetPath);
     }
 
     setStatus(QStringLiteral("Wallpaper applied"));

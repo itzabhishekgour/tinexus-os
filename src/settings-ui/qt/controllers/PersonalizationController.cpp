@@ -6,12 +6,14 @@
 #include <common/RuntimePaths.hpp>
 #include <QtDBus/QDBusConnection>
 #include <QtDBus/QDBusMessage>
+#include <QtCore/QDateTime>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QDir>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 #include <QtGui/QImage>
+#include <QtGui/QImageReader>
 #include <algorithm>
 #include <unordered_set>
 
@@ -38,13 +40,13 @@ QString prettifyWallpaperName(const QString& baseName) {
     return words.join(QLatin1Char(' '));
 }
 
-void pushWallpaperOverDbus(const QString& path, bool isDynamic) {
+void pushWallpaperOverDbus(const QString& path, uint8_t mode, bool isDynamic) {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) return;
 
     auto sendCall = [&](const QString& svc, const QString& objPath, const QString& iface) {
         QDBusMessage msg = QDBusMessage::createMethodCall(svc, objPath, iface, QStringLiteral("SetWallpaper"));
-        msg << path << static_cast<uchar>(0) << isDynamic << static_cast<ushort>(250);
+        msg << path << static_cast<uchar>(mode) << isDynamic << static_cast<ushort>(250);
         bus.send(msg);
     };
     sendCall(tinexus::common::dbus::qservice::Wallpaper(),
@@ -53,6 +55,92 @@ void pushWallpaperOverDbus(const QString& path, bool isDynamic) {
     sendCall(tinexus::common::dbus::qservice::legacy::Wallpaper(),
              tinexus::common::dbus::qpath::legacy::Wallpaper(),
              tinexus::common::dbus::qinterface::legacy::Wallpaper());
+}
+
+QString resolveWallpaperDataDir() {
+    const QString dataHome = QString::fromLocal8Bit(
+        std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
+    const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+    if (dataHome.isEmpty() && homeDir.isEmpty()) return {};
+    return (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
+         + QStringLiteral("/tinexus/wallpapers");
+}
+
+bool filesHaveSameBytes(const QString& a, const QString& b) {
+    QFile fa(a), fb(b);
+    if (fa.size() != fb.size()) return false;
+    if (!fa.open(QIODevice::ReadOnly) || !fb.open(QIODevice::ReadOnly)) return false;
+    constexpr qint64 kChunk = 65536;
+    while (!fa.atEnd()) {
+        if (fa.read(kChunk) != fb.read(kChunk)) return false;
+    }
+    return true;
+}
+
+QString uniqueImportDestPath(const QString& dir, const QString& baseName, const QString& suffix,
+                             const QString& srcPathForDupCheck) {
+    const QString ext = suffix.isEmpty() ? QString() : (QLatin1Char('.') + suffix);
+    QString cand = dir + QLatin1Char('/') + baseName + ext;
+    if (!QFileInfo::exists(cand)) return cand;
+    if (!srcPathForDupCheck.isEmpty() &&
+        (QFileInfo(srcPathForDupCheck).canonicalFilePath() == QFileInfo(cand).canonicalFilePath() ||
+         filesHaveSameBytes(srcPathForDupCheck, cand))) {
+        return cand;
+    }
+    for (int n = 2; n < 1000; ++n) {
+        cand = dir + QLatin1Char('/') + baseName + QStringLiteral(" (%1)").arg(n) + ext;
+        if (!QFileInfo::exists(cand)) return cand;
+        if (!srcPathForDupCheck.isEmpty() && filesHaveSameBytes(srcPathForDupCheck, cand)) {
+            return cand;
+        }
+    }
+    return dir + QLatin1Char('/') + baseName + QStringLiteral("_import") + ext;
+}
+
+QString convertWebpToCachedPng(const QString& srcPath, QString& errOut) {
+    QImageReader reader(srcPath);
+    reader.setAutoTransform(true);
+    if (!reader.canRead()) {
+        errOut = QStringLiteral("Could not decode WebP image");
+        return {};
+    }
+    const QSize sz = reader.size();
+    if (sz.isValid() && (sz.width() > 16384 || sz.height() > 16384)) {
+        errOut = QStringLiteral("Image dimensions are too large");
+        return {};
+    }
+    QImage img = reader.read();
+    if (img.isNull()) {
+        errOut = QStringLiteral("Could not decode WebP image");
+        return {};
+    }
+    const QString cacheEnv = QString::fromLocal8Bit(
+        std::getenv("XDG_CACHE_HOME") ? std::getenv("XDG_CACHE_HOME") : "");
+    const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+    const QString cacheDir = (!cacheEnv.isEmpty() ? cacheEnv : (homeDir + QStringLiteral("/.cache")))
+                           + QStringLiteral("/tinexus/wallpaper-webp");
+    QDir().mkpath(cacheDir);
+    const QFileInfo fi(srcPath);
+    const QString key = QString::fromLatin1(
+        QString(fi.canonicalFilePath() + QLatin1Char('|') +
+                QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
+                QString::number(fi.size())).toUtf8().toHex().right(24));
+    const QString outPath = cacheDir + QLatin1Char('/') + fi.completeBaseName() + QLatin1Char('_') + key + QStringLiteral(".png");
+    if (!QFileInfo::exists(outPath)) {
+        const QString tmpPath = outPath + QStringLiteral(".tmp");
+        if (!img.save(tmpPath, "PNG")) {
+            QFile::remove(tmpPath);
+            errOut = QStringLiteral("Failed to save converted wallpaper image");
+            return {};
+        }
+        QFile::remove(outPath);
+        if (!QFile::rename(tmpPath, outPath)) {
+            QFile::remove(tmpPath);
+            errOut = QStringLiteral("Failed to finalize converted wallpaper image");
+            return {};
+        }
+    }
+    return outPath;
 }
 } // anonymous namespace
 
@@ -118,6 +206,44 @@ void PersonalizationController::setAlttabStyle(const QString& style) {
         emit toastRequested(QStringLiteral("Window switcher set to %1").arg(label), false);
         emit settingModified(QStringLiteral("alttab_style"), norm);
     }
+}
+
+void PersonalizationController::setWallpaperModeSilent(const QString& mode) {
+    const QString norm = QString::fromStdString(
+        tinexus::common::normalize_wallpaper_mode(mode.toStdString()));
+    if (m_wallpaperMode != norm) {
+        m_wallpaperMode = norm;
+        emit wallpaperModeChanged();
+    }
+}
+
+void PersonalizationController::setWallpaperMode(const QString& mode) {
+    const QString norm = QString::fromStdString(
+        tinexus::common::normalize_wallpaper_mode(mode.toStdString()));
+    if (m_wallpaperMode == norm) return;
+    m_wallpaperMode = norm;
+    emit wallpaperModeChanged();
+    emit settingModified(QStringLiteral("wallpaper_mode"), norm);
+
+    // Re-apply active wallpaper immediately with the new fit mode (converting .webp if needed)
+    if (m_selectedWallpaperIndex >= 0 && m_selectedWallpaperIndex < m_wallpapers.size()) {
+        const QVariantMap entry = m_wallpapers[m_selectedWallpaperIndex].toMap();
+        const bool isDyn = entry.value(QStringLiteral("isDynamic")).toBool();
+        const QString lightPath = entry.value(QStringLiteral("lightPath")).toString();
+        const QString darkPath = entry.value(QStringLiteral("darkPath")).toString();
+        const QString fallbackPath = entry.value(QStringLiteral("path")).toString();
+        QString activePath = (darkMode() ? darkPath : lightPath).isEmpty()
+            ? fallbackPath
+            : (darkMode() ? darkPath : lightPath);
+        if (QFileInfo(activePath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) == 0) {
+            QString convErr;
+            const QString png = convertWebpToCachedPng(activePath, convErr);
+            if (!png.isEmpty()) activePath = png;
+        }
+        const uint8_t modeIdx = tinexus::common::wallpaper_mode_index(norm.toStdString());
+        pushWallpaperOverDbus(activePath, modeIdx, isDyn);
+    }
+    emit toastRequested(QStringLiteral("Wallpaper fit set to %1").arg(norm), false);
 }
 
 QString PersonalizationController::accentColor() const {
@@ -212,32 +338,77 @@ void PersonalizationController::refreshActiveThemeWallpapers() {
 }
 
 void PersonalizationController::setSelectedWallpaperIndex(int index) {
-    if (index >= 0 && index < m_wallpapers.size() && m_selectedWallpaperIndex != index) {
-        m_selectedWallpaperIndex = index;
-        const QVariantMap entry = m_wallpapers[index].toMap();
-        const bool isDyn = entry.value(QStringLiteral("isDynamic")).toBool();
-        const QString lightPath = entry.value(QStringLiteral("lightPath")).toString();
-        const QString darkPath = entry.value(QStringLiteral("darkPath")).toString();
-        const QString fallbackPath = entry.value(QStringLiteral("path")).toString();
-        const QString activePath = (darkMode() ? darkPath : lightPath).isEmpty()
-            ? fallbackPath
-            : (darkMode() ? darkPath : lightPath);
+    if (index < 0 || index >= m_wallpapers.size()) return;
+    const QVariantMap entry = m_wallpapers[index].toMap();
+    const bool isDyn = entry.value(QStringLiteral("isDynamic")).toBool();
+    const QString lightPath = entry.value(QStringLiteral("lightPath")).toString();
+    const QString darkPath = entry.value(QStringLiteral("darkPath")).toString();
+    const QString fallbackPath = entry.value(QStringLiteral("path")).toString();
+    QString rawActivePath = (darkMode() ? darkPath : lightPath).isEmpty()
+        ? fallbackPath
+        : (darkMode() ? darkPath : lightPath);
 
-        m_wallpaperLightPath = !lightPath.isEmpty() ? lightPath : activePath;
-        m_wallpaperDarkPath = !darkPath.isEmpty() ? darkPath : activePath;
-
-        tinexus::common::write_current_wallpaper_runtime(activePath.toStdString());
-
-        emit selectedWallpaperIndexChanged();
-        emit toastRequested(
-            QStringLiteral("Wallpaper applied: %1").arg(entry.value(QStringLiteral("name")).toString()),
-            false);
-        emit settingModified(QStringLiteral("wallpaper_light_path"), m_wallpaperLightPath);
-        emit settingModified(QStringLiteral("wallpaper_dark_path"), m_wallpaperDarkPath);
-        emit settingModified(QStringLiteral("selected_wallpaper_idx"), index);
-        emit settingModified(QStringLiteral("wallpaper_path"), activePath);
-        pushWallpaperOverDbus(activePath, isDyn);
+    if (!QFileInfo::exists(rawActivePath)) {
+        emit toastRequested(QStringLiteral("Wallpaper file is missing or unreadable"), true);
+        return;
     }
+
+    QImageReader check(rawActivePath);
+    check.setAutoTransform(true);
+    const QSize checkSize = check.size();
+    if (!check.canRead() ||
+        (checkSize.isValid() && (checkSize.width() <= 0 || checkSize.height() <= 0 ||
+                                 checkSize.width() > 16384 || checkSize.height() > 16384))) {
+        emit toastRequested(QStringLiteral("Wallpaper image is corrupted or unsupported"), true);
+        return;
+    }
+    if (checkSize.isValid()) {
+        check.setScaledSize(checkSize.scaled(64, 64, Qt::KeepAspectRatio));
+    }
+    if (check.read().isNull()) {
+        emit toastRequested(QStringLiteral("Wallpaper image is corrupted or unsupported"), true);
+        return;
+    }
+
+    QString effectiveLight = !lightPath.isEmpty() ? lightPath : rawActivePath;
+    QString effectiveDark = !darkPath.isEmpty() ? darkPath : rawActivePath;
+    QString activePath = rawActivePath;
+
+    // Convert .webp directly when selected from scanned folders so tinexus-wallpaper always gets PNG
+    if (QFileInfo(activePath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) == 0) {
+        QString convErr;
+        const QString converted = convertWebpToCachedPng(activePath, convErr);
+        if (converted.isEmpty()) {
+            emit toastRequested(convErr, true);
+            return;
+        }
+        activePath = converted;
+        if (!isDyn) {
+            effectiveLight = converted;
+            effectiveDark = converted;
+        } else if (darkMode()) {
+            effectiveDark = converted;
+        } else {
+            effectiveLight = converted;
+        }
+    }
+
+    m_selectedWallpaperIndex = index;
+    m_wallpaperLightPath = effectiveLight;
+    m_wallpaperDarkPath = effectiveDark;
+
+    tinexus::common::write_current_wallpaper_runtime(activePath.toStdString());
+
+    emit selectedWallpaperIndexChanged();
+    emit toastRequested(
+        QStringLiteral("Wallpaper applied: %1").arg(entry.value(QStringLiteral("name")).toString()),
+        false);
+    emit settingModified(QStringLiteral("wallpaper_light_path"), m_wallpaperLightPath);
+    emit settingModified(QStringLiteral("wallpaper_dark_path"), m_wallpaperDarkPath);
+    emit settingModified(QStringLiteral("selected_wallpaper_idx"), index);
+    emit settingModified(QStringLiteral("wallpaper_path"), activePath);
+    const uint8_t modeIdx = tinexus::common::wallpaper_mode_index(m_wallpaperMode.toStdString());
+    pushWallpaperOverDbus(activePath, modeIdx, isDyn);
 }
 
 void PersonalizationController::applyLoadedConfig(int accentIndex, const QString& themeMode,
@@ -320,37 +491,55 @@ void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
         return;
     }
 
-    const QString dataHome = QString::fromLocal8Bit(
-        std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "");
-    const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
-    if (dataHome.isEmpty() && homeDir.isEmpty()) {
+    QFileInfo srcInfo(srcPath);
+    const QString ext = srcInfo.suffix().toLower();
+
+    QImageReader validator(srcPath);
+    validator.setAutoTransform(true);
+    const QSize imgSize = validator.size();
+    if (!validator.canRead() ||
+        (imgSize.isValid() && (imgSize.width() <= 0 || imgSize.height() <= 0 ||
+                               imgSize.width() > 16384 || imgSize.height() > 16384))) {
+        emit toastRequested(QStringLiteral("Selected image is corrupted or unsupported"), true);
+        return;
+    }
+    if (ext != QLatin1String("webp")) {
+        QImageReader decodeCheck(srcPath);
+        decodeCheck.setAutoTransform(true);
+        if (imgSize.isValid()) {
+            decodeCheck.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
+        }
+        if (decodeCheck.read().isNull()) {
+            emit toastRequested(QStringLiteral("Selected image is corrupted or unsupported"), true);
+            return;
+        }
+    }
+
+    const QString destDir = resolveWallpaperDataDir();
+    if (destDir.isEmpty()) {
         emit toastRequested(QStringLiteral("Unable to determine user data directory"), true);
         return;
     }
-    const QString destDir = (!dataHome.isEmpty() ? dataHome : (homeDir + QStringLiteral("/.local/share")))
-                          + QStringLiteral("/tinexus/wallpapers");
     QDir().mkpath(destDir);
 
-    QFileInfo srcInfo(srcPath);
-    const QString ext = srcInfo.suffix().toLower();
     QString destPath;
 
     if (ext == QLatin1String("webp")) {
         // stb_image inside tinexus-wallpaper supports PNG/JPG/BMP/TGA — convert WebP to PNG cleanly
-        QImage img(srcPath);
+        QImage img = validator.read();
         if (img.isNull()) {
             emit toastRequested(QStringLiteral("Could not decode WebP image"), true);
             return;
         }
-        destPath = destDir + QLatin1Char('/') + srcInfo.completeBaseName() + QStringLiteral(".png");
+        destPath = uniqueImportDestPath(destDir, srcInfo.completeBaseName(), QStringLiteral("png"), QString());
         if (!img.save(destPath, "PNG")) {
             emit toastRequested(QStringLiteral("Failed to save wallpaper to local library"), true);
             return;
         }
     } else {
-        destPath = destDir + QLatin1Char('/') + srcInfo.fileName();
-        if (QFileInfo(srcPath).canonicalFilePath() != QFileInfo(destPath).canonicalFilePath()) {
-            QFile::remove(destPath);
+        destPath = uniqueImportDestPath(destDir, srcInfo.completeBaseName(), srcInfo.suffix(), srcPath);
+        if (QFileInfo(srcPath).canonicalFilePath() != QFileInfo(destPath).canonicalFilePath() &&
+            !QFileInfo::exists(destPath)) {
             if (!QFile::copy(srcPath, destPath)) {
                 emit toastRequested(QStringLiteral("Failed to copy wallpaper image"), true);
                 return;
@@ -373,7 +562,7 @@ void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
             // Custom user photo imports remain static across Light/Dark theme toggles
             if (wm.value(QStringLiteral("isDynamic")).toBool()) {
                 QVariantMap staticEntry;
-                staticEntry[QStringLiteral("name")] = prettifyWallpaperName(srcInfo.completeBaseName());
+                staticEntry[QStringLiteral("name")] = prettifyWallpaperName(QFileInfo(destPath).completeBaseName());
                 staticEntry[QStringLiteral("path")] = destPath;
                 staticEntry[QStringLiteral("lightPath")] = destPath;
                 staticEntry[QStringLiteral("darkPath")] = destPath;
@@ -381,11 +570,9 @@ void PersonalizationController::importAndSelectWallpaper(const QUrl& fileUrl) {
                 staticEntry[QStringLiteral("previewColor")] = QStringLiteral("#1f2937");
                 m_wallpapers.append(staticEntry);
                 emit wallpapersChanged();
-                m_selectedWallpaperIndex = -1;
                 setSelectedWallpaperIndex(static_cast<int>(m_wallpapers.size()) - 1);
                 return;
             }
-            m_selectedWallpaperIndex = -1; // force apply even if index matches
             setSelectedWallpaperIndex(i);
             return;
         }
@@ -468,6 +655,20 @@ void PersonalizationController::goPickerUp() {
 
 void PersonalizationController::selectPickerFile(const QString& path) {
     if (path.isEmpty() || !QFileInfo::exists(path)) return;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    if (!reader.canRead()) {
+        emit toastRequested(QStringLiteral("Cannot decode selected image file."), true);
+        return;
+    }
+    const QSize imgSize = reader.size();
+    if (imgSize.isValid() && imgSize.width() > 0 && imgSize.height() > 0) {
+        reader.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
+    }
+    if (reader.read().isNull()) {
+        emit toastRequested(QStringLiteral("Cannot decode selected image file."), true);
+        return;
+    }
     m_wallpaperPickerOpen = false;
     emit wallpaperPickerChanged();
     importAndSelectWallpaper(QUrl::fromLocalFile(path));
@@ -515,7 +716,8 @@ void PersonalizationController::scanWallpapers() {
                << QStringLiteral("assets/wallpaper");
     const QStringList filters = {
         QStringLiteral("*.png"), QStringLiteral("*.jpg"),
-        QStringLiteral("*.jpeg"), QStringLiteral("*.webp")
+        QStringLiteral("*.jpeg"), QStringLiteral("*.webp"),
+        QStringLiteral("*.bmp")
     };
     const char* fallbackColors[] = {"#0f2f2e", "#18223c", "#121b2d", "#4a1d36", "#1f2937"};
 

@@ -18,6 +18,8 @@ BaseModal {
 
     property string selectedPath: ""
     property string selectedName: ""
+    property bool selectedBroken: false
+    property bool selectedReady: false
 
     open: isOpen
     z: 205
@@ -32,6 +34,8 @@ BaseModal {
         if (!isOpen) {
             selectedPath = ""
             selectedName = ""
+            selectedBroken = false
+            selectedReady = false
         }
     }
 
@@ -40,6 +44,8 @@ BaseModal {
         function onWallpaperPickerChanged() {
             selectedPath = ""
             selectedName = ""
+            selectedBroken = false
+            selectedReady = false
         }
     }
 
@@ -108,6 +114,7 @@ BaseModal {
                             anchors.rightMargin: 10
                             verticalAlignment: Text.AlignVCenter
                             text: (typeof bridge !== "undefined") ? bridge.pickerCurrentDir : ""
+                            textFormat: Text.PlainText
                             color: root.pal.textSecondary
                             font.pixelSize: Theme.sp(11)
                             elide: Text.ElideMiddle
@@ -343,13 +350,46 @@ BaseModal {
                                             clip: true
 
                                             Image {
+                                                id: pickerThumb
                                                 anchors.fill: parent
                                                 source: !isDir ? root.fileUrlFromPath(modelData.path) : ""
                                                 sourceSize.width: 140
                                                 sourceSize.height: 88
                                                 fillMode: Image.PreserveAspectCrop
-                                                asynchronous: false
+                                                asynchronous: true
                                                 cache: true
+                                                visible: status !== Image.Error
+                                                onStatusChanged: {
+                                                    if (isSel && !isDir) {
+                                                        root.selectedBroken = (status === Image.Error)
+                                                        root.selectedReady = (status === Image.Ready)
+                                                    }
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                visible: !isDir && pickerThumb.status === Image.Error
+                                                color: root.darkMode ? "#2A1B1E" : "#FBEAEA"
+
+                                                Column {
+                                                    anchors.centerIn: parent
+                                                    spacing: 2
+                                                    Text {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        text: "!"
+                                                        color: root.pal.error
+                                                        font.pixelSize: Theme.sp(16)
+                                                        font.weight: Font.Bold
+                                                    }
+                                                    Text {
+                                                        anchors.horizontalCenter: parent.horizontalCenter
+                                                        text: "Unreadable"
+                                                        color: root.pal.error
+                                                        font.pixelSize: Theme.sp(9)
+                                                        font.weight: Font.Medium
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -358,10 +398,11 @@ BaseModal {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         text: modelData.name
-                                        color: root.pal.textPrimary
+                                        textFormat: Text.PlainText
+                                        color: (!isDir && pickerThumb.status === Image.Error) ? root.pal.error : root.pal.textPrimary
                                         font.pixelSize: Theme.sp(11)
                                         font.weight: isSel ? Font.DemiBold : Font.Normal
-                                        elide: Text.ElideRight
+                                        elide: Text.ElideMiddle
                                     }
                                 }
 
@@ -376,10 +417,12 @@ BaseModal {
                                         } else {
                                             root.selectedPath = modelData.path
                                             root.selectedName = modelData.name
+                                            root.selectedBroken = (pickerThumb.status === Image.Error)
+                                            root.selectedReady = (pickerThumb.status === Image.Ready)
                                         }
                                     }
                                     onDoubleClicked: {
-                                        if (!isDir && typeof bridge !== "undefined") {
+                                        if (!isDir && pickerThumb.status === Image.Ready && typeof bridge !== "undefined") {
                                             bridge.selectPickerFile(modelData.path)
                                         }
                                     }
@@ -420,12 +463,17 @@ BaseModal {
 
                     Text {
                         Layout.fillWidth: true
-                        text: root.selectedName.length > 0
-                              ? root.selectedName
-                              : "Select an image (PNG, JPG, WebP, BMP)"
-                        color: root.selectedName.length > 0 ? root.pal.textPrimary : root.pal.textSecondary
+                        text: root.selectedBroken
+                              ? ("Cannot decode: " + root.selectedName)
+                              : (root.selectedName.length > 0
+                                 ? root.selectedName
+                                 : "Select an image (PNG, JPG, WebP, BMP)")
+                        textFormat: Text.PlainText
+                        color: root.selectedBroken
+                               ? root.pal.error
+                               : (root.selectedName.length > 0 ? root.pal.textPrimary : root.pal.textSecondary)
                         font.pixelSize: Theme.sp(11)
-                        elide: Text.ElideRight
+                        elide: Text.ElideMiddle
                     }
 
                     TinexusButton {
@@ -436,10 +484,10 @@ BaseModal {
                     TinexusButton {
                         text: "Set Wallpaper"
                         primary: true
-                        enabled: root.selectedPath.length > 0
+                        enabled: root.selectedPath.length > 0 && root.selectedReady && !root.selectedBroken
                         opacity: enabled ? 1.0 : 0.45
                         onClicked: {
-                            if (typeof bridge !== "undefined" && root.selectedPath.length > 0) {
+                            if (typeof bridge !== "undefined" && root.selectedPath.length > 0 && root.selectedReady && !root.selectedBroken) {
                                 bridge.selectPickerFile(root.selectedPath)
                             }
                         }

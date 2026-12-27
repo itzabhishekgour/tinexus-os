@@ -66,6 +66,7 @@ public:
 
 private:
     static constexpr int MAX_SCROLLBACK = 1000;
+    static constexpr size_t MAX_DIRTY_RECTS = 256;
 
     std::vector<VTermRect> m_dirty_rects;
     VTerm* m_vterm{nullptr};

@@ -17,6 +17,8 @@ find_package(LayerShellQt QUIET)
 set(TINEXUS_FILES_COMMON_SOURCES
     FilesBridge.cpp
     FilesBridge.hpp
+    DesktopLayoutStore.cpp
+    DesktopLayoutStore.hpp
     FileEntryListModel.cpp
     FileEntryListModel.hpp
     TagManager.cpp
@@ -64,8 +66,15 @@ install(TARGETS tinexus-files RUNTIME DESTINATION bin)
 
 add_executable(tinexus-desktop
     desktop_main.cpp
+    DesktopBlurClient.cpp
+    DesktopBlurClient.hpp
+    DesktopMenuOverlay.cpp
+    DesktopMenuOverlay.hpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
+)
+target_include_directories(tinexus-desktop PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 target_link_libraries(tinexus-desktop PRIVATE
     tinexus_files_core
@@ -156,7 +165,11 @@ add_executable(test-files-ops-undo
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-files-ops-undo PRIVATE TINEXUS_DEV_BUILD)
+target_compile_definitions(test-files-ops-undo PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
 target_link_libraries(test-files-ops-undo PRIVATE
     tinexus_files_core
     Qt6::Quick
@@ -165,6 +178,7 @@ target_link_libraries(test-files-ops-undo PRIVATE
     Qt6::Test
 )
 set_target_properties(test-files-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-ops-undo COMMAND test-files-ops-undo)
 
 # ── Drag & Drop Suite: Drag & Drop, Modifiers, Spring-Loaded, Trash & Undo ─
 add_executable(test-files-dnd
@@ -206,6 +220,7 @@ target_link_libraries(test_files_desktop PRIVATE
     Qt6::Test
 )
 set_target_properties(test_files_desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test_files_desktop COMMAND test_files_desktop)
 
 # ── Search Filters & Batch Ops Suite: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
 add_executable(test-files-features

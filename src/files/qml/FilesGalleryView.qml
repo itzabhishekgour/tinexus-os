@@ -216,7 +216,7 @@ ColumnLayout {
                             if (dragArmed && (pressedButtons & Qt.LeftButton)) {
                                 if (Math.hypot(mouse.x - pressX, mouse.y - pressY) >= 8) {
                                     dragArmed = false;
-                                    appWin.startItemDrag(model.path, mouse.modifiers, gMouse);
+                                    appWin.startItemDrag(model.path, mouse.modifiers, appWin);
                                 }
                             }
                         }

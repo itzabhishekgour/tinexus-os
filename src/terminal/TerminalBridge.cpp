@@ -10,6 +10,7 @@
 #include <QClipboard>
 #include <QtDBus/QDBusConnection>
 #include <unistd.h>
+#include <cerrno>
 #include <cstdlib>
 
 namespace tinexus::terminal {
@@ -135,7 +136,16 @@ void TerminalBridge::onPtyReadActivated() {
             m_emulator->write_input(buffer, static_cast<size_t>(n));
             emit screenDamaged();
         }
-    } else if (n <= 0) {
+    } else if (n == 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || m_pty.is_running()) {
+            return;
+        }
+        if (m_notifier) {
+            m_notifier->setEnabled(false);
+        }
+        emit childExited();
+    } else {
+        if (errno == EINTR) return;
         if (m_notifier) {
             m_notifier->setEnabled(false);
         }

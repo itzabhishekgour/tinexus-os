@@ -70,6 +70,7 @@ static volatile sig_atomic_t           g_reload_requested = 0;
 // OutputSurface — per-monitor wallpaper state
 // ─────────────────────────────────────────────────────────────────────────────
 struct OutputSurface {
+    uint32_t                                    wl_name     = 0;
     wl_output*                                  output      = nullptr;
     zwlr_layer_surface_v1*                      layer_surf  = nullptr;
     std::unique_ptr<wallpaper::ShmRenderTarget> buf_a;  // currently displayed
@@ -238,16 +239,23 @@ static void layer_surface_configure(void* data, struct zwlr_layer_surface_v1* su
                                      uint32_t serial, uint32_t w, uint32_t h) {
     auto* out = static_cast<OutputSurface*>(data);
     zwlr_layer_surface_v1_ack_configure(surf, serial);
+    const uint32_t prev_pw = out->phys_w;
+    const uint32_t prev_ph = out->phys_h;
+    const bool was_configured = out->configured;
     if (w > 0 && h > 0) {
         out->logical_w = w; out->logical_h = h;
         auto [pw, ph] = phys_size(w, h, out->scale);
         out->phys_w = pw; out->phys_h = ph;
     }
     out->configured = true;
+    const bool size_changed = !was_configured || prev_pw != out->phys_w || prev_ph != out->phys_h;
+    if (!size_changed && !out->active_path.empty()) {
+        return;
+    }
     log::info("[wallpaper] Output configured: logical={}x{} phys={}x{} scale={:.3f}",
               out->logical_w, out->logical_h, out->phys_w, out->phys_h, out->scale);
 
-    // CRITICAL: Attach and commit a valid buffer upon configure per Wayland Layer-Shell protocol
+    // Attach and commit a valid buffer upon configure per Wayland Layer-Shell protocol
     if (out->phys_w > 0 && out->phys_h > 0) {
         std::string path = !out->active_path.empty() ? out->active_path : resolve_wallpaper_path_from_settings();
         if (!path.empty()) {
@@ -362,8 +370,9 @@ static void registry_handle_global(void*, struct wl_registry* reg,
             wl_registry_bind(reg, name, &wl_output_interface, version >= 4 ? 4 : version));
 
         g_outputs.emplace(output, OutputSurface{});
-        auto& out  = g_outputs.at(output);
-        out.output = output;
+        auto& out   = g_outputs.at(output);
+        out.wl_name = name;
+        out.output  = output;
 
         wl_output_add_listener(output, &output_listener, &out);
         log::info("[wallpaper] wl_output announced (name={})", name);
@@ -372,12 +381,11 @@ static void registry_handle_global(void*, struct wl_registry* reg,
     }
 }
 
-static void registry_handle_global_remove(void*, struct wl_registry*, uint32_t) {
-    // Destroy any surface that was closed by the compositor
+static void registry_handle_global_remove(void*, struct wl_registry*, uint32_t name) {
     for (auto it = g_outputs.begin(); it != g_outputs.end(); ) {
         auto& out = it->second;
-        if (!out.configured && out.layer_surf) {
-            zwlr_layer_surface_v1_destroy(out.layer_surf);
+        if (out.wl_name == name || (!out.configured && out.layer_surf)) {
+            if (out.layer_surf) zwlr_layer_surface_v1_destroy(out.layer_surf);
             if (out.frac_scale) wp_fractional_scale_v1_destroy(out.frac_scale);
             if (out.viewport)   wp_viewport_destroy(out.viewport);
             wl_output_destroy(out.output);
@@ -530,12 +538,10 @@ static void render_and_commit(OutputSurface& out, const std::string& path) {
         std::copy(buf.pixels.begin(), buf.pixels.end(), out.buf_a->data());
         apply_output_viewport_zoom(out, g_zoom_scale);
         out.buf_a->present();
-        std::copy(buf.pixels.begin(), buf.pixels.end(), out.buf_a->data());
-        apply_output_viewport_zoom(out, g_zoom_scale);
-        out.buf_a->present();
         out.current_pixels = std::move(buf.pixels);
         out.active_path = actual_path;
-        log::info("[wallpaper] Committed '{}' ({}x{})", actual_path, out.phys_w, out.phys_h);
+        log::info("[wallpaper] Committed '{}' ({}x{}, mode={})",
+                  actual_path, out.phys_w, out.phys_h, static_cast<int>(out.fit_mode));
     }
 }
 
@@ -819,7 +825,10 @@ int main() {
         static_cast<void>(g_schedule.load(manifests.front()));
     }
 
-    // ── Initial wallpaper ──
+    // ── Initial wallpaper & fit mode from settings ──
+    const auto init_app = tinexus::common::load_appearance_settings();
+    auto current_mode = static_cast<wallpaper::FitMode>(
+        tinexus::common::wallpaper_mode_index(init_app.wallpaper_mode));
     const std::string init_path = [&]() -> std::string {
         if (g_schedule.is_loaded()) {
             auto f = g_schedule.resolve_frame(static_cast<int64_t>(::time(nullptr)));
@@ -828,7 +837,10 @@ int main() {
         return resolve_wallpaper_path_from_settings();
     }();
 
-    for (auto& [_, out] : g_outputs) render_and_commit(out, init_path);
+    for (auto& [_, out] : g_outputs) {
+        out.fit_mode = current_mode;
+        render_and_commit(out, init_path);
+    }
     wl_display_flush(g_display);
 
     // Arm solar timer
@@ -841,7 +853,6 @@ int main() {
 
     std::string current_path    = init_path;
     uint16_t    current_fade_ms = 250;
-    auto        current_mode    = wallpaper::FitMode::Fill;
     g_has_requested_state = !init_path.empty();
     g_last_requested_path = init_path;
     g_last_requested_mode = current_mode;
@@ -906,8 +917,8 @@ int main() {
     wallpaper::WallpaperDBus::instance().init(
         // on_set (SetWallpaper method call)
         [&](const std::string& path, uint8_t mode, bool dynamic, uint16_t fade_ms) {
-            current_mode    = static_cast<wallpaper::FitMode>(mode);
-            current_fade_ms = fade_ms > 0 ? fade_ms : 250;
+            current_mode    = static_cast<wallpaper::FitMode>(std::min<uint8_t>(mode, 4));
+            current_fade_ms = fade_ms;
 
             const std::string target = dynamic && g_schedule.is_loaded()
                 ? ([&]() -> std::string {
@@ -920,7 +931,7 @@ int main() {
             if (!target.empty()) {
                 tinexus::common::write_current_wallpaper_runtime(target);
             }
-            queue_async_transition(target, current_mode, dynamic, current_fade_ms);
+            queue_async_transition(target, current_mode, dynamic, fade_ms);
         },
         // on_status (GetStatus method call)
         [&]() -> wallpaper::WallpaperStatus {
@@ -957,10 +968,16 @@ int main() {
         },
         // on_reload (io.tinexus.shell.Settings ThemeChanged/ConfigChanged signal)
         [&]() {
+            const auto app_st = tinexus::common::load_appearance_settings();
             const std::string resolved = resolve_wallpaper_path_from_settings();
+            const auto next_mode = static_cast<wallpaper::FitMode>(
+                tinexus::common::wallpaper_mode_index(app_st.wallpaper_mode));
+            const bool mode_changed = (next_mode != current_mode);
             current_path = resolved;
-            if (queue_async_transition(resolved, current_mode, false, current_fade_ms)) {
-                log::info("[wallpaper] Settings signal received -> async crossfade to '{}'", resolved);
+            current_mode = next_mode;
+            if (queue_async_transition(resolved, current_mode, false, current_fade_ms, mode_changed)) {
+                log::info("[wallpaper] Settings signal received -> async crossfade to '{}' (mode={})",
+                          resolved, static_cast<int>(current_mode));
             }
         },
         // on_launcher_visibility (io.tinexus.shell.Launcher LauncherVisibilityChanged signal)
@@ -978,7 +995,7 @@ int main() {
 
     // Initial state announcement
     wallpaper::WallpaperDBus::instance().emit_wallpaper_changed(
-        init_path, 0, g_schedule.is_loaded());
+        init_path, static_cast<uint8_t>(current_mode), g_schedule.is_loaded());
 
     const int wayland_fd = wl_display_get_fd(g_display);
 
@@ -992,9 +1009,15 @@ int main() {
     while (g_running) {
         if (g_reload_requested) {
             g_reload_requested = 0;
+            const auto app_st = tinexus::common::load_appearance_settings();
             current_path = resolve_wallpaper_path_from_settings();
-            if (queue_async_transition(current_path, current_mode, false, current_fade_ms)) {
-                log::info("[wallpaper] SIGUSR1 reload → async crossfade '{}'", current_path);
+            const auto next_mode = static_cast<wallpaper::FitMode>(
+                tinexus::common::wallpaper_mode_index(app_st.wallpaper_mode));
+            const bool mode_changed = (next_mode != current_mode);
+            current_mode = next_mode;
+            if (queue_async_transition(current_path, current_mode, false, current_fade_ms, mode_changed)) {
+                log::info("[wallpaper] SIGUSR1 reload → async crossfade '{}' (mode={})",
+                          current_path, static_cast<int>(current_mode));
             }
         }
 

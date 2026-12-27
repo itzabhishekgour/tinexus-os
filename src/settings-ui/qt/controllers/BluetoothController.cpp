@@ -41,6 +41,10 @@ QString iconForBluezClass(const QString& icon, const QString& name) {
 }
 
 QString runBtctl(const QStringList& args, int timeoutMs = 4000, int* exitCode = nullptr) {
+    if (!QDBusConnection::systemBus().isConnected()) {
+        if (exitCode) *exitCode = 126;
+        return {};
+    }
     if (!std::filesystem::exists("/usr/bin/bluetoothctl")) {
         if (exitCode) *exitCode = 127;
         return {};
