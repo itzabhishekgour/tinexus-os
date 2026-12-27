@@ -487,7 +487,9 @@ ApplicationWindow {
                         // Memory & CE Row
                         RowLayout {
                             Layout.fillWidth: true
+                            Layout.fillHeight: false
                             Layout.preferredHeight: 28
+                            Layout.maximumHeight: 28
                             spacing: 6
 
                             Repeater {

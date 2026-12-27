@@ -586,6 +586,64 @@ Item {
                         onActivated: function(idx) {
                             if (root.fcBridge) root.fcBridge.activeFilterIndex = idx
                         }
+                        background: Rectangle {
+                            radius: 6
+                            color: root.pal.inputBg
+                            border.color: filterBox.activeFocus ? root.accent : root.pal.borderHairline
+                            border.width: 1
+                        }
+                        contentItem: Text {
+                            leftPadding: 10
+                            rightPadding: 24
+                            textFormat: Text.PlainText
+                            text: filterBox.displayText
+                            color: root.pal.textPrimary
+                            font.pixelSize: 12
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+                        indicator: Text {
+                            x: filterBox.width - width - 8
+                            y: (filterBox.height - height) / 2
+                            text: "▾"
+                            color: root.pal.textSecondary
+                            font.pixelSize: 11
+                        }
+                        popup: Popup {
+                            y: -height - 4
+                            width: filterBox.width
+                            implicitHeight: contentItem.implicitHeight + 8
+                            padding: 4
+                            background: Rectangle {
+                                radius: 8
+                                color: root.pal.bgCard
+                                border.color: root.pal.borderHairline
+                                border.width: 1
+                            }
+                            contentItem: ListView {
+                                clip: true
+                                implicitHeight: contentHeight
+                                model: filterBox.popup.visible ? filterBox.delegateModel : null
+                                currentIndex: filterBox.highlightedIndex
+                            }
+                        }
+                        delegate: ItemDelegate {
+                            width: filterBox.width - 8
+                            height: 28
+                            highlighted: filterBox.highlightedIndex === index
+                            contentItem: Text {
+                                textFormat: Text.PlainText
+                                text: modelData.label
+                                color: root.pal.textPrimary
+                                font.pixelSize: 12
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                            background: Rectangle {
+                                radius: 5
+                                color: highlighted ? root.acc.selected_tint : "transparent"
+                            }
+                        }
                     }
 
                     Text {
