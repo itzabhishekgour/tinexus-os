@@ -119,9 +119,15 @@ void DesktopMenuOverlay::openMenu(QObject* ownerWindow,
                                   const QColor& accentBtnText) {
     if (!m_window) return;
 
+    QPointer<QObject> prevOwner = m_ownerWindow;
     ++m_openGeneration;
     m_isOpen = true;
     m_ownerWindow = ownerWindow;
+    if (prevOwner && prevOwner != ownerWindow) {
+        m_switchingOwner = true;
+        prevOwner->setProperty("contextMenuVisible", false);
+        m_switchingOwner = false;
+    }
 
     if (m_blurClient) {
         m_blurClient->refreshBlurState();
@@ -144,7 +150,7 @@ void DesktopMenuOverlay::openMenu(QObject* ownerWindow,
 }
 
 void DesktopMenuOverlay::closeMenu() {
-    if (!m_window) return;
+    if (!m_window || m_switchingOwner) return;
     if (!m_isOpen && !m_window->isVisible()) return;
 
     m_isOpen = false;

@@ -708,7 +708,7 @@ Window {
                                 if (typeof bridge !== "undefined" && bridge.platformSupportsSystemDrag()) {
                                     dragArmed = false;
                                     desktopWin.itemDragging = false;
-                                    desktopWin.startItemDrag(desktopTile.itemPath, mouse.modifiers, tileMouse, pressWinX, pressWinY);
+                                    desktopWin.startItemDrag(desktopTile.itemPath, mouse.modifiers, desktopWin, pressWinX, pressWinY);
                                     return;
                                 }
                                 dragMoved = true;
@@ -768,7 +768,7 @@ Window {
                         onClicked: function(mouse) {
                             if (dragMoved) { dragMoved = false; return; }
                             desktopWin.contextMenuVisible = false;
-                            if (typeof bridge !== "undefined") {
+                            if (mouse.button === Qt.LeftButton && typeof bridge !== "undefined") {
                                 if (mouse.modifiers & Qt.ControlModifier) bridge.toggleSelectItem(desktopTile.itemPath);
                                 else if (mouse.modifiers & Qt.ShiftModifier) bridge.selectRange(desktopTile.itemPath);
                                 else if (wasMultiOnPress) bridge.selectItem(desktopTile.itemPath);
@@ -1456,7 +1456,33 @@ Window {
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: desktopWin.openWithShowAll = !desktopWin.openWithShowAll }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            desktopWin.openWithShowAll = !desktopWin.openWithShowAll;
+                            if (!desktopWin.openWithShowAll) {
+                                var found = false;
+                                for (var ri = 0; ri < desktopWin.openWithRecommended.length; ++ri) {
+                                    var rec = desktopWin.openWithRecommended[ri];
+                                    if (rec && rec.exec === desktopWin.openWithSelectedExec &&
+                                        (rec.desktopFile || "") === desktopWin.openWithSelectedDesktop) {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                                if (!found) {
+                                    if (desktopWin.openWithRecommended.length > 0) {
+                                        desktopWin.openWithSelectedExec = desktopWin.openWithRecommended[0].exec || "";
+                                        desktopWin.openWithSelectedDesktop = desktopWin.openWithRecommended[0].desktopFile || "";
+                                    } else {
+                                        desktopWin.openWithSelectedExec = "";
+                                        desktopWin.openWithSelectedDesktop = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Item { Layout.fillWidth: true }
                 Item {

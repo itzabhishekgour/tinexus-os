@@ -655,6 +655,20 @@ void PersonalizationController::goPickerUp() {
 
 void PersonalizationController::selectPickerFile(const QString& path) {
     if (path.isEmpty() || !QFileInfo::exists(path)) return;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    if (!reader.canRead()) {
+        emit toastRequested(QStringLiteral("Cannot decode selected image file."), true);
+        return;
+    }
+    const QSize imgSize = reader.size();
+    if (imgSize.isValid() && imgSize.width() > 0 && imgSize.height() > 0) {
+        reader.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
+    }
+    if (reader.read().isNull()) {
+        emit toastRequested(QStringLiteral("Cannot decode selected image file."), true);
+        return;
+    }
     m_wallpaperPickerOpen = false;
     emit wallpaperPickerChanged();
     importAndSelectWallpaper(QUrl::fromLocalFile(path));

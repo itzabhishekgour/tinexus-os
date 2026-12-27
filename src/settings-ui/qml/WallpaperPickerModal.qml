@@ -19,6 +19,7 @@ BaseModal {
     property string selectedPath: ""
     property string selectedName: ""
     property bool selectedBroken: false
+    property bool selectedReady: false
 
     open: isOpen
     z: 205
@@ -34,6 +35,7 @@ BaseModal {
             selectedPath = ""
             selectedName = ""
             selectedBroken = false
+            selectedReady = false
         }
     }
 
@@ -43,6 +45,7 @@ BaseModal {
             selectedPath = ""
             selectedName = ""
             selectedBroken = false
+            selectedReady = false
         }
     }
 
@@ -356,6 +359,12 @@ BaseModal {
                                                 asynchronous: true
                                                 cache: true
                                                 visible: status !== Image.Error
+                                                onStatusChanged: {
+                                                    if (isSel && !isDir) {
+                                                        root.selectedBroken = (status === Image.Error)
+                                                        root.selectedReady = (status === Image.Ready)
+                                                    }
+                                                }
                                             }
 
                                             Rectangle {
@@ -409,10 +418,11 @@ BaseModal {
                                             root.selectedPath = modelData.path
                                             root.selectedName = modelData.name
                                             root.selectedBroken = (pickerThumb.status === Image.Error)
+                                            root.selectedReady = (pickerThumb.status === Image.Ready)
                                         }
                                     }
                                     onDoubleClicked: {
-                                        if (!isDir && pickerThumb.status !== Image.Error && typeof bridge !== "undefined") {
+                                        if (!isDir && pickerThumb.status === Image.Ready && typeof bridge !== "undefined") {
                                             bridge.selectPickerFile(modelData.path)
                                         }
                                     }
@@ -474,10 +484,10 @@ BaseModal {
                     TinexusButton {
                         text: "Set Wallpaper"
                         primary: true
-                        enabled: root.selectedPath.length > 0 && !root.selectedBroken
+                        enabled: root.selectedPath.length > 0 && root.selectedReady && !root.selectedBroken
                         opacity: enabled ? 1.0 : 0.45
                         onClicked: {
-                            if (typeof bridge !== "undefined" && root.selectedPath.length > 0 && !root.selectedBroken) {
+                            if (typeof bridge !== "undefined" && root.selectedPath.length > 0 && root.selectedReady && !root.selectedBroken) {
                                 bridge.selectPickerFile(root.selectedPath)
                             }
                         }

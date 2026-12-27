@@ -542,9 +542,14 @@ ScrollView {
                                 visible: status !== Image.Error
                             }
 
+                            readonly property bool tileReady: tileThumbImg.status === Image.Ready &&
+                                                            (!wallpaperTile.isDynPair || !splitCanvas.lightBroken)
+                            readonly property bool tileBroken: tileThumbImg.status === Image.Error ||
+                                                             (wallpaperTile.isDynPair && splitCanvas.lightBroken)
+
                             Rectangle {
                                 anchors.fill: parent
-                                visible: tileThumbImg.status === Image.Error
+                                visible: wallpaperTile.tileBroken
                                 color: root.isDark ? "#2A1B1E" : "#FBEAEA"
 
                                 Column {
@@ -572,16 +577,25 @@ ScrollView {
                             Canvas {
                                 id: splitCanvas
                                 anchors.fill: parent
-                                visible: wallpaperTile.isDynPair
+                                visible: wallpaperTile.isDynPair && !lightBroken
                                 readonly property string lightUrl: wallpaperTile.isDynPair ? root.fileUrlFromPath(modelData.lightPath) : ""
+                                property bool lightBroken: false
 
                                 function reloadLight() {
+                                    lightBroken = false
                                     if (lightUrl.length > 0) loadImage(lightUrl)
                                 }
 
                                 Component.onCompleted: reloadLight()
                                 onLightUrlChanged: reloadLight()
-                                onImageLoaded: requestPaint()
+                                onImageLoaded: {
+                                    if (lightUrl.length > 0 && !isImageLoaded(lightUrl)) {
+                                        lightBroken = true
+                                    } else {
+                                        lightBroken = false
+                                        requestPaint()
+                                    }
+                                }
                                 onWidthChanged: if (width > 0) requestPaint()
                                 onHeightChanged: if (height > 0) requestPaint()
 
@@ -665,9 +679,9 @@ ScrollView {
 
                             MouseArea {
                                 anchors.fill: parent
-                                cursorShape: tileThumbImg.status === Image.Error ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                cursorShape: wallpaperTile.tileReady ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: {
-                                    if (tileThumbImg.status !== Image.Error && typeof bridge !== "undefined") {
+                                    if (wallpaperTile.tileReady && typeof bridge !== "undefined") {
                                         bridge.setSelectedWallpaperIndex(index)
                                     }
                                 }

@@ -53,6 +53,7 @@ private:
     QPointer<QQuickWindow> m_window;
     QPointer<QObject> m_ownerWindow;
     bool m_isOpen{false};
+    bool m_switchingOwner{false};
     uint64_t m_openGeneration{0};
 };
 

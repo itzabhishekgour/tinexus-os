@@ -25,11 +25,7 @@ Window {
     property bool hadFocusThisOpen: false
 
     onMenuOpenChanged: {
-        if (menuOpen) {
-            hadFocusThisOpen = false;
-        } else {
-            hadFocusThisOpen = false;
-        }
+        hadFocusThisOpen = menuOpen && menuWin.active;
     }
 
     onActiveChanged: {

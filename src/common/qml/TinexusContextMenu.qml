@@ -342,24 +342,24 @@ Item {
                     anchors.centerIn: parent
                     active: row.entry && Boolean(row.entry.icon) && root.iconDelegate !== null
                     sourceComponent: root.iconDelegate
-                    onLoaded: {
-                        if (item && row.entry) {
-                            item.iconName = row.entry.icon || "";
-                            item.iconColor = (row.isDanger || row.isPositive)
-                                ? row.fgColor
-                                : (row.isChecked ? root.accentColor : root.pal.textSecondary);
-                            item.iconSize = 14;
-                        }
+                    function syncIconProps() {
+                        if (!item || !row.entry) return;
+                        item.iconName = row.entry.icon || "";
+                        item.iconColor = (row.isDanger || row.isPositive)
+                            ? row.fgColor
+                            : (row.isChecked ? root.accentColor : root.pal.textSecondary);
+                        item.iconSize = 14;
                     }
+                    onLoaded: syncIconProps()
                     Connections {
                         target: row
-                        function onFgColorChanged() {
-                            if (iconLoader.item && row.entry) {
-                                iconLoader.item.iconColor = (row.isDanger || row.isPositive)
-                                    ? row.fgColor
-                                    : (row.isChecked ? root.accentColor : root.pal.textSecondary);
-                            }
-                        }
+                        function onFgColorChanged() { iconLoader.syncIconProps(); }
+                        function onIsCheckedChanged() { iconLoader.syncIconProps(); }
+                        function onEntryChanged() { iconLoader.syncIconProps(); }
+                    }
+                    Connections {
+                        target: root
+                        function onAccentColorChanged() { iconLoader.syncIconProps(); }
                     }
                 }
 
