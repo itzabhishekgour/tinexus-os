@@ -157,9 +157,14 @@ Item {
             }
             const tgt = appWin.contextMenuTarget;
             switch (itemId) {
-            case "newFolder": appWin.newFolderDialogVisible = true; break;
-            case "newFile": if (bridge.createNewFile("Untitled.txt")) bridge.beginInlineRename(bridge.selectedPath); break;
-            case "paste": bridge.pasteItem(); break;
+            case "newFolder":
+                appWin.newFolderTargetDir = tgt;
+                appWin.newFolderDialogVisible = true;
+                break;
+            case "newFile":
+                if (bridge.createNewFileIn(tgt, "Untitled.txt")) bridge.beginInlineRename(bridge.selectedPath);
+                break;
+            case "paste": bridge.pasteItem(tgt); break;
             case "pasteInto": bridge.pasteItem(tgt); break;
             case "undo": bridge.undoLastAction(); break;
             case "emptyTrash": appWin.requestEmptyTrash(); break;

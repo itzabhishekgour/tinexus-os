@@ -75,6 +75,7 @@ Window {
 
     // Modal dialog states
     property bool newFolderDialogVisible: false
+    property string newFolderTargetDir: ""
     property bool renameDialogVisible: false
     property string renameTarget: ""
     property bool quickLookVisible: false
@@ -142,6 +143,11 @@ Window {
         rootWindow.confirmDestroyBody = "All " + count + " selected items will be permanently removed from disk. This action cannot be undone.";
         rootWindow.confirmDestroyButtonLabel = "Delete Permanently";
         rootWindow.confirmDestroyVisible = true;
+    }
+
+    function fileUrl(path) {
+        if (!path || path === "") return "";
+        return "file://" + String(path).split("/").map(function(seg) { return encodeURIComponent(seg); }).join("/");
     }
 
     function escapeHtml(str) {
@@ -412,6 +418,7 @@ Window {
     // Search & Address Shortcuts: Ctrl+F (Search), Ctrl+L (Address bar), Escape (Cancel search/edit)
     Shortcut {
         sequence: "Ctrl+F"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             rootWindow.closeAllToolbarPopups();
             if (toolbarBar.compactSearchMode) {
@@ -424,6 +431,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+L"
+        enabled: !rootWindow.isModalOpen
         onActivated: {
             rootWindow.addressBarEditMode = true;
             toolbarBar.addressInput.text = typeof bridge !== "undefined" ? bridge.currentPath : "/";
@@ -469,21 +477,21 @@ Window {
         }
     }
 
-    Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 0 }
-    Shortcut { sequence: "Ctrl+2"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 1 }
-    Shortcut { sequence: "Ctrl+3"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 2 }
-    Shortcut { sequence: "Ctrl+4"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 3 }
-    Shortcut { sequence: "Ctrl+Shift+N"; enabled: !rootWindow.isInputFocused; onActivated: rootWindow.newFolderDialogVisible = true }
-    Shortcut { sequence: "F5"; enabled: !rootWindow.isInputFocused; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
+    Shortcut { sequence: "Ctrl+1"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 0 }
+    Shortcut { sequence: "Ctrl+2"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 1 }
+    Shortcut { sequence: "Ctrl+3"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 2 }
+    Shortcut { sequence: "Ctrl+4"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.currentViewMode = 3 }
+    Shortcut { sequence: "Ctrl+Shift+N"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: { rootWindow.newFolderTargetDir = ""; rootWindow.newFolderDialogVisible = true; } }
+    Shortcut { sequence: "F5"; enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen; onActivated: if (typeof bridge !== "undefined") bridge.refresh() }
     Shortcut {
         sequence: "Alt+Return"
-        enabled: !rootWindow.isInputFocused && typeof bridge !== "undefined" && bridge.selectedCount === 1
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen && typeof bridge !== "undefined" && bridge.selectedCount === 1
         onActivated: rootWindow.openGetInfo("")
     }
 
     Shortcut {
         sequence: "Ctrl+I"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.togglePreview();
@@ -493,7 +501,7 @@ Window {
 
     Shortcut {
         sequence: "Space"
-        enabled: !rootWindow.isInputFocused && !rootWindow.newFolderDialogVisible && !rootWindow.renameDialogVisible && !rootWindow.getInfoVisible && rootWindow.typeJumpBuffer === ""
+        enabled: !rootWindow.isInputFocused && (!rootWindow.isModalOpen || rootWindow.quickLookVisible) && rootWindow.typeJumpBuffer === ""
         onActivated: {
             if (rootWindow.quickLookVisible) {
                 rootWindow.quickLookVisible = false;
@@ -505,7 +513,7 @@ Window {
 
     Shortcut {
         sequence: "Ctrl+H"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.toggleHiddenFiles();
@@ -516,7 +524,7 @@ Window {
     // Multi-Tab Shortcuts: Multi-Tab Navigation + New Window
     Shortcut {
         sequence: "Ctrl+N"
-        enabled: !rootWindow.isInputFocused
+        enabled: !rootWindow.isInputFocused && !rootWindow.isModalOpen
         onActivated: {
             if (typeof bridge !== "undefined") {
                 bridge.openNewWindow(bridge.currentPath);

@@ -262,8 +262,8 @@ ColumnLayout {
                         appWin.toolbarSearchInput.text = "";
                         appWin.toolbarSearchInput.focus = false;
                         if (typeof bridge !== "undefined") {
-                            bridge.resetSearchFilters();
                             bridge.clearSearch();
+                            bridge.resetSearchFilters();
                         }
                     }
                 }

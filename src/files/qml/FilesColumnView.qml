@@ -89,6 +89,7 @@ RowLayout {
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
                                 appWin.closeAllToolbarPopups();
+                                if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                 if (mouse.button === Qt.RightButton) {
                                     appWin.contextMenuTarget = colData.path ? colData.path : (typeof bridge !== "undefined" ? bridge.currentPath : "");
                                     appWin.contextMenuIsDir = true;
@@ -207,22 +208,19 @@ RowLayout {
 
                                 onPressed: function(mouse) {
                                     appWin.closeAllToolbarPopups();
+                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.LeftButton) {
                                         if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) &&
                                             typeof bridge !== "undefined") {
-                                            if (bridge.isSelected(modelData.path) && bridge.selectedCount > 1) {
-                                                wasMultiOnPress = true;
-                                            } else {
-                                                wasMultiOnPress = false;
-                                                bridge.selectColumnItem(colIdx, index);
-                                            }
+                                            wasMultiOnPress = (bridge.isSelected(modelData.path) && bridge.selectedCount > 1);
+                                        } else {
+                                            wasMultiOnPress = false;
                                         }
+                                        // Do NOT call selectColumnItem() in onPressed (rebuilds columnsData
+                                        // and destroys this MouseArea mid-gesture) (H-5).
                                         pressX = mouse.x;
                                         pressY = mouse.y;
                                         dragArmed = true;
-                                    } else if (mouse.button === Qt.RightButton &&
-                                               typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
-                                        bridge.selectItem(modelData.path);
                                     }
                                 }
 
@@ -240,10 +238,11 @@ RowLayout {
 
                                 onClicked: function(mouse) {
                                     appWin.closeAllToolbarPopups();
+                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
                                         var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                                         if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
-                                            bridge.selectItem(modelData.path);
+                                            bridge.selectColumnItem(colIdx, index);
                                         }
                                         appWin.contextMenuTarget = modelData.path;
                                         appWin.contextMenuIsDir = modelData.isDir;
@@ -257,7 +256,7 @@ RowLayout {
                                                 bridge.toggleSelectItem(modelData.path);
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
                                                 bridge.selectRange(modelData.path);
-                                            } else if (wasMultiOnPress) {
+                                            } else {
                                                 bridge.selectColumnItem(colIdx, index);
                                             }
                                         }

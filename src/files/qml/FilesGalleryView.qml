@@ -37,8 +37,10 @@ ColumnLayout {
             width: Math.max(120, parent.width - 48)
             height: Math.max(120, parent.height - 64)
             fillMode: Image.PreserveAspectFit
-            source: (parent.details && parent.details.iconKind === "image") ? ("file://" + parent.details.path) : ""
-            visible: parent.details && parent.details.iconKind === "image"
+            source: (parent.details && parent.details.iconKind === "image" && parent.details.path)
+                    ? appWin.fileUrl(parent.details.path)
+                    : ""
+            visible: parent.details && parent.details.iconKind === "image" && status !== Image.Error
             asynchronous: true
             cache: true
         }
@@ -70,7 +72,14 @@ ColumnLayout {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: parent.parent.details ? (parent.parent.details.kind + " • " + parent.parent.details.sizeStr) : ""
+                text: {
+                    var d = parent.parent.details;
+                    if (!d) return "";
+                    var parts = [];
+                    if (d.kind) parts.push(d.kind);
+                    if (d.sizeStr) parts.push(d.sizeStr);
+                    return parts.join(" • ");
+                }
                 color: appWin.textSecondary
                 font.pixelSize: 12
             }
