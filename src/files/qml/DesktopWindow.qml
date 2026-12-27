@@ -35,7 +35,7 @@ Window {
     readonly property color borderSubtle: pal.borderHairline
     readonly property color hoverBg: pal.hoverFill
     readonly property color pressBg: pal.pressedFill
-    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.30)
+    readonly property color selectedBg: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.18)
     readonly property color errorColor: pal.error
     readonly property color successColor: pal.success
 
@@ -568,8 +568,8 @@ Window {
                            : (isSelected ? desktopWin.selectedBg : (tileMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"))
                     border.color: tileDrop.activeDragHover
                                   ? (tileDrop.dropAllowed ? desktopWin.accentColor : "#FF453A")
-                                  : (isSelected ? desktopWin.accentColor : "transparent")
-                    border.width: (tileDrop.activeDragHover || isSelected) ? 1.5 : 0
+                                  : (isSelected ? Qt.rgba(desktopWin.accentColor.r, desktopWin.accentColor.g, desktopWin.accentColor.b, 0.55) : "transparent")
+                    border.width: tileDrop.activeDragHover ? 1.5 : (isSelected ? 1 : 0)
 
                     FolderDropTarget {
                         id: tileDrop
