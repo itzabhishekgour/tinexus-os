@@ -222,6 +222,28 @@ target_link_libraries(test_files_desktop PRIVATE
 set_target_properties(test_files_desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test_files_desktop COMMAND test_files_desktop)
 
+# ── Data-Loss Regression Suite: C-1..C-7, H-1, H-2, H-3, H-4, H-18 ───────────
+add_executable(test-files-dataloss-fixes
+    test_files_dataloss_fixes.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-dataloss-fixes PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_COMMON_QML_DIR="${CMAKE_SOURCE_DIR}/src/common/qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-dataloss-fixes PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-dataloss-fixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-dataloss-fixes COMMAND test-files-dataloss-fixes)
+
 # ── Search Filters & Batch Ops Suite: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
 add_executable(test-files-features
     test_files_features.cpp
