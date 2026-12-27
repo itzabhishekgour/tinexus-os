@@ -1284,10 +1284,12 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
         ${CMAKE_SOURCE_DIR}/src/photos
         ${CMAKE_SOURCE_DIR}/src/terminal
         ${CMAKE_SOURCE_DIR}/src/terminal/include
+        ${CMAKE_SOURCE_DIR}/src/files/include
         ${CMAKE_SOURCE_DIR}/src/shell
         ${CMAKE_SOURCE_DIR}/src/common/include
     )
     target_link_libraries(unit_test_qt_app_fixes PRIVATE
+        tinexus_files_core
         tinexus_common
         tinexus_warnings
         tinexus_sanitizers
