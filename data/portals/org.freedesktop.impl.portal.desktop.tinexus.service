@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.tinexus
+Exec=/usr/bin/tinexus-portal-chooser

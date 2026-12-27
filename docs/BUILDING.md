@@ -24,7 +24,7 @@ sudo apt-get install -y --no-install-recommends \
   libxcb1-dev libxcb-composite0-dev libxcb-ewmh-dev libxcb-icccm4-dev \
   libxcb-errors-dev libxcb-res0-dev libxcb-xfixes0-dev \
   libsystemd-dev libsqlite3-dev libssl-dev libpam0g-dev libcurl4-openssl-dev \
-  qt6-base-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-dev \
+  qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-wayland-dev qt6-svg-dev \
   qt6-wayland-private-dev qml6-module-qtquick-shapes qml6-module-qtquick-effects \
   layer-shell-qt liblayershellqtinterface-dev \
   libpolkit-qt6-1-dev libvterm-dev

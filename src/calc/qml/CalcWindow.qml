@@ -9,17 +9,38 @@ ApplicationWindow {
     visible: true
     readonly property bool isSci: typeof bridge !== "undefined" && bridge.scientificMode
     readonly property bool isHistoryOpen: typeof bridge !== "undefined" && bridge.historyOpen
-    readonly property int baseWidth: (isSci ? 560 : 356) + (isHistoryOpen ? 236 : 0)
-    width: baseWidth
+    property bool _prevSci: false
+    property bool _prevTape: false
+    property bool _ready: false
+    width: 400
     height: 530
-    minimumWidth: isSci ? 520 : 330
+    minimumWidth: (isSci ? 560 : 384) + (isHistoryOpen ? 236 : 0)
     minimumHeight: 480
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
     title: "Tinexus Calculator"
 
-    Behavior on width {
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    function syncWidthForModeChange() {
+        const sciDelta = (isSci === _prevSci) ? 0 : (isSci ? 196 : -196)
+        const tapeDelta = (isHistoryOpen === _prevTape) ? 0 : (isHistoryOpen ? 236 : -236)
+        _prevSci = isSci
+        _prevTape = isHistoryOpen
+        if (!_ready) return
+        // Never fight the compositor while maximized or fullscreen
+        if (visibility !== Window.Windowed) return
+        const nextW = width + sciDelta + tapeDelta
+        width = Math.max(minimumWidth, nextW)
+    }
+
+    onIsSciChanged: syncWidthForModeChange()
+    onIsHistoryOpenChanged: syncWidthForModeChange()
+    Component.onCompleted: {
+        _prevSci = isSci
+        _prevTape = isHistoryOpen
+        _ready = true
+        if (visibility === Window.Windowed && width < minimumWidth) {
+            width = minimumWidth
+        }
     }
 
     readonly property bool isDark: (typeof bridge === "undefined" || bridge.darkMode)
@@ -91,6 +112,7 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Ctrl+C"; onActivated: if (typeof bridge !== "undefined") bridge.copyResult() }
+    Shortcut { sequence: "Ctrl+V"; onActivated: if (typeof bridge !== "undefined") bridge.pasteFromClipboard() }
     Shortcut { sequence: "Ctrl+M"; onActivated: if (typeof bridge !== "undefined") bridge.toggleScientificMode() }
 
     Item {
@@ -101,7 +123,7 @@ ApplicationWindow {
 
         Keys.onPressed: (event) => {
             if (typeof bridge === "undefined") return
-            if (event.modifiers & Qt.ControlModifier) return
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
 
             switch (event.key) {
             case Qt.Key_Return:
@@ -184,39 +206,47 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 42
-                    color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
+                    color: rootWindow.pal.ssdTitleBg
 
                     MouseArea {
                         anchors.fill: parent
                         onPressed: rootWindow.startSystemMove()
+                        onDoubleClicked: {
+                            if (rootWindow.visibility === Window.Maximized) rootWindow.showNormal()
+                            else rootWindow.showMaximized()
+                        }
                     }
 
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 8
+                        anchors.rightMargin: 14
+                        spacing: 6
 
                         Image {
-                            width: 18
-                            height: 18
+                            Layout.preferredWidth: 18
+                            Layout.preferredHeight: 18
                             fillMode: Image.PreserveAspectFit
-                            source: "image://tinexus/accessories-calculator"
-                            sourceSize: Qt.size(18, 18)
+                            source: "image://tinexus/tinexus-calc"
+                            sourceSize: Qt.size(Math.round(18 * Screen.devicePixelRatio), Math.round(18 * Screen.devicePixelRatio))
                         }
 
                         Text {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             text: "Calculator"
                             color: rootWindow.pal.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: Font.DemiBold
+                            elide: Text.ElideRight
                         }
 
                         // Standard / Scientific Switcher
                         Rectangle {
-                            height: 24
-                            width: modeRow.implicitWidth + 6
+                            Layout.preferredHeight: 24
+                            Layout.preferredWidth: modeRow.implicitWidth + 8
+                            Layout.minimumWidth: modeRow.implicitWidth + 8
                             radius: 7
                             color: rootWindow.pal.bgCard
                             border.color: rootWindow.pal.borderHairline
@@ -266,8 +296,9 @@ ApplicationWindow {
                         // DEG / RAD Pill (Scientific Mode)
                         Rectangle {
                             visible: rootWindow.isSci
-                            height: 22
-                            width: degTxt.implicitWidth + 12
+                            Layout.preferredHeight: 22
+                            Layout.preferredWidth: degTxt.implicitWidth + 12
+                            Layout.minimumWidth: degTxt.implicitWidth + 12
                             radius: 6
                             color: rootWindow.acc.selected_tint
                             border.color: rootWindow.acc.primary
@@ -290,12 +321,11 @@ ApplicationWindow {
                             }
                         }
 
-                        Item { Layout.fillWidth: true }
-
                         // History Drawer Toggle
                         Rectangle {
-                            height: 24
-                            width: histBtnTxt.implicitWidth + 14
+                            Layout.preferredHeight: 24
+                            Layout.preferredWidth: histBtnTxt.implicitWidth + 14
+                            Layout.minimumWidth: histBtnTxt.implicitWidth + 14
                             radius: 6
                             color: rootWindow.isHistoryOpen
                                 ? rootWindow.acc.selected_tint
@@ -326,7 +356,38 @@ ApplicationWindow {
                             }
                         }
 
+                        // About Button
+                        Rectangle {
+                            Layout.preferredHeight: 24
+                            Layout.preferredWidth: 24
+                            Layout.minimumWidth: 24
+                            radius: 6
+                            color: aboutBtnMouse.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                            border.color: rootWindow.pal.borderHairline
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "i"
+                                color: rootWindow.pal.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                id: aboutBtnMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: calcAboutWin.present()
+                            }
+                        }
+
                         WindowControls {
+                            objectName: "calcWindowControls"
+                            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                            Layout.preferredWidth: implicitWidth
+                            Layout.minimumWidth: implicitWidth
+                            Layout.rightMargin: 2
                             targetWindow: rootWindow
                             isDark: rootWindow.isDark
                             accentIndex: (typeof bridge !== "undefined") ? bridge.accentIndex : 0
@@ -406,6 +467,7 @@ ApplicationWindow {
                                     Text {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText
                                         text: typeof bridge !== "undefined" ? bridge.expression : ""
                                         color: rootWindow.pal.textSecondary
                                         font.family: "Inter"
@@ -418,6 +480,7 @@ ApplicationWindow {
                                 Text {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
+                                    textFormat: Text.PlainText
                                     text: typeof bridge !== "undefined" ? bridge.result : "0"
                                     color: (typeof bridge !== "undefined" && bridge.errorText.length > 0)
                                         ? rootWindow.pal.error
@@ -448,6 +511,62 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     font.features: ({ "tnum": 1 })
                                     elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        // Memory & CE Row
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: false
+                            Layout.preferredHeight: 28
+                            Layout.maximumHeight: 28
+                            spacing: 6
+
+                            Repeater {
+                                model: [
+                                    { label: "MC", act: "mc" },
+                                    { label: "MR", act: "mr" },
+                                    { label: "MS", act: "ms" },
+                                    { label: "M+", act: "mplus" },
+                                    { label: "M−", act: "mminus" },
+                                    { label: "CE", act: "ce" }
+                                ]
+                                delegate: Rectangle {
+                                    readonly property bool memLit: (modelData.act === "mc" || modelData.act === "mr") && typeof bridge !== "undefined" && bridge.hasMemory
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 6
+                                    color: memKeyMa.pressed
+                                           ? rootWindow.pal.pressedFill
+                                           : (memLit ? rootWindow.acc.selected_tint : (memKeyMa.containsMouse ? rootWindow.pal.hoverFill : rootWindow.pal.bgCard))
+                                    border.color: memLit ? rootWindow.acc.primary : rootWindow.pal.borderHairline
+                                    border.width: 1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: memLit ? rootWindow.acc.primary : rootWindow.pal.textSecondary
+                                        font.family: "Inter"
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+
+                                    MouseArea {
+                                        id: memKeyMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (typeof bridge === "undefined") return
+                                            if (modelData.act === "mc") bridge.memoryClear()
+                                            else if (modelData.act === "mr") bridge.memoryRecall()
+                                            else if (modelData.act === "ms") bridge.memoryStore()
+                                            else if (modelData.act === "mplus") bridge.memoryAdd()
+                                            else if (modelData.act === "mminus") bridge.memorySubtract()
+                                            else if (modelData.act === "ce") bridge.clearEntry()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -582,6 +701,7 @@ ApplicationWindow {
 
                             ListView {
                                 id: histList
+                                visible: typeof bridge !== "undefined" && bridge.history.length > 0
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 spacing: 6
@@ -649,6 +769,24 @@ ApplicationWindow {
                     }
                 }
             }
+
+            WindowResizeEdges {
+                targetWindow: rootWindow
+                edgeSize: 5
+            }
         }
+    }
+
+    TinexusAboutWindow {
+        id: calcAboutWin
+        appWin: rootWindow
+        appName: "Tinexus Calculator"
+        appIcon: "tinexus-calc"
+        appVersion: (typeof bridge !== "undefined" && bridge) ? bridge.appVersion : "0.1.0"
+        appDescription: "Standard and scientific calculator for Tinexus OS."
+        appLicense: "GPL-2.0-or-later"
+        isDark: rootWindow.isDark
+        accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+        whatsNewGroups: (typeof bridge !== "undefined" && bridge && bridge.whatsNewEntries) ? bridge.whatsNewEntries : []
     }
 }

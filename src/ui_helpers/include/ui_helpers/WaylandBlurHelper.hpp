@@ -15,12 +15,7 @@
 #include <QtQuick/QQuickWindow>
 #include <cstring>
 
-#if __has_include(<qpa/qplatformnativeinterface.h>)
 #include <qpa/qplatformnativeinterface.h>
-#define TINEXUS_HAS_QPA_NATIVE 1
-#else
-#define TINEXUS_HAS_QPA_NATIVE 0
-#endif
 
 extern "C" {
 #include <wayland-client.h>
@@ -134,15 +129,11 @@ struct WaylandBlurHelper {
 
     void applyToWindow(QQuickWindow* window, bool enable, const QRegion& region) {
         struct wl_surface* surf = nullptr;
-#if TINEXUS_HAS_QPA_NATIVE
         if (window && QGuiApplication::platformNativeInterface()) {
             surf = static_cast<struct wl_surface*>(
                 QGuiApplication::platformNativeInterface()->nativeResourceForWindow(
                     QByteArrayLiteral("surface"), window));
         }
-#else
-        Q_UNUSED(window);
-#endif
         apply(surf, enable, region);
     }
 };

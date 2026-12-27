@@ -8,6 +8,7 @@ import "../../common/qml"
 BaseModal {
     id: root
     readonly property bool isOpen: (typeof bridge !== "undefined") ? bridge.wallpaperPickerOpen : false
+    readonly property bool hasSharedChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0 && sharedChooserLoader.status !== Loader.Error)
 
     function fileUrlFromPath(p) {
         if (!p || String(p).length === 0) return ""
@@ -21,7 +22,8 @@ BaseModal {
     property bool selectedBroken: false
     property bool selectedReady: false
 
-    open: isOpen
+    open: isOpen && !hasSharedChooser
+    closeOnBackdropClick: false
     z: 205
     scrimOpacity: 0.48
     cardWidth: Math.min(width - 48, 640)
@@ -36,6 +38,29 @@ BaseModal {
             selectedName = ""
             selectedBroken = false
             selectedReady = false
+        } else if (hasSharedChooser && typeof chooserBridge !== "undefined" && chooserBridge) {
+            const startDir = (typeof bridge !== "undefined" && bridge.pickerCurrentDir) ? bridge.pickerCurrentDir : ""
+            chooserBridge.configureOpen(
+                "Choose Wallpaper",
+                startDir,
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)",
+                false)
+            chooserBridge.viewMode = "grid"
+        }
+    }
+
+    Connections {
+        target: (typeof chooserBridge !== "undefined" && chooserBridge) ? chooserBridge : null
+        function onAccepted(paths) {
+            if (!root.isOpen) return
+            if (paths && paths.length > 0 && typeof bridge !== "undefined") {
+                bridge.selectPickerFile(paths[0])
+            }
+        }
+        function onCancelled() {
+            if (root.isOpen && typeof bridge !== "undefined") {
+                bridge.closeWallpaperPicker()
+            }
         }
     }
 
@@ -49,7 +74,25 @@ BaseModal {
         }
     }
 
+    // Shared separate modal PortalChooserWindow (falls back to legacy layout below if load fails)
+    Loader {
+        id: sharedChooserLoader
+        active: typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0
+        source: active ? tinexusChooserQmlUrl : ""
+        onLoaded: {
+            if (item) {
+                item.ownerWindow = Qt.binding(function() { return root.Window.window })
+                item.fcBridge = chooserBridge
+                item.modalEnabled = true
+                item.isDark = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.darkMode : true })
+                item.accentIndex = Qt.binding(function() { return typeof bridge !== "undefined" ? bridge.accentIndex : 0 })
+                item.visible = Qt.binding(function() { return root.isOpen && root.hasSharedChooser })
+            }
+        }
+    }
+
     ColumnLayout {
+        visible: !root.hasSharedChooser || sharedChooserLoader.status !== Loader.Ready
         anchors.fill: parent
         spacing: 0
 

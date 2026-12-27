@@ -368,7 +368,7 @@ EOF_PIN
             qml6-module-qtquick-effects qml6-module-qtquick-shapes \
             qt6-svg-plugins qt6-image-formats-plugins \
             qtwayland5 qt5ct \
-            foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji fontconfig \
+            foot fonts-inter fonts-jetbrains-mono fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fontconfig \
             papirus-icon-theme librsvg2-common gtk-update-icon-cache \
             libpam-runtime libpam-modules sddm \
             isc-dhcp-client procps libcap2-bin \
@@ -407,7 +407,7 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
@@ -584,6 +584,13 @@ EOF_INSTALLS
     else
         info "Skipping tinexus-archive-keyring in ISO (ENABLE_TINEXUS_APT!=1; repo not live yet)."
     fi
+    # Ensure every external Depends declared by the built .deb packages is installed BEFORE dpkg -i.
+    local host_deb_list=()
+    for d in "${deb_list[@]}"; do
+        host_deb_list+=("$ROOTFS_DIR$d")
+    done
+    bash "$PROJECT_DIR/tools/check_deb_depends.sh" --install "$ROOTFS_DIR" "${host_deb_list[@]}" \
+        || fatal "Failed to satisfy external Tinexus .deb dependencies before dpkg -i"
     chroot "$ROOTFS_DIR" env -i \
         DEBIAN_FRONTEND=noninteractive \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -679,11 +686,12 @@ EOF_HWCFG
         chmod 0644 "$ROOTFS_DIR/usr/share/sounds/tinexus/"*.wav 2>/dev/null || true
     fi
 
-    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr"
+    mkdir -p "$ROOTFS_DIR/usr/share/xdg-desktop-portal" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr"
     if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
+        # Vendor portal defaults live solely in /usr/share so package upgrades take effect
+        # without being shadowed by an unowned copy in /etc/xdg.
         cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
-        cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
-        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf" "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+        chmod 0644 "$ROOTFS_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
     fi
     cat << 'EOF_PORTAL_WLR' > "$ROOTFS_DIR/etc/xdg/xdg-desktop-portal-wlr/config"
 [screencast]

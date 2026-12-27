@@ -58,6 +58,7 @@ if(Qt6_FOUND)
         Qt6::WaylandClient
         PkgConfig::WAYLAND_CLIENT
         tinexus_protocols
+        tinexus_chooser_core
         tinexus_common
         tinexus_warnings
         tinexus-guard

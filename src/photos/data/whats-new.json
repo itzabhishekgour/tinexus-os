@@ -1,0 +1,12 @@
+[
+  {
+    "title": "What's New",
+    "items": [
+      "Fixed light-mode info pill contrast so dimensions and file details stay easy to read.",
+      "Corrupt or unreadable images now show a clear warning instead of a blank screen.",
+      "Added Move to Trash with confirmation, copy image, drag-and-drop, and fullscreen mode.",
+      "Added Fit and 1:1 controls, zoom toward the pointer, and animated GIF playback.",
+      "Added a compact About window and edge-resize handles on the frameless window."
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "title": "What's New",
+    "items": [
+      "Windows line endings and text encodings are now kept intact when editing and saving.",
+      "Binary, very large, and special files are protected from accidental corruption.",
+      "A warning banner appears if an open file is changed or deleted outside the editor.",
+      "Added Find and Replace, Go to Line, word wrap toggle, horizontal scrolling, and drag-and-drop.",
+      "Added a compact About window and edge-resize handles on the frameless window."
+    ]
+  }
+]

@@ -549,6 +549,24 @@ if [ "$1" = "configure" ]; then
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules >/dev/null 2>&1 || true
     fi
+    # Remove stale unowned /etc/xdg copy of tinexus-portals.conf ONLY if it is a
+    # regular file matching a historical version we shipped from assets/portals/.
+    # Any admin-edited override or symlink is left untouched.
+    LEGACY_CONF="${DPKG_ROOT:-}/etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+    if [ -f "$LEGACY_CONF" ] && [ ! -L "$LEGACY_CONF" ] && command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_HASH=$(sha256sum "$LEGACY_CONF" | awk '{print $1}')
+        case "$ACTUAL_HASH" in
+            2c0f4067d6183043c45bb44a6894e28674017f9dab61e6479436f56a9218ac76|\
+            e71d6a1c0445b0bf175e651faaa02173799d185bc662133d9c37fcbd2d9f2727|\
+            f4f024f84bd4879868140c8defb2d67c2c76bf9f88b34181acd72a55e71e7d5a)
+                rm -f "$LEGACY_CONF"
+                echo "tinexus-compositor: removed stale shipped /etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+                ;;
+            *)
+                echo "tinexus-compositor: preserving customized /etc/xdg/xdg-desktop-portal/tinexus-portals.conf"
+                ;;
+        esac
+    fi
 fi
 exit 0
 EOF_POSTINST
@@ -571,7 +589,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core
+Depends: tinexus-core (= ${VERSION}), tinexus-compositor (= ${VERSION}), qt6-wayland, qtwayland5, qt5ct, libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6dbus6, libqt6network6, libqt6svg6, libqt6widgets6, libpolkit-qt6-1-1, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, liblayershellqtinterface6, layer-shell-qt, libpam0g, foot, fonts-dejavu-core, fonts-noto-cjk
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
  Provides the Qt6/QML desktop shell components:
@@ -585,12 +603,39 @@ Description: Tinexus Shell, Dock, Launcher, Lock, and Wallpaper Environment
 EOF
 
 # Copy desktop shell and session binaries (tinexus-settings belongs to tinexus-core)
-for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-screenshot; do
+for b in tinexus-shell tinexus-polkit-agent tinexus-screencast-chooser tinexus-portal-chooser tinexus-dock tinexus-launcher tinexus-lock tinexus-wallpaper tinexus-notifications tinexus-clipd tinexus-screenshot; do
     stage_bin "$b" "$DESK_DIR/usr/bin"
 done
 
+# Stage xdg-desktop-portal FileChooser supervisor (non-QML) + child UI binary
+mkdir -p "$DESK_DIR/usr/libexec"
+stage_bin "tinexus-chooser-ui" "$DESK_DIR/usr/libexec"
+mkdir -p "$DESK_DIR/usr/share/xdg-desktop-portal/portals" \
+         "$DESK_DIR/usr/share/dbus-1/services" \
+         "$DESK_DIR/usr/share/tinexus/portals" \
+         "$DESK_DIR/etc/chromium/policies/recommended"
+if [ -f "$PROJECT_DIR/data/portals/tinexus.portal" ]; then
+    cp -f "$PROJECT_DIR/data/portals/tinexus.portal" "$DESK_DIR/usr/share/xdg-desktop-portal/portals/tinexus.portal"
+    chmod 0644 "$DESK_DIR/usr/share/xdg-desktop-portal/portals/tinexus.portal"
+fi
+if [ -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.service" ]; then
+    cp -f "$PROJECT_DIR/data/portals/org.freedesktop.impl.portal.desktop.tinexus.service" "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
+    chmod 0644 "$DESK_DIR/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.tinexus.service"
+fi
+# Never ship /etc/firefox/policies/policies.json directly in the package (avoids
+# dpkg conflict/overwrite if distro, another package, or admin owns it).
+# Ship a template under /usr/share/tinexus/portals/ and install in postinst only if absent.
+if [ -f "$PROJECT_DIR/data/portals/firefox-policies.json" ]; then
+    cp -f "$PROJECT_DIR/data/portals/firefox-policies.json" "$DESK_DIR/usr/share/tinexus/portals/firefox-policies.json"
+    chmod 0644 "$DESK_DIR/usr/share/tinexus/portals/firefox-policies.json"
+fi
+if [ -f "$PROJECT_DIR/data/portals/chromium-portal.json" ]; then
+    cp -f "$PROJECT_DIR/data/portals/chromium-portal.json" "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
+    chmod 0644 "$DESK_DIR/etc/chromium/policies/recommended/tinexus-portal.json"
+fi
+
 # Copy desktop shell QML components
-for comp in common dock shell launcher lock polkit-agent screencast-chooser; do
+for comp in common dock shell launcher lock polkit-agent screencast-chooser portal-chooser; do
     if [ -d "$PROJECT_DIR/src/$comp/qml" ]; then
         mkdir -p "$DESK_DIR/usr/share/tinexus/$comp/qml"
         cp -r "$PROJECT_DIR/src/$comp/qml/"* "$DESK_DIR/usr/share/tinexus/$comp/qml/"
@@ -730,10 +775,44 @@ if [ "$1" = "configure" ]; then
     if command -v fc-cache >/dev/null 2>&1; then
         fc-cache -f /usr/share/fonts/truetype/inter >/dev/null 2>&1 || true
     fi
+    # Install Firefox default portal policy ONLY if no policies.json already exists.
+    # Never overwrite or replace a distro, package, or admin-supplied policies.json.
+    FF_POLICY="/etc/firefox/policies/policies.json"
+    FF_TMPL="/usr/share/tinexus/portals/firefox-policies.json"
+    FF_MARKER="/var/lib/tinexus/created-firefox-policies"
+    if [ -f "$FF_TMPL" ]; then
+        if [ -e "$FF_POLICY" ] || [ -L "$FF_POLICY" ]; then
+            echo "tinexus-desktop: preserving existing $FF_POLICY"
+        else
+            mkdir -p /etc/firefox/policies /var/lib/tinexus
+            cp -p "$FF_TMPL" "$FF_POLICY"
+            chmod 0644 "$FF_POLICY"
+            touch "$FF_MARKER"
+        fi
+    fi
 fi
 exit 0
 EOF_POSTINST
 chmod 0755 "$DESK_DIR/DEBIAN/postinst"
+
+cat > "$DESK_DIR/DEBIAN/postrm" << 'EOF_POSTRM'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    FF_POLICY="/etc/firefox/policies/policies.json"
+    FF_TMPL="/usr/share/tinexus/portals/firefox-policies.json"
+    FF_MARKER="/var/lib/tinexus/created-firefox-policies"
+    # Remove policies.json only if we created it and it has not been modified.
+    if [ -f "$FF_MARKER" ]; then
+        if [ -f "$FF_POLICY" ] && [ -f "$FF_TMPL" ] && cmp -s "$FF_POLICY" "$FF_TMPL"; then
+            rm -f "$FF_POLICY"
+        fi
+        rm -f "$FF_MARKER"
+    fi
+fi
+exit 0
+EOF_POSTRM
+chmod 0755 "$DESK_DIR/DEBIAN/postrm"
 
 stage_deb_copyright "tinexus-desktop" "$DESK_DIR"
 dpkg-deb --root-owner-group --build "$DESK_DIR" "$OUT_DEB_DIR/tinexus-desktop_${VERSION}_amd64.deb"
@@ -769,9 +848,11 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         [ "$app" = "editor" ] && target_name="tinexus-edit"
         mkdir -p "$APPS_DIR/usr/share/$target_name/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/$target_name/qml/"
-        if [ -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" ]; then
-            cp -f "$PROJECT_DIR/src/common/qml/WindowControls.qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
-        fi
+        for common_qml in WindowControls.qml RoundedWindowFrame.qml TinexusAboutWindow.qml WindowResizeEdges.qml; do
+            if [ -f "$PROJECT_DIR/src/common/qml/$common_qml" ]; then
+                cp -f "$PROJECT_DIR/src/common/qml/$common_qml" "$APPS_DIR/usr/share/$target_name/qml/" 2>/dev/null || true
+            fi
+        done
         rm -f "$APPS_DIR/usr/share/$target_name/qml/"{MacTrafficLights,MacButton,MacCard,MacComboBox,MacSettingRow,MacSquircleIcon}.qml 2>/dev/null || true
         mkdir -p "$APPS_DIR/usr/share/tinexus/$app/qml"
         cp -r "$PROJECT_DIR/src/$app/qml/"* "$APPS_DIR/usr/share/tinexus/$app/qml/"
@@ -789,12 +870,17 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         fi
     done
 done
-if [ -f "$PROJECT_DIR/src/files/data/whats-new.json" ]; then
-    mkdir -p "$APPS_DIR/usr/share/tinexus/files" "$APPS_DIR/usr/share/tinexus-files"
-    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus/files/whats-new.json"
-    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
-    chmod 0644 "$APPS_DIR/usr/share/tinexus/files/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
-fi
+for wn_app in files editor photos calc; do
+    wn_src="$PROJECT_DIR/src/$wn_app/data/whats-new.json"
+    if [ -f "$wn_src" ]; then
+        wn_pkg="tinexus-$wn_app"
+        [ "$wn_app" = "editor" ] && wn_pkg="tinexus-edit"
+        mkdir -p "$APPS_DIR/usr/share/tinexus/$wn_app" "$APPS_DIR/usr/share/$wn_pkg"
+        cp -f "$wn_src" "$APPS_DIR/usr/share/tinexus/$wn_app/whats-new.json"
+        cp -f "$wn_src" "$APPS_DIR/usr/share/$wn_pkg/whats-new.json"
+        chmod 0644 "$APPS_DIR/usr/share/tinexus/$wn_app/whats-new.json" "$APPS_DIR/usr/share/$wn_pkg/whats-new.json"
+    fi
+done
 if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
     mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
     cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true

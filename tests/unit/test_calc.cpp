@@ -55,10 +55,10 @@ int main() {
         CHECK(lg.ok && std::abs(lg.value - 9.0) < 1e-12);
     }
 
-    // 5. Auto-closed parentheses & error paths
+    // 5. Unclosed parentheses rejected (changed in 7dc6890) & error paths
     {
         auto unclosed = CalcEngine::evaluate("(4 + 5) * (2 + 1");
-        CHECK(unclosed.ok && std::abs(unclosed.value - 27.0) < 1e-12);
+        CHECK(!unclosed.ok && !unclosed.error.empty());
 
         auto div0 = CalcEngine::evaluate("10 / 0");
         CHECK(!div0.ok && !div0.error.empty());

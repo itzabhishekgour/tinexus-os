@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-include_directories(${CMAKE_SOURCE_DIR}/src/ui_helpers/include)
 cmake_minimum_required(VERSION 3.28)
+include_directories(${CMAKE_SOURCE_DIR}/src/ui_helpers/include)
 
 set(CMAKE_AUTOMOC ON)
 
@@ -45,6 +45,8 @@ add_custom_command(TARGET tinexus-calc POST_BUILD
         "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/RoundedWindowFrame.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/TinexusAboutWindow.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/WindowResizeEdges.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/TinexusSlider.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
         "${TINEXUS_COMMON_QML_DEST}/"
@@ -53,6 +55,7 @@ add_custom_command(TARGET tinexus-calc POST_BUILD
 )
 
 install(TARGETS tinexus-calc RUNTIME DESTINATION bin)
+install(FILES data/whats-new.json DESTINATION share/tinexus/calc)
 install(FILES
     "${TINEXUS_CALC_QML_SRC}/CalcWindow.qml"
     DESTINATION share/tinexus/calc/qml
@@ -62,6 +65,8 @@ install(FILES
     "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/RoundedWindowFrame.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/TinexusAboutWindow.qml"
+    "${CMAKE_SOURCE_DIR}/src/common/qml/WindowResizeEdges.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/TinexusSlider.qml"
     "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
     DESTINATION share/tinexus/common/qml

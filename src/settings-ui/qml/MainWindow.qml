@@ -35,6 +35,12 @@ ApplicationWindow {
         }
     }
 
+    onClosing: {
+        if (typeof bridge !== "undefined" && bridge.wallpaperPickerOpen) {
+            bridge.closeWallpaperPicker()
+        }
+    }
+
     Binding {
         target: Theme
         property: "fontScale"
