@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -99,6 +101,10 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
         }
 
         if (std::isdigit(static_cast<unsigned char>(ch)) || ch == '.') {
+            if (!tokens.empty() && tokens.back().type == TokType::Percent) {
+                err = "Unexpected number after %";
+                return false;
+            }
             if (need_implicit_mul(tokens)) {
                 tokens.push_back({TokType::Op, 0.0, "*"});
             }
@@ -109,7 +115,11 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
                 const char c = s[i];
                 if (std::isdigit(static_cast<unsigned char>(c))) {
                     ++i;
-                } else if (c == '.' && !seen_dot && !seen_exp) {
+                } else if (c == '.') {
+                    if (seen_dot || seen_exp) {
+                        err = "Invalid number";
+                        return false;
+                    }
                     seen_dot = true;
                     ++i;
                 } else if ((c == 'e' || c == 'E') && !seen_exp && i > start) {
@@ -131,18 +141,27 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
                 err = "Invalid decimal point";
                 return false;
             }
-            try {
-                size_t parsed = 0;
-                double val = std::stod(num_str, &parsed);
-                if (parsed != num_str.size() || !std::isfinite(val)) {
-                    err = "Invalid number";
+            double val = 0.0;
+            const char* begin = num_str.data();
+            const char* end = begin + num_str.size();
+            const auto fc = std::from_chars(begin, end, val);
+            if (fc.ec == std::errc::result_out_of_range) {
+                // Distinguish underflow (tiny literal -> 0) from overflow
+                const bool looks_negative_exp =
+                    (num_str.find("e-") != std::string::npos ||
+                     num_str.find("E-") != std::string::npos ||
+                     (num_str.size() >= 2 && num_str[0] == '0' && num_str[1] == '.'));
+                if (looks_negative_exp) {
+                    val = 0.0;
+                } else {
+                    err = "Overflow";
                     return false;
                 }
-                tokens.push_back({TokType::Number, val, num_str});
-            } catch (...) {
-                err = "Number out of range";
+            } else if (fc.ec != std::errc() || fc.ptr != end || !std::isfinite(val)) {
+                err = "Invalid number";
                 return false;
             }
+            tokens.push_back({TokType::Number, val, num_str});
             continue;
         }
 
@@ -162,7 +181,13 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
             } else if (ident == "e") {
                 tokens.push_back({TokType::Number, kEuler, ident});
             } else if (ident == "mod") {
-                tokens.push_back({TokType::Op, 0.0, "mod"});
+                size_t look = i;
+                while (look < n && std::isspace(static_cast<unsigned char>(s[look]))) ++look;
+                if (look < n && s[look] == '(') {
+                    tokens.push_back({TokType::Ident, 0.0, "mod"});
+                } else {
+                    tokens.push_back({TokType::Op, 0.0, "mod"});
+                }
             } else {
                 tokens.push_back({TokType::Ident, 0.0, ident});
             }
@@ -203,19 +228,31 @@ bool tokenize(const std::string& input, std::vector<Token>& tokens, std::string&
             continue;
         }
 
-        err = std::string("Unexpected character: ") + ch;
+        // Advance full UTF-8 codepoint for clear error reporting
+        const unsigned char lead = static_cast<unsigned char>(ch);
+        size_t cp_len = 1;
+        if ((lead & 0xE0) == 0xC0) cp_len = 2;
+        else if ((lead & 0xF0) == 0xE0) cp_len = 3;
+        else if ((lead & 0xF8) == 0xF0) cp_len = 4;
+        cp_len = std::min(cp_len, n - i);
+        err = "Unexpected character: " + s.substr(i, cp_len);
         return false;
     }
 
-    // Balance any trailing omitted ')'
     int open_parens = 0;
     for (const auto& t : tokens) {
         if (t.type == TokType::LParen) ++open_parens;
-        else if (t.type == TokType::RParen) --open_parens;
+        else if (t.type == TokType::RParen) {
+            --open_parens;
+            if (open_parens < 0) {
+                err = "Mismatched parentheses";
+                return false;
+            }
+        }
     }
-    while (open_parens > 0) {
-        tokens.push_back({TokType::RParen, 0.0, ")"});
-        --open_parens;
+    if (open_parens != 0) {
+        err = "Mismatched parentheses";
+        return false;
     }
     return true;
 }
@@ -234,7 +271,7 @@ public:
             throw std::runtime_error("Unexpected trailing token");
         }
         if (!std::isfinite(val)) {
-            throw std::runtime_error("Math domain error");
+            throw std::runtime_error(std::isinf(val) ? "Overflow" : "Math domain error");
         }
         return val;
     }
@@ -267,19 +304,21 @@ private:
         }
         const double x = args[0];
         if (fn == "sin") {
-            double r = std::sin(to_rad(x));
-            return (std::abs(r) < 1e-14) ? 0.0 : r;
+            if (m_degrees && std::abs(std::fmod(x, 180.0)) < 1e-12) return 0.0;
+            return std::sin(to_rad(x));
         }
         if (fn == "cos") {
-            double r = std::cos(to_rad(x));
-            return (std::abs(r) < 1e-14) ? 0.0 : r;
+            if (m_degrees && std::abs(std::fmod(std::abs(x), 180.0) - 90.0) < 1e-12) return 0.0;
+            return std::cos(to_rad(x));
         }
         if (fn == "tan") {
-            if (m_degrees && std::abs(std::fmod(std::abs(x), 180.0) - 90.0) < 1e-12) {
+            const double rad = to_rad(x);
+            if ((m_degrees && std::abs(std::fmod(std::abs(x), 180.0) - 90.0) < 1e-12) ||
+                std::abs(std::cos(rad)) < 1e-12) {
                 throw std::runtime_error("Undefined tangent");
             }
-            double r = std::tan(to_rad(x));
-            return (std::abs(r) < 1e-14) ? 0.0 : r;
+            if (m_degrees && std::abs(std::fmod(x, 180.0)) < 1e-12) return 0.0;
+            return std::tan(rad);
         }
         if (fn == "asin") {
             if (x < -1.0 || x > 1.0) throw std::runtime_error("Domain error");
@@ -323,7 +362,28 @@ private:
         while (const Token* t = peek()) {
             if (t->type == TokType::Op && (t->text == "+" || t->text == "-")) {
                 const std::string op = consume().text;
+                // Detect standalone relative percentage RHS: e.g. 100+10% -> 110, 100-10% -> 90
+                bool rhs_is_percent = false;
+                size_t save_pos = m_pos;
+                if (const Token* next = peek()) {
+                    if (next->type == TokType::Number && m_pos + 1 < m_tokens.size() &&
+                        m_tokens[m_pos + 1].type == TokType::Percent) {
+                        const bool end_of_term =
+                            (m_pos + 2 >= m_tokens.size()) ||
+                            (m_tokens[m_pos + 2].type == TokType::Op &&
+                             (m_tokens[m_pos + 2].text == "+" || m_tokens[m_pos + 2].text == "-")) ||
+                            m_tokens[m_pos + 2].type == TokType::RParen ||
+                            m_tokens[m_pos + 2].type == TokType::Comma;
+                        if (end_of_term) {
+                            rhs_is_percent = true;
+                        }
+                    }
+                }
+                (void)save_pos;
                 double rhs = parse_mul_div();
+                if (rhs_is_percent) {
+                    rhs = lhs * rhs;
+                }
                 lhs = (op == "+") ? (lhs + rhs) : (lhs - rhs);
             } else {
                 break;
@@ -454,15 +514,15 @@ private:
 
 std::string CalcEngine::format_number(double val) {
     if (!std::isfinite(val)) {
-        return "Error";
+        return std::isinf(val) ? "Overflow" : "Error";
     }
-    if (std::abs(val) < 1e-13) {
-        val = 0.0;
+    if (val == 0.0) {
+        return "0";
     }
     const double abs_v = std::abs(val);
     std::ostringstream oss;
     oss.imbue(std::locale::classic());
-    if (abs_v != 0.0 && (abs_v >= 1e12 || abs_v < 1e-8)) {
+    if (abs_v >= 1e15 || abs_v < 1e-8) {
         oss << std::setprecision(10) << std::scientific << val;
         std::string s = oss.str();
         const auto e_pos = s.find('e');

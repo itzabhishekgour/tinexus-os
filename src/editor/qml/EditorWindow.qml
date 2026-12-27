@@ -20,6 +20,7 @@ ApplicationWindow {
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
     readonly property color accent: acc.primary
     readonly property color accentBtnText: acc.btn_text
+    readonly property string iconTint: encodeURIComponent(pal.textPrimary)
     readonly property bool modalBlocking: confirmCloseOverlay.open
     property bool findBarVisible: false
     property string findQuery: ""
@@ -145,7 +146,7 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 42
-                color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
+                color: rootWindow.pal.ssdTitleBg
 
                 MouseArea {
                     anchors.fill: parent
@@ -202,8 +203,8 @@ ApplicationWindow {
                                     Image {
                                         width: 14; height: 14
                                         anchors.verticalCenter: parent.verticalCenter
-                                        source: "image://tinexus/" + modelData.icon
-                                        sourceSize: Qt.size(14, 14)
+                                        source: "image://tinexus/" + modelData.icon + "?color=" + rootWindow.iconTint
+                                        sourceSize: Qt.size(Math.round(14 * Screen.devicePixelRatio), Math.round(14 * Screen.devicePixelRatio))
                                     }
                                     Text {
                                         text: modelData.label
@@ -225,6 +226,9 @@ ApplicationWindow {
                                         else if (modelData.act === "find") {
                                             rootWindow.findBarVisible = !rootWindow.findBarVisible
                                             if (rootWindow.findBarVisible) {
+                                                if (typeof bridge !== "undefined" && rootWindow.findQuery) {
+                                                    rootWindow.matchCount = bridge.countOccurrences(rootWindow.findQuery, rootWindow.findCaseSensitive)
+                                                }
                                                 findInput.forceActiveFocus()
                                                 findInput.selectAll()
                                             }
@@ -277,7 +281,13 @@ ApplicationWindow {
                                 delegate: Rectangle {
                                     height: 26
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.min(200, Math.max(110, tabLabel.implicitWidth + 46))
+                                    TextMetrics {
+                                        id: tabMetrics
+                                        font.pixelSize: 12
+                                        font.weight: modelData.active ? Font.Medium : Font.Normal
+                                        text: modelData.title
+                                    }
+                                    width: Math.min(200, Math.max(110, tabMetrics.width + 46))
                                     radius: 6
                                     color: modelData.active
                                            ? rootWindow.pal.bgCard
@@ -308,6 +318,7 @@ ApplicationWindow {
                                         Text {
                                             id: tabLabel
                                             Layout.fillWidth: true
+                                            textFormat: Text.PlainText
                                             text: modelData.title
                                             color: modelData.active ? rootWindow.pal.textPrimary : rootWindow.pal.textSecondary
                                             font.pixelSize: 12
@@ -579,12 +590,22 @@ ApplicationWindow {
                     anchors.fill: parent
                     spacing: 0
 
-                    // Synchronized Line Numbers Gutter
+                    // Synchronized Line Numbers Gutter (virtualized, exact line spacing)
                     Rectangle {
-                        Layout.preferredWidth: 52
+                        id: gutterRect
+                        readonly property int digits: Math.max(2, String(Math.max(1, codeEditor.lineCount)).length)
+                        readonly property real lineH: editorFontMetrics.lineSpacing
+                        readonly property int firstVisibleLine: Math.max(0, Math.floor((editorFlickable.contentY - 10) / Math.max(1, lineH)))
+                        readonly property int visibleLineCount: Math.ceil(editorFlickable.height / Math.max(1, lineH)) + 2
+                        Layout.preferredWidth: Math.max(44, digits * Math.ceil(editorFontMetrics.averageCharacterWidth) + 22)
                         Layout.fillHeight: true
                         color: rootWindow.pal.bgSidebar
                         clip: true
+
+                        FontMetrics {
+                            id: editorFontMetrics
+                            font: codeEditor.font
+                        }
 
                         Rectangle {
                             anchors.right: parent.right
@@ -594,23 +615,23 @@ ApplicationWindow {
                             color: rootWindow.pal.borderHairline
                         }
 
-                        Column {
-                            id: gutterCol
-                            x: 0
-                            y: -editorFlickable.contentY + 10
-                            width: parent.width - 10
-
+                        Item {
+                            anchors.fill: parent
                             Repeater {
-                                model: Math.max(1, codeEditor.lineCount)
+                                model: gutterRect.visibleLineCount
                                 delegate: Text {
-                                    width: parent.width
-                                    height: Math.max(16, Math.round((typeof bridge !== "undefined" ? bridge.fontSize : 13) * 1.45))
-                                    text: String(index + 1)
+                                    readonly property int lineIdx: gutterRect.firstVisibleLine + index
+                                    visible: lineIdx < Math.max(1, codeEditor.lineCount)
+                                    x: 0
+                                    y: 10 + lineIdx * gutterRect.lineH - editorFlickable.contentY
+                                    width: gutterRect.width - 10
+                                    height: gutterRect.lineH
+                                    text: String(lineIdx + 1)
                                     horizontalAlignment: Text.AlignRight
                                     verticalAlignment: Text.AlignVCenter
-                                    font.family: "JetBrains Mono"
-                                    font.pixelSize: Math.max(10, (typeof bridge !== "undefined" ? bridge.fontSize : 13) - 1)
-                                    color: (index + 1 === rootWindow.currentLine)
+                                    font.family: codeEditor.font.family
+                                    font.pixelSize: Math.max(10, codeEditor.font.pixelSize - 1)
+                                    color: (lineIdx + 1 === rootWindow.currentLine)
                                            ? rootWindow.pal.textPrimary
                                            : rootWindow.pal.textDisabled
                                 }
@@ -623,14 +644,15 @@ ApplicationWindow {
                         id: editorFlickable
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        contentWidth: width
+                        contentWidth: Math.max(width, codeEditor.implicitWidth + 24)
                         contentHeight: Math.max(height, codeEditor.implicitHeight + 24)
                         clip: true
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         TextArea {
                             id: codeEditor
-                            width: editorFlickable.width
+                            width: Math.max(editorFlickable.width, implicitWidth)
                             height: Math.max(editorFlickable.height, implicitHeight)
                             padding: 10
                             leftPadding: 14
@@ -667,13 +689,20 @@ ApplicationWindow {
                                     bridge.setActiveCursorPosition(cursorPosition)
                                 }
                                 rootWindow.updateCursorLocation()
-                                var rect = positionToRectangle(cursorPosition)
+                                const rect = positionToRectangle(cursorPosition)
                                 if (rect.y < editorFlickable.contentY) {
                                     editorFlickable.contentY = Math.max(0, rect.y - 12)
                                 } else if (rect.y + rect.height > editorFlickable.contentY + editorFlickable.height) {
                                     editorFlickable.contentY = Math.min(
                                         Math.max(0, editorFlickable.contentHeight - editorFlickable.height),
                                         rect.y + rect.height - editorFlickable.height + 16)
+                                }
+                                if (rect.x < editorFlickable.contentX) {
+                                    editorFlickable.contentX = Math.max(0, rect.x - 16)
+                                } else if (rect.x + 24 > editorFlickable.contentX + editorFlickable.width) {
+                                    editorFlickable.contentX = Math.min(
+                                        Math.max(0, editorFlickable.contentWidth - editorFlickable.width),
+                                        rect.x - editorFlickable.width + 32)
                                 }
                             }
                         }
@@ -700,6 +729,7 @@ ApplicationWindow {
                     spacing: 14
 
                     Text {
+                        textFormat: Text.PlainText
                         text: typeof bridge !== "undefined" && bridge.activeFilePath ? bridge.activeFilePath : "Unsaved buffer"
                         color: rootWindow.pal.textSecondary
                         font.pixelSize: 11

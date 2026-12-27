@@ -4,6 +4,7 @@
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 
 namespace tinexus::calc {
@@ -88,6 +89,7 @@ private:
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
     bool m_darkMode{true};
+    QTimer m_copyTimer;
     QFileSystemWatcher m_settingsWatcher;
 };
 

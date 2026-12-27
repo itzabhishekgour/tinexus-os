@@ -5,6 +5,7 @@
 #include <common/DBusNames.hpp>
 #include <common/RuntimePaths.hpp>
 
+#include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
@@ -15,10 +16,14 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QPainter>
 #include <QSaveFile>
 #include <QSize>
 #include <QStandardPaths>
+#include <QSvgRenderer>
+#include <QUrlQuery>
 #include <algorithm>
+#include <cstdlib>
 
 namespace tinexus::photos {
 
@@ -93,7 +98,16 @@ void PhotosBridge::loadThemeConfig() {
 
 QUrl PhotosBridge::currentImageUrl() const {
     if (m_currentPath.isEmpty()) return {};
-    return QUrl::fromLocalFile(m_currentPath);
+    QUrl url = QUrl::fromLocalFile(m_currentPath);
+    const QFileInfo fi(m_currentPath);
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("rev"),
+                   QStringLiteral("%1_%2_%3")
+                       .arg(m_imageRevision)
+                       .arg(fi.lastModified().toMSecsSinceEpoch())
+                       .arg(fi.size()));
+    url.setQuery(q);
+    return url;
 }
 
 QString PhotosBridge::fileName() const {
@@ -107,8 +121,9 @@ QString PhotosBridge::formatBytes(qint64 bytes) {
     return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 2);
 }
 
-void PhotosBridge::setStatus(const QString& msg) {
+void PhotosBridge::setStatus(const QString& msg, bool isError) {
     m_statusMessage = msg;
+    m_statusIsError = isError;
     emit statusMessageChanged();
 }
 
@@ -139,28 +154,71 @@ void PhotosBridge::scanFolder(const QString& targetFile) {
 void PhotosBridge::readImageMetadata(const QString& path) {
     QFileInfo fi(path);
     m_fileSizeStr = fi.exists() ? formatBytes(fi.size()) : QString();
+    m_imageWidth = 0;
+    m_imageHeight = 0;
+    m_imageValid = false;
+    m_imageError.clear();
+    m_isAnimated = false;
+
+    if (!fi.exists() || !fi.isFile() || !fi.isReadable()) {
+        m_formatStr.clear();
+        m_imageError = QStringLiteral("File is missing or unreadable");
+        return;
+    }
 
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QByteArray fmt = reader.format();
     m_formatStr = fmt.isEmpty() ? fi.suffix().toUpper() : QString::fromLatin1(fmt).toUpper();
+    m_isAnimated = (m_formatStr == QStringLiteral("GIF")) && reader.supportsAnimation() && reader.imageCount() > 1;
+
+    if (!reader.canRead()) {
+        m_imageError = QStringLiteral("Corrupted or unsupported image format");
+        return;
+    }
 
     QSize sz = reader.size();
-    if (!sz.isValid()) {
-        const QImage img = reader.read();
-        if (!img.isNull()) {
-            sz = img.size();
+    const bool hasHeaderSize = sz.isValid() && sz.width() > 0 && sz.height() > 0;
+    constexpr qint64 kMaxPixels = 100LL * 1024LL * 1024LL;
+    if (hasHeaderSize) {
+        if (static_cast<qint64>(sz.width()) * static_cast<qint64>(sz.height()) > kMaxPixels) {
+            m_imageError = QStringLiteral("Image exceeds 100 megapixel safety limit");
+            return;
         }
-    }
-    if (sz.isValid()) {
-        const QImageIOHandler::Transformations xform = reader.transformation();
-        const bool swapped = (xform & QImageIOHandler::TransformationRotate90) != 0 ||
-                             (xform & QImageIOHandler::TransformationRotate270) != 0;
-        m_imageWidth = swapped ? sz.height() : sz.width();
-        m_imageHeight = swapped ? sz.width() : sz.height();
+        // Only TransformationRotate90 (0x4) represents a pure 90-degree swap in Qt bitmask.
+        // Note: TransformationRotate270 is 0x7 (composite bits), so never test it with &.
+        const auto xform = reader.transformation();
+        const bool is90or270 = (xform == QImageIOHandler::TransformationRotate90 ||
+                                xform == QImageIOHandler::TransformationRotate270 ||
+                                xform == (QImageIOHandler::TransformationRotate90 | QImageIOHandler::TransformationMirror) ||
+                                xform == (QImageIOHandler::TransformationRotate90 | QImageIOHandler::TransformationFlip));
+        m_imageWidth = is90or270 ? sz.height() : sz.width();
+        m_imageHeight = is90or270 ? sz.width() : sz.height();
+        m_imageValid = true;
+    } else if (m_formatStr == QStringLiteral("SVG") || fi.suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0) {
+        QSvgRenderer svg(path);
+        if (!svg.isValid()) {
+            m_imageError = QStringLiteral("Invalid SVG image");
+            return;
+        }
+        const QSize defSz = svg.defaultSize();
+        m_imageWidth = defSz.isValid() ? defSz.width() : 0;
+        m_imageHeight = defSz.isValid() ? defSz.height() : 0;
+        m_imageValid = true;
     } else {
-        m_imageWidth = 0;
-        m_imageHeight = 0;
+        // Bound fallback allocation before decoding images with unknown header size
+        QImageReader::setAllocationLimit(160);
+        const QImage img = reader.read();
+        if (img.isNull()) {
+            m_imageError = reader.errorString().isEmpty()
+                ? QStringLiteral("Could not decode image")
+                : reader.errorString();
+            return;
+        }
+        // autoTransform is already applied to img.size(), so do not swap again
+        m_imageWidth = img.width();
+        m_imageHeight = img.height();
+        m_imageValid = true;
     }
 }
 
@@ -168,18 +226,19 @@ bool PhotosBridge::openImage(const QString& path) {
     if (path.trimmed().isEmpty()) return false;
     QFileInfo fi(path);
     if (!fi.exists() || !fi.isFile()) {
-        setStatus(QStringLiteral("Image not found"));
+        setStatus(QStringLiteral("Image not found"), true);
         return false;
     }
-    const QString absPath = fi.absoluteFilePath();
+    const QString absPath = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
     scanFolder(absPath);
     m_currentPath = absPath;
+    ++m_imageRevision;
     m_rotationAngle = 0;
     readImageMetadata(absPath);
-    setStatus(QString());
+    setStatus(m_imageError, !m_imageError.isEmpty());
     emit transformChanged();
     emit imageChanged();
-    return true;
+    return m_imageValid;
 }
 
 void PhotosBridge::openFileDialog() {
@@ -200,95 +259,161 @@ void PhotosBridge::openFileDialog() {
 
 void PhotosBridge::nextImage() {
     if (m_folderImages.size() <= 1 || m_currentIndex < 0) return;
+    if (!m_currentPath.isEmpty()) {
+        scanFolder(m_currentPath);
+    }
+    if (m_folderImages.isEmpty()) {
+        m_currentPath.clear();
+        m_currentIndex = -1;
+        emit imageChanged();
+        return;
+    }
     m_currentIndex = static_cast<int>((m_currentIndex + 1) % m_folderImages.size());
     m_currentPath = m_folderImages.at(m_currentIndex);
+    ++m_imageRevision;
     m_rotationAngle = 0;
     readImageMetadata(m_currentPath);
-    setStatus(QString());
+    setStatus(m_imageError, !m_imageError.isEmpty());
     emit transformChanged();
     emit imageChanged();
 }
 
 void PhotosBridge::prevImage() {
     if (m_folderImages.size() <= 1 || m_currentIndex < 0) return;
+    if (!m_currentPath.isEmpty()) {
+        scanFolder(m_currentPath);
+    }
+    if (m_folderImages.isEmpty()) {
+        m_currentPath.clear();
+        m_currentIndex = -1;
+        emit imageChanged();
+        return;
+    }
     m_currentIndex = static_cast<int>((m_currentIndex - 1 + m_folderImages.size()) % m_folderImages.size());
     m_currentPath = m_folderImages.at(m_currentIndex);
+    ++m_imageRevision;
     m_rotationAngle = 0;
     readImageMetadata(m_currentPath);
-    setStatus(QString());
+    setStatus(m_imageError, !m_imageError.isEmpty());
     emit transformChanged();
     emit imageChanged();
 }
 
 void PhotosBridge::rotateLeft() {
+    if (!m_imageValid) return;
     m_rotationAngle -= 90;
     emit transformChanged();
 }
 
 void PhotosBridge::rotateRight() {
+    if (!m_imageValid) return;
     m_rotationAngle += 90;
     emit transformChanged();
 }
 
 bool PhotosBridge::setAsWallpaper() {
     if (m_currentPath.isEmpty() || !QFileInfo::exists(m_currentPath)) {
-        setStatus(QStringLiteral("No image selected"));
+        setStatus(QStringLiteral("No image selected"), true);
         return false;
     }
 
-    QImageReader reader(m_currentPath);
-    reader.setAutoTransform(true);
-    const QSize imgSize = reader.size();
-    if (!reader.canRead() ||
-        (imgSize.isValid() && (imgSize.width() <= 0 || imgSize.height() <= 0 ||
-                               imgSize.width() > 16384 || imgSize.height() > 16384))) {
-        setStatus(QStringLiteral("Image is corrupted or unsupported"));
-        return false;
-    }
-    if (QFileInfo(m_currentPath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) != 0) {
-        QImageReader decodeCheck(m_currentPath);
-        decodeCheck.setAutoTransform(true);
-        if (imgSize.isValid()) decodeCheck.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
-        if (decodeCheck.read().isNull()) {
-            setStatus(QStringLiteral("Image is corrupted or unsupported"));
-            return false;
-        }
-    }
+    const QFileInfo fi(m_currentPath);
+    const QString suffix = fi.suffix().toLower();
+    const bool isWebp = (suffix == QStringLiteral("webp"));
+    const bool isSvg = (suffix == QStringLiteral("svg"));
+    constexpr qint64 kMaxWallRgbaBytes = 160LL * 1024LL * 1024LL; // 160 MB RGBA cap
 
     QString targetPath = m_currentPath;
-    if (QFileInfo(m_currentPath).suffix().compare(QStringLiteral("webp"), Qt::CaseInsensitive) == 0) {
-        QImage img = reader.read();
-        if (img.isNull()) {
-            setStatus(QStringLiteral("Could not decode WebP image"));
+
+    if (isSvg) {
+        QSvgRenderer svg(m_currentPath);
+        if (!svg.isValid()) {
+            setStatus(QStringLiteral("Image is corrupted or unsupported"), true);
             return false;
+        }
+        QSize renderSz = svg.defaultSize();
+        if (!renderSz.isValid() || renderSz.width() <= 0 || renderSz.height() <= 0) {
+            renderSz = QSize(1920, 1080);
+        }
+        if (renderSz.width() < 1920 && renderSz.height() < 1080) {
+            renderSz = renderSz.scaled(1920, 1080, Qt::KeepAspectRatioByExpanding);
+        }
+        if (static_cast<qint64>(renderSz.width()) * renderSz.height() * 4 > kMaxWallRgbaBytes) {
+            renderSz = renderSz.scaled(4096, 4096, Qt::KeepAspectRatio);
         }
         const QString cacheEnv = QString::fromLocal8Bit(
             std::getenv("XDG_CACHE_HOME") ? std::getenv("XDG_CACHE_HOME") : "");
         const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
         const QString cacheDir = (!cacheEnv.isEmpty() ? cacheEnv : (homeDir + QStringLiteral("/.cache")))
-                               + QStringLiteral("/tinexus/wallpaper-webp");
+                               + QStringLiteral("/tinexus/wallpaper-converted");
         QDir().mkpath(cacheDir);
-        const QFileInfo fi(m_currentPath);
+        const QString hashInput = fi.canonicalFilePath() + QLatin1Char('|') +
+                                  QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
+                                  QString::number(fi.size());
         const QString key = QString::fromLatin1(
-            QString(fi.canonicalFilePath() + QLatin1Char('|') +
-                    QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
-                    QString::number(fi.size())).toUtf8().toHex().right(24));
-        const QString outPath = cacheDir + QLatin1Char('/') + fi.completeBaseName() + QLatin1Char('_') + key + QStringLiteral(".png");
+            QCryptographicHash::hash(hashInput.toUtf8(), QCryptographicHash::Sha256).toHex());
+        const QString outPath = cacheDir + QLatin1Char('/') + key + QStringLiteral(".png");
         if (!QFileInfo::exists(outPath)) {
-            const QString tmpPath = outPath + QStringLiteral(".tmp");
-            if (!img.save(tmpPath, "PNG")) {
-                QFile::remove(tmpPath);
-                setStatus(QStringLiteral("Failed to convert WebP wallpaper"));
-                return false;
-            }
-            QFile::remove(outPath);
-            if (!QFile::rename(tmpPath, outPath)) {
-                QFile::remove(tmpPath);
-                setStatus(QStringLiteral("Failed to save converted wallpaper"));
+            QImage img(renderSz, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::black);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            svg.render(&p);
+            p.end();
+            QSaveFile sf(outPath);
+            if (!sf.open(QIODevice::WriteOnly) || !img.save(&sf, "PNG") || !sf.commit()) {
+                setStatus(QStringLiteral("Failed to rasterize SVG wallpaper"), true);
                 return false;
             }
         }
         targetPath = outPath;
+    } else {
+        QImageReader reader(m_currentPath);
+        reader.setAutoTransform(true);
+        const QSize imgSize = reader.size();
+        if (!reader.canRead() ||
+            (imgSize.isValid() && (imgSize.width() <= 0 || imgSize.height() <= 0 ||
+                                   imgSize.width() > 16384 || imgSize.height() > 16384 ||
+                                   static_cast<qint64>(imgSize.width()) * imgSize.height() * 4 > kMaxWallRgbaBytes))) {
+            setStatus(QStringLiteral("Image is corrupted or exceeds size limit"), true);
+            return false;
+        }
+        if (isWebp) {
+            QImageReader::setAllocationLimit(160);
+            QImage img = reader.read();
+            if (img.isNull()) {
+                setStatus(QStringLiteral("Could not decode WebP image"), true);
+                return false;
+            }
+            const QString cacheEnv = QString::fromLocal8Bit(
+                std::getenv("XDG_CACHE_HOME") ? std::getenv("XDG_CACHE_HOME") : "");
+            const QString homeDir = QString::fromStdString(tinexus::common::RuntimePaths::get_home_dir());
+            const QString cacheDir = (!cacheEnv.isEmpty() ? cacheEnv : (homeDir + QStringLiteral("/.cache")))
+                                   + QStringLiteral("/tinexus/wallpaper-webp");
+            QDir().mkpath(cacheDir);
+            const QString hashInput = fi.canonicalFilePath() + QLatin1Char('|') +
+                                      QString::number(fi.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
+                                      QString::number(fi.size());
+            const QString key = QString::fromLatin1(
+                QCryptographicHash::hash(hashInput.toUtf8(), QCryptographicHash::Sha256).toHex());
+            const QString outPath = cacheDir + QLatin1Char('/') + key + QStringLiteral(".png");
+            if (!QFileInfo::exists(outPath)) {
+                QSaveFile sf(outPath);
+                if (!sf.open(QIODevice::WriteOnly) || !img.save(&sf, "PNG") || !sf.commit()) {
+                    setStatus(QStringLiteral("Failed to save converted wallpaper"), true);
+                    return false;
+                }
+            }
+            targetPath = outPath;
+        } else {
+            QImageReader decodeCheck(m_currentPath);
+            decodeCheck.setAutoTransform(true);
+            if (imgSize.isValid()) decodeCheck.setScaledSize(imgSize.scaled(64, 64, Qt::KeepAspectRatio));
+            if (decodeCheck.read().isNull()) {
+                setStatus(QStringLiteral("Image is corrupted or unsupported"), true);
+                return false;
+            }
+        }
     }
 
     const auto appState = tinexus::common::load_appearance_settings();
@@ -300,25 +425,29 @@ bool PhotosBridge::setAsWallpaper() {
     QDir().mkpath(QFileInfo(runtimeWall).absolutePath());
     {
         QSaveFile out(runtimeWall);
-        if (out.open(QIODevice::WriteOnly)) {
-            out.write((targetPath + QLatin1Char('\n')).toUtf8());
-            out.commit();
+        if (!out.open(QIODevice::WriteOnly) ||
+            out.write((targetPath + QLatin1Char('\n')).toUtf8()) < 0 ||
+            !out.commit()) {
+            setStatus(QStringLiteral("Failed to save wallpaper state"), true);
+            return false;
         }
     }
 
     QDBusConnection bus = QDBusConnection::sessionBus();
+    bool appliedAny = false;
     if (bus.isConnected()) {
-        auto sendWall = [&](const QString& svc, const QString& obj, const QString& iface) {
+        auto sendWall = [&](const QString& svc, const QString& obj, const QString& iface) -> bool {
             QDBusMessage msg = QDBusMessage::createMethodCall(svc, obj, iface, QStringLiteral("SetWallpaper"));
             msg << targetPath << static_cast<uchar>(modeIdx) << false << static_cast<ushort>(500);
-            bus.send(msg);
+            const QDBusMessage reply = bus.call(msg, QDBus::Block, 2000);
+            return reply.type() != QDBusMessage::ErrorMessage;
         };
-        sendWall(tinexus::common::dbus::qservice::Wallpaper(),
-                 tinexus::common::dbus::qpath::Wallpaper(),
-                 tinexus::common::dbus::qinterface::Wallpaper());
-        sendWall(tinexus::common::dbus::qservice::legacy::Wallpaper(),
-                 tinexus::common::dbus::qpath::legacy::Wallpaper(),
-                 tinexus::common::dbus::qinterface::legacy::Wallpaper());
+        appliedAny = sendWall(tinexus::common::dbus::qservice::Wallpaper(),
+                              tinexus::common::dbus::qpath::Wallpaper(),
+                              tinexus::common::dbus::qinterface::Wallpaper()) || appliedAny;
+        appliedAny = sendWall(tinexus::common::dbus::qservice::legacy::Wallpaper(),
+                              tinexus::common::dbus::qpath::legacy::Wallpaper(),
+                              tinexus::common::dbus::qinterface::legacy::Wallpaper()) || appliedAny;
 
         auto sendSetting = [&](const QString& key, const QString& val) {
             QDBusMessage setVal = QDBusMessage::createMethodCall(
@@ -334,7 +463,11 @@ bool PhotosBridge::setAsWallpaper() {
         sendSetting(QStringLiteral("wallpaper_dark_path"), targetPath);
     }
 
-    setStatus(QStringLiteral("Wallpaper applied"));
+    if (!appliedAny && bus.isConnected()) {
+        setStatus(QStringLiteral("Saved wallpaper, but wallpaper service did not respond"), true);
+        return false;
+    }
+    setStatus(QStringLiteral("Wallpaper applied"), false);
     return true;
 }
 

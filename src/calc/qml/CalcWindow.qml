@@ -12,7 +12,7 @@ ApplicationWindow {
     readonly property int baseWidth: (isSci ? 560 : 356) + (isHistoryOpen ? 236 : 0)
     width: baseWidth
     height: 530
-    minimumWidth: isSci ? 520 : 330
+    minimumWidth: (isSci ? 520 : 330) + (isHistoryOpen ? 236 : 0)
     minimumHeight: 480
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -101,7 +101,7 @@ ApplicationWindow {
 
         Keys.onPressed: (event) => {
             if (typeof bridge === "undefined") return
-            if (event.modifiers & Qt.ControlModifier) return
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
 
             switch (event.key) {
             case Qt.Key_Return:
@@ -184,7 +184,7 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 42
-                    color: rootWindow.isDark ? "#22211E" : rootWindow.pal.bgSidebar
+                    color: rootWindow.pal.ssdTitleBg
 
                     MouseArea {
                         anchors.fill: parent
@@ -201,8 +201,8 @@ ApplicationWindow {
                             width: 18
                             height: 18
                             fillMode: Image.PreserveAspectFit
-                            source: "image://tinexus/accessories-calculator"
-                            sourceSize: Qt.size(18, 18)
+                            source: "image://tinexus/tinexus-calc"
+                            sourceSize: Qt.size(Math.round(18 * Screen.devicePixelRatio), Math.round(18 * Screen.devicePixelRatio))
                         }
 
                         Text {
@@ -406,6 +406,7 @@ ApplicationWindow {
                                     Text {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText
                                         text: typeof bridge !== "undefined" ? bridge.expression : ""
                                         color: rootWindow.pal.textSecondary
                                         font.family: "Inter"
@@ -418,6 +419,7 @@ ApplicationWindow {
                                 Text {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignRight
+                                    textFormat: Text.PlainText
                                     text: typeof bridge !== "undefined" ? bridge.result : "0"
                                     color: (typeof bridge !== "undefined" && bridge.errorText.length > 0)
                                         ? rootWindow.pal.error
@@ -582,6 +584,7 @@ ApplicationWindow {
 
                             ListView {
                                 id: histList
+                                visible: typeof bridge !== "undefined" && bridge.history.length > 0
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 spacing: 6
