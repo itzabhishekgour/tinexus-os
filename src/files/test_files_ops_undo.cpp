@@ -52,9 +52,15 @@ int main(int argc, char* argv[]) {
     if (!tmpRoot.isValid()) return 1;
     const QString base = tmpRoot.path();
     const QString oldHome = qEnvironmentVariable("HOME");
+    const QString oldXdgData = qEnvironmentVariable("XDG_DATA_HOME");
+    const QString customXdgData = base + QStringLiteral("/custom_xdg_data");
     qputenv("HOME", (base + QStringLiteral("/home")).toUtf8());
-    QDir().mkpath(base + QStringLiteral("/home/.local/share/Trash/files"));
-    QDir().mkpath(base + QStringLiteral("/home/.local/share/Trash/info"));
+    qputenv("XDG_DATA_HOME", customXdgData.toUtf8());
+    qputenv("TINEXUS_FILE_ICONS_DIR", QByteArrayLiteral(TINEXUS_FILE_ICONS_DIR));
+    const QString xdgTrashFiles = customXdgData + QStringLiteral("/Trash/files");
+    const QString xdgTrashInfo = customXdgData + QStringLiteral("/Trash/info");
+    QDir().mkpath(xdgTrashFiles);
+    QDir().mkpath(xdgTrashInfo);
 
     const QString work = base + QStringLiteral("/work");
     const QString sub = base + QStringLiteral("/sub");
@@ -150,7 +156,7 @@ int main(int argc, char* argv[]) {
         engine.addImageProvider(QStringLiteral("thumb"), new tinexus::files::FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
         const QString qmlPath = qEnvironmentVariable("TINEXUS_FILES_QML").isEmpty()
-            ? QStringLiteral("/workspace/src/files/qml/FilesWindow.qml")
+            ? QStringLiteral(TINEXUS_FILES_QML_MAIN)
             : qEnvironmentVariable("TINEXUS_FILES_QML");
         engine.load(QUrl::fromLocalFile(qmlPath));
         if (engine.rootObjects().isEmpty()) return 1;
@@ -202,12 +208,25 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // Trash multi-restore verification
+        // Trash multi-restore verification when XDG_DATA_HOME differs from ~/.local/share
         bridge.deleteItem(work + QStringLiteral("/alpha.txt"));
         bridge.deleteItem(work + QStringLiteral("/alpha copy.txt"));
-        const QString trashFiles = base + QStringLiteral("/home/.local/share/Trash/files");
-        bridge.cd(trashFiles);
+        if (!QFile::exists(xdgTrashFiles + QStringLiteral("/alpha.txt"))) {
+            std::cerr << "FAIL: item was not trashed into XDG_DATA_HOME/Trash/files\n";
+            return 1;
+        }
+        const QVariantMap trashDetails = bridge.getFileDetails(xdgTrashFiles);
+        if (trashDetails.value(QStringLiteral("iconName")).toString() != QStringLiteral("folders/folder-trash-full")) {
+            std::cerr << "FAIL: XDG_DATA_HOME trash folder icon mismatch, got: "
+                      << trashDetails.value(QStringLiteral("iconName")).toString().toStdString() << "\n";
+            return 1;
+        }
+        bridge.cd(xdgTrashFiles);
         QTest::qWait(80);
+        if (!bridge.isInTrash()) {
+            std::cerr << "FAIL: bridge.isInTrash() was false for XDG_DATA_HOME/Trash/files\n";
+            return 1;
+        }
         const int trashCnt = bridge.itemCount();
         bridge.selectAll();
         const int selCnt = bridge.selectedCount();
@@ -223,6 +242,8 @@ int main(int argc, char* argv[]) {
     }
 
     qputenv("HOME", oldHome.toUtf8());
+    if (oldXdgData.isEmpty()) qunsetenv("XDG_DATA_HOME");
+    else qputenv("XDG_DATA_HOME", oldXdgData.toUtf8());
     if (g_warnCount > 0) {
         std::cerr << "FAIL: QML warnings emitted: " << g_warnCount << "\n";
         return 1;

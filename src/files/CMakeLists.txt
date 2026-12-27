@@ -163,7 +163,11 @@ add_executable(test-files-ops-undo
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )
-target_compile_definitions(test-files-ops-undo PRIVATE TINEXUS_DEV_BUILD)
+target_compile_definitions(test-files-ops-undo PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
 target_link_libraries(test-files-ops-undo PRIVATE
     tinexus_files_core
     Qt6::Quick
@@ -172,6 +176,7 @@ target_link_libraries(test-files-ops-undo PRIVATE
     Qt6::Test
 )
 set_target_properties(test-files-ops-undo PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-ops-undo COMMAND test-files-ops-undo)
 
 # ── Drag & Drop Suite: Drag & Drop, Modifiers, Spring-Loaded, Trash & Undo ─
 add_executable(test-files-dnd

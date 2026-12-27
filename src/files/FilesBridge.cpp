@@ -154,7 +154,7 @@ void classify_file_entry(const QFileInfo& info,
         else if (abs == home + QStringLiteral("/Videos")) iconNameOut = QStringLiteral("folders/folder-videos");
         else if (abs == home + QStringLiteral("/Music")) iconNameOut = QStringLiteral("folders/folder-music");
         else if (abs == QStringLiteral("/opt/tinexus-apps")) iconNameOut = QStringLiteral("folders/folder-apps");
-        else if (abs == home + QStringLiteral("/.local/share/Trash/files")) {
+        else if (abs == QDir::cleanPath(QString::fromStdString((TrashManager::instance().get_trash_dir() / "files").string()))) {
             QDir trashDir(abs);
             const bool hasItems = !trashDir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty();
             iconNameOut = hasItems ? QStringLiteral("folders/folder-trash-full")
@@ -228,9 +228,12 @@ FilesBridge::FilesBridge(const QString& initialPath, QObject* parent)
     loadFolderViewPrefs();
     loadFavorites();
     QString home = homePath();
-    for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos"), QStringLiteral("/.local/share/Trash/files")}) {
+    for (const auto& sub : {QStringLiteral("/Desktop"), QStringLiteral("/Documents"), QStringLiteral("/Downloads"), QStringLiteral("/Pictures"), QStringLiteral("/Videos")}) {
         QDir().mkpath(home + sub);
     }
+    const QString trashRoot = QString::fromStdString(TrashManager::instance().get_trash_dir().string());
+    QDir().mkpath(trashRoot + QStringLiteral("/files"));
+    QDir().mkpath(trashRoot + QStringLiteral("/info"));
 
     QString start = initialPath;
     if (start.isEmpty() || !QDir(start).exists()) {
