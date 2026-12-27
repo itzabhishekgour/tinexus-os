@@ -503,7 +503,8 @@ Item {
                     if (cur.appKey !== row.appKey || cur.origIndex !== row.origIndex ||
                         cur.isStacked !== row.isStacked || cur.extraCount !== row.extraCount ||
                         cur.isExpandedHead !== row.isExpandedHead || cur.title !== (row.item.title || "") ||
-                        cur.message !== (row.item.message || "")) {
+                        cur.message !== (row.item.message || "") ||
+                        cur.icon !== (row.item.icon || "")) {
                         notifListModel.set(i, {
                             appKey: row.appKey,
                             origIndex: row.origIndex,
