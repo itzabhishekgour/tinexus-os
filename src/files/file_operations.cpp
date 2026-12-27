@@ -75,12 +75,6 @@ bool is_dir_nofollow(const fs::path& p) noexcept {
     return !ec && st.type() == fs::file_type::directory;
 }
 
-bool is_symlink_nofollow(const fs::path& p) noexcept {
-    std::error_code ec;
-    const auto st = fs::symlink_status(p, ec);
-    return !ec && st.type() == fs::file_type::symlink;
-}
-
 bool is_same_inode_nofollow(const fs::path& a, const fs::path& b) noexcept {
     struct stat sa{};
     struct stat sb{};
@@ -953,5 +947,45 @@ OperationResult FileOperations::trash_path(const fs::path& path) {
     }
     return {true, "", trashed_target};
 }
+
+namespace detail {
+
+OperationResult move_path_exact_verified(const fs::path& src, const fs::path& exact_target) {
+    std::error_code ec;
+    const auto src_st = fs::symlink_status(src, ec);
+    if (ec || src_st.type() == fs::file_type::not_found) {
+        return {false, "Source item does not exist.", {}};
+    }
+    if (exists_nofollow(exact_target)) {
+        return {false, "Destination already exists.", {}};
+    }
+    const fs::path dest_dir = exact_target.parent_path();
+    if (dest_dir.empty() || !fs::is_directory(dest_dir, ec)) {
+        return {false, "Destination directory does not exist.", {}};
+    }
+    if (src_st.type() == fs::file_type::directory && is_same_or_descendant_dir(src, dest_dir)) {
+        return {false, "Cannot move a folder into itself or one of its subfolders.", {}};
+    }
+
+    bool had_skip = false;
+    bool incomplete = false;
+    auto copy_res = copy_path_internal(src, dest_dir, {}, nullptr, nullptr,
+                                       &exact_target, &had_skip, &incomplete);
+    if (!copy_res.success) {
+        return copy_res;
+    }
+    if (had_skip || incomplete) {
+        return {false, "Some items were skipped or could not be copied; source was kept intact.", copy_res.resulting_path};
+    }
+
+    std::error_code rm_ec;
+    fs::remove_all(src, rm_ec);
+    if (rm_ec) {
+        return {false, describe_errno(rm_ec.value(), "Copied successfully, but failed to remove source"), copy_res.resulting_path};
+    }
+    return copy_res;
+}
+
+} // namespace detail
 
 } // namespace tinexus::files
