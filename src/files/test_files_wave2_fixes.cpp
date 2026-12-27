@@ -2,6 +2,7 @@
 #include "AsyncThumbnailProvider.hpp"
 #include "FileIconProvider.hpp"
 #include "FilesBridge.hpp"
+#include "VolumeFilter.hpp"
 #include "files/TagManager.hpp"
 
 #include <QCoreApplication>
@@ -355,44 +356,77 @@ private slots:
         QCOMPARE(QByteArray::fromStdString(readBytes(outDir / sampleName)), QByteArray("ok-777"));
     }
 
-    void testThisComputerAndAboutFilesPages() {
+    void testVolumeFilterHidesPseudoAndDedupes() {
+        const std::vector<RawVolumeInfo> fake = {
+            // btrfs subvolumes on the SAME device -> must be counted ONCE ("/")
+            { "/",                "/dev/nvme0n1p2",             "btrfs",    "Tinexus", 500000000000LL, 300000000000LL, true, true, false, false },
+            { "/home",            "/dev/nvme0n1p2[/home]",      "btrfs",    "Tinexus", 500000000000LL, 300000000000LL, true, true, false, false },
+            { "/.snapshots",      "/dev/nvme0n1p2[/.snapshots]","btrfs",    "Tinexus", 500000000000LL, 300000000000LL, true, true, false, false },
+            // EFI & boot partitions -> hidden
+            { "/boot/efi",        "/dev/nvme0n1p1",             "vfat",     "EFI",     536870912LL,    480000000LL,    true, true, false, false },
+            { "/efi",             "/dev/nvme0n1p1",             "vfat",     "EFI",     536870912LL,    480000000LL,    true, true, false, false },
+            { "/boot",            "/dev/nvme0n1p3",             "ext4",     "Boot",    1073741824LL,   700000000LL,    true, true, false, false },
+            // snap & loop mounts -> hidden
+            { "/snap/core22/100", "/dev/loop0",                 "squashfs", "",        64000000LL,     0LL,            true, true, true,  false },
+            { "/var/snap/demo",   "/dev/loop1",                 "squashfs", "",        12000000LL,     0LL,            true, true, true,  false },
+            { "/mnt/iso-loop",    "/dev/loop2",                 "iso9660",  "LoopISO", 1000000000LL,   0LL,            true, true, true,  false },
+            // tmpfs & pseudo mounts -> hidden
+            { "/run",             "tmpfs",                      "tmpfs",    "",        4000000000LL,   3900000000LL,   true, true, false, false },
+            { "/mnt/ramdisk",     "tmpfs",                      "tmpfs",    "RAM",     2000000000LL,   2000000000LL,   true, true, false, false },
+            { "/sys/firmware/efi/efivars", "efivarfs",          "efivarfs", "",        128000LL,       64000LL,        true, true, false, false },
+            // Bind mount of an external data disk -> counted ONCE (non-bind primary wins)
+            { "/mnt/data-bind",   "/dev/sdb1",                  "ext4",     "Data",    1000000000000LL,600000000000LL, true, true, false, true  },
+            { "/mnt/data",        "/dev/sdb1",                  "ext4",     "Data",    1000000000000LL,600000000000LL, true, true, false, false },
+            // Genuine removable USB -> kept
+            { "/media/user/USB",  "/dev/sdc1",                  "vfat",     "MY_USB",  32000000000LL,  18000000000LL,  true, true, false, false },
+        };
+
+        const auto filtered = filterAndDedupeVolumes(fake);
+        QCOMPARE(static_cast<int>(filtered.size()), 3);
+
+        QStringList roots;
+        for (const auto& v : filtered) {
+            roots.append(v.rootPath + QLatin1Char('(') + v.device + QLatin1Char(')'));
+        }
+        qInfo().noquote() << "VolumeFilter input=" << fake.size() << "output=" << filtered.size() << roots;
+
+        QCOMPARE(filtered[0].rootPath, QStringLiteral("/"));
+        QCOMPARE(filtered[0].device, QStringLiteral("/dev/nvme0n1p2"));
+        QCOMPARE(filtered[1].rootPath, QStringLiteral("/mnt/data"));
+        QCOMPARE(filtered[1].device, QStringLiteral("/dev/sdb1"));
+        QCOMPARE(filtered[2].rootPath, QStringLiteral("/media/user/USB"));
+        QCOMPARE(filtered[2].device, QStringLiteral("/dev/sdc1"));
+    }
+
+    void testThisComputerDriveInfoAndSeparateAboutWindow() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
+        qputenv("TINEXUS_FILES_WHATS_NEW", QByteArrayLiteral(TINEXUS_FILES_WHATS_NEW));
+
         FilesBridge bridge(tmp.path());
+
+        // Shipped whats-new.json loads cleanly (no hardcoded copy in QML)
+        QVERIFY2(!bridge.whatsNewEntries().isEmpty(), "whats-new.json failed to load");
+        const QVariantMap firstGroup = bridge.whatsNewEntries().first().toMap();
+        QVERIFY(!firstGroup.value(QStringLiteral("title")).toString().isEmpty());
+        QVERIFY(!firstGroup.value(QStringLiteral("items")).toList().isEmpty());
 
         // This Computer virtual route
         bridge.cd(QStringLiteral("tinexus://computer"));
         QVERIFY(bridge.isThisComputer());
         QVERIFY(bridge.isSpecialPage());
-        QVERIFY(!bridge.isAboutPage());
         QCOMPARE(bridge.currentDirName(), QStringLiteral("This Computer"));
         QVERIFY(!bridge.osDisplayName().isEmpty());
         QVERIFY(!bridge.systemDrives().isEmpty());
         QVERIFY(!bridge.quickFolders().isEmpty());
-        QCOMPARE(bridge.breadcrumbs().size(), 1);
-        QCOMPARE(bridge.breadcrumbs().first().toMap().value(QStringLiteral("label")).toString(),
-                 QStringLiteral("This Computer"));
         bridge.goUp(); // Safe no-op on special pages
         QVERIFY(bridge.isThisComputer());
 
-        // About Files virtual route
-        bridge.cd(QStringLiteral("tinexus://about"));
-        QVERIFY(bridge.isAboutPage());
-        QVERIFY(bridge.isSpecialPage());
-        QVERIFY(!bridge.isThisComputer());
-        QCOMPARE(bridge.currentDirName(), QStringLiteral("About Files"));
-        QVERIFY(!bridge.appVersion().isEmpty());
-        QVERIFY(!bridge.qtRuntimeVersion().isEmpty());
-        QCOMPARE(bridge.breadcrumbs().first().toMap().value(QStringLiteral("label")).toString(),
-                 QStringLiteral("About Files"));
-
-        // History round-trip: About -> Back -> This Computer -> Back -> tmp
-        bridge.goBack();
-        QVERIFY(bridge.isThisComputer());
+        // History round-trip
         bridge.goBack();
         QCOMPARE(bridge.currentPath(), QDir(tmp.path()).canonicalPath());
 
-        // Render both pages offscreen in FilesWindow.qml with zero errors
+        // Load FilesWindow.qml offscreen
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
         engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
@@ -401,34 +435,54 @@ private slots:
         engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
         QVERIFY(!engine.rootObjects().isEmpty());
 
-        auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-        QVERIFY(win != nullptr);
-        win->resize(980, 640);
-        win->show();
+        auto* mainWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(mainWin != nullptr);
+        mainWin->resize(1000, 680);
+        mainWin->show();
 
+        // Navigate to This Computer & open Drive Get Info modal
         bridge.cd(QStringLiteral("tinexus://computer"));
         QTest::qWait(100);
-        bool sawComputer = false;
-        for (auto* item : win->findChildren<QQuickItem*>()) {
-            if (item->property("text").toString() == QStringLiteral("DEVICES & DRIVES") && item->isVisible()) {
-                sawComputer = true;
+        QQuickItem* compView = nullptr;
+        for (auto* item : mainWin->findChildren<QQuickItem*>()) {
+            if (item->metaObject()->className() &&
+                QString::fromLatin1(item->metaObject()->className()).startsWith(QStringLiteral("FilesThisComputerView"))) {
+                compView = item;
                 break;
             }
         }
-        QVERIFY2(sawComputer, "This Computer page did not render DEVICES & DRIVES");
+        QVERIFY2(compView != nullptr, "Could not locate FilesThisComputerView");
+        QVERIFY(QMetaObject::invokeMethod(compView, "openDriveInfo",
+                                          Q_ARG(QVariant, QVariant::fromValue(bridge.systemDrives().first()))));
+        QTest::qWait(80);
+        QVERIFY(compView->property("driveInfoVisible").toBool());
+        compView->setProperty("driveInfoVisible", false);
+        QTest::qWait(40);
 
-        bridge.cd(QStringLiteral("tinexus://about"));
+        // Open separate About Files window without leaving currentPath
+        const QString pathBeforeAbout = bridge.currentPath();
+        QVERIFY(QMetaObject::invokeMethod(mainWin, "openAboutWindow"));
         QTest::qWait(100);
-        bool sawWhatsNew = false;
-        for (auto* item : win->findChildren<QQuickItem*>()) {
-            if (item->property("text").toString() == QStringLiteral("WHAT'S NEW") && item->isVisible()) {
-                sawWhatsNew = true;
+        QCOMPARE(bridge.currentPath(), pathBeforeAbout);
+
+        QQuickWindow* aboutWin = nullptr;
+        for (auto* obj : mainWin->findChildren<QQuickWindow*>()) {
+            if (obj->title() == QStringLiteral("About Files")) {
+                aboutWin = obj;
                 break;
             }
         }
-        QVERIFY2(sawWhatsNew, "About Files page did not render WHAT'S NEW");
+        QVERIFY2(aboutWin != nullptr, "About Files must be a separate QQuickWindow");
+        QVERIFY(aboutWin != mainWin);
+        QVERIFY(aboutWin->isVisible());
 
-        win->close();
+        // Press Escape -> About Files window closes cleanly
+        QTest::keyClick(aboutWin, Qt::Key_Escape);
+        QTest::qWait(80);
+        QVERIFY2(!aboutWin->isVisible(), "About Files window must close on Escape");
+
+        aboutWin->close();
+        mainWin->close();
     }
 };
 

@@ -36,10 +36,10 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString homePath READ homePath CONSTANT)
     Q_PROPERTY(bool isInTrash READ isInTrash NOTIFY currentPathChanged)
     Q_PROPERTY(bool isThisComputer READ isThisComputer NOTIFY currentPathChanged)
-    Q_PROPERTY(bool isAboutPage READ isAboutPage NOTIFY currentPathChanged)
     Q_PROPERTY(bool isSpecialPage READ isSpecialPage NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList systemDrives READ systemDrives NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList quickFolders READ quickFolders CONSTANT)
+    Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
     Q_PROPERTY(QString osDisplayName READ osDisplayName CONSTANT)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString qtRuntimeVersion READ qtRuntimeVersion CONSTANT)
@@ -121,10 +121,10 @@ public:
     QString homePath() const;
     bool isInTrash() const;
     bool isThisComputer() const;
-    bool isAboutPage() const;
     bool isSpecialPage() const;
     QVariantList systemDrives() const;
     QVariantList quickFolders() const;
+    QVariantList whatsNewEntries() const;
     QString osDisplayName() const;
     QString appVersion() const;
     QString qtRuntimeVersion() const;

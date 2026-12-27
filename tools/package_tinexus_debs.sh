@@ -789,6 +789,12 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         fi
     done
 done
+if [ -f "$PROJECT_DIR/src/files/data/whats-new.json" ]; then
+    mkdir -p "$APPS_DIR/usr/share/tinexus/files" "$APPS_DIR/usr/share/tinexus-files"
+    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus/files/whats-new.json"
+    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
+    chmod 0644 "$APPS_DIR/usr/share/tinexus/files/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
+fi
 if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
     mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
     cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true

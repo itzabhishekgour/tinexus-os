@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../../common/qml"
 
 Rectangle {
     id: computerRoot
@@ -14,8 +15,21 @@ Rectangle {
     readonly property var folders: typeof bridge !== "undefined" ? bridge.quickFolders : []
     readonly property int gridCols: computerRoot.width >= 820 ? 3 : (computerRoot.width >= 520 ? 2 : 1)
 
+    property bool driveMenuVisible: false
+    property real driveMenuX: 0
+    property real driveMenuY: 0
+    property var selectedDrive: null
+    property bool driveInfoVisible: false
+
     color: appWin.windowBg
     clip: true
+
+    function openDriveInfo(drive) {
+        if (!drive) return;
+        computerRoot.selectedDrive = drive;
+        computerRoot.driveMenuVisible = false;
+        computerRoot.driveInfoVisible = true;
+    }
 
     ScrollView {
         id: compScroll
@@ -126,17 +140,19 @@ Rectangle {
                     font.weight: Font.DemiBold
                 }
 
-                Flow {
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    columns: Math.max(1, computerRoot.width >= 760 ? 3 : (computerRoot.width >= 500 ? 2 : 1))
+                    columnSpacing: 10
+                    rowSpacing: 10
 
                     Repeater {
                         model: computerRoot.folders
 
                         delegate: Rectangle {
                             required property var modelData
-                            width: Math.max(132, Math.floor((compCol.width - 20) / Math.min(3, Math.max(1, computerRoot.gridCols))))
-                            height: 46
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 46
                             radius: 9
                             color: qfMouse.pressed ? appWin.pressBg : (qfMouse.containsMouse ? appWin.hoverBg : appWin.inputBg)
                             border.color: qfMouse.containsMouse ? appWin.accentColor : appWin.borderSubtle
@@ -227,8 +243,18 @@ Rectangle {
                                 id: driveMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
+                                onClicked: function(mouse) {
+                                    if (mouse.button === Qt.RightButton) {
+                                        computerRoot.selectedDrive = modelData;
+                                        var pt = driveMouse.mapToItem(computerRoot, mouse.x, mouse.y);
+                                        computerRoot.driveMenuX = pt.x;
+                                        computerRoot.driveMenuY = pt.y;
+                                        computerRoot.driveMenuVisible = true;
+                                        return;
+                                    }
+                                    computerRoot.driveMenuVisible = false;
                                     if (typeof bridge === "undefined") return;
                                     if (isMounted && modelData.mountPath) {
                                         bridge.cd(modelData.mountPath);
@@ -405,6 +431,260 @@ Rectangle {
                         color: appWin.textMuted
                         font.family: "Inter"
                         font.pixelSize: 12
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Right-Click Context Menu on Drive Cards ─────────────────────
+    TinexusContextMenu {
+        id: driveCtxMenu
+        menuOpen: computerRoot.driveMenuVisible
+        anchorX: computerRoot.driveMenuX
+        anchorY: computerRoot.driveMenuY
+        darkMode: appWin.isDark
+        accentColor: appWin.accentColor
+        accentBtnText: appWin.accentBtnText
+        compositorBlurActive: false
+        showFooter: false
+        onCloseRequested: computerRoot.driveMenuVisible = false
+
+        iconDelegate: Component {
+            TinexusVectorIcon {
+                property string iconName: ""
+                property color iconColor: appWin.textSecondary
+                property real iconSize: 14
+                name: iconName
+                size: iconSize
+                color: iconColor
+            }
+        }
+
+        items: {
+            var d = computerRoot.selectedDrive;
+            if (!d) return [];
+            var list = [];
+            if (d.isMounted === true && d.mountPath) {
+                list.push({ id: "open", label: "Open", icon: "actions/open", bold: true });
+            }
+            if (d.canMount === true && d.deviceNode) {
+                list.push({ id: "mount", label: "Mount", icon: "actions/mount", bold: true });
+            }
+            if (d.canEject === true) {
+                list.push({ id: "eject", label: "Safely Eject", icon: "eject" });
+            }
+            if (list.length > 0) list.push({ separator: true });
+            list.push({ id: "getInfo", label: "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
+            return list;
+        }
+
+        onItemTriggered: function(itemId) {
+            var d = computerRoot.selectedDrive;
+            if (!d) return;
+            if (itemId === "open" && typeof bridge !== "undefined" && d.mountPath) {
+                bridge.cd(d.mountPath);
+            } else if (itemId === "mount" && typeof bridge !== "undefined" && d.deviceNode) {
+                bridge.mountDevice(d.deviceNode);
+            } else if (itemId === "eject" && typeof bridge !== "undefined") {
+                bridge.ejectDevice(d.mountPath || "", d.deviceNode || "");
+            } else if (itemId === "getInfo") {
+                computerRoot.openDriveInfo(d);
+            }
+        }
+    }
+
+    // ── Drive Get Info Modal ────────────────────────────────────────
+    BaseModal {
+        id: driveInfoModal
+        open: computerRoot.driveInfoVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: true
+        closeOnEscape: true
+        cardWidth: Math.min(width - 32, 360)
+        cardHeight: Math.min(height - 32, driveInfoCol.implicitHeight + 36)
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.6
+        initialFocusItem: closeDriveInfoBtn
+        onCloseRequested: computerRoot.driveInfoVisible = false
+
+        readonly property var d: computerRoot.selectedDrive
+        readonly property double usedFrac: d ? Number(d.usedFraction || 0.0) : 0.0
+        readonly property color barColor: usedFrac >= 0.90
+                                          ? appWin.errorColor
+                                          : (usedFrac >= 0.80 ? appWin.warningColor : appWin.accentColor)
+
+        ColumnLayout {
+            id: driveInfoCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 18
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Rectangle {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: Qt.rgba(appWin.accentColor.r, appWin.accentColor.g, appWin.accentColor.b, 0.16)
+
+                    TinexusVectorIcon {
+                        anchors.centerIn: parent
+                        name: (driveInfoModal.d && driveInfoModal.d.iconName) ? driveInfoModal.d.iconName : "sidebar/drive"
+                        size: 22
+                        color: appWin.accentColor
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: (driveInfoModal.d && driveInfoModal.d.label) ? driveInfoModal.d.label : "Drive"
+                        color: appWin.textPrimary
+                        font.family: "Inter"
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: (driveInfoModal.d && driveInfoModal.d.isSystem)
+                              ? "System Drive"
+                              : ((driveInfoModal.d && driveInfoModal.d.isRemovable) ? "Removable Storage" : "Local Storage")
+                        color: appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: appWin.borderSubtle }
+
+            // Capacity bar
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 5
+                visible: Boolean(driveInfoModal.d && driveInfoModal.d.isMounted && Number(driveInfoModal.d.totalBytes || 0) > 0)
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 8
+                    radius: 4
+                    color: Qt.rgba(appWin.textPrimary.r, appWin.textPrimary.g, appWin.textPrimary.b, appWin.isDark ? 0.12 : 0.10)
+                    clip: true
+
+                    Rectangle {
+                        width: Math.max(4, Math.round(parent.width * driveInfoModal.usedFrac))
+                        height: parent.height
+                        radius: 4
+                        color: driveInfoModal.barColor
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: (driveInfoModal.d && driveInfoModal.d.usedStr) ? (driveInfoModal.d.usedStr + " used") : ""
+                        color: appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: (driveInfoModal.d && driveInfoModal.d.freeStr) ? (driveInfoModal.d.freeStr + " free") : ""
+                        color: appWin.textSecondary
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                    }
+                }
+            }
+
+            // Metadata rows
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 14
+                rowSpacing: 6
+
+                Text { text: "Device"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 11 }
+                Text {
+                    Layout.fillWidth: true
+                    text: (driveInfoModal.d && driveInfoModal.d.deviceNode) ? driveInfoModal.d.deviceNode : "—"
+                    color: appWin.textPrimary; font.family: "Monospace"; font.pixelSize: 11; elide: Text.ElideMiddle
+                }
+
+                Text { text: "Mount Point"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 11 }
+                Text {
+                    Layout.fillWidth: true
+                    text: (driveInfoModal.d && driveInfoModal.d.mountPath) ? driveInfoModal.d.mountPath : "Not mounted"
+                    color: appWin.textPrimary; font.family: "Monospace"; font.pixelSize: 11; elide: Text.ElideMiddle
+                }
+
+                Text { text: "File System"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 11 }
+                Text {
+                    Layout.fillWidth: true
+                    text: (driveInfoModal.d && driveInfoModal.d.fsType) ? driveInfoModal.d.fsType : "—"
+                    color: appWin.textPrimary; font.family: "Inter"; font.pixelSize: 11
+                }
+
+                Text { text: "Capacity"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 11 }
+                Text {
+                    Layout.fillWidth: true
+                    text: (driveInfoModal.d && driveInfoModal.d.totalStr) ? driveInfoModal.d.totalStr : "—"
+                    color: appWin.textPrimary; font.family: "Inter"; font.pixelSize: 11
+                }
+
+                Text { text: "Access"; color: appWin.textMuted; font.family: "Inter"; font.pixelSize: 11 }
+                Text {
+                    Layout.fillWidth: true
+                    text: !driveInfoModal.d ? "—"
+                          : (!driveInfoModal.d.isMounted ? "Unmounted"
+                             : (driveInfoModal.d.isReadOnly ? "Read-only" : "Read-write"))
+                    color: appWin.textPrimary; font.family: "Inter"; font.pixelSize: 11
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    id: closeDriveInfoBtn
+                    Layout.preferredWidth: 74
+                    Layout.preferredHeight: 28
+                    radius: 6
+                    color: appWin.accentColor
+                    border.color: activeFocus ? appWin.accentBtnText : "transparent"
+                    border.width: activeFocus ? 1.5 : 0
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: computerRoot.driveInfoVisible = false
+                    Keys.onEnterPressed: computerRoot.driveInfoVisible = false
+                    Keys.onSpacePressed: computerRoot.driveInfoVisible = false
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Done"
+                        color: appWin.accentBtnText
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: computerRoot.driveInfoVisible = false
                     }
                 }
             }

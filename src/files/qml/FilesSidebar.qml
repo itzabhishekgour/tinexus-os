@@ -273,16 +273,13 @@ Rectangle {
 
         Rectangle {
             id: aboutBtnRect
-            readonly property bool isActive: typeof bridge !== "undefined" && bridge.isAboutPage
             anchors.fill: parent
             anchors.leftMargin: 8
             anchors.rightMargin: 8
             anchors.topMargin: 5
             anchors.bottomMargin: 4
             radius: 7
-            color: aboutBtnRect.isActive
-                   ? appWin.selectedBg
-                   : (aboutSbMouse.pressed ? appWin.pressBg : (aboutSbMouse.containsMouse ? appWin.hoverBg : "transparent"))
+            color: aboutSbMouse.pressed ? appWin.pressBg : (aboutSbMouse.containsMouse ? appWin.hoverBg : "transparent")
 
             RowLayout {
                 anchors.fill: parent
@@ -293,17 +290,17 @@ Rectangle {
                 TinexusVectorIcon {
                     name: "actions/info"
                     size: 15
-                    color: aboutBtnRect.isActive ? appWin.accentColor : appWin.textSecondary
+                    color: appWin.textSecondary
                     Layout.alignment: Qt.AlignVCenter
                 }
 
                 Text {
                     Layout.fillWidth: true
                     text: "About Files"
-                    color: aboutBtnRect.isActive ? appWin.textPrimary : appWin.textSecondary
+                    color: appWin.textSecondary
                     font.family: "Inter"
                     font.pixelSize: 12
-                    font.weight: aboutBtnRect.isActive ? Font.DemiBold : Font.Normal
+                    font.weight: Font.Normal
                     elide: Text.ElideRight
                 }
             }
@@ -316,7 +313,7 @@ Rectangle {
                 onClicked: {
                     appWin.closeAllToolbarPopups();
                     appWin.contextMenuVisible = false;
-                    if (typeof bridge !== "undefined") bridge.cd("tinexus://about");
+                    appWin.openAboutWindow();
                 }
             }
         }

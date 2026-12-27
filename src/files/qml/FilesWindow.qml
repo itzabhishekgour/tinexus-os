@@ -145,6 +145,15 @@ Window {
         rootWindow.confirmDestroyVisible = true;
     }
 
+    function openAboutWindow() {
+        aboutFilesWin.present();
+    }
+
+    FilesAboutWindow {
+        id: aboutFilesWin
+        appWin: rootWindow
+    }
+
     function fileUrl(path) {
         if (!path || path === "") return "";
         return "file://" + String(path).split("/").map(function(seg) { return encodeURIComponent(seg); }).join("/");
@@ -1067,15 +1076,6 @@ Window {
                         visible: typeof bridge !== "undefined" && bridge.isThisComputer
                     }
 
-                    // ── SPECIAL PAGE: ABOUT FILES ───────────────────────
-                    FilesAboutPage {
-                        id: aboutPageView
-                        appWin: rootWindow
-                        anchors.fill: parent
-                        z: 20
-                        visible: typeof bridge !== "undefined" && bridge.isAboutPage
-                    }
-
                     // Type-to-jump transient pill
                     Rectangle {
                         visible: rootWindow.typeJumpBuffer !== ""
@@ -1300,7 +1300,7 @@ Window {
                                 else if (modelData.id === "inspector" && typeof bridge !== "undefined") bridge.togglePreview();
                                 else if (modelData.id === "refresh" && typeof bridge !== "undefined") bridge.refresh();
                                 else if (modelData.id === "computer" && typeof bridge !== "undefined") bridge.cd("tinexus://computer");
-                                else if (modelData.id === "about" && typeof bridge !== "undefined") bridge.cd("tinexus://about");
+                                else if (modelData.id === "about") rootWindow.openAboutWindow();
                             }
                         }
                     }

@@ -63,6 +63,7 @@ target_link_libraries(tinexus-files PRIVATE
 )
 set_target_properties(tinexus-files PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 install(TARGETS tinexus-files RUNTIME DESTINATION bin)
+install(FILES data/whats-new.json DESTINATION share/tinexus/files)
 
 add_executable(tinexus-desktop
     desktop_main.cpp
@@ -269,6 +270,8 @@ add_executable(test-files-wave2-fixes
 target_compile_definitions(test-files-wave2-fixes PRIVATE
     TINEXUS_DEV_BUILD
     TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_FILES_ABOUT_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesAboutWindow.qml"
+    TINEXUS_FILES_WHATS_NEW="${CMAKE_CURRENT_SOURCE_DIR}/data/whats-new.json"
     TINEXUS_COMMON_QML_DIR="${CMAKE_SOURCE_DIR}/src/common/qml"
     TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
 )
