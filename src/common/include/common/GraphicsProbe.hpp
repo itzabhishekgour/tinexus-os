@@ -44,7 +44,8 @@ public:
      * @param base_drm Path to DRM sysfs directory (defaults to "/sys/class/drm").
      * @return List of discovered GPU devices with vendor and display connectivity profiles.
      */
-    static std::vector<GpuDeviceInfo> enumerate_gpus(const std::string& base_drm = "/sys/class/drm");
+    static std::vector<GpuDeviceInfo> enumerate_gpus(const std::string& base_drm = "/sys/class/drm",
+                                                     const std::string& dev_dri_dir = "/dev/dri");
 
     /**
      * @brief Probes a DRM device node for GBM device creation and EGL GLES2 context initialization.
@@ -72,7 +73,8 @@ public:
                                           bool multi_gpu,
                                           bool require_existing_nodes = true);
 
-    static GraphicsProbeResult evaluate(const std::string& base_drm = "/sys/class/drm");
+    static GraphicsProbeResult evaluate(const std::string& base_drm = "/sys/class/drm",
+                                        const std::string& dev_dri_dir = "/dev/dri");
 };
 
 } // namespace tinexus::hardware

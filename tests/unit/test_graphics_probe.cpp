@@ -87,7 +87,8 @@ void test_mock_hybrid_nvidia_first_selection() {
     fs::create_directories(i915_dir);
     fs::create_symlink(i915_dir, mock.path / "card1" / "device" / "driver", ec);
 
-    auto gpus = GraphicsProbe::enumerate_gpus(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto gpus = GraphicsProbe::enumerate_gpus(mock.path.string(), mock_dri);
     TEST_CHECK(gpus.size() == 2);
 
     // Verify ordering and identities
@@ -108,12 +109,10 @@ void test_mock_hybrid_nvidia_first_selection() {
     }
     TEST_CHECK(found_intel && found_nvidia);
 
-    // Evaluate: NVIDIA should be ignored as secondary, Intel card1 chosen as candidate
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    // Evaluate against isolated non-existent dev_dri so host GPUs are never probed
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.device.card_name == "card1");
-    TEST_CHECK(res.device.card_path == "/dev/dri/card1");
-    // Since /dev/dri/card1 is not a live kernel node in this test environment,
-    // probe fails closed gracefully without crash:
+    TEST_CHECK(res.device.card_path == mock_dri + "/card1");
     TEST_CHECK(res.decision == RendererDecision::Pixman);
     TEST_CHECK(res.selected_renderer == "pixman");
     TEST_CHECK(res.selected_card_node.empty()); // MUST be empty on probe fail!
@@ -134,7 +133,8 @@ void test_mock_pure_nvidia_selection() {
     std::error_code ec;
     fs::create_symlink(nouveau_dir, mock.path / "card98" / "device" / "driver", ec);
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.device.card_name == "card98");
     TEST_CHECK(res.device.is_nvidia == true);
     TEST_CHECK(res.device.display_connected == true);
@@ -152,7 +152,8 @@ void test_mock_disconnected_display_fallback() {
     write_file(mock.path / "card0" / "device" / "vendor", "0x8086\n");
     write_file(mock.path / "card0-HDMI-A-1" / "status", "disconnected\n");
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.decision == RendererDecision::Pixman);
     TEST_CHECK(res.selected_renderer == "pixman");
     TEST_CHECK(res.selected_card_node.empty());
@@ -181,7 +182,8 @@ void test_mock_missing_card_node_safety() {
     write_file(mock.path / "card99" / "device" / "vendor", "0x8086\n");
     write_file(mock.path / "card99-eDP-1" / "status", "connected\n");
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.hardware_available == false);
     TEST_CHECK(res.selected_card_node.empty());
     TEST_CHECK(res.reason.find("Primary DRM card node does not exist") != std::string::npos);
@@ -221,14 +223,15 @@ void test_edp_primary_and_multigpu_selection() {
     fs::create_directories(i915_dir);
     fs::create_symlink(i915_dir, mock.path / "card1" / "device" / "driver", ec);
 
-    auto devices = GraphicsProbe::enumerate_gpus(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto devices = GraphicsProbe::enumerate_gpus(mock.path.string(), mock_dri);
     TEST_CHECK(devices.size() == 2);
     TEST_CHECK(devices[0].card_name == "card0");
     TEST_CHECK(devices[1].card_name == "card1");
     TEST_CHECK(devices[1].has_edp == true);
     TEST_CHECK(devices[1].connector_name == "eDP-1");
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.device.card_name == "card1");
     TEST_CHECK(res.decision == RendererDecision::Pixman);
     // In Pixman mode, drm_devices_env must NEVER contain multiple colon-separated cards
@@ -236,9 +239,9 @@ void test_edp_primary_and_multigpu_selection() {
 
     // Verify multi-GPU list when GLES2 is active vs single-device when Pixman is active
     const std::string gl_list = GraphicsProbe::select_drm_devices(devices, res.device, true, false);
-    TEST_CHECK(gl_list == "/dev/dri/card1:/dev/dri/card0");
+    TEST_CHECK(gl_list == mock_dri + "/card1:" + mock_dri + "/card0");
     const std::string pixman_list = GraphicsProbe::select_drm_devices(devices, res.device, false, false);
-    TEST_CHECK(pixman_list == "/dev/dri/card1");
+    TEST_CHECK(pixman_list == mock_dri + "/card1");
 
     std::cout << "  -> PASSED: eDP GPU picked primary, GLES2 builds card1:card0, Pixman keeps single device." << std::endl;
 }
@@ -253,7 +256,8 @@ void test_connected_output_fallback_without_edp() {
     write_file(mock.path / "card1" / "device" / "vendor", "0x10de\n");
     write_file(mock.path / "card1-DP-1" / "status", "connected\n");
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.device.card_name == "card1");
     TEST_CHECK(res.device.display_connected == true);
     TEST_CHECK(res.device.has_edp == false);
@@ -286,13 +290,14 @@ void test_exclude_non_real_drm_devices() {
     fs::create_directories(i915_dir);
     fs::create_symlink(i915_dir, mock.path / "card2" / "device" / "driver", ec);
 
-    auto devices = GraphicsProbe::enumerate_gpus(mock.path.string());
+    const std::string mock_dri = (mock.path / "dev_dri").string();
+    auto devices = GraphicsProbe::enumerate_gpus(mock.path.string(), mock_dri);
     TEST_CHECK(devices.size() == 1);
     TEST_CHECK(devices[0].card_name == "card2");
 
-    auto res = GraphicsProbe::evaluate(mock.path.string());
+    auto res = GraphicsProbe::evaluate(mock.path.string(), mock_dri);
     TEST_CHECK(res.device.card_name == "card2");
-    TEST_CHECK(GraphicsProbe::select_drm_devices(devices, res.device, true, false) == "/dev/dri/card2");
+    TEST_CHECK(GraphicsProbe::select_drm_devices(devices, res.device, true, false) == mock_dri + "/card2");
 
     std::cout << "  -> PASSED: simpledrm and vgem excluded cleanly." << std::endl;
 }
