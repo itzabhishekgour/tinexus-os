@@ -538,16 +538,17 @@ Item {
             var wins = cData.windows || [];
             if (wins.length === 0) continue;
 
-            var cw = Math.max(1, cItem.width - 12);
-            var ch = Math.max(1, stageHost.cardH - 12);
+            var pad = stageHost.previewPad;
+            var cw = Math.max(1, cItem.width - 2 * pad);
+            var ch = Math.max(1, stageHost.cardH - 2 * pad);
             var hRatio = (cData.spreadHeightRatio > 1.0) ? cData.spreadHeightRatio : 1.0;
             var contentH = Math.round(ch * hRatio);
             var cScale = cItem.scale;
             var cCx = contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5;
             var cCy = contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5;
-            var viewTop = contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12;
+            var viewTop = contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 6 + pad;
             var viewBot = viewTop + ch;
-            var cardLeft = contentArea.x + stageHost.x + cItem.x + 6;
+            var cardLeft = contentArea.x + stageHost.x + cItem.x + pad;
             var scrollY = (cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0;
 
             for (var j = 0; j < wins.length; ++j) {
@@ -861,6 +862,7 @@ Item {
             }
 
             readonly property int headerBandH: 26
+            readonly property int previewPad: 6
             readonly property int cardMaxW: Math.round(width * 0.64)
             readonly property int cardMaxH: Math.max(48, height - headerBandH - 22)
             readonly property int cardW: Math.min(cardMaxW, Math.round(cardMaxH * 1.6))
@@ -873,7 +875,7 @@ Item {
                 if (typeof bridge !== "undefined" && bridge &&
                     typeof bridge.setOverviewCardMetrics === "function" &&
                     cardW > 160 && cardH > 100) {
-                    bridge.setOverviewCardMetrics(cardW - 12, cardH - 12);
+                    bridge.setOverviewCardMetrics(cardW - 2 * previewPad, cardH - 2 * previewPad);
                 }
             }
             onCardWChanged: pushCardMetrics()
@@ -1049,27 +1051,46 @@ Item {
                         radius: (spaceCard.isCentered && !root.exiting)
                                 ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35))
                                 : 16
+                        readonly property int borderW: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
+                                                       : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
+                        readonly property color borderColor: spaceCard.dropValid
+                                                             ? root.acc.primary
+                                                             : (spaceCard.isCurrent
+                                                                ? root.acc.primary
+                                                                : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
+                        // Single source of truth: wallpaper, outer rounded mask, hole mask, and drop overlay
+                        // all fill strictly to the inner edge of the card border with innerRadius = radius - borderW.
+                        readonly property real cardInset: borderW
+                        readonly property real innerRadius: Math.max(0, radius - cardInset)
                         color: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0)
                                ? "transparent"
                                : (root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92))
-                        border.color: spaceCard.dropValid
-                                      ? root.acc.primary
-                                      : (spaceCard.isCurrent
-                                         ? root.acc.primary
-                                         : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
-                        border.width: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
-                                      : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
+                        border.width: 0
 
-                        // Per-card hole mask sized identically to thumbBackdropGroup so MultiEffect UVs align 1:1
+                        // Rounded inner-corner mask sized identically to thumbBackdropOuter
+                        Item {
+                            id: cardOuterMask
+                            anchors.fill: thumbBackdropOuter
+                            visible: false
+                            layer.enabled: thumbFrame.innerRadius > 0
+                            layer.smooth: true
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: thumbFrame.innerRadius
+                                color: "#FFFFFF"
+                            }
+                        }
+
+                        // Per-card hole mask sized identically to thumbBackdropOuter so MultiEffect UVs align 1:1
                         Item {
                             id: cardHoleMask
-                            anchors.fill: parent
-                            anchors.margins: thumbBackdropGroup.anchors.margins
+                            anchors.fill: thumbBackdropOuter
                             visible: false
                             layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
                             layer.smooth: true
 
-                            readonly property real padDelta: 6.0 - thumbBackdropGroup.anchors.margins
+                            readonly property real padDelta: stageHost.previewPad - thumbFrame.cardInset
 
                             Repeater {
                                 model: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0) ? spaceCard.wsWindows : []
@@ -1098,52 +1119,64 @@ Item {
                             }
                         }
 
-                        // Theme-aware Live Wallpaper Backdrop (punches alpha=0 holes for live preview windows)
+                        // Outer wrapper rounds wallpaper corners to exact innerRadius = radius - borderW
                         Item {
-                            id: thumbBackdropGroup
+                            id: thumbBackdropOuter
                             anchors.fill: parent
-                            anchors.margins: (spaceCard.isCentered && !root.exiting)
-                                             ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35))
-                                             : 5
-                            layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                            anchors.margins: thumbFrame.cardInset
+                            layer.enabled: thumbFrame.innerRadius > 0
                             layer.effect: MultiEffect {
                                 maskEnabled: true
-                                maskInverted: true
-                                maskSource: cardHoleMask
+                                maskSource: cardOuterMask
                                 maskThresholdMin: 0.5
                                 maskSpreadAtMin: 0.0
                             }
 
-                            Image {
-                                id: thumbBgImg
+                            // Theme-aware Live Wallpaper Backdrop (punches alpha=0 holes for live preview windows)
+                            Item {
+                                id: thumbBackdropGroup
                                 anchors.fill: parent
-                                source: root.wallpaperSource
-                                sourceSize.width: 1280
-                                sourceSize.height: 800
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: false
-                                cache: true
-                                visible: status === Image.Ready
-                            }
+                                layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                                layer.effect: MultiEffect {
+                                    maskEnabled: true
+                                    maskInverted: true
+                                    maskSource: cardHoleMask
+                                    maskThresholdMin: 0.5
+                                    maskSpreadAtMin: 0.0
+                                }
 
-                            // Gradient fallback if image unavailable
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 11
-                                visible: thumbBgImg.status !== Image.Ready
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
-                                    GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                                Image {
+                                    id: thumbBgImg
+                                    anchors.fill: parent
+                                    source: root.wallpaperSource
+                                    sourceSize.width: 1280
+                                    sourceSize.height: 800
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: false
+                                    cache: true
+                                    visible: status === Image.Ready
+                                }
+
+                                // Gradient fallback if image unavailable
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: thumbBgImg.status !== Image.Ready
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
+                                        GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                                    }
                                 }
                             }
                         }
 
-                        // Subtle inner specular highlight along top edge of active stage
+                        // Subtle inner specular highlight along flat top span (never pokes past rounded corners)
                         Rectangle {
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.margins: thumbFrame.border.width
+                            anchors.topMargin: thumbFrame.cardInset
+                            anchors.leftMargin: thumbFrame.cardInset + thumbFrame.innerRadius
+                            anchors.rightMargin: thumbFrame.cardInset + thumbFrame.innerRadius
                             height: 1
                             color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.48)
                         }
@@ -1152,7 +1185,7 @@ Item {
                         Flickable {
                             id: spreadFlick
                             anchors.fill: parent
-                            anchors.margins: 6
+                            anchors.margins: stageHost.previewPad
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
                             contentWidth: width
@@ -1454,6 +1487,8 @@ Item {
                         // Drop Highlight Overlay when Dragging App or Mini-Window
                         Rectangle {
                             anchors.fill: parent
+                            anchors.margins: thumbFrame.cardInset
+                            radius: thumbFrame.innerRadius
                             visible: spaceCard.dropValid
                             color: root.acc.selected_tint
                             z: 5
@@ -1476,6 +1511,17 @@ Item {
                                     font.weight: Font.DemiBold
                                 }
                             }
+                        }
+
+                        // Crisp border drawn above the rounded wallpaper so inner arc never shows an AA fringe
+                        Rectangle {
+                            id: thumbFrameBorder
+                            anchors.fill: parent
+                            z: 6
+                            color: "transparent"
+                            radius: thumbFrame.radius
+                            border.color: thumbFrame.borderColor
+                            border.width: thumbFrame.borderW
                         }
 
                         MouseArea {
