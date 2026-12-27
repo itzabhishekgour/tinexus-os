@@ -30,6 +30,7 @@ Item {
         jellyStyleV1: true
         elevation: 1
         cornerRadius: 0
+        rimEnabled: false
         darkMode: root.isDark
         accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
         shadowEnabled: true

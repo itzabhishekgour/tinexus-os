@@ -19,14 +19,6 @@ Window {
         anchors.fill: parent
         color: win.isDark ? Qt.rgba(20/255, 22/255, 28/255, 0.88) : Qt.rgba(246/255, 247/255, 250/255, 0.90)
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 1
-            color: win.pal.borderHairline
-        }
-
         Row {
             anchors.left: parent.left
             anchors.leftMargin: 12
