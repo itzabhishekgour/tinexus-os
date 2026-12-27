@@ -1660,7 +1660,9 @@ QVariantMap FilesBridge::desktopIconPosition(const QString& path) const {
 void FilesBridge::moveDesktopItem(const QString& path, int x, int y) {
     if (path.isEmpty()) return;
     const QString name = QFileInfo(path).fileName();
-    m_desktopLayout.setPosition(name, x, y, m_desktopViewportW, m_desktopViewportH);
+    if (!m_desktopLayout.moveItem(name, x, y, currentEntryNames(), m_desktopViewportW, m_desktopViewportH)) {
+        return;
+    }
     m_desktopLayout.save();
     ++m_desktopLayoutVersion;
     emit desktopPositionsChanged();
@@ -1668,15 +1670,27 @@ void FilesBridge::moveDesktopItem(const QString& path, int x, int y) {
 
 void FilesBridge::moveDesktopItems(const QStringList& paths, int dx, int dy) {
     if (paths.isEmpty()) return;
+    QStringList names;
+    names.reserve(paths.size());
     for (const QString& p : paths) {
         const QString name = QFileInfo(p).fileName();
-        const QPoint cur = m_desktopLayout.positionFor(name);
-        m_desktopLayout.setPosition(name, cur.x() + dx, cur.y() + dy,
-                                    m_desktopViewportW, m_desktopViewportH);
+        if (!name.isEmpty()) names.append(name);
+    }
+    if (!m_desktopLayout.moveItems(names, dx, dy, currentEntryNames(), m_desktopViewportW, m_desktopViewportH)) {
+        return;
     }
     m_desktopLayout.save();
     ++m_desktopLayoutVersion;
     emit desktopPositionsChanged();
+}
+
+void FilesBridge::setDesktopDragOrigin(int x, int y) {
+    m_desktopDragOriginX = x;
+    m_desktopDragOriginY = y;
+}
+
+bool FilesBridge::platformSupportsSystemDrag() const {
+    return QGuiApplication::platformName() != QStringLiteral("offscreen");
 }
 
 void FilesBridge::cleanUpDesktop() {
@@ -2652,6 +2666,13 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
     mime->setUrls(urls);
     mime->setData(QStringLiteral("application/x-tinexus-paths"), cleanPaths.join(QLatin1Char('\n')).toUtf8());
     mime->setText(cleanPaths.join(QLatin1Char('\n')));
+    if (m_desktopMode) {
+        const QByteArray originData = QStringLiteral("%1,%2")
+            .arg(m_desktopDragOriginX)
+            .arg(m_desktopDragOriginY)
+            .toUtf8();
+        mime->setData(QStringLiteral("application/x-tinexus-desktop-drag"), originData);
+    }
     drag->setMimeData(mime);
     drag->setPixmap(dragPix);
     drag->setHotSpot(QPoint(pixW / 2, 24));
@@ -2659,14 +2680,13 @@ int FilesBridge::beginExternalDrag(const QStringList& paths, int initialModifier
     drag->setDragCursor(makeBadgeCursor(QStringLiteral("copy")), Qt::CopyAction);
     drag->setDragCursor(makeBadgeCursor(QStringLiteral("move")), Qt::MoveAction);
 
-    const unsigned int initModsU = static_cast<unsigned int>(initialModifiers);
-    const Qt::DropAction defaultAct = (initModsU & static_cast<unsigned int>(Qt::ControlModifier))
-        ? Qt::CopyAction
-        : Qt::MoveAction;
-
+    // Advertise CopyAction only so browsers and third-party apps can never negotiate Move
+    // or cause deletion of source files. First-party Tinexus drop targets (Files, folders)
+    // apply same-fs Move / cross-fs Copy / Ctrl=Copy independently in performDropPaths().
+    Q_UNUSED(initialModifiers);
     m_isDragging = true;
     emit isDraggingChanged();
-    const Qt::DropAction result = drag->exec(Qt::CopyAction | Qt::MoveAction, defaultAct);
+    const Qt::DropAction result = drag->exec(Qt::CopyAction, Qt::CopyAction);
     m_isDragging = false;
     emit isDraggingChanged();
     return static_cast<int>(result);

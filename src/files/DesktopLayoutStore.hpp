@@ -33,6 +33,20 @@ public:
     void setPosition(const QString& fileName, int x, int y,
                      int usableW, int usableH,
                      int cellW = kDefaultCellWidth, int cellH = kDefaultCellHeight);
+    // Attempts to move one item to (x, y); if it overlaps another item, snaps to
+    // the nearest free grid slot. Returns false (leaving position unchanged) if
+    // the desktop is full and no non-overlapping in-bounds slot exists.
+    bool moveItem(const QString& fileName, int x, int y,
+                  const QStringList& existingNames,
+                  int usableW, int usableH,
+                  int cellW = kDefaultCellWidth, int cellH = kDefaultCellHeight);
+    // Attempts to move a group of items by (dx, dy) while keeping their relative
+    // layout whenever possible and guaranteeing zero overlaps. Returns false
+    // (atomic no-op) if any item cannot fit in bounds without overlapping.
+    bool moveItems(const QStringList& movingNames, int dx, int dy,
+                   const QStringList& existingNames,
+                   int usableW, int usableH,
+                   int cellW = kDefaultCellWidth, int cellH = kDefaultCellHeight);
     void removeMissing(const QStringList& existingNames);
 
     static QPoint clampPosition(int x, int y, int usableW, int usableH,

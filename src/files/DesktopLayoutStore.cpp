@@ -10,6 +10,7 @@
 #include <QtCore/QSet>
 #include <algorithm>
 #include <cerrno>
+#include <limits>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -167,6 +168,146 @@ void DesktopLayoutStore::setPosition(const QString& fileName, int x, int y,
                                      int usableW, int usableH, int cellW, int cellH) {
     if (fileName.isEmpty()) return;
     m_positions.insert(fileName, clampPosition(x, y, usableW, usableH, cellW, cellH));
+}
+
+bool DesktopLayoutStore::moveItem(const QString& fileName, int x, int y,
+                                  const QStringList& existingNames,
+                                  int usableW, int usableH, int cellW, int cellH) {
+    if (fileName.isEmpty()) return false;
+    return moveItems(QStringList{fileName},
+                     x - positionFor(fileName).x(),
+                     y - positionFor(fileName).y(),
+                     existingNames, usableW, usableH, cellW, cellH);
+}
+
+bool DesktopLayoutStore::moveItems(const QStringList& movingNames, int dx, int dy,
+                                   const QStringList& existingNames,
+                                   int usableW, int usableH, int cellW, int cellH) {
+    if (movingNames.isEmpty() || usableW <= 0 || usableH <= 0) return false;
+
+    const int safeCellW = std::max(1, cellW);
+    const int safeCellH = std::max(1, cellH);
+    const int rows = std::max(1, usableH / safeCellH);
+    const int cols = std::max(1, usableW / safeCellW);
+    const int maxX = std::max(0, usableW - safeCellW);
+    const int maxY = std::max(0, usableH - safeCellH);
+
+    // Ensure every existing item has a deterministic baseline coordinate.
+    QHash<QString, QPoint> baseline;
+    for (int i = 0; i < existingNames.size(); ++i) {
+        const QString& n = existingNames[i];
+        baseline.insert(n, m_positions.contains(n)
+            ? clampPosition(m_positions.value(n).x(), m_positions.value(n).y(), usableW, usableH, safeCellW, safeCellH)
+            : gridSlot(i, rows, safeCellW, safeCellH, usableW, usableH));
+    }
+
+    QStringList validMoving;
+    QSet<QString> movingSet;
+    for (const QString& raw : movingNames) {
+        if (raw.isEmpty() || movingSet.contains(raw)) continue;
+        movingSet.insert(raw);
+        validMoving.append(raw);
+        if (!baseline.contains(raw)) {
+            baseline.insert(raw, clampPosition(m_positions.value(raw, QPoint(0, 0)).x(),
+                                               m_positions.value(raw, QPoint(0, 0)).y(),
+                                               usableW, usableH, safeCellW, safeCellH));
+        }
+    }
+    if (validMoving.isEmpty()) return false;
+
+    // Clamp group delta rigidly so multi-selection keeps its exact relative layout against screen edges.
+    int minEffDx = -1000000;
+    int maxEffDx =  1000000;
+    int minEffDy = -1000000;
+    int maxEffDy =  1000000;
+    for (const QString& n : validMoving) {
+        const QPoint cur = baseline.value(n);
+        minEffDx = std::max(minEffDx, -cur.x());
+        maxEffDx = std::min(maxEffDx, maxX - cur.x());
+        minEffDy = std::max(minEffDy, -cur.y());
+        maxEffDy = std::min(maxEffDy, maxY - cur.y());
+    }
+    const int effDx = (minEffDx <= maxEffDx) ? std::clamp(dx, minEffDx, maxEffDx) : dx;
+    const int effDy = (minEffDy <= maxEffDy) ? std::clamp(dy, minEffDy, maxEffDy) : dy;
+
+    QList<QPoint> occupied;
+    occupied.reserve(existingNames.size() + validMoving.size());
+    for (const QString& n : existingNames) {
+        if (!movingSet.contains(n)) {
+            occupied.append(baseline.value(n));
+        }
+    }
+
+    auto collidesWith = [&](const QPoint& pt, const QList<QPoint>& list) -> bool {
+        for (const QPoint& occ : list) {
+            if (rectsOverlap(pt, occ, safeCellW, safeCellH)) return true;
+        }
+        return false;
+    };
+
+    auto findNearestFreeSlot = [&](const QPoint& pref, const QList<QPoint>& list, bool& found) -> QPoint {
+        found = false;
+        QPoint best = pref;
+        qint64 bestDist2 = std::numeric_limits<qint64>::max();
+        for (int c = 0; c < cols; ++c) {
+            for (int r = 0; r < rows; ++r) {
+                const QPoint cand = clampPosition(c * safeCellW, r * safeCellH, usableW, usableH, safeCellW, safeCellH);
+                if (collidesWith(cand, list)) continue;
+                const qint64 ddx = static_cast<qint64>(cand.x()) - pref.x();
+                const qint64 ddy = static_cast<qint64>(cand.y()) - pref.y();
+                const qint64 dist2 = ddx * ddx + ddy * ddy;
+                if (dist2 < bestDist2) {
+                    bestDist2 = dist2;
+                    best = cand;
+                    found = true;
+                }
+            }
+        }
+        return best;
+    };
+
+    // Pass 1: try rigid group placement preserving exact relative offsets.
+    QList<QPoint> rigidTargets;
+    rigidTargets.reserve(validMoving.size());
+    bool rigidOk = true;
+    for (const QString& n : validMoving) {
+        const QPoint cur = baseline.value(n);
+        const QPoint cand = clampPosition(cur.x() + effDx, cur.y() + effDy, usableW, usableH, safeCellW, safeCellH);
+        if (collidesWith(cand, occupied) || collidesWith(cand, rigidTargets)) {
+            rigidOk = false;
+        }
+        rigidTargets.append(cand);
+    }
+
+    if (rigidOk) {
+        for (int i = 0; i < validMoving.size(); ++i) {
+            m_positions.insert(validMoving[i], rigidTargets[i]);
+        }
+        return true;
+    }
+
+    // Pass 2: snap colliding items to their nearest free grid slots atomically.
+    QHash<QString, QPoint> committed;
+    for (int i = 0; i < validMoving.size(); ++i) {
+        const QString& n = validMoving[i];
+        const QPoint pref = rigidTargets[i];
+        QPoint chosen = pref;
+        if (collidesWith(chosen, occupied)) {
+            bool found = false;
+            chosen = findNearestFreeSlot(pref, occupied, found);
+            if (!found) {
+                // Full desktop: keep every moving item at its previous valid position.
+                return false;
+            }
+        }
+        committed.insert(n, chosen);
+        occupied.append(chosen);
+    }
+
+    for (auto it = committed.constBegin(); it != committed.constEnd(); ++it) {
+        m_positions.insert(it.key(), it.value());
+    }
+    return true;
 }
 
 void DesktopLayoutStore::removeMissing(const QStringList& existingNames) {

@@ -165,7 +165,7 @@ Window {
         dndAutoScrollDir = 0;
     }
 
-    function startItemDrag(pressedPath, modifiers, sourceObj) {
+    function startItemDrag(pressedPath, modifiers, sourceObj, originX, originY) {
         if (typeof bridge === "undefined" || !pressedPath || pressedPath === "") return;
         var dragPaths;
         if (bridge.isSelected(pressedPath)) {
@@ -175,6 +175,7 @@ Window {
             dragPaths = [pressedPath];
         }
         if (!dragPaths || dragPaths.length === 0) dragPaths = [pressedPath];
+        bridge.setDesktopDragOrigin(Math.round(originX || 0), Math.round(originY || 0));
         bridge.beginExternalDrag(dragPaths, modifiers, sourceObj);
         desktopWin.clearDndHover();
     }
@@ -368,11 +369,17 @@ Window {
             }
         }
 
-        // Background DropArea for dropping items from File Manager -> ~/Desktop
+        // Background DropArea: repositions desktop-origin drags (collision-free) and
+        // accepts external drops from File Manager -> ~/Desktop.
         DropArea {
             id: desktopBgDrop
             anchors.fill: parent
             z: 1
+            function isDesktopOriginDrag(dragObj) {
+                if (!dragObj || typeof dragObj.getDataAsString !== "function") return false;
+                var meta = dragObj.getDataAsString("application/x-tinexus-desktop-drag");
+                return Boolean(meta && meta.indexOf(",") >= 0);
+            }
             function evaluateHover(drag) {
                 if (typeof bridge === "undefined") { drag.accepted = false; return false; }
                 var paths = desktopWin.extractDropPaths(drag);
@@ -380,6 +387,11 @@ Window {
                     drag.accepted = false;
                     desktopWin.clearDndHover();
                     return false;
+                }
+                if (isDesktopOriginDrag(drag)) {
+                    desktopWin.clearDndHover();
+                    drag.accepted = true;
+                    return true;
                 }
                 var allowed = bridge.canDropPaths(paths, bridge.currentPath, -1);
                 desktopWin.dndHoverTarget = bridge.currentPath;
@@ -394,8 +406,23 @@ Window {
             onDropped: function(drop) {
                 var paths = desktopWin.extractDropPaths(drop);
                 desktopWin.clearDndHover();
-                if (typeof bridge !== "undefined" && paths && paths.length > 0 &&
-                    bridge.performDropPaths(paths, bridge.currentPath, -1)) {
+                if (typeof bridge === "undefined" || !paths || paths.length === 0) return;
+                if (isDesktopOriginDrag(drop)) {
+                    var parts = drop.getDataAsString("application/x-tinexus-desktop-drag").split(",");
+                    if (parts.length === 2) {
+                        var ox = parseInt(parts[0], 10);
+                        var oy = parseInt(parts[1], 10);
+                        if (!isNaN(ox) && !isNaN(oy)) {
+                            var dx = Math.round(drop.x - ox);
+                            var dy = Math.round(drop.y - oy);
+                            bridge.moveDesktopItems(paths, dx, dy);
+                            drop.acceptProposedAction();
+                            return;
+                        }
+                    }
+                    return;
+                }
+                if (bridge.performDropPaths(paths, bridge.currentPath, -1)) {
                     drop.acceptProposedAction();
                 }
             }
@@ -556,7 +583,7 @@ Window {
                         anchors.top: parent.top
                         anchors.topMargin: 6
                         spacing: 5
-                        width: 82
+                        width: desktopWin.tileW - 2
 
                         Item {
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -576,8 +603,8 @@ Window {
 
                         Item {
                             id: labelWrap
-                            width: 82
-                            height: 32
+                            width: desktopWin.tileW - 2
+                            height: 34
 
                             Rectangle {
                                 id: labelPill
@@ -597,7 +624,7 @@ Window {
                                 anchors.top: parent.top
                                 anchors.topMargin: 2
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: parent.width - 8
+                                width: parent.width - 4
                                 visible: !tileRename.visible
                                 text: desktopWin.formatDisplayLabel(desktopTile.itemName)
                                 textFormat: Text.PlainText
@@ -607,15 +634,15 @@ Window {
                                 font.weight: isSelected ? Font.Medium : Font.Normal
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignTop
-                                wrapMode: Text.WrapAnywhere
+                                wrapMode: Text.WordWrap
                                 maximumLineCount: 2
-                                elide: Text.ElideRight
+                                elide: Text.ElideMiddle
                             }
 
                             InlineRenameField {
                                 id: tileRename
-                                x: 0
-                                width: parent.width
+                                x: 2
+                                width: parent.width - 4
                                 anchors.top: parent.top
                                 height: 24
                                 fontPixelSize: 11
@@ -673,12 +700,12 @@ Window {
                             const dx = wpt.x - pressWinX;
                             const dy = wpt.y - pressWinY;
                             if (!dragMoved && Math.hypot(dx, dy) >= 8) {
-                                // Holding Alt or dragging outside canvas switches to external Wayland DnD.
-                                if ((mouse.modifiers & Qt.AltModifier) ||
-                                    wpt.x < 0 || wpt.y < 0 || wpt.x > iconLayer.width || wpt.y > iconLayer.height) {
+                                // Use real Wayland QDrag on live sessions so dragging onto Files,
+                                // browsers, or any other app delivers text/uri-list seamlessly.
+                                if (typeof bridge !== "undefined" && bridge.platformSupportsSystemDrag()) {
                                     dragArmed = false;
                                     desktopWin.itemDragging = false;
-                                    desktopWin.startItemDrag(desktopTile.itemPath, mouse.modifiers, tileMouse);
+                                    desktopWin.startItemDrag(desktopTile.itemPath, mouse.modifiers, tileMouse, pressWinX, pressWinY);
                                     return;
                                 }
                                 dragMoved = true;

@@ -296,6 +296,63 @@ int main(int argc, char* argv[]) {
     CHECK_TRUE(draggedPos.value(QStringLiteral("x")).toInt() > 350);
     CHECK_TRUE(draggedPos.value(QStringLiteral("y")).toInt() > 180);
 
+    // Collision-free snap: dropping item A directly onto item B snaps A to nearest free slot
+    {
+        DesktopLayoutStore store;
+        const int uw = 300; // 3 cols of 98px
+        const int uh = 220; // 2 rows of 104px -> 6 total slots
+        const QStringList names = {QStringLiteral("a.txt"), QStringLiteral("b.txt"), QStringLiteral("c.txt")};
+        store.setPosition(QStringLiteral("a.txt"), 0, 0, uw, uh);
+        store.setPosition(QStringLiteral("b.txt"), 98, 0, uw, uh);
+        store.setPosition(QStringLiteral("c.txt"), 0, 104, uw, uh);
+        // Drop a.txt directly onto b.txt (98, 0)
+        CHECK_TRUE(store.moveItem(QStringLiteral("a.txt"), 98, 0, names, uw, uh));
+        const QPoint pa = store.positionFor(QStringLiteral("a.txt"));
+        const QPoint pb = store.positionFor(QStringLiteral("b.txt"));
+        CHECK_TRUE(std::abs(pa.x() - pb.x()) >= 84 || std::abs(pa.y() - pb.y()) >= 90);
+        CHECK_TRUE(pa.x() >= 0 && pa.x() <= uw - DesktopLayoutStore::kDefaultCellWidth);
+        CHECK_TRUE(pa.y() >= 0 && pa.y() <= uh - DesktopLayoutStore::kDefaultCellHeight);
+
+        // Multi-selection preserves exact relative layout when dragged into open space
+        store.setPosition(QStringLiteral("a.txt"), 0, 0, 600, 400);
+        store.setPosition(QStringLiteral("b.txt"), 0, 104, 600, 400);
+        CHECK_TRUE(store.moveItems({QStringLiteral("a.txt"), QStringLiteral("b.txt")}, 196, 104, names, 600, 400));
+        const QPoint ma = store.positionFor(QStringLiteral("a.txt"));
+        const QPoint mb = store.positionFor(QStringLiteral("b.txt"));
+        CHECK_TRUE(ma == QPoint(196, 104));
+        CHECK_TRUE(mb == QPoint(196, 208));
+
+        // Full desktop: 6/6 slots occupied -> dropping f0 onto f1 keeps f0 at its own slot (zero overlap, in-bounds)
+        const QStringList fullNames = {
+            QStringLiteral("f0"), QStringLiteral("f1"), QStringLiteral("f2"),
+            QStringLiteral("f3"), QStringLiteral("f4"), QStringLiteral("f5")
+        };
+        DesktopLayoutStore fullStore;
+        fullStore.cleanUpPositions(fullNames, uw, uh);
+        const QPoint before = fullStore.positionFor(QStringLiteral("f0"));
+        const QPoint target = fullStore.positionFor(QStringLiteral("f1"));
+        fullStore.moveItem(QStringLiteral("f0"), target.x(), target.y(), fullNames, uw, uh);
+        CHECK_TRUE(fullStore.positionFor(QStringLiteral("f0")) == before);
+        // 7th item when all 6 slots are taken -> refuses atomically without stacking off screen
+        QStringList overfullNames = fullNames;
+        overfullNames.append(QStringLiteral("f6"));
+        const QPoint f6Prev = QPoint(40, 40);
+        fullStore.setPosition(QStringLiteral("f6"), f6Prev.x(), f6Prev.y(), uw, uh);
+        CHECK_TRUE(!fullStore.moveItem(QStringLiteral("f6"), target.x(), target.y(), overfullNames, uw, uh));
+        CHECK_TRUE(fullStore.positionFor(QStringLiteral("f6")) == f6Prev);
+    }
+
+    // Inline New Folder + empty rename keeps existing name with zero error
+    {
+        CHECK_TRUE(bridge.createNewFolder(QStringLiteral("New Folder")));
+        const QString nfPath = bridge.selectedPath();
+        CHECK_TRUE(nfPath.endsWith(QStringLiteral("/New Folder")));
+        bridge.beginInlineRename(nfPath);
+        CHECK_TRUE(bridge.commitInlineRename(QStringLiteral("")));
+        CHECK_TRUE(bridge.operationError().isEmpty());
+        CHECK_TRUE(QFileInfo::exists(nfPath));
+    }
+
     // Live inotify detection on ~/Desktop
     const QString liveFile = desktopDir + QStringLiteral("/live_created.txt");
     CHECK_TRUE(writeFile(liveFile, "live"));

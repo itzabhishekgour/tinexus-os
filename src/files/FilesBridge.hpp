@@ -248,6 +248,8 @@ public:
     Q_INVOKABLE bool performDropPaths(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1, int explicitAction = -1);
     Q_INVOKABLE QString dropActionLabel(const QStringList& sourcePaths, const QString& targetDir, int modifiers = -1) const;
     Q_INVOKABLE int beginExternalDrag(const QStringList& paths, int initialModifiers = 0, QObject* sourceObj = nullptr);
+    Q_INVOKABLE void setDesktopDragOrigin(int x, int y);
+    Q_INVOKABLE bool platformSupportsSystemDrag() const;
     Q_INVOKABLE bool deleteItem(const QString& path, bool confirmedPermanent = false);
     Q_INVOKABLE bool deleteSelected(bool confirmedPermanent = false);
     Q_INVOKABLE bool restoreItem(const QString& path);
@@ -501,6 +503,8 @@ private:
     int m_desktopViewportH{560};
     int m_desktopLayoutVersion{0};
     bool m_desktopLayoutLoaded{false};
+    int m_desktopDragOriginX{0};
+    int m_desktopDragOriginY{0};
     QString m_accentColor{QStringLiteral("#4E88EB")};
     int m_accentIndex{0};
     QString m_accentBtnText{QStringLiteral("#191816")};
