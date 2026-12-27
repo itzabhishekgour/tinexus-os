@@ -55,6 +55,9 @@ Rectangle {
                 searchInput.text = bridge.searchQuery;
             }
         }
+        function onCurrentPathChanged() {
+            searchDebounceTimer.stop();
+        }
     }
 
     onCompactSearchModeChanged: {

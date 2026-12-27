@@ -9,6 +9,8 @@ import QtQuick.Layouts
 RowLayout {
     id: columnsRoot
     required property var appWin
+    property var viewportArea: null
+    property bool rubberBandVisible: false
 
     spacing: 0
     opacity: (typeof bridge !== "undefined" && bridge.currentViewMode === 2) ? 1.0 : 0.0
@@ -74,21 +76,42 @@ RowLayout {
 
                     ListView {
                         id: colList
+                        objectName: "columnListView_" + colWrap.colIdx
                         anchors.fill: parent
                         anchors.margins: 6
                         anchors.rightMargin: 7
                         clip: true
                         spacing: 2
+                        interactive: !columnsRoot.rubberBandVisible
                         model: colData.items || []
                         boundsBehavior: Flickable.StopAtBounds
 
                         MouseArea {
                             id: colEmptyMouse
-                            anchors.fill: parent
+                            x: 0
+                            y: 0
+                            width: Math.max(colList.width, colList.contentWidth)
+                            height: Math.max(colList.height, colList.contentHeight)
                             z: -1
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            onClicked: function(mouse) {
+                            preventStealing: true
+                            onPressed: function(mouse) {
                                 appWin.closeAllToolbarPopups();
+                                if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
+                                if (mouse.button === Qt.LeftButton && columnsRoot.viewportArea) {
+                                    columnsRoot.viewportArea.beginRubberBandColumn(colList, colData.items || [], colEmptyMouse, mouse.x, mouse.y, mouse.modifiers);
+                                }
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (columnsRoot.viewportArea) {
+                                    columnsRoot.viewportArea.updateRubberBand(colEmptyMouse, mouse.x, mouse.y);
+                                }
+                            }
+                            onReleased: function(mouse) {
+                                if (columnsRoot.viewportArea && mouse.button === Qt.LeftButton) {
+                                    columnsRoot.viewportArea.endRubberBand(colEmptyMouse, mouse.x, mouse.y, mouse.button, mouse.modifiers);
+                                    return;
+                                }
                                 if (mouse.button === Qt.RightButton) {
                                     appWin.contextMenuTarget = colData.path ? colData.path : (typeof bridge !== "undefined" ? bridge.currentPath : "");
                                     appWin.contextMenuIsDir = true;
@@ -97,9 +120,6 @@ RowLayout {
                                     appWin.contextMenuX = pt.x;
                                     appWin.contextMenuY = pt.y;
                                     appWin.contextMenuVisible = true;
-                                } else {
-                                    appWin.contextMenuVisible = false;
-                                    if (typeof bridge !== "undefined") bridge.clearSelection();
                                 }
                             }
                         }
@@ -147,13 +167,31 @@ RowLayout {
                                 anchors.rightMargin: 6
                                 spacing: 6
 
-                                FileVectorIcon {
-                                    iconKind: modelData.iconKind
-                                    iconName: modelData.iconName ? modelData.iconName : ""
-                                    isDir: modelData.isDir
-                                    isSymLink: modelData.isSymLink === true
-                                    iconSize: 16
+                                Item {
+                                    Layout.preferredWidth: 18
+                                    Layout.preferredHeight: 18
                                     Layout.alignment: Qt.AlignVCenter
+
+                                    FileVectorIcon {
+                                        anchors.centerIn: parent
+                                        iconKind: modelData.iconKind
+                                        iconName: modelData.iconName ? modelData.iconName : ""
+                                        isDir: modelData.isDir
+                                        isSymLink: modelData.isSymLink === true
+                                        iconSize: 16
+                                    }
+
+                                    ItemProgressRing {
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: -2
+                                        ringSize: 11
+                                        strokeWidth: 1.8
+                                        fillColor: appWin.accentColor
+                                        bgColor: appWin.modalBg
+                                        trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
+                                        progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(modelData.path)) : -1.0
+                                    }
                                 }
 
                                 Text {
@@ -207,22 +245,19 @@ RowLayout {
 
                                 onPressed: function(mouse) {
                                     appWin.closeAllToolbarPopups();
+                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.LeftButton) {
                                         if (!(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) &&
                                             typeof bridge !== "undefined") {
-                                            if (bridge.isSelected(modelData.path) && bridge.selectedCount > 1) {
-                                                wasMultiOnPress = true;
-                                            } else {
-                                                wasMultiOnPress = false;
-                                                bridge.selectColumnItem(colIdx, index);
-                                            }
+                                            wasMultiOnPress = (bridge.isSelected(modelData.path) && bridge.selectedCount > 1);
+                                        } else {
+                                            wasMultiOnPress = false;
                                         }
+                                        // Do NOT call selectColumnItem() in onPressed (rebuilds columnsData
+                                        // and destroys this MouseArea mid-gesture) (H-5).
                                         pressX = mouse.x;
                                         pressY = mouse.y;
                                         dragArmed = true;
-                                    } else if (mouse.button === Qt.RightButton &&
-                                               typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
-                                        bridge.selectItem(modelData.path);
                                     }
                                 }
 
@@ -240,10 +275,11 @@ RowLayout {
 
                                 onClicked: function(mouse) {
                                     appWin.closeAllToolbarPopups();
+                                    if (columnsRoot.parent) columnsRoot.parent.forceActiveFocus();
                                     if (mouse.button === Qt.RightButton) {
                                         var pt = cMouse.mapToItem(appWin.contentItem, mouse.x, mouse.y);
                                         if (typeof bridge !== "undefined" && !bridge.isSelected(modelData.path)) {
-                                            bridge.selectItem(modelData.path);
+                                            bridge.selectColumnItem(colIdx, index);
                                         }
                                         appWin.contextMenuTarget = modelData.path;
                                         appWin.contextMenuIsDir = modelData.isDir;
@@ -257,7 +293,7 @@ RowLayout {
                                                 bridge.toggleSelectItem(modelData.path);
                                             } else if (mouse.modifiers & Qt.ShiftModifier) {
                                                 bridge.selectRange(modelData.path);
-                                            } else if (wasMultiOnPress) {
+                                            } else {
                                                 bridge.selectColumnItem(colIdx, index);
                                             }
                                         }

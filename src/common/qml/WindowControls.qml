@@ -14,6 +14,8 @@ Row {
     spacing: 8
 
     property var targetWindow: (typeof window !== "undefined" ? window : (typeof rootWindow !== "undefined" ? rootWindow : root.Window.window))
+    property bool showMaximize: true
+    property bool showMinimize: true
     property bool isDark: {
         if (typeof bridge !== "undefined" && bridge && bridge.darkMode !== undefined) return bridge.darkMode
         if (typeof monitorBridge !== "undefined" && monitorBridge && monitorBridge.darkMode !== undefined) return monitorBridge.darkMode
@@ -36,6 +38,7 @@ Row {
     // ── 1. Maximize / Restore (Warm Yellow ▭ -> Crisp Square □ on hover) ──────
     Item {
         id: maxBtn
+        visible: root.showMaximize
         width: 20
         height: 20
 
@@ -108,6 +111,7 @@ Row {
     // ── 2. Minimize (Warm Green ▽ -> Minus Bar − 13x2.4 on hover) ───────────
     Item {
         id: minBtn
+        visible: root.showMinimize
         width: 20
         height: 20
 

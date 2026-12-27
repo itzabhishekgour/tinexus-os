@@ -37,8 +37,10 @@ ColumnLayout {
             width: Math.max(120, parent.width - 48)
             height: Math.max(120, parent.height - 64)
             fillMode: Image.PreserveAspectFit
-            source: (parent.details && parent.details.iconKind === "image") ? ("file://" + parent.details.path) : ""
-            visible: parent.details && parent.details.iconKind === "image"
+            source: (parent.details && parent.details.iconKind === "image" && parent.details.path)
+                    ? appWin.fileUrl(parent.details.path)
+                    : ""
+            visible: parent.details && parent.details.iconKind === "image" && status !== Image.Error
             asynchronous: true
             cache: true
         }
@@ -70,7 +72,14 @@ ColumnLayout {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: parent.parent.details ? (parent.parent.details.kind + " • " + parent.parent.details.sizeStr) : ""
+                text: {
+                    var d = parent.parent.details;
+                    if (!d) return "";
+                    var parts = [];
+                    if (d.kind) parts.push(d.kind);
+                    if (d.sizeStr) parts.push(d.sizeStr);
+                    return parts.join(" • ");
+                }
                 color: appWin.textSecondary
                 font.pixelSize: 12
             }
@@ -156,14 +165,32 @@ ColumnLayout {
                         anchors.centerIn: parent
                         spacing: 4
 
-                        FileVectorIcon {
+                        Item {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            iconKind: model.iconKind
-                            iconName: model.iconName ? model.iconName : ""
-                            filePath: model.path ? model.path : ""
-                            isDir: model.isDir
-                            isSymLink: model.isSymLink === true
-                            iconSize: 32
+                            width: 32
+                            height: 32
+
+                            FileVectorIcon {
+                                anchors.centerIn: parent
+                                iconKind: model.iconKind
+                                iconName: model.iconName ? model.iconName : ""
+                                filePath: model.path ? model.path : ""
+                                isDir: model.isDir
+                                isSymLink: model.isSymLink === true
+                                iconSize: 32
+                            }
+
+                            ItemProgressRing {
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: -2
+                                ringSize: 14
+                                strokeWidth: 2.0
+                                fillColor: appWin.accentColor
+                                bgColor: appWin.modalBg
+                                trackColor: appWin.isDark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(0, 0, 0, 0.16)
+                                progress: (typeof bridge !== "undefined") ? (void(bridge.itemProgressMap), bridge.itemProgressFor(model.path)) : -1.0
+                            }
                         }
 
                         Text {

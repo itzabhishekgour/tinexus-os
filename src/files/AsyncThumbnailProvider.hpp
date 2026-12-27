@@ -10,8 +10,9 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QMetaObject>
 #include <QtCore/QProcess>
-#include <QtCore/QRunnable>
+#include <QtCore/QSaveFile>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThreadPool>
 #include <QtCore/QUrl>
@@ -79,54 +80,99 @@ private:
 class AsyncThumbnailResponse final : public QQuickImageResponse {
 public:
     AsyncThumbnailResponse(QString id, QSize requestedSize)
-        : m_id(std::move(id)), m_requestedSize(requestedSize) {
-        QThreadPool::globalInstance()->start([this, alive = m_alive]() {
-            if (alive->load(std::memory_order_acquire)) {
-                runWorker();
-            }
-            if (alive->load(std::memory_order_acquire)) {
-                QMetaObject::invokeMethod(this, [this, alive]() {
-                    if (alive->load(std::memory_order_acquire)) {
-                        emit finished();
+        : m_state(std::make_shared<SharedState>()) {
+        m_state->id = std::move(id);
+        m_state->requestedSize = requestedSize;
+        m_state->owner = this;
+
+        // Capture only the shared_ptr state (never raw `this`) so destructor
+        // never races with QThreadPool execution (C-8).
+        std::shared_ptr<SharedState> state = m_state;
+        QThreadPool::globalInstance()->start([state]() {
+            if (!state->cancelled.load(std::memory_order_acquire)) {
+                QImage img = runWorker(state->id, state->requestedSize, state->cancelled);
+                std::lock_guard<std::mutex> lock(state->mu);
+                if (!state->alive || !state->owner) {
+                    return;
+                }
+                state->image = std::move(img);
+                // Hold state->mu across QueuedConnection post so owner cannot be
+                // destroyed mid-invokeMethod; queued event runs safely later.
+                QMetaObject::invokeMethod(state->owner, [state]() {
+                    QQuickImageResponse* target = nullptr;
+                    {
+                        std::lock_guard<std::mutex> innerLock(state->mu);
+                        if (state->alive) target = state->owner;
                     }
+                    // Emit outside state->mu so connected slots calling textureFactory() never deadlock.
+                    if (target) emit target->finished();
+                }, Qt::QueuedConnection);
+                return;
+            }
+            std::lock_guard<std::mutex> lock(state->mu);
+            if (state->alive && state->owner) {
+                QMetaObject::invokeMethod(state->owner, [state]() {
+                    QQuickImageResponse* target = nullptr;
+                    {
+                        std::lock_guard<std::mutex> innerLock(state->mu);
+                        if (state->alive) target = state->owner;
+                    }
+                    if (target) emit target->finished();
                 }, Qt::QueuedConnection);
             }
         });
     }
 
     ~AsyncThumbnailResponse() override {
-        m_alive->store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(m_state->mu);
+        m_state->cancelled.store(true, std::memory_order_release);
+        m_state->alive = false;
+        m_state->owner = nullptr;
     }
 
     QQuickTextureFactory* textureFactory() const override {
-        if (m_image.isNull()) return nullptr;
-        return QQuickTextureFactory::textureFactoryForImage(m_image);
+        std::lock_guard<std::mutex> lock(m_state->mu);
+        if (m_state->image.isNull()) return nullptr;
+        return QQuickTextureFactory::textureFactoryForImage(m_state->image);
     }
 
     void cancel() override {
-        m_cancelled.store(true, std::memory_order_release);
+        m_state->cancelled.store(true, std::memory_order_release);
     }
 
 private:
-    void runWorker() {
-        if (m_cancelled.load(std::memory_order_acquire)) return;
+    struct SharedState {
+        std::mutex mu;
+        QString id;
+        QSize requestedSize;
+        QImage image;
+        std::atomic<bool> cancelled{false};
+        bool alive{true};
+        QQuickImageResponse* owner{nullptr};
+    };
 
-        const QString filePath = QUrl::fromPercentEncoding(m_id.toUtf8());
-        if (filePath.isEmpty()) return;
+    static QImage runWorker(const QString& id,
+                            const QSize& requestedSize,
+                            const std::atomic<bool>& cancelled) {
+        if (cancelled.load(std::memory_order_acquire)) return {};
+
+        const QString filePath = QUrl::fromPercentEncoding(id.toUtf8());
+        if (filePath.isEmpty()) return {};
         QFileInfo fi(filePath);
-        if (!fi.exists() || fi.isDir() || !fi.isReadable()) return;
+        if (!fi.exists() || fi.isDir() || !fi.isReadable()) return {};
 
-        const QSize target = (m_requestedSize.isValid() && m_requestedSize.width() > 0 && m_requestedSize.height() > 0)
-                                 ? QSize(std::clamp(m_requestedSize.width(), 32, 256),
-                                         std::clamp(m_requestedSize.height(), 32, 256))
+        const QSize target = (requestedSize.isValid() && requestedSize.width() > 0 && requestedSize.height() > 0)
+                                 ? QSize(std::clamp(requestedSize.width(), 32, 256),
+                                         std::clamp(requestedSize.height(), 32, 256))
                                  : QSize(128, 128);
         const qint64 mtimeMs = fi.lastModified().toMSecsSinceEpoch();
         auto& cache = AsyncThumbnailCache::instance();
         const QString key = cache.cacheKey(fi.absoluteFilePath(), mtimeMs, target);
 
         // 1. Fast RAM cache hit
-        if (cache.lookupMemory(key, m_image)) {
-            return;
+        QImage memImg;
+        if (cache.lookupMemory(key, memImg)) {
+            return memImg;
         }
 
         // 2. Persistent disk cache hit ($XDG_CACHE_HOME/tinexus/thumbnails/<sha256>.png)
@@ -135,13 +181,12 @@ private:
         if (QFileInfo::exists(diskFile)) {
             QImage diskImg(diskFile);
             if (!diskImg.isNull()) {
-                m_image = diskImg;
                 cache.storeMemory(key, diskImg);
-                return;
+                return diskImg;
             }
         }
 
-        if (m_cancelled.load(std::memory_order_acquire)) return;
+        if (cancelled.load(std::memory_order_acquire)) return {};
 
         const QString ext = fi.suffix().toLower();
         QImage generated;
@@ -155,16 +200,20 @@ private:
             generated = renderImageThumbnail(fi.absoluteFilePath(), target);
         }
 
-        if (generated.isNull() || m_cancelled.load(std::memory_order_acquire)) return;
+        if (generated.isNull() || cancelled.load(std::memory_order_acquire)) return {};
 
         QDir().mkpath(diskDir);
-        const QString tmpFile = diskDir + QLatin1Char('/') + key + QStringLiteral(".tmp.png");
-        if (generated.save(tmpFile, "PNG")) {
-            QFile::remove(diskFile);
-            QFile::rename(tmpFile, diskFile);
+        // Atomic unique temp file via QSaveFile so concurrent threads never clobber .tmp.png
+        QSaveFile sf(diskFile);
+        if (sf.open(QIODevice::WriteOnly)) {
+            if (generated.save(&sf, "PNG")) {
+                sf.commit();
+            } else {
+                sf.cancelWriting();
+            }
         }
         cache.storeMemory(key, generated);
-        m_image = std::move(generated);
+        return generated;
     }
 
     static QImage renderImageThumbnail(const QString& path, const QSize& target) {
@@ -237,11 +286,7 @@ private:
         return {};
     }
 
-    QString m_id;
-    QSize m_requestedSize;
-    QImage m_image;
-    std::atomic<bool> m_cancelled{false};
-    std::shared_ptr<std::atomic<bool>> m_alive{std::make_shared<std::atomic<bool>>(true)};
+    std::shared_ptr<SharedState> m_state;
 };
 
 class FileThumbnailProvider final : public QQuickAsyncImageProvider {

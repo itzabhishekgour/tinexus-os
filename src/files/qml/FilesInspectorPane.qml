@@ -25,8 +25,8 @@ Rectangle {
         color: appWin.borderSubtle
     }
 
-    readonly property var details: typeof bridge !== "undefined" ? bridge.selectedItemDetails : null
-    readonly property int selCount: typeof bridge !== "undefined" ? bridge.selectedCount : 0
+    readonly property var details: (universalInspector.active && typeof bridge !== "undefined") ? bridge.selectedItemDetails : null
+    readonly property int selCount: (universalInspector.active && typeof bridge !== "undefined") ? bridge.selectedCount : 0
     readonly property bool isImage: universalInspector.details && universalInspector.details.iconKind === "image"
     readonly property bool isMediaThumb: universalInspector.details &&
                                          (universalInspector.details.iconKind === "image" ||
@@ -36,7 +36,7 @@ Rectangle {
                                        (universalInspector.details.iconKind === "code" ||
                                         universalInspector.details.iconKind === "text" ||
                                         universalInspector.details.iconKind === "file")
-    readonly property string textSnippet: (universalInspector.isTextLike && universalInspector.details.path && typeof bridge !== "undefined")
+    readonly property string textSnippet: (universalInspector.active && universalInspector.isTextLike && universalInspector.details.path && typeof bridge !== "undefined")
                                           ? bridge.readTextPreview(universalInspector.details.path, 2048)
                                           : ""
     readonly property bool hasTextSnippet: universalInspector.isTextLike && universalInspector.textSnippet.length > 0 &&
@@ -173,7 +173,7 @@ Rectangle {
                         width: Math.min(parent.width - 12, 196)
                         height: parent.height - 12
                         fillMode: Image.PreserveAspectFit
-                        source: (universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
+                        source: (universalInspector.active && universalInspector.isMediaThumb && universalInspector.details && universalInspector.details.path)
                                 ? ("image://thumb/" + encodeURIComponent(universalInspector.details.path))
                                 : ""
                         visible: universalInspector.isMediaThumb && status === Image.Ready

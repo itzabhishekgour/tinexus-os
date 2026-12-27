@@ -48,6 +48,8 @@ struct TempHomeGuard {
         hadHome = qEnvironmentVariableIsSet("HOME");
         if (hadHome) prevHome = qgetenv("HOME");
         qputenv("HOME", dir.toUtf8());
+        qputenv("XDG_DATA_HOME", (dir + "/.local/share").toUtf8());
+        qputenv("XDG_CONFIG_HOME", (dir + "/.config").toUtf8());
         QDir().mkpath(dir + "/work");
         QDir().mkpath(dir + "/.config/tinexus");
         QDir().mkpath(dir + "/.local/share/Trash/files");

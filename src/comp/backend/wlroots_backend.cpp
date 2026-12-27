@@ -11365,9 +11365,42 @@ private:
                 if (wa.width > 0 && wa.height > 0 && wrapper->scene_tree) {
                     if (!wrapper->is_maximized && !wrapper->is_fullscreen &&
                         wrapper->state_machine.snap_mode() == SnapMode::None) {
-                        const auto [cx, cy] = wrapper->backend->compute_cascade_position(
-                            out, init_w, init_h, wrapper->workspace_id, wrapper);
-                        wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
+                        bool placed_on_parent = false;
+                        if (wrapper->toplevel && wrapper->toplevel->parent) {
+                            for (const auto& candidate : wrapper->backend->m_toplevels) {
+                                if (!candidate || candidate.get() == wrapper || !candidate->scene_tree ||
+                                    !candidate->toplevel || !candidate->toplevel->base ||
+                                    !candidate->toplevel->base->surface || !candidate->toplevel->base->surface->mapped) {
+                                    continue;
+                                }
+                                if (candidate->toplevel == wrapper->toplevel->parent) {
+                                    const auto& cg = candidate->state_machine.geometry().current_geom;
+                                    int32_t pw = cg.width;
+                                    int32_t ph = cg.height;
+                                    if (pw <= 0 || ph <= 0) {
+                                        const struct wlr_box& pbox = candidate->toplevel->base->geometry;
+                                        if (pw <= 0) pw = pbox.width;
+                                        if (ph <= 0) ph = pbox.height;
+                                    }
+                                    const int32_t px = candidate->scene_tree->node.x;
+                                    const int32_t py = candidate->scene_tree->node.y;
+                                    int32_t cx = px + (pw - init_w) / 2;
+                                    int32_t cy = py + (ph - init_h) / 2;
+                                    const int32_t max_x = wa.x + std::max(0, wa.width - init_w);
+                                    const int32_t max_y = wa.y + std::max(0, wa.height - init_h);
+                                    cx = std::clamp(cx, wa.x, std::max(wa.x, max_x));
+                                    cy = std::clamp(cy, wa.y, std::max(wa.y, max_y));
+                                    wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
+                                    placed_on_parent = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!placed_on_parent) {
+                            const auto [cx, cy] = wrapper->backend->compute_cascade_position(
+                                out, init_w, init_h, wrapper->workspace_id, wrapper);
+                            wlr_scene_node_set_position(&wrapper->scene_tree->node, cx, cy);
+                        }
                     } else {
                         int32_t cur_x = wrapper->scene_tree->node.x;
                         int32_t cur_y = wrapper->scene_tree->node.y;

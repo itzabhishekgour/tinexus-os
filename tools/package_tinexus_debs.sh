@@ -30,6 +30,25 @@ info()    { echo -e "\e[1;34m[INFO]\e[0m $1"; }
 success() { echo -e "\e[1;32m[SUCCESS]\e[0m $1"; }
 fatal()   { echo -e "\e[1;31m[FATAL]\e[0m $1"; exit 1; }
 
+# ── Pre-Packaging Build Step ──────────────────────────────────────────────────
+# Build BUILD_DIR first so stale binaries are never packaged, aborting on any error.
+BUILD_FIRST="${BUILD_FIRST:-1}"
+if [ "$BUILD_FIRST" -eq 1 ]; then
+    if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
+        fatal "BUILD_DIR ($BUILD_DIR) is not configured (missing CMakeCache.txt). Configure with CMake before packaging."
+    fi
+    if [ ! -f "$BUILD_DIR/build.ninja" ] && [ ! -f "$BUILD_DIR/Makefile" ]; then
+        fatal "BUILD_DIR ($BUILD_DIR) has no build.ninja or Makefile."
+    fi
+    info "Building $BUILD_DIR before packaging (BUILD_FIRST=1)..."
+    if ! cmake --build "$BUILD_DIR" -j"$(nproc)"; then
+        fatal "Build failed in $BUILD_DIR! Refusing to package stale binaries."
+    fi
+    success "Build completed cleanly in $BUILD_DIR."
+else
+    info "Skipping pre-packaging build (BUILD_FIRST=0)."
+fi
+
 mkdir -p "$OUT_DEB_DIR"
 WORK_DIR=$(mktemp -d /tmp/tinexus_debs_XXXXXX)
 cleanup() {
@@ -770,6 +789,12 @@ for app in settings-ui about monitor files terminal editor photos calc; do
         fi
     done
 done
+if [ -f "$PROJECT_DIR/src/files/data/whats-new.json" ]; then
+    mkdir -p "$APPS_DIR/usr/share/tinexus/files" "$APPS_DIR/usr/share/tinexus-files"
+    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus/files/whats-new.json"
+    cp -f "$PROJECT_DIR/src/files/data/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
+    chmod 0644 "$APPS_DIR/usr/share/tinexus/files/whats-new.json" "$APPS_DIR/usr/share/tinexus-files/whats-new.json"
+fi
 if [ -d "$PROJECT_DIR/assets/icons/tinexus-file-icons" ]; then
     mkdir -p "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons"
     cp -rf "$PROJECT_DIR/assets/icons/tinexus-file-icons/"* "$APPS_DIR/usr/share/tinexus/icons/tinexus-file-icons/" 2>/dev/null || true
@@ -796,7 +821,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-files.desktop" << 'EOF'
 Name=Files
 Comment=Tinexus File Manager
 Exec=/usr/bin/tinexus-files
-Icon=system-file-manager
+Icon=tinexus-files
 Terminal=false
 Type=Application
 Categories=System;Utility;Core;
@@ -807,7 +832,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-about.desktop" << 'EOF'
 Name=About Tinexus
 Comment=System Profiler and Hardware Specifications
 Exec=/usr/bin/tinexus-about
-Icon=tinexus-logo
+Icon=tinexus-about
 Terminal=false
 Type=Application
 Categories=System;Core;
@@ -818,7 +843,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-monitor.desktop" << 'EOF'
 Name=Activity Monitor
 Comment=Platform Resource and Process Monitor
 Exec=/usr/bin/tinexus-monitor
-Icon=utilities-system-monitor
+Icon=tinexus-monitor
 Terminal=false
 Type=Application
 Categories=System;Monitor;Core;

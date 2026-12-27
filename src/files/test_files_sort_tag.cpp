@@ -272,10 +272,12 @@ int main(int argc, char* argv[]) {
                   << tag.toStdString() << "\"" << std::endl;
         assert(tag == QStringLiteral("Purple"));
 
-        // Also verify the JSON file on disk
-        const QString config_path = QString::fromStdString(
-            std::string(qgetenv("HOME")) + "/.config/tinexus/tags.json"
-        );
+        // Also verify the JSON file on disk (respecting XDG_CONFIG_HOME)
+        const QString xdgConfig = qEnvironmentVariable("XDG_CONFIG_HOME");
+        const QString configBase = !xdgConfig.isEmpty()
+            ? xdgConfig
+            : (QString::fromUtf8(qgetenv("HOME")) + QStringLiteral("/.config"));
+        const QString config_path = configBase + QStringLiteral("/tinexus/tags.json");
         QFile f(config_path);
         if (f.open(QIODevice::ReadOnly)) {
             const QByteArray content = f.readAll();

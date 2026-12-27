@@ -85,7 +85,7 @@ Rectangle {
                             id: sidebarDropTarget
                             anchors.fill: parent
                             z: 2
-                            enabled: !modelData.isHeader && Boolean(modelData.path && modelData.path.length > 0)
+                            enabled: !modelData.isHeader && Boolean(modelData.path && modelData.path.length > 0 && !String(modelData.path).startsWith("tinexus://"))
                             appWin: sidebarRoot.appWin
                             targetPath: modelData.path || ""
                             enableSpringLoad: modelData.iconName !== "sidebar/trash"

@@ -116,23 +116,24 @@ Item {
                     clip: true
 
                     ScrollView {
+                        id: qlScrollView
                         anchors.fill: parent
                         anchors.margins: 8
-                        visible: quickLookModal.isImage
+                        visible: quickLookModal.isImage && qlImg.status !== Image.Error
                         clip: true
 
                         Image {
                             id: qlImg
                             width: quickLookModal.zoomActual && implicitWidth > 0
                                    ? implicitWidth
-                                   : Math.max(120, quickLookModal.width - 130)
+                                   : Math.max(120, qlScrollView.availableWidth)
                             height: quickLookModal.zoomActual && implicitHeight > 0
                                     ? implicitHeight
-                                    : Math.max(120, quickLookModal.height - 120)
+                                    : Math.max(120, qlScrollView.availableHeight)
                             fillMode: quickLookModal.zoomActual ? Image.Pad : Image.PreserveAspectFit
                             asynchronous: true
                             cache: true
-                            source: quickLookModal.isImage ? ("file://" + quickLookModal.details.path) : ""
+                            source: quickLookModal.isImage ? appWin.fileUrl(quickLookModal.details.path) : ""
                         }
                     }
 
@@ -171,7 +172,7 @@ Item {
                     Column {
                         anchors.centerIn: parent
                         spacing: 10
-                        visible: !quickLookModal.isImage &&
+                        visible: (!quickLookModal.isImage || qlImg.status === Image.Error) &&
                                  !(quickLookModal.isThumbPreviewable && qlThumbImg.status === Image.Ready) &&
                                  !(quickLookModal.isTextLike && quickLookModal.textBody.length > 0)
 
@@ -369,19 +370,26 @@ Item {
         closeOnBackdropClick: true
         closeOnEscape: true
         cardWidth: Math.min(width - 32, 320)
-        cardHeight: 140
+        cardHeight: newFolderModal.errorMsg !== "" ? 168 : 140
         cardRadius: 12
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.6
         initialFocusItem: newFolderInput
-        onCloseRequested: appWin.newFolderDialogVisible = false
-        onOpened: newFolderInput.selectAll()
+        onCloseRequested: {
+            appWin.newFolderTargetDir = "";
+            appWin.newFolderDialogVisible = false;
+        }
+        onOpened: {
+            newFolderModal.errorMsg = "";
+            newFolderInput.text = "Untitled Folder";
+            newFolderInput.selectAll();
+        }
 
         Column {
             anchors.fill: parent
             anchors.margins: 16
-            spacing: 12
+            spacing: 10
 
             Text { text: "New Folder Name:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
 
@@ -389,23 +397,33 @@ Item {
                 width: parent.width
                 height: 32
                 radius: 6
+                clip: true
                 color: appWin.inputBg
-                border.color: appWin.accentColor
+                border.color: newFolderModal.errorMsg !== "" ? appWin.errorColor : appWin.accentColor
                 border.width: 1
 
                 TextInput {
                     id: newFolderInput
                     anchors.fill: parent
                     anchors.margins: 6
+                    clip: true
                     color: appWin.textPrimary
                     font.pixelSize: 13
                     text: "Untitled Folder"
                     selectByMouse: true
-                    Keys.onReturnPressed: {
-                        if (typeof bridge !== "undefined") bridge.createNewFolder(text);
-                        appWin.newFolderDialogVisible = false;
-                    }
+                    onTextChanged: newFolderModal.errorMsg = ""
+                    Keys.onReturnPressed: newFolderModal.submit()
+                    Keys.onEnterPressed: newFolderModal.submit()
                 }
+            }
+
+            Text {
+                width: parent.width
+                visible: newFolderModal.errorMsg !== ""
+                text: newFolderModal.errorMsg
+                color: appWin.errorColor
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
             }
 
             Row {
@@ -413,23 +431,50 @@ Item {
                 anchors.right: parent.right
 
                 Rectangle {
-                    width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
+                    width: 70; height: 28; radius: 6; color: appWin.hoverBg
+                    border.color: activeFocus ? appWin.accentColor : appWin.borderSubtle; border.width: 1
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: appWin.newFolderDialogVisible = false
+                    Keys.onEnterPressed: appWin.newFolderDialogVisible = false
+                    Keys.onSpacePressed: appWin.newFolderDialogVisible = false
                     Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.newFolderDialogVisible = false }
                 }
 
                 Rectangle {
                     width: 70; height: 28; radius: 6; color: appWin.accentColor
+                    border.color: activeFocus ? appWin.accentBtnText : "transparent"; border.width: activeFocus ? 1.5 : 0
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: newFolderModal.submit()
+                    Keys.onEnterPressed: newFolderModal.submit()
+                    Keys.onSpacePressed: newFolderModal.submit()
                     Text { anchors.centerIn: parent; text: "Create"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") bridge.createNewFolder(newFolderInput.text);
-                            appWin.newFolderDialogVisible = false;
-                        }
+                        onClicked: newFolderModal.submit()
                     }
                 }
             }
+        }
+        property string errorMsg: ""
+        function submit() {
+            var name = newFolderInput.text.trim();
+            if (name === "" || name === "." || name === ".." || name.indexOf("/") !== -1) {
+                errorMsg = "Enter a valid folder name.";
+                return;
+            }
+            if (typeof bridge !== "undefined") {
+                var ok = appWin.newFolderTargetDir !== ""
+                    ? bridge.createNewFolderIn(appWin.newFolderTargetDir, name)
+                    : bridge.createNewFolder(name);
+                if (!ok) {
+                    errorMsg = bridge.operationError !== "" ? bridge.operationError : "Failed to create folder.";
+                    return;
+                }
+            }
+            errorMsg = "";
+            appWin.newFolderTargetDir = "";
+            appWin.newFolderDialogVisible = false;
         }
     }
 
@@ -441,19 +486,37 @@ Item {
         closeOnBackdropClick: true
         closeOnEscape: true
         cardWidth: Math.min(width - 32, 320)
-        cardHeight: 140
+        cardHeight: renameModal.errorMsg !== "" ? 168 : 140
         cardRadius: 12
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.6
         initialFocusItem: renameInput
         onCloseRequested: appWin.renameDialogVisible = false
-        onOpened: renameInput.selectAll()
+        onOpened: {
+            renameModal.errorMsg = "";
+            renameInput.text = appWin.renameTarget.split("/").pop();
+            renameInput.selectAll();
+        }
+        property string errorMsg: ""
+        function submit() {
+            var name = renameInput.text.trim();
+            if (name === "" || name === "." || name === ".." || name.indexOf("/") !== -1) {
+                errorMsg = "Enter a valid item name.";
+                return;
+            }
+            if (typeof bridge !== "undefined" && !bridge.renameItem(appWin.renameTarget, name)) {
+                errorMsg = bridge.operationError !== "" ? bridge.operationError : "Failed to rename item.";
+                return;
+            }
+            errorMsg = "";
+            appWin.renameDialogVisible = false;
+        }
 
         Column {
             anchors.fill: parent
             anchors.margins: 16
-            spacing: 12
+            spacing: 10
 
             Text { text: "Rename Item:"; color: appWin.textPrimary; font.pixelSize: 13; font.bold: true }
 
@@ -461,23 +524,33 @@ Item {
                 width: parent.width
                 height: 32
                 radius: 6
+                clip: true
                 color: appWin.inputBg
-                border.color: appWin.accentColor
+                border.color: renameModal.errorMsg !== "" ? appWin.errorColor : appWin.accentColor
                 border.width: 1
 
                 TextInput {
                     id: renameInput
                     anchors.fill: parent
                     anchors.margins: 6
+                    clip: true
                     color: appWin.textPrimary
                     font.pixelSize: 13
                     text: appWin.renameTarget.split("/").pop()
                     selectByMouse: true
-                    Keys.onReturnPressed: {
-                        if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, text);
-                        appWin.renameDialogVisible = false;
-                    }
+                    onTextChanged: renameModal.errorMsg = ""
+                    Keys.onReturnPressed: renameModal.submit()
+                    Keys.onEnterPressed: renameModal.submit()
                 }
+            }
+
+            Text {
+                width: parent.width
+                visible: renameModal.errorMsg !== ""
+                text: renameModal.errorMsg
+                color: appWin.errorColor
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
             }
 
             Row {
@@ -485,20 +558,27 @@ Item {
                 anchors.right: parent.right
 
                 Rectangle {
-                    width: 70; height: 28; radius: 6; color: appWin.hoverBg; border.color: appWin.borderSubtle; border.width: 1
+                    width: 70; height: 28; radius: 6; color: appWin.hoverBg
+                    border.color: activeFocus ? appWin.accentColor : appWin.borderSubtle; border.width: 1
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: appWin.renameDialogVisible = false
+                    Keys.onEnterPressed: appWin.renameDialogVisible = false
+                    Keys.onSpacePressed: appWin.renameDialogVisible = false
                     Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: appWin.renameDialogVisible = false }
                 }
 
                 Rectangle {
                     width: 70; height: 28; radius: 6; color: appWin.accentColor
+                    border.color: activeFocus ? appWin.accentBtnText : "transparent"; border.width: activeFocus ? 1.5 : 0
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: renameModal.submit()
+                    Keys.onEnterPressed: renameModal.submit()
+                    Keys.onSpacePressed: renameModal.submit()
                     Text { anchors.centerIn: parent; text: "Rename"; color: appWin.accentBtnText; font.bold: true; font.pixelSize: 12 }
                     MouseArea {
                         anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") bridge.renameItem(appWin.renameTarget, renameInput.text);
-                            appWin.renameDialogVisible = false;
-                        }
+                        onClicked: renameModal.submit()
                     }
                 }
             }
@@ -518,7 +598,11 @@ Item {
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.62
-        onCloseRequested: appWin.confirmDestroyVisible = false
+        initialFocusItem: cdCancelBtn
+        onCloseRequested: {
+            appWin.confirmDestroyPaths = [];
+            appWin.confirmDestroyVisible = false;
+        }
 
         ColumnLayout {
                 id: confirmDestroyCol
@@ -549,7 +633,7 @@ Item {
                         color: appWin.textPrimary
                         font.pixelSize: 14
                         font.bold: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.WrapAnywhere
                     }
                 }
 
@@ -558,7 +642,7 @@ Item {
                     text: appWin.confirmDestroyBody
                     color: appWin.textSecondary
                     font.pixelSize: 12
-                    wrapMode: Text.WordWrap
+                    wrapMode: Text.WrapAnywhere
                 }
 
                 RowLayout {
@@ -567,20 +651,49 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     Rectangle {
+                        id: cdCancelBtn
                         width: 80; height: 30; radius: 6
                         color: cdCancelMouse.containsMouse ? appWin.pressBg : appWin.hoverBg
-                        border.color: appWin.borderSubtle; border.width: 1
+                        border.color: activeFocus ? appWin.accentColor : appWin.borderSubtle; border.width: 1
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: { appWin.confirmDestroyPaths = []; appWin.confirmDestroyVisible = false; }
+                        Keys.onEnterPressed: { appWin.confirmDestroyPaths = []; appWin.confirmDestroyVisible = false; }
+                        Keys.onSpacePressed: { appWin.confirmDestroyPaths = []; appWin.confirmDestroyVisible = false; }
                         Text { anchors.centerIn: parent; text: "Cancel"; color: appWin.textPrimary; font.pixelSize: 12 }
                         MouseArea {
                             id: cdCancelMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: appWin.confirmDestroyVisible = false
+                            onClicked: {
+                                appWin.confirmDestroyPaths = [];
+                                appWin.confirmDestroyVisible = false;
+                            }
                         }
                     }
 
                     Rectangle {
+                        id: cdConfirmBtn
                         width: 136; height: 30; radius: 6
                         color: appWin.errorColor
+                        border.color: activeFocus ? "#FFFFFF" : "transparent"; border.width: activeFocus ? 1.5 : 0
+                        activeFocusOnTab: true
                         opacity: cdConfirmMouse.containsMouse ? 0.88 : 1.0
+                        function triggerConfirm() {
+                            var mode = appWin.confirmDestroyMode;
+                            var tgt = appWin.confirmDestroyTarget;
+                            var pathsSnapshot = appWin.confirmDestroyPaths.slice();
+                            appWin.confirmDestroyPaths = [];
+                            appWin.confirmDestroyVisible = false;
+                            if (typeof bridge === "undefined") return;
+                            if (mode === "empty_trash") {
+                                bridge.emptyTrash(true);
+                            } else if (mode === "perm_single") {
+                                bridge.deleteItem(tgt, true);
+                            } else if (mode === "perm_selected") {
+                                bridge.deletePathsPermanently(pathsSnapshot, true);
+                            }
+                        }
+                        Keys.onReturnPressed: triggerConfirm()
+                        Keys.onEnterPressed: triggerConfirm()
+                        Keys.onSpacePressed: triggerConfirm()
                         Text {
                             anchors.centerIn: parent
                             text: appWin.confirmDestroyButtonLabel
@@ -590,19 +703,7 @@ Item {
                         }
                         MouseArea {
                             id: cdConfirmMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                var mode = appWin.confirmDestroyMode;
-                                var tgt = appWin.confirmDestroyTarget;
-                                appWin.confirmDestroyVisible = false;
-                                if (typeof bridge === "undefined") return;
-                                if (mode === "empty_trash") {
-                                    bridge.emptyTrash(true);
-                                } else if (mode === "perm_single") {
-                                    bridge.deleteItem(tgt, true);
-                                } else if (mode === "perm_selected") {
-                                    bridge.deleteSelected(true);
-                                }
-                            }
+                            onClicked: cdConfirmBtn.triggerConfirm()
                         }
                     }
                 }
@@ -622,6 +723,7 @@ Item {
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.62
+        initialFocusItem: openWithList
         onCloseRequested: appWin.openWithDialogVisible = false
 
         ColumnLayout {
@@ -631,8 +733,10 @@ Item {
                 spacing: 10
 
                 ColumnLayout {
+                    Layout.fillWidth: true
                     spacing: 2
                     Text {
+                        Layout.fillWidth: true
                         text: "Open With Application"
                         color: appWin.textPrimary
                         font.pixelSize: 14
@@ -655,9 +759,30 @@ Item {
                     Layout.preferredHeight: 230
                     clip: true
                     spacing: 4
+                    activeFocusOnTab: true
                     model: appWin.openWithShowAll
                            ? appWin.openWithRecommended.concat(appWin.openWithAllApps)
                            : appWin.openWithRecommended
+                    Keys.onUpPressed: {
+                        if (count <= 0) return;
+                        currentIndex = Math.max(0, currentIndex - 1);
+                        var it = model[currentIndex];
+                        if (it) {
+                            appWin.openWithSelectedExec = it.exec || "";
+                            appWin.openWithSelectedDesktop = it.desktopFile || "";
+                        }
+                    }
+                    Keys.onDownPressed: {
+                        if (count <= 0) return;
+                        currentIndex = Math.min(count - 1, currentIndex + 1);
+                        var it = model[currentIndex];
+                        if (it) {
+                            appWin.openWithSelectedExec = it.exec || "";
+                            appWin.openWithSelectedDesktop = it.desktopFile || "";
+                        }
+                    }
+                    Keys.onReturnPressed: owOpenBtn.triggerOpen()
+                    Keys.onEnterPressed: owOpenBtn.triggerOpen()
 
                     delegate: Rectangle {
                         width: openWithList.width
@@ -791,8 +916,24 @@ Item {
                     }
 
                     Rectangle {
+                        id: owOpenBtn
                         width: 74; height: 28; radius: 6
                         color: appWin.openWithSelectedExec !== "" ? appWin.accentColor : appWin.hoverBg
+                        border.color: activeFocus ? appWin.accentBtnText : "transparent"; border.width: activeFocus ? 1.5 : 0
+                        activeFocusOnTab: true
+                        function triggerOpen() {
+                            if (appWin.openWithSelectedExec === "") return;
+                            if (typeof bridge !== "undefined") {
+                                bridge.openWithApp(appWin.openWithTarget,
+                                                   appWin.openWithSelectedExec,
+                                                   appWin.openWithSelectedDesktop,
+                                                   appWin.openWithSetDefault);
+                            }
+                            appWin.openWithDialogVisible = false;
+                        }
+                        Keys.onReturnPressed: triggerOpen()
+                        Keys.onEnterPressed: triggerOpen()
+                        Keys.onSpacePressed: triggerOpen()
                         Text {
                             anchors.centerIn: parent
                             text: "Open"
@@ -804,127 +945,134 @@ Item {
                             anchors.fill: parent
                             enabled: appWin.openWithSelectedExec !== ""
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: {
-                                if (typeof bridge !== "undefined") {
-                                    bridge.openWithApp(appWin.openWithTarget,
-                                                       appWin.openWithSelectedExec,
-                                                       appWin.openWithSelectedDesktop,
-                                                       appWin.openWithSetDefault);
-                                }
-                                appWin.openWithDialogVisible = false;
-                            }
+                            onClicked: owOpenBtn.triggerOpen()
                         }
                     }
                 }
             }
     }
 
-    // ── Phase 2A: Async File Operation Progress Toast / Card ────────────────
-    Rectangle {
-        id: operationCard
-        visible: typeof bridge !== "undefined" && bridge.isOperating
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 20
-        width: 320
-        height: 74
-        radius: 10
-        color: appWin.modalBg
-        border.color: appWin.borderSubtle
-        border.width: 1
-        z: 9999
+    // ── Close-Window Guard when File Operations are Running ────────────────
+    BaseModal {
+        id: closeOpModal
+        open: appWin.closeWhileOperatingVisible
+        darkMode: appWin.isDark
+        closeOnBackdropClick: false
+        closeOnEscape: true
+        onCloseRequested: appWin.closeWhileOperatingVisible = false
+        cardWidth: Math.min(width - 32, 420)
+        cardHeight: closeOpCol.implicitHeight + 40
+        cardRadius: 12
+        cardColor: appWin.modalBg
+        cardBorderColor: appWin.borderSubtle
+        scrimOpacity: 0.55
 
-        Column {
+        ColumnLayout {
+            id: closeOpCol
             anchors.fill: parent
-            anchors.margins: 12
-            spacing: 6
+            anchors.margins: 20
+            spacing: 12
 
-            Row {
-                width: parent.width
+            Text {
+                Layout.fillWidth: true
+                text: "File operation in progress"
+                color: appWin.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 15
+                font.weight: Font.Bold
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Closing now will stop the active file transfer or archive task unless you let it finish in the background."
+                color: appWin.textSecondary
+                font.family: "Inter"
+                font.pixelSize: 12
+                lineHeight: 1.3
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
                 spacing: 8
 
-                Text {
-                    id: opTitle
-                    text: typeof bridge !== "undefined" ? bridge.currentOperationName : "Working..."
-                    color: appWin.textPrimary
-                    font.pixelSize: 12
-                    font.bold: true
-                    elide: Text.ElideRight
-                    width: parent.width - cancelBtn.width - 8
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
                 Rectangle {
-                    id: cancelBtn
-                    width: 54
-                    height: 20
-                    radius: 4
-                    color: cancelMouse.containsMouse ? appWin.errorColor : appWin.hoverBg
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: cancelCloseText.implicitWidth + 24
+                    radius: 7
+                    color: cancelCloseMouse.containsMouse ? appWin.hoverBg : "transparent"
                     border.color: appWin.borderSubtle
                     border.width: 1
-                    anchors.verticalCenter: parent.verticalCenter
-
                     Text {
+                        id: cancelCloseText
                         anchors.centerIn: parent
-                        text: "Cancel"
-                        color: cancelMouse.containsMouse ? "#FFFFFF" : appWin.textPrimary
-                        font.pixelSize: 11
+                        text: "Stay Open"
+                        color: appWin.textPrimary
+                        font.pixelSize: 12
                     }
-
                     MouseArea {
-                        id: cancelMouse
+                        id: cancelCloseMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (typeof bridge !== "undefined") {
-                                bridge.cancelCurrentOperation()
-                            }
-                        }
+                        onClicked: appWin.closeWhileOperatingVisible = false
                     }
-                }
-            }
-
-            // Progress bar track
-            Rectangle {
-                width: parent.width
-                height: 6
-                radius: 3
-                color: appWin.hoverBg
-
-                Rectangle {
-                    height: parent.height
-                    radius: 3
-                    color: appWin.accentColor
-                    width: parent.width * (typeof bridge !== "undefined" ? Math.min(Math.max(bridge.operationProgress, 0.0), 1.0) : 0.0)
-
-                    Behavior on width {
-                        NumberAnimation { duration: 100 }
-                    }
-                }
-            }
-
-            // Telemetry label: % and speed
-            RowLayout {
-                width: parent.width
-
-                Text {
-                    text: {
-                        if (typeof bridge === "undefined") return "0%"
-                        var pct = Math.round(bridge.operationProgress * 100)
-                        return pct + "%"
-                    }
-                    color: appWin.textSecondary
-                    font.pixelSize: 10
                 }
 
                 Item { Layout.fillWidth: true }
 
-                Text {
-                    text: typeof bridge !== "undefined" && bridge.operationSpeedStr !== "" ? bridge.operationSpeedStr : ""
-                    color: appWin.successColor
-                    font.pixelSize: 10
-                    font.bold: true
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: stopCloseText.implicitWidth + 24
+                    radius: 7
+                    color: stopCloseMouse.containsMouse ? Qt.darker(appWin.errorColor, 1.1) : appWin.errorColor
+                    Text {
+                        id: stopCloseText
+                        anchors.centerIn: parent
+                        text: "Stop & Close"
+                        color: "#FFFFFF"
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: stopCloseMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            appWin.closeWhileOperatingVisible = false;
+                            if (typeof bridge !== "undefined") bridge.cancelAllOperations();
+                            appWin.allowWindowClose = true;
+                            appWin.close();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: keepRunText.implicitWidth + 24
+                    radius: 7
+                    color: keepRunMouse.containsMouse ? Qt.darker(appWin.accentColor, 1.08) : appWin.accentColor
+                    Text {
+                        id: keepRunText
+                        anchors.centerIn: parent
+                        text: "Keep Running"
+                        color: appWin.accentBtnText
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        id: keepRunMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            appWin.closeWhileOperatingVisible = false;
+                            appWin.visible = false;
+                            if (typeof bridge !== "undefined") bridge.quitWhenOperationsFinish();
+                        }
+                    }
                 }
             }
         }
@@ -945,6 +1093,7 @@ Item {
         cardColor: appWin.modalBg
         cardBorderColor: appWin.borderSubtle
         scrimOpacity: 0.65
+        initialFocusItem: skipBtn
         z: 9999
 
         Column {
@@ -1029,6 +1178,9 @@ Item {
                         Text {
                             text: {
                                 if (typeof bridge === "undefined" || !bridge.conflictDetails) return "";
+                                if (bridge.conflictDetails.isDir === true) {
+                                    return "Replacing the existing file with this folder will permanently overwrite the file.";
+                                }
                                 var count = bridge.conflictDetails.destDirItemCount || 0;
                                 var sizeStr = bridge.conflictDetails.destDirTotalSizeStr || "0 B";
                                 return "Replacing this folder will permanently delete all " + count + " items (" + sizeStr + ") inside it."
@@ -1174,24 +1326,63 @@ Item {
                     }
                 }
 
-                // Action Buttons Row: Skip, Keep Both, Replace
+                // Action Buttons Row: Cancel, Skip, Keep Both, Replace
                 Row {
                     width: parent.width
-                    spacing: 10
+                    spacing: 8
+
+                    // Cancel / Abort Operation Button (H-11)
+                    Rectangle {
+                        id: conflictCancelBtn
+                        width: 74
+                        height: 32
+                        radius: 6
+                        color: conflictCancelMouse.containsMouse ? appWin.pressBg : appWin.hoverBg
+                        border.color: activeFocus ? appWin.accentColor : appWin.borderSubtle
+                        border.width: 1
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined") bridge.cancelCurrentOperation()
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined") bridge.cancelCurrentOperation()
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined") bridge.cancelCurrentOperation()
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Cancel"
+                            color: appWin.errorColor
+                            font.pixelSize: 12
+                        }
+
+                        MouseArea {
+                            id: conflictCancelMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge !== "undefined") {
+                                    bridge.cancelCurrentOperation();
+                                }
+                            }
+                        }
+                    }
 
                     Item {
-                        width: parent.width - (skipBtn.width + keepBtn.width + replaceBtn.width + 20)
+                        width: Math.max(0, parent.width - (conflictCancelBtn.width + skipBtn.width + keepBtn.width + replaceBtn.width + 24))
+                        height: 1
                     }
 
                     // Skip Button
                     Rectangle {
                         id: skipBtn
-                        width: 80
+                        width: 72
                         height: 32
                         radius: 6
                         color: skipMouse.containsMouse ? appWin.pressBg : appWin.hoverBg
-                        border.color: appWin.borderSubtle
+                        border.color: activeFocus ? appWin.accentColor : appWin.borderSubtle
                         border.width: 1
+                        activeFocusOnTab: true
+                        Keys.onReturnPressed: if (typeof bridge !== "undefined") { var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch); bridge.resolveConflict(0, isTM ? false : bridge.applyToAll); }
+                        Keys.onEnterPressed: if (typeof bridge !== "undefined") { var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch); bridge.resolveConflict(0, isTM ? false : bridge.applyToAll); }
+                        Keys.onSpacePressed: if (typeof bridge !== "undefined") { var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch); bridge.resolveConflict(0, isTM ? false : bridge.applyToAll); }
 
                         Text {
                             anchors.centerIn: parent
@@ -1207,7 +1398,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(0, bridge.applyToAll); // 0 = Skip
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(0, isTM ? false : bridge.applyToAll); // 0 = Skip
                                 }
                             }
                         }
@@ -1237,7 +1429,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(2, bridge.applyToAll); // 2 = KeepBoth
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(2, isTM ? false : bridge.applyToAll); // 2 = KeepBoth
                                 }
                             }
                         }
@@ -1267,7 +1460,8 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.resolveConflict(1, bridge.applyToAll); // 1 = Replace
+                                    var isTM = Boolean(bridge.conflictDetails && bridge.conflictDetails.isTypeMismatch);
+                                    bridge.resolveConflict(1, isTM ? false : bridge.applyToAll); // 1 = Replace
                                 }
                             }
                         }

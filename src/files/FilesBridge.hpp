@@ -20,6 +20,9 @@
 #include <thread>
 #include <condition_variable>
 #include <mutex>
+#include <atomic>
+#include <memory>
+#include <stop_token>
 #include <files/file_model.hpp>
 #include <files/file_operations.hpp>
 #include "DesktopLayoutStore.hpp"
@@ -35,6 +38,14 @@ class FilesBridge : public QObject {
     Q_PROPERTY(QString currentDirName READ currentDirName NOTIFY currentPathChanged)
     Q_PROPERTY(QString homePath READ homePath CONSTANT)
     Q_PROPERTY(bool isInTrash READ isInTrash NOTIFY currentPathChanged)
+    Q_PROPERTY(bool isThisComputer READ isThisComputer NOTIFY currentPathChanged)
+    Q_PROPERTY(bool isSpecialPage READ isSpecialPage NOTIFY currentPathChanged)
+    Q_PROPERTY(QVariantList systemDrives READ systemDrives NOTIFY sidebarLocationsChanged)
+    Q_PROPERTY(QVariantList quickFolders READ quickFolders CONSTANT)
+    Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
+    Q_PROPERTY(QString osDisplayName READ osDisplayName CONSTANT)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QString qtRuntimeVersion READ qtRuntimeVersion CONSTANT)
     Q_PROPERTY(QVariantList breadcrumbs READ breadcrumbs NOTIFY currentPathChanged)
     Q_PROPERTY(QVariantList sidebarLocations READ sidebarLocations NOTIFY sidebarLocationsChanged)
     Q_PROPERTY(QVariantList fileList READ fileList NOTIFY fileListChanged)
@@ -67,6 +78,11 @@ class FilesBridge : public QObject {
     Q_PROPERTY(qint64 totalBytes READ totalBytes NOTIFY operationProgressChanged)
     Q_PROPERTY(QString operationSpeedStr READ operationSpeedStr NOTIFY operationProgressChanged)
     Q_PROPERTY(QString currentOperationName READ currentOperationName NOTIFY operationStateChanged)
+    // Multi-operation progress window properties (throttled ~10 Hz, visible after ~500 ms)
+    Q_PROPERTY(QVariantList activeOperations READ activeOperations NOTIFY activeOperationsChanged)
+    Q_PROPERTY(bool hasActiveOperations READ hasActiveOperations NOTIFY activeOperationsChanged)
+    Q_PROPERTY(bool hasVisibleOperations READ hasVisibleOperations NOTIFY activeOperationsChanged)
+    Q_PROPERTY(QVariantMap itemProgressMap READ itemProgressMap NOTIFY activeOperationsChanged)
 
     // Phase 2B: Conflict Dialog Properties
     Q_PROPERTY(bool conflictDialogVisible READ conflictDialogVisible NOTIFY conflictDialogVisibleChanged)
@@ -112,6 +128,15 @@ public:
     QString currentDirName() const;
     QString homePath() const;
     bool isInTrash() const;
+    bool isThisComputer() const;
+    bool isSpecialPage() const;
+    QVariantList systemDrives() const;
+    QVariantList quickFolders() const;
+    QVariantList whatsNewEntries() const;
+    QString osDisplayName() const;
+    QString appVersion() const;
+    QString qtRuntimeVersion() const;
+    Q_INVOKABLE void refreshSystemDrives();
     QVariantList breadcrumbs() const;
     QVariantList sidebarLocations() const;
     QVariantList fileList() const;
@@ -133,8 +158,8 @@ public:
     Q_INVOKABLE void selectItem(const QString& path);
     Q_INVOKABLE void setSelectedPaths(const QStringList& paths);
     QVariantMap selectedItemDetails() const;
-    bool hasClipboard() const { return !m_clipboardPaths.isEmpty(); }
-    int clipboardCount() const { return static_cast<int>(m_clipboardPaths.size()); }
+    bool hasClipboard() const;
+    int clipboardCount() const;
     QString sortColumn() const { return m_sortColumn; }
     bool sortAscending() const { return m_sortAscending; }
     bool showHiddenFiles() const { return m_showHiddenFiles; }
@@ -151,6 +176,14 @@ public:
     qint64 totalBytes() const { return m_totalBytes; }
     QString operationSpeedStr() const { return m_operationSpeedStr; }
     QString currentOperationName() const { return m_currentOperationName; }
+    QVariantList activeOperations() const { return m_publishedOperations; }
+    bool hasActiveOperations() const { return m_hasActiveOps; }
+    bool hasVisibleOperations() const { return m_hasVisibleOps; }
+    QVariantMap itemProgressMap() const { return m_publishedItemProgress; }
+    Q_INVOKABLE double itemProgressFor(const QString& path) const;
+    Q_INVOKABLE void cancelOperation(int opId);
+    Q_INVOKABLE void cancelAllOperations();
+    Q_INVOKABLE void quitWhenOperationsFinish();
 
     // Phase 2B: Conflict dialog getters
     bool conflictDialogVisible() const { return m_conflictDialogVisible; }
@@ -230,7 +263,9 @@ public:
 
     // File operations & context actions
     Q_INVOKABLE bool createNewFolder(const QString& folderName);
+    Q_INVOKABLE bool createNewFolderIn(const QString& parentDir, const QString& folderName);
     Q_INVOKABLE bool createNewFile(const QString& fileName);
+    Q_INVOKABLE bool createNewFileIn(const QString& parentDir, const QString& fileName);
     Q_INVOKABLE bool renameItem(const QString& oldPath, const QString& newName);
     Q_INVOKABLE void beginInlineRename(const QString& path = QString());
     Q_INVOKABLE bool commitInlineRename(const QString& newName);
@@ -345,7 +380,9 @@ signals:
     // Phase 2A signals
     void operationStateChanged();
     void operationProgressChanged();
+    void activeOperationsChanged();
     void operationCompleted(bool success, const QString& error);
+    void allOperationsFinished();
 
     // Phase 2B signals
     void conflictDialogVisibleChanged();
@@ -445,7 +482,55 @@ private:
     // Tag revision counter (tag version) — incremented on every tag mutation
     int m_tagRevision{0};
 
-    // Phase 2A: Async worker thread & telemetry state
+    // Phase 2A: Multi-operation async worker manager & throttled telemetry state
+    struct ActiveOpEntry {
+        int id{0};
+        QString kind; // "copy" | "move" | "extract" | "compress"
+        QString title;
+        QString destDir;
+        QStringList sourcePaths;
+        bool isCut{false};
+        bool indeterminate{false};
+        qint64 startedMs{0};
+        bool visible{false};
+        std::atomic<bool> finished{false};
+        std::atomic<bool> cancelRequested{false};
+        std::stop_source stopSource;
+        std::jthread thread;
+
+        std::mutex statsMu;
+        double progress{0.0};
+        qint64 bytesTransferred{0};
+        qint64 totalBytes{0};
+        double bytesPerSec{0.0};
+        QString currentFile;
+        int itemsDone{0};
+        int itemsTotal{0};
+        bool dirty{true};
+    };
+
+    std::vector<std::shared_ptr<ActiveOpEntry>> m_activeOps;
+    int m_nextOpId{1};
+    QTimer m_opsPublishTimer;
+    QVariantList m_publishedOperations;
+    QVariantMap m_publishedItemProgress;
+    bool m_hasActiveOps{false};
+    bool m_hasVisibleOps{false};
+    bool m_quitWhenOpsFinish{false};
+
+    void publishOperationsSnapshot(bool force = false);
+    void finalizeOperation(const std::shared_ptr<ActiveOpEntry>& op,
+                           bool ok,
+                           const QString& errMsg,
+                           const QStringList& createdCopies,
+                           const std::vector<std::pair<QString, QString>>& movedPairs,
+                           const QStringList& cutSourcePaths);
+    bool readSystemClipboard(QStringList& outPaths, bool& outIsCut) const;
+    void writeSystemClipboard(const QStringList& paths, bool isCut);
+    void clearSystemClipboardIfMatching(const QStringList& paths);
+    bool isSourceInActiveMove(const QString& path) const;
+    void reSortOpenColumnsInPlace();
+
     std::jthread m_workerThread;
     bool m_isOperating{false};
     double m_operationProgress{0.0};
@@ -521,6 +606,7 @@ private:
 
 private slots:
     void onStorageMountsChanged();
+    void onSystemClipboardChanged();
 
 private:
     struct FavoriteEntry {
@@ -539,6 +625,16 @@ private:
     };
     std::vector<UnmountedVolume> m_unmountedVolumes;
     void refreshUnmountedVolumesAsync();
+
+    // Thread-safe lifetime guard for detached storage threads (C-9).
+    struct StorageAliveGuard {
+        std::mutex mu;
+        FilesBridge* owner{nullptr};
+    };
+    std::shared_ptr<StorageAliveGuard> m_storageAlive{std::make_shared<StorageAliveGuard>()};
+
+    // Monotonic generation counter to drop stale worker callbacks after Cancel (H-21).
+    std::atomic<uint64_t> m_opGeneration{0};
 
     void setupStorageMonitor();
 };

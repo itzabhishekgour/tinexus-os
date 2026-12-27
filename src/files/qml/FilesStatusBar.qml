@@ -33,6 +33,11 @@ Rectangle {
             elide: Text.ElideRight
             text: {
                 if (typeof bridge === "undefined") return "";
+                if (bridge.isThisComputer) {
+                    var d = bridge.systemDrives.length;
+                    return d + (d === 1 ? " storage device" : " storage devices");
+                }
+                if (bridge.isSpecialPage) return "";
                 var total = bridge.itemCount;
                 var sel = bridge.selectedCount;
                 var base = total + (total === 1 ? " item" : " items");

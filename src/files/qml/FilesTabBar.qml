@@ -12,12 +12,12 @@ ColumnLayout {
 
     Layout.fillWidth: true
     Layout.fillHeight: false
-    Layout.preferredHeight: (tabBarContainer.visible ? 32 : 0)
-        + (searchBanner.visible ? 32 : 0)
-        + (searchFilterBar.visible ? 32 : 0)
-        + (addressErrorBanner.visible ? 30 : 0)
-        + (opErrorBanner.visible ? 32 : 0)
-        + (trashBanner.visible ? 34 : 0)
+    Layout.preferredHeight: (tabBarContainer.showTabs ? 32 : 0)
+        + (searchBanner.active ? 32 : 0)
+        + (searchFilterBar.active ? 32 : 0)
+        + (addressErrorBanner.active ? 30 : 0)
+        + (opErrorBanner.active ? 32 : 0)
+        + (trashBanner.active ? 34 : 0)
     Layout.maximumHeight: Layout.preferredHeight
     visible: Layout.preferredHeight > 0
     spacing: 0
@@ -262,8 +262,8 @@ ColumnLayout {
                         appWin.toolbarSearchInput.text = "";
                         appWin.toolbarSearchInput.focus = false;
                         if (typeof bridge !== "undefined") {
-                            bridge.resetSearchFilters();
                             bridge.clearSearch();
+                            bridge.resetSearchFilters();
                         }
                     }
                 }

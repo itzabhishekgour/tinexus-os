@@ -48,6 +48,7 @@ add_executable(tinexus-dock
     DockAdaptor.hpp
     include/dock/DockAdaptor.hpp
     ${CMAKE_SOURCE_DIR}/src/files/trash_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/files/file_operations.cpp
     wayland/protocol/wlr-foreign-toplevel-management-unstable-v1-protocol.c
     wayland/protocol/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 )
@@ -117,6 +118,7 @@ add_executable(test-dock-render
     DockAdaptor.hpp
     include/dock/DockAdaptor.hpp
     ${CMAKE_SOURCE_DIR}/src/files/trash_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/files/file_operations.cpp
     wayland/protocol/wlr-foreign-toplevel-management-unstable-v1-protocol.c
     wayland/protocol/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h
 )

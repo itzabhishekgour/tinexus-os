@@ -7,6 +7,7 @@
 #include "FilesBridge.hpp"
 #include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
@@ -261,6 +262,7 @@ int main(int argc, char* argv[]) {
 
     bridge.cd(ws);
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
     engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
     engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);

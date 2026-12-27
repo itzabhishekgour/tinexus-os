@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <cstdint>
+#include <mutex>
 
 namespace tinexus::files {
 
@@ -41,7 +42,9 @@ public:
 private:
     TagManager();
     std::filesystem::path config_file_path() const;
+    std::string serialize_locked() const;
 
+    mutable std::mutex m_mutex;
     std::unordered_map<std::string, std::string> m_path_to_tag; // canonical path -> tag name
 };
 

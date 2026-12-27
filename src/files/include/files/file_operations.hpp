@@ -22,6 +22,9 @@ struct CopyProgress {
     uint64_t total_bytes{0};
     double progress_fraction{0.0};
     double bytes_per_sec{0.0};
+    std::string current_file{};
+    uint64_t items_done{0};
+    uint64_t items_total{0};
 };
 
 enum class ConflictResolution {
@@ -99,6 +102,14 @@ public:
     // Helper: count items and total size of a directory (used for type mismatch warning)
     static void compute_dir_stats(const std::filesystem::path& path, uint64_t& out_count, uint64_t& out_size, std::stop_token stop_token = {});
 };
+
+namespace detail {
+// Moves src to exact_target without overwriting an existing entry. On EXDEV, performs a
+// verified atomic copy (preserving symlinks and failing on unreadable/special files) and
+// only removes src if every entry was copied and verified.
+OperationResult move_path_exact_verified(const std::filesystem::path& src,
+                                         const std::filesystem::path& exact_target);
+} // namespace detail
 
 } // namespace tinexus::files
 
