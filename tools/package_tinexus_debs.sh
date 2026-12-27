@@ -821,7 +821,7 @@ cat > "$APPS_DIR/usr/share/applications/tinexus-files.desktop" << 'EOF'
 Name=Files
 Comment=Tinexus File Manager
 Exec=/usr/bin/tinexus-files
-Icon=system-file-manager
+Icon=tinexus-files
 Terminal=false
 Type=Application
 Categories=System;Utility;Core;

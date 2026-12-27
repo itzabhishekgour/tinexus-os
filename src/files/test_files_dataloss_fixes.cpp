@@ -2,6 +2,7 @@
 #include "FilesBridge.hpp"
 #include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include "files/file_operations.hpp"
 #include "files/trash_manager.hpp"
 
@@ -581,6 +582,7 @@ private slots:
         FilesBridge bridge;
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
         engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
         engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);

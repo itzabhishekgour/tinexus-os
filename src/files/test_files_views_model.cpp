@@ -6,6 +6,7 @@
 #include "FilesBridge.hpp"
 #include "FileIconProvider.hpp"
 #include "AsyncThumbnailProvider.hpp"
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtGui/QGuiApplication>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQml/QQmlContext>
@@ -214,6 +215,7 @@ int main(int argc, char* argv[]) {
     {
         tinexus::files::FilesBridge bridge(dirA);
         QQmlApplicationEngine engine;
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
         engine.addImageProvider(QStringLiteral("fileicon"), new tinexus::files::FileIconProvider());
         engine.addImageProvider(QStringLiteral("thumb"), new tinexus::files::FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);

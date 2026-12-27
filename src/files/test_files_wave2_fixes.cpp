@@ -4,6 +4,7 @@
 #include "FilesBridge.hpp"
 #include "VolumeFilter.hpp"
 #include "files/TagManager.hpp"
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -429,6 +430,7 @@ private slots:
         // Load FilesWindow.qml offscreen
         QQmlApplicationEngine engine;
         engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
         engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
         engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
         engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
@@ -476,6 +478,13 @@ private slots:
         QVERIFY(aboutWin != mainWin);
         QVERIFY(aboutWin->isVisible());
 
+        // Verify About box uses tinexus-files icon (loaded cleanly, not missing provider)
+        auto* iconItem = aboutWin->findChild<QQuickItem*>(QStringLiteral("aboutAppIcon"));
+        QVERIFY2(iconItem != nullptr, "About Files icon item missing");
+        QCOMPARE(iconItem->property("source").toUrl().toString(),
+                 QStringLiteral("image://tinexus/tinexus-files"));
+        QCOMPARE(iconItem->property("status").toInt(), 1 /* Image.Ready */);
+
         // Press Escape -> About Files window closes cleanly
         QTest::keyClick(aboutWin, Qt::Key_Escape);
         QTest::qWait(80);
@@ -483,6 +492,78 @@ private slots:
 
         aboutWin->close();
         mainWin->close();
+    }
+
+    void testAboutFilesSmallWindowScrolls30LineChangelog() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString jsonPath = tmp.path() + QStringLiteral("/whats-new-30.json");
+        QByteArray itemsJson = "[";
+        for (int i = 1; i <= 30; ++i) {
+            if (i > 1) itemsJson += ",";
+            itemsJson += "\"Changelog entry line number " + QByteArray::number(i)
+                         + " verifying smooth vertical scrolling in small windows.\"";
+        }
+        itemsJson += "]";
+        writeBytes(fs::path(jsonPath.toStdString()),
+                   std::string("[{\"title\":\"What's New\",\"items\":") + itemsJson.toStdString() + "}]");
+
+        const QByteArray prevEnv = qgetenv("TINEXUS_FILES_WHATS_NEW");
+        qputenv("TINEXUS_FILES_WHATS_NEW", jsonPath.toUtf8());
+
+        FilesBridge bridge(tmp.path());
+        QQmlApplicationEngine engine;
+        engine.addImportPath(QStringLiteral(TINEXUS_COMMON_QML_DIR));
+        engine.addImageProvider(QStringLiteral("tinexus"), new tinexus::common::ui::AppIconProvider());
+        engine.addImageProvider(QStringLiteral("fileicon"), new FileIconProvider());
+        engine.addImageProvider(QStringLiteral("thumb"), new FileThumbnailProvider());
+        engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+        engine.load(QUrl::fromLocalFile(QStringLiteral(TINEXUS_FILES_QML_MAIN)));
+        QVERIFY(!engine.rootObjects().isEmpty());
+
+        auto* mainWin = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(mainWin != nullptr);
+        mainWin->resize(640, 320);
+        mainWin->show();
+        QTest::qWait(80);
+
+        QVERIFY(QMetaObject::invokeMethod(mainWin, "openAboutWindow"));
+        QTest::qWait(100);
+
+        QQuickWindow* aboutWin = nullptr;
+        for (auto* obj : mainWin->findChildren<QQuickWindow*>()) {
+            if (obj->title() == QStringLiteral("About Files")) {
+                aboutWin = obj;
+                break;
+            }
+        }
+        QVERIFY(aboutWin != nullptr);
+        QVERIFY2(aboutWin->height() <= mainWin->height(),
+                 "About Files box height must never exceed Files window height");
+        QVERIFY2(aboutWin->width() <= mainWin->width(),
+                 "About Files box width must never exceed Files window width");
+        QCOMPARE(aboutWin->property("whatsNewLines").toList().size(), 30);
+
+        auto* flick = aboutWin->findChild<QQuickItem*>(QStringLiteral("whatsNewFlick"));
+        auto* scrollBar = aboutWin->findChild<QQuickItem*>(QStringLiteral("whatsNewScrollBar"));
+        QVERIFY(flick != nullptr);
+        QVERIFY(scrollBar != nullptr);
+        QVERIFY2(flick->property("needsScroll").toBool(),
+                 "30-line changelog must overflow and enable scrolling in a small window");
+        QVERIFY2(flick->property("contentHeight").toDouble() > flick->height(),
+                 "Flickable contentHeight must exceed viewport height");
+        QVERIFY2(scrollBar->isVisible(),
+                 "Vertical scrollbar must be visible when changelog overflows");
+
+        // Scroll to bottom and confirm contentY advances
+        flick->setProperty("contentY", flick->property("contentHeight").toDouble() - flick->height());
+        QTest::qWait(40);
+        QVERIFY2(flick->property("contentY").toDouble() > 0.0, "Scroll position must advance");
+
+        aboutWin->close();
+        mainWin->close();
+        if (prevEnv.isEmpty()) qunsetenv("TINEXUS_FILES_WHATS_NEW");
+        else qputenv("TINEXUS_FILES_WHATS_NEW", prevEnv);
     }
 };
 
