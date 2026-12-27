@@ -21,7 +21,7 @@ namespace {
 constexpr uint kPortalResponseSuccess = 0;
 constexpr uint kPortalResponseCancelled = 1;
 constexpr uint kPortalResponseOther = 2;
-constexpr int kDefaultReadyTimeoutMs = 3000;
+constexpr int kDefaultReadyTimeoutMs = 8000;
 } // namespace
 
 PortalSupervisor::PortalSupervisor(QObject* parent)
