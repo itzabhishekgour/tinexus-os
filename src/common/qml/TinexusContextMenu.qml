@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // TinexusContextMenu.qml — Shared Theme-Styled Context Menu & Submenu Surface
-// Used by tinexus-files and tinexus-desktop. Supports layered shadow,
+// Used by tinexus-files and tinexus-desktop. Supports soft MultiEffect shadow,
 // compositor blur region reporting, grouped separators, shortcut hints,
 // submenus with edge flipping, and full keyboard navigation.
 // ============================================================================
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 
 Item {
@@ -402,46 +403,85 @@ Item {
         }
     }
 
-    // Soft layered shadow beneath main menu card (works on GLES2 & software rendering)
-    Item {
-        id: menuShadow
-        visible: menuCard.visible
-        opacity: menuCard.opacity
-        x: menuCard.x
-        y: menuCard.y
-        width: menuCard.width
-        height: menuCard.height
-        z: 219
+    // Single-pass MultiEffect soft drop shadow with inverted rounded-rect mask so
+    // the card interior stays 100% transparent for compositor backdrop blur.
+    component SoftCardShadow: Item {
+        id: shadowRoot
+        required property Item targetCard
+        property real cornerRadius: root.cardRadius
+        property int shadowMargin: 36
+        property real blurRadiusMax: 32
+        property real yOffset: 8
+        property real shadowAlpha: root.darkMode ? 0.42 : 0.20
 
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -8
-            anchors.topMargin: -4
-            anchors.bottomMargin: -12
-            radius: root.cardRadius + 7
-            color: Qt.rgba(0, 0, 0, root.darkMode ? 0.22 : 0.08)
+        visible: targetCard.visible
+        opacity: targetCard.opacity
+        scale: targetCard.scale
+        transformOrigin: targetCard.transformOrigin
+        x: targetCard.x
+        y: targetCard.y
+        width: targetCard.width
+        height: targetCard.height
+
+        Item {
+            id: casterLayer
+            x: -shadowRoot.shadowMargin
+            y: -shadowRoot.shadowMargin
+            width: shadowRoot.width + shadowRoot.shadowMargin * 2
+            height: shadowRoot.height + shadowRoot.shadowMargin * 2
+            visible: false
+            layer.enabled: true
+
+            Rectangle {
+                x: shadowRoot.shadowMargin
+                y: shadowRoot.shadowMargin
+                width: shadowRoot.width
+                height: shadowRoot.height
+                radius: shadowRoot.cornerRadius
+                color: "#000000"
+            }
         }
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -3
-            anchors.topMargin: -1
-            anchors.bottomMargin: -5
-            radius: root.cardRadius + 3
-            color: Qt.rgba(0, 0, 0, root.darkMode ? 0.30 : 0.11)
+
+        MultiEffect {
+            x: -shadowRoot.shadowMargin
+            y: -shadowRoot.shadowMargin
+            width: shadowRoot.width + shadowRoot.shadowMargin * 2
+            height: shadowRoot.height + shadowRoot.shadowMargin * 2
+            source: casterLayer
+            autoPaddingEnabled: false
+            blurMax: Math.round(shadowRoot.blurRadiusMax)
+            shadowEnabled: true
+            shadowColor: "#000000"
+            shadowOpacity: shadowRoot.shadowAlpha
+            shadowBlur: 1.0
+            shadowHorizontalOffset: 0
+            shadowVerticalOffset: shadowRoot.yOffset
+            // Mask out the card interior so translucent blur is never darkened.
+            maskEnabled: true
+            maskInverted: true
+            maskSource: casterLayer
+            maskThresholdMin: 0.48
+            maskSpreadAtMin: 0.04
         }
+    }
+
+    SoftCardShadow {
+        id: menuShadow
+        targetCard: menuCard
+        z: 219
     }
 
     Rectangle {
         id: menuCard
         z: 220
         width: root.menuWidth
-        height: Math.min(root.height - 16, menuCol.implicitHeight + 12)
-        x: (root.anchorX + width + 8 > root.width)
-           ? Math.max(8, root.anchorX - width)
-           : Math.max(8, root.anchorX)
-        y: (root.anchorY + height + 8 > root.height)
-           ? Math.max(8, root.anchorY - height)
-           : Math.max(8, root.anchorY)
+        height: Math.min(root.height - 40, menuCol.implicitHeight + 12)
+        x: (root.anchorX + width + 20 > root.width)
+           ? Math.max(20, root.anchorX - width)
+           : Math.max(20, root.anchorX)
+        y: (root.anchorY + height + 20 > root.height)
+           ? Math.max(20, root.anchorY - height)
+           : Math.max(20, root.anchorY)
         radius: root.cardRadius
         color: root.surfaceColor
         border.color: root.surfaceBorder
@@ -542,24 +582,13 @@ Item {
         }
     }
 
-    // Layered shadow beneath submenu card
-    Item {
-        visible: subCard.visible
-        opacity: subCard.opacity
-        x: subCard.x
-        y: subCard.y
-        width: subCard.width
-        height: subCard.height
+    SoftCardShadow {
+        targetCard: subCard
+        shadowMargin: 32
+        blurRadiusMax: 28
+        yOffset: 6
+        shadowAlpha: root.darkMode ? 0.38 : 0.18
         z: 220
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -6
-            anchors.topMargin: -3
-            anchors.bottomMargin: -9
-            radius: root.cardRadius + 5
-            color: Qt.rgba(0, 0, 0, root.darkMode ? 0.20 : 0.07)
-        }
     }
 
     Rectangle {
@@ -567,11 +596,11 @@ Item {
         z: 221
         visible: root.menuOpen && root.openSubmenuIndex >= 0 && root.activeSubmenuItems.length > 0
         width: root.submenuWidth
-        height: Math.min(root.height - 16, subCol.implicitHeight + 12)
-        x: (menuCard.x + menuCard.width + width + 8 > root.width)
-           ? Math.max(8, menuCard.x - width - 4)
-           : Math.min(root.width - width - 8, menuCard.x + menuCard.width + 4)
-        y: Math.max(8, Math.min(root.height - height - 8, menuCard.y + root.submenuAnchorY))
+        height: Math.min(root.height - 40, subCol.implicitHeight + 12)
+        x: (menuCard.x + menuCard.width + width + 20 > root.width)
+           ? Math.max(20, menuCard.x - width - 4)
+           : Math.min(root.width - width - 20, menuCard.x + menuCard.width + 4)
+        y: Math.max(20, Math.min(root.height - height - 20, menuCard.y + root.submenuAnchorY))
         radius: root.cardRadius
         color: root.surfaceColor
         border.color: root.surfaceBorder
