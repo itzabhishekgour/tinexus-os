@@ -14,7 +14,7 @@ Rectangle {
     readonly property var folders: typeof bridge !== "undefined" ? bridge.quickFolders : []
     readonly property int gridCols: computerRoot.width >= 820 ? 3 : (computerRoot.width >= 520 ? 2 : 1)
 
-    color: appWin.contentBg
+    color: appWin.windowBg
     clip: true
 
     ScrollView {
@@ -213,7 +213,7 @@ Rectangle {
                             readonly property double usedFrac: Number(modelData.usedFraction || 0.0)
                             readonly property color barColor: usedFrac >= 0.90
                                                               ? appWin.errorColor
-                                                              : (usedFrac >= 0.80 ? "#FF9F0A" : appWin.accentColor)
+                                                              : (usedFrac >= 0.80 ? appWin.warningColor : appWin.accentColor)
 
                             Layout.fillWidth: true
                             Layout.preferredHeight: 108

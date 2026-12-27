@@ -62,7 +62,7 @@ Rectangle {
         { keys: "Alt+Enter",        desc: "Properties / Get Info" }
     ]
 
-    color: appWin.contentBg
+    color: appWin.windowBg
     clip: true
 
     ScrollView {
@@ -198,7 +198,7 @@ Rectangle {
 
                         readonly property color badgeColor: modelData.badgeKind === "new"
                                                             ? appWin.accentColor
-                                                            : (modelData.badgeKind === "safety" ? appWin.successColor : "#FF9F0A")
+                                                            : (modelData.badgeKind === "safety" ? appWin.successColor : appWin.warningColor)
 
                         ColumnLayout {
                             id: grpCol
