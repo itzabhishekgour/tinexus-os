@@ -324,7 +324,7 @@ Window {
                             Text {
                                 anchors.centerIn: parent
                                 text: "\u00D7"
-                                color: closeMouse.containsMouse ? "#FFFFFF" : popupWin.pal.textSecondary
+                                color: closeMouse.containsMouse ? "#FFFFFF" : popupWin.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 font.weight: Font.Bold

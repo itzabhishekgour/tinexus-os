@@ -618,7 +618,7 @@ Window {
                             radius: 6
                             color: "transparent"
                             border.width: 2
-                            border.color: rootWindow.pal.textSecondary
+                            border.color: rootWindow.pal.glassTextSecondary
                         }
                         Rectangle {
                             x: 12.5
@@ -628,7 +628,7 @@ Window {
                             radius: 1
                             rotation: 45
                             transformOrigin: Item.Left
-                            color: rootWindow.pal.textSecondary
+                            color: rootWindow.pal.glassTextSecondary
                         }
                     }
 
@@ -639,7 +639,7 @@ Window {
 
                         Text {
                             text: "Tinexus Search"
-                            color: rootWindow.pal.textSecondary
+                            color: rootWindow.pal.glassTextSecondary
                             font.pixelSize: 17
                             anchors.verticalCenter: parent.verticalCenter
                             visible: !searchInput.text
@@ -701,7 +701,7 @@ Window {
 
                     Text {
                         text: "esc"
-                        color: rootWindow.pal.textSecondary
+                        color: rootWindow.pal.glassTextSecondary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         anchors.verticalCenter: parent.verticalCenter
@@ -844,7 +844,7 @@ Window {
 
                             Text {
                                 text: modelData.description
-                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
+                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.glassTextSecondary
                                 opacity: isSelected ? 0.85 : 1.0
                                 font.family: "Inter"
                                 font.pixelSize: 11
@@ -930,7 +930,7 @@ Window {
                                     id: badgeText
                                     anchors.centerIn: parent
                                     text: index < 9 ? ("Alt+" + (index + 1)) : (isSelected ? "↵ Enter" : "Enter")
-                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
+                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.glassTextSecondary
                                     font.family: "JetBrains Mono"
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
@@ -1023,7 +1023,7 @@ Window {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     text: (typeof bridge !== "undefined" && bridge.confirmMessage) ? bridge.confirmMessage : ""
-                    color: rootWindow.pal.textSecondary
+                    color: rootWindow.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 12
                 }

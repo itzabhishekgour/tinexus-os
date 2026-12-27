@@ -201,7 +201,7 @@ Item {
             Text {
                 anchors.centerIn: parent
                 text: "✕"
-                color: closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
+                color: closeMouse.containsMouse ? root.pal.textPrimary : root.pal.glassTextSecondary
                 font.pixelSize: 10
                 font.bold: true
             }

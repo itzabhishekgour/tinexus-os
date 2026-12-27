@@ -1007,7 +1007,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(implicitWidth, stageHost.cardW - 96)
                                 text: spaceCard.stageTitle
-                                color: spaceCard.isCentered ? root.pal.textPrimary : root.pal.textSecondary
+                                color: spaceCard.isCentered ? root.pal.textPrimary : root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 font.weight: spaceCard.isCentered ? Font.DemiBold : Font.Medium
@@ -1032,7 +1032,7 @@ Item {
                                 text: spaceCard.isFullscreenSpace
                                       ? "Fullscreen"
                                       : (spaceCard.wsWindows.length + (spaceCard.wsWindows.length === 1 ? " window" : " windows"))
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
                                 font.weight: Font.Medium
@@ -1057,7 +1057,7 @@ Item {
                                                              ? root.acc.primary
                                                              : (spaceCard.isCurrent
                                                                 ? root.acc.primary
-                                                                : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
+                                                                : (cardMouse.containsMouse ? root.pal.glassTextSecondary : root.pal.borderHairline))
                         // Single source of truth: wallpaper, outer rounded mask, hole mask, and drop overlay
                         // all fill strictly to the inner edge of the card border with innerRadius = radius - borderW.
                         readonly property real cardInset: borderW
@@ -1666,7 +1666,7 @@ Item {
                     sourceSize.width: 30
                     sourceSize.height: 30
                     source: "image://icon/edit-find-symbolic?color=" +
-                            encodeURIComponent(searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
+                            encodeURIComponent(searchInput.activeFocus ? root.acc.primary : root.pal.glassTextSecondary)
                     fillMode: Image.PreserveAspectFit
                 }
 
@@ -1678,7 +1678,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         text: "Search"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 14
                         visible: searchInput.text.length === 0
@@ -1759,7 +1759,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         text: "✕"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.pixelSize: 10
                         font.weight: Font.Bold
                     }
@@ -1812,14 +1812,14 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
-                    source: "image://icon/edit-find-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    source: "image://icon/edit-find-symbolic?color=" + encodeURIComponent(root.pal.glassTextSecondary)
                     opacity: 0.75
                 }
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.isSearchActive ? ("No apps matching \"" + root.searchText + "\"") : "No applications found"
-                    color: root.pal.textSecondary
+                    color: root.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 13
                 }
@@ -2097,7 +2097,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     color: activeDot
                            ? root.acc.primary
-                           : (dotMouse.containsMouse ? root.pal.textSecondary : root.pal.borderSubtle)
+                           : (dotMouse.containsMouse ? root.pal.glassTextSecondary : root.pal.borderSubtle)
                     Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     MouseArea {
@@ -2201,7 +2201,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             text: "✕"
-                            color: root.pal.textSecondary
+                            color: root.pal.glassTextSecondary
                             font.pixelSize: 12
                             font.weight: Font.Bold
                         }
@@ -2394,7 +2394,7 @@ Item {
                                             ? (root.isDark ? "#FCA5A5" : "#DC2626")
                                             : (trashDropZone.isWindowDrag
                                                ? root.pal.textPrimary
-                                               : root.pal.textSecondary)
+                                               : root.pal.glassTextSecondary)
 
             // Hinged Lid Assembly
             Item {

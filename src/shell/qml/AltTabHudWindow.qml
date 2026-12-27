@@ -755,7 +755,7 @@ Window {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: hudWindow.totalCount + (hudWindow.totalCount === 1 ? " open window" : " open windows")
-                    color: hudWindow.pal.textSecondary
+                    color: hudWindow.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -890,7 +890,7 @@ Window {
                                 id: gHintTxt
                                 anchors.centerIn: parent
                                 text: modelData
-                                color: hudWindow.pal.textSecondary
+                                color: hudWindow.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
                                 font.weight: Font.Medium
@@ -1235,7 +1235,7 @@ Window {
                                 id: sHintTxt
                                 anchors.centerIn: parent
                                 text: modelData
-                                color: hudWindow.pal.textSecondary
+                                color: hudWindow.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
                                 font.weight: Font.Medium
