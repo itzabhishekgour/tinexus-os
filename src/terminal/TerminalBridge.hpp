@@ -50,7 +50,10 @@ public:
     TerminalEmulator* emulator() const noexcept { return m_emulator.get(); }
     PtyProcess& pty() noexcept { return m_pty; }
 
-    Q_INVOKABLE void startShell(const QString& shellPath = QStringLiteral("/bin/sh"));
+    Q_INVOKABLE void startShell(const QString& shellPath = QStringLiteral("/bin/sh"),
+                                const QString& workingDir = QString());
+    static void setDefaultWorkingDirectory(const QString& dir);
+    static QString defaultWorkingDirectory();
     Q_INVOKABLE void resizeTerminal(int rows, int cols);
     Q_INVOKABLE void sendKey(int key, int modifiers, const QString& text);
     Q_INVOKABLE void sendInput(const QString& text);

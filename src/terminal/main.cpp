@@ -21,6 +21,26 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("tinexus-terminal"));
     app.setDesktopFileName(QStringLiteral("tinexus-terminal"));
 
+    // Parse --working-directory <path> or --working-directory=<path>
+    const QStringList args = QCoreApplication::arguments();
+    for (int i = 1; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+        QString candidate;
+        if (arg == QStringLiteral("--working-directory") && i + 1 < args.size()) {
+            candidate = args.at(++i);
+        } else if (arg.startsWith(QStringLiteral("--working-directory="))) {
+            candidate = arg.mid(20);
+        }
+        if (!candidate.isEmpty()) {
+            QFileInfo info(candidate);
+            if (info.isDir()) {
+                TerminalBridge::setDefaultWorkingDirectory(info.absoluteFilePath());
+            } else {
+                tinexus::log::warn("[terminal] Ignoring invalid --working-directory: '{}'", candidate.toStdString());
+            }
+        }
+    }
+
     qmlRegisterType<TerminalBridge>("tinexus.terminal", 1, 0, "TerminalBridge");
     qmlRegisterType<TerminalCanvas>("tinexus.terminal", 1, 0, "TerminalCanvas");
 

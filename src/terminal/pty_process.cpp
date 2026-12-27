@@ -14,7 +14,7 @@ PtyProcess::~PtyProcess() {
     terminate();
 }
 
-bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::string>& args_list, uint16_t cols, uint16_t rows) {
+bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::string>& args_list, uint16_t cols, uint16_t rows, const std::string& working_dir) {
     log::info("PtyProcess: Opening master PTY...");
     m_master_fd = posix_openpt(O_RDWR | O_NOCTTY);
     if (m_master_fd == -1) {
@@ -67,6 +67,12 @@ bool PtyProcess::spawn(const std::string& shell_path, const std::vector<std::str
         if (slave_fd > STDERR_FILENO) close(slave_fd);
 
         setenv("TERM", "xterm-256color", 1);
+
+        if (!working_dir.empty()) {
+            if (::chdir(working_dir.c_str()) != 0) {
+                // Continue with inherited cwd if requested directory is unavailable.
+            }
+        }
         
         std::vector<const char*> exec_args;
         exec_args.push_back(shell_path.c_str());

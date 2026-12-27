@@ -15,6 +15,21 @@
 
 namespace tinexus::terminal {
 
+namespace {
+QString& defaultWorkingDirStorage() {
+    static QString s_defaultWorkingDir;
+    return s_defaultWorkingDir;
+}
+} // namespace
+
+void TerminalBridge::setDefaultWorkingDirectory(const QString& dir) {
+    defaultWorkingDirStorage() = dir;
+}
+
+QString TerminalBridge::defaultWorkingDirectory() {
+    return defaultWorkingDirStorage();
+}
+
 TerminalBridge::TerminalBridge(QObject* parent)
     : QObject(parent) {
     m_emulator = std::make_unique<TerminalEmulator>(m_rows, m_cols);
@@ -39,7 +54,7 @@ TerminalBridge::TerminalBridge(QObject* parent)
 
     const char* env_shell = std::getenv("SHELL");
     QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
-    startShell(shell);
+    startShell(shell, defaultWorkingDirectory());
 
     reloadAppearance();
     const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());
@@ -106,7 +121,7 @@ TerminalBridge::~TerminalBridge() {
     m_pty.terminate();
 }
 
-void TerminalBridge::startShell(const QString& shellPath) {
+void TerminalBridge::startShell(const QString& shellPath, const QString& workingDir) {
     if (m_notifier) {
         m_notifier->setEnabled(false);
         delete m_notifier;
@@ -115,9 +130,13 @@ void TerminalBridge::startShell(const QString& shellPath) {
     m_pty.terminate();
 
     std::string path = shellPath.toStdString();
-    if (!m_pty.spawn(path, {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows))) {
+    std::string cwd = workingDir.toUtf8().toStdString();
+    if (!cwd.empty() && !QFileInfo(workingDir).isDir()) {
+        cwd.clear();
+    }
+    if (!m_pty.spawn(path, {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd)) {
         // Fallback to /bin/sh if preferred shell failed
-        m_pty.spawn("/bin/sh", {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows));
+        m_pty.spawn("/bin/sh", {"-i", "-l"}, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd);
     }
 
     if (m_pty.master_fd() >= 0) {
