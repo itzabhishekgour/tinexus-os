@@ -2475,6 +2475,10 @@ public:
             const BlurSurfaceState* st = BlurManager::instance().get_surface_state(surf);
             const bool is_tray_popup_ns = (ns && strcmp(ns, "tinexus-tray-popup") == 0);
             const bool is_desktop_menu_ns = (ns && strcmp(ns, "tinexus-desktop-menu") == 0);
+            if (is_desktop_menu_ns && lw->layer_surface->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+                // Backdrop-scene layers (BACKGROUND/BOTTOM) would have their own pixels blurred by Pass 2b.
+                continue;
+            }
             const bool is_dock_ns_tint = (ns && (strcmp(ns, "dock") == 0 || strcmp(ns, "tinexus-dock") == 0));
             const bool is_launcher_ns_tint = (ns && (strcmp(ns, "launcher") == 0 || strcmp(ns, "tinexus-launcher") == 0));
             const bool is_notif_ns_tint = (ns && (strcmp(ns, "notifications") == 0 || strcmp(ns, "tinexus-notifications") == 0));

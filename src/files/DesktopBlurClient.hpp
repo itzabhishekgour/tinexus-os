@@ -22,6 +22,10 @@ public:
     Q_INVOKABLE void refreshBlurState();
     Q_INVOKABLE void updateMenuBlurRegion(bool visible, int x, int y, int w, int h,
                                           double cornerRadius = 11.0, double opacity = 1.0);
+    Q_INVOKABLE void updateMenuBlurRegions(bool mainVisible, int mx, int my, int mw, int mh,
+                                           double mainCornerRadius, double mainOpacity,
+                                           bool subVisible, int sx, int sy, int sw, int sh,
+                                           double subCornerRadius, double subOpacity);
 
 signals:
     void compositorBlurActiveChanged();

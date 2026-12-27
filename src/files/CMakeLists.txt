@@ -68,6 +68,8 @@ add_executable(tinexus-desktop
     desktop_main.cpp
     DesktopBlurClient.cpp
     DesktopBlurClient.hpp
+    DesktopMenuOverlay.cpp
+    DesktopMenuOverlay.hpp
     FileIconProvider.hpp
     AsyncThumbnailProvider.hpp
 )

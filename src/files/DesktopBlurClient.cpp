@@ -69,7 +69,15 @@ void DesktopBlurClient::closeSocket() {
 
 void DesktopBlurClient::updateMenuBlurRegion(bool visible, int x, int y, int w, int h,
                                              double cornerRadius, double opacity) {
-    if (visible) {
+    updateMenuBlurRegions(visible, x, y, w, h, cornerRadius, opacity,
+                          false, 0, 0, 0, 0, cornerRadius, 0.0);
+}
+
+void DesktopBlurClient::updateMenuBlurRegions(bool mainVisible, int mx, int my, int mw, int mh,
+                                              double mainCornerRadius, double mainOpacity,
+                                              bool subVisible, int sx, int sy, int sw, int sh,
+                                              double subCornerRadius, double subOpacity) {
+    if (mainVisible || subVisible) {
         refreshBlurState();
     }
     if (!ensureConnected()) return;
@@ -82,17 +90,27 @@ void DesktopBlurClient::updateMenuBlurRegion(bool visible, int x, int y, int w, 
 
     SurfaceBlurRegionPayload pld{};
     std::strncpy(pld.wl_namespace, "tinexus-desktop-menu", sizeof(pld.wl_namespace) - 1);
-    const bool effVis = visible && m_blurActive && w > 0 && h > 0 && opacity > 0.005;
-    pld.visible = effVis ? 1 : 0;
-    pld.count = effVis ? 1 : 0;
-    if (effVis) {
-        pld.rects[0].x = x;
-        pld.rects[0].y = y;
-        pld.rects[0].w = w;
-        pld.rects[0].h = h;
-        pld.rects[0].corner_radius = static_cast<float>(std::max(0.0, cornerRadius));
-        pld.rects[0].opacity = static_cast<float>(std::clamp(opacity, 0.0, 1.0));
+    uint8_t count = 0;
+    if (m_blurActive && mainVisible && mw > 0 && mh > 0 && mainOpacity > 0.005) {
+        pld.rects[count].x = mx;
+        pld.rects[count].y = my;
+        pld.rects[count].w = mw;
+        pld.rects[count].h = mh;
+        pld.rects[count].corner_radius = static_cast<float>(std::max(0.0, mainCornerRadius));
+        pld.rects[count].opacity = static_cast<float>(std::clamp(mainOpacity, 0.0, 1.0));
+        ++count;
     }
+    if (m_blurActive && subVisible && sw > 0 && sh > 0 && subOpacity > 0.005) {
+        pld.rects[count].x = sx;
+        pld.rects[count].y = sy;
+        pld.rects[count].w = sw;
+        pld.rects[count].h = sh;
+        pld.rects[count].corner_radius = static_cast<float>(std::max(0.0, subCornerRadius));
+        pld.rects[count].opacity = static_cast<float>(std::clamp(subOpacity, 0.0, 1.0));
+        ++count;
+    }
+    pld.visible = count > 0 ? 1 : 0;
+    pld.count = count;
 
     Header hdr{};
     hdr.magic = TINEXUS_IPC_MAGIC;

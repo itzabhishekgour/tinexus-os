@@ -58,6 +58,8 @@ Item {
     signal itemTriggered(string itemId, var itemData)
     signal closeRequested()
     signal menuGeometryChanged(bool visible, int x, int y, int w, int h, real radius, real opacity)
+    signal menuRectsChanged(bool mainVisible, int mx, int my, int mw, int mh, real mRadius, real mOpacity,
+                            bool subVisible, int sx, int sy, int sw, int sh, real sRadius, real sOpacity)
 
     function isRowSelectable(entry) {
         return entry && !entry.separator && entry.enabled !== false;
@@ -106,17 +108,25 @@ Item {
 
     function emitBlurGeometry() {
         var op = menuCard.opacity;
-        if (!root.menuOpen || op <= 0.01) {
+        var mainVis = root.menuOpen && op > 0.01 && menuCard.width > 0 && menuCard.height > 0;
+        var subVis = mainVis && subCard.visible && subCard.width > 0 && subCard.height > 0;
+        if (!mainVis) {
             root.menuGeometryChanged(false, 0, 0, 0, 0, root.cardRadius, 0.0);
+            root.menuRectsChanged(false, 0, 0, 0, 0, root.cardRadius, 0.0,
+                                  false, 0, 0, 0, 0, root.cardRadius, 0.0);
             return;
         }
-        root.menuGeometryChanged(true,
-                                 Math.round(menuCard.x),
-                                 Math.round(menuCard.y),
-                                 Math.round(menuCard.width),
-                                 Math.round(menuCard.height),
-                                 root.cardRadius,
-                                 op);
+        var mx = Math.round(menuCard.x);
+        var my = Math.round(menuCard.y);
+        var mw = Math.round(menuCard.width);
+        var mh = Math.round(menuCard.height);
+        var sx = subVis ? Math.round(subCard.x) : 0;
+        var sy = subVis ? Math.round(subCard.y) : 0;
+        var sw = subVis ? Math.round(subCard.width) : 0;
+        var sh = subVis ? Math.round(subCard.height) : 0;
+        root.menuGeometryChanged(true, mx, my, mw, mh, root.cardRadius, op);
+        root.menuRectsChanged(true, mx, my, mw, mh, root.cardRadius, op,
+                              subVis, sx, sy, sw, sh, root.cardRadius, subVis ? op : 0.0);
     }
 
     function focusFirstItem() {
@@ -605,6 +615,12 @@ Item {
         color: root.surfaceColor
         border.color: root.surfaceBorder
         border.width: 1
+
+        onVisibleChanged: root.emitBlurGeometry()
+        onXChanged: if (visible) root.emitBlurGeometry()
+        onYChanged: if (visible) root.emitBlurGeometry()
+        onWidthChanged: if (visible) root.emitBlurGeometry()
+        onHeightChanged: if (visible) root.emitBlurGeometry()
 
         Rectangle {
             anchors.fill: parent

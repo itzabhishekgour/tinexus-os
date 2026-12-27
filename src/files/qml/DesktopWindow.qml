@@ -49,12 +49,25 @@ Window {
     property string dndActionHint: ""
     property bool dndDropAllowed: false
     property int dndAutoScrollDir: 0
+    readonly property bool overlayMenuMode: (typeof desktopMenuHost !== "undefined" && desktopMenuHost !== null)
     property bool contextMenuVisible: false
     property real contextMenuX: 0
     property real contextMenuY: 0
     property string contextMenuTarget: ""
     property bool contextMenuIsDir: false
     property bool contextMenuIsBg: true
+
+    onContextMenuVisibleChanged: {
+        if (!overlayMenuMode) return;
+        if (contextMenuVisible) {
+            desktopMenuHost.openMenu(desktopWin, desktopWin.screenName,
+                                     desktopWin.contextMenuX, desktopWin.contextMenuY,
+                                     desktopWin.buildContextMenuItems(),
+                                     desktopWin.isDark, desktopWin.accentColor, desktopWin.accentBtnText);
+        } else {
+            desktopMenuHost.closeMenu();
+        }
+    }
     property bool confirmDestroyVisible: false
     property var confirmDestroyPaths: []
     property bool newFolderModalVisible: false
@@ -778,16 +791,116 @@ Window {
         }
     }
 
-    // ── Shared Theme-Styled Context Menu (blur + shadow + keyboard nav) ──
+    function buildContextMenuItems() {
+        var list = [];
+        const hasBridge = (typeof bridge !== "undefined");
+        const sortCol = hasBridge ? bridge.sortColumn : "name";
+        const sortAsc = hasBridge ? bridge.sortAscending : true;
+        const selCount = hasBridge ? bridge.selectedCount : 0;
+        const isMulti = !desktopWin.contextMenuIsBg && selCount > 1;
+
+        if (desktopWin.contextMenuIsBg) {
+            list.push({ id: "newFolder", label: "New Folder", icon: "actions/new-folder", shortcut: "Ctrl+Shift+N" });
+            list.push({ id: "newFile", label: "New File", icon: "actions/new-file" });
+            list.push({ separator: true });
+            list.push({ id: "paste", label: "Paste", icon: "actions/paste", shortcut: "Ctrl+V", enabled: hasBridge && bridge.hasClipboard });
+            list.push({ id: "undo", label: (hasBridge && bridge.canUndo && bridge.undoLabel !== "") ? ("Undo " + bridge.undoLabel) : "Undo", icon: "actions/undo", shortcut: "Ctrl+Z", enabled: hasBridge && bridge.canUndo });
+            if (desktopWin.isPrimaryScreen) {
+                list.push({ id: "selectAll", label: "Select All", shortcut: "Ctrl+A", enabled: hasBridge && bridge.itemCount > 0 });
+            }
+            list.push({ separator: true });
+            if (desktopWin.isPrimaryScreen) {
+                list.push({
+                    id: "sort",
+                    label: "Sort By",
+                    icon: "sort",
+                    submenu: [
+                        { id: "sort:name", label: "Name" + (sortCol === "name" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "name" },
+                        { id: "sort:modified", label: "Date Modified" + (sortCol === "modified" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "modified" },
+                        { id: "sort:size", label: "Size" + (sortCol === "size" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "size" },
+                        { id: "sort:kind", label: "Kind" + (sortCol === "kind" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "kind" }
+                    ]
+                });
+                list.push({ id: "cleanUp", label: "Clean Up", icon: "view-grid" });
+            }
+            list.push({ id: "refresh", label: "Refresh", icon: "refresh", shortcut: "F5" });
+            list.push({ separator: true });
+            list.push({ id: "changeWallpaper", label: "Change Wallpaper...", icon: "actions/preview" });
+            list.push({ id: "openFiles", label: "Open in File Manager", icon: "actions/new-window" });
+            list.push({ id: "terminal", label: "Open Terminal Here", icon: "actions/terminal" });
+            list.push({ separator: true });
+            list.push({ id: "properties", label: "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
+        } else {
+            if (!isMulti) {
+                list.push({ id: "open", label: desktopWin.contextMenuIsDir ? "Open in File Manager" : "Open", icon: "actions/open", shortcut: "Enter", bold: true });
+                if (!desktopWin.contextMenuIsDir) {
+                    list.push({ id: "openWith", label: "Open With...", icon: "actions/open-with" });
+                }
+                if (desktopWin.contextMenuIsDir) {
+                    list.push({ id: "terminalTarget", label: "Open Terminal Here", icon: "actions/terminal" });
+                }
+                list.push({ separator: true });
+            }
+            list.push({ id: "cut", label: isMulti ? ("Cut (" + selCount + " items)") : "Cut", icon: "actions/cut", shortcut: "Ctrl+X" });
+            list.push({ id: "copy", label: isMulti ? ("Copy (" + selCount + " items)") : "Copy", icon: "actions/copy", shortcut: "Ctrl+C" });
+            list.push({ id: "duplicate", label: isMulti ? ("Duplicate (" + selCount + " items)") : "Duplicate", icon: "actions/duplicate", shortcut: "Ctrl+D" });
+            list.push({ id: "copyPath", label: isMulti ? "Copy Paths" : "Copy Path", icon: "actions/copy-path" });
+            list.push({ separator: true });
+            if (!isMulti) {
+                list.push({ id: "rename", label: "Rename", icon: "actions/rename", shortcut: "F2" });
+            }
+            list.push({ id: "trash", label: isMulti ? ("Move to Trash (" + selCount + ")") : "Move to Trash", icon: "actions/delete", shortcut: "Del", danger: true });
+            list.push({ id: "permDelete", label: isMulti ? ("Delete Permanently (" + selCount + ")...") : "Delete Permanently...", icon: "actions/empty-trash", shortcut: "Shift+Del", danger: true });
+            list.push({ separator: true });
+            list.push({ id: "properties", label: isMulti ? ("Get Info (" + selCount + " items)") : "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
+        }
+        return list;
+    }
+
+    function handleContextMenuItem(itemId) {
+        if (typeof bridge === "undefined") return;
+        if (itemId.indexOf("sort:") === 0) {
+            const col = itemId.slice(5);
+            const asc = (bridge.sortColumn !== col) ? true : !bridge.sortAscending;
+            bridge.sortDesktopBy(col, asc);
+            return;
+        }
+        switch (itemId) {
+        case "newFolder": desktopWin.openNewFolderModal(); break;
+        case "newFile": if (bridge.createNewFile("New Document.txt") && bridge.selectedPath !== "") bridge.beginInlineRename(bridge.selectedPath); break;
+        case "paste": bridge.pasteItem(""); break;
+        case "undo": bridge.undoLastAction(); break;
+        case "selectAll": bridge.selectAll(); break;
+        case "cleanUp": bridge.cleanUpDesktop(); break;
+        case "changeWallpaper": bridge.openSettingsAppearance(); break;
+        case "openFiles": bridge.openNewWindow(bridge.currentPath); break;
+        case "terminal": bridge.openInTerminal(bridge.currentPath); break;
+        case "terminalTarget": bridge.openInTerminal(desktopWin.contextMenuTarget); break;
+        case "refresh": bridge.refresh(); break;
+        case "open": bridge.openItem(desktopWin.contextMenuTarget, desktopWin.contextMenuIsDir); break;
+        case "openWith": desktopWin.openOpenWithDialog(desktopWin.contextMenuTarget); break;
+        case "cut": bridge.cutSelected(); break;
+        case "copy": bridge.copySelected(); break;
+        case "duplicate": bridge.duplicateSelected(); break;
+        case "copyPath": bridge.copyPath(desktopWin.contextMenuTarget); break;
+        case "rename": bridge.beginInlineRename(desktopWin.contextMenuTarget); break;
+        case "trash": bridge.deleteSelected(false); break;
+        case "permDelete": desktopWin.requestPermanentDeleteSelected(); break;
+        case "properties": desktopWin.openProperties(desktopWin.contextMenuIsBg ? bridge.currentPath : desktopWin.contextMenuTarget); break;
+        }
+    }
+
+    // ── In-window fallback Context Menu (used when no LayerOverlay host exists, e.g. offscreen tests) ──
     TinexusContextMenu {
         id: sharedMenu
-        menuOpen: desktopWin.contextMenuVisible
+        visible: !desktopWin.overlayMenuMode
+        menuOpen: !desktopWin.overlayMenuMode && desktopWin.contextMenuVisible
         anchorX: desktopWin.contextMenuX
         anchorY: desktopWin.contextMenuY
         darkMode: desktopWin.isDark
         accentColor: desktopWin.accentColor
         accentBtnText: desktopWin.accentBtnText
-        compositorBlurActive: (typeof blurClient !== "undefined") ? blurClient.compositorBlurActive : false
+        compositorBlurActive: false
         iconDelegate: Component {
             TinexusVectorIcon {
                 property string iconName: ""
@@ -799,109 +912,9 @@ Window {
             }
         }
         onCloseRequested: desktopWin.contextMenuVisible = false
-        onMenuGeometryChanged: function(vis, mx, my, mw, mh, rad, op) {
-            if (typeof blurClient !== "undefined") {
-                blurClient.updateMenuBlurRegion(vis, mx, my, mw, mh, rad, op);
-            }
-        }
-
-        items: {
-            var list = [];
-            const hasBridge = (typeof bridge !== "undefined");
-            const sortCol = hasBridge ? bridge.sortColumn : "name";
-            const sortAsc = hasBridge ? bridge.sortAscending : true;
-            const selCount = hasBridge ? bridge.selectedCount : 0;
-            const isMulti = !desktopWin.contextMenuIsBg && selCount > 1;
-
-            if (desktopWin.contextMenuIsBg) {
-                list.push({ id: "newFolder", label: "New Folder", icon: "actions/new-folder", shortcut: "Ctrl+Shift+N" });
-                list.push({ id: "newFile", label: "New File", icon: "actions/new-file" });
-                list.push({ separator: true });
-                list.push({ id: "paste", label: "Paste", icon: "actions/paste", shortcut: "Ctrl+V", enabled: hasBridge && bridge.hasClipboard });
-                list.push({ id: "undo", label: (hasBridge && bridge.canUndo && bridge.undoLabel !== "") ? ("Undo " + bridge.undoLabel) : "Undo", icon: "actions/undo", shortcut: "Ctrl+Z", enabled: hasBridge && bridge.canUndo });
-                if (desktopWin.isPrimaryScreen) {
-                    list.push({ id: "selectAll", label: "Select All", shortcut: "Ctrl+A", enabled: hasBridge && bridge.itemCount > 0 });
-                }
-                list.push({ separator: true });
-                if (desktopWin.isPrimaryScreen) {
-                    list.push({
-                        id: "sort",
-                        label: "Sort By",
-                        icon: "sort",
-                        submenu: [
-                            { id: "sort:name", label: "Name" + (sortCol === "name" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "name" },
-                            { id: "sort:modified", label: "Date Modified" + (sortCol === "modified" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "modified" },
-                            { id: "sort:size", label: "Size" + (sortCol === "size" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "size" },
-                            { id: "sort:kind", label: "Kind" + (sortCol === "kind" ? (sortAsc ? " ↑" : " ↓") : ""), checked: sortCol === "kind" }
-                        ]
-                    });
-                    list.push({ id: "cleanUp", label: "Clean Up", icon: "view-grid" });
-                }
-                list.push({ id: "refresh", label: "Refresh", icon: "refresh", shortcut: "F5" });
-                list.push({ separator: true });
-                list.push({ id: "changeWallpaper", label: "Change Wallpaper...", icon: "actions/preview" });
-                list.push({ id: "openFiles", label: "Open in File Manager", icon: "actions/new-window" });
-                list.push({ id: "terminal", label: "Open Terminal Here", icon: "actions/terminal" });
-                list.push({ separator: true });
-                list.push({ id: "properties", label: "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
-            } else {
-                if (!isMulti) {
-                    list.push({ id: "open", label: desktopWin.contextMenuIsDir ? "Open in File Manager" : "Open", icon: "actions/open", shortcut: "Enter", bold: true });
-                    if (!desktopWin.contextMenuIsDir) {
-                        list.push({ id: "openWith", label: "Open With...", icon: "actions/open-with" });
-                    }
-                    if (desktopWin.contextMenuIsDir) {
-                        list.push({ id: "terminalTarget", label: "Open Terminal Here", icon: "actions/terminal" });
-                    }
-                    list.push({ separator: true });
-                }
-                list.push({ id: "cut", label: isMulti ? ("Cut (" + selCount + " items)") : "Cut", icon: "actions/cut", shortcut: "Ctrl+X" });
-                list.push({ id: "copy", label: isMulti ? ("Copy (" + selCount + " items)") : "Copy", icon: "actions/copy", shortcut: "Ctrl+C" });
-                list.push({ id: "duplicate", label: isMulti ? ("Duplicate (" + selCount + " items)") : "Duplicate", icon: "actions/duplicate", shortcut: "Ctrl+D" });
-                list.push({ id: "copyPath", label: isMulti ? "Copy Paths" : "Copy Path", icon: "actions/copy-path" });
-                list.push({ separator: true });
-                if (!isMulti) {
-                    list.push({ id: "rename", label: "Rename", icon: "actions/rename", shortcut: "F2" });
-                }
-                list.push({ id: "trash", label: isMulti ? ("Move to Trash (" + selCount + ")") : "Move to Trash", icon: "actions/delete", shortcut: "Del", danger: true });
-                list.push({ id: "permDelete", label: isMulti ? ("Delete Permanently (" + selCount + ")...") : "Delete Permanently...", icon: "actions/empty-trash", shortcut: "Shift+Del", danger: true });
-                list.push({ separator: true });
-                list.push({ id: "properties", label: isMulti ? ("Get Info (" + selCount + " items)") : "Get Info", icon: "actions/info", shortcut: "Alt+Enter" });
-            }
-            return list;
-        }
-
+        items: (!desktopWin.overlayMenuMode && desktopWin.contextMenuVisible) ? desktopWin.buildContextMenuItems() : []
         onItemTriggered: function(itemId) {
-            if (typeof bridge === "undefined") return;
-            if (itemId.indexOf("sort:") === 0) {
-                const col = itemId.slice(5);
-                const asc = (bridge.sortColumn !== col) ? true : !bridge.sortAscending;
-                bridge.sortDesktopBy(col, asc);
-                return;
-            }
-            switch (itemId) {
-            case "newFolder": desktopWin.openNewFolderModal(); break;
-            case "newFile": if (bridge.createNewFile("New Document.txt") && bridge.selectedPath !== "") bridge.beginInlineRename(bridge.selectedPath); break;
-            case "paste": bridge.pasteItem(""); break;
-            case "undo": bridge.undoLastAction(); break;
-            case "selectAll": bridge.selectAll(); break;
-            case "cleanUp": bridge.cleanUpDesktop(); break;
-            case "changeWallpaper": bridge.openSettingsAppearance(); break;
-            case "openFiles": bridge.openNewWindow(bridge.currentPath); break;
-            case "terminal": bridge.openInTerminal(bridge.currentPath); break;
-            case "terminalTarget": bridge.openInTerminal(desktopWin.contextMenuTarget); break;
-            case "refresh": bridge.refresh(); break;
-            case "open": bridge.openItem(desktopWin.contextMenuTarget, desktopWin.contextMenuIsDir); break;
-            case "openWith": desktopWin.openOpenWithDialog(desktopWin.contextMenuTarget); break;
-            case "cut": bridge.cutSelected(); break;
-            case "copy": bridge.copySelected(); break;
-            case "duplicate": bridge.duplicateSelected(); break;
-            case "copyPath": bridge.copyPath(desktopWin.contextMenuTarget); break;
-            case "rename": bridge.beginInlineRename(desktopWin.contextMenuTarget); break;
-            case "trash": bridge.deleteSelected(false); break;
-            case "permDelete": desktopWin.requestPermanentDeleteSelected(); break;
-            case "properties": desktopWin.openProperties(desktopWin.contextMenuIsBg ? bridge.currentPath : desktopWin.contextMenuTarget); break;
-            }
+            desktopWin.handleContextMenuItem(itemId);
         }
     }
 

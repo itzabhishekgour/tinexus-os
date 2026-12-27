@@ -6,6 +6,7 @@
 // ============================================================================
 #include "AsyncThumbnailProvider.hpp"
 #include "DesktopBlurClient.hpp"
+#include "DesktopMenuOverlay.hpp"
 #include "FileIconProvider.hpp"
 #include "FilesBridge.hpp"
 #include <common/logger.hpp>
@@ -47,12 +48,13 @@ void configureDesktopWindow(QQuickWindow* window, QScreen* screen, bool isPrimar
             // Reserve 0 so compositor delivers usable_area shrunk by top bar / dock exclusive zones.
             lsWin->setExclusiveZone(0);
             lsWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-            // Dedicated blur namespace so compositor blurs only the tight context menu rect.
-            lsWin->setScope(QStringLiteral("tinexus-desktop-menu"));
+            // Dedicated non-blurred scope so the LayerBottom desktop never blurs its own contents.
+            // Context menu renders on a separate LayerOverlay surface (scope "tinexus-desktop-menu").
+            lsWin->setScope(QStringLiteral("tinexus-desktop"));
             if (screen) {
                 lsWin->setScreenConfiguration(LayerShellQt::Window::ScreenFromQWindow);
             }
-            tinexus::log::info("[desktop] LayerShellQt configured: screen='{}' primary={} Layer=Bottom ExclusiveZone=0 Scope=tinexus-desktop-menu",
+            tinexus::log::info("[desktop] LayerShellQt configured: screen='{}' primary={} Layer=Bottom ExclusiveZone=0 Scope=tinexus-desktop",
                                screen ? screen->name().toStdString() : "default",
                                isPrimary);
         }
@@ -120,6 +122,14 @@ int main(int argc, char* argv[]) {
         tinexus::log::error("[desktop] Fatal: Could not locate DesktopWindow.qml");
         std::cerr << "FAIL: Could not locate DesktopWindow.qml\n";
         return 1;
+    }
+
+    const QString menuQmlPath = QFileInfo(qmlPath).absolutePath() + QStringLiteral("/DesktopMenuWindow.qml");
+    tinexus::files::DesktopMenuOverlay menuOverlay(&engine, &blurClient, menuQmlPath);
+    if (menuOverlay.init()) {
+        engine.rootContext()->setContextProperty(QStringLiteral("desktopMenuHost"), &menuOverlay);
+    } else {
+        tinexus::log::warn("[desktop] Falling back to in-window context menu (DesktopMenuWindow.qml unavailable)");
     }
 
     engine.load(QUrl::fromLocalFile(qmlPath));
