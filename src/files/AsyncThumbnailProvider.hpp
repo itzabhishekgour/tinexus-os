@@ -99,20 +99,25 @@ public:
                 // Hold state->mu across QueuedConnection post so owner cannot be
                 // destroyed mid-invokeMethod; queued event runs safely later.
                 QMetaObject::invokeMethod(state->owner, [state]() {
-                    std::lock_guard<std::mutex> innerLock(state->mu);
-                    if (state->alive && state->owner) {
-                        emit state->owner->finished();
+                    QQuickImageResponse* target = nullptr;
+                    {
+                        std::lock_guard<std::mutex> innerLock(state->mu);
+                        if (state->alive) target = state->owner;
                     }
+                    // Emit outside state->mu so connected slots calling textureFactory() never deadlock.
+                    if (target) emit target->finished();
                 }, Qt::QueuedConnection);
                 return;
             }
             std::lock_guard<std::mutex> lock(state->mu);
             if (state->alive && state->owner) {
                 QMetaObject::invokeMethod(state->owner, [state]() {
-                    std::lock_guard<std::mutex> innerLock(state->mu);
-                    if (state->alive && state->owner) {
-                        emit state->owner->finished();
+                    QQuickImageResponse* target = nullptr;
+                    {
+                        std::lock_guard<std::mutex> innerLock(state->mu);
+                        if (state->alive) target = state->owner;
                     }
+                    if (target) emit target->finished();
                 }, Qt::QueuedConnection);
             }
         });
