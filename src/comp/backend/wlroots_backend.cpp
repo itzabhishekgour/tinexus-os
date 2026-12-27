@@ -2997,7 +2997,9 @@ public:
                                      int32_t& out_w,
                                      int32_t& out_h,
                                      int32_t& out_gx,
-                                     int32_t& out_gy) -> bool {
+                                     int32_t& out_gy,
+                                     bool& out_has_explicit_geom) -> bool {
+            out_has_explicit_geom = false;
             for (const auto& w : m_toplevels) {
                 if (reinterpret_cast<uint64_t>(w.get()) != wid) continue;
                 if (!w || w->is_closing || !w->toplevel || !w->toplevel->base || !w->toplevel->base->surface) return false;
@@ -3016,9 +3018,11 @@ public:
                 const bool has_ssd = (w->frame != nullptr && !w->is_fullscreen);
                 out_w = gw + (has_ssd ? 2 : 0);
                 out_h = gh + (has_ssd ? 30 : 0);
-                if (!has_ssd && w->toplevel->base->current.geometry.width > 0) {
+                if (!has_ssd && w->toplevel->base->current.geometry.width > 0 &&
+                    w->toplevel->base->current.geometry.height > 0) {
                     out_gx = w->toplevel->base->current.geometry.x;
                     out_gy = w->toplevel->base->current.geometry.y;
+                    out_has_explicit_geom = true;
                 }
                 return out_w > 0 && out_h > 0;
             }
@@ -3053,7 +3057,8 @@ public:
             struct wlr_surface* root_surface = nullptr;
             struct wlr_scene_tree* scene_tree = nullptr;
             int32_t win_w = 0, win_h = 0, gx = 0, gy = 0;
-            if (!find_window_by_id(slot.window_id, root_surface, scene_tree, win_w, win_h, gx, gy)) {
+            bool has_explicit_geom = false;
+            if (!find_window_by_id(slot.window_id, root_surface, scene_tree, win_w, win_h, gx, gy, has_explicit_geom)) {
                 continue;
             }
 
@@ -3116,25 +3121,28 @@ public:
                 continue;
             }
 
-            // Use the actual collected surface/buffer bounding box so windows without
-            // explicit xdg_surface geometry (or with/without SSD frames) always fill the
-            // preview slot accurately with zero empty bottom/side strips.
-            int32_t bbox_x0 = ctx.items[0].lx;
-            int32_t bbox_y0 = ctx.items[0].ly;
-            int32_t bbox_x1 = ctx.items[0].lx + ctx.items[0].dw;
-            int32_t bbox_y1 = ctx.items[0].ly + ctx.items[0].dh;
-            for (size_t bi = 1; bi < ctx.items.size(); ++bi) {
-                bbox_x0 = std::min(bbox_x0, ctx.items[bi].lx);
-                bbox_y0 = std::min(bbox_y0, ctx.items[bi].ly);
-                bbox_x1 = std::max(bbox_x1, ctx.items[bi].lx + ctx.items[bi].dw);
-                bbox_y1 = std::max(bbox_y1, ctx.items[bi].ly + ctx.items[bi].dh);
-            }
-            if (bbox_x1 > bbox_x0 && bbox_y1 > bbox_y0) {
-                win_w = bbox_x1 - bbox_x0;
-                win_h = bbox_y1 - bbox_y0;
-                for (auto& it : ctx.items) {
-                    it.lx -= bbox_x0;
-                    it.ly -= bbox_y0;
+            // For CSD windows with explicit xdg_surface.set_window_geometry, use that exact
+            // logical content geometry (excluding CSD drop shadows outside [0,0,win_w,win_h]) so
+            // frame, titlebar, cutout hole, and live preview share the exact same aspect ratio.
+            // Fall back to the buffer bounding box only when no explicit geometry is provided.
+            if (!has_explicit_geom) {
+                int32_t bbox_x0 = ctx.items[0].lx;
+                int32_t bbox_y0 = ctx.items[0].ly;
+                int32_t bbox_x1 = ctx.items[0].lx + ctx.items[0].dw;
+                int32_t bbox_y1 = ctx.items[0].ly + ctx.items[0].dh;
+                for (size_t bi = 1; bi < ctx.items.size(); ++bi) {
+                    bbox_x0 = std::min(bbox_x0, ctx.items[bi].lx);
+                    bbox_y0 = std::min(bbox_y0, ctx.items[bi].ly);
+                    bbox_x1 = std::max(bbox_x1, ctx.items[bi].lx + ctx.items[bi].dw);
+                    bbox_y1 = std::max(bbox_y1, ctx.items[bi].ly + ctx.items[bi].dh);
+                }
+                if (bbox_x1 > bbox_x0 && bbox_y1 > bbox_y0) {
+                    win_w = bbox_x1 - bbox_x0;
+                    win_h = bbox_y1 - bbox_y0;
+                    for (auto& it : ctx.items) {
+                        it.lx -= bbox_x0;
+                        it.ly -= bbox_y0;
+                    }
                 }
             }
 
@@ -3223,6 +3231,8 @@ public:
                 q.sdf_rect_w = std::max(1.0f, std::round(slot_w));
                 q.sdf_rect_h = std::max(1.0f, std::round(slot_h));
                 q.corner_radius = slot.corner_radius * scale_r;
+                q.top_corner_radius = (slot.flags & tinexus::common::shm::kPreviewSlotSquareTop)
+                    ? 0.0f : q.corner_radius;
                 q.opacity = std::clamp(slot.opacity * it.opacity, 0.0f, 1.0f);
                 q.force_opaque = !attribs.has_alpha || (!is_alttab_slot && slot.opacity >= 0.99f);
                 q.invert_y = false;

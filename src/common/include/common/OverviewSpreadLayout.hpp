@@ -203,9 +203,10 @@ inline SpreadLayoutResult compute_overview_workspace_layout(
     const std::vector<SpreadWindowInput>& windows,
     double pad = 12.0,
     double gap = 12.0,
-    double title_bar_h = 20.0,
+    double title_bar_h = 26.0,
     double min_tile_w = 110.0,
-    double min_tile_h = 74.0) {
+    double min_tile_h = 74.0,
+    double border_w = 2.0) {
     const int n = static_cast<int>(windows.size());
     if (n == 0 || stage_w <= 2.0 || stage_h <= 2.0 || out_w <= 2.0 || out_h <= 2.0) {
         return compute_overview_spread_layout(stage_w, stage_h, windows, pad, gap, title_bar_h, min_tile_w, min_tile_h);
@@ -215,18 +216,22 @@ inline SpreadLayoutResult compute_overview_workspace_layout(
     const double usable_w = std::max(1.0, out_w);
     const double usable_h = std::max(1.0, out_h - eff_usable_y);
 
-    // Case 1: Single maximized window -> fill desktop card (no 0.86 shrink), exact aspect ratio
+    // Case 1: Single maximized window -> fill desktop card as far as aspect ratio allows,
+    // solving exact preview content rect inside border_w and title_bar_h so zero side/top strips appear.
     if (n == 1 && windows[0].is_maximized) {
         SpreadLayoutResult result;
-        const double eff_pad = std::clamp(pad * 0.5, 0.0, std::min(stage_w, stage_h) * 0.05);
+        const double eff_pad = std::clamp(pad * 0.35, 0.0, std::min(stage_w, stage_h) * 0.04);
         const double avail_w = std::max(40.0, stage_w - 2.0 * eff_pad);
         const double avail_h = std::max(40.0, stage_h - 2.0 * eff_pad);
+        const double eff_b = std::clamp(border_w, 0.0, 6.0);
         const double eff_title = std::min(title_bar_h, avail_h * 0.20);
         const double src_w = std::max(1.0, windows[0].width);
         const double src_h = std::max(1.0, windows[0].height);
-        const double fit_scale = std::min(avail_w / src_w, std::max(16.0, avail_h - eff_title) / src_h);
-        const double tile_w = std::min(avail_w, src_w * fit_scale);
-        const double tile_h = std::min(avail_h, src_h * fit_scale + eff_title);
+        const double max_cw = std::max(16.0, avail_w - 2.0 * eff_b);
+        const double max_ch = std::max(16.0, avail_h - eff_title - eff_b);
+        const double fit_scale = std::min(max_cw / src_w, max_ch / src_h);
+        const double tile_w = std::min(avail_w, src_w * fit_scale + 2.0 * eff_b);
+        const double tile_h = std::min(avail_h, src_h * fit_scale + eff_title + eff_b);
         const double sx = eff_pad + (avail_w - tile_w) * 0.5;
         const double sy = eff_pad + (avail_h - tile_h) * 0.5;
         result.items.push_back(SpreadSlot{windows[0].id, sx, sy, tile_w, tile_h});

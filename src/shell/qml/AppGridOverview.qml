@@ -352,11 +352,11 @@ Item {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
             if (!bridge.appGridOpen && !root.exiting) {
+                root.activeFolder = null;
+                root.cancelDrag();
                 if (root.enterProgress > 0.005 || stageEnterAnim.running) {
                     root.exiting = true;
                     stageEnterAnim.stop();
-                    root.activeFolder = null;
-                    root.cancelDrag();
                     stageExitAnim.restart();
                 } else if (root.bgEnterOpacity > 0.005 || stageExitAnim.running) {
                     root.bgEnterOpacity = 0.0;
@@ -553,18 +553,18 @@ Item {
             for (var j = 0; j < wins.length; ++j) {
                 var w = wins[j];
                 if (!w || !w.windowId || w.isMinimized === true) continue;
-                if (root.dragKind === "window" && root.dragWindowId === w.windowId) continue;
 
                 var winX = Math.round((w.normX || 0.04) * cw);
                 var winY = Math.round((w.normY || 0.06) * contentH);
                 var winW = Math.max(48, Math.round((w.normW || 0.44) * cw));
                 var winH = Math.max(40, Math.round((w.normH || 0.50) * contentH));
-                var titleH = Math.min(26, Math.max(22, Math.round(winH * 0.13)));
+                var bInset = (w.isFocused === true) ? 2 : 1;
+                var fullTitleH = Math.min(26, Math.max(22, Math.round(winH * 0.13)));
 
-                var ux = cardLeft + winX + 2;
-                var uw = Math.max(0, winW - 4);
-                var rawY0 = viewTop + winY - scrollY + titleH + 2;
-                var rawY1 = viewTop + winY - scrollY + winH - 2;
+                var ux = cardLeft + winX + bInset;
+                var uw = Math.max(0, winW - 2 * bInset);
+                var rawY0 = viewTop + winY - scrollY + fullTitleH;
+                var rawY1 = viewTop + winY - scrollY + winH - bInset;
                 var cy0 = Math.max(viewTop, rawY0);
                 var cy1 = Math.min(viewBot, rawY1);
                 if (uw <= 1 || cy1 <= cy0 + 1) continue;
@@ -573,13 +573,16 @@ Item {
                 var sy0 = cCy + (cy0 - cCy) * cScale;
                 var sw = uw * cScale;
                 var sh = (cy1 - cy0) * cScale;
+                var rBot = Math.max(0, 10 - bInset) * cScale;
                 holes.push({
                     wid: String(w.windowId),
                     x: sx0,
                     y: sy0,
                     w: sw,
                     h: sh,
-                    r: 8.0 * cScale
+                    rTop: 0.0,
+                    rBot: rBot,
+                    r: rBot
                 });
             }
         }
@@ -596,10 +599,12 @@ Item {
             var x1 = Math.min(totalW, h.x + h.w);
             var y1 = Math.min(totalH, h.y + h.h);
             if (x1 - x0 <= 0.5 || y1 - y0 <= 0.5) continue;
-            var rad = Math.max(0, Math.min(h.r || 0, Math.min(h.w, h.h) * 0.5));
+            var maxR = Math.min(h.w, h.h) * 0.5;
+            var rTop = Math.max(0, Math.min((h.rTop !== undefined ? h.rTop : (h.r || 0)), maxR));
+            var rBot = Math.max(0, Math.min((h.rBot !== undefined ? h.rBot : (h.r || 0)), maxR));
             clamped.push({
                 ox0: h.x, oy0: h.y, ox1: h.x + h.w, oy1: h.y + h.h,
-                x0: x0, y0: y0, x1: x1, y1: y1, r: rad
+                x0: x0, y0: y0, x1: x1, y1: y1, rTop: rTop, rBot: rBot
             });
         }
         if (clamped.length === 0) {
@@ -613,13 +618,17 @@ Item {
             var c = clamped[k];
             ys.push(c.y0);
             ys.push(c.y1);
-            if (c.r > 0.5) {
-                for (var s = 1; s < segs; ++s) {
-                    var ang = (Math.PI * 0.5) * (s / segs);
-                    var dy = c.r * (1.0 - Math.cos(ang));
-                    var ty = c.oy0 + dy;
-                    var by = c.oy1 - dy;
+            if (c.rTop > 0.5) {
+                for (var st = 1; st < segs; ++st) {
+                    var angT = (Math.PI * 0.5) * (st / segs);
+                    var ty = c.oy0 + c.rTop * (1.0 - Math.cos(angT));
                     if (ty > c.y0 + 0.1 && ty < c.y1 - 0.1) ys.push(ty);
+                }
+            }
+            if (c.rBot > 0.5) {
+                for (var sb = 1; sb < segs; ++sb) {
+                    var angB = (Math.PI * 0.5) * (sb / segs);
+                    var by = c.oy1 - c.rBot * (1.0 - Math.cos(angB));
                     if (by > c.y0 + 0.1 && by < c.y1 - 0.1) ys.push(by);
                 }
             }
@@ -642,14 +651,12 @@ Item {
                 var hc = clamped[hi];
                 if (ym <= hc.oy0 || ym >= hc.oy1) continue;
                 var inset = 0;
-                if (hc.r > 0.5) {
-                    if (ym < hc.oy0 + hc.r) {
-                        var dyT = (hc.oy0 + hc.r) - ym;
-                        inset = Math.max(0, hc.r - Math.sqrt(Math.max(0, hc.r * hc.r - dyT * dyT)));
-                    } else if (ym > hc.oy1 - hc.r) {
-                        var dyB = ym - (hc.oy1 - hc.r);
-                        inset = Math.max(0, hc.r - Math.sqrt(Math.max(0, hc.r * hc.r - dyB * dyB)));
-                    }
+                if (hc.rTop > 0.5 && ym < hc.oy0 + hc.rTop) {
+                    var dyT = (hc.oy0 + hc.rTop) - ym;
+                    inset = Math.max(0, hc.rTop - Math.sqrt(Math.max(0, hc.rTop * hc.rTop - dyT * dyT)));
+                } else if (hc.rBot > 0.5 && ym > hc.oy1 - hc.rBot) {
+                    var dyB = ym - (hc.oy1 - hc.rBot);
+                    inset = Math.max(0, hc.rBot - Math.sqrt(Math.max(0, hc.rBot * hc.rBot - dyB * dyB)));
                 }
                 var ex0 = Math.max(0, hc.ox0 + inset);
                 var ex1 = Math.min(totalW, hc.ox1 - inset);
@@ -781,7 +788,9 @@ Item {
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
-            if (root.folderOpen) {
+            if (root.dragKind.length > 0) {
+                root.cancelDrag();
+            } else if (root.folderOpen) {
                 root.activeFolder = null;
                 searchInput.forceActiveFocus();
             } else if (root.searchText.length > 0) {
@@ -1056,20 +1065,23 @@ Item {
                                 delegate: Rectangle {
                                     required property var modelData
                                     readonly property bool isMin: modelData.isMinimized === true
-                                    readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
+                                    readonly property real bInset: (modelData.isFocused === true) ? 2 : 1
                                     readonly property real rawW: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
                                     readonly property real rawH: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
                                     readonly property real titleH: Math.min(26, Math.max(22, Math.round(rawH * 0.13)))
-                                    readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH + 2
-                                    readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - 2
+                                    readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH
+                                    readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - bInset
                                     readonly property real cy0: Math.max(0, relTop)
                                     readonly property real cy1: Math.min(spreadFlick.height, relBot)
-                                    visible: !isMin && !isDrag && !!modelData.windowId && cy1 > cy0
+                                    visible: !isMin && !!modelData.windowId && cy1 > cy0
                                     color: "#FFFFFF"
-                                    radius: 8
-                                    x: Math.round(cardHoleMask.padDelta + (modelData.normX || 0.04) * spreadFlick.contentWidth + 2)
+                                    topLeftRadius: 0
+                                    topRightRadius: 0
+                                    bottomLeftRadius: Math.max(0, 10 - bInset)
+                                    bottomRightRadius: Math.max(0, 10 - bInset)
+                                    x: Math.round(cardHoleMask.padDelta + (modelData.normX || 0.04) * spreadFlick.contentWidth + bInset)
                                     y: Math.round(cardHoleMask.padDelta + cy0)
-                                    width: Math.max(8, rawW - 4)
+                                    width: Math.max(8, rawW - 2 * bInset)
                                     height: Math.max(0, Math.round(cy1 - cy0))
                                 }
                             }
@@ -1164,12 +1176,12 @@ Item {
                                                   : (isHoveredWin
                                                      ? (root.isDark ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.30))
                                                      : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16)))
-                                    border.width: isFocusedWin ? 1.8 : 1
+                                    border.width: isFocusedWin ? 2 : 1
 
-                                    // Mini Window Titlebar Chrome (inset inside miniWin border so focus border wraps cleanly)
+                                    // Mini Window Titlebar Chrome (one unified card: rounded top, straight bottom seam)
                                     Rectangle {
                                         id: miniTitleBar
-                                        readonly property real bInset: Math.round(miniWin.border.width)
+                                        readonly property real bInset: miniWin.border.width
                                         readonly property real fullTitleH: Math.min(26, Math.max(22, Math.round(parent.height * 0.13)))
                                         anchors.top: parent.top
                                         anchors.left: parent.left
@@ -1178,7 +1190,10 @@ Item {
                                         anchors.leftMargin: bInset
                                         anchors.rightMargin: bInset
                                         height: Math.max(20, fullTitleH - bInset)
-                                        radius: Math.max(0, 10 - bInset)
+                                        topLeftRadius: Math.max(0, 10 - bInset)
+                                        topRightRadius: Math.max(0, 10 - bInset)
+                                        bottomLeftRadius: 0
+                                        bottomRightRadius: 0
                                         z: 2
                                         color: {
                                             var br = root.isDark ? 28 / 255.0 : 252 / 255.0;
@@ -1235,17 +1250,20 @@ Item {
                                                                         ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
                                     readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
                                     readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
-                                                                           !miniWin.isMinimizedWin && !miniWin.beingDragged &&
+                                                                           !miniWin.isMinimizedWin &&
                                                                            !!miniWin.modelData.windowId && spaceCard.visible
 
-                                    // Zero-drift Design (b) compositor live texture slot (synced in afterSynchronizing)
+                                    // Zero-drift Design (b) compositor live texture slot (straight top seam, rounded bottom)
                                     Item {
                                         id: livePreviewSlot
                                         anchors.top: miniTitleBar.bottom
+                                        anchors.topMargin: 0
                                         anchors.left: parent.left
+                                        anchors.leftMargin: miniWin.border.width
                                         anchors.right: parent.right
+                                        anchors.rightMargin: miniWin.border.width
                                         anchors.bottom: parent.bottom
-                                        anchors.margins: 2
+                                        anchors.bottomMargin: miniWin.border.width
                                         z: 1
                                         visible: miniWin.useLiveGpuHole
 
@@ -1256,7 +1274,7 @@ Item {
                                                 bridge.registerPreviewItem(
                                                     livePreviewSlot,
                                                     String(miniWin.modelData.windowId),
-                                                    8.0,
+                                                    Math.max(0, 10.0 - miniWin.border.width),
                                                     false,
                                                     spaceCard.isCentered,
                                                     100 - Math.round(spaceCard.absDelta * 10),
@@ -1273,9 +1291,11 @@ Item {
                                         readonly property int previewZOrder: 100 - Math.round(spaceCard.absDelta * 10)
                                         readonly property bool previewIsCentered: spaceCard.isCentered
                                         readonly property string previewWinId: miniWin.modelData.windowId ? String(miniWin.modelData.windowId) : ""
+                                        readonly property real previewBorderW: miniWin.border.width
                                         onPreviewZOrderChanged: if (visible) syncRegistration()
                                         onPreviewIsCenteredChanged: if (visible) syncRegistration()
                                         onPreviewWinIdChanged: if (visible) syncRegistration()
+                                        onPreviewBorderWChanged: if (visible) syncRegistration()
                                         Component.onCompleted: syncRegistration()
                                         Component.onDestruction: {
                                             if (typeof bridge !== "undefined" && bridge &&
@@ -1289,10 +1309,13 @@ Item {
                                     Image {
                                         id: miniThumbImg
                                         anchors.top: miniTitleBar.bottom
+                                        anchors.topMargin: 0
                                         anchors.left: parent.left
+                                        anchors.leftMargin: miniWin.border.width
                                         anchors.right: parent.right
+                                        anchors.rightMargin: miniWin.border.width
                                         anchors.bottom: parent.bottom
-                                        anchors.margins: 2
+                                        anchors.bottomMargin: miniWin.border.width
                                         z: 1
                                         asynchronous: false
                                         cache: false
@@ -1351,6 +1374,7 @@ Item {
                                         property real pressRootX: 0
                                         property real pressRootY: 0
                                         property bool draggingWin: false
+                                        property bool dragCanceledThisPress: false
 
                                         onPressed: (mouse) => {
                                             mouse.accepted = true;
@@ -1358,8 +1382,10 @@ Item {
                                             pressRootX = pt.x;
                                             pressRootY = pt.y;
                                             draggingWin = false;
+                                            dragCanceledThisPress = false;
                                         }
                                         onPositionChanged: (mouse) => {
+                                            if (dragCanceledThisPress) return;
                                             if (!(mouse.buttons & Qt.LeftButton)) return;
                                             var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
                                             if (!draggingWin && (Math.abs(pt.x - pressRootX) > 6 || Math.abs(pt.y - pressRootY) > 6)) {
@@ -1374,6 +1400,10 @@ Item {
                                             }
                                         }
                                         onReleased: {
+                                            if (dragCanceledThisPress) {
+                                                dragCanceledThisPress = false;
+                                                return;
+                                            }
                                             if (draggingWin) {
                                                 draggingWin = false;
                                                 root.finishDrag();
@@ -1393,6 +1423,15 @@ Item {
                                         onCanceled: {
                                             draggingWin = false;
                                             root.cancelDrag();
+                                        }
+                                        Connections {
+                                            target: root
+                                            function onDragKindChanged() {
+                                                if (root.dragKind.length === 0 && miniWinMouse.draggingWin) {
+                                                    miniWinMouse.draggingWin = false;
+                                                    miniWinMouse.dragCanceledThisPress = true;
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1610,7 +1649,9 @@ Item {
                             event.accepted = true;
                         }
                         Keys.onEscapePressed: (event) => {
-                            if (root.folderOpen) {
+                            if (root.dragKind.length > 0) {
+                                root.cancelDrag();
+                            } else if (root.folderOpen) {
                                 root.activeFolder = null;
                             } else if (root.searchText.length > 0) {
                                 root.searchText = "";

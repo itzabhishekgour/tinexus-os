@@ -131,6 +131,7 @@ public:
         float    sdf_rect_w{0.0f};
         float    sdf_rect_h{0.0f};
         float    corner_radius{0.0f};
+        float    top_corner_radius{-1.0f}; // < 0 means match corner_radius; 0 = square top seam
         float    opacity{1.0f};
         float    src_w{0.0f}; // Source buffer/region width for adaptive downscale filter
         float    src_h{0.0f}; // Source buffer/region height for adaptive downscale filter

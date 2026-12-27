@@ -646,7 +646,8 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
                                 : tinexus::common::shm::kPreviewSlotAspectFit) |
                   (e.highRate ? tinexus::common::shm::kPreviewSlotHighRate : 0u) |
                   (e.isAltTab ? tinexus::common::shm::kPreviewSlotAltTab
-                              : tinexus::common::shm::kPreviewSlotOverview);
+                              : (tinexus::common::shm::kPreviewSlotOverview |
+                                 tinexus::common::shm::kPreviewSlotSquareTop));
     }
     float pubSceneW = 0.0f;
     float pubSceneH = 0.0f;
@@ -3957,7 +3958,7 @@ void ShellBridge::rebuildWorkspaceCards() {
 
         const auto layout = tinexus::common::overview::compute_overview_workspace_layout(
             stageRefW, stageRefH, outW, outH, isFullscreen ? 0.0 : 32.0,
-            layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
+            layoutInputs, 14.0, 12.0, 26.0, 120.0, 82.0, 2.0);
         const double contentH = std::max(stageRefH, layout.content_height);
 
         QVariantList wins;

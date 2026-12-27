@@ -193,6 +193,7 @@ uniform vec2 u_local_offset; // Offset of this sub-quad inside SDF outer card
 uniform vec2 u_texel_step;   // UV step for adaptive downscale tent filter (0 = 1-tap)
 uniform float u_tap_mode;    // 0 = 1-tap bilinear, 1 = 4-tap box, 2 = 9-tap tent
 uniform float u_corner_radius;
+uniform float u_top_radius;
 uniform float u_opacity;
 uniform float u_force_opaque;
 uniform float u_invert_y;
@@ -227,9 +228,10 @@ void main() {
     float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
     vec3 rgb = texel.rgb;
 
-    float r = clamp(u_corner_radius, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
     vec2 half_sz = u_rect_size * 0.5;
     vec2 card_px = v_local_px + u_local_offset;
+    float sel_r = (card_px.y < half_sz.y) ? u_top_radius : u_corner_radius;
+    float r = clamp(sel_r, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
     vec2 p = abs(card_px - half_sz) - (half_sz - vec2(r));
     float sdf = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - r;
     float mask = clamp(0.75 - sdf, 0.0, 1.0) * u_opacity;
@@ -250,6 +252,7 @@ uniform vec2 u_local_offset;
 uniform vec2 u_texel_step;
 uniform float u_tap_mode;
 uniform float u_corner_radius;
+uniform float u_top_radius;
 uniform float u_opacity;
 uniform float u_force_opaque;
 uniform float u_invert_y;
@@ -284,9 +287,10 @@ void main() {
     float a = (u_force_opaque > 0.5) ? 1.0 : texel.a;
     vec3 rgb = texel.rgb;
 
-    float r = clamp(u_corner_radius, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
     vec2 half_sz = u_rect_size * 0.5;
     vec2 card_px = v_local_px + u_local_offset;
+    float sel_r = (card_px.y < half_sz.y) ? u_top_radius : u_corner_radius;
+    float r = clamp(sel_r, 0.0, min(u_rect_size.x, u_rect_size.y) * 0.5);
     vec2 p = abs(card_px - half_sz) - (half_sz - vec2(r));
     float sdf = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - r;
     float mask = clamp(0.75 - sdf, 0.0, 1.0) * u_opacity;
@@ -418,6 +422,7 @@ struct ShaderProgram {
     GLint u_offset{-1};
     GLint u_rect_size{-1};
     GLint u_corner_radius{-1};
+    GLint u_top_radius{-1};
     GLint u_tint{-1};
     GLint u_vibrancy{-1};
     GLint u_opacity{-1};
@@ -468,6 +473,7 @@ struct ShaderProgram {
         u_offset = glGetUniformLocation(p, "u_offset");
         u_rect_size = glGetUniformLocation(p, "u_rect_size");
         u_corner_radius = glGetUniformLocation(p, "u_corner_radius");
+        u_top_radius = glGetUniformLocation(p, "u_top_radius");
         u_tint = glGetUniformLocation(p, "u_tint");
         u_vibrancy = glGetUniformLocation(p, "u_vibrancy");
         u_opacity = glGetUniformLocation(p, "u_opacity");
@@ -1214,6 +1220,9 @@ bool BlurManager::composite_preview_quads(struct wlr_renderer* renderer,
         if (prog.u_tap_mode >= 0) glUniform1f(prog.u_tap_mode, tap_mode);
 
         glUniform1f(prog.u_corner_radius, q.corner_radius);
+        if (prog.u_top_radius >= 0) {
+            glUniform1f(prog.u_top_radius, (q.top_corner_radius >= 0.0f) ? q.top_corner_radius : q.corner_radius);
+        }
         glUniform1f(prog.u_opacity, q.opacity);
         glUniform1f(prog.u_force_opaque, q.force_opaque ? 1.0f : 0.0f);
         glUniform1f(prog.u_invert_y, q.invert_y ? 1.0f : 0.0f);
