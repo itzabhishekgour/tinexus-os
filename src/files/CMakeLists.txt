@@ -260,6 +260,28 @@ target_link_libraries(test-files-dataloss-fixes PRIVATE
 set_target_properties(test-files-dataloss-fixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_test(NAME test-files-dataloss-fixes COMMAND test-files-dataloss-fixes)
 
+# ── Wave-2 Regression Suite: H-20, C-8, C-9, H-19, H-21, unreadable, Column View, Gallery ─
+add_executable(test-files-wave2-fixes
+    test_files_wave2_fixes.cpp
+    FileIconProvider.hpp
+    AsyncThumbnailProvider.hpp
+)
+target_compile_definitions(test-files-wave2-fixes PRIVATE
+    TINEXUS_DEV_BUILD
+    TINEXUS_FILES_QML_MAIN="${CMAKE_CURRENT_SOURCE_DIR}/qml/FilesWindow.qml"
+    TINEXUS_COMMON_QML_DIR="${CMAKE_SOURCE_DIR}/src/common/qml"
+    TINEXUS_FILE_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/tinexus-file-icons"
+)
+target_link_libraries(test-files-wave2-fixes PRIVATE
+    tinexus_files_core
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Test
+)
+set_target_properties(test-files-wave2-fixes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME test-files-wave2-fixes COMMAND test-files-wave2-fixes)
+
 # ── Search Filters & Batch Ops Suite: Filters, Permissions, Symlinks, Async Thumbs, 10k+ ───
 add_executable(test-files-features
     test_files_features.cpp
