@@ -4,215 +4,252 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <fstream>
-#include <string>
+#include <ctime>
 #include <vector>
 
 namespace tinexus::common::splash {
 
-struct BgrtImage {
-    bool valid{false};
-    int xoffset{0};
-    int yoffset{0};
-    int width{0};
-    int height{0};
-    std::vector<uint8_t> rgba;
+// Canonical Tinexus boot/shutdown/login visual constants.
+// Kept in exact lockstep with tools/generate_boot_spinner.py and
+// data/plymouth/themes/tinexus/tinexus.script.
+inline constexpr uint8_t kBgR = 25;   // #191816
+inline constexpr uint8_t kBgG = 24;
+inline constexpr uint8_t kBgB = 22;
+inline constexpr uint32_t kBgRgb = 0x191816u;
+inline constexpr uint32_t kBgArgb = 0xFF191816u;
+
+inline constexpr float kBgRf = 0.09803922f;
+inline constexpr float kBgGf = 0.09411765f;
+inline constexpr float kBgBf = 0.08627451f;
+
+inline constexpr uint8_t kArcR = 244; // #F4F2ED
+inline constexpr uint8_t kArcG = 242;
+inline constexpr uint8_t kArcB = 237;
+inline constexpr float kTrackAlpha = 0.14f;
+
+inline constexpr int kSpinnerFrameCount = 60;
+inline constexpr uint64_t kSpinnerPeriodMs = 1200u; // 1.2 s per full turn (50 fps)
+inline constexpr float kSpinnerArcDegrees = 100.0f;
+inline constexpr float kSpinnerStrokeRatio = 3.0f / 32.0f;   // 3 px on a 32 px ring
+inline constexpr float kSpinnerRadiusRatio = 13.5f / 32.0f;  // 1 px AA headroom on 32 px ring
+
+inline constexpr float kFadeInSeconds = 0.26f;  // ~260 ms cubic ease-out
+inline constexpr float kFadeOutSeconds = 0.18f; // ~180 ms soft crossfade out
+
+inline constexpr double kPi = 3.14159265358979323846;
+
+/**
+ * @brief Shared per-output geometry in physical framebuffer pixels.
+ *
+ * Works identically on 1366x768, 1080p, 1200p, 1440p, 4K, ultrawide, portrait,
+ * and mismatched multi-monitor setups because every output calls this with its
+ * own dimensions — never the combined layout box.
+ */
+struct SplashMetrics {
+    float scale{1.0f};
+    int logo_size{84};
+    int spinner_size{32};
+    int gap{38};
+    int offset_up{16};
+    int logo_x{0};
+    int logo_y{0};
+    int spinner_x{0};
+    int spinner_y{0};
 };
+
+inline SplashMetrics compute_splash_metrics(int pixel_w, int pixel_h) noexcept {
+    SplashMetrics m;
+    const int safe_w = std::max(1, pixel_w);
+    const int safe_h = std::max(1, pixel_h);
+    const int short_side = std::min(safe_w, safe_h);
+    m.scale = std::clamp(static_cast<float>(short_side) / 1080.0f, 0.72f, 2.0f);
+
+    m.logo_size = std::max(16, static_cast<int>(std::lround(84.0f * m.scale)));
+    m.spinner_size = std::max(12, static_cast<int>(std::lround(32.0f * m.scale)));
+    m.gap = std::max(8, static_cast<int>(std::lround(38.0f * m.scale)));
+    m.offset_up = static_cast<int>(std::lround(16.0f * m.scale));
+
+    m.logo_x = (safe_w - m.logo_size) / 2;
+    m.logo_y = (safe_h - m.logo_size) / 2 - m.offset_up;
+    m.spinner_x = (safe_w - m.spinner_size) / 2;
+    m.spinner_y = m.logo_y + m.logo_size + m.gap;
+    return m;
+}
+
+inline float ease_out_cubic(float t) noexcept {
+    const float c = std::clamp(t, 0.0f, 1.0f);
+    const float inv = 1.0f - c;
+    return 1.0f - inv * inv * inv;
+}
+
+inline float fade_in_alpha(float elapsed_seconds) noexcept {
+    if (kFadeInSeconds <= 0.0f) return 1.0f;
+    return ease_out_cubic(elapsed_seconds / kFadeInSeconds);
+}
+
+inline uint64_t monotonic_ms() noexcept {
+    struct timespec ts {};
+    if (::clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return static_cast<uint64_t>(ts.tv_sec) * 1000u +
+           static_cast<uint64_t>(ts.tv_nsec) / 1000000u;
+}
+
+inline int spinner_frame_index_from_mono_ms(uint64_t mono_ms) noexcept {
+    const uint64_t phase_ms = mono_ms % kSpinnerPeriodMs;
+    const int idx = static_cast<int>((phase_ms * static_cast<uint64_t>(kSpinnerFrameCount)) / kSpinnerPeriodMs);
+    return std::clamp(idx, 0, kSpinnerFrameCount - 1);
+}
+
+inline int current_spinner_frame_index() noexcept {
+    return spinner_frame_index_from_mono_ms(monotonic_ms());
+}
 
 namespace detail {
 
-inline bool read_sysfs_int(const char* path, int& out_val) {
-    std::ifstream f(path);
-    if (!f.is_open()) return false;
-    return static_cast<bool>(f >> out_val);
+inline float clamp01(float v) noexcept {
+    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
 
-inline std::vector<uint8_t> read_binary_sequential(const char* path, size_t max_bytes = 16u * 1024u * 1024u) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f.is_open()) return {};
-    std::vector<uint8_t> out;
-    char buf[8192];
-    while (f.read(buf, sizeof(buf)) || f.gcount() > 0) {
-        const size_t n = static_cast<size_t>(f.gcount());
-        if (out.size() + n > max_bytes) {
-            return {};
-        }
-        out.insert(out.end(), reinterpret_cast<const uint8_t*>(buf), reinterpret_cast<const uint8_t*>(buf) + n);
-        if (!f) break;
+inline double wrap_pi(double a) noexcept {
+    while (a > kPi) a -= 2.0 * kPi;
+    while (a < -kPi) a += 2.0 * kPi;
+    return a;
+}
+
+struct SpinnerSample {
+    float pr{0.0f}; // premultiplied R in [0, 255]
+    float pg{0.0f}; // premultiplied G in [0, 255]
+    float pb{0.0f}; // premultiplied B in [0, 255]
+    float a{0.0f};  // alpha in [0, 1]
+};
+
+inline SpinnerSample sample_spinner_pixel(
+    int x, int y, int size, double a0, double sweep, double ha, double am,
+    double e0x, double e0y, double e1x, double e1y,
+    double r, double hw) noexcept {
+    const double cx = static_cast<double>(size) * 0.5;
+    const double cy = static_cast<double>(size) * 0.5;
+    const double px = static_cast<double>(x) + 0.5;
+    const double py = static_cast<double>(y) + 0.5;
+    const double dx = px - cx;
+    const double dy = py - cy;
+    const double dist_c = std::hypot(dx, dy);
+
+    const double d_track = std::fabs(dist_c - r) - hw;
+    const float cov_track = clamp01(static_cast<float>(0.5 - d_track)) * kTrackAlpha;
+
+    const double ang = std::atan2(dy, dx);
+    double d_arc = d_track;
+    if (std::fabs(wrap_pi(ang - am)) > ha) {
+        const double d0 = std::hypot(px - e0x, py - e0y);
+        const double d1 = std::hypot(px - e1x, py - e1y);
+        d_arc = std::min(d0, d1) - hw;
     }
-    return out;
-}
+    const float cov_arc = clamp01(static_cast<float>(0.5 - d_arc));
 
-inline uint16_t read_le16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
+    (void)a0;
+    (void)sweep;
 
-inline uint32_t read_le32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-
-inline int32_t read_le32s(const uint8_t* p) {
-    return static_cast<int32_t>(read_le32(p));
-}
-
-inline int trailing_zeros(uint32_t mask) {
-    if (mask == 0) return 0;
-    int tz = 0;
-    while ((mask & 1u) == 0u) {
-        mask >>= 1u;
-        ++tz;
-    }
-    return tz;
-}
-
-inline uint8_t extract_channel(uint32_t px, uint32_t mask) {
-    if (mask == 0) return 0;
-    const int shift = trailing_zeros(mask);
-    const uint32_t max_val = mask >> shift;
-    const uint32_t val = (px & mask) >> shift;
-    if (max_val == 255u) return static_cast<uint8_t>(val);
-    return static_cast<uint8_t>((val * 255u) / std::max(1u, max_val));
+    const float inv_arc = 1.0f - cov_arc;
+    SpinnerSample s;
+    s.a = cov_arc + cov_track * inv_arc;
+    s.pr = static_cast<float>(kArcR) * cov_arc + 255.0f * cov_track * inv_arc;
+    s.pg = static_cast<float>(kArcG) * cov_arc + 255.0f * cov_track * inv_arc;
+    s.pb = static_cast<float>(kArcB) * cov_arc + 255.0f * cov_track * inv_arc;
+    return s;
 }
 
 } // namespace detail
 
 /**
- * @brief Loads the UEFI ACPI BGRT OEM boot bitmap from /sys/firmware/acpi/bgrt/.
- *
- * Reads /sys/firmware/acpi/bgrt/image sequentially (safe on sysfs virtual files),
- * accepts valid type == 0 BMPs even if firmware/GRUB cleared status bit 0, and
- * decodes 8bpp paletted, 24bpp BGR, and 32bpp BGRA/BGRX/bitfield BMPs.
+ * @brief Renders one spinner frame as premultiplied ARGB8888 (for wlr_scene_buffer).
  */
-inline BgrtImage load_acpi_bgrt(const std::string& bgrt_dir = "/sys/firmware/acpi/bgrt") {
-    BgrtImage out;
-    int type = -1;
-    if (!detail::read_sysfs_int((bgrt_dir + "/type").c_str(), type) || type != 0) {
-        return out;
-    }
-    int status = 0;
-    (void)detail::read_sysfs_int((bgrt_dir + "/status").c_str(), status);
-    (void)detail::read_sysfs_int((bgrt_dir + "/xoffset").c_str(), out.xoffset);
-    (void)detail::read_sysfs_int((bgrt_dir + "/yoffset").c_str(), out.yoffset);
-    (void)status; // GRUB graphical modeset frequently leaves status == 0 even when image is valid.
+inline std::vector<uint32_t> render_spinner_frame_argb(int size, int frame_idx) {
+    const int safe_size = std::max(1, size);
+    const int wrapped = ((frame_idx % kSpinnerFrameCount) + kSpinnerFrameCount) % kSpinnerFrameCount;
+    std::vector<uint32_t> out(static_cast<size_t>(safe_size) * static_cast<size_t>(safe_size), 0u);
 
-    const std::vector<uint8_t> raw = detail::read_binary_sequential((bgrt_dir + "/image").c_str());
-    if (raw.size() < 54 || raw[0] != 'B' || raw[1] != 'M') {
-        return out;
-    }
+    const double cx = static_cast<double>(safe_size) * 0.5;
+    const double cy = static_cast<double>(safe_size) * 0.5;
+    const double stroke = static_cast<double>(safe_size) * static_cast<double>(kSpinnerStrokeRatio);
+    const double hw = stroke * 0.5;
+    const double r = static_cast<double>(safe_size) * static_cast<double>(kSpinnerRadiusRatio);
 
-    const uint32_t pixel_offset = detail::read_le32(raw.data() + 10);
-    const uint32_t dib_size = detail::read_le32(raw.data() + 14);
-    if (dib_size < 40 || pixel_offset >= raw.size()) {
-        return out;
-    }
+    const double sweep = static_cast<double>(kSpinnerArcDegrees) * kPi / 180.0;
+    const double ha = sweep * 0.5;
+    const double a0 = -kPi * 0.5 + 2.0 * kPi * (static_cast<double>(wrapped) / static_cast<double>(kSpinnerFrameCount));
+    const double a1 = a0 + sweep;
+    const double am = a0 + ha;
 
-    const int32_t bmp_w = detail::read_le32s(raw.data() + 18);
-    const int32_t bmp_h_raw = detail::read_le32s(raw.data() + 22);
-    const uint16_t planes = detail::read_le16(raw.data() + 26);
-    const uint16_t bpp = detail::read_le16(raw.data() + 28);
-    const uint32_t compression = detail::read_le32(raw.data() + 30);
-    const uint32_t colors_used = detail::read_le32(raw.data() + 46);
+    const double e0x = cx + r * std::cos(a0);
+    const double e0y = cy + r * std::sin(a0);
+    const double e1x = cx + r * std::cos(a1);
+    const double e1y = cy + r * std::sin(a1);
 
-    if (planes != 1 || bmp_w <= 0 || bmp_h_raw == 0) {
-        return out;
-    }
-    const bool top_down = (bmp_h_raw < 0);
-    const int abs_h = top_down ? -bmp_h_raw : bmp_h_raw;
-    if (bmp_w > 4096 || abs_h > 4096) {
-        return out;
-    }
-    if ((bpp != 8 && bpp != 24 && bpp != 32) || (compression != 0 && compression != 3)) {
-        return out;
-    }
-
-    const size_t row_stride = ((static_cast<size_t>(bmp_w) * bpp + 31u) / 32u) * 4u;
-    if (static_cast<size_t>(pixel_offset) + row_stride * static_cast<size_t>(abs_h) > raw.size()) {
-        return out;
-    }
-
-    const size_t palette_offset = 14u + static_cast<size_t>(dib_size);
-    const uint32_t palette_entries = (bpp == 8) ? (colors_used > 0 ? std::min<uint32_t>(colors_used, 256u) : 256u) : 0u;
-    if (bpp == 8 && palette_offset + static_cast<size_t>(palette_entries) * 4u > raw.size()) {
-        return out;
-    }
-
-    uint32_t r_mask = 0x00FF0000u;
-    uint32_t g_mask = 0x0000FF00u;
-    uint32_t b_mask = 0x000000FFu;
-    uint32_t a_mask = 0xFF000000u;
-    if (compression == 3 && raw.size() >= 14u + 40u + 12u) {
-        r_mask = detail::read_le32(raw.data() + 54);
-        g_mask = detail::read_le32(raw.data() + 58);
-        b_mask = detail::read_le32(raw.data() + 62);
-        if (dib_size >= 56 && raw.size() >= 70) {
-            a_mask = detail::read_le32(raw.data() + 66);
-        } else {
-            a_mask = 0;
+    for (int y = 0; y < safe_size; ++y) {
+        for (int x = 0; x < safe_size; ++x) {
+            const auto s = detail::sample_spinner_pixel(
+                x, y, safe_size, a0, sweep, ha, am, e0x, e0y, e1x, e1y, r, hw);
+            if (s.a <= 1e-4f) continue;
+            const uint32_t ia = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(s.a * 255.0f)), 0, 255));
+            const uint32_t ir = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(s.pr)), 0, static_cast<int>(ia)));
+            const uint32_t ig = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(s.pg)), 0, static_cast<int>(ia)));
+            const uint32_t ib = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(s.pb)), 0, static_cast<int>(ia)));
+            out[static_cast<size_t>(y) * static_cast<size_t>(safe_size) + static_cast<size_t>(x)] =
+                (ia << 24) | (ir << 16) | (ig << 8) | ib;
         }
     }
-
-    out.width = bmp_w;
-    out.height = abs_h;
-    out.rgba.resize(static_cast<size_t>(bmp_w) * static_cast<size_t>(abs_h) * 4u);
-
-    bool any_nonzero_alpha = false;
-    for (int y = 0; y < abs_h; ++y) {
-        const int src_y = top_down ? y : (abs_h - 1 - y);
-        const uint8_t* src_row = raw.data() + pixel_offset + static_cast<size_t>(src_y) * row_stride;
-        uint8_t* dst_row = out.rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(bmp_w) * 4u;
-        for (int x = 0; x < bmp_w; ++x) {
-            if (bpp == 8) {
-                const uint8_t idx = src_row[x];
-                if (idx < palette_entries) {
-                    const uint8_t* pal = raw.data() + palette_offset + static_cast<size_t>(idx) * 4u;
-                    dst_row[x * 4 + 0] = pal[2];
-                    dst_row[x * 4 + 1] = pal[1];
-                    dst_row[x * 4 + 2] = pal[0];
-                } else {
-                    dst_row[x * 4 + 0] = 0;
-                    dst_row[x * 4 + 1] = 0;
-                    dst_row[x * 4 + 2] = 0;
-                }
-                dst_row[x * 4 + 3] = 255;
-                any_nonzero_alpha = true;
-            } else if (bpp == 24) {
-                dst_row[x * 4 + 0] = src_row[x * 3 + 2];
-                dst_row[x * 4 + 1] = src_row[x * 3 + 1];
-                dst_row[x * 4 + 2] = src_row[x * 3 + 0];
-                dst_row[x * 4 + 3] = 255;
-                any_nonzero_alpha = true;
-            } else {
-                const uint32_t px = detail::read_le32(src_row + x * 4);
-                const uint8_t r = (compression == 3) ? detail::extract_channel(px, r_mask) : static_cast<uint8_t>((px >> 16) & 0xFF);
-                const uint8_t g = (compression == 3) ? detail::extract_channel(px, g_mask) : static_cast<uint8_t>((px >> 8) & 0xFF);
-                const uint8_t b = (compression == 3) ? detail::extract_channel(px, b_mask) : static_cast<uint8_t>(px & 0xFF);
-                const uint8_t a = (compression == 3 && a_mask == 0) ? 255 :
-                                  (compression == 3) ? detail::extract_channel(px, a_mask) : static_cast<uint8_t>((px >> 24) & 0xFF);
-                if (a != 0) any_nonzero_alpha = true;
-                dst_row[x * 4 + 0] = r;
-                dst_row[x * 4 + 1] = g;
-                dst_row[x * 4 + 2] = b;
-                dst_row[x * 4 + 3] = a;
-            }
-        }
-    }
-
-    if (!any_nonzero_alpha) {
-        for (size_t i = 3; i < out.rgba.size(); i += 4) {
-            out.rgba[i] = 255;
-        }
-    }
-
-    out.valid = true;
     return out;
 }
 
+/**
+ * @brief Renders one spinner frame composited directly over flat #191816 (0x00RRGGBB).
+ */
+inline void render_spinner_frame_over_bg(int size, int frame_idx, float alpha, uint32_t* dst_rgbx) {
+    if (!dst_rgbx) return;
+    const int safe_size = std::max(1, size);
+    const int wrapped = ((frame_idx % kSpinnerFrameCount) + kSpinnerFrameCount) % kSpinnerFrameCount;
+    const float clamped_alpha = std::clamp(alpha, 0.0f, 1.0f);
+
+    const double cx = static_cast<double>(safe_size) * 0.5;
+    const double cy = static_cast<double>(safe_size) * 0.5;
+    const double stroke = static_cast<double>(safe_size) * static_cast<double>(kSpinnerStrokeRatio);
+    const double hw = stroke * 0.5;
+    const double r = static_cast<double>(safe_size) * static_cast<double>(kSpinnerRadiusRatio);
+
+    const double sweep = static_cast<double>(kSpinnerArcDegrees) * kPi / 180.0;
+    const double ha = sweep * 0.5;
+    const double a0 = -kPi * 0.5 + 2.0 * kPi * (static_cast<double>(wrapped) / static_cast<double>(kSpinnerFrameCount));
+    const double a1 = a0 + sweep;
+    const double am = a0 + ha;
+
+    const double e0x = cx + r * std::cos(a0);
+    const double e0y = cy + r * std::sin(a0);
+    const double e1x = cx + r * std::cos(a1);
+    const double e1y = cy + r * std::sin(a1);
+
+    for (int y = 0; y < safe_size; ++y) {
+        for (int x = 0; x < safe_size; ++x) {
+            const auto s = detail::sample_spinner_pixel(
+                x, y, safe_size, a0, sweep, ha, am, e0x, e0y, e1x, e1y, r, hw);
+            const float eff_a = s.a * clamped_alpha;
+            const float inv = 1.0f - eff_a;
+            const uint32_t ir = static_cast<uint32_t>(std::clamp(
+                static_cast<int>(std::lround(s.pr * clamped_alpha + static_cast<float>(kBgR) * inv)), 0, 255));
+            const uint32_t ig = static_cast<uint32_t>(std::clamp(
+                static_cast<int>(std::lround(s.pg * clamped_alpha + static_cast<float>(kBgG) * inv)), 0, 255));
+            const uint32_t ib = static_cast<uint32_t>(std::clamp(
+                static_cast<int>(std::lround(s.pb * clamped_alpha + static_cast<float>(kBgB) * inv)), 0, 255));
+            dst_rgbx[static_cast<size_t>(y) * static_cast<size_t>(safe_size) + static_cast<size_t>(x)] =
+                0xFF000000u | (ir << 16) | (ig << 8) | ib;
+        }
+    }
+}
+
 inline std::vector<uint8_t> resize_rgba_hq(const uint8_t* src, int src_w, int src_h, int dst_w, int dst_h) {
-    std::vector<uint8_t> dst(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 4, 0);
+    std::vector<uint8_t> dst(static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * 4u, 0);
     if (!src || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) {
         return dst;
     }
@@ -243,7 +280,7 @@ inline std::vector<uint8_t> resize_rgba_hq(const uint8_t* src, int src_w, int sr
                     if (wx <= 0.0f) continue;
 
                     const float w = wx * wy;
-                    const size_t idx = (static_cast<size_t>(sy) * static_cast<size_t>(src_w) + static_cast<size_t>(sx)) * 4;
+                    const size_t idx = (static_cast<size_t>(sy) * static_cast<size_t>(src_w) + static_cast<size_t>(sx)) * 4u;
                     const float a = static_cast<float>(src[idx + 3]) / 255.0f;
                     sum_r += static_cast<float>(src[idx + 0]) * a * w;
                     sum_g += static_cast<float>(src[idx + 1]) * a * w;
@@ -255,7 +292,7 @@ inline std::vector<uint8_t> resize_rgba_hq(const uint8_t* src, int src_w, int sr
 
             if (sum_w > 0.0f) {
                 const float alpha_norm = sum_a / sum_w;
-                const size_t out_idx = (static_cast<size_t>(dy) * static_cast<size_t>(dst_w) + static_cast<size_t>(dx)) * 4;
+                const size_t out_idx = (static_cast<size_t>(dy) * static_cast<size_t>(dst_w) + static_cast<size_t>(dx)) * 4u;
                 if (alpha_norm > 0.5f) {
                     const float inv_a = 255.0f / sum_a;
                     dst[out_idx + 0] = static_cast<uint8_t>(std::clamp(sum_r * inv_a, 0.0f, 255.0f));
@@ -269,226 +306,89 @@ inline std::vector<uint8_t> resize_rgba_hq(const uint8_t* src, int src_w, int sr
     return dst;
 }
 
-struct SplashLayout {
-    int logo_w{0};
-    int logo_h{0};
-    std::vector<uint8_t> logo_pixels;
-    int logo_x{0};
-    int logo_y{0};
-    float logo_cx{0.0f};
-    float logo_cy{0.0f};
-    int halo_r{0};
-
-    int bar_w{180};
-    int bar_h{4};
-    int bar_x{0};
-    int bar_y{0};
-    float bar_cx{0.0f};
-    float bar_cy{0.0f};
-    float bar_half_w{90.0f};
-    float bar_half_h{2.0f};
-
-    bool show_tinexus_logo{true};
-    bool has_bgrt{false};
-    int bgrt_x{0};
-    int bgrt_y{0};
-    int bgrt_w{0};
-    int bgrt_h{0};
-
-    int rect_x0{0};
-    int rect_y0{0};
-    int rect_x1{0};
-    int rect_y1{0};
-    int rect_w{1};
-    int rect_h{1};
-    std::vector<uint32_t> backbuf;
-};
-
-inline SplashLayout build_splash_layout(int fb_w, int fb_h,
-                                        const uint8_t* raw_logo, int raw_w, int raw_h,
-                                        const BgrtImage& bgrt) {
-    SplashLayout l;
-    l.has_bgrt = bgrt.valid && bgrt.width > 0 && bgrt.height > 0 &&
-                 bgrt.width <= fb_w && bgrt.height <= fb_h;
-
-    if (l.has_bgrt) {
-        l.bgrt_x = std::clamp(bgrt.xoffset, 0, std::max(0, fb_w - bgrt.width));
-        l.bgrt_y = std::clamp(bgrt.yoffset, 0, std::max(0, fb_h - bgrt.height));
-        l.bgrt_w = bgrt.width;
-        l.bgrt_h = bgrt.height;
+/**
+ * @brief Resizes an unpremultiplied RGBA logo into a square premultiplied ARGB8888 buffer.
+ */
+inline std::vector<uint32_t> render_logo_premultiplied_argb(
+    const uint8_t* raw_logo, int raw_w, int raw_h, int target_size) {
+    const int safe_size = std::max(1, target_size);
+    std::vector<uint32_t> out(static_cast<size_t>(safe_size) * static_cast<size_t>(safe_size), 0u);
+    if (!raw_logo || raw_w <= 0 || raw_h <= 0) {
+        return out;
     }
 
-    const int target_logo_px = l.has_bgrt
-        ? std::clamp(static_cast<int>(std::lround(static_cast<double>(fb_h) * 0.068)), 64, 96)
-        : std::clamp(static_cast<int>(std::lround(static_cast<double>(fb_h) * 0.098)), 96, 144);
-
-    if (raw_logo && raw_w > 0 && raw_h > 0) {
-        const float aspect = static_cast<float>(raw_w) / static_cast<float>(raw_h);
-        if (aspect >= 1.0f) {
-            l.logo_w = target_logo_px;
-            l.logo_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(target_logo_px) / aspect)));
-        } else {
-            l.logo_h = target_logo_px;
-            l.logo_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(target_logo_px) * aspect)));
-        }
-        l.logo_pixels = resize_rgba_hq(raw_logo, raw_w, raw_h, l.logo_w, l.logo_h);
-    }
-
-    const float ui_scale = static_cast<float>(
-        std::clamp(static_cast<int>(std::lround(static_cast<double>(fb_h) * 0.098)), 96, 144)) / 104.0f;
-    l.bar_w = std::clamp(static_cast<int>(std::lround(180.0f * ui_scale)), 160, 260);
-    l.bar_h = std::clamp(static_cast<int>(std::lround(4.0f * ui_scale)), 4, 6);
-    const int gap = std::clamp(static_cast<int>(std::lround(26.0f * ui_scale)), 18, 40);
-
-    l.show_tinexus_logo = !l.logo_pixels.empty();
-    const int eff_logo_h = l.show_tinexus_logo ? l.logo_h : 0;
-
-    if (l.has_bgrt) {
-        const int bgrt_bottom = l.bgrt_y + l.bgrt_h;
-        const int min_top = bgrt_bottom + std::clamp(fb_h / 32, 16, 40);
-        const int desired_top = std::max(min_top, static_cast<int>(std::lround(fb_h * 0.68)));
-        const int total_sub_h = eff_logo_h + (eff_logo_h > 0 ? gap : 0) + l.bar_h;
-
-        if (desired_top + total_sub_h <= fb_h - 32) {
-            l.logo_y = desired_top;
-            l.bar_y = l.logo_y + eff_logo_h + gap;
-        } else if (min_top + l.bar_h <= fb_h - 24) {
-            l.show_tinexus_logo = false;
-            l.bar_y = std::min(fb_h - 48, min_top);
-            l.logo_y = l.bar_y;
-        } else {
-            l.show_tinexus_logo = false;
-            l.bar_y = fb_h - 40;
-            l.logo_y = l.bar_y;
-        }
+    const float aspect = static_cast<float>(raw_w) / static_cast<float>(raw_h);
+    int dst_w = safe_size;
+    int dst_h = safe_size;
+    if (aspect >= 1.0f) {
+        dst_h = std::max(1, static_cast<int>(std::lround(static_cast<float>(safe_size) / aspect)));
     } else {
-        const int group_h = (eff_logo_h > 0 ? eff_logo_h : target_logo_px) + gap + l.bar_h;
-        l.logo_y = (fb_h - group_h) / 2;
-        l.bar_y = l.logo_y + (eff_logo_h > 0 ? eff_logo_h : target_logo_px) + gap;
+        dst_w = std::max(1, static_cast<int>(std::lround(static_cast<float>(safe_size) * aspect)));
     }
+    const std::vector<uint8_t> resized = resize_rgba_hq(raw_logo, raw_w, raw_h, dst_w, dst_h);
+    const int ox = (safe_size - dst_w) / 2;
+    const int oy = (safe_size - dst_h) / 2;
 
-    l.logo_x = (fb_w - l.logo_w) / 2;
-    l.logo_cx = static_cast<float>(fb_w) * 0.5f;
-    l.logo_cy = static_cast<float>(l.logo_y) + static_cast<float>(eff_logo_h > 0 ? eff_logo_h : target_logo_px) * 0.5f;
-
-    l.bar_x = (fb_w - l.bar_w) / 2;
-    l.bar_cx = static_cast<float>(l.bar_x) + static_cast<float>(l.bar_w) * 0.5f;
-    l.bar_cy = static_cast<float>(l.bar_y) + static_cast<float>(l.bar_h) * 0.5f;
-    l.bar_half_w = static_cast<float>(l.bar_w) * 0.5f;
-    l.bar_half_h = static_cast<float>(l.bar_h) * 0.5f;
-
-    l.halo_r = l.show_tinexus_logo
-        ? static_cast<int>(std::lround(static_cast<float>(target_logo_px) * 1.15f))
-        : 24;
-
-    l.rect_x0 = std::min(static_cast<int>(l.logo_cx) - l.halo_r, l.bar_x - 4);
-    l.rect_y0 = l.show_tinexus_logo ? (static_cast<int>(l.logo_cy) - l.halo_r) : (l.bar_y - 4);
-    l.rect_x1 = std::max(static_cast<int>(l.logo_cx) + l.halo_r, l.bar_x + l.bar_w + 4);
-    l.rect_y1 = std::max(l.show_tinexus_logo ? (static_cast<int>(l.logo_cy) + l.halo_r) : (l.bar_y + l.bar_h + 4),
-                         l.bar_y + l.bar_h + 4);
-
-    l.rect_x0 = std::max(0, l.rect_x0);
-    l.rect_y0 = std::max(0, l.rect_y0);
-    l.rect_x1 = std::min(fb_w, l.rect_x1);
-    l.rect_y1 = std::min(fb_h, l.rect_y1);
-    l.rect_w = std::max(1, l.rect_x1 - l.rect_x0);
-    l.rect_h = std::max(1, l.rect_y1 - l.rect_y0);
-
-    l.backbuf.assign(static_cast<size_t>(l.rect_w) * static_cast<size_t>(l.rect_h), 0);
-    return l;
-}
-
-inline float splash_smoothstep(float edge0, float edge1, float x) {
-    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
-
-inline float splash_sdf_pill(float px, float py, float cx, float cy, float half_w, float half_h) {
-    const float r = half_h;
-    const float inner_half_w = std::max(0.0f, half_w - r);
-    const float dx = std::max(0.0f, std::fabs(px - cx) - inner_half_w);
-    const float dy = py - cy;
-    return std::sqrt(dx * dx + dy * dy) - r;
+    for (int y = 0; y < dst_h; ++y) {
+        for (int x = 0; x < dst_w; ++x) {
+            const size_t sidx = (static_cast<size_t>(y) * static_cast<size_t>(dst_w) + static_cast<size_t>(x)) * 4u;
+            const uint32_t a = resized[sidx + 3];
+            if (a == 0u) continue;
+            const uint32_t pr = (static_cast<uint32_t>(resized[sidx + 0]) * a + 127u) / 255u;
+            const uint32_t pg = (static_cast<uint32_t>(resized[sidx + 1]) * a + 127u) / 255u;
+            const uint32_t pb = (static_cast<uint32_t>(resized[sidx + 2]) * a + 127u) / 255u;
+            out[static_cast<size_t>(oy + y) * static_cast<size_t>(safe_size) + static_cast<size_t>(ox + x)] =
+                (a << 24) | (pr << 16) | (pg << 8) | pb;
+        }
+    }
+    return out;
 }
 
 /**
- * @brief Renders the full-screen opaque ARGB8888 splash curtain buffer for compositor KMS scanout.
+ * @brief Renders a full single-output splash frame (flat #191816, centered logo, spinner).
  */
 inline std::vector<uint32_t> render_fullscreen_splash_argb(
-    int fb_w, int fb_h, const uint8_t* raw_logo, int raw_w, int raw_h, const BgrtImage& bgrt) {
-    std::vector<uint32_t> fb(static_cast<size_t>(fb_w) * static_cast<size_t>(fb_h), 0xFF000000u);
-    const SplashLayout l = build_splash_layout(fb_w, fb_h, raw_logo, raw_w, raw_h, bgrt);
+    int w, int h, const uint8_t* raw_logo, int raw_w, int raw_h,
+    int frame_idx, float spinner_alpha = 1.0f) {
+    const int safe_w = std::max(1, w);
+    const int safe_h = std::max(1, h);
+    std::vector<uint32_t> fb(static_cast<size_t>(safe_w) * static_cast<size_t>(safe_h), kBgArgb);
+    const SplashMetrics m = compute_splash_metrics(safe_w, safe_h);
 
-    if (l.has_bgrt && bgrt.valid) {
-        for (int y = 0; y < l.bgrt_h; ++y) {
-            const int dy = l.bgrt_y + y;
-            if (dy < 0 || dy >= fb_h) continue;
-            for (int x = 0; x < l.bgrt_w; ++x) {
-                const int dx = l.bgrt_x + x;
-                if (dx < 0 || dx >= fb_w) continue;
-                const size_t sidx = (static_cast<size_t>(y) * static_cast<size_t>(l.bgrt_w) + static_cast<size_t>(x)) * 4u;
-                const float a = static_cast<float>(bgrt.rgba[sidx + 3]) / 255.0f;
-                const uint32_t ir = static_cast<uint32_t>(std::clamp(static_cast<int>(bgrt.rgba[sidx + 0] * a + 0.5f), 0, 255));
-                const uint32_t ig = static_cast<uint32_t>(std::clamp(static_cast<int>(bgrt.rgba[sidx + 1] * a + 0.5f), 0, 255));
-                const uint32_t ib = static_cast<uint32_t>(std::clamp(static_cast<int>(bgrt.rgba[sidx + 2] * a + 0.5f), 0, 255));
-                fb[static_cast<size_t>(dy) * static_cast<size_t>(fb_w) + static_cast<size_t>(dx)] =
+    if (raw_logo && raw_w > 0 && raw_h > 0) {
+        const auto logo = render_logo_premultiplied_argb(raw_logo, raw_w, raw_h, m.logo_size);
+        for (int y = 0; y < m.logo_size; ++y) {
+            const int dy = m.logo_y + y;
+            if (dy < 0 || dy >= safe_h) continue;
+            for (int x = 0; x < m.logo_size; ++x) {
+                const int dx = m.logo_x + x;
+                if (dx < 0 || dx >= safe_w) continue;
+                const uint32_t px = logo[static_cast<size_t>(y) * static_cast<size_t>(m.logo_size) + static_cast<size_t>(x)];
+                const float a = static_cast<float>((px >> 24) & 0xFFu) / 255.0f;
+                if (a <= 0.002f) continue;
+                const float inv = 1.0f - a;
+                const uint32_t ir = static_cast<uint32_t>(std::clamp(
+                    static_cast<int>(std::lround(static_cast<float>((px >> 16) & 0xFFu) + static_cast<float>(kBgR) * inv)), 0, 255));
+                const uint32_t ig = static_cast<uint32_t>(std::clamp(
+                    static_cast<int>(std::lround(static_cast<float>((px >> 8) & 0xFFu) + static_cast<float>(kBgG) * inv)), 0, 255));
+                const uint32_t ib = static_cast<uint32_t>(std::clamp(
+                    static_cast<int>(std::lround(static_cast<float>(px & 0xFFu) + static_cast<float>(kBgB) * inv)), 0, 255));
+                fb[static_cast<size_t>(dy) * static_cast<size_t>(safe_w) + static_cast<size_t>(dx)] =
                     0xFF000000u | (ir << 16) | (ig << 8) | ib;
             }
         }
     }
 
-    const float inv_halo_r2 = 1.0f / static_cast<float>(std::max(1, l.halo_r * l.halo_r));
-    for (int py = l.rect_y0; py < l.rect_y1; ++py) {
-        const float dy_c = static_cast<float>(py) + 0.5f - l.logo_cy;
-        const float dy_c2 = dy_c * dy_c;
-        const bool in_logo_y = l.show_tinexus_logo && py >= l.logo_y && py < l.logo_y + l.logo_h;
-        const bool in_bar_y = py >= l.bar_y - 2 && py < l.bar_y + l.bar_h + 2;
-
-        for (int px = l.rect_x0; px < l.rect_x1; ++px) {
-            float r = 0.0f, g = 0.0f, b = 0.0f;
-
-            if (l.show_tinexus_logo) {
-                const float dx_c = static_cast<float>(px) + 0.5f - l.logo_cx;
-                const float norm_r2 = (dx_c * dx_c + dy_c2) * inv_halo_r2;
-                if (norm_r2 < 1.0f) {
-                    const float falloff = 1.0f - norm_r2;
-                    const float glow = falloff * falloff * 0.10f;
-                    r += 56.0f * glow;
-                    g += 189.0f * glow;
-                    b += 248.0f * glow;
-                }
-            }
-
-            if (in_logo_y && px >= l.logo_x && px < l.logo_x + l.logo_w) {
-                const size_t lidx = (static_cast<size_t>(py - l.logo_y) * static_cast<size_t>(l.logo_w) +
-                                     static_cast<size_t>(px - l.logo_x)) * 4u;
-                const float la = static_cast<float>(l.logo_pixels[lidx + 3]) / 255.0f;
-                if (la > 0.002f) {
-                    const float inv_la = 1.0f - la;
-                    r = static_cast<float>(l.logo_pixels[lidx + 0]) * la + r * inv_la;
-                    g = static_cast<float>(l.logo_pixels[lidx + 1]) * la + g * inv_la;
-                    b = static_cast<float>(l.logo_pixels[lidx + 2]) * la + b * inv_la;
-                }
-            }
-
-            if (in_bar_y && px >= l.bar_x - 2 && px < l.bar_x + l.bar_w + 2) {
-                const float dist = splash_sdf_pill(static_cast<float>(px) + 0.5f,
-                                                   static_cast<float>(py) + 0.5f,
-                                                   l.bar_cx, l.bar_cy, l.bar_half_w, l.bar_half_h);
-                const float cov = splash_smoothstep(0.75f, -0.75f, dist);
-                if (cov > 0.002f) {
-                    const float inv_cov = 1.0f - cov;
-                    r = 226.0f * cov + r * inv_cov;
-                    g = 235.0f * cov + g * inv_cov;
-                    b = 248.0f * cov + b * inv_cov;
-                }
-            }
-
-            const uint32_t ir = static_cast<uint32_t>(std::clamp(static_cast<int>(r + 0.5f), 0, 255));
-            const uint32_t ig = static_cast<uint32_t>(std::clamp(static_cast<int>(g + 0.5f), 0, 255));
-            const uint32_t ib = static_cast<uint32_t>(std::clamp(static_cast<int>(b + 0.5f), 0, 255));
-            fb[static_cast<size_t>(py) * static_cast<size_t>(fb_w) + static_cast<size_t>(px)] =
-                0xFF000000u | (ir << 16) | (ig << 8) | ib;
+    std::vector<uint32_t> spin(static_cast<size_t>(m.spinner_size) * static_cast<size_t>(m.spinner_size), kBgArgb);
+    render_spinner_frame_over_bg(m.spinner_size, frame_idx, spinner_alpha, spin.data());
+    for (int y = 0; y < m.spinner_size; ++y) {
+        const int dy = m.spinner_y + y;
+        if (dy < 0 || dy >= safe_h) continue;
+        for (int x = 0; x < m.spinner_size; ++x) {
+            const int dx = m.spinner_x + x;
+            if (dx < 0 || dx >= safe_w) continue;
+            fb[static_cast<size_t>(dy) * static_cast<size_t>(safe_w) + static_cast<size_t>(dx)] =
+                spin[static_cast<size_t>(y) * static_cast<size_t>(m.spinner_size) + static_cast<size_t>(x)];
         }
     }
 

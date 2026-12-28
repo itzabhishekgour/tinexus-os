@@ -1551,7 +1551,7 @@ public:
             }
             m_switches.clear();
 
-            destroy_splash_curtain();
+            destroy_splash_curtains();
 
             if (m_scene) {
                 wlr_scene_node_destroy(&m_scene->tree.node);
@@ -2781,7 +2781,7 @@ public:
     }
 
     bool has_active_overlay_animations() const override {
-        return m_snap_preview_animating || m_splash_curtain_fading;
+        return m_snap_preview_animating || (!m_splash_curtain_dismissed && !m_splash_curtains.empty());
     }
 
     bool can_use_gpu_previews() const noexcept {
@@ -3539,24 +3539,81 @@ public:
             }
             mark_all_outputs_overlay_dirty(settled);
         }
-        if (m_splash_curtain_fading) {
-            if (!m_splash_curtain_tree || !m_splash_curtain_node) {
-                m_splash_curtain_fading = false;
-                m_splash_curtain_dismissed = true;
-            } else {
-                const double step_dt = std::clamp(dt, 0.001, 0.05);
-                m_splash_curtain_opacity = std::max(0.0, m_splash_curtain_opacity - (step_dt / 0.18));
-                if (m_splash_curtain_opacity <= 0.01) {
-                    log::info("[Splash] KMS boot splash curtain fade completed; handing over cleanly.");
-                    destroy_splash_curtain();
-                    m_splash_curtain_dismissed = true;
-                } else {
-                    wlr_scene_buffer_set_opacity(
-                        m_splash_curtain_node,
-                        static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0)));
-                }
-                schedule_all_outputs_frame();
+        if (!m_splash_curtain_dismissed && !m_splash_curtains.empty()) {
+            const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
+            if (m_splash_curtain_start_ms == 0) {
+                m_splash_curtain_start_ms = now_ms;
             }
+            if (m_splash_curtain_last_step_ms != 0 && now_ms > m_splash_curtain_last_step_ms) {
+                const uint64_t delta_ms = now_ms - m_splash_curtain_last_step_ms;
+                // Only record intervals within normal rendering bounds (skip first multi-second stall if any).
+                if (delta_ms <= 500u) {
+                    m_splash_curtain_frame_count++;
+                    m_splash_curtain_sum_dt_ms += delta_ms;
+                    if (delta_ms > m_splash_curtain_max_dt_ms) {
+                        m_splash_curtain_max_dt_ms = delta_ms;
+                    }
+                    if (m_splash_curtain_min_dt_ms == 0 || delta_ms < m_splash_curtain_min_dt_ms) {
+                        m_splash_curtain_min_dt_ms = delta_ms;
+                    }
+                }
+            }
+            m_splash_curtain_last_step_ms = now_ms;
+
+            if (m_splash_curtain_fading) {
+                const double step_dt = std::clamp(dt, 0.001, 0.05);
+                m_splash_curtain_opacity = std::max(0.0, m_splash_curtain_opacity - (step_dt / tinexus::common::splash::kFadeOutSeconds));
+                if (m_splash_curtain_opacity <= 0.01) {
+                    const uint64_t avg_ms = m_splash_curtain_frame_count > 0
+                        ? (m_splash_curtain_sum_dt_ms / m_splash_curtain_frame_count)
+                        : 0;
+                    log::info("[Splash] Per-output boot curtain fade complete (frames={}, dt_ms min/avg/max={}/{}/{})",
+                              m_splash_curtain_frame_count,
+                              m_splash_curtain_min_dt_ms,
+                              avg_ms,
+                              m_splash_curtain_max_dt_ms);
+                    destroy_splash_curtains();
+                    m_splash_curtain_dismissed = true;
+                    schedule_all_outputs_frame();
+                    return;
+                }
+            }
+
+            const float elapsed_s = static_cast<float>(now_ms - m_splash_curtain_start_ms) / 1000.0f;
+            const float fade_in = tinexus::common::splash::fade_in_alpha(elapsed_s);
+            const float cur_opacity = static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0));
+            const float spinner_opacity = fade_in * cur_opacity;
+            const int frame_idx = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
+            const float bg_rgba[4] = {
+                tinexus::common::splash::kBgRf * cur_opacity,
+                tinexus::common::splash::kBgGf * cur_opacity,
+                tinexus::common::splash::kBgBf * cur_opacity,
+                cur_opacity,
+            };
+
+            for (auto& [wlr_out, entry] : m_splash_curtains) {
+                (void)wlr_out;
+                if (entry.bg_rect && m_splash_curtain_fading) {
+                    wlr_scene_rect_set_color(entry.bg_rect, bg_rgba);
+                }
+                if (entry.logo_node && m_splash_curtain_fading) {
+                    wlr_scene_buffer_set_opacity(entry.logo_node, cur_opacity);
+                }
+                if (entry.spinner_node) {
+                    if (entry.last_frame_idx != frame_idx) {
+                        const auto it = m_splash_spinner_cache.find(entry.spinner_size);
+                        if (it != m_splash_spinner_cache.end() &&
+                            frame_idx >= 0 &&
+                            static_cast<size_t>(frame_idx) < it->second.size() &&
+                            it->second[static_cast<size_t>(frame_idx)]) {
+                            wlr_scene_buffer_set_buffer(entry.spinner_node, it->second[static_cast<size_t>(frame_idx)]);
+                            entry.last_frame_idx = frame_idx;
+                        }
+                    }
+                    wlr_scene_buffer_set_opacity(entry.spinner_node, spinner_opacity);
+                }
+            }
+            schedule_all_outputs_frame();
         }
     }
 
@@ -3766,17 +3823,35 @@ private:
     struct wl_listener m_xdg_new_dialog{};
     // Dynamic output-layout spanning background rect synchronized across hotplug/unplug
     struct wlr_scene_rect* m_bg_rect{nullptr};
-    // KMS splash handover curtain held in m_scene->tree until tinexus-lock / shell maps
-    struct wlr_scene_tree* m_splash_curtain_tree{nullptr};
-    struct wlr_scene_buffer* m_splash_curtain_node{nullptr};
-    struct wlr_buffer* m_splash_curtain_buf{nullptr};
+    // Per-output KMS splash handover curtains held above m_scene->tree until greeter/shell maps.
+    struct SplashCurtainEntry {
+        struct wlr_scene_tree* tree{nullptr};
+        struct wlr_scene_rect* bg_rect{nullptr};
+        struct wlr_scene_buffer* logo_node{nullptr};
+        struct wlr_buffer* logo_buf{nullptr};
+        struct wlr_scene_buffer* spinner_node{nullptr};
+        int32_t phys_w{0};
+        int32_t phys_h{0};
+        int32_t log_x{0};
+        int32_t log_y{0};
+        int32_t log_w{0};
+        int32_t log_h{0};
+        int32_t spinner_size{0};
+        int32_t last_frame_idx{-1};
+    };
+    std::unordered_map<struct wlr_output*, SplashCurtainEntry> m_splash_curtains;
+    std::unordered_map<int, std::vector<struct wlr_buffer*>> m_splash_spinner_cache;
     struct wl_event_source* m_splash_curtain_timer{nullptr};
-    int32_t m_splash_curtain_w{0};
-    int32_t m_splash_curtain_h{0};
     bool m_splash_curtain_dismissed{false};
     bool m_splash_curtain_fading{false};
     bool m_splash_process_signaled{false};
     double m_splash_curtain_opacity{1.0};
+    uint64_t m_splash_curtain_start_ms{0};
+    uint64_t m_splash_curtain_last_step_ms{0};
+    uint64_t m_splash_curtain_frame_count{0};
+    uint64_t m_splash_curtain_sum_dt_ms{0};
+    uint64_t m_splash_curtain_min_dt_ms{0};
+    uint64_t m_splash_curtain_max_dt_ms{0};
     struct wl_event_source* m_idle_timer{nullptr};
     struct timespec m_last_input_time{0, 0};
     int32_t m_screen_timeout_min{5};
@@ -7603,7 +7678,7 @@ private:
         }
         log::info("[Backend] Output layout canvas synchronized: {}x{} at ({}, {})",
                   layout_box.width, layout_box.height, layout_box.x, layout_box.y);
-        ensure_splash_curtain(layout_box);
+        ensure_splash_curtains();
         update_lock_cover_geometry();
     }
 
@@ -7768,82 +7843,228 @@ private:
         return 0;
     }
 
-    void destroy_splash_curtain() noexcept {
+    void remove_splash_curtain_for_output(struct wlr_output* wlr_out) noexcept {
+        auto it = m_splash_curtains.find(wlr_out);
+        if (it == m_splash_curtains.end()) return;
+        if (it->second.tree) {
+            wlr_scene_node_destroy(&it->second.tree->node);
+        }
+        if (it->second.logo_buf) {
+            wlr_buffer_drop(it->second.logo_buf);
+        }
+        m_splash_curtains.erase(it);
+    }
+
+    void destroy_splash_curtains() noexcept {
         m_splash_curtain_fading = false;
         if (m_splash_curtain_timer) {
             wl_event_source_remove(m_splash_curtain_timer);
             m_splash_curtain_timer = nullptr;
         }
-        if (m_splash_curtain_tree) {
-            wlr_scene_node_destroy(&m_splash_curtain_tree->node);
-            m_splash_curtain_tree = nullptr;
-            m_splash_curtain_node = nullptr;
+        for (auto& [wlr_out, entry] : m_splash_curtains) {
+            (void)wlr_out;
+            if (entry.tree) {
+                wlr_scene_node_destroy(&entry.tree->node);
+            }
+            if (entry.logo_buf) {
+                wlr_buffer_drop(entry.logo_buf);
+            }
         }
-        if (m_splash_curtain_buf) {
-            wlr_buffer_drop(m_splash_curtain_buf);
-            m_splash_curtain_buf = nullptr;
+        m_splash_curtains.clear();
+        for (auto& [sz, frames] : m_splash_spinner_cache) {
+            (void)sz;
+            for (struct wlr_buffer* b : frames) {
+                if (b) wlr_buffer_drop(b);
+            }
         }
-        m_splash_curtain_w = 0;
-        m_splash_curtain_h = 0;
+        m_splash_spinner_cache.clear();
     }
 
-    void ensure_splash_curtain(const struct wlr_box& layout_box) {
-        if (m_shutting_down || m_splash_curtain_dismissed || !m_scene ||
-            layout_box.width <= 0 || layout_box.height <= 0) {
+    std::vector<struct wlr_buffer*>* ensure_spinner_cache(int spinner_size) {
+        auto it = m_splash_spinner_cache.find(spinner_size);
+        if (it != m_splash_spinner_cache.end() &&
+            it->second.size() == static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount)) {
+            return &it->second;
+        }
+        std::vector<struct wlr_buffer*> frames;
+        frames.reserve(static_cast<size_t>(tinexus::common::splash::kSpinnerFrameCount));
+        for (int f = 0; f < tinexus::common::splash::kSpinnerFrameCount; ++f) {
+            auto argb = tinexus::common::splash::render_spinner_frame_argb(spinner_size, f);
+            struct wlr_buffer* buf = create_argb_buffer(spinner_size, spinner_size, std::move(argb));
+            if (!buf) {
+                for (struct wlr_buffer* b : frames) {
+                    if (b) wlr_buffer_drop(b);
+                }
+                return nullptr;
+            }
+            frames.push_back(buf);
+        }
+        auto [ins_it, ok] = m_splash_spinner_cache.emplace(spinner_size, std::move(frames));
+        (void)ok;
+        return &ins_it->second;
+    }
+
+    void ensure_splash_curtains() {
+        if (m_shutting_down || m_splash_curtain_dismissed || !m_scene || !m_output_layout) {
             return;
         }
 
-        if (m_splash_curtain_tree &&
-            m_splash_curtain_w == layout_box.width &&
-            m_splash_curtain_h == layout_box.height) {
-            wlr_scene_node_set_position(&m_splash_curtain_tree->node, layout_box.x, layout_box.y);
-            wlr_scene_node_raise_to_top(&m_splash_curtain_tree->node);
-            return;
+        // Remove curtains for any disconnected outputs first.
+        for (auto it = m_splash_curtains.begin(); it != m_splash_curtains.end(); ) {
+            bool alive = false;
+            for (const auto& out : m_outputs) {
+                if (out && out->get_wlr_output() == it->first) {
+                    alive = true;
+                    break;
+                }
+            }
+            if (!alive) {
+                if (it->second.tree) wlr_scene_node_destroy(&it->second.tree->node);
+                if (it->second.logo_buf) wlr_buffer_drop(it->second.logo_buf);
+                it = m_splash_curtains.erase(it);
+            } else {
+                ++it;
+            }
         }
 
-        int logo_w = 0, logo_h = 0;
-        std::vector<uint8_t> logo_rgba = extract_unpremultiplied_logo_rgba(logo_w, logo_h);
-        const auto bgrt = tinexus::common::splash::load_acpi_bgrt();
-        std::vector<uint32_t> argb = tinexus::common::splash::render_fullscreen_splash_argb(
-            layout_box.width, layout_box.height,
-            logo_rgba.empty() ? nullptr : logo_rgba.data(), logo_w, logo_h, bgrt);
+        const uint64_t now_ms = tinexus::common::splash::monotonic_ms();
+        if (m_splash_curtain_start_ms == 0) {
+            m_splash_curtain_start_ms = now_ms;
+        }
+        const int cur_frame = tinexus::common::splash::spinner_frame_index_from_mono_ms(now_ms);
+        const float cur_opacity = static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0));
+        const float spin_opacity = tinexus::common::splash::fade_in_alpha(
+            static_cast<float>(now_ms - m_splash_curtain_start_ms) / 1000.0f) * cur_opacity;
 
-        struct wlr_buffer* new_buf = create_argb_buffer(layout_box.width, layout_box.height, std::move(argb));
-        if (!new_buf) {
-            return;
+        int logo_raw_w = 0, logo_raw_h = 0;
+        std::vector<uint8_t> logo_rgba;
+        bool logo_loaded = false;
+        bool any_created = false;
+
+        for (const auto& out : m_outputs) {
+            if (!out) continue;
+            struct wlr_output* wlr_out = out->get_wlr_output();
+            if (!wlr_out || !wlr_out->enabled) continue;
+
+            struct wlr_box box{};
+            wlr_output_layout_get_box(m_output_layout, wlr_out, &box);
+            if (box.width <= 0 || box.height <= 0) continue;
+
+            int phys_w = 0, phys_h = 0;
+            wlr_output_transformed_resolution(wlr_out, &phys_w, &phys_h);
+            if (phys_w <= 0 || phys_h <= 0) {
+                phys_w = box.width;
+                phys_h = box.height;
+            }
+
+            auto existing = m_splash_curtains.find(wlr_out);
+            if (existing != m_splash_curtains.end() &&
+                existing->second.phys_w == phys_w &&
+                existing->second.phys_h == phys_h &&
+                existing->second.log_w == box.width &&
+                existing->second.log_h == box.height) {
+                if (existing->second.log_x != box.x || existing->second.log_y != box.y) {
+                    existing->second.log_x = box.x;
+                    existing->second.log_y = box.y;
+                    wlr_scene_node_set_position(&existing->second.tree->node, box.x, box.y);
+                }
+                wlr_scene_node_raise_to_top(&existing->second.tree->node);
+                continue;
+            }
+
+            remove_splash_curtain_for_output(wlr_out);
+
+            const auto m = tinexus::common::splash::compute_splash_metrics(phys_w, phys_h);
+            const double sx = static_cast<double>(box.width) / static_cast<double>(phys_w);
+            const double sy = static_cast<double>(box.height) / static_cast<double>(phys_h);
+
+            struct wlr_scene_tree* tree = wlr_scene_tree_create(&m_scene->tree);
+            if (!tree) continue;
+
+            const float bg_rgba[4] = {
+                tinexus::common::splash::kBgRf * cur_opacity,
+                tinexus::common::splash::kBgGf * cur_opacity,
+                tinexus::common::splash::kBgBf * cur_opacity,
+                cur_opacity,
+            };
+            struct wlr_scene_rect* bg_rect = wlr_scene_rect_create(tree, box.width, box.height, bg_rgba);
+            if (!bg_rect) {
+                wlr_scene_node_destroy(&tree->node);
+                continue;
+            }
+            wlr_scene_node_set_position(&bg_rect->node, 0, 0);
+
+            if (!logo_loaded) {
+                logo_rgba = extract_unpremultiplied_logo_rgba(logo_raw_w, logo_raw_h);
+                logo_loaded = true;
+            }
+
+            struct wlr_buffer* logo_buf = nullptr;
+            struct wlr_scene_buffer* logo_node = nullptr;
+            if (!logo_rgba.empty() && logo_raw_w > 0 && logo_raw_h > 0) {
+                auto logo_argb = tinexus::common::splash::render_logo_premultiplied_argb(
+                    logo_rgba.data(), logo_raw_w, logo_raw_h, m.logo_size);
+                logo_buf = create_argb_buffer(m.logo_size, m.logo_size, std::move(logo_argb));
+                if (logo_buf) {
+                    logo_node = wlr_scene_buffer_create(tree, logo_buf);
+                    if (logo_node) {
+                        const int logo_lw = std::max(1, static_cast<int>(std::lround(m.logo_size * sx)));
+                        const int logo_lh = std::max(1, static_cast<int>(std::lround(m.logo_size * sy)));
+                        const int logo_lx = static_cast<int>(std::lround(m.logo_x * sx));
+                        const int logo_ly = static_cast<int>(std::lround(m.logo_y * sy));
+                        wlr_scene_buffer_set_dest_size(logo_node, logo_lw, logo_lh);
+                        wlr_scene_node_set_position(&logo_node->node, logo_lx, logo_ly);
+                        wlr_scene_buffer_set_opacity(logo_node, cur_opacity);
+                    } else {
+                        wlr_buffer_drop(logo_buf);
+                        logo_buf = nullptr;
+                    }
+                }
+            }
+
+            struct wlr_scene_buffer* spinner_node = nullptr;
+            if (auto* frames = ensure_spinner_cache(m.spinner_size); frames && !frames->empty()) {
+                spinner_node = wlr_scene_buffer_create(tree, (*frames)[static_cast<size_t>(cur_frame)]);
+                if (spinner_node) {
+                    const int spin_lw = std::max(1, static_cast<int>(std::lround(m.spinner_size * sx)));
+                    const int spin_lh = std::max(1, static_cast<int>(std::lround(m.spinner_size * sy)));
+                    const int spin_lx = static_cast<int>(std::lround(m.spinner_x * sx));
+                    const int spin_ly = static_cast<int>(std::lround(m.spinner_y * sy));
+                    wlr_scene_buffer_set_dest_size(spinner_node, spin_lw, spin_lh);
+                    wlr_scene_node_set_position(&spinner_node->node, spin_lx, spin_ly);
+                    wlr_scene_buffer_set_opacity(spinner_node, spin_opacity);
+                }
+            }
+
+            wlr_scene_node_set_position(&tree->node, box.x, box.y);
+            wlr_scene_node_raise_to_top(&tree->node);
+
+            SplashCurtainEntry entry;
+            entry.tree = tree;
+            entry.bg_rect = bg_rect;
+            entry.logo_node = logo_node;
+            entry.logo_buf = logo_buf;
+            entry.spinner_node = spinner_node;
+            entry.phys_w = phys_w;
+            entry.phys_h = phys_h;
+            entry.log_x = box.x;
+            entry.log_y = box.y;
+            entry.log_w = box.width;
+            entry.log_h = box.height;
+            entry.spinner_size = m.spinner_size;
+            entry.last_frame_idx = spinner_node ? cur_frame : -1;
+            m_splash_curtains.emplace(wlr_out, entry);
+            any_created = true;
+
+            log::info("[Splash] Per-output curtain ready for '{}' phys={}x{} log={}x{}@({},{}) scale={:.2f} logo={} spin={}",
+                      wlr_out->name ? wlr_out->name : "unknown",
+                      phys_w, phys_h, box.width, box.height, box.x, box.y,
+                      m.scale, m.logo_size, m.spinner_size);
         }
 
-        const bool preserve_fading = m_splash_curtain_fading;
-        const double preserved_opacity = m_splash_curtain_opacity;
-        struct wl_event_source* existing_timer = m_splash_curtain_timer;
-        m_splash_curtain_timer = nullptr;
-        destroy_splash_curtain();
-        m_splash_curtain_timer = existing_timer;
-
-        m_splash_curtain_tree = wlr_scene_tree_create(&m_scene->tree);
-        if (!m_splash_curtain_tree) {
-            wlr_buffer_drop(new_buf);
+        if (m_splash_curtains.empty()) {
             return;
         }
-        m_splash_curtain_node = wlr_scene_buffer_create(m_splash_curtain_tree, new_buf);
-        if (!m_splash_curtain_node) {
-            wlr_scene_node_destroy(&m_splash_curtain_tree->node);
-            m_splash_curtain_tree = nullptr;
-            wlr_buffer_drop(new_buf);
-            return;
-        }
-
-        m_splash_curtain_buf = new_buf;
-        m_splash_curtain_w = layout_box.width;
-        m_splash_curtain_h = layout_box.height;
-        m_splash_curtain_fading = preserve_fading;
-        m_splash_curtain_opacity = preserve_fading ? preserved_opacity : 1.0;
-
-        wlr_scene_node_set_position(&m_splash_curtain_tree->node, layout_box.x, layout_box.y);
-        wlr_scene_node_raise_to_top(&m_splash_curtain_tree->node);
-        wlr_scene_buffer_set_opacity(
-            m_splash_curtain_node,
-            static_cast<float>(std::clamp(m_splash_curtain_opacity, 0.0, 1.0)));
 
         if (!m_splash_curtain_timer && m_display) {
             if (struct wl_event_loop* loop = wl_display_get_event_loop(m_display)) {
@@ -7854,24 +8075,24 @@ private:
             }
         }
 
-        schedule_all_outputs_frame();
+        if (any_created) {
+            schedule_all_outputs_frame();
+        }
         if (!m_splash_process_signaled) {
             m_splash_process_signaled = true;
             signal_boot_splash_handover();
         }
-        log::info("[Splash] KMS boot curtain active ({}x{} bgrt={})",
-                  layout_box.width, layout_box.height, bgrt.valid ? "yes" : "no");
     }
 
     void dismiss_splash_curtain(const char* reason) noexcept {
         if (m_splash_curtain_dismissed || m_splash_curtain_fading) {
             return;
         }
-        if (!m_splash_curtain_tree || !m_splash_curtain_node) {
+        if (m_splash_curtains.empty()) {
             m_splash_curtain_dismissed = true;
             return;
         }
-        log::info("[Splash] Dismissing KMS boot curtain (reason='{}')", reason ? reason : "unknown");
+        log::info("[Splash] Dismissing per-output boot curtain (reason='{}')", reason ? reason : "unknown");
         m_splash_curtain_fading = true;
         m_splash_curtain_opacity = 1.0;
         schedule_all_outputs_frame();
@@ -9289,6 +9510,7 @@ private:
         if (m_output_layout && dead_wlr) {
             wlr_output_layout_remove(m_output_layout, dead_wlr);
         }
+        remove_splash_curtain_for_output(dead_wlr);
         if (m_snap_preview_output == dead_wlr) {
             set_snap_preview_output(nullptr);
             m_snap_preview_visible = false;
@@ -13042,8 +13264,9 @@ private:
             output->set_composite_delegate(self);
 
             self->m_outputs.push_back(std::move(output));
-            // Decision 2: always cover hotplugged outputs immediately if locked.
+            // Decision 2: always cover hotplugged outputs immediately if locked or under boot curtain.
             self->update_lock_cover_geometry();
+            self->ensure_splash_curtains();
             // Load/migrate saved per-monitor layout profile for the current connected set.
             {
                 const auto cur_prof = self->capture_current_layout_profile();

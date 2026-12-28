@@ -1159,9 +1159,9 @@ EOF_NM_MANAGED
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         /bin/bash -c "id sddm >/dev/null 2>&1 && usermod -aG video,input,render,seat sddm || true" 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl preset sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+        systemctl preset sddm.service tinexus-hardware-env.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service tinexus-splash.service plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service 2>/dev/null || true
+        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service 2>/dev/null || true
     # Configure chrony WITHOUT rtcsync/rtcfile so Linux kernel 11-minute RTC writeback
     # (CONFIG_RTC_SYSTOHC -> sync_cmos_clock when STA_UNSYNC is cleared) NEVER overwrites
     # the user's hardware clock on live USB or dual-boot local-time RTC machines.
@@ -1246,12 +1246,6 @@ EOF_SOF
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             update-alternatives --set default.plymouth \
                 /usr/share/plymouth/themes/tinexus/tinexus.plymouth 2>/dev/null || true
-    fi
-    if [ -f "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" ]; then
-        mkdir -p "$ROOTFS_DIR/usr/lib/systemd/system/plymouth-start.service.d"
-        cp -L "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" \
-            "$ROOTFS_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
-        chmod 0644 "$ROOTFS_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
     fi
 
     # Finalize target rootfs /boot kernel, modules, and generic dracut initramfs (single apt-owned kernel)

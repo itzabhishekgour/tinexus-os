@@ -1,7 +1,7 @@
 # Tinexus Desktop Platform Systemd Unit Presets
 # SDDM (DisplayServer=wayland) + systemd-logind manages seat0 multi-VT sessions
 enable sddm.service
-enable tinexus-splash.service
+disable tinexus-splash.service
 enable tinexus-hardware-env.service
 disable greetd.service
 disable seatd.service
