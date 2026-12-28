@@ -558,7 +558,7 @@ EOF_INSTALLS
     else
         TINEXUS_DEB_VERSION="$TINEXUS_BASE_VERSION"
     fi
-    VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
+    VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BUILD_FIRST=0 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
         bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
     # Stage debs into chroot /tmp/debs and install cleanly via dpkg (no --force-overwrite)
