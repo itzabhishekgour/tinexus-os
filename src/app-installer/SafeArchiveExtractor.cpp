@@ -627,6 +627,36 @@ ArchiveExtractResult SafeArchiveExtractor::extract_to_dir(
         ++res.entries_written;
     }
 
+    // Post-extraction on-disk verification: resolve every symlink chain and reject any
+    // link that cannot be resolved (dangling or ELOOP cycle) or escapes dst_dir.
+    if (!pending_symlinks.empty()) {
+        std::error_code ec;
+        const auto canon_dst = std::filesystem::canonical(dst_dir, ec);
+        if (ec || canon_dst.empty()) {
+            res.error = "Failed to verify extracted application directory.";
+            cleanup_dir_contents(dst_dir);
+            return res;
+        }
+        const std::string root_s = canon_dst.string();
+        for (const auto& sym : pending_symlinks) {
+            std::error_code lec;
+            const auto resolved = std::filesystem::canonical(dst_dir / sym.rel_path, lec);
+            if (lec || resolved.empty()) {
+                res.error = "Blocked unresolvable or cyclic symlink in archive: " + sym.rel_path;
+                cleanup_dir_contents(dst_dir);
+                return res;
+            }
+            const std::string res_s = resolved.string();
+            const bool inside = (res_s == root_s) ||
+                                (res_s.size() > root_s.size() && res_s.rfind(root_s + "/", 0) == 0);
+            if (!inside) {
+                res.error = "Blocked symlink escaping application folder: " + sym.rel_path;
+                cleanup_dir_contents(dst_dir);
+                return res;
+            }
+        }
+    }
+
     res.ok = true;
     return res;
 }

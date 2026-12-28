@@ -147,7 +147,8 @@ bool copy_file_atomic(const std::filesystem::path& src,
                       std::atomic<bool>* cancel,
                       const std::function<void(uint64_t, uint64_t, const std::string&)>& progress,
                       std::string& err,
-                      bool& out_cancelled) {
+                      bool& out_cancelled,
+                      bool no_follow = false) {
     out_cancelled = false;
     std::error_code ec;
     const uint64_t total = std::filesystem::file_size(src, ec);
@@ -161,9 +162,16 @@ bool copy_file_atomic(const std::filesystem::path& src,
         return false;
     }
 
-    const int in_fd = ::open(src.c_str(), O_RDONLY | O_CLOEXEC);
+    const int in_flags = O_RDONLY | O_CLOEXEC | (no_follow ? O_NOFOLLOW : 0);
+    const int in_fd = ::open(src.c_str(), in_flags);
     if (in_fd < 0) {
         err = std::string("Failed to open source file: ") + std::strerror(errno);
+        return false;
+    }
+    struct stat in_st {};
+    if (::fstat(in_fd, &in_st) != 0 || !S_ISREG(in_st.st_mode)) {
+        ::close(in_fd);
+        err = "Source file is not a regular file.";
         return false;
     }
     const std::filesystem::path tmp = dst.string() + ".tmp." + make_uuid_token();
@@ -329,11 +337,25 @@ std::string unique_app_id(const std::string& base_id) {
 
 std::filesystem::path install_icon_for_app(const std::string& app_id,
                                            const std::filesystem::path& src_icon,
+                                           const std::filesystem::path& must_stay_under,
                                            std::string& out_error) {
     if (src_icon.empty()) return {};
-    std::error_code ec;
-    if (!std::filesystem::exists(src_icon, ec) || !std::filesystem::is_regular_file(src_icon, ec)) {
+    // Reject symlinks and non-regular files outright before opening.
+    struct stat lst {};
+    if (::lstat(src_icon.c_str(), &lst) != 0 || !S_ISREG(lst.st_mode)) {
         return {};
+    }
+    if (!must_stay_under.empty()) {
+        std::error_code ec;
+        const auto canon_root = std::filesystem::canonical(must_stay_under, ec);
+        if (ec || canon_root.empty()) return {};
+        const auto canon_icon = std::filesystem::canonical(src_icon, ec);
+        if (ec || canon_icon.empty()) return {};
+        const std::string rs = canon_root.string();
+        const std::string is = canon_icon.string();
+        if (is.size() <= rs.size() || is.rfind(rs + "/", 0) != 0) {
+            return {};
+        }
     }
     std::string ext = src_icon.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
@@ -346,7 +368,7 @@ std::filesystem::path install_icon_for_app(const std::string& app_id,
     const std::filesystem::path dst =
         UserAppStore::icons_root() / size_dir / "apps" / ("tinexus-user-" + app_id + ext);
     bool cancelled = false;
-    if (!copy_file_atomic(src_icon, dst, 0644, nullptr, {}, out_error, cancelled)) {
+    if (!copy_file_atomic(src_icon, dst, 0644, nullptr, {}, out_error, cancelled, /*no_follow=*/true)) {
         return {};
     }
     return dst;
@@ -599,15 +621,17 @@ InstallResult UserAppStore::install_user_package(
 
     // Write icon FIRST so Shell/Launcher/Dock watchers already find it when .desktop appears.
     std::filesystem::path icon_src = staged_icon;
+    std::filesystem::path icon_root_bound;
     if (info.kind == PackageKind::TarArchive) {
         if (!info.icon_rel_path.empty()) {
             icon_src = final_dir / info.icon_rel_path;
+            icon_root_bound = final_dir;
         } else if (!info.extracted_icon_preview_path.empty()) {
             icon_src = info.extracted_icon_preview_path;
         }
     }
     std::string icon_err;
-    const std::filesystem::path installed_icon = install_icon_for_app(app_id, icon_src, icon_err);
+    const std::filesystem::path installed_icon = install_icon_for_app(app_id, icon_src, icon_root_bound, icon_err);
     const std::string icon_name = installed_icon.empty() ? std::string() : ("tinexus-user-" + app_id);
 
     std::string safe_name;
@@ -708,20 +732,20 @@ bool UserAppStore::record_deb_install(const PackageInfo& info, std::string& out_
 
     // Persist a private copy of the extracted preview icon so Applications shows it after install
     // and remove_manifest_only() deletes ONLY our private copy on uninstall (never /usr/share).
-    std::error_code ec;
-    if (!info.extracted_icon_preview_path.empty() &&
-        std::filesystem::exists(info.extracted_icon_preview_path, ec) &&
-        std::filesystem::is_regular_file(info.extracted_icon_preview_path, ec)) {
-        std::string ext = info.extracted_icon_preview_path.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-        if (ext != ".png" && ext != ".svg" && ext != ".ico") ext = ".png";
-        const std::filesystem::path dst = deb_icons_dir() / (rec.app_id + ext);
-        std::string icon_err;
-        bool cancelled = false;
-        if (copy_file_atomic(info.extracted_icon_preview_path, dst, 0644, nullptr, {}, icon_err, cancelled)) {
-            rec.icon_file = dst.string();
+    if (!info.extracted_icon_preview_path.empty()) {
+        struct stat ic_st {};
+        if (::lstat(info.extracted_icon_preview_path.c_str(), &ic_st) == 0 && S_ISREG(ic_st.st_mode)) {
+            std::string ext = info.extracted_icon_preview_path.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (ext != ".png" && ext != ".svg" && ext != ".ico") ext = ".png";
+            const std::filesystem::path dst = deb_icons_dir() / (rec.app_id + ext);
+            std::string icon_err;
+            bool cancelled = false;
+            if (copy_file_atomic(info.extracted_icon_preview_path, dst, 0644, nullptr, {}, icon_err, cancelled, /*no_follow=*/true)) {
+                rec.icon_file = dst.string();
+            }
         }
     }
     return write_file_atomic(manifests_dir() / (rec.app_id + ".json"), serialize_manifest(rec), 0600, out_error);

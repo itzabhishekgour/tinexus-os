@@ -606,6 +606,73 @@ void test_other_apps_protection_and_simulation(const std::filesystem::path& tmp)
     assert(saw_browser && saw_tinexus && saw_manual);
 }
 
+void test_symlink_chain_loop_and_icon_guards(const std::filesystem::path& tmp) {
+    // 1. Symlink chain escape: a/b -> "..", c -> "a/b/.." (passes lexical check, escapes on disk!)
+    const auto chain_tar = tmp / "chain_escape.tar.gz";
+    build_tar_gz(chain_tar, {
+        {"a/b", "", 0777, AE_IFLNK, "..", false},
+        {"c", "", 0777, AE_IFLNK, "a/b/..", false},
+    });
+    const auto chain_dst = tmp / "chain_extract";
+    std::filesystem::create_directories(chain_dst);
+    const auto chain_res = SafeArchiveExtractor::extract_to_dir(chain_tar, chain_dst, false);
+    assert(!chain_res.ok);
+    assert(std::filesystem::is_empty(chain_dst));
+
+    // 2. Extract Only must also reject & clean up symlink chain escape
+    const auto ext_parent = tmp / "ext_parent_chain";
+    std::filesystem::create_directories(ext_parent);
+    const auto ext_res = UserAppStore::extract_only(chain_tar, ext_parent);
+    assert(!ext_res.ok);
+    assert(std::filesystem::is_empty(ext_parent));
+
+    // 3. Symlink loop: x -> "y", y -> "x"
+    const auto loop_tar = tmp / "sym_loop.tar.gz";
+    build_tar_gz(loop_tar, {
+        {"x", "", 0777, AE_IFLNK, "y", false},
+        {"y", "", 0777, AE_IFLNK, "x", false},
+    });
+    const auto loop_dst = tmp / "loop_extract";
+    std::filesystem::create_directories(loop_dst);
+    const auto loop_res = SafeArchiveExtractor::extract_to_dir(loop_tar, loop_dst, false);
+    assert(!loop_res.ok);
+    assert(std::filesystem::is_empty(loop_dst));
+
+    // 4. Forged icon_rel_path pointing to a symlink escaping final_dir (defense in depth)
+    const auto icon_xdg = tmp / "icon_guard_xdg";
+    const auto apps_root = icon_xdg / "tinexus" / "apps";
+    std::filesystem::create_directories(apps_root);
+    const auto outside_secret = apps_root / "secret.png";
+    {
+        std::ofstream sf(outside_secret);
+        sf << "TOP_SECRET_OUTSIDE";
+    }
+    ::setenv("HOME", tmp.c_str(), 1);
+    ::setenv("XDG_DATA_HOME", icon_xdg.c_str(), 1);
+
+    const auto forged_tar = tmp / "forged_icon.tar.gz";
+    const std::string fake_elf = "\x7f" "ELFfakebin";
+    build_tar_gz(forged_tar, {
+        {"bin/app", fake_elf, 0755, AE_IFREG, "", false},
+        {"real.png", "OK_ICON", 0644, AE_IFREG, "", false},
+    });
+    // Also verify forged symlink icon_rel_path cannot be copied even if placed inside final_dir directly
+    PackageInfo forged_info = AppPackageInspector::inspect(forged_tar);
+    assert(forged_info.ok);
+    // Replace icon_rel_path with a symlink target test via UserAppStore::copy helper scenario:
+    // Use an AppImage-like direct symlink preview path (which goes through install_icon_for_app without final_dir)
+    const auto sym_preview = tmp / "preview_link.png";
+    std::error_code ec;
+    std::filesystem::remove(sym_preview, ec);
+    std::filesystem::create_symlink(outside_secret, sym_preview);
+    forged_info.icon_rel_path.clear();
+    forged_info.extracted_icon_preview_path = sym_preview;
+    const auto ir = UserAppStore::install_user_package(forged_info);
+    assert(ir.ok);
+    assert(ir.record.icon_file.empty());
+    UserAppStore::uninstall_user_app(ir.record.app_id);
+}
+
 } // namespace
 
 int main() {
@@ -620,6 +687,7 @@ int main() {
     test_metadata_and_icon_scoring_layouts(tmp);
     test_deb_metadata_and_old_record_enrichment(tmp);
     test_other_apps_protection_and_simulation(tmp);
+    test_symlink_chain_loop_and_icon_guards(tmp);
     test_deb_version_gate();
 
     std::error_code ec;
