@@ -268,8 +268,8 @@ EOF_LD
 cat << 'EOF_POSTINST' > "$CORE_DIR/DEBIAN/postinst"
 #!/bin/sh
 set -e
-if [ "$1" = "configure" ]; then
-    if command -v ldconfig >/dev/null 2>&1; then
+if [ "$1" = "configure" ] || [ "$1" = "triggered" ]; then
+    if [ "$1" = "configure" ] && command -v ldconfig >/dev/null 2>&1; then
         ldconfig
     fi
     if command -v systemd-tmpfiles >/dev/null 2>&1; then
@@ -332,6 +332,19 @@ if [ "$1" = "configure" ]; then
         fi
         ln -sf /usr/lib/tinexus-os-release /etc/os-release
     fi
+    # Ensure QML_XHR_ALLOW_FILE_READ=1 reaches ONLY sddm-greeter-qt6 regardless of
+    # whether SDDM forwards GreeterEnvironment on Wayland (also runs on dpkg trigger
+    # if sddm is installed after tinexus-core).
+    if [ -x /usr/libexec/tinexus/sddm-greeter-qt6-wrapper ] && command -v dpkg-divert >/dev/null 2>&1; then
+        if ! dpkg-divert --list /usr/bin/sddm-greeter-qt6 2>/dev/null | grep -Fq 'to /usr/bin/sddm-greeter-qt6.distrib'; then
+            if [ -e /usr/bin/sddm-greeter-qt6 ] || [ -L /usr/bin/sddm-greeter-qt6 ]; then
+                dpkg-divert --local --rename --divert /usr/bin/sddm-greeter-qt6.distrib --add /usr/bin/sddm-greeter-qt6
+            fi
+        fi
+        if [ -x /usr/bin/sddm-greeter-qt6.distrib ]; then
+            ln -sf /usr/libexec/tinexus/sddm-greeter-qt6-wrapper /usr/bin/sddm-greeter-qt6
+        fi
+    fi
     # Clean up temporary downgrade fallback greeter theme & generated /etc config if present.
     if [ -d /usr/share/sddm/themes/tinexus-legacy-fallback ]; then
         rm -rf /usr/share/sddm/themes/tinexus-legacy-fallback
@@ -370,15 +383,21 @@ cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
 set -e
 FIRST_TINEXUS_OS_RELEASE_VER="0.1.0+20261226.652.gbaa5352"
 FIRST_SDDM_PKG_VER="0.1.0+20261226.658"
+LAST_NO_SDDM_WRAPPER_VER="0.1.0+20261228.822.g51d330b"
 restore_os_release=0
+restore_sddm_greeter=0
 preserve_sddm_fallback=0
 case "$1" in
     remove|purge)
         restore_os_release=1
+        restore_sddm_greeter=1
         ;;
     upgrade)
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_OS_RELEASE_VER"; then
             restore_os_release=1
+        fi
+        if [ -n "${2:-}" ] && dpkg --compare-versions "$2" le "$LAST_NO_SDDM_WRAPPER_VER"; then
+            restore_sddm_greeter=1
         fi
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_SDDM_PKG_VER"; then
             preserve_sddm_fallback=1
@@ -421,9 +440,21 @@ if [ "$restore_os_release" -eq 1 ]; then
         ln -sf ../usr/lib/os-release /etc/os-release
     fi
 fi
+if [ "$restore_sddm_greeter" -eq 1 ]; then
+    if command -v dpkg-divert >/dev/null 2>&1 \
+       && dpkg-divert --list /usr/bin/sddm-greeter-qt6 2>/dev/null | grep -Fq 'to /usr/bin/sddm-greeter-qt6.distrib'; then
+        rm -f /usr/bin/sddm-greeter-qt6
+        dpkg-divert --local --rename --remove /usr/bin/sddm-greeter-qt6
+    fi
+fi
 exit 0
 EOF_POSTRM
 chmod 0755 "$CORE_DIR/DEBIAN/postrm"
+
+cat << 'EOF_TRIGGERS' > "$CORE_DIR/DEBIAN/triggers"
+interest-noawait /usr/bin/sddm-greeter-qt6
+EOF_TRIGGERS
+chmod 0644 "$CORE_DIR/DEBIAN/triggers"
 
 # Stage Tinexus os-release payload (separate from base-files' /usr/lib/os-release)
 if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
@@ -438,6 +469,11 @@ if [ -f "$PROJECT_DIR/data/sddm/tinexus.conf" ]; then
     mkdir -p "$CORE_DIR/usr/lib/sddm/sddm.conf.d"
     tr -d '\r' < "$PROJECT_DIR/data/sddm/tinexus.conf" > "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
     chmod 0644 "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
+fi
+if [ -f "$PROJECT_DIR/data/sddm/sddm-greeter-qt6-wrapper" ]; then
+    mkdir -p "$CORE_DIR/usr/libexec/tinexus"
+    tr -d '\r' < "$PROJECT_DIR/data/sddm/sddm-greeter-qt6-wrapper" > "$CORE_DIR/usr/libexec/tinexus/sddm-greeter-qt6-wrapper"
+    chmod 0755 "$CORE_DIR/usr/libexec/tinexus/sddm-greeter-qt6-wrapper"
 fi
 if [ -d "$PROJECT_DIR/data/sddm/theme" ]; then
     mkdir -p "$CORE_DIR/usr/share/sddm/themes/tinexus"
@@ -511,7 +547,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
+Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland, plymouth, plymouth-label
 Breaks: tinexus-desktop (<< 0.1.0+0~)
 Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
@@ -529,6 +565,14 @@ mkdir -p "$COMP_DIR/usr/share/xdg-desktop-portal"
 if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
     cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$COMP_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
     chmod 0644 "$COMP_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
+fi
+
+# Stage Tinexus Plymouth boot/shutdown/restart theme (Plymouth owns boot & shutdown
+# on installed systems; tinexus-splash stays available for live ISO initramfs).
+if [ -d "$PROJECT_DIR/data/plymouth/themes/tinexus" ]; then
+    mkdir -p "$COMP_DIR/usr/share/plymouth/themes/tinexus"
+    cp -L "$PROJECT_DIR/data/plymouth/themes/tinexus/"* "$COMP_DIR/usr/share/plymouth/themes/tinexus/"
+    chmod 0644 "$COMP_DIR/usr/share/plymouth/themes/tinexus/"*
 fi
 
 cat << 'EOF' > "$COMP_DIR/etc/udev/rules.d/72-tinexus-seat.rules"
@@ -567,10 +611,128 @@ if [ "$1" = "configure" ]; then
                 ;;
         esac
     fi
+    # Verify enough free space before modifying Plymouth default or rebuilding initramfs
+    # so a full disk never leaves /boot/initrd.img truncated or corrupted.
+    if [ -z "${DPKG_ROOT:-}" ] && { command -v update-initramfs >/dev/null 2>&1 || command -v dracut >/dev/null 2>&1; }; then
+        MIN_INITRAMFS_MB=250
+        MIN_INITRAMFS_KB=$((MIN_INITRAMFS_MB * 1024))
+        LOW_SPACE=0
+        for CHECK_DIR in /boot /var/tmp "${TMPDIR:-/tmp}"; do
+            [ -d "$CHECK_DIR" ] || continue
+            FREE_KB=$(df -Pk "$CHECK_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+            case "$FREE_KB" in
+                ''|*[!0-9]*)
+                    ;;
+                *)
+                    if [ "$FREE_KB" -lt "$MIN_INITRAMFS_KB" ]; then
+                        echo "tinexus-compositor: ERROR: $CHECK_DIR has only $((FREE_KB / 1024)) MB free (< ${MIN_INITRAMFS_MB} MB required for safe initramfs rebuild)." >&2
+                        LOW_SPACE=1
+                    fi
+                    ;;
+            esac
+        done
+        if [ "$LOW_SPACE" -eq 1 ]; then
+            echo "tinexus-compositor: aborting initramfs rebuild cleanly; existing boot image and default Plymouth theme were NOT modified." >&2
+            echo "tinexus-compositor: free disk space and run 'sudo dpkg --configure -a' (or 'sudo update-initramfs -u')." >&2
+            exit 1
+        fi
+    fi
+    # Register Tinexus Plymouth theme for shutdown/restart splash
+    THEME_FILE="${DPKG_ROOT:-}/usr/share/plymouth/themes/tinexus/tinexus.plymouth"
+    if [ -f "$THEME_FILE" ] && command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --install \
+            /usr/share/plymouth/themes/default.plymouth \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth \
+            200 >/dev/null 2>&1 || true
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --set \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl enable plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ]; then
+        if command -v update-initramfs >/dev/null 2>&1; then
+            update-initramfs -u || {
+                echo "tinexus-compositor: ERROR: update-initramfs -u failed; check /boot, /var/tmp, and ${TMPDIR:-/tmp} free space." >&2
+                exit 1
+            }
+        elif command -v dracut >/dev/null 2>&1; then
+            dracut --regenerate-all --force || {
+                echo "tinexus-compositor: ERROR: dracut regeneration failed; check /boot, /var/tmp, and ${TMPDIR:-/tmp} free space." >&2
+                exit 1
+            }
+        fi
+    fi
 fi
 exit 0
 EOF_POSTINST
 chmod 0755 "$COMP_DIR/DEBIAN/postinst"
+
+cat > "$COMP_DIR/DEBIAN/prerm" << 'EOF_PRERM'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --remove \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF_PRERM
+chmod 0755 "$COMP_DIR/DEBIAN/prerm"
+
+cat > "$COMP_DIR/DEBIAN/postrm" << 'EOF_POSTRM'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ ! -f "${DPKG_ROOT:-}/usr/share/plymouth/themes/tinexus/tinexus.plymouth" ]; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --remove \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ] && { command -v update-initramfs >/dev/null 2>&1 || command -v dracut >/dev/null 2>&1; }; then
+        MIN_INITRAMFS_MB=250
+        MIN_INITRAMFS_KB=$((MIN_INITRAMFS_MB * 1024))
+        LOW_SPACE=0
+        for CHECK_DIR in /boot /var/tmp "${TMPDIR:-/tmp}"; do
+            [ -d "$CHECK_DIR" ] || continue
+            FREE_KB=$(df -Pk "$CHECK_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+            case "$FREE_KB" in
+                ''|*[!0-9]*)
+                    ;;
+                *)
+                    if [ "$FREE_KB" -lt "$MIN_INITRAMFS_KB" ]; then
+                        echo "tinexus-compositor: warning: $CHECK_DIR has only $((FREE_KB / 1024)) MB free (< ${MIN_INITRAMFS_MB} MB); skipping initramfs rebuild during removal." >&2
+                        LOW_SPACE=1
+                    fi
+                    ;;
+            esac
+        done
+        if [ "$LOW_SPACE" -eq 0 ]; then
+            if command -v update-initramfs >/dev/null 2>&1; then
+                update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed during removal" >&2
+            elif command -v dracut >/dev/null 2>&1; then
+                dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed during removal" >&2
+            fi
+        fi
+    fi
+fi
+exit 0
+EOF_POSTRM
+chmod 0755 "$COMP_DIR/DEBIAN/postrm"
 
 stage_deb_copyright "tinexus-compositor" "$COMP_DIR"
 dpkg-deb --root-owner-group --build "$COMP_DIR" "$OUT_DEB_DIR/tinexus-compositor_${VERSION}_amd64.deb"

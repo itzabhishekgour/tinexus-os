@@ -236,6 +236,8 @@ int main(int argc, char* argv[]) {
                 }
             }
 
+            const bool shutdownActive = (bridge.shutdownPhase() != QLatin1String("idle"));
+            const bool shutdownExecuting = (bridge.shutdownPhase() == QLatin1String("executing"));
             const bool anyFlyoutActive =
                 bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.appGridOpen() ||
                 bridge.calendarOpen() || bridge.notificationsOpen() ||
@@ -243,7 +245,8 @@ int main(int argc, char* argv[]) {
                 bridge.wifiFlyoutOpen() || bridge.auraHubOpen() ||
                 bridge.clipboardHistoryOpen() ||
                 bridge.powerConfirmationOpen() ||
-                bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
+                bridge.powerMenuOpen() || shutdownActive ||
+                bridge.aptUpdateOpen() || bridge.notchExpanded();
             const QVariant qmlFsHide = window->property("fullscreenBarHidden");
             const bool fsHideTopBar = qmlFsHide.isValid()
                 ? qmlFsHide.toBool()
@@ -427,20 +430,25 @@ int main(int argc, char* argv[]) {
                 addFlyoutItemMask("wifiFlyout",   QRect(w - 350, 40, 300, 310),  bridge.wifiFlyoutOpen());
                 addFlyoutItemMask("auraHubFlyout", QRect(w - 304, 40, 288, 196), bridge.auraHubOpen());
                 addFlyoutItemMask("clipboardFlyout", QRect(cx - 190, 56, 380, 400), bridge.clipboardHistoryOpen());
-                addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 196), bridge.powerConfirmationOpen() || bridge.powerMenuOpen());
+                addFlyoutItemMask("powerDialog",  QRect(cx - 220, 60, 440, 260),
+                                  bridge.powerConfirmationOpen() || bridge.powerMenuOpen() ||
+                                  (bridge.shutdownPhase() == QLatin1String("closing") || bridge.shutdownPhase() == QLatin1String("blocked")));
                 addFlyoutItemMask("aptUpdateDialog", QRect(cx - 220, 52, 440, 288), bridge.aptUpdateOpen());
                 addFlyoutItemMask("notifToast",   QRect(w - 368, 40, 350, 76),   bridge.toastVisible());
+            }
+            if (shutdownExecuting) {
+                mask = QRegion(bounds);
             }
             maskState->lastHadOverlay = sawVisibleOverlay || anyFlyoutActive || bridge.toastVisible();
 
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
             bool wantExclusiveKb = false;
             if (!sendBlurOnly) {
-                const int desiredLayer = appGridVisible ? 1 : 0;
+                const int desiredLayer = (appGridVisible || shutdownActive) ? 1 : 0;
                 if (desiredLayer != maskState->lastShellLayer) {
                     maskState->lastShellLayer = desiredLayer;
                     if (auto* lsShell = LayerShellQt::Window::get(window)) {
-                        lsShell->setLayer(appGridVisible
+                        lsShell->setLayer((appGridVisible || shutdownActive)
                             ? LayerShellQt::Window::LayerOverlay
                             : LayerShellQt::Window::LayerTop);
                     }
@@ -457,7 +465,7 @@ int main(int argc, char* argv[]) {
                         lsShell->setExclusiveZone(desiredExcl);
                     }
                 }
-                wantExclusiveKb = bridge.clipboardHistoryOpen() || appGridVisible;
+                wantExclusiveKb = bridge.clipboardHistoryOpen() || appGridVisible || shutdownExecuting;
                 const bool wantKbInteractive =
                     wantExclusiveKb ||
                     bridge.logoMenuOpen() || bridge.appMenuOpen() || bridge.calendarOpen() ||
@@ -465,7 +473,8 @@ int main(int argc, char* argv[]) {
                     bridge.brightnessFlyoutOpen() || bridge.wifiFlyoutOpen() ||
                     bridge.auraHubOpen() ||
                     bridge.powerConfirmationOpen() ||
-                    bridge.powerMenuOpen() || bridge.aptUpdateOpen() || bridge.notchExpanded();
+                    bridge.powerMenuOpen() || shutdownActive ||
+                    bridge.aptUpdateOpen() || bridge.notchExpanded();
                 const int kbMode = wantExclusiveKb ? 2 : (wantKbInteractive ? 1 : 0);
                 if (kbMode != maskState->lastShellKbMode) {
                     maskState->lastShellKbMode = kbMode;
@@ -548,6 +557,11 @@ int main(int argc, char* argv[]) {
                              focusFilter->syncArmState();
                              scheduleInputMask();
                          });
+        QObject::connect(&bridge, &tinexus::shell::ShellBridge::shutdownStateChanged,
+                         window, [focusFilter, scheduleInputMask]() {
+                             focusFilter->syncArmState();
+                             scheduleInputMask();
+                         });
         QObject::connect(&bridge, &tinexus::shell::ShellBridge::notchExpandedChanged,
                          window, [focusFilter, scheduleInputMask]() {
                              focusFilter->syncArmState();
@@ -598,6 +612,7 @@ int main(int argc, char* argv[]) {
                                  bridge.wifiFlyoutOpen() || bridge.auraHubOpen() ||
                                  bridge.clipboardHistoryOpen() ||
                                  bridge.powerConfirmationOpen() || bridge.powerMenuOpen() ||
+                                 (bridge.shutdownPhase() != QLatin1String("idle")) ||
                                  bridge.aptUpdateOpen() || bridge.notchExpanded();
                              if (!anyActive) return;
                              applyInputMask(true);

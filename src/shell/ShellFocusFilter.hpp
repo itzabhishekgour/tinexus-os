@@ -34,6 +34,7 @@ public:
                m_bridge->brightnessFlyoutOpen() || m_bridge->wifiFlyoutOpen() ||
                m_bridge->auraHubOpen() || m_bridge->clipboardHistoryOpen() ||
                m_bridge->powerConfirmationOpen() || m_bridge->powerMenuOpen() ||
+               m_bridge->shutdownPhase() != QLatin1String("idle") ||
                m_bridge->notchExpanded();
     }
 
@@ -91,7 +92,9 @@ protected:
             if (!m_win->isActive()) {
                 const bool anyOpen = hasAnyOpenFlyout();
                 const bool exclusive = isExclusiveOpen();
-                if (anyOpen && !m_bridge->aptUpdateOpen() && m_flyoutFocusArmed &&
+                if (anyOpen && !m_bridge->aptUpdateOpen() &&
+                    m_bridge->shutdownPhase() == QLatin1String("idle") &&
+                    m_flyoutFocusArmed &&
                     (!exclusive || m_allowFocusDismiss)) {
                     tinexus::log::info("[shell] Focus lost — auto-dismissing active flyout");
                     m_flyoutFocusArmed = false;

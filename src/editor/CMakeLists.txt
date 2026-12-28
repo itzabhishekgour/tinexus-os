@@ -10,6 +10,7 @@ add_executable(tinexus-edit
     main.cpp
     EditorBridge.cpp
     EditorBridge.hpp
+    EditorRecoveryStore.hpp
 )
 
 target_include_directories(tinexus-edit PRIVATE
@@ -36,6 +37,7 @@ set(TINEXUS_EDITOR_QML_DEST "${CMAKE_BINARY_DIR}/bin/qml/editor")
 set(TINEXUS_COMMON_QML_DEST "${CMAKE_BINARY_DIR}/bin/common/qml")
 add_custom_command(TARGET tinexus-edit POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_EDITOR_QML_DEST}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${TINEXUS_COMMON_QML_DEST}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${TINEXUS_EDITOR_QML_SRC}/EditorWindow.qml"

@@ -496,6 +496,54 @@ ApplicationWindow {
                 }
             }
 
+            // ── Crash / Forced Shutdown Recovery Banner ────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: (typeof bridge !== "undefined" && bridge.recoveryAvailable) ? 38 : 0
+                visible: typeof bridge !== "undefined" && bridge.recoveryAvailable
+                color: rootWindow.isDark ? "#2A251A" : "#FEF3C7"
+                border.color: rootWindow.isDark ? "#5C4B24" : "#F59E0B"
+                border.width: 1
+                clip: true
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    spacing: 10
+
+                    Text {
+                        text: (typeof bridge !== "undefined" && bridge.recoveryCount === 1)
+                              ? "Found 1 unsaved tab from an interrupted session."
+                              : ("Found " + ((typeof bridge !== "undefined") ? bridge.recoveryCount : 0) + " unsaved tabs from an interrupted session.")
+                        color: rootWindow.pal.textPrimary
+                        font.pixelSize: 12
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        height: 24
+                        width: discardRecTxt.implicitWidth + 16
+                        radius: 6
+                        color: discardRecMa.containsMouse ? rootWindow.pal.hoverFill : "transparent"
+                        border.color: rootWindow.pal.borderHairline
+                        border.width: 1
+                        Text { id: discardRecTxt; anchors.centerIn: parent; text: "Discard"; color: rootWindow.pal.textPrimary; font.pixelSize: 11 }
+                        MouseArea { id: discardRecMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.discardRecoveryTabs() }
+                    }
+
+                    Rectangle {
+                        height: 24
+                        width: restoreRecTxt.implicitWidth + 16
+                        radius: 6
+                        color: rootWindow.accent
+                        Text { id: restoreRecTxt; anchors.centerIn: parent; text: "Restore"; color: rootWindow.acc.btn_text; font.pixelSize: 11; font.weight: Font.DemiBold }
+                        MouseArea { anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.restoreRecoveryTabs() }
+                    }
+                }
+            }
+
             // ── Find & Replace Bar (Ctrl+F / Ctrl+H) ──────────────────────
             Rectangle {
                 Layout.fillWidth: true

@@ -508,6 +508,16 @@ if [ -f "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf ]; then
     tr -d '\r' < "$PROJECT_DIR"/data/systemd/sddm.service.d/10-tinexus.conf > /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
     chmod 0644 /mnt/rootfs/etc/systemd/system/sddm.service.d/10-tinexus.conf
 fi
+if [ -d "$PROJECT_DIR"/data/plymouth/themes/tinexus ]; then
+    mkdir -p /mnt/rootfs/usr/share/plymouth/themes/tinexus
+    cp -f "$PROJECT_DIR"/data/plymouth/themes/tinexus/* /mnt/rootfs/usr/share/plymouth/themes/tinexus/
+    chmod 0644 /mnt/rootfs/usr/share/plymouth/themes/tinexus/*
+    chroot /mnt/rootfs update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+        /usr/share/plymouth/themes/tinexus/tinexus.plymouth 200 2>/dev/null || true
+    chroot /mnt/rootfs update-alternatives --set default.plymouth \
+        /usr/share/plymouth/themes/tinexus/tinexus.plymouth 2>/dev/null || true
+fi
+chroot /mnt/rootfs systemctl enable plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service 2>/dev/null || true
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then
     mkdir -p /mnt/rootfs/etc/sysctl.d

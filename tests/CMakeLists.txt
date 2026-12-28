@@ -119,6 +119,18 @@ target_link_libraries(unit_test_lock_key_state PRIVATE
 
 add_test(NAME unit_test_lock_key_state COMMAND unit_test_lock_key_state)
 
+add_executable(unit_test_splash_renderer
+    unit/test_splash_renderer.cpp
+)
+
+target_link_libraries(unit_test_splash_renderer PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_splash_renderer COMMAND unit_test_splash_renderer)
+
 add_executable(unit_test_display_config_store
     unit/test_display_config_store.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/output/display_config_store.cpp
@@ -1314,7 +1326,45 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
         PkgConfig::VTERM_TEST
     )
     add_test(NAME unit_test_qt_app_fixes COMMAND unit_test_qt_app_fixes)
+
+    add_executable(unit_test_editor_recovery
+        unit/test_editor_recovery.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorBridge.hpp
+        ${CMAKE_SOURCE_DIR}/src/editor/EditorRecoveryStore.hpp
+    )
+    target_include_directories(unit_test_editor_recovery PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/editor
+        ${CMAKE_SOURCE_DIR}/src/common/include
+    )
+    target_link_libraries(unit_test_editor_recovery PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::DBus
+        tinexus_common
+        tinexus_warnings
+        tinexus_sanitizers
+    )
+    add_test(NAME unit_test_editor_recovery COMMAND unit_test_editor_recovery)
 endif()
+
+add_executable(unit_test_shutdown_inhibitor
+    unit/test_shutdown_inhibitor.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/shutdown_inhibitor.cpp
+)
+target_include_directories(unit_test_shutdown_inhibitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/session/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_link_libraries(unit_test_shutdown_inhibitor PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+    systemd
+)
+add_test(NAME unit_test_shutdown_inhibitor COMMAND unit_test_shutdown_inhibitor)
 
 # ── Shell Integration Suite ──────────────────────────────────────────────────────
 # test-shell-integration: validates all blockers for tinexus-shell, tinexus-dock,

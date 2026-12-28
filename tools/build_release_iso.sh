@@ -378,6 +378,7 @@ EOF_PIN
             xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk \
             pipewire pipewire-pulse pipewire-alsa libspa-0.2-bluetooth libspa-0.2-libcamera pulseaudio-utils libpulse0 libasound2-plugins wireplumber rtkit \
             grim slurp wl-clipboard libnotify-bin xwayland \
+            plymouth plymouth-label \
             vlc 7zip unzip zip xz-utils zstd \
             udisks2 udiskie exfatprogs ntfs-3g \
             gvfs gvfs-backends gvfs-fuse mtp-tools \
@@ -407,7 +408,7 @@ EOF_PIN
     fi
     info "Verified native Mozilla Firefox installed: $ff_ver"
 
-    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji "${KERNEL_APT_PKGS[@]}"; do
+    for req_pkg in apparmor wireless-regdb libspa-0.2-bluetooth libspa-0.2-libcamera rtkit chrony util-linux-extra alsa-ucm-conf fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji plymouth plymouth-label "${KERNEL_APT_PKGS[@]}"; do
         chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             dpkg -s "$req_pkg" 2>/dev/null | grep -q '^Status: install ok installed$' || \
             fatal "Required package not installed in rootfs: $req_pkg"
@@ -557,7 +558,7 @@ EOF_INSTALLS
     else
         TINEXUS_DEB_VERSION="$TINEXUS_BASE_VERSION"
     fi
-    VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
+    VERSION="$TINEXUS_DEB_VERSION" STRICT_PACKAGING=1 BUILD_FIRST=0 BIN_DIR="$RELEASE_BIN_DIR" LIB_DIR="$RELEASE_LIB_DIR" \
         bash "$PROJECT_DIR/tools/package_tinexus_debs.sh" "$PROJECT_DIR/build/debs"
 
     # Stage debs into chroot /tmp/debs and install cleanly via dpkg (no --force-overwrite)
@@ -1158,9 +1159,9 @@ EOF_NM_MANAGED
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
         /bin/bash -c "id sddm >/dev/null 2>&1 && usermod -aG video,input,render,seat sddm || true" 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl preset sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+        systemctl preset sddm.service tinexus-hardware-env.service 2>/dev/null || true
     chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service tinexus-splash.service 2>/dev/null || true
+        systemctl enable NetworkManager.service bluetooth.service usbmuxd.service power-profiles-daemon.service sddm.service tinexus-hardware-env.service plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service 2>/dev/null || true
     # Configure chrony WITHOUT rtcsync/rtcfile so Linux kernel 11-minute RTC writeback
     # (CONFIG_RTC_SYSTOHC -> sync_cmos_clock when STA_UNSYNC is cleared) NEVER overwrites
     # the user's hardware clock on live USB or dual-boot local-time RTC machines.
@@ -1233,6 +1234,19 @@ options snd-intel-dspcfg dsp_driver=0
 softdep snd_hda_intel pre: snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_pci_intel_tgl snd_sof_pci_intel_mtl snd_sof_intel_hda_generic
 softdep snd_sof_intel_hda_generic pre: snd_soc_hdac_hda snd_soc_skl_hda_dsp
 EOF_SOF
+
+    # Stage Tinexus Plymouth shutdown/restart theme + boot-ownership drop-in before dracut
+    if [ -d "$PROJECT_DIR/data/plymouth/themes/tinexus" ]; then
+        mkdir -p "$ROOTFS_DIR/usr/share/plymouth/themes/tinexus"
+        cp -L "$PROJECT_DIR/data/plymouth/themes/tinexus/"* "$ROOTFS_DIR/usr/share/plymouth/themes/tinexus/"
+        chmod 0644 "$ROOTFS_DIR/usr/share/plymouth/themes/tinexus/"*
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
+                /usr/share/plymouth/themes/tinexus/tinexus.plymouth 200 2>/dev/null || true
+        chroot "$ROOTFS_DIR" env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            update-alternatives --set default.plymouth \
+                /usr/share/plymouth/themes/tinexus/tinexus.plymouth 2>/dev/null || true
+    fi
 
     # Finalize target rootfs /boot kernel, modules, and generic dracut initramfs (single apt-owned kernel)
     info "Generating generic target initramfs via dracut (--no-hostonly) for kernel $KVER..."
@@ -1370,7 +1384,7 @@ build_initramfs() {
 
     local bb_bin="$(command -v busybox || command -v sh || echo /bin/sh)"
     cp -L "$bb_bin" "$init_staging/bin/busybox"
-    for cmd in sh cat ls mkdir mount umount mdev switch_root sleep chroot grep dmesg clear head tail uname df; do 
+    for cmd in sh cat ls mkdir rmdir mount umount mdev switch_root sleep usleep chroot grep dmesg clear head tail uname df seq basename dirname sed awk ln rm cp mv chmod chown tr cut wc find readlink stat touch lsmod insmod kill ps sync poweroff reboot losetup sort uniq setsid cttyhack; do
         ln -sf busybox "$init_staging/bin/$cmd" || true
     done
 

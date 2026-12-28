@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Tinexus
+Description=Tinexus shutdown and restart splash theme
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/tinexus
+ScriptFile=/usr/share/plymouth/themes/tinexus/tinexus.script

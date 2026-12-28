@@ -12,8 +12,24 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QSocketNotifier>
 #include <QUrl>
 #include <QVector>
+#include <csignal>
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace {
+int g_sigPipe[2] = {-1, -1};
+
+void handleTermSignal(int /*sig*/) {
+    if (g_sigPipe[1] >= 0) {
+        const char b = 1;
+        const ssize_t ignored = ::write(g_sigPipe[1], &b, 1);
+        (void)ignored;
+    }
+}
+} // namespace
 
 static QString findEditorQmlPath() {
     if (const QByteArray env = qgetenv("TINEXUS_EDITOR_QML"); !env.isEmpty()) {
@@ -51,6 +67,17 @@ int main(int argc, char* argv[]) {
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("tinexus-edit")));
 
     tinexus::editor::EditorBridge bridge;
+    if (::pipe2(g_sigPipe, O_CLOEXEC | O_NONBLOCK) == 0) {
+        std::signal(SIGTERM, handleTermSignal);
+        std::signal(SIGHUP, handleTermSignal);
+        auto* sigNotifier = new QSocketNotifier(g_sigPipe[0], QSocketNotifier::Read, &app);
+        QObject::connect(sigNotifier, &QSocketNotifier::activated, &app, [&bridge, &app]() {
+            char buf[32];
+            while (::read(g_sigPipe[0], buf, sizeof(buf)) > 0) {}
+            bridge.flushRecoveryNow();
+            app.quit();
+        });
+    }
     const QStringList args = app.arguments();
     bool afterDoubleDash = false;
     for (int i = 1; i < args.size(); ++i) {

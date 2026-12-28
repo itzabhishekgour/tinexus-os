@@ -30,8 +30,13 @@ Rectangle {
     property string errorMessage: ""
     property bool capsLockOn: false
     property bool numLockOn: true
-    property bool hasNumpad: true
+    property bool hasNumpad: false
+    property bool lockKeysValid: false
+    property bool lockKeysLogged: false
     property string lockKeysUrl: ""
+    property bool lockKeysXhrDisabled: false
+    property int lockKeysXhrFailures: 0
+    property bool lockKeysXhrInFlight: false
     property int currentUserIdx: (typeof userModel !== "undefined" && userModel && userModel.lastIndex >= 0) ? userModel.lastIndex : 0
     property string selectedUsername: ""
     property string selectedDisplayName: ""
@@ -71,39 +76,85 @@ Rectangle {
         syncSelectedUser();
         if (typeof sddm !== "undefined") {
             // Read live lock-key state JSON published by tinexus-greeter-comp in same-UID XDG_RUNTIME_DIR.
+            // Do NOT fall back to SDDM's WaylandKeyboardBackend (no-op stub in SDDM 0.21); if the file
+            // cannot be read, keep both badges hidden so a stuck false warning is never shown.
             var rt = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
             if (rt.length > 0) {
                 lockKeysUrl = (rt.indexOf("file://") === 0 ? rt : ("file://" + rt)) + "/tinexus/lock-keys.json";
+                root.pollLockKeys();
+            } else if (!root.lockKeysLogged) {
+                root.lockKeysLogged = true;
+                console.warn("tinexus-greeter: lock-keys.json UNAVAILABLE (no RuntimeLocation; badges hidden)");
             }
         }
         passwordField.forceActiveFocus();
     }
 
+    function noteLockKeysXhrFailure() {
+        if (root.lockKeysValid) return;
+        root.lockKeysXhrFailures += 1;
+        if (root.lockKeysXhrFailures >= 3) {
+            root.lockKeysXhrDisabled = true;
+            root.lockKeysValid = false;
+            if (!root.lockKeysLogged) {
+                root.lockKeysLogged = true;
+                console.warn("tinexus-greeter: lock-keys.json UNAVAILABLE url=" + root.lockKeysUrl + " (badges hidden)");
+            }
+        }
+    }
+
     function pollLockKeys() {
+        if (root.lockKeysXhrDisabled) return;
         var url = root.lockKeysUrl;
         if (!url || url.length === 0) return;
+        // Qt 6 silently drops blocked local file:// XHR without always invoking
+        // onreadystatechange(DONE) or throwing, so count a stalled request as a failure.
+        if (root.lockKeysXhrInFlight && !root.lockKeysValid) {
+            root.lockKeysXhrInFlight = false;
+            root.noteLockKeysXhrFailure();
+            if (root.lockKeysXhrDisabled) return;
+        }
         try {
             var xhr = new XMLHttpRequest();
             xhr.open("GET", url, true);
+            root.lockKeysXhrInFlight = true;
             xhr.onreadystatechange = function() {
                 if (xhr.readyState !== XMLHttpRequest.DONE) return;
-                if (xhr.status === 200 || xhr.status === 0) {
-                    if (!xhr.responseText || xhr.responseText.length < 2) return;
+                root.lockKeysXhrInFlight = false;
+                if ((xhr.status === 200 || xhr.status === 0) && xhr.responseText && xhr.responseText.length >= 2) {
                     try {
                         var obj = JSON.parse(xhr.responseText);
-                        if (typeof obj.caps === "boolean") root.capsLockOn = obj.caps;
-                        if (typeof obj.num === "boolean") root.numLockOn = obj.num;
-                        if (typeof obj.hasNumpad === "boolean") root.hasNumpad = obj.hasNumpad;
+                        if (typeof obj.caps === "boolean" &&
+                            typeof obj.num === "boolean" &&
+                            typeof obj.hasNumpad === "boolean") {
+                            root.capsLockOn = obj.caps;
+                            root.numLockOn = obj.num;
+                            root.hasNumpad = obj.hasNumpad;
+                            root.lockKeysValid = true;
+                            root.lockKeysXhrFailures = 0;
+                            if (!root.lockKeysLogged) {
+                                root.lockKeysLogged = true;
+                                console.info("tinexus-greeter: lock-keys.json OK url=" + url +
+                                             " caps=" + root.capsLockOn +
+                                             " num=" + root.numLockOn +
+                                             " hasNumpad=" + root.hasNumpad);
+                            }
+                            return;
+                        }
                     } catch (e) {}
                 }
+                root.noteLockKeysXhrFailure();
             };
             xhr.send();
-        } catch (e) {}
+        } catch (e) {
+            root.lockKeysXhrInFlight = false;
+            root.noteLockKeysXhrFailure();
+        }
     }
 
     Timer {
         interval: 200
-        running: root.lockKeysUrl.length > 0
+        running: root.lockKeysUrl.length > 0 && !root.lockKeysXhrDisabled
         repeat: true
         onTriggered: root.pollLockKeys()
     }
@@ -421,10 +472,10 @@ Rectangle {
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 8
-                visible: root.capsLockOn || (!root.numLockOn && root.hasNumpad)
+                visible: root.lockKeysValid && (root.capsLockOn || (!root.numLockOn && root.hasNumpad))
 
                 Rectangle {
-                    visible: root.capsLockOn
+                    visible: root.lockKeysValid && root.capsLockOn
                     height: 24
                     width: greeterCapsTxt.implicitWidth + 18
                     radius: 12
@@ -444,7 +495,7 @@ Rectangle {
                 }
 
                 Rectangle {
-                    visible: !root.numLockOn && root.hasNumpad
+                    visible: root.lockKeysValid && !root.numLockOn && root.hasNumpad
                     height: 24
                     width: greeterNumTxt.implicitWidth + 18
                     radius: 12

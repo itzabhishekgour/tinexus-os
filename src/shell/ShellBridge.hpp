@@ -14,8 +14,10 @@
 #include <QtCore/QVariantMap>
 #include <QtCore/QTimer>
 #include <QtCore/QDateTime>
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFileSystemWatcher>
 #include <QtCore/QPointer>
+#include <QtCore/QSet>
 #include <QtGui/QRegion>
 #include <atomic>
 #include <cstdint>
@@ -103,6 +105,9 @@ class ShellBridge : public QObject {
     Q_PROPERTY(bool powerConfirmationOpen READ powerConfirmationOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(QString pendingPowerAction READ pendingPowerAction NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool powerMenuOpen READ powerMenuOpen WRITE setPowerMenuOpen NOTIFY flyoutStateChanged)
+    Q_PROPERTY(QString shutdownPhase READ shutdownPhase NOTIFY shutdownStateChanged)
+    Q_PROPERTY(QString shutdownAction READ shutdownAction NOTIFY shutdownStateChanged)
+    Q_PROPERTY(QVariantList shutdownBlockers READ shutdownBlockers NOTIFY shutdownStateChanged)
     Q_PROPERTY(bool aptUpdateOpen READ aptUpdateOpen NOTIFY flyoutStateChanged)
     Q_PROPERTY(bool aptUpdateRunning READ aptUpdateRunning NOTIFY aptUpdateChanged)
     Q_PROPERTY(bool aptUpdateOnline READ aptUpdateOnline NOTIFY aptUpdateChanged)
@@ -231,6 +236,9 @@ public:
     bool powerConfirmationOpen() const { return m_rebootConfirmationOpen || m_shutdownConfirmationOpen || !m_pendingPowerAction.isEmpty(); }
     QString pendingPowerAction() const { return m_pendingPowerAction; }
     bool powerMenuOpen() const { return m_powerMenuOpen; }
+    QString shutdownPhase() const { return m_shutdownPhase; }
+    QString shutdownAction() const { return m_shutdownAction; }
+    QVariantList shutdownBlockers() const { return m_shutdownBlockers; }
     bool aptUpdateOpen() const { return m_aptUpdateOpen; }
     bool aptUpdateRunning() const { return m_aptUpdateRunning; }
     bool aptUpdateOnline() const { return m_aptUpdateOnline; }
@@ -289,6 +297,9 @@ public:
     Q_INVOKABLE void powerSleep();
     Q_INVOKABLE void powerLogout();
     Q_INVOKABLE void powerLock();
+    Q_INVOKABLE void focusBlockerWindow(const QString& windowIdStr);
+    Q_INVOKABLE void cancelPowerAction();
+    Q_INVOKABLE void forcePowerAction();
     Q_INVOKABLE void requestAptUpdate();
     Q_INVOKABLE void closeAptUpdate();
 
@@ -402,6 +413,7 @@ signals:
     void thumbRevsChanged();
     void appGridGestureStep(int delta);
     void flyoutStateChanged();
+    void shutdownStateChanged();
     void clipboardHistoryChanged();
     void bluetoothChanged();
     void energySaverChanged();
@@ -436,6 +448,11 @@ private:
     void onIpcdConnected();
     void onIpcdReadyRead();
     void sendIpcFrame(uint16_t msgType, const void* payload, uint32_t payloadLen);
+    void beginGracefulPowerAction(const QString& action);
+    void sendCloseWindowRaw(quint64 winId);
+    void updateShutdownBlockersAndCheck();
+    void enterExecutingPowerPhase();
+    void executePowerActionNow(const QString& action);
 
     QString m_currentTime{"12:00 PM"};
     QString m_currentDate{"Wed, Sep 10"};
@@ -523,6 +540,14 @@ private:
     bool    m_shutdownConfirmationOpen{false};
     QString m_pendingPowerAction;
     bool    m_powerMenuOpen{false};
+    QString m_shutdownPhase{QStringLiteral("idle")};
+    QString m_shutdownAction;
+    QVariantList m_shutdownBlockers;
+    QSet<quint64> m_shutdownCloseSentIds;
+    QTimer  m_shutdownPollTimer;
+    QElapsedTimer m_shutdownElapsed;
+    bool    m_shutdownGotSnapshot{false};
+    quint64 m_shutdownEpoch{0};
     bool    m_aptUpdateOpen{false};
     bool    m_aptUpdateRunning{false};
     bool    m_aptUpdateOnline{false};

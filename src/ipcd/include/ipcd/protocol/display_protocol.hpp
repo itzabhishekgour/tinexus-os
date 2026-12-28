@@ -43,10 +43,11 @@ enum class DisplayMessageType : uint16_t {
     DISPLAY_IDENTIFY_STATE     = 0x0092, // comp -> shell: broadcast output identify badges
     SHELL_BLUR_REGION          = 0x0093, // client -> comp: per-namespace exact rounded blur rect list
     SHELL_CLIENT_DISCONNECTED  = 0x0094, // ipcd -> comp: shell/inhibitor client disconnected; reset owned state
-    FOCUS_WINDOW_REQUEST       = 0x0095, // shell -> comp: focus (and unminimize) window_id from Overview
+    FOCUS_WINDOW_REQUEST       = 0x0095, // shell -> comp: switch workspace, unminimize, and focus window_id
+    POWER_ACTION_REQUEST       = 0x0096, // launcher/session -> shell: shared graceful power action entry point
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
-    DISPLAY_MSG_LAST           = FOCUS_WINDOW_REQUEST,
+    DISPLAY_MSG_LAST           = POWER_ACTION_REQUEST,
 };
 
 [[nodiscard]] constexpr bool is_routed_display_message(uint16_t msg_type) noexcept {
@@ -87,6 +88,8 @@ static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType
               "SHELL_CLIENT_DISCONNECTED must be inside ipcd routed display range");
 static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::FOCUS_WINDOW_REQUEST)),
               "FOCUS_WINDOW_REQUEST must be inside ipcd routed display range");
+static_assert(is_routed_display_message(static_cast<uint16_t>(DisplayMessageType::POWER_ACTION_REQUEST)),
+              "POWER_ACTION_REQUEST must be inside ipcd routed display range");
 
 struct __attribute__((packed)) ShellClientDisconnectedPayload {
     uint32_t owner_fd;
@@ -473,5 +476,13 @@ struct __attribute__((packed)) CloseWindowPayload {
 };
 
 static_assert(sizeof(CloseWindowPayload) == 8, "CloseWindowPayload size mismatch");
+
+struct __attribute__((packed)) PowerActionRequestPayload {
+    char    action[16];     // "reboot", "shutdown", "logout", "sleep"
+    uint8_t skip_confirm;   // 1 when already confirmed (Launcher) or system event (logind)
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(PowerActionRequestPayload) == 20, "PowerActionRequestPayload size mismatch");
 
 } // namespace tinexus::ipcd::protocol

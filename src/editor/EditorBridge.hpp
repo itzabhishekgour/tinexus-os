@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include "EditorRecoveryStore.hpp"
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <vector>
 
@@ -41,6 +43,7 @@ struct EditorTab {
     qint64 diskSize{0};
     int cursorPosition{0};
     double scrollY{0.0};
+    QString recoveryKey;
 };
 
 class EditorBridge : public QObject {
@@ -65,6 +68,8 @@ class EditorBridge : public QObject {
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusMessageChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QVariantList whatsNewEntries READ whatsNewEntries CONSTANT)
+    Q_PROPERTY(bool recoveryAvailable READ recoveryAvailable NOTIFY recoveryChanged)
+    Q_PROPERTY(int recoveryCount READ recoveryCount NOTIFY recoveryChanged)
 
 public:
     static constexpr qint64 kMaxFileBytes = 16LL * 1024LL * 1024LL; // 16 MiB safety cap
@@ -131,6 +136,11 @@ public slots:
     Q_INVOKABLE QString activeSuggestedSavePath() const;
     Q_INVOKABLE int pendingSaveTabId() const noexcept { return m_pendingSaveTabId; }
     Q_INVOKABLE bool completeSaveChooser(const QString& filePath);
+    [[nodiscard]] bool recoveryAvailable() const noexcept { return !m_pendingRecoveries.empty(); }
+    [[nodiscard]] int recoveryCount() const noexcept { return static_cast<int>(m_pendingRecoveries.size()); }
+    Q_INVOKABLE void flushRecoveryNow();
+    Q_INVOKABLE int restoreRecoveryTabs();
+    Q_INVOKABLE void discardRecoveryTabs();
 
 signals:
     void tabsChanged();
@@ -143,6 +153,7 @@ signals:
     void externalChangeDetected(int index, const QString& title, bool deleted);
     void showOpenChooserRequested(const QString& startDir);
     void showSaveChooserRequested(const QString& startPath);
+    void recoveryChanged();
 
 private:
     void setStatus(const QString& msg, bool isError = false);
@@ -150,6 +161,8 @@ private:
     void watchTabPath(const QString& path);
     void unwatchUnusedPaths();
     void onWatchedFileChanged(const QString& path);
+    void scheduleRecoverySave();
+    void removeRecoveryForTab(EditorTab& tab);
     static QByteArray encodeForSave(const QString& lfText, TextEncoding enc, LineEnding eol);
     static bool writeFileAtomically(const QString& filePath, const QByteArray& bytes, QString& errOut);
 
@@ -165,6 +178,8 @@ private:
     int m_pendingSaveTabId{-1};
     QFileSystemWatcher m_settingsWatcher;
     QFileSystemWatcher m_fileWatcher;
+    QTimer m_recoveryTimer;
+    std::vector<RecoveryRecord> m_pendingRecoveries;
 };
 
 } // namespace tinexus::editor

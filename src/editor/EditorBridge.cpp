@@ -20,6 +20,7 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace tinexus::editor {
 
@@ -198,6 +199,12 @@ EditorBridge::EditorBridge(QObject* parent)
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ThemeChanged"), this, SLOT(loadThemeConfig()));
         bus.connect(legacySvc, legacyPath, legacyIface, QStringLiteral("ConfigChanged"), this, SLOT(loadThemeConfig()));
     }
+
+    m_recoveryTimer.setSingleShot(true);
+    m_recoveryTimer.setInterval(1200);
+    connect(&m_recoveryTimer, &QTimer::timeout, this, &EditorBridge::flushRecoveryNow);
+
+    m_pendingRecoveries = EditorRecoveryStore::loadStaleRecords(static_cast<qint64>(::getpid()));
 
     newTab();
 }
@@ -470,6 +477,7 @@ void EditorBridge::reloadActiveFile() {
     tab.externallyDeleted = false;
     tab.diskMtimeMs = fi.lastModified().toMSecsSinceEpoch();
     tab.diskSize = fi.size();
+    removeRecoveryForTab(tab);
     watchTabPath(tab.filePath);
     setStatus(QStringLiteral("Reloaded %1").arg(tab.title), false);
     emit tabsChanged();
@@ -754,6 +762,7 @@ bool EditorBridge::saveCurrent() {
     tab.externallyDeleted = false;
     tab.diskMtimeMs = fi.lastModified().toMSecsSinceEpoch();
     tab.diskSize = fi.size();
+    removeRecoveryForTab(tab);
     watchTabPath(tab.filePath);
     setStatus(QStringLiteral("Saved %1").arg(tab.title), false);
     emit tabsChanged();
@@ -799,6 +808,7 @@ bool EditorBridge::saveCurrentAs(const QString& filePath) {
     tab.readOnly = false;
     tab.diskMtimeMs = savedFi.lastModified().toMSecsSinceEpoch();
     tab.diskSize = savedFi.size();
+    removeRecoveryForTab(tab);
     watchTabPath(absPath);
     unwatchUnusedPaths();
     setStatus(QStringLiteral("Saved %1").arg(tab.title), false);
@@ -876,6 +886,7 @@ void EditorBridge::forceCloseTab(int index) {
     if (index < 0 || index >= static_cast<int>(m_tabs.size())) {
         return;
     }
+    removeRecoveryForTab(m_tabs[static_cast<size_t>(index)]);
     m_tabs.erase(m_tabs.begin() + index);
     unwatchUnusedPaths();
     if (m_tabs.empty()) {
@@ -926,6 +937,103 @@ void EditorBridge::updateActiveContent(const QString& text) {
         tab.dirty = newDirty;
         emit tabsChanged();
     }
+    if (newDirty) {
+        scheduleRecoverySave();
+    } else {
+        removeRecoveryForTab(tab);
+    }
+}
+
+void EditorBridge::scheduleRecoverySave() {
+    m_recoveryTimer.start();
+}
+
+void EditorBridge::removeRecoveryForTab(EditorTab& tab) {
+    if (!tab.recoveryKey.isEmpty()) {
+        EditorRecoveryStore::removeRecord(tab.recoveryKey);
+        tab.recoveryKey.clear();
+    }
+    if (!tab.filePath.isEmpty()) {
+        const QString pathKey = EditorRecoveryStore::recordKeyForTab(tab.id, tab.filePath, static_cast<qint64>(::getpid()));
+        EditorRecoveryStore::removeRecord(pathKey);
+    }
+}
+
+void EditorBridge::flushRecoveryNow() {
+    m_recoveryTimer.stop();
+    const qint64 pid = static_cast<qint64>(::getpid());
+    for (auto& tab : m_tabs) {
+        if (!tab.dirty || tab.isBinary || tab.readOnly) {
+            removeRecoveryForTab(tab);
+            continue;
+        }
+        if (tab.recoveryKey.isEmpty()) {
+            tab.recoveryKey = EditorRecoveryStore::recordKeyForTab(tab.id, tab.filePath, pid);
+        }
+        RecoveryRecord rec;
+        rec.key = tab.recoveryKey;
+        rec.title = tab.title;
+        rec.filePath = tab.filePath;
+        rec.content = tab.content;
+        rec.encoding = static_cast<int>(tab.encoding);
+        rec.lineEnding = static_cast<int>(tab.lineEnding);
+        rec.existsOnDisk = tab.existsOnDisk;
+        rec.cursorPosition = tab.cursorPosition;
+        rec.savedAtMs = QDateTime::currentMSecsSinceEpoch();
+        rec.pid = pid;
+        EditorRecoveryStore::saveRecord(rec);
+    }
+}
+
+int EditorBridge::restoreRecoveryTabs() {
+    if (m_pendingRecoveries.empty()) return 0;
+    const auto recs = std::move(m_pendingRecoveries);
+    m_pendingRecoveries.clear();
+    int restored = 0;
+
+    // Replace the single clean empty starter tab if present.
+    if (m_tabs.size() == 1 && !m_tabs[0].dirty && m_tabs[0].filePath.isEmpty() && m_tabs[0].content.isEmpty()) {
+        m_tabs.clear();
+        m_activeTabIndex = -1;
+    }
+
+    for (const auto& rec : recs) {
+        EditorTab tab;
+        tab.id = m_nextTabId++;
+        tab.title = rec.title.isEmpty() ? QStringLiteral("Recovered") : rec.title;
+        tab.filePath = rec.filePath;
+        if (!rec.filePath.isEmpty()) {
+            const QFileInfo fi(rec.filePath);
+            tab.canonicalPath = fi.exists() ? fi.canonicalFilePath() : fi.absoluteFilePath();
+        }
+        tab.content = rec.content;
+        tab.savedContent = rec.existsOnDisk ? QString() : QString();
+        tab.dirty = true;
+        tab.existsOnDisk = rec.existsOnDisk;
+        tab.encoding = static_cast<TextEncoding>(std::clamp(rec.encoding, 0, 4));
+        tab.lineEnding = (rec.lineEnding == static_cast<int>(LineEnding::CRLF)) ? LineEnding::CRLF : LineEnding::LF;
+        tab.cursorPosition = std::max(0, rec.cursorPosition);
+        tab.recoveryKey = rec.key;
+        m_tabs.push_back(std::move(tab));
+        ++restored;
+    }
+    if (!m_tabs.empty()) {
+        m_activeTabIndex = static_cast<int>(m_tabs.size()) - 1;
+    }
+    setStatus(QStringLiteral("Recovered %1 unsaved %2").arg(restored).arg(restored == 1 ? QStringLiteral("tab") : QStringLiteral("tabs")), false);
+    emit recoveryChanged();
+    emit tabsChanged();
+    emit activeTabChanged();
+    emit activeContentChanged();
+    return restored;
+}
+
+void EditorBridge::discardRecoveryTabs() {
+    for (const auto& rec : m_pendingRecoveries) {
+        EditorRecoveryStore::removeRecord(rec.key);
+    }
+    m_pendingRecoveries.clear();
+    emit recoveryChanged();
 }
 
 void EditorBridge::zoomIn() {

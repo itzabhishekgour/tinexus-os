@@ -12,18 +12,19 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     // Dynamically expand window height when a flyout is open or closing, toast arrives, or AuraStatusCapsule expands
+    readonly property bool shutdownActive: typeof bridge !== "undefined" && bridge.shutdownPhase !== "idle"
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.appGridOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
-        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen || shutdownActive ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )
     readonly property bool anyNonGridFlyoutVisible: (typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
-        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen || shutdownActive ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )) || statusPopoverHost.animatingVisible || logoFlyoutHost.animatingVisible ||
         appsFlyoutHost.animatingVisible || calFlyoutHost.animatingVisible ||
@@ -54,7 +55,11 @@ Window {
         enabled: rootWindow.anyFlyoutOpen && !(typeof bridge !== "undefined" && bridge.appGridOpen)
         onActivated: {
             if (typeof bridge !== "undefined") {
-                bridge.closeAllFlyouts();
+                if (bridge.shutdownPhase === "closing" || bridge.shutdownPhase === "blocked") {
+                    bridge.cancelPowerAction();
+                } else if (bridge.shutdownPhase === "idle") {
+                    bridge.closeAllFlyouts();
+                }
             }
         }
     }
@@ -759,7 +764,7 @@ Window {
             readonly property real pad: 120
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60 - pad
-            open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+            open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen || bridge.shutdownPhase === "closing" || bridge.shutdownPhase === "blocked")
             sourceComponent: Component {
                 PowerConfirmationDialog {
                     id: powerDialog
@@ -818,6 +823,98 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ── Fullscreen Shutdown / Restart / Log Out Curtain ─────────────
+    // Matches Plymouth and compositor boot/login curtain visual spec exactly:
+    // flat #191816, per-output sizing rule, 100° rounded-cap arc, 3 px on 32 px
+    // ring, 14% white full track, 1.2 s per turn. Text only when closing.
+    Rectangle {
+        id: shutdownCurtain
+        objectName: "shutdownCurtain"
+        anchors.fill: parent
+        z: 9999
+        color: "#191816"
+        visible: typeof bridge !== "undefined" && bridge.shutdownPhase === "executing"
+        opacity: visible ? 1.0 : 0.0
+
+        readonly property real uiScale: Math.max(0.72, Math.min(2.0, Math.min(width, height) / 1080.0))
+        readonly property real logoPx: Math.round(84 * uiScale)
+        readonly property real spinnerPx: Math.round(32 * uiScale)
+        readonly property real offsetUpPx: Math.round(16 * uiScale)
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: shutdownCurtain.visible
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+        }
+
+        Image {
+            id: curtainLogo
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.round((parent.height - shutdownCurtain.logoPx) * 0.5 - shutdownCurtain.offsetUpPx)
+            width: shutdownCurtain.logoPx
+            height: shutdownCurtain.logoPx
+            source: (typeof bridge !== "undefined" && bridge.logoUrl) ? bridge.logoUrl : ""
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+        }
+
+        Text {
+            id: curtainLabel
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: curtainLogo.y + curtainLogo.height + Math.round(20 * shutdownCurtain.uiScale)
+            text: {
+                const act = (typeof bridge !== "undefined" && bridge.shutdownAction) ? bridge.shutdownAction : "shutdown";
+                if (act === "reboot") return "Restarting...";
+                if (act === "logout") return "Logging out...";
+                return "Shutting down...";
+            }
+            color: "#F4F2ED"
+            font.pixelSize: Math.round(18 * shutdownCurtain.uiScale)
+            font.weight: Font.Medium
+        }
+
+        Canvas {
+            id: curtainSpinner
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: curtainLabel.y + curtainLabel.height + Math.round(24 * shutdownCurtain.uiScale)
+            width: shutdownCurtain.spinnerPx
+            height: shutdownCurtain.spinnerPx
+            onWidthChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                const cx = width * 0.5;
+                const cy = height * 0.5;
+                const stroke = width * (3.0 / 32.0);
+                const r = width * (13.5 / 32.0);
+                const startRad = -Math.PI * 0.5;
+                const sweepRad = (100.0 * Math.PI) / 180.0;
+                ctx.lineWidth = stroke;
+                ctx.lineCap = "round";
+                ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.14);
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.strokeStyle = "#F4F2ED";
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, startRad, startRad + sweepRad);
+                ctx.stroke();
+            }
+            RotationAnimator on rotation {
+                running: shutdownCurtain.visible
+                from: 0
+                to: 360
+                duration: 1200
+                loops: Animation.Infinite
             }
         }
     }

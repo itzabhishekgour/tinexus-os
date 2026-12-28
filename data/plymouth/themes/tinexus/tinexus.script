@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tinexus Plymouth theme — matches the compositor boot/login curtain and
+# tinexus-splash pixel-for-pixel using one shared sizing rule and 60-frame
+# anti-aliased spinner (1.2 s per turn at Plymouth's 50 Hz refresh rate).
+#
+# Shared visual spec (matches SplashRenderer.hpp & generate_boot_spinner.py):
+#   - Background: flat #191816 (0.098, 0.094, 0.086)
+#   - Arc: 100 degrees, rounded caps, 3 px on a 32 px ring, #F4F2ED
+#   - Track: full circle, #FFFFFF at 14% alpha
+#   - No text during boot or login; status text only for shutdown/reboot/sleep
+#   - Per-monitor independent centering and scaling (never combined layout box)
+
+Window.SetBackgroundTopColor(0.098, 0.094, 0.086);
+Window.SetBackgroundBottomColor(0.098, 0.094, 0.086);
+
+mode = Plymouth.GetMode();
+status_text = "";
+if (mode == "reboot") {
+    status_text = "Restarting...";
+} else if (mode == "shutdown" || mode == "halt") {
+    status_text = "Shutting down...";
+} else if (mode == "suspend" || mode == "resume") {
+    status_text = "Sleeping...";
+}
+
+fun clamp(val, lo, hi) {
+    if (val < lo) return lo;
+    if (val > hi) return hi;
+    return val;
+}
+
+fun round_int(val) {
+    return Math.Int(val + 0.5);
+}
+
+# Preload raw logo and all 60 pre-rendered spinner frames (64x64 RGBA PNGs).
+logo_raw = Image("logo.png");
+spinner_count = 60;
+spinner_raw = [];
+for (f = 0; f < spinner_count; f++) {
+    padded = f;
+    if (f < 10) {
+        padded = "0" + f;
+    }
+    spinner_raw[f] = Image("spinner-" + padded + ".png");
+}
+
+# Build independent layout and sprites for every connected output head.
+head_count = 0;
+head_logo_sprites = [];
+head_status_sprites = [];
+head_spinner_sprites = [];
+head_spinner_frames = [];
+head_msg_sprites = [];
+head_prompt_sprites = [];
+head_cx = [];
+head_cy = [];
+head_y = [];
+head_h = [];
+head_scale = [];
+
+max_heads = 8;
+for (h = 0; h < max_heads; h++) {
+    w = Window.GetWidth(h);
+    hh = Window.GetHeight(h);
+    if (!w || !hh || w <= 0 || hh <= 0) {
+        break;
+    }
+    wx = Window.GetX(h);
+    wy = Window.GetY(h);
+
+    # Guard against Plymouth repeating head 0 geometry for out-of-range indices.
+    dup = 0;
+    for (p = 0; p < head_count; p++) {
+        if (head_cx[p] == wx + w / 2 && head_cy[p] == wy + hh / 2 && head_h[p] == hh) {
+            dup = 1;
+        }
+    }
+    if (dup) {
+        break;
+    }
+
+    short_side = w;
+    if (hh < short_side) short_side = hh;
+    sc = clamp(short_side / 1080.0, 0.72, 2.0);
+
+    logo_sz = round_int(84.0 * sc);
+    spin_sz = round_int(32.0 * sc);
+    gap = round_int(38.0 * sc);
+    offset_up = round_int(16.0 * sc);
+
+    cx = wx + w / 2;
+    cy = wy + hh / 2;
+    logo_x = wx + (w - logo_sz) / 2;
+    logo_y = wy + (hh - logo_sz) / 2 - offset_up;
+
+    l_img = logo_raw.Scale(logo_sz, logo_sz);
+    l_spr = Sprite(l_img);
+    l_spr.SetX(logo_x);
+    l_spr.SetY(logo_y);
+    l_spr.SetZ(10);
+
+    st_spr = Sprite();
+    st_spr.SetZ(10);
+    spin_y = logo_y + logo_sz + gap;
+    if (status_text != "") {
+        st_img = Image.Text(status_text, 0.957, 0.949, 0.929, 1.0, "Inter " + round_int(18.0 * sc));
+        st_spr.SetImage(st_img);
+        st_spr.SetX(cx - st_img.GetWidth() / 2);
+        st_spr.SetY(logo_y + logo_sz + round_int(20.0 * sc));
+        spin_y = logo_y + logo_sz + round_int(20.0 * sc) + st_img.GetHeight() + round_int(24.0 * sc);
+    }
+
+    # Pre-scale the 60 spinner frames once for this head's exact pixel size.
+    frames_for_head = [];
+    for (f = 0; f < spinner_count; f++) {
+        frames_for_head[f] = spinner_raw[f].Scale(spin_sz, spin_sz);
+    }
+
+    sp_spr = Sprite(frames_for_head[0]);
+    sp_spr.SetX(wx + (w - spin_sz) / 2);
+    sp_spr.SetY(spin_y);
+    sp_spr.SetZ(10);
+    # Start hidden and fade in gently (~260 ms = 13 ticks at 50 Hz).
+    sp_spr.SetOpacity(0);
+
+    m_spr = Sprite();
+    m_spr.SetZ(20);
+    m_spr.SetOpacity(0);
+
+    pr_spr = Sprite();
+    pr_spr.SetZ(30);
+    pr_spr.SetOpacity(0);
+
+    head_logo_sprites[head_count] = l_spr;
+    head_status_sprites[head_count] = st_spr;
+    head_spinner_sprites[head_count] = sp_spr;
+    head_spinner_frames[head_count] = frames_for_head;
+    head_msg_sprites[head_count] = m_spr;
+    head_prompt_sprites[head_count] = pr_spr;
+    head_cx[head_count] = cx;
+    head_cy[head_count] = cy;
+    head_y[head_count] = wy;
+    head_h[head_count] = hh;
+    head_scale[head_count] = sc;
+    head_count++;
+}
+
+tick = 0;
+fade_in_ticks = 13; # ~260 ms at 50 Hz
+fun refresh_callback() {
+    frame_idx = tick % spinner_count;
+    alpha = 1.0;
+    if (tick < fade_in_ticks) {
+        t = tick / fade_in_ticks;
+        inv = 1.0 - t;
+        alpha = 1.0 - inv * inv * inv;
+    }
+    for (h = 0; h < head_count; h++) {
+        frames = head_spinner_frames[h];
+        sp = head_spinner_sprites[h];
+        sp.SetImage(frames[frame_idx]);
+        sp.SetOpacity(alpha);
+    }
+    tick++;
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# Keep critical status messages visible above bottom margin on each head.
+fun message_callback(text) {
+    for (h = 0; h < head_count; h++) {
+        m_spr = head_msg_sprites[h];
+        if (text == "") {
+            m_spr.SetOpacity(0);
+        } else {
+            sc = head_scale[h];
+            img = Image.Text(text, 0.80, 0.78, 0.74, 1.0, "Inter " + round_int(13.0 * sc));
+            m_spr.SetImage(img);
+            m_spr.SetX(head_cx[h] - img.GetWidth() / 2);
+            m_spr.SetY(head_y[h] + head_h[h] - round_int(64.0 * sc));
+            m_spr.SetOpacity(1);
+        }
+    }
+}
+Plymouth.SetMessageFunction(message_callback);
+
+# Minimal password prompt for encrypted (LUKS) root boot on every head.
+fun display_password_callback(prompt, bullets) {
+    label = prompt;
+    if (bullets > 0) {
+        dots = "";
+        for (i = 0; i < bullets; i++) {
+            dots = dots + "*";
+        }
+        label = prompt + " " + dots;
+    }
+    for (h = 0; h < head_count; h++) {
+        sc = head_scale[h];
+        img = Image.Text(label, 0.957, 0.949, 0.929, 1.0, "Inter " + round_int(15.0 * sc));
+        pr_spr = head_prompt_sprites[h];
+        pr_spr.SetImage(img);
+        pr_spr.SetX(head_cx[h] - img.GetWidth() / 2);
+        pr_spr.SetY(head_cy[h] + round_int(92.0 * sc));
+        pr_spr.SetOpacity(1);
+    }
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_normal_callback() {
+    for (h = 0; h < head_count; h++) {
+        head_prompt_sprites[h].SetOpacity(0);
+    }
+}
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+# On boot quit, clear sprites so fb0 retains flat #191816 instead of a stale
+# spinner frame flashing between SDDM exit and desktop compositor startup.
+fun quit_callback() {
+    for (h = 0; h < head_count; h++) {
+        head_spinner_sprites[h].SetOpacity(0);
+        if (status_text == "") {
+            head_logo_sprites[h].SetOpacity(0);
+            head_status_sprites[h].SetOpacity(0);
+            head_msg_sprites[h].SetOpacity(0);
+            head_prompt_sprites[h].SetOpacity(0);
+        }
+    }
+}
+Plymouth.SetQuitFunction(quit_callback);
