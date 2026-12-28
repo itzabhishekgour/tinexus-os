@@ -1261,6 +1261,19 @@ target_include_directories(unit_test_animation_manager PRIVATE
 target_link_libraries(unit_test_animation_manager PRIVATE tinexus_common tinexus_warnings)
 add_test(NAME unit_test_animation_manager COMMAND unit_test_animation_manager)
 
+add_executable(unit_test_diffusion_geometry
+    unit/test_diffusion_geometry.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/animation.cpp
+)
+target_include_directories(unit_test_diffusion_geometry PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/comp/animation/include
+    ${CMAKE_SOURCE_DIR}/src/comp/window/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_link_libraries(unit_test_diffusion_geometry PRIVATE tinexus_common tinexus_warnings)
+add_test(NAME unit_test_diffusion_geometry COMMAND unit_test_diffusion_geometry)
+
 add_executable(unit_test_clipd
     unit/test_clipd.cpp
     ${CMAKE_SOURCE_DIR}/src/clipd/clipboard_history.cpp

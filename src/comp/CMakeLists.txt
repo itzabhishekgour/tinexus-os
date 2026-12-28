@@ -33,6 +33,7 @@ add_executable(tinexus-comp
     workspace/workspace_manager.cpp
     shell/shell_state.cpp
     render/frame_scheduler.cpp
+    render/diffusion_gl_warp.cpp
     animation/animation.cpp
     animation/animation_manager.cpp
     input/shortcut_engine.cpp

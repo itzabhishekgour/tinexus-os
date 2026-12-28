@@ -624,6 +624,7 @@ void DockBridge::syncMinimizedWindows() {
     // Emit QML data & layout signals BEFORE showing/hiding window so QML sees current items
     emit minimizedWindowsChanged();
     emit layoutChanged();
+    sendAllIconPositions();
 
     if (m_minimizedList.isEmpty()) {
         m_trayHovered = false;
@@ -1838,20 +1839,28 @@ void DockBridge::onDBusQueryIconPosition(const QString& appId) {
 void DockBridge::queryIconPosition(const QString& appId, int& x, int& y, int& w, int& h) const {
     x = y = w = h = 0;
     const std::string queryCan = tinexus::common::get_canonical_app_id(appId.toStdString());
-    for (const auto& icon : m_icons) {
-        if (icon.iconType == QStringLiteral("separator")) continue;
-        const std::string iconCan = tinexus::common::get_canonical_app_id(icon.appId.toStdString());
-        if (icon.appId == appId || icon.appId.compare(appId, Qt::CaseInsensitive) == 0 ||
-            (!queryCan.empty() && queryCan == iconCan)) {
-            const double scale = icon.scaleSpring.value + icon.bounceSpring.value;
-            const double size = BASE_SIZE * scale;
-            const double iconBaseY = m_screenY + m_screenHeight - DOCK_BOT_MARGIN - PILL_HEIGHT + 7.0;
-            const double iconY = iconBaseY - (size - BASE_SIZE) - (icon.bounceSpring.value * 38.0);
-            w = static_cast<int32_t>(std::lround(size));
-            h = static_cast<int32_t>(std::lround(size));
-            x = static_cast<int32_t>(std::lround(m_screenX + icon.centerX - size / 2.0));
-            y = static_cast<int32_t>(std::lround(iconY));
-            break;
+    const int n = static_cast<int>(m_minimizedGroups.size());
+    if (n <= 0) return;
+
+    const double chipH = restInTrayChipHeight();
+    const double slotW = chipH + 4.0;
+    constexpr double chipGap = 8.0;
+    const double trayH = chipH + 14.0;
+    const double rowW = static_cast<double>(n) * slotW + static_cast<double>(n - 1) * chipGap;
+    const double rowStartX = (m_windowWidth - rowW) * 0.5;
+    const double chipY = m_screenY + m_screenHeight - trayH - DOCK_BOT_MARGIN + 7.0;
+
+    for (int i = 0; i < n; ++i) {
+        const QVariantMap gm = m_minimizedGroups.at(i).toMap();
+        const QString gAppId = gm.value(QStringLiteral("appId")).toString();
+        const std::string gCan = tinexus::common::get_canonical_app_id(gAppId.toStdString());
+        if (gAppId == appId || gAppId.compare(appId, Qt::CaseInsensitive) == 0 ||
+            (!queryCan.empty() && queryCan == gCan)) {
+            x = static_cast<int32_t>(std::lround(m_screenX + rowStartX + static_cast<double>(i) * (slotW + chipGap)));
+            y = static_cast<int32_t>(std::lround(chipY));
+            w = static_cast<int32_t>(std::lround(slotW));
+            h = static_cast<int32_t>(std::lround(chipH));
+            return;
         }
     }
 }
@@ -1985,23 +1994,43 @@ void DockBridge::sendIconPosition(const QString& appId) {
 
 void DockBridge::sendAllIconPositions() {
     if (!m_ipcSocket || m_ipcSocket->state() != QLocalSocket::ConnectedState) return;
-    for (const auto& icon : m_icons) {
-        if (icon.iconType == QStringLiteral("separator")) continue;
-        int x = 0, y = 0, w = 0, h = 0;
-        queryIconPosition(icon.appId, x, y, w, h);
+
+    const int n = static_cast<int>(m_minimizedGroups.size());
+    const double chipH = restInTrayChipHeight();
+    const double slotW = chipH + 4.0;
+    constexpr double chipGap = 8.0;
+    const double trayH = chipH + 14.0;
+    const double rowW = (n > 0)
+        ? (static_cast<double>(n) * slotW + static_cast<double>(n - 1) * chipGap)
+        : 0.0;
+    const double rowStartX = (m_windowWidth - rowW) * 0.5;
+    const double chipY = m_screenY + m_screenHeight - trayH - DOCK_BOT_MARGIN + 7.0;
+
+    std::unordered_map<std::string, QRect> nextSent;
+    nextSent.reserve(static_cast<size_t>(std::max(0, n)));
+
+    for (int i = 0; i < n; ++i) {
+        const QVariantMap gm = m_minimizedGroups.at(i).toMap();
+        const QString appId = gm.value(QStringLiteral("appId")).toString();
+        if (appId.isEmpty()) continue;
+        const int32_t x = static_cast<int32_t>(std::lround(m_screenX + rowStartX + static_cast<double>(i) * (slotW + chipGap)));
+        const int32_t y = static_cast<int32_t>(std::lround(chipY));
+        const int32_t w = static_cast<int32_t>(std::lround(slotW));
+        const int32_t h = static_cast<int32_t>(std::lround(chipH));
         if (w <= 0 || h <= 0) continue;
 
         const QRect cur(x, y, w, h);
-        const std::string key = icon.appId.toStdString();
+        const std::string key = appId.toStdString();
+        nextSent[key] = cur;
+
         auto it = m_lastSentIconCoords.find(key);
         if (it != m_lastSentIconCoords.end() && it->second == cur) continue;
 
-        m_lastSentIconCoords[key] = cur;
         tinexus::ipcd::protocol::DockIconPositionPayload pld{};
-        const QByteArray idUtf8 = icon.appId.toUtf8();
-        const size_t n = std::min(static_cast<size_t>(idUtf8.size()), sizeof(pld.app_id) - 1);
-        std::memcpy(pld.app_id, idUtf8.constData(), n);
-        pld.app_id[n] = '\0';
+        const QByteArray idUtf8 = appId.toUtf8();
+        const size_t copyLen = std::min(static_cast<size_t>(idUtf8.size()), sizeof(pld.app_id) - 1);
+        std::memcpy(pld.app_id, idUtf8.constData(), copyLen);
+        pld.app_id[copyLen] = '\0';
         pld.x = x;
         pld.y = y;
         pld.w = w;
@@ -2009,6 +2038,24 @@ void DockBridge::sendAllIconPositions() {
         sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_ICON_POSITION),
                      &pld, sizeof(pld));
     }
+
+    // Clear removed RestInTray chips from compositor cache
+    for (const auto& [oldKey, oldRect] : m_lastSentIconCoords) {
+        (void)oldRect;
+        if (nextSent.find(oldKey) != nextSent.end()) continue;
+        tinexus::ipcd::protocol::DockIconPositionPayload pld{};
+        const size_t copyLen = std::min(oldKey.size(), sizeof(pld.app_id) - 1);
+        std::memcpy(pld.app_id, oldKey.data(), copyLen);
+        pld.app_id[copyLen] = '\0';
+        pld.x = 0;
+        pld.y = 0;
+        pld.w = 0;
+        pld.h = 0;
+        sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DockMessageType::DOCK_ICON_POSITION),
+                     &pld, sizeof(pld));
+    }
+
+    m_lastSentIconCoords = std::move(nextSent);
 }
 
 void DockBridge::publishBlurRegion(int x, int y, int w, int h, double cornerRadius, bool visible) {

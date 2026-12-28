@@ -11,10 +11,20 @@ AnimationManager& AnimationManager::instance() noexcept {
 
 void AnimationManager::start_animation(WindowAnimation anim) {
     uint64_t id = anim.window_id;
+    auto existing_it = m_active_animations.find(id);
+    if (existing_it != m_active_animations.end()) {
+        WindowAnimation replaced = std::move(existing_it->second);
+        m_active_animations.erase(existing_it);
+        if (replaced.on_cancel) {
+            replaced.on_cancel(replaced);
+        }
+    }
+
     anim.current_geom = anim.start_geom;
     anim.current_opacity = anim.start_opacity;
     anim.current_scale = anim.start_scale;
     anim.elapsed_sec = 0.0;
+    anim.monotonic_started = false;
     anim.finished = false;
     if (anim.use_spring) {
         anim.spring_progress.value = 0.0;
@@ -30,11 +40,33 @@ void AnimationManager::start_animation(WindowAnimation anim) {
 }
 
 void AnimationManager::cancel_animation(uint64_t window_id) noexcept {
-    m_active_animations.erase(window_id);
+    auto it = m_active_animations.find(window_id);
+    if (it == m_active_animations.end()) return;
+    WindowAnimation cancelled = std::move(it->second);
+    m_active_animations.erase(it);
+    if (cancelled.on_cancel) {
+        try {
+            cancelled.on_cancel(cancelled);
+        } catch (...) {}
+    }
 }
 
 void AnimationManager::cancel_all() noexcept {
+    if (m_active_animations.empty()) return;
+    std::vector<WindowAnimation> cancelled;
+    cancelled.reserve(m_active_animations.size());
+    for (auto& [id, anim] : m_active_animations) {
+        (void)id;
+        cancelled.push_back(std::move(anim));
+    }
     m_active_animations.clear();
+    for (const auto& anim : cancelled) {
+        if (anim.on_cancel) {
+            try {
+                anim.on_cancel(anim);
+            } catch (...) {}
+        }
+    }
 }
 
 const WindowAnimation* AnimationManager::get_animation(uint64_t window_id) const noexcept {
@@ -49,8 +81,21 @@ void AnimationManager::tick(double dt) {
     std::vector<std::function<void(const WindowAnimation&)>> completion_callbacks;
     std::vector<WindowAnimation> completed_anims;
 
+    const auto now = std::chrono::steady_clock::now();
     for (auto& [id, anim] : m_active_animations) {
-        anim.elapsed_sec += dt;
+        if (anim.use_monotonic_clock) {
+            if (!anim.monotonic_started) {
+                anim.monotonic_started = true;
+                anim.monotonic_start_time = now;
+                anim.elapsed_sec = 0.0;
+            } else {
+                anim.elapsed_sec = std::max(
+                    0.0,
+                    std::chrono::duration<double>(now - anim.monotonic_start_time).count());
+            }
+        } else {
+            anim.elapsed_sec += dt;
+        }
 
         if (anim.use_spring) {
             bool settled = false;
