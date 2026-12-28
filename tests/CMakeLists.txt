@@ -119,6 +119,18 @@ target_link_libraries(unit_test_lock_key_state PRIVATE
 
 add_test(NAME unit_test_lock_key_state COMMAND unit_test_lock_key_state)
 
+add_executable(unit_test_splash_renderer
+    unit/test_splash_renderer.cpp
+)
+
+target_link_libraries(unit_test_splash_renderer PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_splash_renderer COMMAND unit_test_splash_renderer)
+
 add_executable(unit_test_display_config_store
     unit/test_display_config_store.cpp
     ${CMAKE_SOURCE_DIR}/src/comp/output/display_config_store.cpp
