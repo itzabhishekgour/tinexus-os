@@ -444,11 +444,11 @@ int main(int argc, char* argv[]) {
 #if defined(HAVE_LAYERSHELL) && HAVE_LAYERSHELL
             bool wantExclusiveKb = false;
             if (!sendBlurOnly) {
-                const int desiredLayer = (appGridVisible || shutdownExecuting) ? 1 : 0;
+                const int desiredLayer = (appGridVisible || shutdownActive) ? 1 : 0;
                 if (desiredLayer != maskState->lastShellLayer) {
                     maskState->lastShellLayer = desiredLayer;
                     if (auto* lsShell = LayerShellQt::Window::get(window)) {
-                        lsShell->setLayer((appGridVisible || shutdownExecuting)
+                        lsShell->setLayer((appGridVisible || shutdownActive)
                             ? LayerShellQt::Window::LayerOverlay
                             : LayerShellQt::Window::LayerTop);
                     }
