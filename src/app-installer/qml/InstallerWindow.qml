@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import "../../common/qml"
@@ -29,7 +28,57 @@ Window {
     readonly property color warnText: dark ? "#FCD34D" : "#92400E"
     readonly property color dangerBg: dark ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : Qt.rgba(0.94, 0.27, 0.27, 0.10)
     readonly property color dangerColor: dark ? "#F87171" : "#DC2626"
+    readonly property color btnBg: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05)
+    readonly property color btnHoverBg: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09)
+    readonly property color btnPressBg: dark ? Qt.rgba(1, 1, 1, 0.19) : Qt.rgba(0, 0, 0, 0.14)
     readonly property color okColor: dark ? "#34D399" : "#059669"
+
+    component ActionBtn: Rectangle {
+        id: ab
+        property string text: ""
+        property string variant: "secondary" // "secondary" | "primary" | "danger"
+        property bool enabled: true
+        signal clicked()
+
+        implicitWidth: Math.max(84, abLabel.implicitWidth + 28)
+        implicitHeight: 34
+        radius: 8
+        opacity: enabled ? 1.0 : 0.45
+        color: {
+            if (variant === "primary") {
+                return abMouse.pressed ? Qt.darker(win.accentColor, 1.12)
+                       : (abMouse.containsMouse ? Qt.lighter(win.accentColor, 1.08) : win.accentColor);
+            }
+            if (variant === "danger") {
+                return abMouse.pressed ? Qt.darker("#DC2626", 1.12)
+                       : (abMouse.containsMouse ? "#B91C1C" : "#DC2626");
+            }
+            return abMouse.pressed ? win.btnPressBg : (abMouse.containsMouse ? win.btnHoverBg : win.btnBg);
+        }
+        border.color: variant === "secondary" ? win.borderColor : "transparent"
+        border.width: variant === "secondary" ? 1 : 0
+        Behavior on color { ColorAnimation { duration: 100 } }
+
+        Text {
+            id: abLabel
+            anchors.centerIn: parent
+            text: ab.text
+            color: ab.variant === "primary" ? win.accentBtnText
+                   : (ab.variant === "danger" ? "#FFFFFF" : win.textPrimary)
+            font.family: "Inter"
+            font.pixelSize: 13
+            font.weight: ab.variant === "secondary" ? Font.Medium : Font.DemiBold
+        }
+
+        MouseArea {
+            id: abMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: ab.enabled
+            cursorShape: ab.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: ab.clicked()
+        }
+    }
 
     FileDialog {
         id: openPkgDialog
@@ -111,7 +160,7 @@ Window {
                     spacing: 14
 
                     Rectangle {
-                        width: 58; height: 58; radius: 14
+                        Layout.preferredWidth: 58; Layout.preferredHeight: 58; radius: 14
                         color: win.cardBg
                         border.color: win.borderColor
                         border.width: 1
@@ -218,35 +267,21 @@ Window {
                     Layout.fillWidth: true
                     spacing: 10
 
-                    Button {
+                    ActionBtn {
                         visible: typeof bridge !== "undefined" && bridge.canExtractOnly
                         text: "Extract Only"
                         onClicked: bridge.startExtractOnly()
                     }
                     Item { Layout.fillWidth: true }
-                    Button {
+                    ActionBtn {
                         text: "Cancel"
                         onClicked: win.close()
                     }
-                    Rectangle {
-                        implicitWidth: 108; implicitHeight: 34; radius: 8
-                        opacity: (typeof bridge !== "undefined" && bridge.canInstall) ? 1.0 : 0.45
-                        color: installBtnMouse.pressed ? Qt.darker(win.accentColor, 1.12) : win.accentColor
-                        Text {
-                            anchors.centerIn: parent
-                            text: "Install"
-                            color: win.accentBtnText
-                            font.family: "Inter"
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                        }
-                        MouseArea {
-                            id: installBtnMouse
-                            anchors.fill: parent
-                            enabled: typeof bridge !== "undefined" && bridge.canInstall
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: bridge.startInstall()
-                        }
+                    ActionBtn {
+                        variant: "primary"
+                        text: "Install"
+                        enabled: typeof bridge !== "undefined" && bridge.canInstall
+                        onClicked: bridge.startInstall()
                     }
                 }
             }
@@ -310,14 +345,15 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    Button {
+                    ActionBtn {
                         visible: typeof bridge !== "undefined" && bridge.canExtractOnly
                         text: "Extract Only"
                         onClicked: bridge.startExtractOnly()
                     }
                     Item { Layout.fillWidth: true }
-                    Button { text: "Close"; onClicked: win.close() }
-                    Button {
+                    ActionBtn { text: "Close"; onClicked: win.close() }
+                    ActionBtn {
+                        variant: "primary"
                         visible: typeof bridge !== "undefined" && bridge.candidateExecs.length > 0
                         enabled: typeof bridge !== "undefined" && bridge.selectedExec.length > 0
                         text: "Install Selected"
@@ -341,12 +377,38 @@ Window {
                     font.pixelSize: 17
                     font.weight: Font.DemiBold
                 }
-                ProgressBar {
+                Rectangle {
+                    id: progressTrack
                     Layout.fillWidth: true
                     Layout.leftMargin: 24
                     Layout.rightMargin: 24
-                    indeterminate: typeof bridge !== "undefined" ? bridge.progressIndeterminate : false
-                    value: typeof bridge !== "undefined" ? bridge.progressValue : 0
+                    Layout.preferredHeight: 8
+                    radius: 4
+                    color: win.btnBg
+                    border.color: win.borderColor
+                    border.width: 1
+                    clip: true
+
+                    readonly property bool isIndet: typeof bridge !== "undefined" && bridge.progressIndeterminate
+                    readonly property real frac: typeof bridge !== "undefined" ? Math.max(0.0, Math.min(1.0, bridge.progressValue)) : 0.0
+
+                    Rectangle {
+                        height: parent.height
+                        radius: 4
+                        color: win.accentColor
+                        width: progressTrack.isIndet ? parent.width * 0.28 : Math.max(0, parent.width * progressTrack.frac)
+                        x: progressTrack.isIndet ? indetAnim.pos * (parent.width - width) : 0
+                        QtObject {
+                            id: indetAnim
+                            property real pos: 0.0
+                            NumberAnimation on pos {
+                                running: progressTrack.visible && progressTrack.isIndet
+                                loops: Animation.Infinite
+                                from: 0.0; to: 1.0; duration: 1100
+                                easing.type: Easing.InOutSine
+                            }
+                        }
+                    }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -360,7 +422,7 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     Item { Layout.fillWidth: true }
-                    Button {
+                    ActionBtn {
                         text: "Cancel"
                         onClicked: if (typeof bridge !== "undefined") bridge.cancelOperation()
                     }
@@ -376,7 +438,7 @@ Window {
                 Item { Layout.fillHeight: true }
                 Rectangle {
                     Layout.alignment: Qt.AlignHCenter
-                    width: 56; height: 56; radius: 28
+                    Layout.preferredWidth: 56; Layout.preferredHeight: 56; radius: 28
                     color: Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.16)
                     Text { anchors.centerIn: parent; text: "✓"; color: win.okColor; font.pixelSize: 28; font.weight: Font.Bold }
                 }
@@ -404,27 +466,16 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    Button { text: "Applications"; onClicked: bridge.showApplicationsPage() }
+                    ActionBtn { text: "Applications"; onClicked: bridge.showApplicationsPage() }
                     Item { Layout.fillWidth: true }
-                    Button { text: "Done"; onClicked: win.close() }
-                    Rectangle {
+                    ActionBtn { text: "Done"; onClicked: win.close() }
+                    ActionBtn {
+                        variant: "primary"
                         visible: typeof bridge !== "undefined" && (bridge.canOpenInstalled || bridge.extractedResultPath.length > 0)
-                        implicitWidth: 108; implicitHeight: 34; radius: 8
-                        color: win.accentColor
-                        Text {
-                            anchors.centerIn: parent
-                            text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0) ? "Open Folder" : "Open"
-                            color: win.accentBtnText
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (bridge.extractedResultPath.length > 0) bridge.openExtractedFolder();
-                                else bridge.openInstalledApp();
-                            }
+                        text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0) ? "Open Folder" : "Open"
+                        onClicked: {
+                            if (bridge.extractedResultPath.length > 0) bridge.openExtractedFolder();
+                            else bridge.openInstalledApp();
                         }
                     }
                 }
@@ -439,7 +490,7 @@ Window {
                 Item { Layout.fillHeight: true }
                 Rectangle {
                     Layout.alignment: Qt.AlignHCenter
-                    width: 56; height: 56; radius: 28
+                    Layout.preferredWidth: 56; Layout.preferredHeight: 56; radius: 28
                     color: win.dangerBg
                     Text { anchors.centerIn: parent; text: "!"; color: win.dangerColor; font.pixelSize: 28; font.weight: Font.Bold }
                 }
@@ -463,7 +514,7 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     Item { Layout.fillWidth: true }
-                    Button { text: "Close"; onClicked: win.close() }
+                    ActionBtn { text: "Close"; onClicked: win.close() }
                 }
             }
 
@@ -481,7 +532,7 @@ Window {
                         Text { text: "Apps added by Tinexus App Installer"; color: win.textSecondary; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
-                    Button { text: "Install File…"; onClicked: openPkgDialog.open() }
+                    ActionBtn { text: "Install File…"; onClicked: openPkgDialog.open() }
                 }
 
                 ListView {
@@ -505,7 +556,7 @@ Window {
                             spacing: 12
 
                             Rectangle {
-                                width: 38; height: 38; radius: 9
+                                Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
                                 color: win.bgSurface
                                 Image {
                                     anchors.fill: parent; anchors.margins: 4
@@ -531,12 +582,16 @@ Window {
                                 }
                             }
 
-                            Button {
+                            ActionBtn {
                                 visible: modelData.canOpen === true
+                                implicitHeight: 30
+                                implicitWidth: 68
                                 text: "Open"
                                 onClicked: bridge.openAppById(modelData.appId)
                             }
-                            Button {
+                            ActionBtn {
+                                implicitHeight: 30
+                                implicitWidth: 82
                                 text: "Uninstall"
                                 onClicked: bridge.requestUninstall(modelData.appId)
                             }
@@ -589,8 +644,8 @@ Window {
                     RowLayout {
                         Layout.fillWidth: true
                         Item { Layout.fillWidth: true }
-                        Button { text: "Cancel"; onClicked: bridge.cancelUninstallConfirm() }
-                        Button { text: "Uninstall"; onClicked: bridge.confirmUninstall() }
+                        ActionBtn { text: "Cancel"; onClicked: bridge.cancelUninstallConfirm() }
+                        ActionBtn { variant: "danger"; text: "Uninstall"; onClicked: bridge.confirmUninstall() }
                     }
                 }
             }

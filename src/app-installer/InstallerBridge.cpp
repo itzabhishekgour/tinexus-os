@@ -403,7 +403,9 @@ void InstallerBridge::applyPreviewState(const QString& targetState, bool dark) {
     m_progressValue = 0.62;
     m_progressIndeterminate = false;
     m_statusText = QStringLiteral("lib/sample-studio/assets/resources.pak");
-    m_errorText = QStringLiteral("Not enough free disk space to install this app safely.");
+    m_errorText = (targetState == QLatin1String("not_app"))
+        ? QStringLiteral("No single app entry was found. Choose a program below, or extract the archive only.")
+        : QStringLiteral("Not enough free disk space to install this app safely.");
     emit packageChanged();
     emit progressChanged();
     if (targetState == QLatin1String("apps")) {
