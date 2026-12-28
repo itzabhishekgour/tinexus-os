@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <unordered_set>
 
 namespace tinexus::app_installer {
 namespace {
@@ -220,7 +221,9 @@ bool SafeArchiveExtractor::list_entries(const std::filesystem::path& archive_pat
                                         uint64_t& out_total_bytes,
                                         std::string& out_common_root,
                                         std::string& out_error,
-                                        const ArchiveSafetyLimits& limits) {
+                                        const ArchiveSafetyLimits& limits,
+                                        const EntryCaptureFilter& capture_filter,
+                                        const EntryCaptureCallback& capture_cb) {
     out_entries.clear();
     out_total_bytes = 0;
     out_common_root.clear();
@@ -291,9 +294,37 @@ bool SafeArchiveExtractor::list_entries(const std::filesystem::path& archive_pat
             info.is_executable = (mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
         }
 
+        size_t max_capture = 0;
+        if (capture_filter && capture_cb && !info.is_dir && !info.is_symlink) {
+            max_capture = capture_filter(info);
+        }
+
         all_paths.push_back(clean_path);
+        const ArchiveEntryInfo entry_copy = info;
         out_entries.push_back(std::move(info));
-        archive_read_data_skip(a.get());
+
+        if (max_capture > 0 && entry_copy.size_bytes <= max_capture) {
+            std::string buf;
+            buf.reserve(static_cast<size_t>(entry_copy.size_bytes));
+            const void* block = nullptr;
+            size_t block_size = 0;
+            la_int64_t offset = 0;
+            bool ok_read = true;
+            while (true) {
+                const int dr = archive_read_data_block(a.get(), &block, &block_size, &offset);
+                if (dr == ARCHIVE_EOF) break;
+                if (dr < ARCHIVE_OK || buf.size() + block_size > max_capture) {
+                    ok_read = false;
+                    break;
+                }
+                buf.append(static_cast<const char*>(block), block_size);
+            }
+            if (ok_read) {
+                capture_cb(entry_copy, std::move(buf));
+            }
+        } else {
+            archive_read_data_skip(a.get());
+        }
     }
 
     out_common_root = detect_common_root(all_paths);
@@ -493,6 +524,78 @@ ArchiveExtractResult SafeArchiveExtractor::extract_to_dir(
 
     res.ok = true;
     return res;
+}
+
+bool SafeArchiveExtractor::read_selected_entries(
+    const std::filesystem::path& archive_path,
+    const std::vector<std::string>& wanted_rel_paths,
+    const std::string& strip_common_root,
+    std::unordered_map<std::string, std::string>& out_bytes,
+    size_t max_bytes_per_file) {
+    out_bytes.clear();
+    if (wanted_rel_paths.empty()) return true;
+
+    std::unordered_set<std::string> wanted;
+    wanted.reserve(wanted_rel_paths.size() * 2);
+    for (const auto& w : wanted_rel_paths) {
+        std::string clean;
+        if (normalize_relative_path(w, clean) && !clean.empty()) {
+            wanted.insert(std::move(clean));
+        }
+    }
+    if (wanted.empty()) return true;
+
+    std::string err;
+    ArchivePtr a = open_reader(archive_path, err);
+    if (!a) return false;
+
+    struct archive_entry* ae = nullptr;
+    while (archive_read_next_header(a.get(), &ae) == ARCHIVE_OK) {
+        if (out_bytes.size() == wanted.size()) break;
+        const char* raw_name = archive_entry_pathname(ae);
+        if (!raw_name || archive_entry_filetype(ae) != AE_IFREG || archive_entry_hardlink(ae) != nullptr) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+        std::string clean;
+        if (!normalize_relative_path(raw_name, clean) || clean.empty()) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+        const std::string rel = strip_prefix_component(clean, strip_common_root);
+        if (rel.empty() || !wanted.contains(rel) || out_bytes.contains(rel)) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+        const auto sz = archive_entry_size(ae);
+        if (sz < 0 || static_cast<size_t>(sz) > max_bytes_per_file) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+        std::string buf;
+        if (sz > 0) buf.reserve(static_cast<size_t>(sz));
+        const void* block = nullptr;
+        size_t block_size = 0;
+        la_int64_t offset = 0;
+        bool too_big = false;
+        while (true) {
+            const int dr = archive_read_data_block(a.get(), &block, &block_size, &offset);
+            if (dr == ARCHIVE_EOF) break;
+            if (dr < ARCHIVE_OK) {
+                too_big = true;
+                break;
+            }
+            if (buf.size() + block_size > max_bytes_per_file) {
+                too_big = true;
+                break;
+            }
+            buf.append(static_cast<const char*>(block), block_size);
+        }
+        if (!too_big) {
+            out_bytes.emplace(rel, std::move(buf));
+        }
+    }
+    return true;
 }
 
 } // namespace tinexus::app_installer

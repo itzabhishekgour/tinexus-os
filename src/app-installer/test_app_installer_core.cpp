@@ -188,6 +188,157 @@ void test_install_uninstall_cancel_diskfull_orphan(const std::filesystem::path& 
     assert(UserAppStore::list_installed().empty());
 }
 
+std::string make_fake_png_bytes(uint32_t w, uint32_t h, size_t pad_bytes = 5000) {
+    // Valid PNG signature + IHDR chunk (enough for IHDR dimension parser) + padding.
+    std::string out;
+    const unsigned char hdr[] = {
+        137, 80, 78, 71, 13, 10, 26, 10,
+        0, 0, 0, 13,
+        'I', 'H', 'D', 'R',
+        static_cast<unsigned char>((w >> 24) & 0xFF),
+        static_cast<unsigned char>((w >> 16) & 0xFF),
+        static_cast<unsigned char>((w >> 8) & 0xFF),
+        static_cast<unsigned char>(w & 0xFF),
+        static_cast<unsigned char>((h >> 24) & 0xFF),
+        static_cast<unsigned char>((h >> 16) & 0xFF),
+        static_cast<unsigned char>((h >> 8) & 0xFF),
+        static_cast<unsigned char>(h & 0xFF),
+        8, 6, 0, 0, 0,
+        0, 0, 0, 0
+    };
+    out.assign(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.append(pad_bytes, '\0');
+    return out;
+}
+
+void test_metadata_and_icon_scoring_layouts(const std::filesystem::path& tmp) {
+    const std::string mono_svg =
+        "<svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">"
+        "<path d=\"M0 0h128v128H0z\" fill=\"#3C3C3C\"/><path d=\"M10 10h20v20H10z\" fill=\"#3C3C3C\"/></svg>";
+    const std::string color_svg =
+        "<svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">"
+        "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#1E88E5\"/>"
+        "<stop offset=\"1\" stop-color=\"#42A5F5\"/></linearGradient></defs>"
+        "<rect width=\"128\" height=\"128\" rx=\"24\" fill=\"url(#g)\"/>"
+        "<circle cx=\"64\" cy=\"64\" r=\"28\" fill=\"#FFCA28\"/></svg>";
+    const std::string png_16 = make_fake_png_bytes(16, 16, 300);
+    const std::string png_256 = make_fake_png_bytes(256, 256, 8000);
+    const std::string png_banner = make_fake_png_bytes(800, 200, 8000);
+
+    const auto prev_dir = tmp / "icon_previews";
+    std::filesystem::create_directories(prev_dir);
+
+    // Layout A: bundled .desktop + hicolor 256x256 PNG beats monochrome SVG listed first
+    const auto tar_a = tmp / "generic-dl-12345.tar.gz";
+    build_tar_gz(tar_a, {
+        {"mytool/out/media/glyph-light.svg", mono_svg, 0644, AE_IFREG, "", false},
+        {"mytool/banner.png", png_banner, 0644, AE_IFREG, "", false},
+        {"mytool/bin/mytool", "#!/bin/sh\nexit 0\n", 0755, AE_IFREG, "", false},
+        {"mytool/share/applications/mytool.desktop",
+         "[Desktop Entry]\nType=Application\nName=My Tool\nComment=Handy app\nExec=bin/mytool\nIcon=mytool\n",
+         0644, AE_IFREG, "", false},
+        {"mytool/share/icons/hicolor/256x256/apps/mytool.png", png_256, 0644, AE_IFREG, "", false},
+    });
+    const auto info_a = AppPackageInspector::inspect(tar_a, prev_dir / "a");
+    assert(info_a.ok);
+    assert(info_a.display_name == "My Tool");
+    assert(info_a.metadata_source == ".desktop");
+    assert(info_a.icon_rel_path == "share/icons/hicolor/256x256/apps/mytool.png");
+    assert(info_a.selected_rel_exec == "bin/mytool");
+    assert(info_a.metadata_confident);
+    assert(!info_a.extracted_icon_preview_path.empty());
+
+    // Layout B: product.json IDE-style archive (random filename, mono SVG first, helper chrome-sandbox)
+    const auto tar_b = tmp / "editor-stable-x64-999999.tar.gz";
+    build_tar_gz(tar_b, {
+        {"Editor-linux-x64/resources/app/out/media/letterpress-dark.svg", mono_svg, 0644, AE_IFREG, "", false},
+        {"Editor-linux-x64/chrome-sandbox", "\x7f""ELFstub", 0755, AE_IFREG, "", false},
+        {"Editor-linux-x64/bin/acme-ide", "#!/bin/sh\nexit 0\n", 0755, AE_IFREG, "", false},
+        {"Editor-linux-x64/resources/app/product.json",
+         "{\n  \"nameShort\": \"Acme\",\n  \"nameLong\": \"Acme Studio IDE\",\n"
+         "  \"applicationName\": \"acme-ide\",\n  \"linuxIconName\": \"acme\",\n  \"version\": \"3.4.5\"\n}\n",
+         0644, AE_IFREG, "", false},
+        {"Editor-linux-x64/resources/app/resources/linux/acme.png", png_256, 0644, AE_IFREG, "", false},
+    });
+    const auto info_b = AppPackageInspector::inspect(tar_b, prev_dir / "b");
+    assert(info_b.ok);
+    assert(info_b.display_name == "Acme Studio IDE");
+    assert(info_b.version == "3.4.5");
+    assert(info_b.metadata_source == "product.json");
+    assert(info_b.icon_rel_path == "resources/app/resources/linux/acme.png");
+    assert(info_b.selected_rel_exec == "bin/acme-ide");
+    assert(info_b.metadata_confident);
+
+    // Layout C: AppStream metainfo.xml + pixmaps PNG beats tiny 16x16 icon
+    const auto tar_c = tmp / "pkg-c-0.9.tar.gz";
+    build_tar_gz(tar_c, {
+        {"pkgc/share/icons/hicolor/16x16/apps/tiny.png", png_16, 0644, AE_IFREG, "", false},
+        {"pkgc/bin/pkgc", "#!/bin/sh\nexit 0\n", 0755, AE_IFREG, "", false},
+        {"pkgc/share/metainfo/org.example.pkgc.metainfo.xml",
+         "<component><name>Star Notes</name><summary>Fast notes</summary>"
+         "<releases><release version=\"0.9.1\"/></releases></component>",
+         0644, AE_IFREG, "", false},
+        {"pkgc/share/pixmaps/star-notes.png", png_256, 0644, AE_IFREG, "", false},
+    });
+    const auto info_c = AppPackageInspector::inspect(tar_c, prev_dir / "c");
+    assert(info_c.ok);
+    assert(info_c.display_name == "Star Notes");
+    assert(info_c.version == "0.9.1");
+    assert(info_c.description == "Fast notes");
+    assert(info_c.metadata_source == "metainfo.xml");
+    assert(info_c.icon_rel_path == "share/pixmaps/star-notes.png");
+    assert(info_c.metadata_confident);
+
+    // Layout D: package.json productName + colorful SVG beats monochrome UI SVG
+    const auto tar_d = tmp / "nodeapp-bundle.tar.gz";
+    build_tar_gz(tar_d, {
+        {"nodeapp/assets/icon-symbolic.svg", mono_svg, 0644, AE_IFREG, "", false},
+        {"nodeapp/nodeapp", "#!/bin/sh\nexit 0\n", 0755, AE_IFREG, "", false},
+        {"nodeapp/package.json",
+         "{\"name\":\"nodeapp\",\"productName\":\"Wave Player\",\"version\":\"2.1.0\",\"description\":\"Music\"}",
+         0644, AE_IFREG, "", false},
+        {"nodeapp/assets/wave-player.svg", color_svg, 0644, AE_IFREG, "", false},
+    });
+    const auto info_d = AppPackageInspector::inspect(tar_d, prev_dir / "d");
+    assert(info_d.ok);
+    assert(info_d.display_name == "Wave Player");
+    assert(info_d.version == "2.1.0");
+    assert(info_d.metadata_source == "package.json");
+    assert(info_d.icon_rel_path == "assets/wave-player.svg");
+    assert(info_d.metadata_confident);
+
+    // Layout E: uncertain metadata (no desktop/json/xml, only monochrome SVG) -> metadata_confident == false
+    const auto tar_e = tmp / "mystery-999.tar.gz";
+    build_tar_gz(tar_e, {
+        {"dist/mystery", "#!/bin/sh\nexit 0\n", 0755, AE_IFREG, "", false},
+        {"dist/ui/dot-light.svg", mono_svg, 0644, AE_IFREG, "", false},
+    });
+    const auto info_e = AppPackageInspector::inspect(tar_e, prev_dir / "e");
+    assert(info_e.ok);
+    assert(!info_e.metadata_confident);
+
+    // Layout F: user-edited name + custom disk icon override during install
+    const std::string custom_home = (tmp / "home_override").string();
+    ::setenv("HOME", custom_home.c_str(), 1);
+    ::setenv("XDG_DATA_HOME", (custom_home + "/.local/share").c_str(), 1);
+    const auto custom_icon = tmp / "custom_icon.png";
+    {
+        std::ofstream ofs(custom_icon, std::ios::binary);
+        ofs.write(png_256.data(), static_cast<std::streamsize>(png_256.size()));
+    }
+    PackageInfo edited = info_e;
+    edited.display_name = "Custom Renamed App";
+    edited.suggested_app_id = AppPackageInspector::sanitize_app_id(edited.display_name);
+    edited.icon_rel_path.clear();
+    edited.extracted_icon_preview_path = custom_icon;
+    const auto inst_f = UserAppStore::install_user_package(edited);
+    assert(inst_f.ok);
+    assert(inst_f.record.name == "Custom Renamed App");
+    assert(!inst_f.record.icon_file.empty());
+    assert(std::filesystem::exists(inst_f.record.icon_file));
+    assert(UserAppStore::uninstall_user_app(inst_f.record.app_id).ok);
+}
+
 void test_deb_version_gate() {
     assert(!check_packagekit_version_string("").allowed);
     assert(!check_packagekit_version_string("1.3.4-3").allowed);
@@ -208,6 +359,7 @@ int main() {
     test_path_and_symlink_guards(tmp);
     test_bundled_desktop_validation();
     test_install_uninstall_cancel_diskfull_orphan(tmp);
+    test_metadata_and_icon_scoring_layouts(tmp);
     test_deb_version_gate();
 
     std::error_code ec;

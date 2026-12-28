@@ -21,8 +21,12 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
-    Q_PROPERTY(QString appName READ appName NOTIFY packageChanged)
+    Q_PROPERTY(QString appName READ appName WRITE setAppName NOTIFY packageChanged)
     Q_PROPERTY(QString appVersion READ appVersion NOTIFY packageChanged)
+    Q_PROPERTY(bool metadataConfident READ metadataConfident NOTIFY packageChanged)
+    Q_PROPERTY(QString metadataSource READ metadataSource NOTIFY packageChanged)
+    Q_PROPERTY(QStringList candidateIconPreviews READ candidateIconPreviews NOTIFY packageChanged)
+    Q_PROPERTY(int selectedIconIndex READ selectedIconIndex WRITE setSelectedIconIndex NOTIFY packageChanged)
     Q_PROPERTY(QString appDescription READ appDescription NOTIFY packageChanged)
     Q_PROPERTY(QString sourceLabel READ sourceLabel NOTIFY packageChanged)
     Q_PROPERTY(QString sourcePath READ sourcePath NOTIFY packageChanged)
@@ -55,7 +59,14 @@ public:
     QString accentBtnText() const { return m_accentBtnText; }
     QString state() const { return m_state; }
     QString appName() const { return m_appName; }
+    void setAppName(const QString& name);
     QString appVersion() const { return m_appVersion; }
+    bool metadataConfident() const { return m_metadataConfident; }
+    QString metadataSource() const { return m_metadataSource; }
+    QStringList candidateIconPreviews() const { return m_candidateIconPreviews; }
+    int selectedIconIndex() const { return m_selectedIconIndex; }
+    void setSelectedIconIndex(int idx);
+    Q_INVOKABLE void setCustomIconPath(const QString& path);
     QString appDescription() const { return m_appDescription; }
     QString sourceLabel() const { return m_sourceLabel; }
     QString sourcePath() const { return m_sourcePath; }
@@ -127,6 +138,11 @@ private:
     QString m_failedTitle{QStringLiteral("Installation Failed")};
     QString m_errorText;
     QString m_iconSource;
+    QString m_customIconPath;
+    QStringList m_candidateIconPreviews;
+    int m_selectedIconIndex{0};
+    bool m_metadataConfident{true};
+    QString m_metadataSource;
     QString m_packageKind;
     bool m_canInstall{false};
     bool m_canExtractOnly{false};

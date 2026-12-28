@@ -6,12 +6,16 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <regex>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace tinexus::app_installer {
 namespace {
@@ -101,6 +105,333 @@ std::string read_small_file(const std::filesystem::path& p, size_t max_bytes = 2
 bool is_icon_ext(const std::string& path) {
     const std::string low = to_lower(std::filesystem::path(path).extension().string());
     return low == ".png" || low == ".svg" || low == ".ico";
+}
+
+size_t path_depth(const std::string& rel) {
+    return static_cast<size_t>(std::count(rel.begin(), rel.end(), '/'));
+}
+
+std::string json_unescape_basic(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            ++i;
+            switch (s[i]) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/': out.push_back('/'); break;
+                case 'n': out.push_back(' '); break;
+                case 'r': break;
+                case 't': out.push_back(' '); break;
+                default: out.push_back(s[i]); break;
+            }
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return trim(out);
+}
+
+// Reads a top-level string field from a JSON document (ignoring deeply nested keys).
+std::string parse_json_top_string(const std::string& json, const std::string& key) {
+    int depth = 0;
+    bool in_str = false;
+    bool escape = false;
+    for (size_t i = 0; i < json.size(); ++i) {
+        const char c = json[i];
+        if (in_str) {
+            if (escape) {
+                escape = false;
+            } else if (c == '\\') {
+                escape = true;
+            } else if (c == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '{') {
+            ++depth;
+        } else if (c == '}') {
+            --depth;
+        } else if (c == '"' && depth == 1) {
+            size_t j = i + 1;
+            std::string cur_key;
+            while (j < json.size()) {
+                if (json[j] == '\\' && j + 1 < json.size()) {
+                    cur_key.push_back(json[j + 1]);
+                    j += 2;
+                    continue;
+                }
+                if (json[j] == '"') break;
+                cur_key.push_back(json[j]);
+                ++j;
+            }
+            if (j >= json.size()) break;
+            if (cur_key == key) {
+                size_t k = j + 1;
+                while (k < json.size() && std::isspace(static_cast<unsigned char>(json[k]))) ++k;
+                if (k < json.size() && json[k] == ':') {
+                    ++k;
+                    while (k < json.size() && std::isspace(static_cast<unsigned char>(json[k]))) ++k;
+                    if (k < json.size() && json[k] == '"') {
+                        ++k;
+                        size_t val_start = k;
+                        while (k < json.size()) {
+                            if (json[k] == '\\' && k + 1 < json.size()) {
+                                k += 2;
+                                continue;
+                            }
+                            if (json[k] == '"') break;
+                            ++k;
+                        }
+                        if (k < json.size()) {
+                            return json_unescape_basic(json.substr(val_start, k - val_start));
+                        }
+                    }
+                }
+            }
+            i = j;
+        } else if (c == '"') {
+            in_str = true;
+        }
+    }
+    return {};
+}
+
+std::string parse_xml_tag_text(const std::string& xml, const std::string& tag) {
+    const std::string open = "<" + tag + ">";
+    const std::string close = "</" + tag + ">";
+    const auto a = xml.find(open);
+    if (a == std::string::npos) return {};
+    const auto b = xml.find(close, a + open.size());
+    if (b == std::string::npos) return {};
+    std::string val = trim(xml.substr(a + open.size(), b - (a + open.size())));
+    if (val.find('<') != std::string::npos) return {};
+    return val;
+}
+
+std::string parse_xml_release_version(const std::string& xml) {
+    const auto r = xml.find("<release ");
+    if (r == std::string::npos) return {};
+    const auto v = xml.find("version=\"", r);
+    if (v == std::string::npos || v > xml.find('>', r)) return {};
+    const auto end = xml.find('"', v + 9);
+    if (end == std::string::npos) return {};
+    return trim(xml.substr(v + 9, end - (v + 9)));
+}
+
+bool parse_png_dimensions(const std::string& bytes, uint32_t& out_w, uint32_t& out_h) {
+    out_w = 0;
+    out_h = 0;
+    if (bytes.size() < 24) return false;
+    const auto* u = reinterpret_cast<const uint8_t*>(bytes.data());
+    static constexpr uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (std::memcmp(u, kSig, 8) != 0) return false;
+    if (std::memcmp(u + 12, "IHDR", 4) != 0) return false;
+    out_w = (static_cast<uint32_t>(u[16]) << 24) | (static_cast<uint32_t>(u[17]) << 16) |
+            (static_cast<uint32_t>(u[18]) << 8) | static_cast<uint32_t>(u[19]);
+    out_h = (static_cast<uint32_t>(u[20]) << 24) | (static_cast<uint32_t>(u[21]) << 16) |
+            (static_cast<uint32_t>(u[22]) << 8) | static_cast<uint32_t>(u[23]);
+    return out_w > 0 && out_h > 0;
+}
+
+bool is_chromatic_rgb(int r, int g, int b) {
+    const int mx = std::max({r, g, b});
+    const int mn = std::min({r, g, b});
+    return (mx - mn) >= 24;
+}
+
+void analyze_svg_quality(const std::string& bytes, bool& out_has_color, bool& out_is_mono_ui) {
+    out_has_color = false;
+    out_is_mono_ui = false;
+    if (bytes.empty()) {
+        out_is_mono_ui = true;
+        return;
+    }
+    std::unordered_set<uint32_t> distinct_colors;
+    bool has_gradient = (bytes.find("linearGradient") != std::string::npos ||
+                         bytes.find("radialGradient") != std::string::npos);
+
+    const std::string low = to_lower(bytes);
+    if (low.find("currentcolor") != std::string::npos && !has_gradient) {
+        out_is_mono_ui = true;
+    }
+
+    for (size_t i = 0; i + 3 < low.size(); ++i) {
+        if (low[i] != '#') continue;
+        size_t len = 0;
+        while (i + 1 + len < low.size() && len < 6 &&
+               std::isxdigit(static_cast<unsigned char>(low[i + 1 + len]))) {
+            ++len;
+        }
+        if (len != 3 && len != 6) continue;
+        if (i + 1 + len < low.size() && std::isalnum(static_cast<unsigned char>(low[i + 1 + len]))) {
+            continue;
+        }
+        auto hex_digit = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            return 10 + (c - 'a');
+        };
+        int r = 0, g = 0, b = 0;
+        if (len == 3) {
+            r = hex_digit(low[i + 1]) * 17;
+            g = hex_digit(low[i + 2]) * 17;
+            b = hex_digit(low[i + 3]) * 17;
+        } else {
+            r = hex_digit(low[i + 1]) * 16 + hex_digit(low[i + 2]);
+            g = hex_digit(low[i + 3]) * 16 + hex_digit(low[i + 4]);
+            b = hex_digit(low[i + 5]) * 16 + hex_digit(low[i + 6]);
+        }
+        const uint32_t rgb = (static_cast<uint32_t>(r) << 16) |
+                             (static_cast<uint32_t>(g) << 8) |
+                             static_cast<uint32_t>(b);
+        distinct_colors.insert(rgb);
+        if (is_chromatic_rgb(r, g, b)) {
+            out_has_color = true;
+        }
+    }
+
+    if (has_gradient && out_has_color) {
+        out_is_mono_ui = false;
+    } else if (!out_has_color && distinct_colors.size() <= 2) {
+        out_is_mono_ui = true;
+    } else if (out_has_color) {
+        out_is_mono_ui = false;
+    }
+}
+
+bool is_generic_folder_name(const std::string& raw) {
+    const std::string low = to_lower(raw);
+    return low == "app" || low == "apps" || low == "bin" || low == "dist" ||
+           low == "build" || low == "release" || low == "linux" || low == "x64" ||
+           low == "usr" || low == "opt" || low == "package" || low == "squashfs-root";
+}
+
+bool is_helper_binary_name(const std::string& base_lower) {
+    return base_lower == "chrome-sandbox" || base_lower == "chrome_crashpad_handler" ||
+           base_lower == "crashpad_handler" || base_lower == "xdg-open" ||
+           base_lower == "xdg-mime" || base_lower == "uninstall" ||
+           base_lower.find("helper") != std::string::npos ||
+           base_lower.find("crashpad") != std::string::npos ||
+           base_lower.find("sandbox") != std::string::npos ||
+           base_lower.find("tunnel") != std::string::npos ||
+           base_lower.find("nacl_") != std::string::npos;
+}
+
+int pre_score_icon_path(const std::string& rel_path,
+                        uint64_t size_bytes,
+                        const std::vector<std::string>& preferred_stems) {
+    const std::string low = to_lower(rel_path);
+    const std::filesystem::path p(low);
+    const std::string stem = p.stem().string();
+    const std::string ext = p.extension().string();
+    const size_t depth = path_depth(rel_path);
+
+    int score = 0;
+
+    // Preferred icon names from metadata (.desktop Icon=, product.json, package.json, app name)
+    for (size_t i = 0; i < preferred_stems.size(); ++i) {
+        const std::string& ps = preferred_stems[i];
+        if (ps.empty()) continue;
+        if (stem == ps) {
+            score += (i == 0) ? 75 : 50;
+            break;
+        }
+        if (stem.rfind(ps, 0) == 0 || ps.rfind(stem, 0) == 0) {
+            score += 25;
+            break;
+        }
+    }
+
+    // Standard Linux app icon locations
+    if (low == ".diricon") score += 90;
+    if (low.find("icons/hicolor/") != std::string::npos && low.find("/apps/") != std::string::npos) score += 70;
+    if (low.find("resources/linux/") != std::string::npos) score += 65;
+    if (low.find("share/pixmaps/") != std::string::npos) score += 55;
+    if (low.find("share/icons/") != std::string::npos) score += 35;
+    if (depth == 0) score += 45;
+    else if (depth == 1) score += 20;
+    else if (depth >= 5) score -= 12;
+
+    if (low.find("512x512") != std::string::npos || low.find("256x256") != std::string::npos) score += 28;
+    else if (low.find("128x128") != std::string::npos) score += 20;
+    else if (low.find("16x16") != std::string::npos || low.find("22x22") != std::string::npos ||
+             low.find("24x24") != std::string::npos) score -= 35;
+
+    // Penalize UI chrome, media, themes, extensions, and symbolic assets
+    static constexpr std::string_view kBadTokens[] = {
+        "/out/media/", "/media/", "/node_modules/", "/themes/", "/cursors/",
+        "/extensions/", "/symbolic/", "/status/", "/actions/", "/emblems/",
+        "/mimetypes/", "/devices/", "/notifications/", "/toolbar/", "/sidebar/",
+        "letterpress", "placeholder", "spinner", "loading", "watermark",
+        "banner", "splash", "screenshot", "preview", "thumbnail",
+        "-symbolic.", "-light.", "-dark.", "_light.", "_dark.",
+        "cursor", "arrow", "chevron", "check", "close"
+    };
+    for (const auto tok : kBadTokens) {
+        if (low.find(tok) != std::string::npos) {
+            score -= 55;
+        }
+    }
+
+    if (ext == ".png") score += 10;
+    else if (ext == ".svg") score += 5;
+    else if (ext == ".ico") score -= 10;
+
+    if (size_bytes > 0 && size_bytes < 512) score -= 40;
+    else if (size_bytes >= 4096 && size_bytes <= 512 * 1024) score += 12;
+
+    return score;
+}
+
+int score_icon_bytes(const std::string& rel_path,
+                     uint64_t size_bytes,
+                     const std::string& raw_bytes,
+                     const std::vector<std::string>& preferred_stems) {
+    int score = pre_score_icon_path(rel_path, size_bytes, preferred_stems);
+    const std::string ext = to_lower(std::filesystem::path(rel_path).extension().string());
+
+    if (ext == ".png") {
+        uint32_t w = 0, h = 0;
+        if (parse_png_dimensions(raw_bytes, w, h)) {
+            const uint32_t mx = std::max(w, h);
+            const uint32_t mn = std::min(w, h);
+            const double ratio = mn > 0 ? static_cast<double>(mx) / static_cast<double>(mn) : 99.0;
+            if (ratio > 1.35) {
+                score -= 70; // banner/landscape image, not an app icon
+            } else {
+                if (mx >= 256 && mx <= 1024) score += 45;
+                else if (mx >= 128) score += 35;
+                else if (mx >= 64) score += 15;
+                else if (mx < 48) score -= 50;
+                else if (mx > 1600) score -= 30;
+            }
+        }
+    } else if (ext == ".svg") {
+        bool has_color = false;
+        bool is_mono_ui = false;
+        analyze_svg_quality(raw_bytes, has_color, is_mono_ui);
+        if (has_color && !is_mono_ui) {
+            score += 35;
+        } else if (is_mono_ui) {
+            score -= 60;
+        }
+        if (raw_bytes.size() < 250) score -= 30;
+    }
+
+    return score;
+}
+
+std::string sanitize_single_line(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        const auto ch = static_cast<unsigned char>(c);
+        if (ch < 0x20u || ch == 0x7Fu) continue;
+        out.push_back(static_cast<char>(ch));
+    }
+    return trim(out);
 }
 
 std::string format_source_label(const std::filesystem::path& p) {
@@ -579,47 +910,339 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
         return info;
     }
 
-    // TarArchive inspection (strictly read-only via libarchive)
+    // TarArchive inspection: SINGLE streaming pass (read-only via libarchive, no 512-icon cap!)
+    std::unordered_map<std::string, std::string> captured_meta;
+    struct CapturedIcon {
+        std::string raw_path;
+        uint64_t size_bytes{0};
+        int pre_score{0};
+        std::string bytes;
+    };
+    std::vector<CapturedIcon> captured_icons;
+    constexpr size_t kMaxIconCache = 32;
+    constexpr size_t kMaxIconBytes = 1536u * 1024u;
+    constexpr size_t kMaxMetaBytes = 512u * 1024u;
+
+    auto is_meta_candidate = [](const std::string& raw_path) -> bool {
+        const std::string low = to_lower(raw_path);
+        if (low.find("node_modules/") != std::string::npos) return false;
+        const std::string base = to_lower(std::filesystem::path(raw_path).filename().string());
+        if (base.ends_with(".desktop") || base.ends_with(".metainfo.xml") ||
+            base.ends_with(".appdata.xml") || base == "product.json") {
+            return true;
+        }
+        if (base == "package.json" && path_depth(raw_path) <= 4) {
+            return true;
+        }
+        return false;
+    };
+
+    auto capture_filter = [&](const ArchiveEntryInfo& e) -> size_t {
+        const std::string low = to_lower(e.path);
+        if (low.find("node_modules/") != std::string::npos) return 0;
+        if (is_meta_candidate(e.path) && e.size_bytes <= kMaxMetaBytes && captured_meta.size() < 48) {
+            return kMaxMetaBytes;
+        }
+        if (is_icon_ext(e.path) && e.size_bytes <= kMaxIconBytes && e.size_bytes > 0) {
+            const int ps = pre_score_icon_path(e.path, e.size_bytes, {});
+            if (captured_icons.size() < kMaxIconCache) {
+                return kMaxIconBytes;
+            }
+            // Only read bytes if this icon can beat the weakest cached icon.
+            int min_score = captured_icons.front().pre_score;
+            for (const auto& ci : captured_icons) {
+                if (ci.pre_score < min_score) min_score = ci.pre_score;
+            }
+            if (ps >= min_score) {
+                return kMaxIconBytes;
+            }
+        }
+        return 0;
+    };
+
+    auto capture_cb = [&](const ArchiveEntryInfo& e, std::string&& bytes) {
+        if (is_meta_candidate(e.path) && captured_meta.size() < 48) {
+            captured_meta.emplace(e.path, std::move(bytes));
+            return;
+        }
+        const int ps = pre_score_icon_path(e.path, e.size_bytes, {});
+        CapturedIcon ci{e.path, e.size_bytes, ps, std::move(bytes)};
+        if (captured_icons.size() < kMaxIconCache) {
+            captured_icons.push_back(std::move(ci));
+            return;
+        }
+        size_t worst_idx = 0;
+        for (size_t i = 1; i < captured_icons.size(); ++i) {
+            if (captured_icons[i].pre_score < captured_icons[worst_idx].pre_score ||
+                (captured_icons[i].pre_score == captured_icons[worst_idx].pre_score &&
+                 captured_icons[i].size_bytes < captured_icons[worst_idx].size_bytes)) {
+                worst_idx = i;
+            }
+        }
+        if (ci.pre_score > captured_icons[worst_idx].pre_score ||
+            (ci.pre_score == captured_icons[worst_idx].pre_score &&
+             ci.size_bytes > captured_icons[worst_idx].size_bytes)) {
+            captured_icons[worst_idx] = std::move(ci);
+        }
+    };
+
     std::vector<ArchiveEntryInfo> entries;
     if (!SafeArchiveExtractor::list_entries(path, entries, info.extracted_size_bytes,
-                                            info.common_root, info.error)) {
+                                            info.common_root, info.error, {},
+                                            capture_filter, capture_cb)) {
         info.ok = false;
         return info;
     }
 
     std::vector<std::string> rel_files;
+    std::vector<std::string> desktop_candidates;
+    std::vector<std::string> metainfo_candidates;
+    std::vector<std::string> product_json_candidates;
+    std::vector<std::string> package_json_candidates;
+    std::unordered_map<std::string, std::string> meta_bytes;
+
+    for (auto& [raw_p, body] : captured_meta) {
+        const std::string stripped = strip_root(raw_p, info.common_root);
+        if (stripped.empty()) continue;
+        const std::string base_low = to_lower(std::filesystem::path(stripped).filename().string());
+        if (base_low.ends_with(".desktop")) desktop_candidates.push_back(stripped);
+        else if (base_low.ends_with(".metainfo.xml") || base_low.ends_with(".appdata.xml")) metainfo_candidates.push_back(stripped);
+        else if (base_low == "product.json") product_json_candidates.push_back(stripped);
+        else if (base_low == "package.json" && path_depth(stripped) <= 3) package_json_candidates.push_back(stripped);
+        else continue;
+        meta_bytes.emplace(stripped, std::move(body));
+    }
+
     for (const auto& e : entries) {
         if (e.is_dir || e.is_symlink) continue;
         const std::string stripped = strip_root(e.path, info.common_root);
         if (stripped.empty()) continue;
         rel_files.push_back(stripped);
+
         if (e.is_executable) {
             const std::string ext = to_lower(std::filesystem::path(stripped).extension().string());
-            if (ext != ".so" && ext != ".sh" && ext != ".py" && ext != ".desktop") {
+            if (ext != ".so" && ext != ".sh" && ext != ".py" && ext != ".desktop" &&
+                ext != ".js" && ext != ".mjs" && ext != ".node") {
                 info.candidate_execs.push_back(stripped);
             }
         }
-        if (is_icon_ext(stripped) && info.candidate_icons.size() < 24) {
-            info.candidate_icons.push_back(stripped);
+    }
+
+    // Sort shallowest metadata files first.
+    auto by_depth = [](const std::string& a, const std::string& b) {
+        const size_t da = path_depth(a), db = path_depth(b);
+        if (da != db) return da < db;
+        return a.size() < b.size();
+    };
+    std::sort(desktop_candidates.begin(), desktop_candidates.end(), by_depth);
+    std::sort(metainfo_candidates.begin(), metainfo_candidates.end(), by_depth);
+    std::sort(product_json_candidates.begin(), product_json_candidates.end(), by_depth);
+    std::sort(package_json_candidates.begin(), package_json_candidates.end(), by_depth);
+
+    bool name_from_metadata = false;
+    std::vector<std::string> preferred_icon_stems;
+    std::vector<std::string> preferred_exec_names;
+
+    auto add_preferred_icon = [&](const std::string& raw) {
+        const std::string clean = to_lower(std::filesystem::path(trim(raw)).stem().string());
+        if (!clean.empty() && std::find(preferred_icon_stems.begin(), preferred_icon_stems.end(), clean) == preferred_icon_stems.end()) {
+            preferred_icon_stems.push_back(clean);
+        }
+    };
+
+    // Priority 1: Bundled .desktop file (Exec= accepted ONLY if it resolves inside app dir)
+    for (const auto& rel : desktop_candidates) {
+        auto it = meta_bytes.find(rel);
+        if (it == meta_bytes.end()) continue;
+        auto dinfo = parse_and_validate_desktop_bytes(
+            it->second, std::filesystem::path(rel).filename().string(), rel_files, "");
+        if (dinfo.valid) {
+            info.bundled_desktop = dinfo;
+            if (!dinfo.name.empty()) {
+                info.display_name = sanitize_single_line(dinfo.name);
+                info.suggested_app_id = sanitize_app_id(info.display_name);
+                name_from_metadata = true;
+                info.metadata_source = ".desktop";
+            }
+            if (!dinfo.comment.empty()) info.description = sanitize_single_line(dinfo.comment);
+            if (!dinfo.icon.empty()) add_preferred_icon(dinfo.icon);
+            if (!dinfo.resolved_rel_exec.empty()) preferred_exec_names.push_back(dinfo.resolved_rel_exec);
+            break;
+        }
+        if (!name_from_metadata && !dinfo.name.empty()) {
+            info.display_name = sanitize_single_line(dinfo.name);
+            info.suggested_app_id = sanitize_app_id(info.display_name);
+            name_from_metadata = true;
+            info.metadata_source = ".desktop";
+            if (!dinfo.comment.empty() && info.description.empty()) info.description = sanitize_single_line(dinfo.comment);
+            if (!dinfo.icon.empty()) add_preferred_icon(dinfo.icon);
+            info.bundled_desktop.categories = dinfo.categories;
+            info.bundled_desktop.terminal = dinfo.terminal;
         }
     }
 
-    std::sort(info.candidate_execs.begin(), info.candidate_execs.end(), [](const std::string& a, const std::string& b) {
-        const bool a_top = (a.find('/') == std::string::npos || a.rfind("bin/", 0) == 0);
-        const bool b_top = (b.find('/') == std::string::npos || b.rfind("bin/", 0) == 0);
-        if (a_top != b_top) return a_top;
-        return a.size() < b.size();
-    });
+    // Priority 2: AppStream *.metainfo.xml / *.appdata.xml
+    for (const auto& rel : metainfo_candidates) {
+        auto it = meta_bytes.find(rel);
+        if (it == meta_bytes.end()) continue;
+        const std::string xml_name = sanitize_single_line(parse_xml_tag_text(it->second, "name"));
+        const std::string xml_sum = sanitize_single_line(parse_xml_tag_text(it->second, "summary"));
+        const std::string xml_ver = sanitize_single_line(parse_xml_release_version(it->second));
+        if (!name_from_metadata && !xml_name.empty()) {
+            info.display_name = xml_name;
+            info.suggested_app_id = sanitize_app_id(xml_name);
+            name_from_metadata = true;
+            info.metadata_source = "metainfo.xml";
+        }
+        if (info.description.empty() && !xml_sum.empty()) info.description = xml_sum;
+        if (info.version.empty() && !xml_ver.empty()) info.version = xml_ver;
+    }
+
+    // Priority 3: product.json (generic metadata used by Electron/desktop IDE tarballs)
+    for (const auto& rel : product_json_candidates) {
+        auto it = meta_bytes.find(rel);
+        if (it == meta_bytes.end()) continue;
+        const std::string name_long = sanitize_single_line(parse_json_top_string(it->second, "nameLong"));
+        const std::string name_short = sanitize_single_line(parse_json_top_string(it->second, "nameShort"));
+        const std::string app_name = sanitize_single_line(parse_json_top_string(it->second, "applicationName"));
+        const std::string ver = sanitize_single_line(parse_json_top_string(it->second, "version"));
+        const std::string icon_name = sanitize_single_line(parse_json_top_string(it->second, "linuxIconName"));
+        const std::string best_name = !name_long.empty() ? name_long : (!name_short.empty() ? name_short : app_name);
+        if (!name_from_metadata && !best_name.empty()) {
+            info.display_name = best_name;
+            info.suggested_app_id = sanitize_app_id(!app_name.empty() ? app_name : best_name);
+            name_from_metadata = true;
+            info.metadata_source = "product.json";
+        }
+        if (info.version.empty() && !ver.empty()) info.version = ver;
+        if (!icon_name.empty()) add_preferred_icon(icon_name);
+        if (!app_name.empty()) {
+            add_preferred_icon(app_name);
+            preferred_exec_names.push_back("bin/" + app_name);
+            preferred_exec_names.push_back(app_name);
+        }
+    }
+
+    // Priority 4: shallowest package.json (non-node_modules)
+    for (const auto& rel : package_json_candidates) {
+        auto it = meta_bytes.find(rel);
+        if (it == meta_bytes.end()) continue;
+        const std::string prod = sanitize_single_line(parse_json_top_string(it->second, "productName"));
+        const std::string pkg_name = sanitize_single_line(parse_json_top_string(it->second, "name"));
+        const std::string ver = sanitize_single_line(parse_json_top_string(it->second, "version"));
+        const std::string desc = sanitize_single_line(parse_json_top_string(it->second, "description"));
+        const std::string best_name = !prod.empty() ? prod : pkg_name;
+        if (!name_from_metadata && !best_name.empty()) {
+            info.display_name = best_name;
+            info.suggested_app_id = sanitize_app_id(best_name);
+            name_from_metadata = true;
+            info.metadata_source = "package.json";
+        }
+        if (info.version.empty() && !ver.empty()) info.version = ver;
+        if (info.description.empty() && !desc.empty()) info.description = desc;
+        if (!pkg_name.empty()) {
+            add_preferred_icon(pkg_name);
+            preferred_exec_names.push_back(pkg_name);
+            preferred_exec_names.push_back("bin/" + pkg_name);
+        }
+    }
+
+    if (!name_from_metadata) {
+        if (!info.common_root.empty() && !is_generic_folder_name(info.common_root)) {
+            info.metadata_source = "folder";
+        } else {
+            info.metadata_source = "filename";
+        }
+    }
+    add_preferred_icon(info.suggested_app_id);
+    if (!info.common_root.empty()) add_preferred_icon(info.common_root);
+
+    // Sort candidate executables preferring bundled desktop Exec=, metadata applicationName,
+    // and top-level/bin binaries while deprioritizing sandbox/crashpad helper binaries.
+    std::sort(info.candidate_execs.begin(), info.candidate_execs.end(),
+              [&](const std::string& a, const std::string& b) {
+                  auto exec_rank = [&](const std::string& r) -> int {
+                      const std::string base_low = to_lower(std::filesystem::path(r).filename().string());
+                      int rank = 0;
+                      if (std::find(preferred_exec_names.begin(), preferred_exec_names.end(), r) != preferred_exec_names.end()) {
+                          rank += 200;
+                      }
+                      if (is_helper_binary_name(base_low)) rank -= 150;
+                      if (r.find('/') == std::string::npos) rank += 40;
+                      else if (r.rfind("bin/", 0) == 0) rank += 35;
+                      if (base_low == info.suggested_app_id) rank += 25;
+                      return rank;
+                  };
+                  const int ra = exec_rank(a);
+                  const int rb = exec_rank(b);
+                  if (ra != rb) return ra > rb;
+                  return a.size() < b.size();
+              });
 
     if (!info.candidate_execs.empty()) {
         info.selected_rel_exec = info.candidate_execs.front();
     } else {
         info.needs_exec_picker = true;
     }
+
+    // Score all captured icons using metadata names + PNG dimensions + SVG color analysis.
+    struct ScoredIcon {
+        std::string rel;
+        int score;
+        uint64_t size;
+        const std::string* bytes;
+    };
+    std::vector<ScoredIcon> scored_icons;
+    scored_icons.reserve(captured_icons.size());
+    for (const auto& ci : captured_icons) {
+        const std::string rel = strip_root(ci.raw_path, info.common_root);
+        if (rel.empty()) continue;
+        const int s = score_icon_bytes(rel, ci.size_bytes, ci.bytes, preferred_icon_stems);
+        scored_icons.push_back({rel, s, ci.size_bytes, &ci.bytes});
+    }
+    std::sort(scored_icons.begin(), scored_icons.end(), [](const ScoredIcon& a, const ScoredIcon& b) {
+        if (a.score != b.score) return a.score > b.score;
+        return a.size > b.size;
+    });
+
+    int best_icon_score = -999;
+    const size_t keep_limit = std::min<size_t>(scored_icons.size(), 12);
+    for (size_t i = 0; i < keep_limit; ++i) {
+        if (i == 0) best_icon_score = scored_icons[i].score;
+        info.candidate_icons.push_back(scored_icons[i].rel);
+    }
     if (!info.candidate_icons.empty()) {
         info.icon_rel_path = info.candidate_icons.front();
     }
 
+    // Extract preview images for top candidate icons into preview_temp_dir.
+    if (!preview_temp_dir.empty() && !scored_icons.empty()) {
+        const std::filesystem::path icon_dir = preview_temp_dir / "icons";
+        std::filesystem::create_directories(icon_dir, ec);
+        if (!ec) {
+            ::chmod(icon_dir.c_str(), 0700);
+            const size_t prev_limit = std::min<size_t>(scored_icons.size(), 8);
+            for (size_t i = 0; i < prev_limit; ++i) {
+                const auto& sc = scored_icons[i];
+                if (!sc.bytes || sc.bytes->empty()) continue;
+                std::string ext = to_lower(std::filesystem::path(sc.rel).extension().string());
+                if (ext != ".png" && ext != ".svg" && ext != ".ico") continue;
+                const std::filesystem::path out_p = icon_dir / ("cand_" + std::to_string(i) + ext);
+                std::ofstream ofs(out_p, std::ios::binary | std::ios::trunc);
+                if (ofs.is_open()) {
+                    ofs.write(sc.bytes->data(), static_cast<std::streamsize>(sc.bytes->size()));
+                    ofs.close();
+                    ::chmod(out_p.c_str(), 0600);
+                    info.candidate_icon_previews.push_back(out_p.string());
+                    if (i == 0) {
+                        info.extracted_icon_preview_path = out_p;
+                    }
+                }
+            }
+        }
+    }
+
+    info.metadata_confident = (name_from_metadata && best_icon_score >= 20);
     info.warning = "This archive is from an unverified local file. Nothing inside it will be run during install.";
     info.ok = true;
     return info;

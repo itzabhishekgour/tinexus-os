@@ -57,9 +57,12 @@ struct PackageInfo {
 
     std::string selected_rel_exec;
     std::string icon_rel_path;
+    std::string metadata_source;
+    bool metadata_confident{false};
     std::filesystem::path extracted_icon_preview_path;
     std::vector<std::string> candidate_execs;
     std::vector<std::string> candidate_icons;
+    std::vector<std::string> candidate_icon_previews;
     BundledDesktopInfo bundled_desktop;
 };
 

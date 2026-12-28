@@ -89,6 +89,15 @@ Window {
         }
     }
 
+    FileDialog {
+        id: chooseIconDialog
+        title: "Choose Application Icon"
+        nameFilters: ["Images (*.png *.svg)", "All files (*)"]
+        onAccepted: {
+            if (typeof bridge !== "undefined") bridge.setCustomIconPath(selectedFile.toString());
+        }
+    }
+
     RoundedWindowFrame {
         id: frame
         anchors.fill: parent
@@ -186,24 +195,114 @@ Window {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 2
-                        Text {
-                            text: typeof bridge !== "undefined" ? ("Install " + bridge.appName + "?") : ""
-                            color: win.textPrimary
-                            font.family: "Inter"
-                            font.pixelSize: 18
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
+                        spacing: 3
+                        RowLayout {
                             Layout.fillWidth: true
+                            spacing: 6
+                            Text {
+                                text: "Install"
+                                color: win.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 13
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 30
+                                radius: 7
+                                color: nameInput.activeFocus ? win.btnHoverBg : win.cardBg
+                                border.color: nameInput.activeFocus ? win.accentColor
+                                              : ((typeof bridge !== "undefined" && !bridge.metadataConfident) ? win.warnBorder : win.borderColor)
+                                border.width: 1
+                                visible: typeof bridge !== "undefined" && bridge.packageKind !== "deb"
+
+                                TextInput {
+                                    id: nameInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    clip: true
+                                    color: win.textPrimary
+                                    selectionColor: win.accentColor
+                                    selectedTextColor: win.accentBtnText
+                                    font.family: "Inter"
+                                    font.pixelSize: 15
+                                    font.weight: Font.DemiBold
+                                    text: typeof bridge !== "undefined" ? bridge.appName : ""
+                                    onTextEdited: if (typeof bridge !== "undefined") bridge.appName = text
+                                }
+                            }
+                            Text {
+                                visible: typeof bridge !== "undefined" && bridge.packageKind === "deb"
+                                text: typeof bridge !== "undefined" ? (bridge.appName + "?") : ""
+                                color: win.textPrimary
+                                font.family: "Inter"
+                                font.pixelSize: 17
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
                         }
                         Text {
-                            text: typeof bridge !== "undefined" ? bridge.sourceLabel : ""
-                            color: win.textSecondary
+                            text: {
+                                if (typeof bridge === "undefined") return "";
+                                if (!bridge.metadataConfident && bridge.packageKind !== "deb") {
+                                    return "Verify app name and icon before installing · " + bridge.sourceLabel;
+                                }
+                                return bridge.sourceLabel;
+                            }
+                            color: (typeof bridge !== "undefined" && !bridge.metadataConfident && bridge.packageKind !== "deb")
+                                   ? win.warnText : win.textSecondary
                             font.family: "Inter"
                             font.pixelSize: 12
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
+                    }
+                }
+
+                // Icon selector strip for archives / AppImages (allows picking a detected candidate or custom PNG/SVG)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: typeof bridge !== "undefined" && bridge.packageKind !== "deb" &&
+                             (bridge.candidateIconPreviews.length > 1 || !bridge.metadataConfident || bridge.iconSource.length === 0)
+
+                    Text {
+                        text: "Icon"
+                        color: win.textSecondary
+                        font.pixelSize: 11
+                    }
+                    Repeater {
+                        model: typeof bridge !== "undefined" ? bridge.candidateIconPreviews.slice(0, 6) : []
+                        delegate: Rectangle {
+                            required property string modelData
+                            required property int index
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            radius: 6
+                            color: win.cardBg
+                            border.color: (typeof bridge !== "undefined" && bridge.selectedIconIndex === index) ? win.accentColor : win.borderColor
+                            border.width: (typeof bridge !== "undefined" && bridge.selectedIconIndex === index) ? 2 : 1
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 3
+                                source: modelData
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (typeof bridge !== "undefined") bridge.selectedIconIndex = index
+                            }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    ActionBtn {
+                        implicitHeight: 26
+                        implicitWidth: 96
+                        text: "Choose Icon…"
+                        onClicked: chooseIconDialog.open()
                     }
                 }
 

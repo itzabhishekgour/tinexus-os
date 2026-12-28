@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace tinexus::app_installer {
@@ -42,12 +43,26 @@ public:
                                        const std::string& raw_target);
 
     // Read-only listing without writing any files to disk.
+    // Optional capture_filter returns max bytes to read for an entry (0 = skip body).
+    using EntryCaptureFilter = std::function<size_t(const ArchiveEntryInfo& entry)>;
+    using EntryCaptureCallback = std::function<void(const ArchiveEntryInfo& entry, std::string&& bytes)>;
+
     static bool list_entries(const std::filesystem::path& archive_path,
                              std::vector<ArchiveEntryInfo>& out_entries,
                              uint64_t& out_total_bytes,
                              std::string& out_common_root,
                              std::string& out_error,
-                             const ArchiveSafetyLimits& limits = {});
+                             const ArchiveSafetyLimits& limits = {},
+                             const EntryCaptureFilter& capture_filter = {},
+                             const EntryCaptureCallback& capture_cb = {});
+
+    // Read-only single-pass extraction of selected regular files into memory.
+    // Paths in wanted_rel_paths must be normalized relative paths (after optional strip_common_root).
+    static bool read_selected_entries(const std::filesystem::path& archive_path,
+                                      const std::vector<std::string>& wanted_rel_paths,
+                                      const std::string& strip_common_root,
+                                      std::unordered_map<std::string, std::string>& out_bytes,
+                                      size_t max_bytes_per_file = 2u * 1024u * 1024u);
 
     // Safe streaming extraction into dst_dir (which must already exist and be private).
     // On failure or cancel, removes everything it created inside dst_dir.

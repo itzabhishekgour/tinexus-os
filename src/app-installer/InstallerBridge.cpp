@@ -65,6 +65,37 @@ void InstallerBridge::setState(const QString& next) {
     }
 }
 
+void InstallerBridge::setAppName(const QString& name) {
+    QString cleaned = name;
+    cleaned.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    cleaned.replace(QLatin1Char('\r'), QLatin1Char(' '));
+    if (m_appName != cleaned) {
+        m_appName = cleaned;
+        emit packageChanged();
+    }
+}
+
+void InstallerBridge::setSelectedIconIndex(int idx) {
+    if (idx < 0 || idx >= m_candidateIconPreviews.size()) return;
+    m_selectedIconIndex = idx;
+    m_customIconPath.clear();
+    m_iconSource = m_candidateIconPreviews.at(idx);
+    emit packageChanged();
+}
+
+void InstallerBridge::setCustomIconPath(const QString& path) {
+    QString local = path;
+    if (local.startsWith(QLatin1String("file://"))) {
+        local = QUrl(local).toLocalFile();
+    }
+    QFileInfo fi(local);
+    if (!fi.exists() || !fi.isFile()) return;
+    m_customIconPath = fi.absoluteFilePath();
+    m_selectedIconIndex = -1;
+    m_iconSource = QUrl::fromLocalFile(m_customIconPath).toString();
+    emit packageChanged();
+}
+
 void InstallerBridge::setSelectedExec(const QString& execRel) {
     if (m_selectedExec != execRel) {
         m_selectedExec = execRel;
@@ -89,9 +120,21 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
         m_candidateExecs.append(QString::fromStdString(c));
     }
 
-    if (!info.extracted_icon_preview_path.empty()) {
+    m_metadataConfident = (info.kind == PackageKind::DebPackage) ? true : info.metadata_confident;
+    m_metadataSource = QString::fromStdString(info.metadata_source);
+    m_customIconPath.clear();
+    m_candidateIconPreviews.clear();
+    for (const auto& pv : info.candidate_icon_previews) {
+        m_candidateIconPreviews.append(QUrl::fromLocalFile(QString::fromStdString(pv)).toString());
+    }
+    if (!m_candidateIconPreviews.isEmpty()) {
+        m_selectedIconIndex = 0;
+        m_iconSource = m_candidateIconPreviews.first();
+    } else if (!info.extracted_icon_preview_path.empty()) {
+        m_selectedIconIndex = -1;
         m_iconSource = QUrl::fromLocalFile(QString::fromStdString(info.extracted_icon_preview_path.string())).toString();
     } else {
+        m_selectedIconIndex = -1;
         m_iconSource.clear();
     }
 
@@ -204,7 +247,19 @@ void InstallerBridge::startInstall() {
 
     m_cancelFlag = std::make_shared<std::atomic<bool>>(false);
     auto cancel = m_cancelFlag;
-    const PackageInfo infoCopy = m_currentInfo;
+    PackageInfo infoCopy = m_currentInfo;
+    const QString editedName = m_appName.trimmed();
+    if (!editedName.isEmpty()) {
+        infoCopy.display_name = editedName.toStdString();
+        infoCopy.suggested_app_id = AppPackageInspector::sanitize_app_id(infoCopy.display_name);
+    }
+    if (!m_customIconPath.isEmpty()) {
+        infoCopy.icon_rel_path.clear();
+        infoCopy.extracted_icon_preview_path = m_customIconPath.toStdString();
+    } else if (m_selectedIconIndex >= 0 &&
+               static_cast<size_t>(m_selectedIconIndex) < infoCopy.candidate_icons.size()) {
+        infoCopy.icon_rel_path = infoCopy.candidate_icons[static_cast<size_t>(m_selectedIconIndex)];
+    }
     const std::string chosen = m_selectedExec.toStdString();
 
     std::thread([this, infoCopy, chosen, cancel]() {

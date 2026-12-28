@@ -591,17 +591,29 @@ InstallResult UserAppStore::install_user_package(
 
     // Write icon FIRST so Shell/Launcher/Dock watchers already find it when .desktop appears.
     std::filesystem::path icon_src = staged_icon;
-    if (info.kind == PackageKind::TarArchive && !info.icon_rel_path.empty()) {
-        icon_src = final_dir / info.icon_rel_path;
+    if (info.kind == PackageKind::TarArchive) {
+        if (!info.icon_rel_path.empty()) {
+            icon_src = final_dir / info.icon_rel_path;
+        } else if (!info.extracted_icon_preview_path.empty()) {
+            icon_src = info.extracted_icon_preview_path;
+        }
     }
     std::string icon_err;
     const std::filesystem::path installed_icon = install_icon_for_app(app_id, icon_src, icon_err);
     const std::string icon_name = installed_icon.empty() ? std::string() : ("tinexus-user-" + app_id);
 
+    std::string safe_name;
+    for (char c : info.display_name) {
+        const auto ch = static_cast<unsigned char>(c);
+        if (ch < 0x20u || ch == 0x7Fu) continue;
+        safe_name.push_back(static_cast<char>(ch));
+    }
+    if (safe_name.empty()) safe_name = app_id;
+
     const std::filesystem::path final_exec = final_dir / clean_rel_exec;
     const std::filesystem::path desktop_path = desktop_dir() / ("tinexus-user-" + app_id + ".desktop");
     const std::string desktop_body = build_desktop_entry(
-        app_id, info.display_name, info.description, final_exec, icon_name,
+        app_id, safe_name, info.description, final_exec, icon_name,
         info.bundled_desktop.categories, info.bundled_desktop.terminal);
 
     if (!write_file_atomic(desktop_path, desktop_body, 0644, out.error)) {
@@ -612,7 +624,7 @@ InstallResult UserAppStore::install_user_package(
 
     InstalledAppRecord rec;
     rec.app_id = app_id;
-    rec.name = info.display_name;
+    rec.name = safe_name;
     rec.kind = (info.kind == PackageKind::AppImage) ? "appimage" : "tar";
     rec.version = info.version;
     rec.source_path = info.source_path.string();
