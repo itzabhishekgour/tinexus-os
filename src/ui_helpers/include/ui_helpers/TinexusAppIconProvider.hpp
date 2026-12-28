@@ -10,6 +10,7 @@
 // optional qsvg imageformat plugins) and falling back through QIcon themes.
 // ============================================================================
 
+#include <common/DesktopEntryFilter.hpp>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
@@ -107,19 +108,19 @@ public:
             QCoreApplication::applicationDirPath() + QStringLiteral("/../../../assets/icons/status"),
         };
 
-        const QString home = QDir::homePath();
-        if (!home.isEmpty()) {
+        const QString dataHome = userDataHome();
+        if (!dataHome.isEmpty()) {
             const QStringList userIconDirs = {
-                home + QStringLiteral("/.local/share/icons/hicolor/scalable/apps"),
-                home + QStringLiteral("/.local/share/icons/hicolor/256x256/apps"),
-                home + QStringLiteral("/.local/share/icons/hicolor/128x128/apps"),
-                home + QStringLiteral("/.local/share/icons/hicolor/64x64/apps"),
-                home + QStringLiteral("/.local/share/icons/hicolor/48x48/apps"),
-                home + QStringLiteral("/.local/share/icons"),
-                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/scalable/apps"),
-                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/256x256/apps"),
-                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/128x128/apps"),
-                home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/64x64/apps"),
+                dataHome + QStringLiteral("/icons/hicolor/scalable/apps"),
+                dataHome + QStringLiteral("/icons/hicolor/256x256/apps"),
+                dataHome + QStringLiteral("/icons/hicolor/128x128/apps"),
+                dataHome + QStringLiteral("/icons/hicolor/64x64/apps"),
+                dataHome + QStringLiteral("/icons/hicolor/48x48/apps"),
+                dataHome + QStringLiteral("/icons"),
+                dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/scalable/apps"),
+                dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/256x256/apps"),
+                dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/128x128/apps"),
+                dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/64x64/apps"),
             };
             for (qsizetype i = userIconDirs.size() - 1; i >= 0; --i) {
                 m_searchDirs.prepend(userIconDirs.at(i));
@@ -143,11 +144,20 @@ public:
         QIcon::setThemeName(target);
     }
 
+    static QString userDataHome() {
+        const QByteArray xdg = qgetenv("XDG_DATA_HOME");
+        if (!xdg.isEmpty()) {
+            const QString p = QString::fromLocal8Bit(xdg);
+            if (QDir::isAbsolutePath(p)) {
+                return QDir::cleanPath(p);
+            }
+        }
+        const QString home = QDir::homePath();
+        return home.isEmpty() ? QString() : QDir::cleanPath(home + QStringLiteral("/.local/share"));
+    }
+
     static void populateDesktopAndIconWatcher(QFileSystemWatcher& watcher) {
         QStringList dirs = {
-            QStringLiteral("/usr/share/applications"),
-            QStringLiteral("/usr/local/share/applications"),
-            QStringLiteral("/var/lib/flatpak/exports/share/applications"),
             QStringLiteral("/usr/share/icons/hicolor"),
             QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
             QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
@@ -157,19 +167,46 @@ public:
             QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
             QStringLiteral("/usr/share/pixmaps"),
         };
-        const QString home = QDir::homePath();
-        if (!home.isEmpty()) {
-            QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-            dirs << (home + QStringLiteral("/.local/share/applications"))
-                 << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
-                 << (home + QStringLiteral("/.local/share/icons"))
-                 << (home + QStringLiteral("/.local/share"));
+        for (const auto& p : tinexus::common::desktop::standard_desktop_dirs()) {
+            dirs << QString::fromStdString(p.string());
+        }
+        const QString dataHome = userDataHome();
+        if (!dataHome.isEmpty()) {
+            QDir().mkpath(dataHome + QStringLiteral("/applications"));
+            dirs << (dataHome + QStringLiteral("/applications"))
+                 << (dataHome + QStringLiteral("/flatpak/exports/share/applications"))
+                 << dataHome
+                 << (dataHome + QStringLiteral("/icons"))
+                 << (dataHome + QStringLiteral("/icons/hicolor"))
+                 << (dataHome + QStringLiteral("/icons/hicolor/scalable/apps"))
+                 << (dataHome + QStringLiteral("/icons/hicolor/256x256/apps"))
+                 << (dataHome + QStringLiteral("/icons/hicolor/128x128/apps"))
+                 << (dataHome + QStringLiteral("/icons/hicolor/64x64/apps"))
+                 << (dataHome + QStringLiteral("/icons/hicolor/48x48/apps"))
+                 << (dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/scalable/apps"))
+                 << (dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/256x256/apps"))
+                 << (dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/128x128/apps"))
+                 << (dataHome + QStringLiteral("/flatpak/exports/share/icons/hicolor/64x64/apps"));
         }
         const QStringList currentlyWatched = watcher.directories();
-        for (const auto& dir : dirs) {
-            if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
-                watcher.addPath(dir);
+        QStringList added;
+        auto watchOrNearestParent = [&](const QString& rawPath) {
+            QString cur = QDir::cleanPath(rawPath);
+            for (int depth = 0; depth < 5 && !cur.isEmpty() && cur != QLatin1String("/"); ++depth) {
+                if (QFileInfo(cur).isDir()) {
+                    if (!currentlyWatched.contains(cur) && !added.contains(cur)) {
+                        watcher.addPath(cur);
+                        added.append(cur);
+                    }
+                    return;
+                }
+                const QString parent = QFileInfo(cur).absolutePath();
+                if (parent == cur) return;
+                cur = parent;
             }
+        };
+        for (const auto& dir : dirs) {
+            watchOrNearestParent(dir);
         }
     }
 

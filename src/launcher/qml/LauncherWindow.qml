@@ -50,6 +50,10 @@ Window {
     property real smoothCardHeight: capsuleHeight
     property bool hasBeenActive: false
     property bool canDismiss: false
+    property bool rowMenuOpen: false
+    property int rowMenuIndex: -1
+    property real rowMenuX: 0
+    property real rowMenuY: 0
 
     onCardWidthChanged: smoothCardWidth = cardWidth
     onCardHeightChanged: smoothCardHeight = cardHeight
@@ -232,6 +236,7 @@ Window {
 
     function dismissLauncher() {
         if (!isOpen && !visible) return;
+        rowMenuOpen = false;
         isOpen = false;
         hasBeenActive = false;
         canDismiss = false;
@@ -296,7 +301,7 @@ Window {
     onActiveChanged: {
         if (active) {
             hasBeenActive = true;
-        } else if (visible && hasBeenActive && canDismiss) {
+        } else if (visible && hasBeenActive && canDismiss && !rowMenuOpen) {
             dismissLauncher();
         }
     }
@@ -951,7 +956,18 @@ Window {
                         onClicked: function(mouse) {
                             if (mouse.button === Qt.RightButton) {
                                 if (typeof bridge !== "undefined") {
-                                    bridge.pinToDock(index);
+                                    var canPin = (modelData.kind !== "Calculator" &&
+                                                  modelData.kind !== "Store" &&
+                                                  modelData.kind !== "Settings" &&
+                                                  modelData.kind !== "File" &&
+                                                  modelData.kind !== "Web");
+                                    var canUninst = bridge.canUninstallIndex(index);
+                                    if (!canPin && !canUninst) return;
+                                    var pt = rowMouse.mapToItem(rootWindow.contentItem, mouse.x, mouse.y);
+                                    rootWindow.rowMenuIndex = index;
+                                    rootWindow.rowMenuX = pt.x;
+                                    rootWindow.rowMenuY = pt.y;
+                                    rootWindow.rowMenuOpen = true;
                                 }
                             } else {
                                 if (typeof bridge !== "undefined") {
@@ -1094,6 +1110,39 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ── Row Right-Click Context Menu (Pin / Uninstall) ─────────────────────
+    TinexusContextMenu {
+        id: launcherRowMenu
+        menuOpen: rootWindow.rowMenuOpen
+        anchorX: rootWindow.rowMenuX
+        anchorY: rootWindow.rowMenuY
+        darkMode: rootWindow.isDark
+        accentColor: rootWindow.acc.primary
+        accentBtnText: rootWindow.acc.btn_text
+        compositorBlurActive: false
+        onCloseRequested: {
+            rootWindow.rowMenuOpen = false;
+            searchInput.forceActiveFocus();
+        }
+        items: {
+            if (!rootWindow.rowMenuOpen || typeof bridge === "undefined") return [];
+            var out = [{ id: "pin", label: "Pin to Dock" }];
+            if (bridge.canUninstallIndex(rootWindow.rowMenuIndex)) {
+                out.push({ separator: true });
+                out.push({ id: "uninstall", label: "Uninstall", danger: true });
+            }
+            return out;
+        }
+        onItemTriggered: function(itemId) {
+            if (typeof bridge === "undefined") return;
+            if (itemId === "pin") {
+                bridge.pinToDock(rootWindow.rowMenuIndex);
+            } else if (itemId === "uninstall") {
+                bridge.uninstallIndex(rootWindow.rowMenuIndex);
             }
         }
     }

@@ -70,15 +70,18 @@ Rectangle {
                         anchors.fill: parent
                         radius: 7
                         readonly property bool isCurrent: typeof bridge !== "undefined" && bridge.currentPath === modelData.path
-                        color: sidebarDropTarget.activeDragHover
-                               ? (sidebarDropTarget.dropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
+                        readonly property bool isApplicationsItem: modelData.path === "tinexus://applications"
+                        readonly property bool anyDragHover: sidebarDropTarget.activeDragHover || appDropTarget.activeAppDragHover
+                        readonly property bool anyDropAllowed: appDropTarget.activeAppDragHover ? appDropTarget.appDropAllowed : sidebarDropTarget.dropAllowed
+                        color: sidebarItemRect.anyDragHover
+                               ? (sidebarItemRect.anyDropAllowed ? appWin.selectedBg : Qt.rgba(1.0, 0.27, 0.23, 0.16))
                                : (sidebarItemRect.isCurrent
                                   ? appWin.selectedBg
                                   : (sbMouse.pressed ? appWin.pressBg : (sbMouse.containsMouse ? appWin.hoverBg : "transparent")))
-                        border.color: sidebarDropTarget.activeDragHover
-                                      ? (sidebarDropTarget.dropAllowed ? appWin.accentColor : "#FF453A")
+                        border.color: sidebarItemRect.anyDragHover
+                                      ? (sidebarItemRect.anyDropAllowed ? appWin.accentColor : "#FF453A")
                                       : "transparent"
-                        border.width: sidebarDropTarget.activeDragHover ? 2 : 0
+                        border.width: sidebarItemRect.anyDragHover ? 2 : 0
                         Behavior on color { ColorAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                         FolderDropTarget {
@@ -92,6 +95,61 @@ Rectangle {
                             useSpringOpenItem: false
                         }
 
+                        // Dedicated drop target ONLY for the Applications sidebar item.
+                        // Dropping an installable package here opens the confirmation window only;
+                        // it never moves, copies, or deletes the original file.
+                        DropArea {
+                            id: appDropTarget
+                            anchors.fill: parent
+                            z: 3
+                            enabled: !modelData.isHeader && sidebarItemRect.isApplicationsItem
+                            property bool activeAppDragHover: false
+                            property bool appDropAllowed: false
+
+                            function firstInstallablePath(dragObj) {
+                                if (typeof bridge === "undefined" || !sidebarRoot.appWin) return "";
+                                var paths = sidebarRoot.appWin.extractDropPaths(dragObj);
+                                if (!paths || paths.length !== 1) return "";
+                                return bridge.isInstallablePackage(paths[0]) ? paths[0] : "";
+                            }
+
+                            onEntered: function(drag) {
+                                var pkg = firstInstallablePath(drag);
+                                activeAppDragHover = true;
+                                appDropAllowed = pkg.length > 0;
+                                if (pkg.length > 0) {
+                                    drag.accept(Qt.CopyAction);
+                                } else {
+                                    drag.accepted = false;
+                                }
+                            }
+                            onPositionChanged: function(drag) {
+                                var pkg = firstInstallablePath(drag);
+                                activeAppDragHover = true;
+                                appDropAllowed = pkg.length > 0;
+                                if (pkg.length > 0) {
+                                    drag.accept(Qt.CopyAction);
+                                } else {
+                                    drag.accepted = false;
+                                }
+                            }
+                            onExited: {
+                                activeAppDragHover = false;
+                                appDropAllowed = false;
+                            }
+                            onDropped: function(drop) {
+                                var pkg = firstInstallablePath(drop);
+                                activeAppDragHover = false;
+                                appDropAllowed = false;
+                                if (pkg.length > 0 && typeof bridge !== "undefined") {
+                                    drop.accept(Qt.CopyAction);
+                                    bridge.openAppInstaller(pkg);
+                                } else {
+                                    drop.accepted = false;
+                                }
+                            }
+                        }
+
                         MouseArea {
                             id: sbMouse
                             anchors.fill: parent
@@ -101,7 +159,9 @@ Rectangle {
                                 appWin.closeAllToolbarPopups();
                                 appWin.contextMenuVisible = false;
                                 if (typeof bridge !== "undefined") {
-                                    if (modelData.canMount === true && modelData.deviceNode) {
+                                    if (sidebarItemRect.isApplicationsItem) {
+                                        bridge.openApplicationsPage();
+                                    } else if (modelData.canMount === true && modelData.deviceNode) {
                                         bridge.mountDevice(modelData.deviceNode);
                                     } else if (modelData.path) {
                                         bridge.cd(modelData.path);

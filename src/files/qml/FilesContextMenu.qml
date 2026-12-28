@@ -105,6 +105,9 @@ Item {
                 }
                 if (!isMulti) {
                     list.push({ id: "quickLook", label: "Quick Look", icon: "actions/preview", shortcut: "Space" });
+                    if (!inTrash && !appWin.contextMenuIsDir && hasBridge && bridge.isInstallablePackage(appWin.contextMenuTarget)) {
+                        list.push({ id: "install", label: "Install", icon: "actions/open", bold: false });
+                    }
                     if (!inTrash && !appWin.contextMenuIsDir && hasBridge && bridge.isArchiveFile(appWin.contextMenuTarget)) {
                         list.push({ id: "extract", label: "Extract Here", icon: "actions/extract" });
                     }
@@ -188,6 +191,7 @@ Item {
                 bridge.selectItem(tgt);
                 appWin.openQuickLook(tgt);
                 break;
+            case "install": bridge.openAppInstaller(tgt); break;
             case "extract": bridge.extractArchive(tgt); break;
             case "cut":
                 if (ctxRoot.isMulti) bridge.cutSelected();

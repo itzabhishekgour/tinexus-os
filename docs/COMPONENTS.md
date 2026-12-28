@@ -42,6 +42,7 @@ All targets below reflect the actual CMake definitions and source directories in
 | Text Editor | `src/editor/` | `tinexus-edit` |
 | Image Viewer | `src/photos/` | `tinexus-photos` |
 | Calculator | `src/calc/` | `tinexus-calc` |
+| App Installer | `src/app-installer/` | `tinexus-app-installer` (`libarchive`, `squashfs-tools`; `.deb` via PackageKit `>= 1.3.4-3ubuntu1.1` + polkit, planned final phase) |
 
 ## Shared Libraries, SDK & Protocols (`Apache-2.0`)
 

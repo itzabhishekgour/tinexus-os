@@ -871,6 +871,9 @@ Window {
             if (!isMulti) {
                 list.push({ id: "open", label: desktopWin.contextMenuIsDir ? "Open in File Manager" : "Open", icon: "actions/open", shortcut: "Enter", bold: true });
                 if (!desktopWin.contextMenuIsDir) {
+                    if (hasBridge && bridge.isInstallablePackage(desktopWin.contextMenuTarget)) {
+                        list.push({ id: "install", label: "Install", icon: "actions/open" });
+                    }
                     list.push({ id: "openWith", label: "Open With...", icon: "actions/open-with" });
                 }
                 if (desktopWin.contextMenuIsDir) {
@@ -915,6 +918,7 @@ Window {
         case "terminalTarget": bridge.openInTerminal(desktopWin.contextMenuTarget); break;
         case "refresh": bridge.refresh(); break;
         case "open": bridge.openItem(desktopWin.contextMenuTarget, desktopWin.contextMenuIsDir); break;
+        case "install": bridge.openAppInstaller(desktopWin.contextMenuTarget); break;
         case "openWith": desktopWin.openOpenWithDialog(desktopWin.contextMenuTarget); break;
         case "cut": bridge.cutSelected(); break;
         case "copy": bridge.copySelected(); break;

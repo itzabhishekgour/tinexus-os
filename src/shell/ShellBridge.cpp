@@ -475,43 +475,7 @@ void ShellBridge::setWindowThumbnailProvider(WindowThumbnailProvider* provider) 
 }
 
 void ShellBridge::setupAppAndIconWatcher() {
-    QStringList dirs = {
-        QStringLiteral("/usr/share/icons/hicolor"),
-        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
-        QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
-        QStringLiteral("/usr/share/pixmaps"),
-    };
-    for (const auto& p : tinexus::common::desktop::standard_desktop_dirs()) {
-        dirs << QString::fromStdString(p.string());
-    }
-    const QString home = QDir::homePath();
-    if (!home.isEmpty()) {
-        QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-        dirs << (home + QStringLiteral("/.local/share/icons"))
-             << (home + QStringLiteral("/.local/share"));
-    }
-    const QStringList currentlyWatched = m_appWatcher.directories();
-    auto watchOrNearestParent = [&](const QString& rawPath) {
-        QString cur = QDir::cleanPath(rawPath);
-        for (int depth = 0; depth < 4 && !cur.isEmpty() && cur != QLatin1String("/"); ++depth) {
-            if (QFileInfo(cur).isDir()) {
-                if (!currentlyWatched.contains(cur)) {
-                    m_appWatcher.addPath(cur);
-                }
-                return;
-            }
-            const QString parent = QFileInfo(cur).absolutePath();
-            if (parent == cur) return;
-            cur = parent;
-        }
-    };
-    for (const auto& dir : dirs) {
-        watchOrNearestParent(dir);
-    }
+    tinexus::common::ui::AppIconProvider::populateDesktopAndIconWatcher(m_appWatcher);
 }
 
 void ShellBridge::onAppOrIconDirChanged() {

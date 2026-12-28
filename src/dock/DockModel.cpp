@@ -523,8 +523,13 @@ void DockModel::refreshDesktopEntriesAndIcons() {
                                          ? QStringLiteral("user-trash")
                                          : item.appId;
             item.iconUrl = resolveIconUrl(targetId, item.iconType, item.execCmd);
-            if (item.displayName.isEmpty() || item.displayName == item.appId) {
-                item.displayName = resolveDisplayName(item.appId, item.displayName);
+            if (item.kind != DockItemKind::TrashCan) {
+                if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(item.appId.toStdString());
+                    resolved && !resolved->name.empty()) {
+                    item.displayName = QString::fromStdString(resolved->name);
+                } else if (item.displayName.isEmpty() || item.displayName == item.appId) {
+                    item.displayName = resolveDisplayName(item.appId, item.displayName);
+                }
             }
         }
     };
@@ -778,8 +783,9 @@ void DockModel::onToplevelRemovedWithHandle(struct zwlr_foreign_toplevel_handle_
             if (trans.toplevels.at(i).handle == handle) {
                 trans.toplevels.removeAt(i);
                 if (trans.toplevels.isEmpty()) {
-                    // No more windows for this transient app: remove from dock
-                    const int row = findItemIndex(trans.appId);
+                    // No more windows for this transient app: copy appId BEFORE removeAt (avoid use-after-remove).
+                    const QString removedAppId = trans.appId;
+                    const int row = findItemIndex(removedAppId);
                     if (row >= 0) {
                         beginRemoveRows(QModelIndex(), row, row);
                         m_merged.removeAt(row);
@@ -787,7 +793,7 @@ void DockModel::onToplevelRemovedWithHandle(struct zwlr_foreign_toplevel_handle_
                         endRemoveRows();
                     }
                     tinexus::log::info("[DockModel] Transient app '{}' closed all windows — removed from dock",
-                                       trans.appId.toStdString());
+                                       removedAppId.toStdString());
                 } else {
                     recomputeItemState(trans);
                     const int row = findItemIndex(trans.appId);

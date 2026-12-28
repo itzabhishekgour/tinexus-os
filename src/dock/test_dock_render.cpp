@@ -258,6 +258,29 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     std::cout << "  [SUCCESS] Compositor disconnect cleared RestInTray safely." << std::endl;
+
+    // 7. Transient removal safety (no use-after-remove when removing non-last or last transient item)
+    auto* hInst = reinterpret_cast<struct zwlr_foreign_toplevel_handle_v1*>(0x2001);
+    auto* hCode = reinterpret_cast<struct zwlr_foreign_toplevel_handle_v1*>(0x2002);
+    dockModel.onToplevelAddedWithHandle(hInst, QStringLiteral("tinexus-app-installer"), QStringLiteral("App Installer"), true, false, false, false);
+    dockModel.onToplevelAddedWithHandle(hCode, QStringLiteral("code"), QStringLiteral("Visual Studio Code"), false, false, false, false);
+    dockModel.onToplevelRemovedWithHandle(hInst, QStringLiteral("tinexus-app-installer"));
+    auto hasApp = [&](const QString& id) {
+        for (int r = 0; r < dockModel.rowCount(); ++r) {
+            if (dockModel.data(dockModel.index(r, 0), tinexus::dock::DockRole::AppId).toString() == id) return true;
+        }
+        return false;
+    };
+    if (hasApp(QStringLiteral("tinexus-app-installer")) || !hasApp(QStringLiteral("code"))) {
+        std::cerr << "  [FAIL] Removing tinexus-app-installer affected sibling transient 'code'" << std::endl;
+        return 1;
+    }
+    dockModel.onToplevelRemovedWithHandle(hCode, QStringLiteral("code"));
+    if (hasApp(QStringLiteral("code"))) {
+        std::cerr << "  [FAIL] Closing last transient 'code' did not remove it" << std::endl;
+        return 1;
+    }
+    std::cout << "  [SUCCESS] Transient removal preserves siblings and safely removes last item." << std::endl;
     std::cout << "[Visual Test] All RestInTray tests PASSED!" << std::endl;
     return 0;
 }
