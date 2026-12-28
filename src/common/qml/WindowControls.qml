@@ -16,6 +16,11 @@ Row {
     property var targetWindow: (typeof window !== "undefined" ? window : (typeof rootWindow !== "undefined" ? rootWindow : root.Window.window))
     property bool showMaximize: true
     property bool showMinimize: true
+    property bool emitCloseSignal: false
+    property bool inactive: false
+    readonly property alias containsCloseHover: closeArea.containsMouse
+    signal closeRequested()
+    opacity: inactive ? 0.48 : 1.0
     property bool isDark: {
         if (typeof bridge !== "undefined" && bridge && bridge.darkMode !== undefined) return bridge.darkMode
         if (typeof monitorBridge !== "undefined" && monitorBridge && monitorBridge.darkMode !== undefined) return monitorBridge.darkMode
@@ -268,6 +273,10 @@ Row {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
+                if (root.emitCloseSignal) {
+                    root.closeRequested()
+                    return
+                }
                 var win = root.targetWindow ? root.targetWindow : root.Window.window
                 if (win) {
                     if (typeof win.close === "function") {

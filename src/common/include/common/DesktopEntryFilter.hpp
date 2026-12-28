@@ -147,6 +147,41 @@ inline std::string extract_exec_binary(std::string_view raw_exec) {
     return {};
 }
 
+// Extract the actual program path/name (preserving case & directory) from an Exec= line.
+// Handles quoted paths (e.g. "/opt/foo/bar" %u) and skips env / KEY=VAL prefixes.
+inline std::string extract_exec_executable(std::string_view raw_exec) {
+    size_t i = 0;
+    const size_t n = raw_exec.size();
+    while (i < n) {
+        while (i < n && std::isspace(static_cast<unsigned char>(raw_exec[i]))) ++i;
+        if (i >= n) break;
+
+        std::string tok;
+        if (raw_exec[i] == '"' || raw_exec[i] == '\'') {
+            const char q = raw_exec[i++];
+            while (i < n && raw_exec[i] != q) {
+                if (raw_exec[i] == '\\' && q == '"' && i + 1 < n) ++i;
+                tok.push_back(raw_exec[i++]);
+            }
+            if (i < n) ++i;
+        } else {
+            while (i < n && !std::isspace(static_cast<unsigned char>(raw_exec[i]))) {
+                if (raw_exec[i] == '\\' && i + 1 < n) ++i;
+                tok.push_back(raw_exec[i++]);
+            }
+        }
+        if (tok.empty()) continue;
+        const std::string low = to_lower(tok);
+        if (low == "env" || low == "/usr/bin/env" || low == "sudo" || low == "pkexec") {
+            continue;
+        }
+        if (tok.front() == '-') continue;
+        if (tok.find('=') != std::string::npos && tok.find('/') == std::string::npos) continue;
+        return tok;
+    }
+    return {};
+}
+
 inline bool is_executable_available(std::string_view raw_bin) {
     const std::string bin = trim(raw_bin);
     if (bin.empty()) return false;
@@ -258,6 +293,7 @@ struct ParsedDesktopEntry {
 
 struct DesktopFilterOptions {
     bool        check_try_exec{true};
+    bool        check_exec_exists{true};
     bool        allow_no_display{false};
     bool        apply_blocklist{true};
     bool        require_exec{true};
@@ -369,6 +405,12 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
     if (opts.check_try_exec && !entry.try_exec.empty() && !is_executable_available(entry.try_exec)) {
         return std::nullopt;
     }
+    if (opts.check_exec_exists && !entry.raw_exec.empty()) {
+        const std::string exec_prog = extract_exec_executable(entry.raw_exec);
+        if (!exec_prog.empty() && !is_executable_available(exec_prog)) {
+            return std::nullopt;
+        }
+    }
     if (opts.apply_blocklist && is_blocked_desktop_entry(entry.desktop_file_name, entry.name, entry.exec)) {
         return std::nullopt;
     }
@@ -378,16 +420,33 @@ inline std::optional<ParsedDesktopEntry> parse_desktop_entry(
 
 inline std::vector<std::filesystem::path> standard_desktop_dirs() {
     std::vector<std::filesystem::path> dirs;
+    auto push_unique = [&](const std::filesystem::path& p) {
+        if (p.empty()) return;
+        for (const auto& existing : dirs) {
+            if (existing == p) return;
+        }
+        dirs.push_back(p);
+    };
     if (const char* xdg_home = std::getenv("XDG_DATA_HOME"); xdg_home && *xdg_home) {
-        dirs.emplace_back(std::filesystem::path(xdg_home) / "applications");
-        dirs.emplace_back(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
+        push_unique(std::filesystem::path(xdg_home) / "applications");
+        push_unique(std::filesystem::path(xdg_home) / "flatpak/exports/share/applications");
     } else if (const char* home = std::getenv("HOME"); home && *home) {
-        dirs.emplace_back(std::filesystem::path(home) / ".local/share/applications");
-        dirs.emplace_back(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
+        push_unique(std::filesystem::path(home) / ".local/share/applications");
+        push_unique(std::filesystem::path(home) / ".local/share/flatpak/exports/share/applications");
     }
-    dirs.emplace_back("/var/lib/flatpak/exports/share/applications");
-    dirs.emplace_back("/usr/local/share/applications");
-    dirs.emplace_back("/usr/share/applications");
+    if (const char* xdg_dirs = std::getenv("XDG_DATA_DIRS"); xdg_dirs && *xdg_dirs) {
+        std::stringstream ss(xdg_dirs);
+        std::string item;
+        while (std::getline(ss, item, ':')) {
+            if (!item.empty()) {
+                push_unique(std::filesystem::path(item) / "applications");
+            }
+        }
+    }
+    push_unique("/var/lib/flatpak/exports/share/applications");
+    push_unique("/var/lib/snapd/desktop/applications");
+    push_unique("/usr/local/share/applications");
+    push_unique("/usr/share/applications");
     return dirs;
 }
 

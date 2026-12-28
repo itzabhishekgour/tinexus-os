@@ -81,10 +81,12 @@ Window {
         property real alignFallbackX: 8
         property alias sourceComponent: loader.sourceComponent
         property bool animatingVisible: open || (fadeOpacity > 0.005)
+        property bool _maskSyncedAboveThreshold: false
         property real fadeOpacity: 0.0
         property real animScale: 0.97
         property real animOffsetY: -6.0
         readonly property real cardPad: (loader.item && loader.item.shadowPad !== undefined) ? loader.item.shadowPad : 0
+        function preheat() { if (!loader.active) loader.active = true; }
 
         function updateAlignedX() {
             if (!alignTrigger) return;
@@ -168,12 +170,21 @@ Window {
             }
             onFinished: {
                 if (!host.open) {
-                    loader.active = false;
+                    if (!host.keepPreheated) {
+                        loader.active = false;
+                    }
                     host.scheduleGeometrySync();
                 }
             }
         }
 
+        onFadeOpacityChanged: {
+            const above = fadeOpacity > 0.005;
+            if (above !== _maskSyncedAboveThreshold) {
+                _maskSyncedAboveThreshold = above;
+                host.scheduleGeometrySync();
+            }
+        }
         onAnimatingVisibleChanged: host.scheduleGeometrySync()
         onXChanged: host.scheduleGeometrySync()
         onYChanged: host.scheduleGeometrySync()
@@ -192,10 +203,11 @@ Window {
                 closeAnim.stop();
                 loader.active = true;
                 host.updateAlignedX();
+                openAnim.restart();
+                host.scheduleGeometrySync();
                 Qt.callLater(function() {
                     if (host.open) {
                         host.updateAlignedX();
-                        openAnim.restart();
                         host.scheduleGeometrySync();
                     }
                 });
@@ -207,11 +219,14 @@ Window {
                     fadeOpacity = 0.0;
                     animScale = 0.97;
                     animOffsetY = -6.0;
-                    loader.active = false;
+                    if (!keepPreheated) {
+                        loader.active = false;
+                    }
                     host.scheduleGeometrySync();
                 }
             }
         }
+        property bool keepPreheated: false
 
         Connections {
             target: loader.item
@@ -733,10 +748,19 @@ Window {
             }
         }
 
-        // ── Power Confirmation Modal (JellyFluid v1 L3) ─────────────
+        // ── Power Confirmation Modal (JellyFluid v1 L3, pre-warmed for instant first open) ─
+        Timer {
+            id: powerDialogPreheatTimer
+            interval: 650
+            repeat: false
+            running: true
+            onTriggered: powerDialogHost.preheat()
+        }
+
         FlyoutHost {
             id: powerDialogHost
             delegateMotionToContent: true
+            keepPreheated: true
             readonly property real pad: 120
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60 - pad

@@ -231,7 +231,7 @@ Rectangle {
                         SparklineGraph {
                             visible: !sidebarRoot.compactMode
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 20
+                            Layout.preferredHeight: 26
                             series: monitorBridge.cpuHistory
                             maxValue: 100.0
                             strokeColor: appWin.cpuSeriesColor
@@ -267,7 +267,7 @@ Rectangle {
                 // Memory Sidebar Item
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : 68
+                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : 76
                     radius: 9
                     readonly property bool selected: appWin.activeTab === 1 && appWin.perfSection === "memory"
                     color: selected ? appWin.acc.selected_tint : (memItemMa.containsMouse ? appWin.pal.hoverFill : "transparent")
@@ -313,7 +313,7 @@ Rectangle {
                         SparklineGraph {
                             visible: !sidebarRoot.compactMode
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 20
+                            Layout.preferredHeight: 26
                             series: monitorBridge.memHistory
                             maxValue: 100.0
                             strokeColor: appWin.memSeriesColor
@@ -348,7 +348,7 @@ Rectangle {
                 // Disk Sidebar Item
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : (diskSubTxt.visible ? 68 : 54)
+                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : (diskSubTxt.visible ? 76 : 62)
                     radius: 9
                     readonly property bool selected: appWin.activeTab === 1 && appWin.perfSection === "disk"
                     color: selected ? appWin.acc.selected_tint : (diskItemMa.containsMouse ? appWin.pal.hoverFill : "transparent")
@@ -395,7 +395,7 @@ Rectangle {
                         SparklineGraph {
                             visible: !sidebarRoot.compactMode
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 20
+                            Layout.preferredHeight: 26
                             series: monitorBridge.diskReadHistory
                             secondarySeries: monitorBridge.diskWriteHistory
                             maxValue: sidebarRoot.computePeak(monitorBridge.diskReadHistory, monitorBridge.diskWriteHistory, 64.0)
@@ -433,7 +433,7 @@ Rectangle {
                 // Network Sidebar Item
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : 68
+                    Layout.preferredHeight: sidebarRoot.compactMode ? 36 : 76
                     radius: 9
                     readonly property bool selected: appWin.activeTab === 1 && appWin.perfSection === "network"
                     color: selected ? appWin.acc.selected_tint : (netItemMa.containsMouse ? appWin.pal.hoverFill : "transparent")
@@ -480,7 +480,7 @@ Rectangle {
                         SparklineGraph {
                             visible: !sidebarRoot.compactMode
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 20
+                            Layout.preferredHeight: 26
                             series: monitorBridge.netRxHistory
                             secondarySeries: monitorBridge.netTxHistory
                             maxValue: sidebarRoot.computePeak(monitorBridge.netRxHistory, monitorBridge.netTxHistory, 64.0)

@@ -131,12 +131,15 @@ public:
         float    sdf_rect_w{0.0f};
         float    sdf_rect_h{0.0f};
         float    corner_radius{0.0f};
+        float    top_corner_radius{-1.0f}; // < 0 means match corner_radius; 0 = square top seam
         float    opacity{1.0f};
         float    src_w{0.0f}; // Source buffer/region width for adaptive downscale filter
         float    src_h{0.0f}; // Source buffer/region height for adaptive downscale filter
         bool     high_quality_filter{true};
         bool     force_opaque{false};
         bool     invert_y{false};
+        bool     is_solid_color{false};
+        float    solid_color[4]{0.0f, 0.0f, 0.0f, 1.0f}; // Premultiplied RGBA
     };
 
     // Runtime check for software GL rasterizers (llvmpipe, softpipe, swrast, swiftshader)

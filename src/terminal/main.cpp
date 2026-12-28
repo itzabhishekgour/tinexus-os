@@ -21,10 +21,14 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("tinexus-terminal"));
     app.setDesktopFileName(QStringLiteral("tinexus-terminal"));
 
-    // Parse --working-directory <path> or --working-directory=<path>
+    // Parse --working-directory and -e <program> [args...] (explicit argv, never via /bin/sh)
     const QStringList args = QCoreApplication::arguments();
     for (int i = 1; i < args.size(); ++i) {
         const QString& arg = args.at(i);
+        if (arg == QStringLiteral("-e") && i + 1 < args.size()) {
+            TerminalBridge::setInitialExecCommand(args.mid(i + 1));
+            break;
+        }
         QString candidate;
         if (arg == QStringLiteral("--working-directory") && i + 1 < args.size()) {
             candidate = args.at(++i);

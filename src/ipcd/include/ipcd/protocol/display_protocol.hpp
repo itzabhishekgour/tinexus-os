@@ -43,7 +43,7 @@ enum class DisplayMessageType : uint16_t {
     DISPLAY_IDENTIFY_STATE     = 0x0092, // comp -> shell: broadcast output identify badges
     SHELL_BLUR_REGION          = 0x0093, // client -> comp: per-namespace exact rounded blur rect list
     SHELL_CLIENT_DISCONNECTED  = 0x0094, // ipcd -> comp: shell/inhibitor client disconnected; reset owned state
-    FOCUS_WINDOW_REQUEST       = 0x0095, // shell -> comp: switch workspace, restore, and focus window_id
+    FOCUS_WINDOW_REQUEST       = 0x0095, // shell -> comp: switch workspace, unminimize, and focus window_id
     POWER_ACTION_REQUEST       = 0x0096, // launcher/session -> shell: shared graceful power action entry point
 
     DISPLAY_MSG_FIRST          = DISPLAY_SET_CONFIG,
@@ -351,6 +351,9 @@ struct __attribute__((packed)) WorkspaceSwitchPayload {
 
 static_assert(sizeof(WorkspaceSwitchPayload) == 4, "WorkspaceSwitchPayload size mismatch");
 
+inline constexpr uint8_t kWsWinFlagMaximized = 1u << 0;
+inline constexpr uint8_t kWsWinFlagHasSsd    = 1u << 1;
+
 struct __attribute__((packed)) WorkspaceWindowEntry {
     uint64_t window_id;
     uint32_t workspace_id;
@@ -362,7 +365,7 @@ struct __attribute__((packed)) WorkspaceWindowEntry {
     uint8_t  is_focused;
     uint8_t  is_minimized;
     uint8_t  is_fullscreen;
-    uint8_t  reserved;
+    uint8_t  reserved; // bitmask of kWsWinFlag*
     char     app_id[48];
     char     title[64];
 };

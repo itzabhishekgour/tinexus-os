@@ -8,6 +8,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Effects
+import QtQuick.Shapes
 import "../../common/qml"
 
 Item {
@@ -28,6 +29,8 @@ Item {
     property bool dragMorphActive: false
     property bool exiting: false
     property bool stageNavActive: false
+    property int spacesRev: 0
+    property bool diagLoggedForOpen: false
     signal exitCompleted()
     readonly property real dockSlideProgress: Math.max(0.0, Math.min(1.0, (enterProgress - 0.08) / 0.92))
 
@@ -295,6 +298,7 @@ Item {
         appsFlickable.contentX = 0;
         exiting = false;
         stageNavActive = false;
+        diagLoggedForOpen = false;
         stageExitAnim.stop();
         enterProgress = 0.0;
         bgEnterOpacity = 0.0;
@@ -306,6 +310,7 @@ Item {
 
     onCurrentWorkspaceIdChanged: syncStageToWorkspace()
     onWorkspaceCardsChanged: {
+        spacesRev += 1;
         if (workspaceCards.length === 0) {
             stageIndex = 0;
         } else if (stageIndex >= workspaceCards.length) {
@@ -347,11 +352,11 @@ Item {
         target: typeof bridge !== "undefined" ? bridge : null
         function onFlyoutStateChanged() {
             if (!bridge.appGridOpen && !root.exiting) {
+                root.activeFolder = null;
+                root.cancelDrag();
                 if (root.enterProgress > 0.005 || stageEnterAnim.running) {
                     root.exiting = true;
                     stageEnterAnim.stop();
-                    root.activeFolder = null;
-                    root.cancelDrag();
                     stageExitAnim.restart();
                 } else if (root.bgEnterOpacity > 0.005 || stageExitAnim.running) {
                     root.bgEnterOpacity = 0.0;
@@ -512,82 +517,253 @@ Item {
         }
     }
 
-    // Live preview hole punch mask (when Design (b) GPU textures render under ov_scene)
+    // Live preview hole cutout geometry (zero-shader scanline decomposition so overviewBg
+    // is literally never painted over any live preview on any GPU, driver, or scale factor)
     readonly property bool liveGpuPreviewOn: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive === true)
+    readonly property color overviewScrimBaseColor: root.isDark
+        ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
+        : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
 
-    Item {
-        id: overviewHoleMask
-        anchors.fill: parent
-        visible: false
-        layer.enabled: root.liveGpuPreviewOn
-        layer.smooth: true
+    function computeOverviewHoleRects() {
+        var holes = [];
+        if (!root.liveGpuPreviewOn || root.width <= 0 || root.height <= 0) {
+            return holes;
+        }
+        var cards = root.workspaceCards || [];
+        var cnt = Math.min(cards.length, spacesRepeater.count);
+        for (var i = 0; i < cnt; ++i) {
+            var cItem = spacesRepeater.itemAt(i);
+            var cData = cards[i];
+            if (!cItem || !cItem.visible || !cData) continue;
+            var wins = cData.windows || [];
+            if (wins.length === 0) continue;
 
-        Repeater {
-            model: root.liveGpuPreviewOn ? root.workspaceCards.length : 0
-            delegate: Item {
-                id: maskCardRef
-                required property int index
-                readonly property var cardItem: (index < spacesRepeater.count) ? spacesRepeater.itemAt(index) : null
-                readonly property var cardData: (index >= 0 && index < root.workspaceCards.length) ? root.workspaceCards[index] : null
-                readonly property var wins: (cardData && cardData.windows) ? cardData.windows : []
-                visible: !!cardItem && cardItem.visible
+            var pad = stageHost.previewPad;
+            var cw = Math.max(1, cItem.width - 2 * pad);
+            var ch = Math.max(1, stageHost.cardH - 2 * pad);
+            var hRatio = (cData.spreadHeightRatio > 1.0) ? cData.spreadHeightRatio : 1.0;
+            var contentH = Math.round(ch * hRatio);
+            var cScale = cItem.scale;
+            var cCx = contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5;
+            var cCy = contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5;
+            var viewTop = contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 6 + pad;
+            var viewBot = viewTop + ch;
+            var cardLeft = contentArea.x + stageHost.x + cItem.x + pad;
+            var scrollY = (cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0;
 
-                Repeater {
-                    model: maskCardRef.wins
-                    delegate: Rectangle {
-                        required property var modelData
-                        readonly property bool isMin: modelData.isMinimized === true
-                        readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                        readonly property var cItem: maskCardRef.cardItem
-                        visible: !isMin && !isDrag && !!cItem && !!modelData.windowId
-                        color: "#FFFFFF"
-                        radius: 8
-                        readonly property real cw: cItem ? (cItem.width - 12) : 1
-                        readonly property real ch: cItem ? (stageHost.cardH - 12) : 1
-                        readonly property real cScale: cItem ? cItem.scale : 1.0
-                        readonly property real cCx: cItem ? (contentArea.x + stageHost.x + cItem.x + cItem.width * 0.5) : 0
-                        readonly property real cCy: cItem ? (contentArea.y + stageHost.y + cItem.y + cItem.height * 0.5) : 0
-                        readonly property real hRatio: (maskCardRef.cardData && maskCardRef.cardData.spreadHeightRatio > 1.0)
-                                                       ? maskCardRef.cardData.spreadHeightRatio : 1.0
-                        readonly property real viewTop: cItem ? (contentArea.y + stageHost.y + cItem.y + stageHost.headerBandH + 12) : 0
-                        readonly property real viewBot: viewTop + ch
-                        readonly property real rawWinW: Math.max(48, (modelData.normW || 0.44) * cw)
-                        readonly property real rawWinH: Math.max(40, (modelData.normH || 0.50) * ch * hRatio)
-                        readonly property real titleH: Math.min(22, Math.max(14, Math.round(rawWinH * 0.13)))
-                        readonly property real rawX: cItem ? (contentArea.x + stageHost.x + cItem.x + 6 + (modelData.normX || 0.04) * cw) : 0
-                        readonly property real scrollY: (cItem && cItem.spreadScrollY !== undefined) ? cItem.spreadScrollY : 0
-                        readonly property real rawY: viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + titleH + 2
-                        readonly property real cy0: Math.max(viewTop, rawY)
-                        readonly property real cy1: Math.min(viewBot, viewTop + (modelData.normY || 0.06) * ch * hRatio - scrollY + rawWinH - 2)
-                        readonly property real ux: rawX + 2
-                        readonly property real uw: Math.max(8, rawWinW - 4)
-                        readonly property real uh: Math.max(0, cy1 - cy0)
-                        x: Math.round(cCx + (ux - cCx) * cScale)
-                        y: Math.round(cCy + (cy0 - cCy) * cScale)
-                        width: Math.max(0, Math.round(uw * cScale))
-                        height: Math.max(0, Math.round(uh * cScale))
-                        opacity: cItem ? cItem.opacity : 1.0
-                    }
+            for (var j = 0; j < wins.length; ++j) {
+                var w = wins[j];
+                if (!w || !w.windowId || w.isMinimized === true) continue;
+
+                var winX = Math.round((w.normX || 0.04) * cw);
+                var winY = Math.round((w.normY || 0.06) * contentH);
+                var winW = Math.max(48, Math.round((w.normW || 0.44) * cw));
+                var winH = Math.max(40, Math.round((w.normH || 0.50) * contentH));
+                var bInset = (w.borderW !== undefined) ? w.borderW : ((w.isFocused === true) ? 2 : 1);
+                var fullTitleH = (w.titleBarH !== undefined) ? w.titleBarH : Math.min(26, Math.max(22, Math.round(winH * 0.13)));
+
+                var ux = cardLeft + winX + bInset;
+                var uw = Math.max(0, winW - 2 * bInset);
+                var rawY0 = viewTop + winY - scrollY + fullTitleH;
+                var rawY1 = viewTop + winY - scrollY + winH - bInset;
+                var cy0 = Math.max(viewTop, rawY0);
+                var cy1 = Math.min(viewBot, rawY1);
+                if (uw <= 1 || cy1 <= cy0 + 1) continue;
+
+                var sx0 = cCx + (ux - cCx) * cScale;
+                var sy0 = cCy + (cy0 - cCy) * cScale;
+                var sw = uw * cScale;
+                var sh = (cy1 - cy0) * cScale;
+                var rBot = Math.max(0, 10 - bInset) * cScale;
+                holes.push({
+                    wid: String(w.windowId),
+                    x: sx0,
+                    y: sy0,
+                    w: sw,
+                    h: sh,
+                    rTop: 0.0,
+                    rBot: rBot,
+                    r: rBot
+                });
+            }
+        }
+        return holes;
+    }
+
+    function buildScrimSvgPath(totalW, totalH, holes) {
+        if (totalW <= 0 || totalH <= 0) return "";
+        var clamped = [];
+        for (var i = 0; i < holes.length; ++i) {
+            var h = holes[i];
+            var x0 = Math.max(0, h.x);
+            var y0 = Math.max(0, h.y);
+            var x1 = Math.min(totalW, h.x + h.w);
+            var y1 = Math.min(totalH, h.y + h.h);
+            if (x1 - x0 <= 0.5 || y1 - y0 <= 0.5) continue;
+            var maxR = Math.min(h.w, h.h) * 0.5;
+            var rTop = Math.max(0, Math.min((h.rTop !== undefined ? h.rTop : (h.r || 0)), maxR));
+            var rBot = Math.max(0, Math.min((h.rBot !== undefined ? h.rBot : (h.r || 0)), maxR));
+            clamped.push({
+                ox0: h.x, oy0: h.y, ox1: h.x + h.w, oy1: h.y + h.h,
+                x0: x0, y0: y0, x1: x1, y1: y1, rTop: rTop, rBot: rBot
+            });
+        }
+        if (clamped.length === 0) {
+            return "M0 0L" + totalW + " 0L" + totalW + " " + totalH + "L0 " + totalH + "Z";
+        }
+
+        // Collect horizontal scanline breakpoints (extra angular slices on rounded corner caps)
+        var ys = [0, totalH];
+        var segs = 6;
+        for (var k = 0; k < clamped.length; ++k) {
+            var c = clamped[k];
+            ys.push(c.y0);
+            ys.push(c.y1);
+            if (c.rTop > 0.5) {
+                for (var st = 1; st < segs; ++st) {
+                    var angT = (Math.PI * 0.5) * (st / segs);
+                    var ty = c.oy0 + c.rTop * (1.0 - Math.cos(angT));
+                    if (ty > c.y0 + 0.1 && ty < c.y1 - 0.1) ys.push(ty);
+                }
+            }
+            if (c.rBot > 0.5) {
+                for (var sb = 1; sb < segs; ++sb) {
+                    var angB = (Math.PI * 0.5) * (sb / segs);
+                    var by = c.oy1 - c.rBot * (1.0 - Math.cos(angB));
+                    if (by > c.y0 + 0.1 && by < c.y1 - 0.1) ys.push(by);
                 }
             }
         }
+        ys.sort(function(a, b) { return a - b; });
+
+        var uniqY = [ys[0]];
+        for (var yi = 1; yi < ys.length; ++yi) {
+            if (ys[yi] - uniqY[uniqY.length - 1] > 0.1) uniqY.push(ys[yi]);
+        }
+
+        var parts = [];
+        for (var si = 0; si + 1 < uniqY.length; ++si) {
+            var sy0 = uniqY[si];
+            var sy1 = uniqY[si + 1];
+            var ym = 0.5 * (sy0 + sy1);
+            var excl = [];
+
+            for (var hi = 0; hi < clamped.length; ++hi) {
+                var hc = clamped[hi];
+                if (ym <= hc.oy0 || ym >= hc.oy1) continue;
+                var inset = 0;
+                if (hc.rTop > 0.5 && ym < hc.oy0 + hc.rTop) {
+                    var dyT = (hc.oy0 + hc.rTop) - ym;
+                    inset = Math.max(0, hc.rTop - Math.sqrt(Math.max(0, hc.rTop * hc.rTop - dyT * dyT)));
+                } else if (hc.rBot > 0.5 && ym > hc.oy1 - hc.rBot) {
+                    var dyB = ym - (hc.oy1 - hc.rBot);
+                    inset = Math.max(0, hc.rBot - Math.sqrt(Math.max(0, hc.rBot * hc.rBot - dyB * dyB)));
+                }
+                var ex0 = Math.max(0, hc.ox0 + inset);
+                var ex1 = Math.min(totalW, hc.ox1 - inset);
+                if (ex1 > ex0 + 0.1) excl.push([ex0, ex1]);
+            }
+
+            if (excl.length === 0) {
+                parts.push("M0 " + sy0.toFixed(2) + "L" + totalW.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy1.toFixed(2) + "L0 " + sy1.toFixed(2) + "Z");
+                continue;
+            }
+
+            excl.sort(function(a, b) { return a[0] - b[0]; });
+            var cur = 0;
+            for (var ei = 0; ei < excl.length; ++ei) {
+                var a0 = excl[ei][0];
+                var a1 = excl[ei][1];
+                if (a0 > cur + 0.1) {
+                    parts.push("M" + cur.toFixed(2) + " " + sy0.toFixed(2) +
+                               "L" + a0.toFixed(2) + " " + sy0.toFixed(2) +
+                               "L" + a0.toFixed(2) + " " + sy1.toFixed(2) +
+                               "L" + cur.toFixed(2) + " " + sy1.toFixed(2) + "Z");
+                }
+                if (a1 > cur) cur = a1;
+            }
+            if (cur < totalW - 0.1) {
+                parts.push("M" + cur.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy0.toFixed(2) +
+                           "L" + totalW.toFixed(2) + " " + sy1.toFixed(2) +
+                           "L" + cur.toFixed(2) + " " + sy1.toFixed(2) + "Z");
+            }
+        }
+        return parts.join("");
     }
 
-    // Full-screen plain blur scrim (punches alpha=0 holes where live GPU previews sit underneath)
-    Rectangle {
+    function logOverviewMaskDiag() {
+        var holes = root.computeOverviewHoleRects();
+        var dpr = (root.Window.window && root.Window.window.devicePixelRatio) ? root.Window.window.devicePixelRatio : 1.0;
+        console.log("[OverviewMaskDiag] qml liveGpu=" + root.liveGpuPreviewOn +
+                    " size=" + root.width + "x" + root.height +
+                    " dpr=" + dpr.toFixed(2) +
+                    " cards=" + spacesRepeater.count +
+                    " holes=" + holes.length +
+                    " bgAlpha=" + (root.overviewScrimBaseColor.a * root.bgEnterOpacity).toFixed(3));
+        for (var i = 0; i < holes.length && i < 12; ++i) {
+            var h = holes[i];
+            console.log("[OverviewMaskDiag]   hole[" + i + "] wid=" + h.wid +
+                        " rect=(" + h.x.toFixed(1) + "," + h.y.toFixed(1) + " " +
+                        h.w.toFixed(1) + "x" + h.h.toFixed(1) + ") r=" + h.r.toFixed(1));
+        }
+    }
+
+    onEnterProgressChanged: {
+        if (enterProgress >= 0.999 && !exiting && !diagLoggedForOpen && visible) {
+            diagLoggedForOpen = true;
+            Qt.callLater(root.logOverviewMaskDiag);
+        }
+    }
+
+    // Full-screen plain blur scrim built from disjoint solid triangles excluding live preview holes
+    Shape {
         id: overviewBg
+        objectName: "overviewBgScrim"
         anchors.fill: parent
-        color: root.isDark
-            ? Qt.rgba(26 / 255.0, 25 / 255.0, 23 / 255.0, 0.56)
-            : Qt.rgba(244 / 255.0, 243 / 255.0, 239 / 255.0, 0.62)
-        opacity: root.bgEnterOpacity
-        layer.enabled: root.liveGpuPreviewOn
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskInverted: true
-            maskSource: overviewHoleMask
-            maskThresholdMin: 0.2
-            maskSpreadAtMin: 0.15
+        preferredRendererType: Shape.GeometryRenderer
+        visible: root.bgEnterOpacity > 0.005
+
+        readonly property int _animDeps: root.spacesRev + (root.liveGpuPreviewOn ? 1000 : 0) +
+                                         (root.dragKind === "window" ? 100 : 0)
+        readonly property string _scrollDeps: {
+            var _ = _animDeps;
+            var s = "";
+            for (var i = 0; i < spacesRepeater.count; ++i) {
+                var c = spacesRepeater.itemAt(i);
+                if (c) s += Math.round(c.spreadScrollY || 0) + ":" + (c.scale || 1).toFixed(3) + ":" + Math.round(c.x || 0) + ",";
+            }
+            return s;
+        }
+        readonly property var cutoutHoles: {
+            var _dep1 = root.spacesRev;
+            var _dep2 = root.liveGpuPreviewOn;
+            var _dep3 = root.enterProgress;
+            var _dep4 = stageHost.animStageIndex;
+            var _dep5 = root.width;
+            var _dep6 = root.height;
+            var _dep7 = root.dragWindowId;
+            var _dep8 = root.dragKind;
+            var _dep9 = _scrollDeps;
+            var _dep10 = root.workspaceCards;
+            if (!_dep2) return [];
+            return root.computeOverviewHoleRects();
+        }
+        readonly property string cutoutSvg: root.buildScrimSvgPath(width, height, cutoutHoles)
+
+        ShapePath {
+            strokeWidth: -1
+            strokeColor: "transparent"
+            fillRule: ShapePath.WindingFill
+            fillColor: Qt.rgba(root.overviewScrimBaseColor.r,
+                               root.overviewScrimBaseColor.g,
+                               root.overviewScrimBaseColor.b,
+                               root.overviewScrimBaseColor.a * root.bgEnterOpacity)
+
+            PathSvg {
+                path: overviewBg.cutoutSvg
+            }
         }
     }
 
@@ -613,7 +789,9 @@ Item {
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
-            if (root.folderOpen) {
+            if (root.dragKind.length > 0) {
+                root.cancelDrag();
+            } else if (root.folderOpen) {
                 root.activeFolder = null;
                 searchInput.forceActiveFocus();
             } else if (root.searchText.length > 0) {
@@ -684,6 +862,7 @@ Item {
             }
 
             readonly property int headerBandH: 26
+            readonly property int previewPad: 6
             readonly property int cardMaxW: Math.round(width * 0.64)
             readonly property int cardMaxH: Math.max(48, height - headerBandH - 22)
             readonly property int cardW: Math.min(cardMaxW, Math.round(cardMaxH * 1.6))
@@ -691,6 +870,17 @@ Item {
             readonly property int cardStride: Math.round(cardW * 0.94)
             readonly property real fullScreenCardScale: (cardW > 0 && cardH > 0)
                                                         ? Math.max(root.width / cardW, root.height / cardH) : 1.75
+
+            function pushCardMetrics() {
+                if (typeof bridge !== "undefined" && bridge &&
+                    typeof bridge.setOverviewCardMetrics === "function" &&
+                    cardW > 160 && cardH > 100) {
+                    bridge.setOverviewCardMetrics(cardW - 2 * previewPad, cardH - 2 * previewPad);
+                }
+            }
+            onCardWChanged: pushCardMetrics()
+            onCardHChanged: pushCardMetrics()
+            Component.onCompleted: pushCardMetrics()
 
             // Horizontal wheel / trackpad swipe switches workspaces in carousel
             MouseArea {
@@ -720,6 +910,9 @@ Item {
             Repeater {
                 id: spacesRepeater
                 model: root.workspaceCards.length
+                onItemAdded: root.spacesRev += 1
+                onItemRemoved: root.spacesRev += 1
+                onCountChanged: root.spacesRev += 1
 
                 delegate: Item {
                     id: spaceCard
@@ -814,7 +1007,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(implicitWidth, stageHost.cardW - 96)
                                 text: spaceCard.stageTitle
-                                color: spaceCard.isCentered ? root.pal.textPrimary : root.pal.textSecondary
+                                color: spaceCard.isCentered ? root.pal.textPrimary : root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 13
                                 font.weight: spaceCard.isCentered ? Font.DemiBold : Font.Medium
@@ -839,7 +1032,7 @@ Item {
                                 text: spaceCard.isFullscreenSpace
                                       ? "Fullscreen"
                                       : (spaceCard.wsWindows.length + (spaceCard.wsWindows.length === 1 ? " window" : " windows"))
-                                color: root.pal.textSecondary
+                                color: root.pal.glassTextSecondary
                                 font.family: "Inter"
                                 font.pixelSize: 10
                                 font.weight: Font.Medium
@@ -858,91 +1051,132 @@ Item {
                         radius: (spaceCard.isCentered && !root.exiting)
                                 ? Math.round(16 * Math.min(1.0, root.enterProgress * 1.35))
                                 : 16
+                        readonly property int borderW: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
+                                                       : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
+                        readonly property color borderColor: spaceCard.dropValid
+                                                             ? root.acc.primary
+                                                             : (spaceCard.isCurrent
+                                                                ? root.acc.primary
+                                                                : (cardMouse.containsMouse ? root.pal.glassTextSecondary : root.pal.borderHairline))
+                        // Single source of truth: wallpaper, outer rounded mask, hole mask, and drop overlay
+                        // all fill strictly to the inner edge of the card border with innerRadius = radius - borderW.
+                        readonly property real cardInset: borderW
+                        readonly property real innerRadius: Math.max(0, radius - cardInset)
                         color: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0)
                                ? "transparent"
                                : (root.isDark ? Qt.rgba(30/255, 31/255, 36/255, 0.90) : Qt.rgba(232/255, 234/255, 240/255, 0.92))
-                        border.color: spaceCard.dropValid
-                                      ? root.acc.primary
-                                      : (spaceCard.isCurrent
-                                         ? root.acc.primary
-                                         : (cardMouse.containsMouse ? root.pal.textSecondary : root.pal.borderHairline))
-                        border.width: (!root.exiting && spaceCard.isCentered && root.enterProgress < 0.25) ? 0
-                                      : ((spaceCard.dropValid || spaceCard.isCurrent) ? 2 : 1)
+                        border.width: 0
 
-                        // Per-card hole mask so desktop wallpaper stays visible outside live preview slots
+                        // Rounded inner-corner mask sized identically to thumbBackdropOuter
+                        Item {
+                            id: cardOuterMask
+                            anchors.fill: thumbBackdropOuter
+                            visible: false
+                            layer.enabled: thumbFrame.innerRadius > 0
+                            layer.smooth: true
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: thumbFrame.innerRadius
+                                color: "#FFFFFF"
+                            }
+                        }
+
+                        // Per-card hole mask sized identically to thumbBackdropOuter so MultiEffect UVs align 1:1
                         Item {
                             id: cardHoleMask
-                            anchors.fill: parent
-                            anchors.margins: thumbBackdropGroup.anchors.margins
+                            anchors.fill: thumbBackdropOuter
                             visible: false
                             layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
                             layer.smooth: true
+
+                            readonly property real padDelta: stageHost.previewPad - thumbFrame.cardInset
 
                             Repeater {
                                 model: (root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0) ? spaceCard.wsWindows : []
                                 delegate: Rectangle {
                                     required property var modelData
                                     readonly property bool isMin: modelData.isMinimized === true
-                                    readonly property bool isDrag: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                                    visible: !isMin && !isDrag && !!modelData.windowId
+                                    readonly property real bInset: (modelData.borderW !== undefined) ? modelData.borderW : ((modelData.isFocused === true) ? 2 : 1)
+                                    readonly property real rawW: Math.max(48, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth))
+                                    readonly property real rawH: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
+                                    readonly property real titleH: (modelData.titleBarH !== undefined) ? modelData.titleBarH : Math.min(26, Math.max(22, Math.round(rawH * 0.13)))
+                                    readonly property real relTop: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + titleH
+                                    readonly property real relBot: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight) - spreadFlick.contentY + rawH - bInset
+                                    readonly property real cy0: Math.max(0, relTop)
+                                    readonly property real cy1: Math.min(spreadFlick.height, relBot)
+                                    visible: !isMin && !!modelData.windowId && cy1 > cy0
                                     color: "#FFFFFF"
-                                    radius: 8
-                                    x: Math.round(6 + (modelData.normX || 0.04) * spreadFlick.contentWidth + 2)
-                                    y: Math.round(6 + (modelData.normY || 0.06) * spreadFlick.contentHeight - spreadFlick.contentY +
-                                                  Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) + 2)
-                                    width: Math.max(12, Math.round((modelData.normW || 0.44) * spreadFlick.contentWidth) - 4)
-                                    height: Math.max(12, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight) -
-                                                       Math.min(22, Math.max(14, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight * 0.13))) - 4)
+                                    topLeftRadius: 0
+                                    topRightRadius: 0
+                                    bottomLeftRadius: Math.max(0, 10 - bInset)
+                                    bottomRightRadius: Math.max(0, 10 - bInset)
+                                    x: Math.round(cardHoleMask.padDelta + (modelData.normX || 0.04) * spreadFlick.contentWidth + bInset)
+                                    y: Math.round(cardHoleMask.padDelta + cy0)
+                                    width: Math.max(8, rawW - 2 * bInset)
+                                    height: Math.max(0, Math.round(cy1 - cy0))
                                 }
                             }
                         }
 
-                        // Theme-aware Live Wallpaper Backdrop (punches alpha=0 holes for live preview windows)
+                        // Outer wrapper rounds wallpaper corners to exact innerRadius = radius - borderW
                         Item {
-                            id: thumbBackdropGroup
+                            id: thumbBackdropOuter
                             anchors.fill: parent
-                            anchors.margins: (spaceCard.isCentered && !root.exiting)
-                                             ? Math.round(5 * Math.min(1.0, root.enterProgress * 1.35))
-                                             : 5
-                            layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                            anchors.margins: thumbFrame.cardInset
+                            layer.enabled: thumbFrame.innerRadius > 0
                             layer.effect: MultiEffect {
                                 maskEnabled: true
-                                maskInverted: true
-                                maskSource: cardHoleMask
-                                maskThresholdMin: 0.2
-                                maskSpreadAtMin: 0.15
+                                maskSource: cardOuterMask
+                                maskThresholdMin: 0.5
+                                maskSpreadAtMin: 0.0
                             }
 
-                            Image {
-                                id: thumbBgImg
+                            // Theme-aware Live Wallpaper Backdrop (punches alpha=0 holes for live preview windows)
+                            Item {
+                                id: thumbBackdropGroup
                                 anchors.fill: parent
-                                source: root.wallpaperSource
-                                sourceSize.width: 1280
-                                sourceSize.height: 800
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: false
-                                cache: true
-                                visible: status === Image.Ready
-                            }
+                                layer.enabled: root.liveGpuPreviewOn && spaceCard.wsWindows.length > 0
+                                layer.effect: MultiEffect {
+                                    maskEnabled: true
+                                    maskInverted: true
+                                    maskSource: cardHoleMask
+                                    maskThresholdMin: 0.5
+                                    maskSpreadAtMin: 0.0
+                                }
 
-                            // Gradient fallback if image unavailable
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 11
-                                visible: thumbBgImg.status !== Image.Ready
-                                gradient: Gradient {
-                                    GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
-                                    GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                                Image {
+                                    id: thumbBgImg
+                                    anchors.fill: parent
+                                    source: root.wallpaperSource
+                                    sourceSize.width: 1280
+                                    sourceSize.height: 800
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: false
+                                    cache: true
+                                    visible: status === Image.Ready
+                                }
+
+                                // Gradient fallback if image unavailable
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: thumbBgImg.status !== Image.Ready
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.isDark ? "#232936" : "#DCE5F2" }
+                                        GradientStop { position: 1.0; color: root.isDark ? "#171A21" : "#EAE6DC" }
+                                    }
                                 }
                             }
                         }
 
-                        // Subtle inner specular highlight along top edge of active stage
+                        // Subtle inner specular highlight along flat top span (never pokes past rounded corners)
                         Rectangle {
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.margins: thumbFrame.border.width
+                            anchors.topMargin: thumbFrame.cardInset
+                            anchors.leftMargin: thumbFrame.cardInset + thumbFrame.innerRadius
+                            anchors.rightMargin: thumbFrame.cardInset + thumbFrame.innerRadius
                             height: 1
                             color: root.isDark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.48)
                         }
@@ -951,7 +1185,7 @@ Item {
                         Flickable {
                             id: spreadFlick
                             anchors.fill: parent
-                            anchors.margins: 6
+                            anchors.margins: stageHost.previewPad
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
                             contentWidth: width
@@ -969,7 +1203,7 @@ Item {
                                     readonly property bool isFocusedWin: modelData.isFocused === true
                                     readonly property bool isMinimizedWin: modelData.isMinimized === true
                                     readonly property bool beingDragged: root.dragKind === "window" && root.dragWindowId === modelData.windowId
-                                    readonly property bool isHoveredWin: miniWinMouse.containsMouse || miniCloseMouse.containsMouse
+                                    readonly property bool isHoveredWin: miniWinMouse.containsMouse || miniCloseBtn.containsCloseHover
 
                                     x: Math.round((modelData.normX || 0.04) * spreadFlick.contentWidth)
                                     y: Math.round((modelData.normY || 0.06) * spreadFlick.contentHeight)
@@ -977,7 +1211,7 @@ Item {
                                     height: Math.max(40, Math.round((modelData.normH || 0.50) * spreadFlick.contentHeight))
                                     radius: 10
                                     clip: true
-                                    opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 0.98)
+                                    opacity: beingDragged ? 0.30 : (isMinimizedWin ? 0.88 : 1.0)
                                     color: miniWin.useLiveGpuHole
                                            ? "transparent"
                                            : (root.isDark ? Qt.rgba(28/255, 27/255, 24/255, 0.92) : Qt.rgba(252/255, 251/255, 248/255, 0.95))
@@ -986,25 +1220,45 @@ Item {
                                                   : (isHoveredWin
                                                      ? (root.isDark ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(0, 0, 0, 0.30))
                                                      : (root.isDark ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(0, 0, 0, 0.16)))
-                                    border.width: isFocusedWin ? 1.8 : 1
+                                    border.width: (modelData.borderW !== undefined) ? modelData.borderW : (isFocusedWin ? 2 : 1)
 
-                                    // Mini Window Titlebar Chrome
+                                    // Mini Window Titlebar Chrome (one unified card: rounded top, straight bottom seam)
                                     Rectangle {
                                         id: miniTitleBar
+                                        readonly property real bInset: miniWin.border.width
+                                        readonly property real fullTitleH: (miniWin.modelData.titleBarH !== undefined)
+                                                                           ? miniWin.modelData.titleBarH
+                                                                           : Math.min(26, Math.max(22, Math.round(parent.height * 0.13)))
                                         anchors.top: parent.top
                                         anchors.left: parent.left
                                         anchors.right: parent.right
-                                        height: Math.min(22, Math.max(14, Math.round(parent.height * 0.13)))
-                                        radius: 8
+                                        anchors.topMargin: bInset
+                                        anchors.leftMargin: bInset
+                                        anchors.rightMargin: bInset
+                                        height: Math.max(14, fullTitleH - bInset)
+                                        topLeftRadius: Math.max(0, 10 - bInset)
+                                        topRightRadius: Math.max(0, 10 - bInset)
+                                        bottomLeftRadius: 0
+                                        bottomRightRadius: 0
                                         z: 2
-                                        color: isFocusedWin
-                                               ? Qt.rgba(root.acc.primary.r, root.acc.primary.g, root.acc.primary.b, 0.22)
-                                               : (root.isDark ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.07))
+                                        color: {
+                                            var br = root.isDark ? 28 / 255.0 : 252 / 255.0;
+                                            var bg = root.isDark ? 27 / 255.0 : 251 / 255.0;
+                                            var bb = root.isDark ? 24 / 255.0 : 248 / 255.0;
+                                            var ba = root.isDark ? 0.92 : 0.94;
+                                            if (!isFocusedWin) return Qt.rgba(br, bg, bb, ba);
+                                            var ac = Qt.color(root.acc.primary);
+                                            var t = root.isDark ? 0.24 : 0.16;
+                                            return Qt.rgba(br * (1.0 - t) + ac.r * t,
+                                                           bg * (1.0 - t) + ac.g * t,
+                                                           bb * (1.0 - t) + ac.b * t,
+                                                           ba);
+                                        }
 
                                         Text {
                                             anchors.fill: parent
                                             anchors.leftMargin: 9
-                                            anchors.rightMargin: miniWin.isHoveredWin ? 28 : 9
+                                            anchors.rightMargin: miniCloseBtn.visible ? (miniCloseBtn.width + miniCloseBtn.anchors.rightMargin + 6) : 9
                                             verticalAlignment: Text.AlignVCenter
                                             text: (miniWin.modelData.title || miniWin.modelData.appId || "") +
                                                   (miniWin.isMinimizedWin ? " (Minimized)" : "")
@@ -1015,23 +1269,47 @@ Item {
                                             elide: Text.ElideRight
                                             visible: miniWin.width >= 90 && miniTitleBar.height >= 14
                                         }
+
+                                        // Reuse canonical Tinexus window close button (vertically centered, even right padding)
+                                        WindowControls {
+                                            id: miniCloseBtn
+                                            objectName: "miniCloseBtn_" + (miniWin.modelData.windowId || "")
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: Math.max(2, Math.round((parent.height - height) * 0.5))
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            z: 6
+                                            showMaximize: false
+                                            showMinimize: false
+                                            emitCloseSignal: true
+                                            isDark: root.isDark
+                                            accentIndex: (typeof bridge !== "undefined" && bridge) ? bridge.accentIndex : 0
+                                            visible: miniWin.isHoveredWin && !miniWin.beingDragged && !!miniWin.modelData.windowId && miniWin.width >= 60
+                                            onCloseRequested: {
+                                                if (typeof bridge !== "undefined" && bridge && miniWin.modelData.windowId) {
+                                                    bridge.closeWindow(miniWin.modelData.windowId);
+                                                }
+                                            }
+                                        }
                                     }
 
                                     readonly property int liveThumbRev: (typeof bridge !== "undefined" && bridge && bridge.thumbRevs && miniWin.modelData.windowId)
                                                                         ? (bridge.thumbRevs[miniWin.modelData.windowId] || 0) : 0
                                     readonly property int liveThumbEpoch: (typeof bridge !== "undefined" && bridge) ? bridge.thumbEpoch : 0
                                     readonly property bool useLiveGpuHole: (typeof bridge !== "undefined" && bridge && bridge.livePreviewGpuActive) &&
-                                                                           !miniWin.isMinimizedWin && !miniWin.beingDragged &&
+                                                                           !miniWin.isMinimizedWin &&
                                                                            !!miniWin.modelData.windowId && spaceCard.visible
 
-                                    // Zero-drift Design (b) compositor live texture slot (synced in afterSynchronizing)
+                                    // Zero-drift Design (b) compositor live texture slot (straight top seam, rounded bottom)
                                     Item {
                                         id: livePreviewSlot
                                         anchors.top: miniTitleBar.bottom
+                                        anchors.topMargin: 0
                                         anchors.left: parent.left
+                                        anchors.leftMargin: miniWin.border.width
                                         anchors.right: parent.right
+                                        anchors.rightMargin: miniWin.border.width
                                         anchors.bottom: parent.bottom
-                                        anchors.margins: 2
+                                        anchors.bottomMargin: miniWin.border.width
                                         z: 1
                                         visible: miniWin.useLiveGpuHole
 
@@ -1042,8 +1320,8 @@ Item {
                                                 bridge.registerPreviewItem(
                                                     livePreviewSlot,
                                                     String(miniWin.modelData.windowId),
-                                                    8.0,
-                                                    true,
+                                                    Math.max(0, 10.0 - miniWin.border.width),
+                                                    false,
                                                     spaceCard.isCentered,
                                                     100 - Math.round(spaceCard.absDelta * 10),
                                                     "overview",
@@ -1059,9 +1337,11 @@ Item {
                                         readonly property int previewZOrder: 100 - Math.round(spaceCard.absDelta * 10)
                                         readonly property bool previewIsCentered: spaceCard.isCentered
                                         readonly property string previewWinId: miniWin.modelData.windowId ? String(miniWin.modelData.windowId) : ""
+                                        readonly property real previewBorderW: miniWin.border.width
                                         onPreviewZOrderChanged: if (visible) syncRegistration()
                                         onPreviewIsCenteredChanged: if (visible) syncRegistration()
                                         onPreviewWinIdChanged: if (visible) syncRegistration()
+                                        onPreviewBorderWChanged: if (visible) syncRegistration()
                                         Component.onCompleted: syncRegistration()
                                         Component.onDestruction: {
                                             if (typeof bridge !== "undefined" && bridge &&
@@ -1075,10 +1355,13 @@ Item {
                                     Image {
                                         id: miniThumbImg
                                         anchors.top: miniTitleBar.bottom
+                                        anchors.topMargin: 0
                                         anchors.left: parent.left
+                                        anchors.leftMargin: miniWin.border.width
                                         anchors.right: parent.right
+                                        anchors.rightMargin: miniWin.border.width
                                         anchors.bottom: parent.bottom
-                                        anchors.margins: 2
+                                        anchors.bottomMargin: miniWin.border.width
                                         z: 1
                                         asynchronous: false
                                         cache: false
@@ -1127,55 +1410,6 @@ Item {
                                         }
                                     }
 
-                                    // Hover-only OS close button (top-right, above live preview)
-                                    Rectangle {
-                                        id: miniCloseBtn
-                                        anchors.top: parent.top
-                                        anchors.right: parent.right
-                                        anchors.topMargin: 4
-                                        anchors.rightMargin: 4
-                                        width: 20
-                                        height: 20
-                                        radius: 10
-                                        z: 6
-                                        visible: miniWin.isHoveredWin && !miniWin.beingDragged && miniWin.modelData.windowId
-                                        color: miniCloseMouse.containsMouse ? "#DC2626" : "#EF4444"
-                                        border.color: Qt.rgba(1, 1, 1, miniCloseMouse.containsMouse ? 0.55 : 0.30)
-                                        border.width: 1
-
-                                        Canvas {
-                                            anchors.centerIn: parent
-                                            width: 9
-                                            height: 9
-                                            onPaint: {
-                                                var ctx = getContext("2d");
-                                                ctx.clearRect(0, 0, width, height);
-                                                ctx.strokeStyle = "#FFFFFF";
-                                                ctx.lineWidth = 1.7;
-                                                ctx.lineCap = "round";
-                                                ctx.beginPath();
-                                                ctx.moveTo(2, 2);
-                                                ctx.lineTo(7, 7);
-                                                ctx.moveTo(7, 2);
-                                                ctx.lineTo(2, 7);
-                                                ctx.stroke();
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: miniCloseMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: (mouse) => {
-                                                mouse.accepted = true;
-                                                if (typeof bridge !== "undefined" && bridge && miniWin.modelData.windowId) {
-                                                    bridge.closeWindow(miniWin.modelData.windowId);
-                                                }
-                                            }
-                                        }
-                                    }
-
                                     // Mini-Window Drag Handle across Workspace Cards
                                     MouseArea {
                                         id: miniWinMouse
@@ -1186,6 +1420,7 @@ Item {
                                         property real pressRootX: 0
                                         property real pressRootY: 0
                                         property bool draggingWin: false
+                                        property bool dragCanceledThisPress: false
 
                                         onPressed: (mouse) => {
                                             mouse.accepted = true;
@@ -1193,8 +1428,10 @@ Item {
                                             pressRootX = pt.x;
                                             pressRootY = pt.y;
                                             draggingWin = false;
+                                            dragCanceledThisPress = false;
                                         }
                                         onPositionChanged: (mouse) => {
+                                            if (dragCanceledThisPress) return;
                                             if (!(mouse.buttons & Qt.LeftButton)) return;
                                             var pt = miniWinMouse.mapToItem(root, mouse.x, mouse.y);
                                             if (!draggingWin && (Math.abs(pt.x - pressRootX) > 6 || Math.abs(pt.y - pressRootY) > 6)) {
@@ -1209,12 +1446,20 @@ Item {
                                             }
                                         }
                                         onReleased: {
+                                            if (dragCanceledThisPress) {
+                                                dragCanceledThisPress = false;
+                                                return;
+                                            }
                                             if (draggingWin) {
                                                 draggingWin = false;
                                                 root.finishDrag();
                                             } else if (typeof bridge !== "undefined" && bridge) {
                                                 if (spaceCard.isCentered) {
-                                                    bridge.switchWorkspace(spaceCard.wsId);
+                                                    if (miniWin.modelData.windowId && typeof bridge.focusWindow === "function") {
+                                                        bridge.focusWindow(String(miniWin.modelData.windowId));
+                                                    } else {
+                                                        bridge.switchWorkspace(spaceCard.wsId);
+                                                    }
                                                     bridge.closeAllFlyouts();
                                                 } else {
                                                     root.selectCarouselWorkspace(spaceCard.index);
@@ -1225,6 +1470,15 @@ Item {
                                             draggingWin = false;
                                             root.cancelDrag();
                                         }
+                                        Connections {
+                                            target: root
+                                            function onDragKindChanged() {
+                                                if (root.dragKind.length === 0 && miniWinMouse.draggingWin) {
+                                                    miniWinMouse.draggingWin = false;
+                                                    miniWinMouse.dragCanceledThisPress = true;
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1233,6 +1487,8 @@ Item {
                         // Drop Highlight Overlay when Dragging App or Mini-Window
                         Rectangle {
                             anchors.fill: parent
+                            anchors.margins: thumbFrame.cardInset
+                            radius: thumbFrame.innerRadius
                             visible: spaceCard.dropValid
                             color: root.acc.selected_tint
                             z: 5
@@ -1255,6 +1511,17 @@ Item {
                                     font.weight: Font.DemiBold
                                 }
                             }
+                        }
+
+                        // Crisp border drawn above the rounded wallpaper so inner arc never shows an AA fringe
+                        Rectangle {
+                            id: thumbFrameBorder
+                            anchors.fill: parent
+                            z: 6
+                            color: "transparent"
+                            radius: thumbFrame.radius
+                            border.color: thumbFrame.borderColor
+                            border.width: thumbFrame.borderW
                         }
 
                         MouseArea {
@@ -1399,7 +1666,7 @@ Item {
                     sourceSize.width: 30
                     sourceSize.height: 30
                     source: "image://icon/edit-find-symbolic?color=" +
-                            encodeURIComponent(searchInput.activeFocus ? root.acc.primary : root.pal.textSecondary)
+                            encodeURIComponent(searchInput.activeFocus ? root.acc.primary : root.pal.glassTextSecondary)
                     fillMode: Image.PreserveAspectFit
                 }
 
@@ -1411,7 +1678,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.left: parent.left
                         text: "Search"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 14
                         visible: searchInput.text.length === 0
@@ -1441,7 +1708,9 @@ Item {
                             event.accepted = true;
                         }
                         Keys.onEscapePressed: (event) => {
-                            if (root.folderOpen) {
+                            if (root.dragKind.length > 0) {
+                                root.cancelDrag();
+                            } else if (root.folderOpen) {
                                 root.activeFolder = null;
                             } else if (root.searchText.length > 0) {
                                 root.searchText = "";
@@ -1490,7 +1759,7 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         text: "✕"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.pixelSize: 10
                         font.weight: Font.Bold
                     }
@@ -1543,14 +1812,14 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 28
                     height: 28
-                    source: "image://icon/edit-find-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                    source: "image://icon/edit-find-symbolic?color=" + encodeURIComponent(root.pal.glassTextSecondary)
                     opacity: 0.75
                 }
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.isSearchActive ? ("No apps matching \"" + root.searchText + "\"") : "No applications found"
-                    color: root.pal.textSecondary
+                    color: root.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 13
                 }
@@ -1828,7 +2097,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     color: activeDot
                            ? root.acc.primary
-                           : (dotMouse.containsMouse ? root.pal.textSecondary : root.pal.borderSubtle)
+                           : (dotMouse.containsMouse ? root.pal.glassTextSecondary : root.pal.borderSubtle)
                     Behavior on width { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
                     MouseArea {
@@ -1932,7 +2201,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             text: "✕"
-                            color: root.pal.textSecondary
+                            color: root.pal.glassTextSecondary
                             font.pixelSize: 12
                             font.weight: Font.Bold
                         }
@@ -2125,7 +2394,7 @@ Item {
                                             ? (root.isDark ? "#FCA5A5" : "#DC2626")
                                             : (trashDropZone.isWindowDrag
                                                ? root.pal.textPrimary
-                                               : root.pal.textSecondary)
+                                               : root.pal.glassTextSecondary)
 
             // Hinged Lid Assembly
             Item {

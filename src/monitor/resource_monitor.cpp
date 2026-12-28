@@ -28,8 +28,25 @@ float read_sysfs_millidegrees(const fs::path& p) {
 }
 
 float read_cpu_temperature_c() {
+    static std::string s_cached_temp_path;
+    static bool s_temp_discovered = false;
+
+    if (s_temp_discovered) {
+        if (s_cached_temp_path.empty()) {
+            return -1.0f;
+        }
+        const float cached_val = read_sysfs_millidegrees(s_cached_temp_path);
+        if (cached_val > 0.0f) {
+            return cached_val;
+        }
+        // Sensor disappeared or became unreadable — re-discover once
+        s_cached_temp_path.clear();
+        s_temp_discovered = false;
+    }
+
     float best_temp = -1.0f;
     int best_priority = -1;
+    std::string best_path;
 
     std::error_code ec;
     // 1. Prefer Linux hwmon CPU package / core sensors
@@ -57,6 +74,7 @@ float read_cpu_temperature_c() {
                     if (t > 0.0f && (priority > best_priority || (priority == best_priority && t > best_temp))) {
                         best_priority = priority;
                         best_temp = t;
+                        best_path = entry.path().string();
                     }
                 }
             }
@@ -84,10 +102,13 @@ float read_cpu_temperature_c() {
             if (t > 0.0f && (priority > best_priority || (priority == best_priority && t > best_temp))) {
                 best_priority = priority;
                 best_temp = t;
+                best_path = (tz.path() / "temp").string();
             }
         }
     }
 
+    s_cached_temp_path = std::move(best_path);
+    s_temp_discovered = true;
     return best_temp;
 }
 

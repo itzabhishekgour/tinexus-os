@@ -8,7 +8,9 @@
 #include <QtCore/QVariantMap>
 #include <QtCore/QTimer>
 #include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include "ProcessListModel.hpp"
 #include "monitor/resource_monitor.hpp"
@@ -372,6 +374,12 @@ private:
     uid_t m_currentUid{0};
     std::vector<tinexus::platform::ServiceInfo> m_cachedServices;
     std::shared_ptr<std::atomic<bool>> m_refreshing{std::make_shared<std::atomic<bool>>(false)};
+    std::mutex m_workerMutex;
+    std::condition_variable m_workerCv;
+    bool m_workerPending{false};
+    bool m_workerStop{false};
+    CollectOptions m_workerOpts{};
+    bool m_workerNeedServices{false};
     std::jthread m_workerThread;
     bool m_darkMode{true};
     QString m_accentColor{QStringLiteral("#4E88EB")};

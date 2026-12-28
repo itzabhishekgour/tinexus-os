@@ -843,6 +843,7 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_CLIENT_DISCONNECTED),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUS_WINDOW_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_CLIENT_ACK)
             };

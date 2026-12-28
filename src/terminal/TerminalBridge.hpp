@@ -54,6 +54,8 @@ public:
                                 const QString& workingDir = QString());
     static void setDefaultWorkingDirectory(const QString& dir);
     static QString defaultWorkingDirectory();
+    static void setInitialExecCommand(const QStringList& argv);
+    static QStringList initialExecCommand();
     Q_INVOKABLE void resizeTerminal(int rows, int cols);
     Q_INVOKABLE void sendKey(int key, int modifiers, const QString& text);
     Q_INVOKABLE void sendInput(const QString& text);

@@ -9,11 +9,13 @@
 #include <common/logger.hpp>
 #include <common/AppId.hpp>
 #include <common/DBusNames.hpp>
+#include <common/DesktopEntryFilter.hpp>
 #include <common/DesktopEntryResolver.hpp>
 #include <common/RuntimePaths.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 #include <unistd.h>
 
 namespace tinexus::dock {
@@ -54,14 +56,28 @@ void DockModel::loadHardcodedPinnedItems() {
         return item;
     };
 
-    m_pinned = {
-        make(0, DockItemKind::PinnedApp, "tinexus-terminal",  "Terminal",    "tinexus-terminal",    "terminal"),
-        make(1, DockItemKind::PinnedApp, "tinexus-files",     "Files",       "tinexus-files",       "folder"),
-        make(2, DockItemKind::PinnedApp, "tinexus-settings",  "Settings",    "tinexus-settings-ui", "gear"),
-        make(3, DockItemKind::PinnedApp, "tinexus-monitor",   "Monitor",     "tinexus-monitor",     "barchart"),
-        make(4, DockItemKind::PinnedApp, "firefox",           "Firefox",
-             "env MOZ_ENABLE_WAYLAND=1 firefox",               "firefox"),
+    const auto appDirs = tinexus::common::desktop::standard_desktop_dirs();
+    const auto effectiveFiles = tinexus::common::desktop::collect_effective_desktop_files(appDirs);
+    std::unordered_set<std::string> installedDesktopIds;
+    for (const auto& entryPath : effectiveFiles) {
+        if (auto parsed = tinexus::common::desktop::parse_desktop_entry(entryPath)) {
+            installedDesktopIds.insert(tinexus::common::desktop::to_lower(entryPath.filename().string()));
+        }
+    }
+
+    auto maybeAdd = [&](const char* appId, const char* name, const char* exec, const char* iconType) {
+        const std::string desktopKey = tinexus::common::desktop::to_lower(std::string(appId) + ".desktop");
+        if (!installedDesktopIds.empty() && !installedDesktopIds.contains(desktopKey)) {
+            return;
+        }
+        m_pinned.append(make(static_cast<int>(m_pinned.size()), DockItemKind::PinnedApp, appId, name, exec, iconType));
     };
+
+    maybeAdd("tinexus-terminal",  "Terminal",    "tinexus-terminal",    "terminal");
+    maybeAdd("tinexus-files",     "Files",       "tinexus-files",       "folder");
+    maybeAdd("tinexus-settings",  "Settings",    "tinexus-settings-ui", "gear");
+    maybeAdd("tinexus-monitor",   "Monitor",     "tinexus-monitor",     "barchart");
+    maybeAdd("firefox",           "Firefox",     "env MOZ_ENABLE_WAYLAND=1 firefox", "firefox");
 }
 
 void DockModel::loadPinnedFromConfig() {

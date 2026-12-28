@@ -149,6 +149,10 @@ Window {
                 }
             }
 
+            if (rootWindow.contextMenuVisible) {
+                return
+            }
+
             var ctrl = (event.modifiers & Qt.ControlModifier)
             var shift = (event.modifiers & Qt.ShiftModifier)
 

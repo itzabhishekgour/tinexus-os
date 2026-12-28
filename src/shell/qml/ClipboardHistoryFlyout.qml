@@ -299,14 +299,14 @@ Item {
                         width: 24
                         height: 24
                         fillMode: Image.PreserveAspectFit
-                        source: "image://icon/edit-paste-symbolic?color=" + encodeURIComponent(root.pal.textDisabled)
+                        source: "image://icon/edit-paste-symbolic?color=" + encodeURIComponent(root.pal.glassTextSecondary)
                     }
 
                     Text {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         text: "Clipboard History is Empty"
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
@@ -317,7 +317,7 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
                         text: "Copy text, files, or images and press Super + V to paste from history."
-                        color: root.pal.textDisabled
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 10
                     }

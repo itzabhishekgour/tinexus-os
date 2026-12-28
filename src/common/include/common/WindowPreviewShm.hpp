@@ -36,6 +36,7 @@ enum PreviewSlotFlags : uint32_t {
     kPreviewSlotHighRate   = 1u << 3, // Centered/selected preview gets full refresh rate
     kPreviewSlotOverview   = 1u << 4,
     kPreviewSlotAltTab     = 1u << 5,
+    kPreviewSlotSquareTop  = 1u << 6, // Square top corners (flush seam under card titlebar)
 };
 
 struct PreviewSlotEntry {

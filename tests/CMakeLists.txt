@@ -149,6 +149,18 @@ target_link_libraries(unit_test_overview_spread_layout PRIVATE
 
 add_test(NAME unit_test_overview_spread_layout COMMAND unit_test_overview_spread_layout)
 
+add_executable(unit_test_app_grid_order
+    unit/test_app_grid_order.cpp
+)
+
+target_link_libraries(unit_test_app_grid_order PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_app_grid_order COMMAND unit_test_app_grid_order)
+
 add_executable(unit_test_window_preview_shm
     unit/test_window_preview_shm.cpp
 )
@@ -1455,6 +1467,11 @@ if(Python3_FOUND)
     add_test(NAME integration_test_modal_dialog_foreign
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_modal_dialog_foreign.py)
     set_tests_properties(integration_test_modal_dialog_foreign PROPERTIES
+        ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
+    )
+    add_test(NAME integration_test_wayland_unique_globals
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/integration/test_wayland_unique_globals.py)
+    set_tests_properties(integration_test_wayland_unique_globals PROPERTIES
         ENVIRONMENT "TINEXUS_COMP_BIN=${CMAKE_BINARY_DIR}/bin/tinexus-comp"
     )
 endif()

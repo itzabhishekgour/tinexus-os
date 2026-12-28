@@ -21,12 +21,12 @@ Item {
     readonly property int colWidthCpu: 56
     readonly property int colWidthMem: 70
     readonly property int colWidthDisk: showDiskCol ? 74 : 0
-    readonly property int colWidthState: 68
+    readonly property int colWidthState: 72
     readonly property int colSpacing: 6
     readonly property int fixedColsTotal: colWidthPid + colWidthUser + colWidthCpu + colWidthMem
                                           + (colWidthDisk > 0 ? colWidthDisk + colSpacing : 0)
                                           + colWidthState + colSpacing * 5
-    readonly property int colWidthName: Math.max(96, procList.width - 28 - fixedColsTotal)
+    readonly property int colWidthName: Math.max(96, procList.width - 32 - fixedColsTotal)
 
     function ensurePidVisible(pid) {
         var idx = monitorBridge.processModel.indexOfPid(pid)

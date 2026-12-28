@@ -37,11 +37,13 @@ struct LauncherItem {
     QString kind; // "App", "System", "Calculator", "Settings", "File", "Web", "Store"
     bool    isTerminal{false};
     QString keywords{};
+    QString desktopId{};
 
     LauncherItem() = default;
-    LauncherItem(QString n, QString e, QString d, QString i, QString k, bool t = false, QString kw = {})
+    LauncherItem(QString n, QString e, QString d, QString i, QString k, bool t = false, QString kw = {}, QString did = {})
         : name(std::move(n)), exec(std::move(e)), description(std::move(d)),
-          icon(std::move(i)), kind(std::move(k)), isTerminal(t), keywords(std::move(kw)) {}
+          icon(std::move(i)), kind(std::move(k)), isTerminal(t), keywords(std::move(kw)),
+          desktopId(std::move(did)) {}
 };
 
 class LauncherBridge : public QObject {
@@ -162,13 +164,14 @@ private:
         QString icon;
     };
 
-    std::vector<LauncherItem> m_builtInApps;
+    std::vector<LauncherItem> m_systemActions;
     std::vector<LauncherItem> m_settingsEntries;
     std::vector<LauncherItem> m_allApps;
     std::vector<LauncherItem> m_results;
     std::vector<IndexedFileEntry> m_indexedFiles;
     mutable std::mutex m_filesMutex;
-    std::thread m_fileIndexThread;
+    std::atomic<bool> m_fileIndexRunning{false};
+    std::shared_ptr<std::atomic<bool>> m_fileIndexCancel{std::make_shared<std::atomic<bool>>(false)};
     QFileSystemWatcher m_appWatcher;
     QTimer* m_appWatchDebounceTimer{nullptr};
     tinexus::common::ui::AppIconProvider* m_iconProvider{nullptr};
