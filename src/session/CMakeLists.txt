@@ -5,10 +5,12 @@ add_executable(tinexus-session
     autostart_parser.cpp
     session_manager.cpp
     sleep_inhibitor.cpp
+    shutdown_inhibitor.cpp
 )
 
 target_include_directories(tinexus-session PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 
 find_package(PkgConfig QUIET)

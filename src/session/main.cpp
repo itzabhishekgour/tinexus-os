@@ -8,6 +8,7 @@
 #include "common/DBusNames.hpp"
 #include "session/env_bootstrap.hpp"
 #include "session/sleep_inhibitor.hpp"
+#include "session/shutdown_inhibitor.hpp"
 #include <array>
 #include <iostream>
 #include <fstream>
@@ -788,6 +789,11 @@ int main(int argc, char* argv[]) {
     tinexus::session::SleepInhibitor sleep_inhibitor;
     sleep_inhibitor.start(runtime_dir);
 
+    // Start systemd-logind delay shutdown inhibitor so power button / systemctl still
+    // trigger the shared graceful close flow (never blocks critical battery <= 5%).
+    tinexus::session::ShutdownInhibitor shutdown_inhibitor;
+    shutdown_inhibitor.start(runtime_dir);
+
     // 3. Pre-warm wallpaper + hidden launcher right alongside lock screen so unlock is instantaneous
     launch_component("wallpaper");
     launch_component("launcher");
@@ -821,6 +827,7 @@ int main(int argc, char* argv[]) {
                 std::ofstream warn_file(runtime_dir / "tinexus" / "lock_failure.warning");
                 warn_file << "Compositor lock request failed. Session refused unlocked desktop startup.\n";
             } catch (...) {}
+            shutdown_inhibitor.stop();
             sleep_inhibitor.stop();
             return 1;
         }
@@ -1100,6 +1107,7 @@ int main(int argc, char* argv[]) {
             if (apid > 0) ::waitpid(apid, nullptr, WNOHANG);
         }
     }
+    shutdown_inhibitor.stop();
     sleep_inhibitor.stop();
     g_shutdown_requested = 1;
     if (usb_monitor_thread.joinable()) {

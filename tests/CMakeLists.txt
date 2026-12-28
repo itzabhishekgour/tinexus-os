@@ -1325,6 +1325,23 @@ if(Qt6_FOUND AND Qt6Widgets_FOUND AND Qt6Svg_FOUND AND Qt6DBus_FOUND AND VTERM_T
     add_test(NAME unit_test_editor_recovery COMMAND unit_test_editor_recovery)
 endif()
 
+add_executable(unit_test_shutdown_inhibitor
+    unit/test_shutdown_inhibitor.cpp
+    ${CMAKE_SOURCE_DIR}/src/session/shutdown_inhibitor.cpp
+)
+target_include_directories(unit_test_shutdown_inhibitor PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/session/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+target_link_libraries(unit_test_shutdown_inhibitor PRIVATE
+    tinexus_common
+    tinexus_warnings
+    tinexus_sanitizers
+    systemd
+)
+add_test(NAME unit_test_shutdown_inhibitor COMMAND unit_test_shutdown_inhibitor)
+
 # ── Shell Integration Suite ──────────────────────────────────────────────────────
 # test-shell-integration: validates all blockers for tinexus-shell, tinexus-dock,
 # tinexus-launcher Qt6 migration in one combined proof-of-concept harness.
