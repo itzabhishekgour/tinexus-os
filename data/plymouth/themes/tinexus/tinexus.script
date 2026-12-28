@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Tinexus Plymouth theme — matches the fullscreen #191816 shutdown/restart curtain
+# rendered by tinexus-shell so handoff to systemd-shutdown is seamless on any GPU
+# (drm, simpledrm, efifb, or fbdev).
+
+Window.SetBackgroundTopColor(0.098, 0.094, 0.086);
+Window.SetBackgroundBottomColor(0.098, 0.094, 0.086);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+cx = Window.GetX() + screen_w / 2;
+cy = Window.GetY() + screen_h / 2;
+
+# Simple HiDPI factor so logo/spinner match visual weight on 1080p and 4K panels.
+scale = 1.0;
+if (screen_h >= 1600) {
+    scale = 1.5;
+}
+
+# Center logo
+logo_raw = Image("logo.png");
+logo_target = Math.Int(72 * scale);
+logo_img = logo_raw.Scale(logo_target, logo_target);
+logo_sprite = Sprite(logo_img);
+logo_sprite.SetX(cx - logo_img.GetWidth() / 2);
+logo_sprite.SetY(cy - logo_img.GetHeight() - Math.Int(20 * scale));
+logo_sprite.SetZ(10);
+
+# Mode-aware status label (shutdown, reboot, halt, suspend)
+mode = Plymouth.GetMode();
+status_text = "";
+if (mode == "reboot") {
+    status_text = "Restarting...";
+} else if (mode == "shutdown" || mode == "halt") {
+    status_text = "Shutting down...";
+} else if (mode == "suspend" || mode == "resume") {
+    status_text = "Sleeping...";
+}
+
+status_sprite = Sprite();
+status_sprite.SetZ(10);
+if (status_text != "") {
+    status_img = Image.Text(status_text, 0.957, 0.949, 0.929, 1.0, "Inter 18");
+    status_sprite.SetImage(status_img);
+    status_sprite.SetX(cx - status_img.GetWidth() / 2);
+    status_sprite.SetY(cy + Math.Int(2 * scale));
+}
+
+# Pre-rendered 16-frame spinner (no runtime rotation or GPU shader requirement)
+spinner_count = 16;
+spinner_size = Math.Int(32 * scale);
+spinner_frames = [];
+for (i = 0; i < spinner_count; i++) {
+    padded = i;
+    if (i < 10) {
+        padded = "0" + i;
+    }
+    raw = Image("spinner-" + padded + ".png");
+    spinner_frames[i] = raw.Scale(spinner_size, spinner_size);
+}
+
+spinner_sprite = Sprite(spinner_frames[0]);
+spinner_sprite.SetX(cx - spinner_size / 2);
+spinner_sprite.SetY(cy + Math.Int(44 * scale));
+spinner_sprite.SetZ(10);
+
+tick = 0;
+fun refresh_callback() {
+    tick++;
+    frame_idx = Math.Int(tick / 3) % spinner_count;
+    spinner_sprite.SetImage(spinner_frames[frame_idx]);
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# Keep critical status messages visible above bottom margin
+msg_sprite = Sprite();
+msg_sprite.SetZ(20);
+fun message_callback(text) {
+    if (text == "") {
+        msg_sprite.SetOpacity(0);
+        return;
+    }
+    img = Image.Text(text, 0.80, 0.78, 0.74, 1.0, "Inter 13");
+    msg_sprite.SetImage(img);
+    msg_sprite.SetX(cx - img.GetWidth() / 2);
+    msg_sprite.SetY(Window.GetY() + screen_h - Math.Int(64 * scale));
+    msg_sprite.SetOpacity(1);
+}
+Plymouth.SetMessageFunction(message_callback);
+
+# Minimal password prompt fallback in case Plymouth is invoked for encrypted root boot
+prompt_sprite = Sprite();
+prompt_sprite.SetZ(30);
+fun display_password_callback(prompt, bullets) {
+    label = prompt;
+    if (bullets > 0) {
+        dots = "";
+        for (i = 0; i < bullets; i++) {
+            dots = dots + "*";
+        }
+        label = prompt + " " + dots;
+    }
+    img = Image.Text(label, 0.957, 0.949, 0.929, 1.0, "Inter 15");
+    prompt_sprite.SetImage(img);
+    prompt_sprite.SetX(cx - img.GetWidth() / 2);
+    prompt_sprite.SetY(cy + Math.Int(92 * scale));
+    prompt_sprite.SetOpacity(1);
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_normal_callback() {
+    prompt_sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+fun quit_callback() {
+    spinner_sprite.SetOpacity(0);
+}
+Plymouth.SetQuitFunction(quit_callback);

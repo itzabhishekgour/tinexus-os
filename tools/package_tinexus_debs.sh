@@ -511,7 +511,7 @@ Version: ${VERSION}
 Section: x11
 Priority: required
 Architecture: amd64
-Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland
+Depends: tinexus-core (= ${VERSION}), libwayland-server0, libxkbcommon0, libpixman-1-0, libinput10, libseat1, libegl-mesa0, libgbm1, libwlroots-0.19, libliftoff0, libxcb-errors0, libxcb-ewmh2, libxcb-icccm4, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, pipewire, pipewire-pulse, pipewire-alsa, pulseaudio-utils, libasound2-plugins, grim, slurp, wl-clipboard, xwayland, plymouth, plymouth-label
 Breaks: tinexus-desktop (<< 0.1.0+0~)
 Replaces: tinexus-desktop (<< 0.1.0+0~)
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
@@ -529,6 +529,19 @@ mkdir -p "$COMP_DIR/usr/share/xdg-desktop-portal"
 if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
     cp -L "$PROJECT_DIR/assets/portals/tinexus-portals.conf" "$COMP_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
     chmod 0644 "$COMP_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
+fi
+
+# Stage Tinexus Plymouth shutdown/restart theme + boot-ownership drop-in
+if [ -d "$PROJECT_DIR/data/plymouth/themes/tinexus" ]; then
+    mkdir -p "$COMP_DIR/usr/share/plymouth/themes/tinexus"
+    cp -L "$PROJECT_DIR/data/plymouth/themes/tinexus/"* "$COMP_DIR/usr/share/plymouth/themes/tinexus/"
+    chmod 0644 "$COMP_DIR/usr/share/plymouth/themes/tinexus/"*
+fi
+if [ -f "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" ]; then
+    mkdir -p "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d"
+    cp -L "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" \
+        "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
+    chmod 0644 "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
 fi
 
 cat << 'EOF' > "$COMP_DIR/etc/udev/rules.d/72-tinexus-seat.rules"
@@ -567,10 +580,77 @@ if [ "$1" = "configure" ]; then
                 ;;
         esac
     fi
+    # Register Tinexus Plymouth theme for shutdown/restart splash
+    THEME_FILE="${DPKG_ROOT:-}/usr/share/plymouth/themes/tinexus/tinexus.plymouth"
+    if [ -f "$THEME_FILE" ] && command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --install \
+            /usr/share/plymouth/themes/default.plymouth \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth \
+            200 >/dev/null 2>&1 || true
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --set \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl enable plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ]; then
+        if command -v update-initramfs >/dev/null 2>&1; then
+            update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed; run manually after resolving"
+        elif command -v dracut >/dev/null 2>&1; then
+            dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed; run manually after resolving"
+        fi
+    fi
 fi
 exit 0
 EOF_POSTINST
 chmod 0755 "$COMP_DIR/DEBIAN/postinst"
+
+cat > "$COMP_DIR/DEBIAN/prerm" << 'EOF_PRERM'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --remove \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF_PRERM
+chmod 0755 "$COMP_DIR/DEBIAN/prerm"
+
+cat > "$COMP_DIR/DEBIAN/postrm" << 'EOF_POSTRM'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ ! -f "${DPKG_ROOT:-}/usr/share/plymouth/themes/tinexus/tinexus.plymouth" ]; then
+    if command -v update-alternatives >/dev/null 2>&1; then
+        ALT_ROOT_OPT=""
+        [ -n "${DPKG_ROOT:-}" ] && ALT_ROOT_OPT="--admindir=${DPKG_ROOT}/var/lib/dpkg/alternatives --altdir=${DPKG_ROOT}/etc/alternatives"
+        # shellcheck disable=SC2086
+        update-alternatives $ALT_ROOT_OPT --remove \
+            default.plymouth \
+            /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
+    fi
+    if [ -z "${DPKG_ROOT:-}" ]; then
+        if command -v update-initramfs >/dev/null 2>&1; then
+            update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed during removal"
+        elif command -v dracut >/dev/null 2>&1; then
+            dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed during removal"
+        fi
+    fi
+fi
+exit 0
+EOF_POSTRM
+chmod 0755 "$COMP_DIR/DEBIAN/postrm"
 
 stage_deb_copyright "tinexus-compositor" "$COMP_DIR"
 dpkg-deb --root-owner-group --build "$COMP_DIR" "$OUT_DEB_DIR/tinexus-compositor_${VERSION}_amd64.deb"
