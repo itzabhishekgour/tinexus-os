@@ -46,6 +46,7 @@ public:
     static std::filesystem::path data_home();
     static std::filesystem::path apps_root();
     static std::filesystem::path manifests_dir();
+    static std::filesystem::path deb_icons_dir();
     static std::filesystem::path desktop_dir();
     static std::filesystem::path icons_root();
 
@@ -72,6 +73,11 @@ public:
     // Record a .deb installed via PackageKit so Uninstall knows we added it.
     static bool record_deb_install(const PackageInfo& info, std::string& out_error);
     static bool remove_manifest_only(const std::string& app_id);
+
+    // Enriches an older .deb manifest (name == package or missing icon) using already-installed
+    // desktop/icon files without reinstalling or modifying system files.
+    static void enrich_deb_record(InstalledAppRecord& rec,
+                                  const std::vector<std::filesystem::path>& extra_data_roots = {});
 
     static std::vector<InstalledAppRecord> list_installed();
     static bool find_by_id_or_desktop(const std::string& id_or_desktop, InstalledAppRecord& out_record);

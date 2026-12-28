@@ -468,6 +468,32 @@ Window {
                 visible: typeof bridge !== "undefined" && bridge.state === "progress"
 
                 Item { Layout.fillHeight: true }
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 52
+                    Layout.preferredHeight: 52
+                    radius: 12
+                    color: win.cardBg
+                    border.color: win.borderColor
+                    border.width: 1
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        source: typeof bridge !== "undefined" ? bridge.iconSource : ""
+                        fillMode: Image.PreserveAspectFit
+                        visible: source.toString().length > 0
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: typeof bridge === "undefined" || bridge.iconSource.length === 0
+                        text: (typeof bridge !== "undefined" && bridge.packageKind === "deb") ? "DEB"
+                              : ((typeof bridge !== "undefined" && bridge.packageKind === "appimage") ? "APP" : "TAR")
+                        color: win.accentColor
+                        font.family: "Inter"
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                    }
+                }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: (typeof bridge !== "undefined" && bridge.progressTitle.length > 0)
@@ -538,11 +564,43 @@ Window {
                 visible: typeof bridge !== "undefined" && bridge.state === "installed"
 
                 Item { Layout.fillHeight: true }
-                Rectangle {
+                Item {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 56; Layout.preferredHeight: 56; radius: 28
-                    color: Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.16)
-                    Text { anchors.centerIn: parent; text: "✓"; color: win.okColor; font.pixelSize: 28; font.weight: Font.Bold }
+                    Layout.preferredWidth: 64
+                    Layout.preferredHeight: 64
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 56; height: 56; radius: 14
+                        color: win.cardBg
+                        border.color: win.borderColor
+                        border.width: 1
+                        visible: typeof bridge !== "undefined" && bridge.iconSource.length > 0
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            source: typeof bridge !== "undefined" ? bridge.iconSource : ""
+                            fillMode: Image.PreserveAspectFit
+                        }
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: (typeof bridge !== "undefined" && bridge.iconSource.length > 0) ? 0 : 4
+                        anchors.bottomMargin: (typeof bridge !== "undefined" && bridge.iconSource.length > 0) ? 0 : 4
+                        width: (typeof bridge !== "undefined" && bridge.iconSource.length > 0) ? 24 : 56
+                        height: width
+                        radius: width / 2
+                        color: (typeof bridge !== "undefined" && bridge.iconSource.length > 0)
+                               ? win.okColor
+                               : Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.16)
+                        Text {
+                            anchors.centerIn: parent
+                            text: "✓"
+                            color: (typeof bridge !== "undefined" && bridge.iconSource.length > 0) ? "#FFFFFF" : win.okColor
+                            font.pixelSize: (typeof bridge !== "undefined" && bridge.iconSource.length > 0) ? 14 : 28
+                            font.weight: Font.Bold
+                        }
+                    }
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter

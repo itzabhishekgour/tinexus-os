@@ -314,6 +314,7 @@ int main(int argc, char* argv[]) {
         f.write("not-a-tar");
     }
     bridge.loadPackage(dummyTar);
+    pumpEvents(80);
     bridge.setAppName(QStringLiteral("Archive Demo"));
     bridge.startExtractOnly(extDir.path());
     assert(bridge.progressTitle() == QLatin1String("Extracting Archive Demo..."));

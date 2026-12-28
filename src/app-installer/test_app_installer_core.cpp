@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 using namespace tinexus::app_installer;
@@ -348,6 +349,149 @@ void test_deb_version_gate() {
     assert(check_packagekit_version_string("1.3.5-1").allowed);
 }
 
+void build_dummy_deb(const std::filesystem::path& stage_dir,
+                     const std::filesystem::path& out_deb,
+                     const std::string& control_text) {
+    std::filesystem::create_directories(stage_dir / "DEBIAN");
+    {
+        std::ofstream cf(stage_dir / "DEBIAN" / "control", std::ios::binary | std::ios::trunc);
+        cf << control_text;
+    }
+    const std::string cmd_check = "/usr/bin/dpkg-deb";
+    assert(std::filesystem::exists(cmd_check));
+    const pid_t pid = ::fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        const std::string s = stage_dir.string();
+        const std::string o = out_deb.string();
+        char* const argv[] = {
+            const_cast<char*>("/usr/bin/dpkg-deb"),
+            const_cast<char*>("--root-owner-group"),
+            const_cast<char*>("--build"),
+            const_cast<char*>(s.c_str()),
+            const_cast<char*>(o.c_str()),
+            nullptr
+        };
+        ::execv(argv[0], argv);
+        _exit(127);
+    }
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+void test_deb_metadata_and_old_record_enrichment(const std::filesystem::path& tmp) {
+    const std::string custom_home = (tmp / "home_deb_test").string();
+    ::setenv("HOME", custom_home.c_str(), 1);
+    ::setenv("XDG_DATA_HOME", (custom_home + "/.local/share").c_str(), 1);
+
+    const std::string mono_svg =
+        "<svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">"
+        "<path d=\"M0 0h128v128H0z\" fill=\"#3C3C3C\"/></svg>";
+    const std::string png_256 = make_fake_png_bytes(256, 256, 6000);
+
+    // 1. Dummy .deb with multiple .desktop entries (NoDisplay, URL handler, real main app) + mono SVG + real PNG
+    const auto deb1_stage = tmp / "deb1_stage";
+    std::filesystem::create_directories(deb1_stage / "usr/share/applications");
+    std::filesystem::create_directories(deb1_stage / "usr/share/icons/hicolor/256x256/apps");
+    std::filesystem::create_directories(deb1_stage / "usr/share/dummyide/media");
+    {
+        std::ofstream f(deb1_stage / "usr/share/applications/dummyide-url-handler.desktop");
+        f << "[Desktop Entry]\nType=Application\nName=Dummy URL Handler\nExec=/usr/bin/dummyide %U\nMimeType=x-scheme-handler/dummy;\n";
+    }
+    {
+        std::ofstream f(deb1_stage / "usr/share/applications/dummyide-hidden.desktop");
+        f << "[Desktop Entry]\nType=Application\nName=Dummy Hidden\nNoDisplay=true\nExec=/usr/bin/dummyide\n";
+    }
+    {
+        std::ofstream f(deb1_stage / "usr/share/applications/org.example.DummyIDE.desktop");
+        f << "[Desktop Entry]\nType=Application\nName=Dummy Studio IDE\nComment=Edit code\nExec=/usr/bin/dummyide %F\nIcon=dummyide\nCategories=Development;IDE;\n";
+    }
+    {
+        std::ofstream f(deb1_stage / "usr/share/dummyide/media/ui-light.svg", std::ios::binary);
+        f << mono_svg;
+    }
+    {
+        std::ofstream f(deb1_stage / "usr/share/icons/hicolor/256x256/apps/dummyide.png", std::ios::binary);
+        f.write(png_256.data(), static_cast<std::streamsize>(png_256.size()));
+    }
+    const auto deb1_path = tmp / "dummyide_1.0_amd64.deb";
+    build_dummy_deb(deb1_stage, deb1_path,
+        "Package: dummyide\nVersion: 1.0.0\nArchitecture: amd64\nMaintainer: Test <t@example.invalid>\nDescription: Dummy IDE\n");
+
+    const auto prev1 = tmp / "deb_prev1";
+    const auto info1 = AppPackageInspector::inspect(deb1_path, prev1);
+    assert(info1.ok);
+    assert(info1.display_name == "Dummy Studio IDE");
+    assert(info1.deb_desktop_id == "org.example.DummyIDE.desktop");
+    assert(!info1.extracted_icon_preview_path.empty());
+    assert(info1.icon_rel_path.find("dummyide.png") != std::string::npos);
+
+    // record_deb_install copies icon to private deb_icons_dir; remove_manifest_only deletes BOTH
+    std::string err;
+    assert(UserAppStore::record_deb_install(info1, err));
+    InstalledAppRecord rec1;
+    assert(UserAppStore::find_by_id_or_desktop("deb-dummyide", rec1));
+    assert(rec1.name == "Dummy Studio IDE");
+    assert(!rec1.icon_file.empty());
+    assert(std::filesystem::exists(rec1.icon_file));
+    const std::filesystem::path saved_icon = rec1.icon_file;
+    assert(UserAppStore::remove_manifest_only("deb-dummyide"));
+    assert(!std::filesystem::exists(saved_icon));
+    assert(!UserAppStore::find_by_id_or_desktop("deb-dummyide", rec1));
+
+    // 2. Dummy .deb with NO .desktop file -> keeps package name and empty icon (DEB badge)
+    const auto deb2_stage = tmp / "deb2_stage";
+    std::filesystem::create_directories(deb2_stage / "usr/bin");
+    {
+        std::ofstream f(deb2_stage / "usr/bin/mycli");
+        f << "#!/bin/sh\necho hi\n";
+    }
+    const auto deb2_path = tmp / "mycli_1.0_amd64.deb";
+    build_dummy_deb(deb2_stage, deb2_path,
+        "Package: mycli\nVersion: 1.0.0\nArchitecture: amd64\nMaintainer: Test <t@example.invalid>\nDescription: CLI tool\n");
+    const auto info2 = AppPackageInspector::inspect(deb2_path, tmp / "deb_prev2");
+    assert(info2.ok);
+    assert(info2.display_name == "mycli");
+    assert(info2.extracted_icon_preview_path.empty());
+
+    // 3. Corrupt / broken .deb -> fails cleanly without hanging
+    const auto bad_deb = tmp / "broken.deb";
+    {
+        std::ofstream f(bad_deb, std::ios::binary);
+        f << "not-a-valid-deb-archive";
+    }
+    const auto info_bad = AppPackageInspector::inspect(bad_deb, tmp / "deb_prev_bad");
+    assert(!info_bad.ok);
+
+    // 4. Pre-cancelled inspect exits cleanly with cancelled=true
+    std::atomic<bool> already_cancelled{true};
+    const auto info_can = AppPackageInspector::inspect(deb1_path, tmp / "deb_prev_can", &already_cancelled);
+    assert(!info_can.ok && info_can.cancelled);
+
+    // 5. Old-format manifest enrichment (no reinstall needed)
+    const auto fake_sys_share = tmp / "fake_usr_share";
+    std::filesystem::create_directories(fake_sys_share / "applications");
+    std::filesystem::create_directories(fake_sys_share / "icons/hicolor/256x256/apps");
+    {
+        std::ofstream f(fake_sys_share / "applications/oldapp.desktop");
+        f << "[Desktop Entry]\nType=Application\nName=Legacy App Display Name\nIcon=oldapp\nCategories=Utility;\n";
+    }
+    {
+        std::ofstream f(fake_sys_share / "icons/hicolor/256x256/apps/oldapp.png", std::ios::binary);
+        f.write(png_256.data(), static_cast<std::streamsize>(png_256.size()));
+    }
+    InstalledAppRecord old_rec;
+    old_rec.app_id = "deb-oldapp";
+    old_rec.kind = "deb";
+    old_rec.deb_package = "oldapp";
+    old_rec.name = "oldapp";
+    old_rec.icon_file = "";
+    UserAppStore::enrich_deb_record(old_rec, {fake_sys_share});
+    assert(old_rec.name == "Legacy App Display Name");
+    assert(old_rec.icon_file.find("oldapp.png") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -360,6 +504,7 @@ int main() {
     test_bundled_desktop_validation();
     test_install_uninstall_cancel_diskfull_orphan(tmp);
     test_metadata_and_icon_scoring_layouts(tmp);
+    test_deb_metadata_and_old_record_enrichment(tmp);
     test_deb_version_gate();
 
     std::error_code ec;

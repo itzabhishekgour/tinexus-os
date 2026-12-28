@@ -35,6 +35,9 @@ InstallerBridge::~InstallerBridge() {
     if (m_cancelFlag) {
         m_cancelFlag->store(true, std::memory_order_relaxed);
     }
+    if (m_inspectCancelFlag) {
+        m_inspectCancelFlag->store(true, std::memory_order_relaxed);
+    }
 }
 
 QString InstallerBridge::formatBytes(uint64_t bytes) {
@@ -176,16 +179,53 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
 }
 
 void InstallerBridge::loadPackage(const QString& filePath) {
-    m_previewDir = std::make_unique<QTemporaryDir>();
-    const std::filesystem::path previewRoot =
-        (m_previewDir && m_previewDir->isValid()) ? std::filesystem::path(m_previewDir->path().toStdString()) : std::filesystem::path{};
-
+    if (m_inspectCancelFlag) {
+        m_inspectCancelFlag->store(true, std::memory_order_relaxed);
+    }
     QString cleanPath = filePath;
     if (cleanPath.startsWith(QLatin1String("file://"))) {
         cleanPath = QUrl(cleanPath).toLocalFile();
     }
-    const PackageInfo info = AppPackageInspector::inspect(cleanPath.toStdString(), previewRoot);
-    populateFromPackageInfo(info);
+
+    m_previewDir = std::make_unique<QTemporaryDir>();
+    const std::filesystem::path previewRoot =
+        (m_previewDir && m_previewDir->isValid()) ? std::filesystem::path(m_previewDir->path().toStdString()) : std::filesystem::path{};
+
+    const QString fileName = QFileInfo(cleanPath).fileName();
+    m_iconSource.clear();
+    m_candidateIconPreviews.clear();
+    m_packageKind = cleanPath.endsWith(QLatin1String(".deb"), Qt::CaseInsensitive) ? QStringLiteral("deb") : QStringLiteral("tar");
+    m_progressTitle = QStringLiteral("Reading ") + (fileName.isEmpty() ? QStringLiteral("package") : fileName) + QStringLiteral("...");
+    m_progressValue = 0.0;
+    m_progressIndeterminate = true;
+    m_canCancelOperation = true;
+    m_isInspecting = true;
+    m_isPackageKitOp = false;
+    m_statusText = QStringLiteral("Inspecting package metadata...");
+    m_errorText.clear();
+    emit packageChanged();
+    emit progressChanged();
+    setState(QStringLiteral("progress"));
+
+    const uint64_t gen = ++m_loadGeneration;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_inspectCancelFlag = cancel;
+    const std::string pathStd = cleanPath.toStdString();
+
+    std::thread([this, gen, pathStd, previewRoot, cancel]() {
+        PackageInfo info = AppPackageInspector::inspect(pathStd, previewRoot, cancel.get());
+        QMetaObject::invokeMethod(this, [this, gen, info = std::move(info)]() mutable {
+            if (gen != m_loadGeneration) return;
+            m_inspectCancelFlag.reset();
+            m_isInspecting = false;
+            if (info.cancelled) {
+                refreshInstalledApps();
+                setState(QStringLiteral("apps"));
+                return;
+            }
+            populateFromPackageInfo(info);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 void InstallerBridge::backToConfirm() {
@@ -359,6 +399,16 @@ void InstallerBridge::startExtractOnly(const QString& destParent) {
 }
 
 void InstallerBridge::cancelOperation() {
+    if (m_isInspecting) {
+        if (m_inspectCancelFlag) {
+            m_inspectCancelFlag->store(true, std::memory_order_relaxed);
+        }
+        ++m_loadGeneration;
+        m_isInspecting = false;
+        refreshInstalledApps();
+        setState(QStringLiteral("apps"));
+        return;
+    }
     if (m_isPackageKitOp) {
         if (m_canCancelOperation) {
             m_pkClient.cancel();
@@ -416,6 +466,10 @@ void InstallerBridge::confirmUninstall() {
 
     if (rec.kind == "deb") {
         m_appName = QString::fromStdString(rec.name);
+        m_packageKind = QStringLiteral("deb");
+        m_iconSource = rec.icon_file.empty()
+            ? QString()
+            : QUrl::fromLocalFile(QString::fromStdString(rec.icon_file)).toString();
         m_progressTitle = QStringLiteral("Uninstalling ") + m_appName + QStringLiteral("...");
         m_progressIndeterminate = true;
         m_canCancelOperation = true;

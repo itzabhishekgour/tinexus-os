@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "UserAppStore.hpp"
 #include "SafeArchiveExtractor.hpp"
+#include "SubprocessHelper.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -396,6 +397,10 @@ std::filesystem::path UserAppStore::manifests_dir() {
     return data_home() / "tinexus" / "app-installer" / "manifests";
 }
 
+std::filesystem::path UserAppStore::deb_icons_dir() {
+    return data_home() / "tinexus" / "app-installer" / "icons";
+}
+
 std::filesystem::path UserAppStore::desktop_dir() {
     return data_home() / "applications";
 }
@@ -686,21 +691,143 @@ InstallResult UserAppStore::extract_only(
 bool UserAppStore::record_deb_install(const PackageInfo& info, std::string& out_error) {
     InstalledAppRecord rec;
     rec.app_id = "deb-" + AppPackageInspector::sanitize_app_id(info.deb_package);
-    rec.name = info.display_name;
+    rec.name = info.display_name.empty() ? info.deb_package : info.display_name;
     rec.kind = "deb";
     rec.version = info.version;
     rec.source_path = info.source_path.string();
     rec.deb_package = info.deb_package;
+    if (!info.deb_desktop_id.empty()) {
+        rec.desktop_file = (std::filesystem::path("/usr/share/applications") / info.deb_desktop_id).string();
+    }
     rec.size_bytes = info.extracted_size_bytes;
     rec.installed_at_epoch = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+
+    // Persist a private copy of the extracted preview icon so Applications shows it after install
+    // and remove_manifest_only() deletes ONLY our private copy on uninstall (never /usr/share).
+    std::error_code ec;
+    if (!info.extracted_icon_preview_path.empty() &&
+        std::filesystem::exists(info.extracted_icon_preview_path, ec) &&
+        std::filesystem::is_regular_file(info.extracted_icon_preview_path, ec)) {
+        std::string ext = info.extracted_icon_preview_path.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        if (ext != ".png" && ext != ".svg" && ext != ".ico") ext = ".png";
+        const std::filesystem::path dst = deb_icons_dir() / (rec.app_id + ext);
+        std::string icon_err;
+        bool cancelled = false;
+        if (copy_file_atomic(info.extracted_icon_preview_path, dst, 0644, nullptr, {}, icon_err, cancelled)) {
+            rec.icon_file = dst.string();
+        }
+    }
     return write_file_atomic(manifests_dir() / (rec.app_id + ".json"), serialize_manifest(rec), 0600, out_error);
 }
 
 bool UserAppStore::remove_manifest_only(const std::string& app_id) {
     const std::filesystem::path m = manifests_dir() / (app_id + ".json");
     if (!is_direct_child_under(manifests_dir(), m)) return false;
+
+    InstalledAppRecord rec;
+    if (parse_manifest_file(m, rec) && !rec.icon_file.empty()) {
+        const std::filesystem::path ic(rec.icon_file);
+        // Only remove icons owned by our app-installer cache dir; never touch system icons.
+        if (is_direct_child_under(deb_icons_dir(), ic)) {
+            ::unlink(ic.c_str());
+        }
+    }
     return ::unlink(m.c_str()) == 0;
+}
+
+void UserAppStore::enrich_deb_record(InstalledAppRecord& rec,
+                                     const std::vector<std::filesystem::path>& extra_data_roots) {
+    if (rec.kind != "deb" || rec.deb_package.empty()) return;
+    std::error_code ec;
+    const bool needs_name = (rec.name.empty() || rec.name == rec.deb_package);
+    const bool needs_icon = (rec.icon_file.empty() || !std::filesystem::exists(rec.icon_file, ec));
+    if (!needs_name && !needs_icon) return;
+
+    auto find_system_icon = [](const std::string& icon_name,
+                               const std::vector<std::filesystem::path>& roots) -> std::string {
+        if (icon_name.empty()) return {};
+        if (icon_name.front() == '/') {
+            std::error_code fec;
+            return std::filesystem::is_regular_file(icon_name, fec) ? icon_name : std::string{};
+        }
+        static constexpr const char* kSizes[] = {"256x256", "512x512", "128x128", "scalable", "64x64", "48x48"};
+        static constexpr const char* kExts[] = {".png", ".svg", ""};
+        for (const auto& root : roots) {
+            for (const char* sz : kSizes) {
+                for (const char* ext : kExts) {
+                    const auto cand = root / "icons" / "hicolor" / sz / "apps" / (icon_name + ext);
+                    std::error_code fec;
+                    if (std::filesystem::is_regular_file(cand, fec)) return cand.string();
+                }
+            }
+            for (const char* ext : kExts) {
+                const auto cand = root / "pixmaps" / (icon_name + ext);
+                std::error_code fec;
+                if (std::filesystem::is_regular_file(cand, fec)) return cand.string();
+            }
+        }
+        return {};
+    };
+
+    std::vector<std::filesystem::path> roots = extra_data_roots;
+    std::vector<std::filesystem::path> desktop_files;
+    if (roots.empty()) {
+        roots.emplace_back("/usr/share");
+        roots.emplace_back("/usr/local/share");
+        if (std::filesystem::exists("/usr/bin/dpkg-query", ec)) {
+            const auto qr = run_argv({"/usr/bin/dpkg-query", "-L", rec.deb_package}, nullptr, 256u * 1024u);
+            if (qr.started && qr.exit_code == 0) {
+                std::istringstream iss(qr.stdout_data);
+                std::string line;
+                while (std::getline(iss, line)) {
+                    if (line.rfind("/usr/share/applications/", 0) == 0 && line.ends_with(".desktop")) {
+                        desktop_files.emplace_back(line);
+                    }
+                }
+            }
+        }
+    } else {
+        for (const auto& root : roots) {
+            const auto ad = root / "applications";
+            if (!std::filesystem::is_directory(ad, ec)) continue;
+            for (const auto& e : std::filesystem::directory_iterator(ad, ec)) {
+                if (!ec && e.is_regular_file(ec) && e.path().extension() == ".desktop") {
+                    desktop_files.push_back(e.path());
+                }
+            }
+        }
+    }
+
+    int best_score = -1000;
+    std::string best_name, best_icon_hint, best_desk;
+    for (const auto& df : desktop_files) {
+        std::ifstream ifs(df, std::ios::binary);
+        if (!ifs.is_open()) continue;
+        std::stringstream ss;
+        ss << ifs.rdbuf();
+        std::string nm, cm, ic, ex;
+        int sc = 0;
+        if (AppPackageInspector::is_main_app_desktop(
+                ss.str(), df.filename().string(), nm, cm, ic, ex, sc, rec.deb_package)) {
+            if (sc > best_score) {
+                best_score = sc;
+                best_name = nm;
+                best_icon_hint = ic;
+                best_desk = df.string();
+            }
+        }
+    }
+    if (needs_name && !best_name.empty()) rec.name = best_name;
+    if (rec.desktop_file.empty() && !best_desk.empty()) rec.desktop_file = best_desk;
+    if (needs_icon) {
+        const std::string resolved = find_system_icon(
+            best_icon_hint.empty() ? rec.deb_package : best_icon_hint, roots);
+        if (!resolved.empty()) rec.icon_file = resolved;
+    }
 }
 
 std::vector<InstalledAppRecord> UserAppStore::list_installed() {
@@ -715,6 +842,9 @@ std::vector<InstalledAppRecord> UserAppStore::list_installed() {
         if (entry.path().extension() != ".json") continue;
         InstalledAppRecord rec;
         if (parse_manifest_file(entry.path(), rec)) {
+            if (rec.kind == "deb") {
+                enrich_deb_record(rec);
+            }
             out.push_back(std::move(rec));
         }
     }

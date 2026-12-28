@@ -331,6 +331,111 @@ bool SafeArchiveExtractor::list_entries(const std::filesystem::path& archive_pat
     return true;
 }
 
+bool SafeArchiveExtractor::read_tar_stream_fd(int fd,
+                                              std::atomic<bool>* cancel,
+                                              bool& out_cancelled,
+                                              std::string& out_error,
+                                              const ArchiveSafetyLimits& limits,
+                                              const EntryCaptureFilter& capture_filter,
+                                              const EntryCaptureCallback& capture_cb) {
+    out_cancelled = false;
+    out_error.clear();
+    if (fd < 0) {
+        out_error = "Invalid archive stream.";
+        return false;
+    }
+
+    ArchivePtr a(archive_read_new());
+    if (!a) {
+        out_error = "Failed to initialize archive stream reader.";
+        return false;
+    }
+    archive_read_support_format_tar(a.get());
+    archive_read_support_filter_all(a.get());
+    if (archive_read_open_fd(a.get(), fd, 65536) != ARCHIVE_OK) {
+        out_error = archive_error_string(a.get()) ? archive_error_string(a.get()) : "Failed to open archive stream.";
+        return false;
+    }
+
+    size_t entries_seen = 0;
+    struct archive_entry* entry = nullptr;
+    while (true) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            out_cancelled = true;
+            out_error = "Reading cancelled.";
+            return false;
+        }
+        const int r = archive_read_next_header(a.get(), &entry);
+        if (r == ARCHIVE_EOF) break;
+        if (r < ARCHIVE_OK) {
+            if (cancel && cancel->load(std::memory_order_relaxed)) {
+                out_cancelled = true;
+                out_error = "Reading cancelled.";
+                return false;
+            }
+            out_error = archive_error_string(a.get()) ? archive_error_string(a.get()) : "Corrupt archive stream.";
+            return false;
+        }
+        if (++entries_seen > limits.max_entries) {
+            out_error = "Package contains too many entries.";
+            return false;
+        }
+
+        const auto ftype = archive_entry_filetype(entry);
+        const char* raw_path = archive_entry_pathname(entry);
+        if (!raw_path || ftype != AE_IFREG || archive_entry_hardlink(entry) != nullptr) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+
+        std::string clean_path;
+        if (!normalize_relative_path(raw_path, clean_path) || clean_path.empty()) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+
+        const la_int64_t sz = archive_entry_size(entry);
+        if (sz < 0 || static_cast<uint64_t>(sz) > limits.max_file_bytes) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+
+        ArchiveEntryInfo info;
+        info.path = std::move(clean_path);
+        info.size_bytes = static_cast<uint64_t>(sz);
+        const size_t max_capture = (capture_filter && capture_cb) ? capture_filter(info) : 0;
+        if (max_capture == 0 || info.size_bytes > max_capture) {
+            archive_read_data_skip(a.get());
+            continue;
+        }
+
+        std::string buf;
+        buf.reserve(static_cast<size_t>(info.size_bytes));
+        const void* block = nullptr;
+        size_t block_size = 0;
+        la_int64_t offset = 0;
+        bool ok_read = true;
+        while (true) {
+            if (cancel && cancel->load(std::memory_order_relaxed)) {
+                out_cancelled = true;
+                out_error = "Reading cancelled.";
+                return false;
+            }
+            const int dr = archive_read_data_block(a.get(), &block, &block_size, &offset);
+            if (dr == ARCHIVE_EOF) break;
+            if (dr < ARCHIVE_OK || buf.size() + block_size > max_capture) {
+                ok_read = false;
+                break;
+            }
+            buf.append(static_cast<const char*>(block), block_size);
+        }
+        if (ok_read) {
+            capture_cb(info, std::move(buf));
+        }
+    }
+    return true;
+}
+
 ArchiveExtractResult SafeArchiveExtractor::extract_to_dir(
     const std::filesystem::path& archive_path,
     const std::filesystem::path& dst_dir,

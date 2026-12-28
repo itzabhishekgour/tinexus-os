@@ -11,8 +11,10 @@
 #include <fcntl.h>
 #include <fstream>
 #include <regex>
+#include <signal.h>
 #include <sstream>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -434,6 +436,241 @@ std::string sanitize_single_line(const std::string& s) {
     return trim(out);
 }
 
+bool is_url_handler_desktop(const std::string& file_name_low,
+                            const std::string& mime_types,
+                            const std::string& categories) {
+    if (file_name_low.find("urlhandler") != std::string::npos ||
+        file_name_low.find("url-handler") != std::string::npos ||
+        file_name_low.find("uri-handler") != std::string::npos) {
+        return true;
+    }
+    if (!mime_types.empty() && categories.empty()) {
+        std::istringstream ms(mime_types);
+        std::string tok;
+        bool saw_any = false;
+        bool only_scheme = true;
+        while (std::getline(ms, tok, ';')) {
+            const std::string m = to_lower(trim(tok));
+            if (m.empty()) continue;
+            saw_any = true;
+            if (m.rfind("x-scheme-handler/", 0) != 0) {
+                only_scheme = false;
+                break;
+            }
+        }
+        if (saw_any && only_scheme) return true;
+    }
+    return false;
+}
+
+bool read_deb_metadata_stream(const std::filesystem::path& deb_path,
+                              const std::string& pkg_name,
+                              std::atomic<bool>* cancel,
+                              bool& out_cancelled,
+                              std::string& out_error,
+                              std::string& out_name,
+                              std::string& out_comment,
+                              std::string& out_desktop_id,
+                              std::string& out_icon_rel,
+                              std::filesystem::path& out_preview_icon,
+                              const std::filesystem::path& preview_temp_dir) {
+    out_cancelled = false;
+    out_error.clear();
+    out_name.clear();
+    out_comment.clear();
+    out_desktop_id.clear();
+    out_icon_rel.clear();
+    out_preview_icon.clear();
+
+    if (!std::filesystem::exists("/usr/bin/dpkg-deb")) {
+        return false;
+    }
+
+    int pfd[2]{-1, -1};
+    if (::pipe2(pfd, O_CLOEXEC) != 0) {
+        out_error = "Failed to create pipe for .deb inspection.";
+        return false;
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pfd[0]);
+        ::close(pfd[1]);
+        out_error = "Failed to start dpkg-deb for inspection.";
+        return false;
+    }
+    if (pid == 0) {
+        const int devnull = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDERR_FILENO);
+            if (devnull != STDERR_FILENO) ::close(devnull);
+        }
+        ::dup2(pfd[1], STDOUT_FILENO);
+        ::close(pfd[0]);
+        ::close(pfd[1]);
+        ::setenv("LC_ALL", "C", 1);
+        const std::string path_s = deb_path.string();
+        char* const argv[] = {
+            const_cast<char*>("/usr/bin/dpkg-deb"),
+            const_cast<char*>("--fsys-tarfile"),
+            const_cast<char*>(path_s.c_str()),
+            nullptr
+        };
+        ::execv(argv[0], argv);
+        _exit(127);
+    }
+    ::close(pfd[1]);
+
+    struct DesktopBlob {
+        std::string rel;
+        std::string bytes;
+    };
+    struct CapturedIcon {
+        std::string rel;
+        uint64_t size_bytes{0};
+        int pre_score{0};
+        std::string bytes;
+    };
+
+    std::vector<DesktopBlob> desktops;
+    std::vector<CapturedIcon> icons;
+    constexpr size_t kMaxDesktopBytes = 128u * 1024u;
+    constexpr size_t kMaxIconBytes = 1536u * 1024u;
+    constexpr size_t kMaxIconCache = 32;
+
+    auto is_deb_desktop = [](const std::string& p) -> bool {
+        const std::string low = to_lower(p);
+        return low.rfind("usr/share/applications/", 0) == 0 && low.ends_with(".desktop");
+    };
+
+    auto capture_filter = [&](const ArchiveEntryInfo& e) -> size_t {
+        const std::string low = to_lower(e.path);
+        if (low.find("node_modules/") != std::string::npos) return 0;
+        if (is_deb_desktop(e.path) && desktops.size() < 24 && e.size_bytes <= kMaxDesktopBytes) {
+            return kMaxDesktopBytes;
+        }
+        if (is_icon_ext(e.path) && e.size_bytes > 0 && e.size_bytes <= kMaxIconBytes) {
+            const int ps = pre_score_icon_path(e.path, e.size_bytes, {});
+            if (icons.size() < kMaxIconCache) return kMaxIconBytes;
+            int min_s = icons.front().pre_score;
+            for (const auto& ci : icons) min_s = std::min(min_s, ci.pre_score);
+            if (ps >= min_s) return kMaxIconBytes;
+        }
+        return 0;
+    };
+
+    auto capture_cb = [&](const ArchiveEntryInfo& e, std::string&& bytes) {
+        if (is_deb_desktop(e.path) && desktops.size() < 24) {
+            desktops.push_back({e.path, std::move(bytes)});
+            return;
+        }
+        const int ps = pre_score_icon_path(e.path, e.size_bytes, {});
+        CapturedIcon ci{e.path, e.size_bytes, ps, std::move(bytes)};
+        if (icons.size() < kMaxIconCache) {
+            icons.push_back(std::move(ci));
+            return;
+        }
+        size_t worst = 0;
+        for (size_t i = 1; i < icons.size(); ++i) {
+            if (icons[i].pre_score < icons[worst].pre_score ||
+                (icons[i].pre_score == icons[worst].pre_score && icons[i].size_bytes < icons[worst].size_bytes)) {
+                worst = i;
+            }
+        }
+        if (ci.pre_score > icons[worst].pre_score ||
+            (ci.pre_score == icons[worst].pre_score && ci.size_bytes > icons[worst].size_bytes)) {
+            icons[worst] = std::move(ci);
+        }
+    };
+
+    ArchiveSafetyLimits limits;
+    limits.max_entries = 250000;
+    const bool stream_ok = SafeArchiveExtractor::read_tar_stream_fd(
+        pfd[0], cancel, out_cancelled, out_error, limits, capture_filter, capture_cb);
+    ::close(pfd[0]);
+
+    if (out_cancelled) {
+        ::kill(pid, SIGTERM);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (out_cancelled) {
+        return false;
+    }
+    if (!stream_ok || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        if (out_error.empty()) {
+            out_error = "This .deb package appears corrupted or unreadable.";
+        }
+        return false;
+    }
+
+    // Pick best main-app .desktop entry (skip NoDisplay, Hidden, URL handlers).
+    int best_desk_score = -1000;
+    std::string best_icon_hint;
+    for (const auto& db : desktops) {
+        const std::string fname = std::filesystem::path(db.rel).filename().string();
+        std::string name, comment, icon_name, exec_str;
+        int score = 0;
+        if (AppPackageInspector::is_main_app_desktop(
+                db.bytes, fname, name, comment, icon_name, exec_str, score, pkg_name)) {
+            if (score > best_desk_score) {
+                best_desk_score = score;
+                out_name = name;
+                out_comment = comment;
+                out_desktop_id = fname;
+                best_icon_hint = icon_name;
+            }
+        }
+    }
+
+    if (out_name.empty()) {
+        // No main app .desktop file (e.g., CLI tool or library) -> keep package name & DEB badge.
+        return true;
+    }
+
+    std::vector<std::string> pref_icons;
+    if (!best_icon_hint.empty()) {
+        pref_icons.push_back(to_lower(std::filesystem::path(trim(best_icon_hint)).stem().string()));
+    }
+    if (!pkg_name.empty()) {
+        pref_icons.push_back(to_lower(pkg_name));
+    }
+
+    int best_icon_score = -1000;
+    const CapturedIcon* best_icon = nullptr;
+    for (const auto& ci : icons) {
+        const int s = score_icon_bytes(ci.rel, ci.size_bytes, ci.bytes, pref_icons);
+        if (!best_icon || s > best_icon_score || (s == best_icon_score && ci.size_bytes > best_icon->size_bytes)) {
+            best_icon_score = s;
+            best_icon = &ci;
+        }
+    }
+
+    if (best_icon && best_icon_score >= 0) {
+        out_icon_rel = best_icon->rel;
+        if (!preview_temp_dir.empty() && !best_icon->bytes.empty()) {
+            std::error_code ec;
+            const std::filesystem::path idir = preview_temp_dir / "icons";
+            std::filesystem::create_directories(idir, ec);
+            if (!ec) {
+                ::chmod(idir.c_str(), 0700);
+                std::string ext = to_lower(std::filesystem::path(best_icon->rel).extension().string());
+                if (ext == ".png" || ext == ".svg" || ext == ".ico") {
+                    const std::filesystem::path out_p = idir / ("deb_preview" + ext);
+                    std::ofstream ofs(out_p, std::ios::binary | std::ios::trunc);
+                    if (ofs.is_open()) {
+                        ofs.write(best_icon->bytes.data(), static_cast<std::streamsize>(best_icon->bytes.size()));
+                        ofs.close();
+                        ::chmod(out_p.c_str(), 0600);
+                        out_preview_icon = out_p;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
 std::string format_source_label(const std::filesystem::path& p) {
     const std::string ext = to_lower(p.filename().string());
     if (ext.ends_with(".appimage")) return "Local AppImage package";
@@ -804,6 +1041,70 @@ std::vector<std::string> AppPackageInspector::find_icons_in_dir(const std::files
     return icons;
 }
 
+bool AppPackageInspector::is_main_app_desktop(const std::string& content,
+                                              const std::string& file_name,
+                                              std::string& out_name,
+                                              std::string& out_comment,
+                                              std::string& out_icon,
+                                              std::string& out_exec,
+                                              int& out_score,
+                                              const std::string& pkg_hint) {
+    out_name.clear();
+    out_comment.clear();
+    out_icon.clear();
+    out_exec.clear();
+    out_score = 0;
+
+    std::string type, categories, mime_types, wm_class;
+    bool hidden = false;
+    bool no_display = false;
+    bool in_main = false;
+
+    std::istringstream ss(content);
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string t = trim(line);
+        if (t.empty() || t.front() == '#') continue;
+        if (t.front() == '[' && t.back() == ']') {
+            in_main = (t == "[Desktop Entry]");
+            continue;
+        }
+        if (!in_main) continue;
+        const auto eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = trim(t.substr(0, eq));
+        const std::string val = trim(t.substr(eq + 1));
+        if (key == "Type") type = val;
+        else if (key == "Name" && out_name.empty()) out_name = sanitize_single_line(val);
+        else if (key == "Comment" && out_comment.empty()) out_comment = sanitize_single_line(val);
+        else if (key == "Icon" && out_icon.empty()) out_icon = sanitize_single_line(val);
+        else if (key == "Exec" && out_exec.empty()) out_exec = sanitize_single_line(val);
+        else if (key == "Categories" && categories.empty()) categories = val;
+        else if (key == "MimeType" && mime_types.empty()) mime_types = val;
+        else if (key == "StartupWMClass" && wm_class.empty()) wm_class = val;
+        else if (key == "Hidden") hidden = (to_lower(val) == "true" || val == "1");
+        else if (key == "NoDisplay") no_display = (to_lower(val) == "true" || val == "1");
+    }
+
+    if (hidden || no_display || out_name.empty()) return false;
+    if (!type.empty() && type != "Application") return false;
+    const std::string fname_low = to_lower(file_name);
+    if (is_url_handler_desktop(fname_low, mime_types, categories)) return false;
+
+    const std::string pkg_low = to_lower(pkg_hint);
+    if (!out_icon.empty()) out_score += 30;
+    if (!categories.empty()) out_score += 20;
+    if (!wm_class.empty()) out_score += 10;
+    if (!pkg_low.empty()) {
+        if (std::filesystem::path(fname_low).stem().string() == pkg_low) out_score += 45;
+        else if (fname_low.find(pkg_low) != std::string::npos) out_score += 20;
+        if (to_lower(out_exec).find(pkg_low) != std::string::npos) out_score += 25;
+        if (to_lower(out_icon) == pkg_low) out_score += 15;
+    }
+    return true;
+}
+
 PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
                                          const std::filesystem::path& preview_temp_dir,
                                          std::atomic<bool>* cancel) {
@@ -833,9 +1134,10 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
             "/usr/bin/dpkg-deb", "-f", path.string(),
             "Package", "Version", "Architecture", "Description", "Maintainer", "Installed-Size"
         }, cancel, 256u * 1024u);
-        if (!res.started || res.exit_code != 0) {
+        if (!res.started || res.cancelled || res.exit_code != 0) {
             info.ok = false;
-            info.error = "Failed to read .deb package metadata.";
+            info.cancelled = res.cancelled;
+            info.error = res.cancelled ? "Reading cancelled." : "Failed to read .deb package metadata.";
             return info;
         }
         std::istringstream iss(res.stdout_data);
@@ -863,6 +1165,34 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
         }
         info.display_name = info.deb_package;
         info.suggested_app_id = sanitize_app_id(info.deb_package);
+
+        // Read-only streaming inspection of .deb payload for main .desktop name & icon (zero scripts).
+        bool deb_cancelled = false;
+        std::string deb_err, desk_name, desk_comment, desk_id, icon_rel;
+        std::filesystem::path preview_icon;
+        if (!read_deb_metadata_stream(path, info.deb_package, cancel, deb_cancelled, deb_err,
+                                      desk_name, desk_comment, desk_id, icon_rel, preview_icon,
+                                      preview_temp_dir)) {
+            info.ok = false;
+            info.cancelled = deb_cancelled;
+            info.error = deb_err.empty() ? "Failed to read .deb package contents." : deb_err;
+            return info;
+        }
+        if (!desk_name.empty()) {
+            info.display_name = desk_name;
+            if (!desk_comment.empty()) info.description = desk_comment;
+            info.deb_desktop_id = desk_id;
+            info.metadata_source = ".desktop";
+            info.metadata_confident = !preview_icon.empty();
+            if (!icon_rel.empty()) info.icon_rel_path = icon_rel;
+            if (!preview_icon.empty()) {
+                info.extracted_icon_preview_path = preview_icon;
+                info.candidate_icon_previews.push_back(preview_icon.string());
+            }
+        } else {
+            info.metadata_source = "deb";
+            info.metadata_confident = true;
+        }
 
         const auto gate = check_host_packagekit_cve_gate();
         info.deb_allowed = gate.allowed;

@@ -54,6 +54,8 @@ struct PackageInfo {
     std::string deb_package;
     std::string deb_arch;
     std::string deb_maintainer;
+    std::string deb_desktop_id;
+    bool cancelled{false};
 
     std::string selected_rel_exec;
     std::string icon_rel_path;
@@ -100,6 +102,16 @@ public:
 
     static std::vector<std::string> find_executables_in_dir(const std::filesystem::path& app_dir);
     static std::vector<std::string> find_icons_in_dir(const std::filesystem::path& app_dir);
+
+    // Parses a .desktop file for display metadata and detects NoDisplay / Hidden / URL handlers.
+    static bool is_main_app_desktop(const std::string& content,
+                                    const std::string& file_name,
+                                    std::string& out_name,
+                                    std::string& out_comment,
+                                    std::string& out_icon,
+                                    std::string& out_exec,
+                                    int& out_score,
+                                    const std::string& pkg_hint = {});
 };
 
 } // namespace tinexus::app_installer

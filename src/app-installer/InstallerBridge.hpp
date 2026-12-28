@@ -169,6 +169,9 @@ private:
     InstalledAppRecord m_lastInstalled;
     std::unique_ptr<QTemporaryDir> m_previewDir;
     std::shared_ptr<std::atomic<bool>> m_cancelFlag;
+    std::shared_ptr<std::atomic<bool>> m_inspectCancelFlag;
+    bool m_isInspecting{false};
+    uint64_t m_loadGeneration{0};
     PackageKitClient m_pkClient;
 };
 

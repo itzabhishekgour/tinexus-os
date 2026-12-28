@@ -56,6 +56,16 @@ public:
                              const EntryCaptureFilter& capture_filter = {},
                              const EntryCaptureCallback& capture_cb = {});
 
+    // Read-only streaming inspection from an already-open tar stream FD (e.g. dpkg-deb --fsys-tarfile).
+    // Does not take ownership of fd. Checks cancel between headers and data blocks.
+    static bool read_tar_stream_fd(int fd,
+                                   std::atomic<bool>* cancel,
+                                   bool& out_cancelled,
+                                   std::string& out_error,
+                                   const ArchiveSafetyLimits& limits,
+                                   const EntryCaptureFilter& capture_filter,
+                                   const EntryCaptureCallback& capture_cb);
+
     // Read-only single-pass extraction of selected regular files into memory.
     // Paths in wanted_rel_paths must be normalized relative paths (after optional strip_common_root).
     static bool read_selected_entries(const std::filesystem::path& archive_path,
