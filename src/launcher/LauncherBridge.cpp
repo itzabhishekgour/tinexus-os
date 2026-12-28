@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 namespace tinexus::launcher {
 
@@ -38,24 +39,9 @@ LauncherBridge::LauncherBridge(QObject* parent)
     : QObject(parent)
     , m_blurState(std::make_unique<BlurProtocolState>())
 {
-    auto resolveIcon = [](const QString& appKey, const QString& fallbackIcon) -> QString {
-        if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve(appKey.toStdString())) {
-            if (!entry->icon.empty()) {
-                return QString::fromStdString(entry->icon);
-            }
-        }
-        return fallbackIcon;
-    };
-
-    m_builtInApps = {
-        LauncherItem{"Tinexus Terminal", "tinexus-terminal", "Default Wayland GPU Terminal", resolveIcon("tinexus-terminal", "utilities-terminal"), "App", true},
-        LauncherItem{"Firefox", "env MOZ_ENABLE_WAYLAND=1 firefox", "Mozilla Firefox Web Browser", resolveIcon("firefox", "firefox"), "App", false},
-        LauncherItem{"Tinexus Files", "tinexus-files", "Lightweight Miller Column File Manager", resolveIcon("tinexus-files", "tinexus-files"), "App", false},
-        LauncherItem{"Tinexus Settings", "tinexus-settings-ui", "System Configuration & Control Center", resolveIcon("tinexus-settings-ui", "tinexus-settings"), "App", false},
-        LauncherItem{"Activity Monitor", "tinexus-monitor", "Platform Resource & Process Monitor", resolveIcon("tinexus-monitor", "tinexus-monitor"), "App", false},
-        LauncherItem{"Foot Terminal", "foot", "Wayland Lightweight Terminal Emulator", resolveIcon("foot", "utilities-terminal"), "App", false},
-
-        // System Power & Session Actions
+    // Desktop applications are sourced exclusively from XDG .desktop files in scanDesktopApps().
+    // Keep only real system power & session actions here.
+    m_systemActions = {
         LauncherItem{"Lock Screen", "tinexus-lock", "Lock the current desktop session", "system-lock-screen", "System", false},
         LauncherItem{"Restart", "systemctl reboot", "Reboot the platform", "system-reboot", "System", false},
         LauncherItem{"Shut Down", "systemctl poweroff", "Safely power off the computer", "system-shutdown", "System", false},
@@ -140,8 +126,8 @@ void LauncherBridge::reloadAppearance() {
 }
 
 LauncherBridge::~LauncherBridge() {
-    if (m_fileIndexThread.joinable()) {
-        m_fileIndexThread.join();
+    if (m_fileIndexCancel) {
+        m_fileIndexCancel->store(true, std::memory_order_relaxed);
     }
 }
 
@@ -155,9 +141,6 @@ void LauncherBridge::setAppIconProvider(tinexus::common::ui::AppIconProvider* pr
 
 void LauncherBridge::setupAppAndIconWatcher() {
     QStringList dirs = {
-        QStringLiteral("/usr/share/applications"),
-        QStringLiteral("/usr/local/share/applications"),
-        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
         QStringLiteral("/usr/share/icons/hicolor"),
         QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
@@ -167,19 +150,32 @@ void LauncherBridge::setupAppAndIconWatcher() {
         QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
         QStringLiteral("/usr/share/pixmaps"),
     };
+    for (const auto& p : tinexus::common::desktop::standard_desktop_dirs()) {
+        dirs << QString::fromStdString(p.string());
+    }
     const QString home = QDir::homePath();
     if (!home.isEmpty()) {
         QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-        dirs << (home + QStringLiteral("/.local/share/applications"))
-             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
-             << (home + QStringLiteral("/.local/share/icons"))
+        dirs << (home + QStringLiteral("/.local/share/icons"))
              << (home + QStringLiteral("/.local/share"));
     }
     const QStringList currentlyWatched = m_appWatcher.directories();
-    for (const auto& dir : dirs) {
-        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
-            m_appWatcher.addPath(dir);
+    auto watchOrNearestParent = [&](const QString& rawPath) {
+        QString cur = QDir::cleanPath(rawPath);
+        for (int depth = 0; depth < 4 && !cur.isEmpty() && cur != QLatin1String("/"); ++depth) {
+            if (QFileInfo(cur).isDir()) {
+                if (!currentlyWatched.contains(cur)) {
+                    m_appWatcher.addPath(cur);
+                }
+                return;
+            }
+            const QString parent = QFileInfo(cur).absolutePath();
+            if (parent == cur) return;
+            cur = parent;
         }
+    };
+    for (const auto& dir : dirs) {
+        watchOrNearestParent(dir);
     }
 }
 
@@ -280,14 +276,23 @@ void LauncherBridge::syncBlurRegion(int x, int y, int width, int height, bool vi
 }
 
 void LauncherBridge::scanDesktopApps() {
-    m_allApps = m_builtInApps;
+    m_allApps.clear();
 
     const auto appDirs = tinexus::common::desktop::standard_desktop_dirs();
     const auto effectiveFiles = tinexus::common::desktop::collect_effective_desktop_files(appDirs);
 
+    std::unordered_set<std::string> seenDesktopIds;
     for (const auto& entryPath : effectiveFiles) {
         auto parsed = tinexus::common::desktop::parse_desktop_entry(entryPath);
         if (!parsed) continue;
+
+        const std::string desktopFileName = !parsed->desktop_file_name.empty()
+            ? parsed->desktop_file_name
+            : entryPath.filename().string();
+        const std::string dedupKey = tinexus::common::desktop::to_lower(desktopFileName);
+        if (!seenDesktopIds.insert(dedupKey).second) {
+            continue;
+        }
 
         const QString name = QString::fromStdString(parsed->name);
         const QString exec = QString::fromStdString(parsed->exec);
@@ -297,25 +302,22 @@ void LauncherBridge::scanDesktopApps() {
         const QString comment = parsed->comment.empty()
             ? QStringLiteral("Application")
             : QString::fromStdString(parsed->comment);
+        const QString desktopId = QString::fromStdString(desktopFileName);
 
-        bool duplicate = false;
-        for (const auto& app : m_allApps) {
-            if (app.name.compare(name, Qt::CaseInsensitive) == 0 ||
-                app.exec.compare(exec, Qt::CaseInsensitive) == 0) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (!duplicate) {
-            m_allApps.push_back(LauncherItem{
-                name,
-                exec,
-                comment,
-                icon,
-                QStringLiteral("App"),
-                parsed->terminal
-            });
-        }
+        m_allApps.push_back(LauncherItem{
+            name,
+            exec,
+            comment,
+            icon,
+            QStringLiteral("App"),
+            parsed->terminal,
+            {},
+            desktopId
+        });
+    }
+
+    for (const auto& action : m_systemActions) {
+        m_allApps.push_back(action);
     }
 }
 
@@ -456,13 +458,19 @@ void LauncherBridge::pinToDock(int idx) {
         return;
     }
 
-    QString appId = item.exec;
-    if (appId.startsWith(QStringLiteral("env "))) {
-        QStringList p = appId.split(QLatin1Char(' '));
-        appId = p.last();
-    } else {
-        QStringList p = appId.split(QLatin1Char(' '));
-        if (!p.isEmpty()) appId = p.first();
+    QString appId = item.desktopId;
+    if (appId.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+        appId.chop(8);
+    }
+    if (appId.isEmpty()) {
+        appId = item.exec;
+        if (appId.startsWith(QStringLiteral("env "))) {
+            QStringList p = appId.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            appId = p.isEmpty() ? QString() : p.last();
+        } else {
+            QStringList p = appId.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            appId = p.isEmpty() ? QString() : QFileInfo(p.first()).fileName();
+        }
     }
 
     pinToDockByAppId(appId);
@@ -574,9 +582,14 @@ void LauncherBridge::spawnApp(const QString& execCmd, bool inTerminal) {
     enrichEnvironmentWithRuntime(env);
 
     if (inTerminal) {
+        QStringList termArgs = {QStringLiteral("-e")};
+        const QStringList cmdParts = QProcess::splitCommand(execCmd);
+        if (!cmdParts.isEmpty()) {
+            termArgs.append(cmdParts);
+        }
         QProcess process;
         process.setProgram(QStringLiteral("tinexus-terminal"));
-        process.setArguments({QStringLiteral("-e"), execCmd});
+        process.setArguments(termArgs);
         process.setProcessEnvironment(env);
         if (process.startDetached()) {
             sendAppLaunchingIpc(QStringLiteral("tinexus-terminal"));
@@ -640,13 +653,19 @@ bool LauncherBridge::tryEvalCalc(const QString& q, double& outVal) {
 }
 
 void LauncherBridge::indexUserFilesAsync() {
-    if (m_fileIndexThread.joinable()) {
-        m_fileIndexThread.join();
+    if (m_fileIndexRunning.exchange(true, std::memory_order_acq_rel)) {
+        return;
     }
     const QString home = QDir::homePath();
-    if (home.isEmpty()) return;
+    if (home.isEmpty()) {
+        m_fileIndexRunning.store(false, std::memory_order_release);
+        return;
+    }
 
-    m_fileIndexThread = std::thread([this, home]() {
+    QPointer<LauncherBridge> self(this);
+    auto cancelFlag = m_fileIndexCancel;
+    auto runningFlag = &m_fileIndexRunning;
+    std::thread([self, home, cancelFlag, runningFlag]() {
         struct RootDef {
             QString path;
             QString label;
@@ -689,6 +708,7 @@ void LauncherBridge::indexUserFilesAsync() {
         constexpr size_t kMaxIndexedFiles = 2500;
 
         for (const auto& r : roots) {
+            if (cancelFlag->load(std::memory_order_relaxed)) break;
             QDir rootDir(r.path);
             if (!rootDir.exists()) continue;
 
@@ -696,6 +716,7 @@ void LauncherBridge::indexUserFilesAsync() {
                             QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                             QDirIterator::Subdirectories);
             while (it.hasNext() && collected.size() < kMaxIndexedFiles) {
+                if (cancelFlag->load(std::memory_order_relaxed)) break;
                 it.next();
                 const QFileInfo fi = it.fileInfo();
                 const QString name = fi.fileName();
@@ -716,9 +737,17 @@ void LauncherBridge::indexUserFilesAsync() {
             }
         }
 
-        std::lock_guard<std::mutex> lock(m_filesMutex);
-        m_indexedFiles = std::move(collected);
-    });
+        if (!cancelFlag->load(std::memory_order_relaxed) && self) {
+            QMetaObject::invokeMethod(self, [self, data = std::move(collected)]() mutable {
+                if (!self) return;
+                std::lock_guard<std::mutex> lock(self->m_filesMutex);
+                self->m_indexedFiles = std::move(data);
+            }, Qt::QueuedConnection);
+        }
+        if (!cancelFlag->load(std::memory_order_relaxed)) {
+            runningFlag->store(false, std::memory_order_release);
+        }
+    }).detach();
 }
 
 void LauncherBridge::refreshResults() {
@@ -821,6 +850,14 @@ QVariantList LauncherBridge::resultsList() const {
     for (const auto& item : m_results) {
         QString resolvedIcon = item.icon;
         if ((resolvedIcon.isEmpty() || !tinexus::common::ui::AppIconProvider::canResolveIcon(resolvedIcon)) &&
+            !item.desktopId.isEmpty()) {
+            if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve(item.desktopId.toStdString())) {
+                if (!entry->icon.empty()) {
+                    resolvedIcon = QString::fromStdString(entry->icon);
+                }
+            }
+        }
+        if ((resolvedIcon.isEmpty() || !tinexus::common::ui::AppIconProvider::canResolveIcon(resolvedIcon)) &&
             !item.exec.isEmpty()) {
             if (auto entry = tinexus::common::DesktopEntryResolver::instance().resolve(item.exec.toStdString())) {
                 if (!entry->icon.empty()) {
@@ -852,6 +889,7 @@ QVariantList LauncherBridge::resultsList() const {
         map[QStringLiteral("iconUrl")]     = iconUrl;
         map[QStringLiteral("kind")]        = item.kind;
         map[QStringLiteral("isTerminal")]  = item.isTerminal;
+        map[QStringLiteral("desktopId")]   = item.desktopId;
         list.append(map);
     }
     return list;

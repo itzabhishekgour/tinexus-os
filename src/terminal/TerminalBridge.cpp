@@ -20,6 +20,10 @@ QString& defaultWorkingDirStorage() {
     static QString s_defaultWorkingDir;
     return s_defaultWorkingDir;
 }
+QStringList& initialExecArgvStorage() {
+    static QStringList s_initialExecArgv;
+    return s_initialExecArgv;
+}
 } // namespace
 
 void TerminalBridge::setDefaultWorkingDirectory(const QString& dir) {
@@ -28,6 +32,14 @@ void TerminalBridge::setDefaultWorkingDirectory(const QString& dir) {
 
 QString TerminalBridge::defaultWorkingDirectory() {
     return defaultWorkingDirStorage();
+}
+
+void TerminalBridge::setInitialExecCommand(const QStringList& argv) {
+    initialExecArgvStorage() = argv;
+}
+
+QStringList TerminalBridge::initialExecCommand() {
+    return initialExecArgvStorage();
 }
 
 TerminalBridge::TerminalBridge(QObject* parent)
@@ -52,9 +64,32 @@ TerminalBridge::TerminalBridge(QObject* parent)
     connect(m_blink_timer, &QTimer::timeout, this, &TerminalBridge::onBlinkTimerTimeout);
     m_blink_state = false;
 
-    const char* env_shell = std::getenv("SHELL");
-    QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
-    startShell(shell, defaultWorkingDirectory());
+    const QStringList initArgv = initialExecCommand();
+    if (!initArgv.isEmpty()) {
+        std::string prog = initArgv.first().toStdString();
+        std::vector<std::string> execArgs;
+        execArgs.reserve(static_cast<size_t>(initArgv.size() - 1));
+        for (int i = 1; i < initArgv.size(); ++i) {
+            execArgs.push_back(initArgv.at(i).toStdString());
+        }
+        std::string cwd = defaultWorkingDirectory().toUtf8().toStdString();
+        if (!cwd.empty() && !QFileInfo(defaultWorkingDirectory()).isDir()) cwd.clear();
+        if (m_pty.spawn(prog, execArgs, static_cast<uint16_t>(m_cols), static_cast<uint16_t>(m_rows), cwd)) {
+            if (m_pty.master_fd() >= 0) {
+                m_notifier = new QSocketNotifier(m_pty.master_fd(), QSocketNotifier::Read, this);
+                connect(m_notifier, &QSocketNotifier::activated, this, &TerminalBridge::onPtyReadActivated);
+            }
+        } else {
+            tinexus::log::warn("[terminal] Failed to exec -e program '{}'; falling back to login shell", prog);
+            const char* env_shell = std::getenv("SHELL");
+            QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
+            startShell(shell, defaultWorkingDirectory());
+        }
+    } else {
+        const char* env_shell = std::getenv("SHELL");
+        QString shell = (env_shell && env_shell[0] != '\0') ? QString::fromUtf8(env_shell) : QStringLiteral("/bin/sh");
+        startShell(shell, defaultWorkingDirectory());
+    }
 
     reloadAppearance();
     const QString settingsFile = QString::fromStdString(tinexus::common::settings_toml_path());

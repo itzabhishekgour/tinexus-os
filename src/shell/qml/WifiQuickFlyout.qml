@@ -417,7 +417,7 @@ Item {
                                 sourceSize.width: 24
                                 sourceSize.height: 24
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/user-trash-symbolic?color=" + encodeURIComponent(forgetMouse.containsMouse ? root.pal.error : root.pal.textSecondary)
+                                source: "image://icon/user-trash-symbolic?color=" + encodeURIComponent(forgetMouse.containsMouse ? root.pal.error : root.pal.glassTextSecondary)
                             }
 
                             MouseArea {
@@ -483,7 +483,7 @@ Item {
                           : ((typeof bridge !== "undefined" && bridge.wifiScanning)
                              ? "Searching for networks..."
                              : (root.wifiConn ? "No other networks in range" : "No networks found"))
-                    color: root.pal.textSecondary
+                    color: root.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -590,7 +590,7 @@ Item {
                                 visible: modelData.secured === true
                                 opacity: 0.65
                                 fillMode: Image.PreserveAspectFit
-                                source: "image://icon/changes-prevent-symbolic?color=" + encodeURIComponent(root.pal.textSecondary)
+                                source: "image://icon/changes-prevent-symbolic?color=" + encodeURIComponent(root.pal.glassTextSecondary)
                             }
                         }
 

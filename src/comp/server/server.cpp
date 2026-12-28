@@ -843,6 +843,7 @@ void TinexusServer::setup_ipc_connection() {
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::SHELL_CLIENT_DISCONNECTED),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_PASTE_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUS_WINDOW_REQUEST),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_SLOTS_SHM_INFO),
                 static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::PREVIEW_CLIENT_ACK)
             };
@@ -1031,6 +1032,14 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         const auto* p = static_cast<const CloseWindowPayload*>(payload);
         if (m_backend && p->window_id != 0) {
             m_backend->close_window_by_id(p->window_id);
+        }
+        return;
+    }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::FOCUS_WINDOW_REQUEST) &&
+        payload_len >= sizeof(CloseWindowPayload)) {
+        const auto* p = static_cast<const CloseWindowPayload*>(payload);
+        if (m_backend && p->window_id != 0) {
+            m_backend->focus_window_by_id(p->window_id);
         }
         return;
     }

@@ -258,7 +258,7 @@ Item {
                                 width: 10
                                 height: 10
                                 source: "image://icon/window-close-symbolic?color=" +
-                                        encodeURIComponent(dismissMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary)
+                                        encodeURIComponent(dismissMouse.containsMouse ? root.pal.textPrimary : root.pal.glassTextSecondary)
                                 fillMode: Image.PreserveAspectFit
                             }
 
@@ -292,7 +292,7 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 28
                         height: 28
-                        source: "image://icon/preferences-system-notifications-symbolic?color=" + encodeURIComponent(root.pal.textDisabled)
+                        source: "image://icon/preferences-system-notifications-symbolic?color=" + encodeURIComponent(root.pal.glassTextSecondary)
                         fillMode: Image.PreserveAspectFit
                     }
 
@@ -308,7 +308,7 @@ Item {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "You're all caught up."
-                        color: root.pal.textSecondary
+                        color: root.pal.glassTextSecondary
                         font.family: "Inter"
                         font.pixelSize: 11
                     }

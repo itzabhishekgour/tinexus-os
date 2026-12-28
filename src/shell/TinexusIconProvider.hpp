@@ -182,12 +182,42 @@ public:
             }
         }
 
-        // 3. If still null, generate geometric vector fallback (never cache fallback permanently
-        //    so newly installed icons replace fallback immediately on watcher refresh)
+        // 3. If still null, fall back to generic application-x-executable icon (never cache
+        //    fallback permanently so newly installed icons replace it on watcher refresh)
         bool usedFallback = false;
         if (pixmap.isNull()) {
-            pixmap = createFallbackPixmap(cleanName, targetSize);
             usedFallback = true;
+            if (colorParam.isEmpty() && cleanName != QStringLiteral("application-x-executable")) {
+                const QString genPath = findIconFile(QStringLiteral("application-x-executable"));
+                if (!genPath.isEmpty()) {
+                    if (genPath.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
+                        QSvgRenderer renderer(genPath);
+                        if (renderer.isValid()) {
+                            QPixmap pm(targetSize);
+                            pm.fill(Qt::transparent);
+                            QPainter p(&pm);
+                            p.setRenderHint(QPainter::Antialiasing);
+                            renderer.render(&p);
+                            p.end();
+                            pixmap = pm;
+                        }
+                    } else {
+                        pixmap.load(genPath);
+                        if (!pixmap.isNull() && pixmap.size() != targetSize) {
+                            pixmap = pixmap.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                        }
+                    }
+                }
+                if (pixmap.isNull()) {
+                    QIcon genIcon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
+                    if (!genIcon.isNull()) {
+                        pixmap = genIcon.pixmap(targetSize);
+                    }
+                }
+            }
+            if (pixmap.isNull()) {
+                pixmap = createFallbackPixmap(cleanName, targetSize, !colorParam.isEmpty());
+            }
         }
 
         // 4. Apply color modulation / tinting if requested
@@ -253,7 +283,7 @@ private:
         return QString();
     }
 
-    QPixmap createFallbackPixmap(const QString& name, const QSize& size) const {
+    QPixmap createFallbackPixmap(const QString& name, const QSize& size, bool tintedSymbolic = false) const {
         QPixmap pm(size);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
@@ -297,12 +327,28 @@ private:
                     p.drawEllipse(3 + c * step, 3 + r * step, 2, 2);
                 }
             }
-        } else {
+        } else if (tintedSymbolic) {
             // Subtle neutral glyph (tinted downstream when ?color= is provided)
             p.setBrush(QColor(244, 242, 237, 200));
             p.setPen(Qt::NoPen);
             int radius = std::min(size.width(), size.height()) / 3;
             p.drawEllipse(size.width() / 2 - radius, size.height() / 2 - radius, radius * 2, radius * 2);
+        } else {
+            // Medium-contrast generic app icon readable on both light and dark surfaces
+            const qreal w = size.width();
+            const qreal h = size.height();
+            const qreal s = std::min(w, h);
+            const QRectF card(w * 0.14, h * 0.14, w * 0.72, h * 0.72);
+            p.setBrush(QColor(100, 116, 139, 225));
+            p.setPen(QPen(QColor(71, 85, 105, 220), std::max(1.0, s * 0.04)));
+            p.drawRoundedRect(card, s * 0.18, s * 0.18);
+            p.setPen(QPen(QColor(241, 245, 249, 240), std::max(1.4, s * 0.06), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            const qreal cx = w * 0.5, cy = h * 0.5, r = s * 0.17;
+            p.drawRoundedRect(QRectF(cx - r, cy - r, r * 2, r * 2), r * 0.35, r * 0.35);
+            p.setBrush(QColor(241, 245, 249, 240));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(cx, cy), r * 0.32, r * 0.32);
         }
         p.end();
         return pm;

@@ -5,6 +5,7 @@
 #include "ShellBridge.hpp"
 #include "TinexusIconProvider.hpp"
 #include "WindowThumbnailProvider.hpp"
+#include <common/AppGridOrderStore.hpp>
 #include <common/AppearanceUtils.hpp>
 #include <common/AudioUtils.hpp>
 #include <common/BacklightUtils.hpp>
@@ -475,9 +476,6 @@ void ShellBridge::setWindowThumbnailProvider(WindowThumbnailProvider* provider) 
 
 void ShellBridge::setupAppAndIconWatcher() {
     QStringList dirs = {
-        QStringLiteral("/usr/share/applications"),
-        QStringLiteral("/usr/local/share/applications"),
-        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
         QStringLiteral("/usr/share/icons/hicolor"),
         QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
         QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
@@ -487,19 +485,32 @@ void ShellBridge::setupAppAndIconWatcher() {
         QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
         QStringLiteral("/usr/share/pixmaps"),
     };
+    for (const auto& p : tinexus::common::desktop::standard_desktop_dirs()) {
+        dirs << QString::fromStdString(p.string());
+    }
     const QString home = QDir::homePath();
     if (!home.isEmpty()) {
         QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-        dirs << (home + QStringLiteral("/.local/share/applications"))
-             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
-             << (home + QStringLiteral("/.local/share/icons"))
+        dirs << (home + QStringLiteral("/.local/share/icons"))
              << (home + QStringLiteral("/.local/share"));
     }
     const QStringList currentlyWatched = m_appWatcher.directories();
-    for (const auto& dir : dirs) {
-        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
-            m_appWatcher.addPath(dir);
+    auto watchOrNearestParent = [&](const QString& rawPath) {
+        QString cur = QDir::cleanPath(rawPath);
+        for (int depth = 0; depth < 4 && !cur.isEmpty() && cur != QLatin1String("/"); ++depth) {
+            if (QFileInfo(cur).isDir()) {
+                if (!currentlyWatched.contains(cur)) {
+                    m_appWatcher.addPath(cur);
+                }
+                return;
+            }
+            const QString parent = QFileInfo(cur).absolutePath();
+            if (parent == cur) return;
+            cur = parent;
         }
+    };
+    for (const auto& dir : dirs) {
+        watchOrNearestParent(dir);
     }
 }
 
@@ -646,7 +657,8 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
                                 : tinexus::common::shm::kPreviewSlotAspectFit) |
                   (e.highRate ? tinexus::common::shm::kPreviewSlotHighRate : 0u) |
                   (e.isAltTab ? tinexus::common::shm::kPreviewSlotAltTab
-                              : tinexus::common::shm::kPreviewSlotOverview);
+                              : (tinexus::common::shm::kPreviewSlotOverview |
+                                 tinexus::common::shm::kPreviewSlotSquareTop));
     }
     float pubSceneW = 0.0f;
     float pubSceneH = 0.0f;
@@ -655,6 +667,28 @@ void ShellBridge::publishLivePreviewSlotsFromSync() {
         pubSceneH = static_cast<float>(refWin->height());
     }
     m_previewShmWriter.publish(out, count, (overviewOpen || altTabOpen) && count > 0, pubSceneW, pubSceneH);
+
+    // One-shot diagnostic snapshot when Overview preview slot set changes (never spams per frame)
+    static bool s_lastDiagOvOpen = false;
+    static uint32_t s_lastDiagCount = 0;
+    static uint64_t s_lastDiagFirstWid = 0;
+    const uint64_t firstWid = (count > 0) ? out[0].window_id : 0;
+    if (overviewOpen && count > 0 &&
+        (!s_lastDiagOvOpen || s_lastDiagCount != count || s_lastDiagFirstWid != firstWid)) {
+        tinexus::log::info("[OverviewMaskDiag] shm_publish slots={} scene={}x{} liveGpu={}",
+                           count, static_cast<int>(pubSceneW), static_cast<int>(pubSceneH),
+                           m_livePreviewGpuActive);
+        for (uint32_t i = 0; i < count && i < 12; ++i) {
+            const auto& s = out[i];
+            tinexus::log::info("[OverviewMaskDiag]   slot[{}] wid={} rect=({:.1f},{:.1f} {:.1f}x{:.1f}) clip=({:.1f},{:.1f} {:.1f}x{:.1f}) r={:.1f} op={:.2f} z={}",
+                               i, s.window_id, s.x, s.y, s.w, s.h,
+                               s.clip_x, s.clip_y, s.clip_w, s.clip_h,
+                               s.corner_radius, s.opacity, s.z_order);
+        }
+    }
+    s_lastDiagOvOpen = overviewOpen;
+    s_lastDiagCount = count;
+    s_lastDiagFirstWid = firstWid;
 }
 
 void ShellBridge::setShellWindow(QQuickWindow* window) {
@@ -916,56 +950,20 @@ void ShellBridge::scanApplications() {
         const std::vector<fs::path> dirs = tinexus::common::desktop::standard_desktop_dirs();
         const std::vector<fs::path> effective_files = tinexus::common::desktop::collect_effective_desktop_files(dirs);
 
+        std::unordered_set<std::string> seen_desktop_ids;
         for (const auto& entry_path : effective_files) {
             const std::string base_id = entry_path.filename().string();
+            const std::string dedup_key = tinexus::common::desktop::to_lower(base_id);
             if (tinexus::common::desktop::is_blocked_desktop_entry(base_id)) continue;
+            if (!seen_desktop_ids.insert(dedup_key).second) continue;
 
             auto parsed = tinexus::common::desktop::parse_desktop_entry(entry_path);
             if (!parsed) continue;
 
-            const std::string name_low = tinexus::common::desktop::to_lower(parsed->name);
-            const std::string exec_key = parsed->exec_key;
-            const bool is_tinexus_entry = (base_id.rfind("tinexus-", 0) == 0);
-
-            bool dup = false;
-            for (auto& existing : scanned) {
-                if (tinexus::common::desktop::to_lower(existing.name) == name_low ||
-                    (!exec_key.empty() && existing.exec_key == exec_key)) {
-                    if (is_tinexus_entry && !existing.is_tinexus) {
-                        existing = {parsed->name, parsed->exec, exec_key, parsed->icon,
-                                    parsed->comment, parsed->categories_raw, base_id, true};
-                    }
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) continue;
-
-            scanned.push_back({std::move(parsed->name), std::move(parsed->exec), std::move(exec_key),
+            const bool is_tinexus_entry = (dedup_key.rfind("tinexus-", 0) == 0);
+            scanned.push_back({std::move(parsed->name), std::move(parsed->exec), std::move(parsed->exec_key),
                                std::move(parsed->icon), std::move(parsed->comment),
                                std::move(parsed->categories_raw), base_id, is_tinexus_entry});
-        }
-
-        bool has_firefox = false;
-        for (const auto& existing : scanned) {
-            if (tinexus::common::desktop::to_lower(existing.name).find("firefox") != std::string::npos ||
-                existing.exec_key == "firefox") {
-                has_firefox = true;
-                break;
-            }
-        }
-        std::error_code ec;
-        if (!has_firefox && (fs::exists("/usr/bin/firefox", ec) || fs::exists("/usr/share/applications/firefox.desktop", ec))) {
-            scanned.push_back({
-                "Firefox",
-                "env MOZ_ENABLE_WAYLAND=1 firefox",
-                "firefox",
-                "firefox",
-                "Mozilla Firefox Web Browser",
-                "Network;WebBrowser;",
-                "firefox.desktop",
-                false
-            });
         }
 
         if (!self) {
@@ -975,7 +973,8 @@ void ShellBridge::scanApplications() {
 
         QMetaObject::invokeMethod(self, [self, scanningFlag, iconRev, scanned = std::move(scanned)]() {
             scanningFlag->store(false);
-            if (!self) return;
+            ShellBridge* bridge = self.data();
+            if (!bridge) return;
 
             QVariantList newList;
             newList.reserve(static_cast<int>(scanned.size()));
@@ -1047,45 +1046,176 @@ void ShellBridge::scanApplications() {
                 return 0; // Top-level app
             };
 
+            QHash<QString, QVariantMap> rootAppById;
+            QHash<QString, QHash<QString, QVariantMap>> folderAppsById;
+            const QString sysFolder = QStringLiteral("System & Admin");
+            const QString utilFolder = QStringLiteral("Utilities");
+
             for (const QVariant& entryVar : newList) {
                 const QVariantMap entry = entryVar.toMap();
+                const QString did = entry.value(QStringLiteral("desktopId")).toString();
                 if (isPrimaryRootApp(entry)) {
-                    topApps.append(entry);
+                    rootAppById.insert(did, entry);
                     continue;
                 }
                 const int bucket = classifyFolder(entry);
-                if (bucket == 1) systemFolderApps.append(entry);
-                else if (bucket == 2) utilityFolderApps.append(entry);
-                else topApps.append(entry);
+                if (bucket == 1) folderAppsById[sysFolder].insert(did, entry);
+                else if (bucket == 2) folderAppsById[utilFolder].insert(did, entry);
+                else rootAppById.insert(did, entry);
             }
 
-            QVariantList gridList;
-            for (const QVariant& v : topApps) gridList.append(v);
+            const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+            const std::filesystem::path orderPath =
+                std::filesystem::path(cfgDir.toStdString()) / "tinexus" / "app-grid-order.toml";
+            bool orderDirty = false;
 
-            auto appendFolderOrUnwrap = [&](const QString& folderTitle, QVariantList& bucketApps) {
-                if (bucketApps.size() >= 2) {
-                    QVariantMap folder;
-                    folder[QStringLiteral("type")] = QStringLiteral("folder");
-                    folder[QStringLiteral("name")] = folderTitle;
-                    folder[QStringLiteral("apps")] = bucketApps;
-                    QStringList previewIcons;
-                    for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
-                        previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+            auto persistOrder = [&]() {
+                if (!orderDirty || cfgDir.isEmpty()) return;
+                tinexus::common::appgrid::AppGridOrder outOrder;
+                outOrder.root_order.reserve(static_cast<size_t>(bridge->m_appGridRootOrder.size()));
+                for (const QString& key : std::as_const(bridge->m_appGridRootOrder)) {
+                    outOrder.root_order.push_back(key.toStdString());
+                }
+                for (auto it = bridge->m_appGridFolderOrders.cbegin();
+                     it != bridge->m_appGridFolderOrders.cend(); ++it) {
+                    std::vector<std::string> ids;
+                    ids.reserve(static_cast<size_t>(it.value().size()));
+                    for (const QString& id : it.value()) {
+                        ids.push_back(id.toStdString());
                     }
-                    folder[QStringLiteral("previewIcons")] = previewIcons;
-                    gridList.append(folder);
-                } else {
-                    for (const QVariant& v : bucketApps) {
-                        gridList.append(v);
-                    }
+                    outOrder.folder_orders.emplace(it.key().toStdString(), std::move(ids));
+                }
+                std::string err;
+                if (!tinexus::common::appgrid::save_order_atomic(orderPath, outOrder, &err)) {
+                    tinexus::log::warn("[Shell] Failed to persist app grid order: {}", err);
                 }
             };
-            appendFolderOrUnwrap(QStringLiteral("System & Admin"), systemFolderApps);
-            appendFolderOrUnwrap(QStringLiteral("Utilities"), utilityFolderApps);
 
-            self->m_applicationsList = std::move(newList);
-            self->m_appGridModel = std::move(gridList);
-            emit self->applicationsListChanged();
+            auto buildKnownFolderLookup = [&]() {
+                QHash<QString, QString> lookup;
+                for (auto it = bridge->m_appGridFolderOrders.cbegin();
+                     it != bridge->m_appGridFolderOrders.cend(); ++it) {
+                    for (const QString& id : it.value()) {
+                        lookup.insert(id, it.key());
+                    }
+                }
+                return lookup;
+            };
+
+            // First scan loads persisted order from XDG_CONFIG_HOME (preserving uninstalled/hidden
+            // entries in place so reinstalled apps return to their old slot and folder). If no file
+            // exists yet, seed deterministic alphabetical order & folder grouping and persist it.
+            if (!bridge->m_appGridOrderSeeded) {
+                bridge->m_appGridOrderSeeded = true;
+                tinexus::common::appgrid::AppGridOrder saved;
+                if (!cfgDir.isEmpty() && tinexus::common::appgrid::load_order(orderPath, saved)) {
+                    bridge->m_appGridRootOrder.clear();
+                    bridge->m_appGridFolderOrders.clear();
+                    for (const auto& key : saved.root_order) {
+                        bridge->m_appGridRootOrder.append(QString::fromStdString(key));
+                    }
+                    for (const auto& [title, ids] : saved.folder_orders) {
+                        QStringList qIds;
+                        for (const auto& id : ids) qIds.append(QString::fromStdString(id));
+                        bridge->m_appGridFolderOrders.insert(QString::fromStdString(title), std::move(qIds));
+                    }
+                } else {
+                    bridge->m_appGridRootOrder.clear();
+                    bridge->m_appGridFolderOrders.clear();
+                    for (const QVariant& entryVar : newList) {
+                        const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                        if (rootAppById.contains(did)) {
+                            bridge->m_appGridRootOrder.append(did);
+                        }
+                    }
+                    auto seedFolder = [&](const QString& title) {
+                        const auto map = folderAppsById.value(title);
+                        if (map.size() >= 2) {
+                            QStringList ids;
+                            for (const QVariant& entryVar : newList) {
+                                const QString did = entryVar.toMap().value(QStringLiteral("desktopId")).toString();
+                                if (map.contains(did)) ids.append(did);
+                            }
+                            bridge->m_appGridFolderOrders.insert(title, ids);
+                            bridge->m_appGridRootOrder.append(QStringLiteral("folder:") + title);
+                        } else {
+                            for (auto it = map.cbegin(); it != map.cend(); ++it) {
+                                rootAppById.insert(it.key(), it.value());
+                                bridge->m_appGridRootOrder.append(it.key());
+                            }
+                        }
+                    };
+                    seedFolder(sysFolder);
+                    seedFolder(utilFolder);
+                    orderDirty = true;
+                }
+            }
+
+            // Reconcile scanned entries against saved/seeded order:
+            // - Any app previously assigned to a folder or root keeps its exact slot/folder.
+            // - Missing apps are skipped when rendering gridList, NEVER erased from order state.
+            // - Brand-new apps are appended without moving existing entries.
+            const QHash<QString, QString> knownFolderByApp = buildKnownFolderLookup();
+            QHash<QString, QVariantMap> finalRootById;
+            QHash<QString, QHash<QString, QVariantMap>> finalFolderByTitle;
+            for (const QVariant& entryVar : newList) {
+                const QVariantMap entry = entryVar.toMap();
+                const QString did = entry.value(QStringLiteral("desktopId")).toString();
+                if (knownFolderByApp.contains(did)) {
+                    finalFolderByTitle[knownFolderByApp.value(did)].insert(did, entry);
+                    continue;
+                }
+                if (bridge->m_appGridRootOrder.contains(did)) {
+                    finalRootById.insert(did, entry);
+                    continue;
+                }
+                const int bucket = isPrimaryRootApp(entry) ? 0 : classifyFolder(entry);
+                const QString targetFolder = (bucket == 1) ? sysFolder : (bucket == 2 ? utilFolder : QString());
+                if (!targetFolder.isEmpty() && bridge->m_appGridFolderOrders.contains(targetFolder)) {
+                    finalFolderByTitle[targetFolder].insert(did, entry);
+                    QStringList& fOrder = bridge->m_appGridFolderOrders[targetFolder];
+                    if (!fOrder.contains(did)) {
+                        fOrder.append(did);
+                        orderDirty = true;
+                    }
+                } else {
+                    finalRootById.insert(did, entry);
+                    bridge->m_appGridRootOrder.append(did);
+                    orderDirty = true;
+                }
+            }
+            persistOrder();
+
+            QVariantList gridList;
+            for (const QString& key : std::as_const(bridge->m_appGridRootOrder)) {
+                if (key.startsWith(QLatin1String("folder:"))) {
+                    const QString title = key.mid(7);
+                    const auto fOrder = bridge->m_appGridFolderOrders.value(title);
+                    const auto map = finalFolderByTitle.value(title);
+                    QVariantList bucketApps;
+                    for (const QString& did : fOrder) {
+                        if (map.contains(did)) bucketApps.append(map.value(did));
+                    }
+                    if (!bucketApps.isEmpty()) {
+                        QVariantMap folder;
+                        folder[QStringLiteral("type")] = QStringLiteral("folder");
+                        folder[QStringLiteral("name")] = title;
+                        folder[QStringLiteral("apps")] = bucketApps;
+                        QStringList previewIcons;
+                        for (qsizetype i = 0; i < std::min<qsizetype>(4, bucketApps.size()); ++i) {
+                            previewIcons.append(bucketApps[i].toMap().value(QStringLiteral("icon")).toString());
+                        }
+                        folder[QStringLiteral("previewIcons")] = previewIcons;
+                        gridList.append(folder);
+                    }
+                } else if (finalRootById.contains(key)) {
+                    gridList.append(finalRootById.value(key));
+                }
+            }
+
+            bridge->m_applicationsList = std::move(newList);
+            bridge->m_appGridModel = std::move(gridList);
+            emit bridge->applicationsListChanged();
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -2961,33 +3091,39 @@ void ShellBridge::powerShutdown() {
 void ShellBridge::powerSleep() {
     tinexus::log::info("[Shell] Executing system Suspend");
     closeAllFlyouts();
+    auto doSuspend = []() {
+        bool dbusSuccess = false;
+        QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
+                              QStringLiteral("/org/freedesktop/login1"),
+                              QStringLiteral("org.freedesktop.login1.Manager"),
+                              QDBusConnection::systemBus());
+        if (login1.isValid()) {
+            QDBusMessage reply = login1.call(QStringLiteral("Suspend"), false);
+            if (reply.type() != QDBusMessage::ErrorMessage) {
+                dbusSuccess = true;
+            } else {
+                tinexus::log::warn("[Shell] logind Suspend D-Bus call returned error: {}",
+                                  reply.errorMessage().toStdString());
+            }
+        }
+        if (!dbusSuccess) {
+            tinexus::log::info("[Shell] Falling back to systemctl suspend");
+            bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("suspend")});
+            if (!ok) {
+                QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
+            }
+        }
+    };
     if (tinexus::common::dbus_power::is_lock_on_sleep_enabled()) {
         if (!tinexus::common::RuntimePaths::request_compositor_lock()) {
-            tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO.");
+            tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO; aborting sleep for security.");
+            return;
         }
-        QThread::msleep(200);
+        // Non-blocking delay so lock surface commits before suspend without stalling GUI thread.
+        QTimer::singleShot(200, this, doSuspend);
+        return;
     }
-    bool dbusSuccess = false;
-    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                          QStringLiteral("/org/freedesktop/login1"),
-                          QStringLiteral("org.freedesktop.login1.Manager"),
-                          QDBusConnection::systemBus());
-    if (login1.isValid()) {
-        QDBusMessage reply = login1.call(QStringLiteral("Suspend"), false);
-        if (reply.type() != QDBusMessage::ErrorMessage) {
-            dbusSuccess = true;
-        } else {
-            tinexus::log::warn("[Shell] logind Suspend D-Bus call returned error: {}",
-                              reply.errorMessage().toStdString());
-        }
-    }
-    if (!dbusSuccess) {
-        tinexus::log::info("[Shell] Falling back to systemctl suspend");
-        bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("suspend")});
-        if (!ok) {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("suspend")});
-        }
-    }
+    doSuspend();
 }
 
 void ShellBridge::powerLock() {
@@ -3001,7 +3137,8 @@ void ShellBridge::powerLock() {
 void ShellBridge::powerLogout() {
     tinexus::log::info("[Shell] Executing session Log Out");
     closeAllFlyouts();
-    QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
+    const QString sessionBin = QStandardPaths::findExecutable(QStringLiteral("tinexus-session"));
+    QProcess::startDetached(sessionBin.isEmpty() ? QStringLiteral("tinexus-session") : sessionBin,
                             {QStringLiteral("logout")});
 }
 
@@ -3640,6 +3777,8 @@ void ShellBridge::onIpcdReadyRead() {
                 wm[QStringLiteral("isFocused")] = (ent.is_focused != 0);
                 wm[QStringLiteral("isMinimized")] = (ent.is_minimized != 0);
                 wm[QStringLiteral("isFullscreen")] = (ent.is_fullscreen != 0);
+                wm[QStringLiteral("isMaximized")] = (ent.reserved & tinexus::ipcd::protocol::kWsWinFlagMaximized) != 0;
+                wm[QStringLiteral("hasSsd")] = (ent.reserved & tinexus::ipcd::protocol::kWsWinFlagHasSsd) != 0;
                 wm[QStringLiteral("appId")] = appId;
                 wm[QStringLiteral("iconName")] = iconName.isEmpty() ? QStringLiteral("application-x-executable") : iconName;
                 wm[QStringLiteral("title")] = title.isEmpty() ? appId : title;
@@ -3699,6 +3838,35 @@ void ShellBridge::onIpcdReadyRead() {
                 return {};
             };
 
+            auto resolveAltTabAppName = [](const QString& appId) -> QString {
+                const QString trimmed = appId.trimmed();
+                if (!trimmed.isEmpty()) {
+                    if (auto info = tinexus::common::DesktopEntryResolver::instance().resolve(trimmed.toStdString())) {
+                        const QString desktopName = QString::fromStdString(info->name).trimmed();
+                        if (!desktopName.isEmpty()) {
+                            return desktopName;
+                        }
+                    }
+                    // Sensible human-readable fallback from raw app_id (e.g. "my-cool-app.desktop" -> "My Cool App")
+                    QString clean = trimmed;
+                    if (clean.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+                        clean.chop(8);
+                    }
+                    clean.replace(QLatin1Char('-'), QLatin1Char(' '));
+                    clean.replace(QLatin1Char('_'), QLatin1Char(' '));
+                    QStringList parts = clean.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                    for (QString& part : parts) {
+                        if (!part.isEmpty()) {
+                            part[0] = part[0].toUpper();
+                        }
+                    }
+                    if (!parts.isEmpty()) {
+                        return parts.join(QLatin1Char(' '));
+                    }
+                }
+                return QStringLiteral("Window");
+            };
+
             const int cnt = std::min<int>(pld.count, static_cast<int>(tinexus::ipcd::protocol::kMaxAltTabEntries));
             const int nextTotalCount = static_cast<int>(std::max<int>(cnt, pld.total_count));
             for (int i = 0; i < cnt; ++i) {
@@ -3707,6 +3875,7 @@ void ShellBridge::onIpcdReadyRead() {
                 std::memcpy(safeApp, pld.entries[i].app_id, sizeof(pld.entries[i].app_id));
                 std::memcpy(safeTitle, pld.entries[i].title, sizeof(pld.entries[i].title));
                 const QString appId = QString::fromUtf8(safeApp);
+                const QString appName = resolveAltTabAppName(appId);
                 const QString winIdStr = QString::number(static_cast<qulonglong>(pld.entries[i].window_id));
                 if (pld.entries[i].thumb_rev > 0 && pld.entries[i].window_id != 0) {
                     nextThumbRevs[winIdStr] = static_cast<uint>(pld.entries[i].thumb_rev);
@@ -3714,8 +3883,18 @@ void ShellBridge::onIpcdReadyRead() {
                 QVariantMap row;
                 row[QStringLiteral("windowId")] = winIdStr;
                 row[QStringLiteral("appId")] = appId;
+                row[QStringLiteral("appName")] = appName;
                 row[QStringLiteral("title")] = QString::fromUtf8(safeTitle);
                 row[QStringLiteral("iconUrl")] = resolveAltTabIconUrl(appId);
+                bool winMinimized = false;
+                for (const QVariant& wv : m_workspaceWindowsRaw) {
+                    const QVariantMap wm = wv.toMap();
+                    if (wm.value(QStringLiteral("windowId")).toString() == winIdStr) {
+                        winMinimized = wm.value(QStringLiteral("isMinimized")).toBool();
+                        break;
+                    }
+                }
+                row[QStringLiteral("isMinimized")] = winMinimized;
                 nextEntries.append(row);
             }
             if (m_thumbRevs != nextThumbRevs) {
@@ -3871,12 +4050,23 @@ void ShellBridge::sendIpcFrame(uint16_t msgType, const void* payload, uint32_t p
     m_ipcSocket->write(frame);
 }
 
+void ShellBridge::setOverviewCardMetrics(double cardWidth, double cardHeight) {
+    const double cw = std::max(160.0, cardWidth);
+    const double ch = std::max(100.0, cardHeight);
+    if (std::fabs(m_ovCardW - cw) >= 1.0 || std::fabs(m_ovCardH - ch) >= 1.0) {
+        m_ovCardW = cw;
+        m_ovCardH = ch;
+        rebuildWorkspaceCards();
+    }
+}
+
 void ShellBridge::rebuildWorkspaceCards() {
     const double outW = static_cast<double>(std::max(320, m_wsOutputW));
     const double outH = static_cast<double>(std::max(240, m_wsOutputH));
-    // Virtual stage aspect matches AppGridOverview card frame (16:10) for accurate non-overlapping spread math.
-    const double stageRefW = 1040.0;
-    const double stageRefH = 650.0;
+    // Use actual QML stage card inner dimensions (fallback 1040x650 before first layout)
+    // so title bar height and 1px/2px border chrome are solved in real logical pixels.
+    const double stageRefW = m_ovCardW;
+    const double stageRefH = m_ovCardH;
 
     auto prettyAppName = [](const QString& raw) -> QString {
         QString s = raw.trimmed();
@@ -3903,15 +4093,23 @@ void ShellBridge::rebuildWorkspaceCards() {
             const QVariantMap w = v.toMap();
             if (w.value(QStringLiteral("workspaceId")).toInt() != wsId) continue;
             rawWins.append(w);
+            const bool isFocused = w.value(QStringLiteral("isFocused")).toBool();
             layoutInputs.push_back(tinexus::common::overview::SpreadWindowInput{
                 w.value(QStringLiteral("windowId")).toString().toULongLong(),
                 std::max(120.0, w.value(QStringLiteral("width")).toDouble()),
-                std::max(80.0, w.value(QStringLiteral("height")).toDouble())
+                std::max(80.0, w.value(QStringLiteral("height")).toDouble()),
+                w.value(QStringLiteral("x")).toDouble(),
+                w.value(QStringLiteral("y")).toDouble(),
+                w.value(QStringLiteral("isMaximized")).toBool(),
+                w.value(QStringLiteral("isMinimized")).toBool(),
+                w.contains(QStringLiteral("x")) && w.contains(QStringLiteral("y")),
+                isFocused ? 2.0 : 1.0
             });
         }
 
-        const auto layout = tinexus::common::overview::compute_overview_spread_layout(
-            stageRefW, stageRefH, layoutInputs, 14.0, 12.0, 22.0, 120.0, 82.0);
+        const auto layout = tinexus::common::overview::compute_overview_workspace_layout(
+            stageRefW, stageRefH, outW, outH, isFullscreen ? 0.0 : 32.0,
+            layoutInputs, 14.0, 12.0, 26.0, 120.0, 82.0, 2.0);
         const double contentH = std::max(stageRefH, layout.content_height);
 
         QVariantList wins;
@@ -3922,6 +4120,8 @@ void ShellBridge::rebuildWorkspaceCards() {
             item[QStringLiteral("normY")] = slot.y / contentH;
             item[QStringLiteral("normW")] = slot.w / stageRefW;
             item[QStringLiteral("normH")] = slot.h / contentH;
+            item[QStringLiteral("titleBarH")] = slot.title_bar_h;
+            item[QStringLiteral("borderW")] = slot.border_w;
             item[QStringLiteral("normAspect")] = (item.value(QStringLiteral("width")).toDouble() / outW) /
                                                  std::max(0.05, item.value(QStringLiteral("height")).toDouble() / outH);
             wins.append(item);
@@ -4085,6 +4285,17 @@ void ShellBridge::closeWindow(const QString& windowIdStr) {
     tinexus::ipcd::protocol::CloseWindowPayload pld{};
     pld.window_id = static_cast<uint64_t>(winId);
     sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::focusWindow(const QString& windowIdStr) {
+    bool ok = false;
+    const quint64 winId = windowIdStr.toULongLong(&ok);
+    if (!ok || winId == 0) return;
+
+    tinexus::ipcd::protocol::CloseWindowPayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUS_WINDOW_REQUEST),
                  &pld, sizeof(pld));
 }
 

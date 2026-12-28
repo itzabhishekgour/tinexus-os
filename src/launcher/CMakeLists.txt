@@ -147,3 +147,37 @@ target_link_libraries(test-launcher-live PRIVATE
 )
 set_target_properties(test-launcher-live PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_executable(test-launcher-dedup
+    test_launcher_dedup.cpp
+    LauncherBridge.cpp
+    LauncherBridge.hpp
+    "${BLUR_PROTOCOL_SOURCE}"
+    "${BLUR_PROTOCOL_HEADER}"
+)
+target_include_directories(test-launcher-dedup PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/indexer/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
+)
+target_link_libraries(test-launcher-dedup PRIVATE
+    tinexus_common
+    Qt6::Core
+    Qt6::Gui
+    Qt6::GuiPrivate
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    Qt6::Network
+    Qt6::DBus
+    Qt6::WaylandClient
+    wayland-client
+    tinexus_warnings
+)
+set_target_properties(test-launcher-dedup PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_test(NAME unit_test_launcher_dedup COMMAND test-launcher-dedup)

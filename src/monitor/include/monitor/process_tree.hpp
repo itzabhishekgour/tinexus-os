@@ -38,6 +38,7 @@ private:
         bool is_system_daemon{false};
         bool is_protected{false};
         bool requires_strong_warning{false};
+        bool io_denied{false};
         std::string kill_policy{"allow"};
     };
 

@@ -21,6 +21,16 @@ Item {
     property bool wantVisible: typeof bridge !== "undefined" && bridge.toastVisible
     property real slideX: 28.0
     property real swipeX: 0.0
+    property bool _maskAboveThreshold: false
+    onOpacityChanged: {
+        const above = opacity > 0.005;
+        if (above !== _maskAboveThreshold) {
+            _maskAboveThreshold = above;
+            if (typeof bridge !== "undefined" && typeof bridge.syncOverlayGeometry === "function") {
+                bridge.syncOverlayGeometry();
+            }
+        }
+    }
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
@@ -191,7 +201,7 @@ Item {
             Text {
                 anchors.centerIn: parent
                 text: "✕"
-                color: closeMouse.containsMouse ? root.pal.textPrimary : root.pal.textSecondary
+                color: closeMouse.containsMouse ? root.pal.textPrimary : root.pal.glassTextSecondary
                 font.pixelSize: 10
                 font.bold: true
             }

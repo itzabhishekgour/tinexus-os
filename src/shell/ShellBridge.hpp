@@ -337,8 +337,10 @@ public:
     Q_INVOKABLE void switchWorkspace(int workspaceId);
     Q_INVOKABLE void moveWindowToWorkspace(const QString& windowIdStr, int workspaceId);
     Q_INVOKABLE void closeWindow(const QString& windowIdStr);
+    Q_INVOKABLE void focusWindow(const QString& windowIdStr);
     Q_INVOKABLE void launchAppInWorkspace(const QString& execCmd, int workspaceId);
     Q_INVOKABLE void requestWorkspaceSnapshot();
+    Q_INVOKABLE void setOverviewCardMetrics(double cardWidth, double cardHeight);
     Q_INVOKABLE void syncAppGridBlurOpacity(double opacity, bool active);
     Q_INVOKABLE void selectAltTabIndex(int index, bool commit = false);
     Q_INVOKABLE void evaluateBatteryWarnings(int pct, bool charging);
@@ -613,6 +615,11 @@ private:
     mutable QMutex m_previewMutex;
     std::vector<RegisteredPreview> m_previewItems;
     tinexus::common::shm::WindowPreviewShmWriter m_previewShmWriter;
+    double m_ovCardW{1040.0};
+    double m_ovCardH{650.0};
+    bool   m_appGridOrderSeeded{false};
+    QStringList m_appGridRootOrder;
+    QHash<QString, QStringList> m_appGridFolderOrders;
     bool m_livePreviewGpuActive{false};
     bool m_identifyVisible{false};
     QVariantList m_identifyEntries;

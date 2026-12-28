@@ -15,12 +15,14 @@ Window {
     readonly property int shadowPad: 120
     readonly property int screenH: Screen.height > 0 ? Screen.height : 1080
     readonly property int impactY: Math.round((height > 0 ? height : screenH) * 0.25)
-    readonly property int capsuleWidth: 620
+    readonly property int maxAvailW: Math.max(320, (width > 0 ? width : (Screen.width > 0 ? Screen.width : 1920)) - 32)
+    readonly property int maxAvailH: Math.max(180, (height > 0 ? height : screenH) - impactY - 24)
+    readonly property int capsuleWidth: Math.min(620, maxAvailW)
     readonly property int capsuleHeight: 56
-    readonly property int expandedWidth: 640
+    readonly property int expandedWidth: Math.min(640, maxAvailW)
     readonly property bool hasResults: resultsList.count > 0
     readonly property int cardWidth: hasResults ? expandedWidth : capsuleWidth
-    readonly property int cardHeight: hasResults ? Math.min(540, capsuleHeight + 13 + resultsList.height + 14) : capsuleHeight
+    readonly property int cardHeight: hasResults ? Math.min(540, maxAvailH, capsuleHeight + 13 + resultsList.height + 14) : capsuleHeight
     readonly property int cardRadius: hasResults ? 18 : 28
     readonly property bool useReducedMotion: typeof bridge !== "undefined" && bridge.reducedMotion
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
@@ -236,6 +238,9 @@ Window {
         activationGraceTimer.stop();
         liquidDropOpenSeq.stop();
         if (typeof bridge !== "undefined") {
+            if (typeof bridge.cancelPendingAction === "function") {
+                bridge.cancelPendingAction();
+            }
             bridge.notifyVisibilityChanged(false);
         }
         if (useReducedMotion) {
@@ -530,8 +535,10 @@ Window {
                 from: 0.0
                 to: Math.PI * 2.0
                 duration: 4200
-                loops: Animation.Infinite
-                running: rootWindow.visible && rootWindow.isOpen && container.p > 0.35 && !rootWindow.useReducedMotion
+                loops: 1
+                running: rootWindow.visible && rootWindow.isOpen && container.p > 0.35 &&
+                         !rootWindow.useReducedMotion &&
+                         !(typeof bridge !== "undefined" && bridge.confirmOpen)
             }
 
             onPaint: {
@@ -598,11 +605,31 @@ Window {
                     anchors.rightMargin: 20
                     spacing: 12
 
-                    Text {
-                        text: "⌕"
-                        color: rootWindow.pal.textSecondary
-                        font.pixelSize: 22
+                    Item {
+                        width: 20
+                        height: 20
                         anchors.verticalCenter: parent.verticalCenter
+
+                        Rectangle {
+                            x: 2
+                            y: 2
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: "transparent"
+                            border.width: 2
+                            border.color: rootWindow.pal.glassTextSecondary
+                        }
+                        Rectangle {
+                            x: 12.5
+                            y: 12.5
+                            width: 6
+                            height: 2
+                            radius: 1
+                            rotation: 45
+                            transformOrigin: Item.Left
+                            color: rootWindow.pal.glassTextSecondary
+                        }
                     }
 
                     Item {
@@ -612,7 +639,7 @@ Window {
 
                         Text {
                             text: "Tinexus Search"
-                            color: rootWindow.pal.textSecondary
+                            color: rootWindow.pal.glassTextSecondary
                             font.pixelSize: 17
                             anchors.verticalCenter: parent.verticalCenter
                             visible: !searchInput.text
@@ -674,7 +701,7 @@ Window {
 
                     Text {
                         text: "esc"
-                        color: rootWindow.pal.textSecondary
+                        color: rootWindow.pal.glassTextSecondary
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         anchors.verticalCenter: parent.verticalCenter
@@ -702,7 +729,7 @@ Window {
                 id: resultsList
                 width: parent.width - 28
                 anchors.horizontalCenter: parent.horizontalCenter
-                height: Math.min(380, count * 56)
+                height: Math.min(380, Math.max(56, rootWindow.maxAvailH - rootWindow.capsuleHeight - 27), count * 56)
                 clip: true
                 spacing: 4
                 model: typeof bridge !== "undefined" ? bridge.results : []
@@ -742,6 +769,7 @@ Window {
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
                         spacing: 12
+                        z: 1
 
                         // Real App Icon (Papirus via image://tinexus/) with crisp fallback
                         Item {
@@ -816,7 +844,7 @@ Window {
 
                             Text {
                                 text: modelData.description
-                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
+                                color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.glassTextSecondary
                                 opacity: isSelected ? 0.85 : 1.0
                                 font.family: "Inter"
                                 font.pixelSize: 11
@@ -877,8 +905,10 @@ Window {
                                     id: pinMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
+                                    onClicked: function(mouse) {
+                                        mouse.accepted = true;
                                         if (typeof bridge !== "undefined") {
                                             bridge.pinToDock(index);
                                         }
@@ -900,7 +930,7 @@ Window {
                                     id: badgeText
                                     anchors.centerIn: parent
                                     text: index < 9 ? ("Alt+" + (index + 1)) : (isSelected ? "↵ Enter" : "Enter")
-                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.textSecondary
+                                    color: isSelected ? rootWindow.acc.btn_text : rootWindow.pal.glassTextSecondary
                                     font.family: "JetBrains Mono"
                                     font.pixelSize: 10
                                     font.weight: Font.DemiBold
@@ -914,6 +944,7 @@ Window {
                     MouseArea {
                         id: rowMouse
                         anchors.fill: parent
+                        z: 0
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
@@ -992,7 +1023,7 @@ Window {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     text: (typeof bridge !== "undefined" && bridge.confirmMessage) ? bridge.confirmMessage : ""
-                    color: rootWindow.pal.textSecondary
+                    color: rootWindow.pal.glassTextSecondary
                     font.family: "Inter"
                     font.pixelSize: 12
                 }
