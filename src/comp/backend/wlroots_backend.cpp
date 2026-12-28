@@ -6640,6 +6640,7 @@ private:
                     wlr_scene_node_set_enabled(&wrapper->scene_tree->node, true);
                     wlr_scene_node_raise_to_top(&wrapper->scene_tree->node);
                 }
+                raise_active_detached_diffusions();
             }
             if (wrapper->frame) {
                 wrapper->frame->set_active(true);
@@ -6909,6 +6910,15 @@ private:
         return cur;
     }
 
+    void raise_active_detached_diffusions() noexcept {
+        for (const auto& [id, st] : m_active_diffusions) {
+            (void)id;
+            if (st && st->diffusion_tree && (st->real_scene_tree == nullptr || st->is_close)) {
+                wlr_scene_node_raise_to_top(&st->diffusion_tree->node);
+            }
+        }
+    }
+
     void raise_family_above(ToplevelWrapper* anchor) {
         if (!anchor || !anchor->scene_tree) return;
         ToplevelWrapper* root = find_root_ancestor(anchor);
@@ -6946,6 +6956,7 @@ private:
                 raise_respecting_diffusion(c);
             }
         }
+        raise_active_detached_diffusions();
     }
 
     static void detach_xdg_dialog(ToplevelWrapper* w) noexcept {
@@ -15379,7 +15390,12 @@ private:
                       m_active_diffusions.size(), AnimationManager::instance().active_animation_count());
         }
 
-        struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(parent_tree);
+        // Keep detached close diffusion above all workspace and fullscreen windows,
+        // while staying below m_scene_tree_top (TopBar and RestInTray in m_overlay_scene).
+        struct wlr_scene_tree* close_parent = m_scene_tree_fullscreen
+            ? m_scene_tree_fullscreen
+            : (m_scene_tree_normal ? m_scene_tree_normal : parent_tree);
+        struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(close_parent);
         if (!diffusion_tree) {
             wlr_buffer_drop(snapshot_buf);
             return false;
@@ -15704,12 +15720,11 @@ private:
                       m_active_diffusions.size(), AnimationManager::instance().active_animation_count());
         }
 
-        // Parent tray diffusion in screen-space m_scene_tree_normal so it stays pinned to the
-        // RestInTray icon above sliding workspaces during cross-desktop restore/minimize,
-        // while remaining below m_scene_tree_top (TopBar and RestInTray).
-        struct wlr_scene_tree* diffusion_parent = m_scene_tree_normal
-            ? m_scene_tree_normal
-            : real_scene_tree->node.parent;
+        // Parent tray diffusion in screen-space m_scene_tree_fullscreen (below m_overlay_scene
+        // TopBar/RestInTray) so it stays pinned above sliding workspaces and elevated windows.
+        struct wlr_scene_tree* diffusion_parent = m_scene_tree_fullscreen
+            ? m_scene_tree_fullscreen
+            : (m_scene_tree_normal ? m_scene_tree_normal : real_scene_tree->node.parent);
         struct wlr_scene_tree* diffusion_tree = wlr_scene_tree_create(diffusion_parent);
         if (!diffusion_tree) {
             wlr_buffer_drop(snapshot_buf);
