@@ -470,7 +470,9 @@ Window {
                 Item { Layout.fillHeight: true }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: typeof bridge !== "undefined" ? ("Installing " + bridge.appName + "...") : "Installing..."
+                    text: (typeof bridge !== "undefined" && bridge.progressTitle.length > 0)
+                          ? bridge.progressTitle
+                          : "Working..."
                     color: win.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 17
@@ -522,6 +524,7 @@ Window {
                     Layout.fillWidth: true
                     Item { Layout.fillWidth: true }
                     ActionBtn {
+                        enabled: typeof bridge === "undefined" || bridge.canCancelOperation
                         text: "Cancel"
                         onClicked: if (typeof bridge !== "undefined") bridge.cancelOperation()
                     }

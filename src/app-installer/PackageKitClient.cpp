@@ -81,21 +81,28 @@ QString PackageKitClient::formatErrorMessage(uint errorCode,
     return rawDetails.isEmpty() ? QStringLiteral("PackageKit operation failed.") : rawDetails;
 }
 
-void PackageKitClient::cancel() {
-    if (m_activeTxPath.isEmpty()) return;
+bool PackageKitClient::cancel() {
+    if (m_activeTxPath.isEmpty() || !m_allowCancel) return false;
     QDBusInterface tx(QLatin1String(kPkService), m_activeTxPath,
                       QLatin1String(kPkTxIface), busConnection());
-    if (tx.isValid()) {
-        tx.asyncCall(QStringLiteral("Cancel"));
+    if (!tx.isValid()) return false;
+    tx.asyncCall(QStringLiteral("Cancel"));
+    return true;
+}
+
+void PackageKitClient::setAllowCancel(bool allowed) {
+    if (m_allowCancel != allowed) {
+        m_allowCancel = allowed;
+        if (m_onAllowCancel) m_onAllowCancel(allowed);
     }
 }
 
-void PackageKitClient::installDebFile(const QString& debPath, ProgressCb onProgress, DoneCb onDone) {
-    beginTransaction(true, debPath, std::move(onProgress), std::move(onDone));
+void PackageKitClient::installDebFile(const QString& debPath, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel) {
+    beginTransaction(true, debPath, std::move(onProgress), std::move(onDone), std::move(onAllowCancel));
 }
 
-void PackageKitClient::removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone) {
-    beginTransaction(false, packageName, std::move(onProgress), std::move(onDone));
+void PackageKitClient::removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel) {
+    beginTransaction(false, packageName, std::move(onProgress), std::move(onDone), std::move(onAllowCancel));
 }
 
 void PackageKitClient::cleanupTx() {
@@ -113,10 +120,23 @@ void PackageKitClient::cleanupTx() {
         bus.disconnect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
                        QStringLiteral("Finished"), this,
                        SLOT(onTxFinished(uint,uint)));
+        bus.disconnect(QLatin1String(kPkService), m_activeTxPath,
+                       QStringLiteral("org.freedesktop.DBus.Properties"),
+                       QStringLiteral("PropertiesChanged"), this,
+                       SLOT(onTxPropertiesChanged(QString,QVariantMap,QStringList)));
         m_activeTxPath.clear();
     }
     m_resolvingForRemove = false;
     m_busy = false;
+}
+
+void PackageKitClient::onTxPropertiesChanged(const QString& iface,
+                                             const QVariantMap& changed,
+                                             const QStringList& /*invalidated*/) {
+    if (iface != QLatin1String(kPkTxIface)) return;
+    if (changed.contains(QStringLiteral("AllowCancel"))) {
+        setAllowCancel(changed.value(QStringLiteral("AllowCancel")).toBool());
+    }
 }
 
 void PackageKitClient::onTxPackage(uint /*info*/, const QString& packageId, const QString& /*summary*/) {
@@ -128,7 +148,10 @@ void PackageKitClient::onTxPackage(uint /*info*/, const QString& packageId, cons
 void PackageKitClient::onTxItemProgress(const QString& /*itemId*/, uint /*status*/, uint percentage) {
     if (!m_onProgress) return;
     const int pct = (percentage <= 100u) ? static_cast<int>(percentage) : -1;
-    m_onProgress(pct, m_resolvingForRemove ? QStringLiteral("Finding package...") : QStringLiteral("Installing package..."));
+    const QString label = m_resolvingForRemove
+        ? QStringLiteral("Finding package...")
+        : (m_isInstallOp ? QStringLiteral("Installing package...") : QStringLiteral("Removing package..."));
+    m_onProgress(pct, label);
 }
 
 void PackageKitClient::onTxErrorCode(uint code, const QString& details) {
@@ -146,6 +169,7 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
         m_lastError.clear();
         const ProgressCb prog = m_onProgress;
         const DoneCb done = m_onDone;
+        const AllowCancelCb allowCb = m_onAllowCancel;
         cleanupTx();
 
         if (exitCode != kPkExitSuccess) {
@@ -153,17 +177,20 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
             const QString msg = formatErrorMessage(errCode, exitCode, err, cancelled);
             m_onProgress = {};
             m_onDone = {};
+            m_onAllowCancel = {};
             if (done) done(false, cancelled, msg);
             return;
         }
         if (resolved.isEmpty()) {
             m_onProgress = {};
             m_onDone = {};
+            m_onAllowCancel = {};
             if (done) done(false, false, err.isEmpty() ? QStringLiteral("Installed package could not be resolved via PackageKit.") : err);
             return;
         }
         m_onProgress = prog;
         m_onDone = done;
+        m_onAllowCancel = allowCb;
         startRemoveResolved(resolved);
         return;
     }
@@ -174,6 +201,7 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
     m_lastErrorCode = 0;
     m_lastError.clear();
     m_onProgress = {};
+    m_onAllowCancel = {};
     cleanupTx();
 
     const bool ok = (exitCode == kPkExitSuccess);
@@ -185,13 +213,14 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
 }
 
 void PackageKitClient::startRemoveResolved(const QString& packageId) {
-    beginTransaction(false, packageId, std::move(m_onProgress), std::move(m_onDone));
+    beginTransaction(false, packageId, std::move(m_onProgress), std::move(m_onDone), std::move(m_onAllowCancel));
 }
 
 void PackageKitClient::beginTransaction(bool isInstall,
                                         const QString& target,
                                         ProgressCb onProgress,
-                                        DoneCb onDone) {
+                                        DoneCb onDone,
+                                        AllowCancelCb onAllowCancel) {
     if (m_busy) {
         if (onDone) onDone(false, false, QStringLiteral("Another package operation is already running."));
         return;
@@ -229,9 +258,12 @@ void PackageKitClient::beginTransaction(bool isInstall,
     m_lastErrorCode = 0;
     m_lastError.clear();
     m_resolvedPackageId.clear();
+    m_isInstallOp = isInstall;
     m_resolvingForRemove = (!isInstall && !target.contains(QLatin1Char(';')));
     m_onProgress = std::move(onProgress);
     m_onDone = std::move(onDone);
+    m_onAllowCancel = std::move(onAllowCancel);
+    m_allowCancel = true;
     m_busy = true;
 
     bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
@@ -246,9 +278,20 @@ void PackageKitClient::beginTransaction(bool isInstall,
     bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
                 QStringLiteral("Finished"), this,
                 SLOT(onTxFinished(uint,uint)));
+    bus.connect(QLatin1String(kPkService), m_activeTxPath,
+                QStringLiteral("org.freedesktop.DBus.Properties"),
+                QStringLiteral("PropertiesChanged"), this,
+                SLOT(onTxPropertiesChanged(QString,QVariantMap,QStringList)));
 
     QDBusInterface tx(QLatin1String(kPkService), m_activeTxPath,
                       QLatin1String(kPkTxIface), bus);
+    // Sync initial AllowCancel property from PackageKit transaction.
+    const QVariant allowVar = tx.property("AllowCancel");
+    if (allowVar.isValid()) {
+        setAllowCancel(allowVar.toBool());
+    } else if (m_onAllowCancel) {
+        m_onAllowCancel(m_allowCancel);
+    }
 
     // Enable interactive polkit prompts for InstallFiles / RemovePackages.
     if (isInstall || !m_resolvingForRemove) {

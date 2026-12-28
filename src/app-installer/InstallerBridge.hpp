@@ -42,8 +42,10 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(bool canOpenInstalled READ canOpenInstalled NOTIFY stateChanged)
     Q_PROPERTY(QStringList candidateExecs READ candidateExecs NOTIFY packageChanged)
     Q_PROPERTY(QString selectedExec READ selectedExec WRITE setSelectedExec NOTIFY packageChanged)
+    Q_PROPERTY(QString progressTitle READ progressTitle NOTIFY progressChanged)
     Q_PROPERTY(double progressValue READ progressValue NOTIFY progressChanged)
     Q_PROPERTY(bool progressIndeterminate READ progressIndeterminate NOTIFY progressChanged)
+    Q_PROPERTY(bool canCancelOperation READ canCancelOperation NOTIFY progressChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY installedAppsChanged)
     Q_PROPERTY(QString confirmUninstallId READ confirmUninstallId NOTIFY confirmUninstallChanged)
@@ -83,8 +85,10 @@ public:
     QStringList candidateExecs() const { return m_candidateExecs; }
     QString selectedExec() const { return m_selectedExec; }
     void setSelectedExec(const QString& execRel);
+    QString progressTitle() const { return m_progressTitle; }
     double progressValue() const { return m_progressValue; }
     bool progressIndeterminate() const { return m_progressIndeterminate; }
+    bool canCancelOperation() const { return m_canCancelOperation; }
     QString statusText() const { return m_statusText; }
     QVariantList installedApps() const { return m_installedApps; }
     QString confirmUninstallId() const { return m_confirmUninstallId; }
@@ -108,6 +112,7 @@ public:
 
     // Test/preview helpers for deterministic visual verification.
     void applyPreviewState(const QString& targetState, bool dark);
+    void setPackageKitBusConnection(const QDBusConnection& bus) { m_pkClient.setBusConnection(bus); }
 
 signals:
     void appearanceChanged();
@@ -149,8 +154,11 @@ private:
     bool m_canOpenInstalled{false};
     QStringList m_candidateExecs;
     QString m_selectedExec;
+    QString m_progressTitle;
     double m_progressValue{0.0};
     bool m_progressIndeterminate{false};
+    bool m_canCancelOperation{true};
+    bool m_isPackageKitOp{false};
     QString m_statusText;
     QVariantList m_installedApps;
     QString m_confirmUninstallId;

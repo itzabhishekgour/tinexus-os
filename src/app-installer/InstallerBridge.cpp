@@ -202,8 +202,11 @@ void InstallerBridge::showApplicationsPage() {
 void InstallerBridge::startInstall() {
     if (!m_canInstall) return;
 
+    m_progressTitle = QStringLiteral("Installing ") + m_appName + QStringLiteral("...");
     m_progressValue = 0.0;
     m_progressIndeterminate = (m_currentInfo.kind == PackageKind::DebPackage);
+    m_canCancelOperation = true;
+    m_isPackageKitOp = (m_currentInfo.kind == PackageKind::DebPackage);
     m_statusText = QStringLiteral("Preparing installation...");
     m_failedTitle = QStringLiteral("Installation Failed");
     m_errorText.clear();
@@ -221,6 +224,9 @@ void InstallerBridge::startInstall() {
                 emit progressChanged();
             },
             [this, infoCopy](bool ok, bool cancelled, const QString& err) {
+                m_isPackageKitOp = false;
+                m_canCancelOperation = true;
+                emit progressChanged();
                 if (ok) {
                     std::string recErr;
                     UserAppStore::record_deb_install(infoCopy, recErr);
@@ -240,6 +246,12 @@ void InstallerBridge::startInstall() {
                         : QStringLiteral("Installation Failed");
                     m_errorText = err;
                     setState(QStringLiteral("failed"));
+                }
+            },
+            [this](bool allowed) {
+                if (m_canCancelOperation != allowed) {
+                    m_canCancelOperation = allowed;
+                    emit progressChanged();
                 }
             });
         return;
@@ -303,8 +315,11 @@ void InstallerBridge::startExtractOnly(const QString& destParent) {
         if (target.isEmpty()) target = QDir::homePath();
     }
 
+    m_progressTitle = QStringLiteral("Extracting ") + m_appName + QStringLiteral("...");
     m_progressValue = 0.0;
     m_progressIndeterminate = false;
+    m_canCancelOperation = true;
+    m_isPackageKitOp = false;
     m_statusText = QStringLiteral("Extracting files...");
     m_errorText.clear();
     emit progressChanged();
@@ -344,8 +359,10 @@ void InstallerBridge::startExtractOnly(const QString& destParent) {
 }
 
 void InstallerBridge::cancelOperation() {
-    if (m_currentInfo.kind == PackageKind::DebPackage) {
-        m_pkClient.cancel();
+    if (m_isPackageKitOp) {
+        if (m_canCancelOperation) {
+            m_pkClient.cancel();
+        }
         return;
     }
     if (m_cancelFlag) {
@@ -399,8 +416,11 @@ void InstallerBridge::confirmUninstall() {
 
     if (rec.kind == "deb") {
         m_appName = QString::fromStdString(rec.name);
+        m_progressTitle = QStringLiteral("Uninstalling ") + m_appName + QStringLiteral("...");
         m_progressIndeterminate = true;
-        m_statusText = QStringLiteral("Removing package...");
+        m_canCancelOperation = true;
+        m_isPackageKitOp = true;
+        m_statusText = QStringLiteral("Finding package...");
         emit packageChanged();
         emit progressChanged();
         setState(QStringLiteral("progress"));
@@ -413,6 +433,9 @@ void InstallerBridge::confirmUninstall() {
                 emit progressChanged();
             },
             [this, targetId](bool ok, bool cancelled, const QString& err) {
+                m_isPackageKitOp = false;
+                m_canCancelOperation = true;
+                emit progressChanged();
                 if (ok) {
                     UserAppStore::remove_manifest_only(targetId.toStdString());
                     refreshInstalledApps();
@@ -426,6 +449,12 @@ void InstallerBridge::confirmUninstall() {
                                : QStringLiteral("Uninstall Failed"));
                     m_errorText = err;
                     setState(QStringLiteral("failed"));
+                }
+            },
+            [this](bool allowed) {
+                if (m_canCancelOperation != allowed) {
+                    m_canCancelOperation = allowed;
+                    emit progressChanged();
                 }
             });
         return;
@@ -476,8 +505,10 @@ void InstallerBridge::applyPreviewState(const QString& targetState, bool dark) {
     m_canOpenInstalled = (targetState == QLatin1String("installed"));
     m_candidateExecs = {QStringLiteral("bin/sample-studio"), QStringLiteral("bin/sample-cli")};
     m_selectedExec = m_candidateExecs.first();
+    m_progressTitle = QStringLiteral("Installing ") + m_appName + QStringLiteral("...");
     m_progressValue = 0.62;
     m_progressIndeterminate = false;
+    m_canCancelOperation = true;
     m_statusText = QStringLiteral("lib/sample-studio/assets/resources.pak");
     m_errorText = (targetState == QLatin1String("not_app"))
         ? QStringLiteral("No single app entry was found. Choose a program below, or extract the archive only.")

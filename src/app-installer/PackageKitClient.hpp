@@ -5,6 +5,7 @@
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtCore/QVariantMap>
 #include <QtDBus/QDBusConnection>
 #include <functional>
 
@@ -29,23 +30,28 @@ public:
 
     using ProgressCb = std::function<void(int percent, const QString& statusText)>;
     using DoneCb = std::function<void(bool ok, bool cancelled, const QString& error)>;
+    using AllowCancelCb = std::function<void(bool allowed)>;
 
-    void installDebFile(const QString& debPath, ProgressCb onProgress, DoneCb onDone);
-    void removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone);
-    void cancel();
+    void installDebFile(const QString& debPath, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel = {});
+    void removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel = {});
+    bool cancel();
+    bool allowCancel() const { return m_allowCancel; }
 
 private slots:
     void onTxItemProgress(const QString& itemId, uint status, uint percentage);
     void onTxPackage(uint info, const QString& packageId, const QString& summary);
     void onTxErrorCode(uint code, const QString& details);
     void onTxFinished(uint exitCode, uint runtimeMs);
+    void onTxPropertiesChanged(const QString& iface, const QVariantMap& changed, const QStringList& invalidated);
 
 private:
     void beginTransaction(bool isInstall,
                           const QString& target,
                           ProgressCb onProgress,
-                          DoneCb onDone);
+                          DoneCb onDone,
+                          AllowCancelCb onAllowCancel);
     void startRemoveResolved(const QString& packageId);
+    void setAllowCancel(bool allowed);
     void cleanupTx();
     QDBusConnection busConnection() const;
 
@@ -55,9 +61,12 @@ private:
     uint m_lastErrorCode{0};
     QString m_lastError;
     QString m_resolvedPackageId;
+    bool m_isInstallOp{true};
     bool m_resolvingForRemove{false};
+    bool m_allowCancel{true};
     ProgressCb m_onProgress;
     DoneCb m_onDone;
+    AllowCancelCb m_onAllowCancel;
     bool m_busy{false};
 };
 

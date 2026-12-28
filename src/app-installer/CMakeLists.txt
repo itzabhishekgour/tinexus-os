@@ -100,6 +100,8 @@ add_test(NAME unit_test_app_installer_core COMMAND unit_test_app_installer_core)
 
 add_executable(test_packagekit_client
     test_packagekit_client.cpp
+    InstallerBridge.cpp
+    InstallerBridge.hpp
     PackageKitClient.cpp
     PackageKitClient.hpp
 )
@@ -110,9 +112,12 @@ target_include_directories(test_packagekit_client PRIVATE
 )
 
 target_link_libraries(test_packagekit_client PRIVATE
+    tinexus_app_installer_core
+    tinexus_common
     tinexus_warnings
     Qt6::Core
     Qt6::DBus
+    Qt6::Gui
 )
 
 set_target_properties(test_packagekit_client PROPERTIES
