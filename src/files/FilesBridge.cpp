@@ -1365,7 +1365,6 @@ void FilesBridge::loadFavorites() {
             {QStringLiteral("Downloads"), home + QStringLiteral("/Downloads"), QStringLiteral("sidebar/downloads")},
             {QStringLiteral("Pictures"), home + QStringLiteral("/Pictures"), QStringLiteral("sidebar/pictures")},
             {QStringLiteral("Videos"), home + QStringLiteral("/Videos"), QStringLiteral("sidebar/videos")},
-            {QStringLiteral("Apps"), QStringLiteral("/opt/tinexus-apps"), QStringLiteral("sidebar/apps")},
         };
     };
 
@@ -1385,6 +1384,9 @@ void FilesBridge::loadFavorites() {
         const QJsonObject obj = val.toObject();
         const QString p = QDir::cleanPath(obj.value(QStringLiteral("path")).toString());
         if (p.isEmpty()) continue;
+        // Hide the legacy default "/opt/tinexus-apps" favorite when that folder does not exist.
+        // All other user favorites are kept untouched.
+        if (p == QLatin1String("/opt/tinexus-apps") && !QFileInfo(p).isDir()) continue;
         QString lbl = obj.value(QStringLiteral("label")).toString();
         if (lbl.isEmpty()) lbl = QFileInfo(p).fileName();
         if (lbl.isEmpty()) lbl = p;

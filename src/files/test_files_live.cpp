@@ -5,7 +5,9 @@
 #include "FilesBridge.hpp"
 #include <QtGui/QGuiApplication>
 #include <QtCore/QDir>
+#include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QTemporaryDir>
 #include <iostream>
 #include <cassert>
 #include <set>
@@ -136,6 +138,57 @@ int main(int argc, char* argv[]) {
     }
     assert(foundAppsSidebar);
     std::cout << "  -> PASS: Package detection and Applications sidebar entry verified." << std::endl;
+
+    // ────────────────────────────────────────────────────────────────────────
+    // TEST 5: Dead /opt/tinexus-apps favorite is removed from defaults and
+    //         hidden from old configs only when the folder does not exist.
+    // ────────────────────────────────────────────────────────────────────────
+    std::cout << "\n[TEST 5] Testing legacy /opt/tinexus-apps favorite handling..." << std::endl;
+    const QByteArray origXdgCfg = qgetenv("XDG_CONFIG_HOME");
+    {
+        QTemporaryDir cfgTmp;
+        assert(cfgTmp.isValid());
+        qputenv("XDG_CONFIG_HOME", cfgTmp.path().toUtf8());
+
+        // 5a: Fresh default config must not include /opt/tinexus-apps.
+        tinexus::files::FilesBridge freshBridge(QStringLiteral("/tmp"));
+        for (const auto& entry : freshBridge.sidebarLocations()) {
+            assert(entry.toMap().value(QStringLiteral("path")).toString() != QLatin1String("/opt/tinexus-apps"));
+        }
+
+        // 5b: Legacy config with missing /opt/tinexus-apps + user favorite keeps user favorite intact.
+        QDir(cfgTmp.path()).mkpath(QStringLiteral("tinexus"));
+        QTemporaryDir userFavDir;
+        assert(userFavDir.isValid());
+        const QString favPath = QDir(cfgTmp.path()).filePath(QStringLiteral("tinexus/files_favorites.json"));
+        QFile favFile(favPath);
+        assert(favFile.open(QIODevice::WriteOnly));
+        const QByteArray oldJson = QByteArray(
+            "[{\"label\":\"Home\",\"path\":\"/tmp\",\"iconName\":\"sidebar/home\"},"
+            "{\"label\":\"MyCustom\",\"path\":\"") + userFavDir.path().toUtf8() +
+            QByteArray("\",\"iconName\":\"sidebar/folder\"},"
+            "{\"label\":\"Apps\",\"path\":\"/opt/tinexus-apps\",\"iconName\":\"sidebar/apps\"}]");
+        favFile.write(oldJson);
+        favFile.close();
+
+        tinexus::files::FilesBridge oldCfgBridge(QStringLiteral("/tmp"));
+        bool sawCustom = false;
+        bool sawDeadApps = false;
+        for (const auto& entry : oldCfgBridge.sidebarLocations()) {
+            const QString p = entry.toMap().value(QStringLiteral("path")).toString();
+            if (p == userFavDir.path()) sawCustom = true;
+            if (p == QLatin1String("/opt/tinexus-apps")) sawDeadApps = true;
+        }
+        assert(sawCustom);
+        assert(sawDeadApps == QFileInfo(QStringLiteral("/opt/tinexus-apps")).isDir());
+        // Config file itself must not be rewritten on read.
+        QFile favCheck(favPath);
+        assert(favCheck.open(QIODevice::ReadOnly));
+        assert(favCheck.readAll() == oldJson);
+    }
+    if (origXdgCfg.isEmpty()) qunsetenv("XDG_CONFIG_HOME");
+    else qputenv("XDG_CONFIG_HOME", origXdgCfg);
+    std::cout << "  -> PASS: Legacy Apps favorite hidden cleanly without touching other favorites." << std::endl;
 
     std::cout << "\n>>> ALL FILES LIVE VERIFICATIONS PASSED! <<<" << std::endl;
     return 0;
