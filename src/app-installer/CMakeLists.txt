@@ -10,6 +10,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Gui
     Qml
     Quick
+    Svg
 )
 
 set(CMAKE_AUTOMOC ON)
@@ -48,10 +49,12 @@ add_executable(tinexus-app-installer
 target_include_directories(tinexus-app-installer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ui_helpers/include
 )
 
 target_link_libraries(tinexus-app-installer PRIVATE
     tinexus_app_installer_core
+    tinexus_chooser_core
     tinexus_common
     tinexus_warnings
     Qt6::Core
@@ -59,6 +62,7 @@ target_link_libraries(tinexus-app-installer PRIVATE
     Qt6::Gui
     Qt6::Qml
     Qt6::Quick
+    Qt6::Svg
 )
 
 set_target_properties(tinexus-app-installer PROPERTIES
@@ -66,10 +70,15 @@ set_target_properties(tinexus-app-installer PROPERTIES
 
 add_custom_command(TARGET tinexus-app-installer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/app-installer"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/common/qml"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/qml/InstallerWindow.qml"
         "${CMAKE_BINARY_DIR}/bin/qml/app-installer/InstallerWindow.qml"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/TinexusFileChooser.qml"
+        "${CMAKE_SOURCE_DIR}/src/portal-chooser/qml/PortalChooserWindow.qml"
+        "${CMAKE_BINARY_DIR}/bin/qml/portal-chooser/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
         "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"

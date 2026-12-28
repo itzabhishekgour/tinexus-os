@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "InstallerBridge.hpp"
+#include <FileChooserBridge.hpp>
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 
 #include <QtCore/QCommandLineOption>
 #include <QtCore/QCommandLineParser>
@@ -53,15 +55,35 @@ int main(int argc, char* argv[]) {
 
     QQmlApplicationEngine engine;
     const QString appDir = QCoreApplication::applicationDirPath();
+    auto* iconProv = new tinexus::common::ui::AppIconProvider();
+    engine.addImageProvider(QStringLiteral("tinexus"), iconProv);
     for (const QString& p : {
              appDir + QStringLiteral("/qml"),
              QStringLiteral("/usr/share/tinexus/qml"),
+             QStringLiteral("/usr/share/tinexus/common/qml"),
              QDir::currentPath() + QStringLiteral("/src/common/qml"),
              QStringLiteral("/usr/share/tinexus/app-installer/qml"),
          }) {
         if (QFileInfo(p).isDir()) engine.addImportPath(p);
     }
     engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+
+    tinexus::chooser::FileChooserBridge chooserBridge;
+    engine.rootContext()->setContextProperty(QStringLiteral("chooserBridge"), &chooserBridge);
+    const QStringList chooserPaths = {
+        appDir + QStringLiteral("/qml/portal-chooser/PortalChooserWindow.qml"),
+        QStringLiteral("/usr/share/tinexus/portal-chooser/qml/PortalChooserWindow.qml"),
+        appDir + QStringLiteral("/../../src/portal-chooser/qml/PortalChooserWindow.qml"),
+        QDir::currentPath() + QStringLiteral("/src/portal-chooser/qml/PortalChooserWindow.qml"),
+    };
+    QString chooserQmlUrl;
+    for (const QString& cp : chooserPaths) {
+        if (QFileInfo::exists(cp)) {
+            chooserQmlUrl = QUrl::fromLocalFile(cp).toString();
+            break;
+        }
+    }
+    engine.rootContext()->setContextProperty(QStringLiteral("tinexusChooserQmlUrl"), chooserQmlUrl);
 
     const QStringList qmlCandidates = {
         appDir + QStringLiteral("/qml/app-installer/InstallerWindow.qml"),

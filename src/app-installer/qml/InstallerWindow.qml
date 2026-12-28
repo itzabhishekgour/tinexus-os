@@ -33,6 +33,38 @@ Window {
     readonly property color btnPressBg: dark ? Qt.rgba(1, 1, 1, 0.19) : Qt.rgba(0, 0, 0, 0.14)
     readonly property color okColor: dark ? "#34D399" : "#059669"
 
+    readonly property bool hasQmlChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0)
+    property bool fileChooserOpen: false
+    property string fileChooserKind: "package" // "package" | "icon"
+
+    function openPackageChooser() {
+        if (!win.hasQmlChooser || chooserLoader.status === Loader.Error) {
+            openPkgDialog.open();
+            return;
+        }
+        win.fileChooserKind = "package";
+        chooserBridge.configureOpen(
+            "Choose App Package",
+            "",
+            "App Packages (*.tar.gz *.tgz *.tar.xz *.tar.bz2 *.tar.zst *.tar *.AppImage *.deb);;All Files (*)",
+            false);
+        win.fileChooserOpen = true;
+    }
+
+    function openIconChooser() {
+        if (!win.hasQmlChooser || chooserLoader.status === Loader.Error) {
+            chooseIconDialog.open();
+            return;
+        }
+        win.fileChooserKind = "icon";
+        chooserBridge.configureOpen(
+            "Choose Application Icon",
+            "",
+            "Images (*.png *.svg);;All Files (*)",
+            false);
+        win.fileChooserOpen = true;
+    }
+
     component ActionBtn: Rectangle {
         id: ab
         property string text: ""
@@ -80,10 +112,11 @@ Window {
         }
     }
 
+    // Fallback only if shared Tinexus chooser QML fails to load
     FileDialog {
         id: openPkgDialog
         title: "Choose App Package"
-        nameFilters: ["App Packages (*.tar.gz *.tgz *.tar.xz *.tar.bz2 *.tar.zst *.AppImage *.deb)", "All files (*)"]
+        nameFilters: ["App Packages (*.tar.gz *.tgz *.tar.xz *.tar.bz2 *.tar.zst *.tar *.AppImage *.deb)", "All files (*)"]
         onAccepted: {
             if (typeof bridge !== "undefined") bridge.loadPackage(selectedFile.toString());
         }
@@ -95,6 +128,46 @@ Window {
         nameFilters: ["Images (*.png *.svg)", "All files (*)"]
         onAccepted: {
             if (typeof bridge !== "undefined") bridge.setCustomIconPath(selectedFile.toString());
+        }
+    }
+
+    Connections {
+        target: (typeof chooserBridge !== "undefined" && chooserBridge) ? chooserBridge : null
+        function onAccepted(paths) {
+            if (!win.fileChooserOpen) return;
+            win.fileChooserOpen = false;
+            if (paths && paths.length > 0 && typeof bridge !== "undefined") {
+                if (win.fileChooserKind === "icon") {
+                    bridge.setCustomIconPath(paths[0]);
+                } else {
+                    bridge.loadPackage(paths[0]);
+                }
+            }
+        }
+        function onCancelled() {
+            win.fileChooserOpen = false;
+        }
+    }
+
+    Loader {
+        id: chooserLoader
+        active: win.hasQmlChooser
+        source: win.hasQmlChooser ? tinexusChooserQmlUrl : ""
+        onLoaded: {
+            if (item) {
+                item.ownerWindow = win;
+                item.fcBridge = chooserBridge;
+                item.modalEnabled = true;
+                item.isDark = Qt.binding(function() { return win.dark; });
+                item.visible = Qt.binding(function() { return win.fileChooserOpen; });
+            }
+        }
+        onStatusChanged: {
+            if (status === Loader.Error && win.fileChooserOpen) {
+                win.fileChooserOpen = false;
+                if (win.fileChooserKind === "icon") chooseIconDialog.open();
+                else openPkgDialog.open();
+            }
         }
     }
 
@@ -302,7 +375,7 @@ Window {
                         implicitHeight: 26
                         implicitWidth: 96
                         text: "Choose Icon…"
-                        onClicked: chooseIconDialog.open()
+                        onClicked: win.openIconChooser()
                     }
                 }
 
@@ -698,7 +771,7 @@ Window {
                         Text { text: "Apps added by Tinexus App Installer"; color: win.textSecondary; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
-                    ActionBtn { text: "Install File…"; onClicked: openPkgDialog.open() }
+                    ActionBtn { text: "Install File…"; onClicked: win.openPackageChooser() }
                 }
 
                 ListView {
