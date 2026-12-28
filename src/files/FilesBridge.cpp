@@ -791,6 +791,7 @@ QVariantList FilesBridge::sidebarLocations() const {
     // LOCATIONS
     addLoc(QStringLiteral("LOCATIONS"), QString(), QString(), true);
     addLoc(QStringLiteral("This Computer"), QStringLiteral("tinexus://computer"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/drive"));
+    addLoc(QStringLiteral("Applications"), QStringLiteral("tinexus://applications"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/apps"));
     addLoc(QStringLiteral("File System"), QStringLiteral("/"), QStringLiteral("sidebar"), false, QStringLiteral("sidebar/filesystem"));
 
     // EXTERNAL STORAGE — live QStorageInfo volumes + /media /mnt /run/media fallback
@@ -2293,6 +2294,9 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
                 QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("open"), path});
             }
         }
+    } else if (isInstallablePackage(path)) {
+        tinexus::log::info("[files] Opening app installer for: {}", path.toStdString());
+        openAppInstaller(path);
     } else if (isArchiveFile(path)) {
         tinexus::log::info("[files] Extracting archive on open: {}", path.toStdString());
         extractArchive(path);
@@ -4321,6 +4325,62 @@ bool FilesBridge::isArchiveFile(const QString& path) const {
            lower.endsWith(QStringLiteral(".tzst")) ||
            lower.endsWith(QStringLiteral(".tar.bz2")) ||
            lower.endsWith(QStringLiteral(".tbz2"));
+}
+
+bool FilesBridge::isInstallablePackage(const QString& path) const {
+    if (path.isEmpty()) return false;
+    const QString lower = path.toLower();
+    return lower.endsWith(QStringLiteral(".deb")) ||
+           lower.endsWith(QStringLiteral(".appimage")) ||
+           lower.endsWith(QStringLiteral(".tar.gz")) ||
+           lower.endsWith(QStringLiteral(".tgz")) ||
+           lower.endsWith(QStringLiteral(".tar.xz")) ||
+           lower.endsWith(QStringLiteral(".txz")) ||
+           lower.endsWith(QStringLiteral(".tar.bz2")) ||
+           lower.endsWith(QStringLiteral(".tbz2")) ||
+           lower.endsWith(QStringLiteral(".tar.zst")) ||
+           lower.endsWith(QStringLiteral(".tzst")) ||
+           lower.endsWith(QStringLiteral(".tar"));
+}
+
+static QString findAppInstallerExecutable() {
+    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/tinexus-app-installer");
+    if (QFileInfo::exists(sibling)) return sibling;
+    const QString usrBin = QStringLiteral("/usr/bin/tinexus-app-installer");
+    if (QFileInfo::exists(usrBin)) return usrBin;
+    return QStandardPaths::findExecutable(QStringLiteral("tinexus-app-installer"));
+}
+
+bool FilesBridge::openAppInstaller(const QString& path) {
+    QFileInfo fi(path);
+    if (!fi.exists() || !fi.isFile() || !isInstallablePackage(path)) {
+        return false;
+    }
+    const QString exe = findAppInstallerExecutable();
+    if (exe.isEmpty()) {
+        setOperationError(QStringLiteral("App Installer is not available."));
+        return false;
+    }
+    if (!QProcess::startDetached(exe, {QStringLiteral("--install"), fi.absoluteFilePath()})) {
+        setOperationError(QStringLiteral("Failed to launch App Installer."));
+        return false;
+    }
+    clearOperationError();
+    return true;
+}
+
+bool FilesBridge::openApplicationsPage() {
+    const QString exe = findAppInstallerExecutable();
+    if (exe.isEmpty()) {
+        setOperationError(QStringLiteral("App Installer is not available."));
+        return false;
+    }
+    if (!QProcess::startDetached(exe, {QStringLiteral("--page"), QStringLiteral("apps")})) {
+        setOperationError(QStringLiteral("Failed to open Applications."));
+        return false;
+    }
+    clearOperationError();
+    return true;
 }
 
 bool FilesBridge::extractArchive(const QString& archivePath) {

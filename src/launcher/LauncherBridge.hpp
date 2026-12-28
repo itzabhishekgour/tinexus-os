@@ -102,6 +102,8 @@ public:
     Q_INVOKABLE void notifyVisibilityChanged(bool visible);
     Q_INVOKABLE void pinToDock(int idx);
     Q_INVOKABLE void pinToDockByAppId(const QString& appId);
+    Q_INVOKABLE bool canUninstallIndex(int idx) const;
+    Q_INVOKABLE void uninstallIndex(int idx);
     Q_INVOKABLE void syncBlurRegion(int x, int y, int width, int height, bool visible = true, double cornerRadius = 28.0);
     Q_INVOKABLE void reloadAppsAndIcons();
     Q_INVOKABLE bool jellyFrameTraceEnabled() const;
@@ -134,6 +136,7 @@ private:
     void indexUserFilesAsync();
     void setupAppAndIconWatcher();
     void spawnApp(const QString& execCmd, bool inTerminal);
+    QString findInstallerAppId(const LauncherItem& item) const;
     void setupIpcdClient();
     void tryConnectIpcd();
     void sendLauncherBlurIpc(int x, int y, int w, int h, double cornerRadius, bool visible);

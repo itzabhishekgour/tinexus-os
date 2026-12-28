@@ -26,6 +26,7 @@ public:
 
 private slots:
     void onTxItemProgress(const QString& itemId, uint status, uint percentage);
+    void onTxPackage(uint info, const QString& packageId, const QString& summary);
     void onTxErrorCode(uint code, const QString& details);
     void onTxFinished(uint exitCode, uint runtimeMs);
 
@@ -34,10 +35,13 @@ private:
                           const QString& target,
                           ProgressCb onProgress,
                           DoneCb onDone);
+    void startRemoveResolved(const QString& packageId);
     void cleanupTx();
 
     QString m_activeTxPath;
     QString m_lastError;
+    QString m_resolvedPackageId;
+    bool m_resolvingForRemove{false};
     ProgressCb m_onProgress;
     DoneCb m_onDone;
     bool m_busy{false};

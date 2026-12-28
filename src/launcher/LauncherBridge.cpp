@@ -10,6 +10,9 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QTextStream>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtNetwork/QLocalSocket>
@@ -487,6 +490,85 @@ void LauncherBridge::pinToDockByAppId(const QString& appId) {
     );
     msg << appId;
     QDBusConnection::sessionBus().send(msg);
+}
+
+static void enrichEnvironmentWithRuntime(QProcessEnvironment& env);
+
+QString LauncherBridge::findInstallerAppId(const LauncherItem& item) const {
+    if (item.kind != QLatin1String("App") || item.desktopId.isEmpty()) {
+        return {};
+    }
+    const QString dataHome = qEnvironmentVariable("XDG_DATA_HOME").trimmed().isEmpty()
+        ? (QDir::homePath() + QStringLiteral("/.local/share"))
+        : qEnvironmentVariable("XDG_DATA_HOME").trimmed();
+    const QDir manifestDir(dataHome + QStringLiteral("/tinexus/app-installer/manifests"));
+    if (!manifestDir.exists()) {
+        return {};
+    }
+
+    QString targetDesktop = item.desktopId;
+    QString baseId = targetDesktop;
+    if (baseId.endsWith(QLatin1String(".desktop"), Qt::CaseInsensitive)) {
+        baseId.chop(8);
+    }
+    if (baseId.startsWith(QLatin1String("tinexus-user-"))) {
+        baseId = baseId.mid(QStringLiteral("tinexus-user-").size());
+    }
+    if (!baseId.isEmpty() && !baseId.contains(QLatin1Char('/')) && !baseId.contains(QLatin1String(".."))) {
+        const QString directManifest = manifestDir.filePath(baseId + QStringLiteral(".json"));
+        if (QFileInfo::exists(directManifest)) {
+            return baseId;
+        }
+    }
+
+    // Fallback: match manifest desktop_file basename (covers .deb entries tracked by App Installer).
+    const QFileInfoList entries = manifestDir.entryInfoList({QStringLiteral("*.json")}, QDir::Files);
+    for (const QFileInfo& fi : entries) {
+        QFile f(fi.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (!doc.isObject()) continue;
+        const QJsonObject obj = doc.object();
+        const QString recId = obj.value(QStringLiteral("app_id")).toString();
+        const QString recDesktop = obj.value(QStringLiteral("desktop_file")).toString();
+        if (!recId.isEmpty() && !recDesktop.isEmpty() &&
+            QFileInfo(recDesktop).fileName().compare(targetDesktop, Qt::CaseInsensitive) == 0) {
+            return recId;
+        }
+    }
+    return {};
+}
+
+bool LauncherBridge::canUninstallIndex(int idx) const {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return false;
+    return !findInstallerAppId(m_results[static_cast<size_t>(idx)]).isEmpty();
+}
+
+void LauncherBridge::uninstallIndex(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(m_results.size())) return;
+    const QString appId = findInstallerAppId(m_results[static_cast<size_t>(idx)]);
+    if (appId.isEmpty()) return;
+
+    const QString sibling = QCoreApplication::applicationDirPath() + QStringLiteral("/tinexus-app-installer");
+    QString exe;
+    if (QFileInfo::exists(sibling)) {
+        exe = sibling;
+    } else if (QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-app-installer"))) {
+        exe = QStringLiteral("/usr/bin/tinexus-app-installer");
+    } else {
+        exe = QStandardPaths::findExecutable(QStringLiteral("tinexus-app-installer"));
+    }
+    if (exe.isEmpty()) return;
+
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    enrichEnvironmentWithRuntime(env);
+    QProcess proc;
+    proc.setProgram(exe);
+    proc.setArguments({QStringLiteral("--uninstall"), appId});
+    proc.setProcessEnvironment(env);
+    if (proc.startDetached()) {
+        closeLauncher();
+    }
 }
 
 static void enrichEnvironmentWithRuntime(QProcessEnvironment& env) {

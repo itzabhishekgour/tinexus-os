@@ -19,6 +19,8 @@ constexpr const char* kPkTxIface = "org.freedesktop.PackageKit.Transaction";
 
 // PkTransactionFlagEnum: 0 = none (local .deb requires polkit auth via InstallFiles).
 constexpr quint64 kPkTxFlagNone = 0;
+// PkFilterEnum: installed = 1 << 2 (4)
+constexpr quint64 kPkFilterInstalled = (1ULL << 2);
 
 } // namespace
 
@@ -49,6 +51,9 @@ void PackageKitClient::cleanupTx() {
                        QStringLiteral("ItemProgress"), this,
                        SLOT(onTxItemProgress(QString,uint,uint)));
         bus.disconnect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
+                       QStringLiteral("Package"), this,
+                       SLOT(onTxPackage(uint,QString,QString)));
+        bus.disconnect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
                        QStringLiteral("ErrorCode"), this,
                        SLOT(onTxErrorCode(uint,QString)));
         bus.disconnect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
@@ -56,13 +61,20 @@ void PackageKitClient::cleanupTx() {
                        SLOT(onTxFinished(uint,uint)));
         m_activeTxPath.clear();
     }
+    m_resolvingForRemove = false;
     m_busy = false;
+}
+
+void PackageKitClient::onTxPackage(uint /*info*/, const QString& packageId, const QString& /*summary*/) {
+    if (m_resolvingForRemove && m_resolvedPackageId.isEmpty() && !packageId.isEmpty()) {
+        m_resolvedPackageId = packageId;
+    }
 }
 
 void PackageKitClient::onTxItemProgress(const QString& /*itemId*/, uint /*status*/, uint percentage) {
     if (!m_onProgress) return;
     const int pct = (percentage <= 100u) ? static_cast<int>(percentage) : -1;
-    m_onProgress(pct, QStringLiteral("Installing package..."));
+    m_onProgress(pct, m_resolvingForRemove ? QStringLiteral("Finding package...") : QStringLiteral("Installing package..."));
 }
 
 void PackageKitClient::onTxErrorCode(uint /*code*/, const QString& details) {
@@ -70,6 +82,33 @@ void PackageKitClient::onTxErrorCode(uint /*code*/, const QString& details) {
 }
 
 void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
+    if (m_resolvingForRemove) {
+        const QString resolved = m_resolvedPackageId;
+        m_resolvedPackageId.clear();
+        const QString err = m_lastError;
+        m_lastError.clear();
+        const ProgressCb prog = m_onProgress;
+        const DoneCb done = m_onDone;
+        cleanupTx();
+
+        if (exitCode == 3u) {
+            m_onProgress = {};
+            m_onDone = {};
+            if (done) done(false, true, QStringLiteral("Package removal cancelled."));
+            return;
+        }
+        if (exitCode != 1u || resolved.isEmpty()) {
+            m_onProgress = {};
+            m_onDone = {};
+            if (done) done(false, false, err.isEmpty() ? QStringLiteral("Installed package could not be resolved via PackageKit.") : err);
+            return;
+        }
+        m_onProgress = prog;
+        m_onDone = done;
+        startRemoveResolved(resolved);
+        return;
+    }
+
     const DoneCb done = std::move(m_onDone);
     const QString err = m_lastError;
     m_lastError.clear();
@@ -83,6 +122,10 @@ void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
         done(ok, cancelled,
              ok ? QString() : (err.isEmpty() ? QStringLiteral("PackageKit operation failed.") : err));
     }
+}
+
+void PackageKitClient::startRemoveResolved(const QString& packageId) {
+    beginTransaction(false, packageId, std::move(m_onProgress), std::move(m_onDone));
 }
 
 void PackageKitClient::beginTransaction(bool isInstall,
@@ -124,6 +167,8 @@ void PackageKitClient::beginTransaction(bool isInstall,
 
     m_activeTxPath = txReply.value().path();
     m_lastError.clear();
+    m_resolvedPackageId.clear();
+    m_resolvingForRemove = (!isInstall && !target.contains(QLatin1Char(';')));
     m_onProgress = std::move(onProgress);
     m_onDone = std::move(onDone);
     m_busy = true;
@@ -131,6 +176,9 @@ void PackageKitClient::beginTransaction(bool isInstall,
     bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
                 QStringLiteral("ItemProgress"), this,
                 SLOT(onTxItemProgress(QString,uint,uint)));
+    bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
+                QStringLiteral("Package"), this,
+                SLOT(onTxPackage(uint,QString,QString)));
     bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
                 QStringLiteral("ErrorCode"), this,
                 SLOT(onTxErrorCode(uint,QString)));
@@ -143,6 +191,20 @@ void PackageKitClient::beginTransaction(bool isInstall,
     if (isInstall) {
         if (m_onProgress) m_onProgress(-1, QStringLiteral("Waiting for administrator approval..."));
         QDBusPendingCall call = tx.asyncCall(QStringLiteral("InstallFiles"), kPkTxFlagNone, QStringList{target});
+        auto* watcher = new QDBusPendingCallWatcher(call, this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
+            w->deleteLater();
+            if (w->isError() && m_busy) {
+                const DoneCb done = std::move(m_onDone);
+                const QString msg = w->error().message();
+                m_onProgress = {};
+                cleanupTx();
+                if (done) done(false, false, msg);
+            }
+        });
+    } else if (m_resolvingForRemove) {
+        if (m_onProgress) m_onProgress(-1, QStringLiteral("Finding package..."));
+        QDBusPendingCall call = tx.asyncCall(QStringLiteral("Resolve"), kPkFilterInstalled, QStringList{target});
         auto* watcher = new QDBusPendingCallWatcher(call, this);
         connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
             w->deleteLater();

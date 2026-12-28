@@ -141,6 +141,25 @@ int main(int argc, char* argv[]) {
     }
     assert(foundDemo);
 
-    std::cout << "PASS: test_launcher_dedup (desktop-only, ID dedup, no uninstalled Foot/Firefox, system actions intact, XDG icon watcher)" << std::endl;
+    // Manifest-gated Uninstall check: only apps with a manifest under $XDG_DATA_HOME/tinexus/app-installer/manifests/
+    assert(!bridge.canUninstallIndex(0)); // demoapp has no manifest yet
+    const QString manifestDir = dataHome + QStringLiteral("/tinexus/app-installer/manifests");
+    assert(QDir().mkpath(manifestDir));
+    writeDesktopFile(manifestDir + QStringLiteral("/demoapp.json"),
+        "{\"app_id\":\"demoapp\",\"name\":\"Demo Installed App\",\"kind\":\"tar\","
+        "\"desktop_file\":\"" + (appsDir + QStringLiteral("/tinexus-user-demoapp.desktop")).toUtf8() + "\"}\n");
+    assert(bridge.canUninstallIndex(0));
+
+    // Built-in / foreign apps (no manifest) must NOT offer Uninstall
+    bridge.setQuery(QStringLiteral("files"));
+    assert(!bridge.resultsList().isEmpty());
+    assert(!bridge.canUninstallIndex(0));
+
+    // System actions must NOT offer Uninstall
+    bridge.setQuery(QStringLiteral("lock"));
+    assert(!bridge.resultsList().isEmpty());
+    assert(!bridge.canUninstallIndex(0));
+
+    std::cout << "PASS: test_launcher_dedup (desktop-only, ID dedup, no uninstalled Foot/Firefox, system actions intact, XDG icon watcher, manifest-gated uninstall)" << std::endl;
     return 0;
 }

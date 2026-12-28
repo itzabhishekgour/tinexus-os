@@ -991,19 +991,20 @@ Version: ${VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: tinexus-desktop (= ${VERSION}), libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6network6, libqt6svg6, libqt6widgets6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, libvterm0, calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
+Depends: tinexus-desktop (= ${VERSION}), libqt6core6t64, libqt6gui6, libqt6qml6, libqt6quick6, libqt6network6, libqt6svg6, libqt6widgets6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qtquick-window, qml6-module-qtquick-shapes, libvterm0, libarchive13t64 | libarchive13, calamares, parted, e2fsprogs, dosfstools, squashfs-tools, rsync, efibootmgr, btrfs-progs, grub-efi-amd64-bin, grub-pc-bin
+Recommends: packagekit
 Maintainer: Abhishek Gour <abhishek@tinexus.in>
 Description: Tinexus Core User Applications
  Includes Settings UI, Activity Monitor, File Manager, About Profiler,
- Terminal Emulator, Text Editor, Photo Viewer, and Calculator.
+ Terminal Emulator, Text Editor, Photo Viewer, Calculator, and App Installer.
 EOF
 
-for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-desktop tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc; do
+for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-desktop tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc tinexus-app-installer; do
     stage_bin "$b" "$APPS_DIR/usr/bin"
 done
 
 # Copy app QML directories
-for app in settings-ui about monitor files terminal editor photos calc; do
+for app in settings-ui about monitor files terminal editor photos calc app-installer; do
     if [ -d "$PROJECT_DIR/src/$app/qml" ]; then
         target_name="tinexus-$app"
         [ "$app" = "settings-ui" ] && target_name="tinexus-settings"
@@ -1117,6 +1118,19 @@ Icon=utilities-terminal
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;Core;
+EOF
+
+cat > "$APPS_DIR/usr/share/applications/tinexus-app-installer.desktop" << 'EOF'
+[Desktop Entry]
+Name=App Installer
+Comment=Install and manage Tinexus applications
+Exec=/usr/bin/tinexus-app-installer --install %f
+Icon=system-software-install
+Terminal=false
+Type=Application
+NoDisplay=true
+MimeType=application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip-compressed-tar;application/x-zstd-compressed-tar;application/x-tar;application/vnd.appimage;application/vnd.debian.binary-package;
+Categories=System;Utility;
 EOF
 
 # foot already ships /usr/share/applications/foot.desktop; do not overwrite it.

@@ -110,6 +110,33 @@ int main(int argc, char* argv[]) {
     bridge.openItem(QStringLiteral("/etc/hosts"), false);
     std::cout << "  -> PASS: File launch action successfully dispatched." << std::endl;
 
+    // ────────────────────────────────────────────────────────────────────────
+    // TEST 4: App Installer entry points (package detection + Applications sidebar item)
+    // ────────────────────────────────────────────────────────────────────────
+    std::cout << "\n[TEST 4] Testing App Installer package detection and Applications sidebar item..." << std::endl;
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tar.gz")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tgz")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tar.xz")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tar.bz2")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tar.zst")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/foo.tar")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/MyApp.AppImage")));
+    assert(bridge.isInstallablePackage(QStringLiteral("/tmp/pkg.deb")));
+    assert(!bridge.isInstallablePackage(QStringLiteral("/tmp/archive.zip")));
+    assert(!bridge.isInstallablePackage(QStringLiteral("/tmp/readme.txt")));
+    assert(!bridge.isInstallablePackage(QString()));
+
+    bool foundAppsSidebar = false;
+    for (const auto& entry : bridge.sidebarLocations()) {
+        const QVariantMap m = entry.toMap();
+        if (m.value(QStringLiteral("path")).toString() == QLatin1String("tinexus://applications")) {
+            foundAppsSidebar = (m.value(QStringLiteral("label")).toString() == QLatin1String("Applications") &&
+                                m.value(QStringLiteral("iconName")).toString() == QLatin1String("sidebar/apps"));
+        }
+    }
+    assert(foundAppsSidebar);
+    std::cout << "  -> PASS: Package detection and Applications sidebar entry verified." << std::endl;
+
     std::cout << "\n>>> ALL FILES LIVE VERIFICATIONS PASSED! <<<" << std::endl;
     return 0;
 }

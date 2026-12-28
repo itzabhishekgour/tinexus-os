@@ -309,6 +309,9 @@ public:
     Q_INVOKABLE void copyPath(const QString& path = QString());
     Q_INVOKABLE bool pasteItem(const QString& targetDir = QString());
     Q_INVOKABLE bool isArchiveFile(const QString& path) const;
+    Q_INVOKABLE bool isInstallablePackage(const QString& path) const;
+    Q_INVOKABLE bool openAppInstaller(const QString& path);
+    Q_INVOKABLE bool openApplicationsPage();
     Q_INVOKABLE bool extractArchive(const QString& archivePath);
     Q_INVOKABLE bool compressItem(const QString& path);
     Q_INVOKABLE bool compressToZip(const QStringList& paths);
