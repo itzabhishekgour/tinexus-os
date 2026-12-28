@@ -3,6 +3,7 @@
 // DockBridge.cpp — C++20 QObject Bridge for tinexus-dock
 // ============================================================================
 #include "dock/DockBridge.hpp"
+#include "dock/DockIconProvider.hpp"
 #include "dock/DockModel.hpp"
 #include "dock/ToplevelTracker.hpp"
 #include "dock/DockMenuPopup.hpp"
@@ -180,33 +181,7 @@ bool DockBridge::jellyFrameTraceEnabled() const {
 }
 
 void DockBridge::setupAppAndIconWatcher() {
-    QStringList dirs = {
-        QStringLiteral("/usr/share/applications"),
-        QStringLiteral("/usr/local/share/applications"),
-        QStringLiteral("/var/lib/flatpak/exports/share/applications"),
-        QStringLiteral("/usr/share/icons/hicolor"),
-        QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
-        QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
-        QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
-        QStringLiteral("/usr/share/pixmaps"),
-    };
-    const QString home = QDir::homePath();
-    if (!home.isEmpty()) {
-        QDir().mkpath(home + QStringLiteral("/.local/share/applications"));
-        dirs << (home + QStringLiteral("/.local/share/applications"))
-             << (home + QStringLiteral("/.local/share/flatpak/exports/share/applications"))
-             << (home + QStringLiteral("/.local/share/icons"))
-             << (home + QStringLiteral("/.local/share"));
-    }
-    const QStringList currentlyWatched = m_appWatcher.directories();
-    for (const auto& dir : dirs) {
-        if (QFileInfo(dir).isDir() && !currentlyWatched.contains(dir)) {
-            m_appWatcher.addPath(dir);
-        }
-    }
+    DockIconProvider::populateDesktopAndIconWatcher(m_appWatcher);
 }
 
 void DockBridge::requestAnimation() {

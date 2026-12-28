@@ -523,8 +523,13 @@ void DockModel::refreshDesktopEntriesAndIcons() {
                                          ? QStringLiteral("user-trash")
                                          : item.appId;
             item.iconUrl = resolveIconUrl(targetId, item.iconType, item.execCmd);
-            if (item.displayName.isEmpty() || item.displayName == item.appId) {
-                item.displayName = resolveDisplayName(item.appId, item.displayName);
+            if (item.kind != DockItemKind::TrashCan) {
+                if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(item.appId.toStdString());
+                    resolved && !resolved->name.empty()) {
+                    item.displayName = QString::fromStdString(resolved->name);
+                } else if (item.displayName.isEmpty() || item.displayName == item.appId) {
+                    item.displayName = resolveDisplayName(item.appId, item.displayName);
+                }
             }
         }
     };

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Unit test: Launcher apps come strictly from valid .desktop files, deduplicated by desktop file ID.
 #include "LauncherBridge.hpp"
+#include <ui_helpers/TinexusAppIconProvider.hpp>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QFileSystemWatcher>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtCore/QTemporaryDir>
 #include <cassert>
 #include <iostream>
@@ -106,6 +109,38 @@ int main(int argc, char* argv[]) {
     assert(bridge.resultsList().first().toMap().value(QStringLiteral("name")).toString() == QLatin1String("42"));
     assert(bridge.resultsList().first().toMap().value(QStringLiteral("kind")).toString() == QLatin1String("Calculator"));
 
-    std::cout << "PASS: test_launcher_dedup (desktop-only, ID dedup, no uninstalled Foot/Firefox, system actions intact)" << std::endl;
+    // XDG_DATA_HOME watcher + recursive hicolor icon resolution without logout
+    assert(tinexus::common::ui::AppIconProvider::userDataHome() == QDir::cleanPath(dataHome));
+    const QString userIconDir = dataHome + QStringLiteral("/icons/hicolor/256x256/apps");
+    assert(QDir().mkpath(userIconDir));
+    QFileSystemWatcher watcher;
+    tinexus::common::ui::AppIconProvider::populateDesktopAndIconWatcher(watcher);
+    const QStringList watchedDirs = watcher.directories();
+    assert(watchedDirs.contains(QDir::cleanPath(appsDir)));
+    assert(watchedDirs.contains(QDir::cleanPath(userIconDir)));
+
+    QImage img(16, 16, QImage::Format_ARGB32);
+    img.fill(Qt::cyan);
+    assert(img.save(userIconDir + QStringLiteral("/tinexus-user-demoapp.png"), "PNG"));
+    writeDesktopFile(appsDir + QStringLiteral("/tinexus-user-demoapp.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Demo Installed App\nExec=/bin/true\nIcon=tinexus-user-demoapp\n");
+    tinexus::common::ui::AppIconProvider iconProvider;
+    bridge.setAppIconProvider(&iconProvider);
+    QMetaObject::invokeMethod(&bridge, "reloadAppsAndIcons", Qt::DirectConnection);
+    QSize resolvedSz;
+    const QPixmap resolvedPm = iconProvider.requestPixmap(QStringLiteral("tinexus-user-demoapp"), &resolvedSz, QSize(16, 16));
+    assert(!resolvedPm.isNull());
+    assert(resolvedPm.toImage().pixelColor(8, 8) == QColor(Qt::cyan));
+    bridge.setQuery(QStringLiteral("demo installed"));
+    bool foundDemo = false;
+    for (const auto& v : bridge.resultsList()) {
+        const auto m = v.toMap();
+        if (m.value(QStringLiteral("desktopId")).toString() == QLatin1String("tinexus-user-demoapp.desktop")) {
+            foundDemo = (m.value(QStringLiteral("name")).toString() == QLatin1String("Demo Installed App"));
+        }
+    }
+    assert(foundDemo);
+
+    std::cout << "PASS: test_launcher_dedup (desktop-only, ID dedup, no uninstalled Foot/Firefox, system actions intact, XDG icon watcher)" << std::endl;
     return 0;
 }
