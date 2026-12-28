@@ -496,7 +496,7 @@ Window {
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Installation Failed"
+                    text: typeof bridge !== "undefined" ? bridge.failedTitle : "Installation Failed"
                     color: win.textPrimary
                     font.family: "Inter"
                     font.pixelSize: 18
@@ -513,6 +513,12 @@ Window {
                 Item { Layout.fillHeight: true }
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 10
+                    ActionBtn {
+                        visible: typeof bridge !== "undefined" && bridge.sourcePath.length > 0 && bridge.canInstall
+                        text: "Try Again"
+                        onClicked: bridge.backToConfirm()
+                    }
                     Item { Layout.fillWidth: true }
                     ActionBtn { text: "Close"; onClicked: win.close() }
                 }

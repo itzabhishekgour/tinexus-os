@@ -97,3 +97,28 @@ set_target_properties(unit_test_app_installer_core PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 add_test(NAME unit_test_app_installer_core COMMAND unit_test_app_installer_core)
+
+add_executable(test_packagekit_client
+    test_packagekit_client.cpp
+    PackageKitClient.cpp
+    PackageKitClient.hpp
+)
+
+target_include_directories(test_packagekit_client PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+
+target_link_libraries(test_packagekit_client PRIVATE
+    tinexus_warnings
+    Qt6::Core
+    Qt6::DBus
+)
+
+set_target_properties(test_packagekit_client PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+find_program(DBUS_RUN_SESSION dbus-run-session)
+if(DBUS_RUN_SESSION)
+    add_test(NAME test_packagekit_client COMMAND "${DBUS_RUN_SESSION}" -- "$<TARGET_FILE:test_packagekit_client>")
+endif()

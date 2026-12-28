@@ -145,6 +145,12 @@ void InstallerBridge::loadPackage(const QString& filePath) {
     populateFromPackageInfo(info);
 }
 
+void InstallerBridge::backToConfirm() {
+    m_errorText.clear();
+    m_failedTitle = QStringLiteral("Installation Failed");
+    setState(QStringLiteral("confirm"));
+}
+
 void InstallerBridge::showApplicationsPage() {
     refreshInstalledApps();
     setState(QStringLiteral("apps"));
@@ -156,6 +162,7 @@ void InstallerBridge::startInstall() {
     m_progressValue = 0.0;
     m_progressIndeterminate = (m_currentInfo.kind == PackageKind::DebPackage);
     m_statusText = QStringLiteral("Preparing installation...");
+    m_failedTitle = QStringLiteral("Installation Failed");
     m_errorText.clear();
     emit progressChanged();
     setState(QStringLiteral("progress"));
@@ -178,8 +185,16 @@ void InstallerBridge::startInstall() {
                     refreshInstalledApps();
                     setState(QStringLiteral("installed"));
                 } else if (cancelled) {
-                    setState(QStringLiteral("confirm"));
+                    m_failedTitle = QStringLiteral("Installation Cancelled");
+                    m_errorText = err.isEmpty()
+                        ? QStringLiteral("Administrator approval was cancelled. No changes were made.")
+                        : err;
+                    setState(QStringLiteral("failed"));
                 } else {
+                    m_failedTitle = err.contains(QLatin1String("password"), Qt::CaseInsensitive) ||
+                                    err.contains(QLatin1String("authentication"), Qt::CaseInsensitive)
+                        ? QStringLiteral("Authentication Failed")
+                        : QStringLiteral("Installation Failed");
                     m_errorText = err;
                     setState(QStringLiteral("failed"));
                 }
@@ -342,12 +357,18 @@ void InstallerBridge::confirmUninstall() {
                 m_statusText = status;
                 emit progressChanged();
             },
-            [this, targetId](bool ok, bool /*cancelled*/, const QString& err) {
+            [this, targetId](bool ok, bool cancelled, const QString& err) {
                 if (ok) {
                     UserAppStore::remove_manifest_only(targetId.toStdString());
                     refreshInstalledApps();
                     setState(QStringLiteral("apps"));
                 } else {
+                    m_failedTitle = cancelled
+                        ? QStringLiteral("Uninstall Cancelled")
+                        : (err.contains(QLatin1String("password"), Qt::CaseInsensitive) ||
+                           err.contains(QLatin1String("authentication"), Qt::CaseInsensitive)
+                               ? QStringLiteral("Authentication Failed")
+                               : QStringLiteral("Uninstall Failed"));
                     m_errorText = err;
                     setState(QStringLiteral("failed"));
                 }

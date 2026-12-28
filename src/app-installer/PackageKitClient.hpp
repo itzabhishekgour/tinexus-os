@@ -5,6 +5,7 @@
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
+#include <QtDBus/QDBusConnection>
 #include <functional>
 
 namespace tinexus::app_installer {
@@ -16,6 +17,15 @@ class PackageKitClient : public QObject {
     Q_OBJECT
 public:
     explicit PackageKitClient(QObject* parent = nullptr);
+
+    // Override D-Bus connection (used by unit tests with a private mock bus).
+    void setBusConnection(const QDBusConnection& bus);
+
+    // Formats PackageKit exit/error codes into clear user-facing messages.
+    static QString formatErrorMessage(uint errorCode,
+                                      uint exitCode,
+                                      const QString& rawDetails,
+                                      bool& outCancelled);
 
     using ProgressCb = std::function<void(int percent, const QString& statusText)>;
     using DoneCb = std::function<void(bool ok, bool cancelled, const QString& error)>;
@@ -37,8 +47,12 @@ private:
                           DoneCb onDone);
     void startRemoveResolved(const QString& packageId);
     void cleanupTx();
+    QDBusConnection busConnection() const;
 
+    QDBusConnection m_busOverride;
+    bool m_hasBusOverride{false};
     QString m_activeTxPath;
+    uint m_lastErrorCode{0};
     QString m_lastError;
     QString m_resolvedPackageId;
     bool m_resolvingForRemove{false};

@@ -29,6 +29,7 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(QString destinationLabel READ destinationLabel NOTIFY packageChanged)
     Q_PROPERTY(QString sizeLabel READ sizeLabel NOTIFY packageChanged)
     Q_PROPERTY(QString warningText READ warningText NOTIFY packageChanged)
+    Q_PROPERTY(QString failedTitle READ failedTitle NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
     Q_PROPERTY(QString iconSource READ iconSource NOTIFY packageChanged)
     Q_PROPERTY(QString packageKind READ packageKind NOTIFY packageChanged)
@@ -61,6 +62,7 @@ public:
     QString destinationLabel() const { return m_destinationLabel; }
     QString sizeLabel() const { return m_sizeLabel; }
     QString warningText() const { return m_warningText; }
+    QString failedTitle() const { return m_failedTitle; }
     QString errorText() const { return m_errorText; }
     QString iconSource() const { return m_iconSource; }
     QString packageKind() const { return m_packageKind; }
@@ -79,6 +81,7 @@ public:
     QString extractedResultPath() const { return m_extractedResultPath; }
 
     Q_INVOKABLE void loadPackage(const QString& filePath);
+    Q_INVOKABLE void backToConfirm();
     Q_INVOKABLE void showApplicationsPage();
     Q_INVOKABLE void startInstall();
     Q_INVOKABLE void startExtractOnly(const QString& destParent = QString());
@@ -121,6 +124,7 @@ private:
     QString m_destinationLabel;
     QString m_sizeLabel;
     QString m_warningText;
+    QString m_failedTitle{QStringLiteral("Installation Failed")};
     QString m_errorText;
     QString m_iconSource;
     QString m_packageKind;
