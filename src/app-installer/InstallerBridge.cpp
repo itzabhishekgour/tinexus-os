@@ -203,7 +203,68 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
     }
 }
 
+bool InstallerBridge::isInstallablePackage(const QString& path) {
+    if (path.isEmpty()) return false;
+    const QString lower = path.toLower();
+    return lower.endsWith(QLatin1String(".tar.gz")) ||
+           lower.endsWith(QLatin1String(".tgz")) ||
+           lower.endsWith(QLatin1String(".tar.xz")) ||
+           lower.endsWith(QLatin1String(".tar.bz2")) ||
+           lower.endsWith(QLatin1String(".tar.zst")) ||
+           lower.endsWith(QLatin1String(".tar")) ||
+           lower.endsWith(QLatin1String(".appimage")) ||
+           lower.endsWith(QLatin1String(".deb"));
+}
+
+void InstallerBridge::clearDropNotice() {
+    if (!m_dropNoticeText.isEmpty() || m_dropNoticeError) {
+        m_dropNoticeText.clear();
+        m_dropNoticeError = false;
+        emit dropNoticeChanged();
+    }
+}
+
+bool InstallerBridge::handleDroppedUrls(const QList<QUrl>& urls) {
+    if (urls.isEmpty()) {
+        m_dropNoticeText = QStringLiteral("Drop a .deb, .tar.*, or .AppImage file to install.");
+        m_dropNoticeError = true;
+        emit dropNoticeChanged();
+        return false;
+    }
+    if (urls.size() > 1) {
+        m_dropNoticeText = QStringLiteral("Drop only one package file at a time.");
+        m_dropNoticeError = true;
+        emit dropNoticeChanged();
+        return false;
+    }
+    const QUrl& u = urls.first();
+    const QString local = u.isLocalFile() ? u.toLocalFile() : u.toString();
+    const QFileInfo fi(local);
+    if (!fi.exists()) {
+        m_dropNoticeText = QStringLiteral("The dropped file could not be found.");
+        m_dropNoticeError = true;
+        emit dropNoticeChanged();
+        return false;
+    }
+    if (fi.isDir()) {
+        m_dropNoticeText = QStringLiteral("Folders cannot be installed directly. Drop a .deb, .tar.*, or .AppImage file.");
+        m_dropNoticeError = true;
+        emit dropNoticeChanged();
+        return false;
+    }
+    if (!isInstallablePackage(local)) {
+        m_dropNoticeText = QStringLiteral("Unsupported file type. Drop a .deb, .tar.*, or .AppImage file.");
+        m_dropNoticeError = true;
+        emit dropNoticeChanged();
+        return false;
+    }
+    clearDropNotice();
+    loadPackage(local);
+    return true;
+}
+
 void InstallerBridge::loadPackage(const QString& filePath) {
+    clearDropNotice();
     if (m_inspectCancelFlag) {
         m_inspectCancelFlag->store(true, std::memory_order_relaxed);
     }

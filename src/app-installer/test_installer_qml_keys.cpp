@@ -249,6 +249,49 @@ int main(int argc, char* argv[]) {
     sendKey(win, Qt::Key_Up);
     assert(bridge.selectedExec() == QLatin1String("bin/sample-studio"));
 
-    std::cout << "PASS: test_installer_qml_keys (Cancel default focus, modal trap, arrows, Tab, Return, Escape, ListView)\n";
+    // 5. Drag-and-drop validation (multiple files, folder, unsupported, single valid package stays untouched)
+    {
+        QTemporaryDir dropTmp;
+        assert(dropTmp.isValid());
+        const QString dirPath = dropTmp.filePath(QStringLiteral("some_folder"));
+        QDir().mkpath(dirPath);
+        const QString txtPath = dropTmp.filePath(QStringLiteral("readme.txt"));
+        {
+            QFile tf(txtPath);
+            assert(tf.open(QIODevice::WriteOnly));
+            tf.write("hello");
+        }
+        const QString pkgPath = dropTmp.filePath(QStringLiteral("sample.tar.gz"));
+        {
+            QFile pf(pkgPath);
+            assert(pf.open(QIODevice::WriteOnly));
+            pf.write("not-a-real-tar");
+        }
+
+        // Multiple files -> notice error, stays on apps
+        assert(!bridge.handleDroppedUrls({QUrl::fromLocalFile(pkgPath), QUrl::fromLocalFile(txtPath)}));
+        assert(bridge.dropNoticeError());
+        assert(bridge.dropNoticeText().contains(QLatin1String("one package"), Qt::CaseInsensitive));
+
+        // Folder -> notice error
+        assert(!bridge.handleDroppedUrls({QUrl::fromLocalFile(dirPath)}));
+        assert(bridge.dropNoticeError());
+        assert(bridge.dropNoticeText().contains(QLatin1String("folder"), Qt::CaseInsensitive));
+
+        // Unsupported file -> notice error
+        assert(!bridge.handleDroppedUrls({QUrl::fromLocalFile(txtPath)}));
+        assert(bridge.dropNoticeError());
+        assert(bridge.dropNoticeText().contains(QLatin1String("unsupported"), Qt::CaseInsensitive));
+
+        // Single valid extension -> clears notice, begins read, and NEVER deletes/moves original file
+        assert(bridge.handleDroppedUrls({QUrl::fromLocalFile(pkgPath)}));
+        assert(bridge.dropNoticeText().isEmpty());
+        pumpEvents(80);
+        assert(QFileInfo::exists(pkgPath));
+        assert(QFileInfo::exists(txtPath));
+        assert(QFileInfo::exists(dirPath));
+    }
+
+    std::cout << "PASS: test_installer_qml_keys (theme live reload, sections, search+restore, drop validation, Cancel default focus, modal trap, arrows, Tab, Return, Escape, ListView)\n";
     return 0;
 }

@@ -1473,6 +1473,46 @@ Window {
                     }
                 }
 
+                // Drag-and-drop feedback notice (multiple files / folder / unsupported type)
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: typeof bridge !== "undefined" && bridge.dropNoticeText.length > 0
+                    radius: 8
+                    color: (typeof bridge !== "undefined" && bridge.dropNoticeError) ? win.dangerBg : win.cardBg
+                    border.color: (typeof bridge !== "undefined" && bridge.dropNoticeError) ? win.dangerColor : win.borderColor
+                    border.width: 1
+                    implicitHeight: dropNoticeRow.implicitHeight + 12
+
+                    RowLayout {
+                        id: dropNoticeRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 8
+                        spacing: 8
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: typeof bridge !== "undefined" ? bridge.dropNoticeText : ""
+                            color: (typeof bridge !== "undefined" && bridge.dropNoticeError) ? win.dangerColor : win.textPrimary
+                            font.pixelSize: 11
+                        }
+                        Rectangle {
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+                            radius: 10
+                            color: dismissNoticeMouse.containsMouse ? win.btnHoverBg : "transparent"
+                            Text { anchors.centerIn: parent; text: "×"; color: win.textSecondary; font.pixelSize: 14 }
+                            MouseArea {
+                                id: dismissNoticeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (typeof bridge !== "undefined") bridge.clearDropNotice()
+                            }
+                        }
+                    }
+                }
+
                 Flickable {
                     id: appsScroll
                     Layout.fillWidth: true
@@ -1591,6 +1631,93 @@ Window {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Drag-and-drop overlay on Applications window (opens confirm only; never moves/modifies originals)
+        DropArea {
+            id: appsDropArea
+            anchors.fill: mainContent
+            enabled: typeof bridge !== "undefined" && bridge.state === "apps" && !uninstallModal.visible && !win.fileChooserOpen
+            property bool dragActive: false
+            property bool dragValid: false
+            property string dragHint: ""
+
+            function inspectDrag(dragObj) {
+                var urls = dragObj && dragObj.urls ? dragObj.urls : [];
+                if (urls.length === 0) {
+                    dragValid = false;
+                    dragHint = "Drop a .deb, .tar.*, or .AppImage file";
+                    return;
+                }
+                if (urls.length > 1) {
+                    dragValid = false;
+                    dragHint = "Drop only one package file at a time";
+                    return;
+                }
+                var u = urls[0].toString();
+                if (typeof bridge !== "undefined" && bridge.isInstallablePackage(u)) {
+                    dragValid = true;
+                    dragHint = "Drop to open installer confirmation";
+                } else {
+                    dragValid = false;
+                    dragHint = "Only .deb, .tar.*, or .AppImage files can be installed";
+                }
+            }
+
+            onEntered: function(drag) {
+                dragActive = true;
+                inspectDrag(drag);
+                drag.accept(Qt.CopyAction);
+            }
+            onPositionChanged: function(drag) {
+                dragActive = true;
+                inspectDrag(drag);
+                drag.accept(Qt.CopyAction);
+            }
+            onExited: {
+                dragActive = false;
+                dragValid = false;
+                dragHint = "";
+            }
+            onDropped: function(drop) {
+                dragActive = false;
+                dragValid = false;
+                dragHint = "";
+                if (typeof bridge !== "undefined") {
+                    drop.accept(Qt.CopyAction);
+                    bridge.handleDroppedUrls(drop.urls);
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: mainContent
+            visible: appsDropArea.dragActive
+            radius: 12
+            color: appsDropArea.dragValid ? win.acc.selected_tint : win.dangerBg
+            border.color: appsDropArea.dragValid ? win.accentColor : win.dangerColor
+            border.width: 2
+            z: 50
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 6
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: appsDropArea.dragValid ? "Drop Package Here" : "Cannot Install Dropped Item"
+                    color: appsDropArea.dragValid ? win.textPrimary : win.dangerColor
+                    font.family: "Inter"
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: appsDropArea.dragHint
+                    color: win.textSecondary
+                    font.family: "Inter"
+                    font.pixelSize: 12
                 }
             }
         }

@@ -10,6 +10,7 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QUrl>
 #include <QtCore/QVariantList>
 #include <atomic>
 #include <memory>
@@ -60,6 +61,8 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(bool confirmUninstallBlocked READ confirmUninstallBlocked NOTIFY confirmUninstallChanged)
     Q_PROPERTY(bool confirmUninstallSimulating READ confirmUninstallSimulating NOTIFY confirmUninstallChanged)
     Q_PROPERTY(QString extractedResultPath READ extractedResultPath NOTIFY stateChanged)
+    Q_PROPERTY(QString dropNoticeText READ dropNoticeText NOTIFY dropNoticeChanged)
+    Q_PROPERTY(bool dropNoticeError READ dropNoticeError NOTIFY dropNoticeChanged)
 
 public:
     explicit InstallerBridge(QObject* parent = nullptr);
@@ -111,6 +114,12 @@ public:
     bool confirmUninstallBlocked() const { return m_confirmUninstallBlocked; }
     bool confirmUninstallSimulating() const { return m_confirmUninstallSimulating; }
     QString extractedResultPath() const { return m_extractedResultPath; }
+    QString dropNoticeText() const { return m_dropNoticeText; }
+    bool dropNoticeError() const { return m_dropNoticeError; }
+
+    Q_INVOKABLE static bool isInstallablePackage(const QString& path);
+    Q_INVOKABLE bool handleDroppedUrls(const QList<QUrl>& urls);
+    Q_INVOKABLE void clearDropNotice();
 
     Q_INVOKABLE void loadPackage(const QString& filePath);
     Q_INVOKABLE void backToConfirm();
@@ -146,6 +155,7 @@ signals:
     void progressChanged();
     void installedAppsChanged();
     void confirmUninstallChanged();
+    void dropNoticeChanged();
 
 private:
     void setState(const QString& next);
@@ -209,6 +219,8 @@ private:
     uint64_t m_otherAppsGeneration{0};
     bool m_syncOtherApps{false};
     QString m_extractedResultPath;
+    QString m_dropNoticeText;
+    bool m_dropNoticeError{false};
 
     std::function<ProtectionVerdict(const std::string&)> m_debProtectionChecker;
     std::function<RemovalSimulationResult(const std::string&)> m_debSimulationRunner;
