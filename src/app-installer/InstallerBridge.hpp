@@ -5,6 +5,7 @@
 #include "PackageKitClient.hpp"
 #include "UserAppStore.hpp"
 
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QStringList>
@@ -18,6 +19,7 @@ namespace tinexus::app_installer {
 class InstallerBridge : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool darkMode READ darkMode NOTIFY appearanceChanged)
+    Q_PROPERTY(int accentIndex READ accentIndex NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY appearanceChanged)
     Q_PROPERTY(QString accentBtnText READ accentBtnText NOTIFY appearanceChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
@@ -64,6 +66,7 @@ public:
     ~InstallerBridge() override;
 
     bool darkMode() const { return m_darkMode; }
+    int accentIndex() const { return m_accentIndex; }
     QString accentColor() const { return m_accentColor; }
     QString accentBtnText() const { return m_accentBtnText; }
     QString state() const { return m_state; }
@@ -156,8 +159,10 @@ private:
     static QString formatBytes(uint64_t bytes);
 
     bool m_darkMode{true};
+    int m_accentIndex{0};
     QString m_accentColor{QStringLiteral("#4E88EB")};
-    QString m_accentBtnText{QStringLiteral("#111215")};
+    QString m_accentBtnText{QStringLiteral("#191816")};
+    QFileSystemWatcher m_settingsWatcher;
 
     QString m_state{QStringLiteral("apps")};
     QString m_appName;

@@ -16,22 +16,25 @@ Window {
     title: (typeof bridge !== "undefined" && bridge.state === "apps") ? "Applications" : "App Installer"
 
     readonly property bool dark: typeof bridge !== "undefined" ? bridge.darkMode : true
-    readonly property color bgSurface: dark ? "#1C1C1E" : "#F6F6F4"
-    readonly property color cardBg: dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.035)
-    readonly property color borderColor: dark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.10)
-    readonly property color textPrimary: dark ? "#F4F2ED" : "#1B1B1D"
-    readonly property color textSecondary: dark ? "#A5A7AE" : "#5B5D66"
-    readonly property color accentColor: typeof bridge !== "undefined" ? bridge.accentColor : "#4E88EB"
-    readonly property color accentBtnText: typeof bridge !== "undefined" ? bridge.accentBtnText : "#FFFFFF"
-    readonly property color warnBg: dark ? Qt.rgba(0.96, 0.62, 0.04, 0.14) : Qt.rgba(0.96, 0.62, 0.04, 0.12)
-    readonly property color warnBorder: dark ? Qt.rgba(0.98, 0.75, 0.14, 0.45) : Qt.rgba(0.85, 0.47, 0.02, 0.35)
-    readonly property color warnText: dark ? "#FCD34D" : "#92400E"
-    readonly property color dangerBg: dark ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : Qt.rgba(0.94, 0.27, 0.27, 0.10)
-    readonly property color dangerColor: dark ? "#F87171" : "#DC2626"
-    readonly property color btnBg: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.05)
-    readonly property color btnHoverBg: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09)
-    readonly property color btnPressBg: dark ? Qt.rgba(1, 1, 1, 0.19) : Qt.rgba(0, 0, 0, 0.14)
-    readonly property color okColor: dark ? "#34D399" : "#059669"
+    readonly property int accentIndex: typeof bridge !== "undefined" ? bridge.accentIndex : 0
+    readonly property var pal: Theme.palette(dark)
+    readonly property var acc: Theme.accent(dark, accentIndex)
+    readonly property color bgSurface: pal.bgCanvas
+    readonly property color cardBg: pal.bgCard
+    readonly property color borderColor: pal.borderHairline
+    readonly property color textPrimary: pal.textPrimary
+    readonly property color textSecondary: pal.textSecondary
+    readonly property color accentColor: acc.primary
+    readonly property color accentBtnText: acc.btn_text
+    readonly property color warnBg: dark ? Qt.rgba(pal.warning.r, pal.warning.g, pal.warning.b, 0.14) : Qt.rgba(pal.warning.r, pal.warning.g, pal.warning.b, 0.10)
+    readonly property color warnBorder: Qt.rgba(pal.warning.r, pal.warning.g, pal.warning.b, dark ? 0.45 : 0.38)
+    readonly property color warnText: pal.warning
+    readonly property color dangerBg: dark ? Qt.rgba(pal.error.r, pal.error.g, pal.error.b, 0.16) : Qt.rgba(pal.error.r, pal.error.g, pal.error.b, 0.10)
+    readonly property color dangerColor: pal.error
+    readonly property color btnBg: pal.hoverFill
+    readonly property color btnHoverBg: pal.pressedFill
+    readonly property color btnPressBg: dark ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.12)
+    readonly property color okColor: pal.success
 
     readonly property bool hasQmlChooser: (typeof chooserBridge !== "undefined" && chooserBridge && typeof tinexusChooserQmlUrl !== "undefined" && String(tinexusChooserQmlUrl).length > 0)
     property bool fileChooserOpen: false
@@ -180,12 +183,12 @@ Window {
         opacity: enabled ? 1.0 : 0.45
         color: {
             if (variant === "primary") {
-                return abMouse.pressed ? Qt.darker(win.accentColor, 1.12)
-                       : (abMouse.containsMouse ? Qt.lighter(win.accentColor, 1.08) : win.accentColor);
+                return abMouse.pressed ? win.acc.pressed
+                       : (abMouse.containsMouse ? win.acc.hover : win.acc.primary);
             }
             if (variant === "danger") {
-                return abMouse.pressed ? Qt.darker("#DC2626", 1.12)
-                       : (abMouse.containsMouse ? "#B91C1C" : "#DC2626");
+                return abMouse.pressed ? Qt.darker(win.pal.error, 1.15)
+                       : (abMouse.containsMouse ? Qt.darker(win.pal.error, 1.06) : win.pal.error);
             }
             return abMouse.pressed ? win.btnPressBg : (abMouse.containsMouse ? win.btnHoverBg : win.btnBg);
         }
@@ -349,6 +352,7 @@ Window {
                 item.fcBridge = chooserBridge;
                 item.modalEnabled = true;
                 item.isDark = Qt.binding(function() { return win.dark; });
+                item.accentIndex = Qt.binding(function() { return win.accentIndex; });
                 item.visible = Qt.binding(function() { return win.fileChooserOpen; });
             }
         }
@@ -382,13 +386,14 @@ Window {
             }
         }
 
-        // Title bar
-        Item {
+        // Title bar (matches Files / Editor / Photos / Monitor ssdTitleBg + ssdDivider)
+        Rectangle {
             id: titleBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             height: 44
+            color: win.pal.ssdTitleBg
 
             DragHandler {
                 grabPermissions: PointerHandler.CanTakeOverFromAnything
@@ -402,7 +407,7 @@ Window {
                 anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 text: (typeof bridge !== "undefined" && bridge.state === "apps") ? "Applications" : "App Installer"
-                color: win.textPrimary
+                color: win.pal.ssdTitleText
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -416,6 +421,7 @@ Window {
                 showMaximize: false
                 showMinimize: true
                 isDark: win.dark
+                accentIndex: win.accentIndex
             }
 
             Rectangle {
@@ -423,7 +429,7 @@ Window {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: win.borderColor
+                color: win.pal.ssdDivider
             }
         }
 

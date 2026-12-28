@@ -104,6 +104,34 @@ int main(int argc, char* argv[]) {
     win->requestActivate();
     pumpEvents(60);
 
+    // 0. Live theme & accent reload via XDG_CONFIG_HOME/tinexus/settings.toml
+    {
+        const QString cfgDir = tmpHome.filePath(QStringLiteral("cfg/tinexus"));
+        QDir().mkpath(cfgDir);
+        const QString tomlPath = cfgDir + QStringLiteral("/settings.toml");
+        QFile f(tomlPath);
+        assert(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("[appearance]\ntheme_mode = \"light\"\naccent_index = 1\n");
+        f.close();
+        bridge.reloadAppearance();
+        pumpEvents(30);
+        assert(!bridge.darkMode());
+        assert(bridge.accentIndex() == 1);
+        assert(win->property("dark").toBool() == false);
+        assert(win->property("accentIndex").toInt() == 1);
+
+        QFile f2(tomlPath);
+        assert(f2.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f2.write("[appearance]\ntheme_mode = \"dark\"\naccent_index = 0\n");
+        f2.close();
+        bridge.reloadAppearance();
+        pumpEvents(30);
+        assert(bridge.darkMode());
+        assert(bridge.accentIndex() == 0);
+        assert(win->property("dark").toBool() == true);
+        assert(win->property("accentIndex").toInt() == 0);
+    }
+
     // 1. Applications page initial focus on Install File…
     assert(focusedButtonText(win) == QStringLiteral("Install File…"));
 

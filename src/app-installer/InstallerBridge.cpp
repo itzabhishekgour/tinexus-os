@@ -23,6 +23,27 @@ InstallerBridge::InstallerBridge(QObject* parent)
     reloadAppearance();
     refreshInstalledApps();
 
+    const QString cfgPath = QString::fromStdString(tinexus::common::settings_toml_path());
+    if (QFileInfo::exists(cfgPath)) {
+        m_settingsWatcher.addPath(cfgPath);
+    }
+    const QString cfgDir = QFileInfo(cfgPath).absolutePath();
+    if (QFileInfo::exists(cfgDir)) {
+        m_settingsWatcher.addPath(cfgDir);
+    }
+    connect(&m_settingsWatcher, &QFileSystemWatcher::fileChanged, this, [this, cfgPath](const QString&) {
+        if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+            m_settingsWatcher.addPath(cfgPath);
+        }
+        reloadAppearance();
+    });
+    connect(&m_settingsWatcher, &QFileSystemWatcher::directoryChanged, this, [this, cfgPath](const QString&) {
+        if (QFileInfo::exists(cfgPath) && !m_settingsWatcher.files().contains(cfgPath)) {
+            m_settingsWatcher.addPath(cfgPath);
+        }
+        reloadAppearance();
+    });
+
     if (auto bus = QDBusConnection::sessionBus(); bus.isConnected()) {
         bus.connect(QString(), QStringLiteral("/io/tinexus/shell/Settings"),
                     QStringLiteral("io.tinexus.shell.Settings"),
@@ -55,8 +76,10 @@ void InstallerBridge::reloadAppearance() {
     const auto st = tinexus::common::load_appearance_settings();
     const QString nextAccent = QString::fromStdString(st.accent_color);
     const QString nextBtnText = QString::fromStdString(st.accent_btn_text);
-    if (m_darkMode != st.dark_mode || m_accentColor != nextAccent || m_accentBtnText != nextBtnText) {
+    if (m_darkMode != st.dark_mode || m_accentIndex != st.accent_index ||
+        m_accentColor != nextAccent || m_accentBtnText != nextBtnText) {
         m_darkMode = st.dark_mode;
+        m_accentIndex = st.accent_index;
         m_accentColor = nextAccent;
         m_accentBtnText = nextBtnText;
         emit appearanceChanged();
