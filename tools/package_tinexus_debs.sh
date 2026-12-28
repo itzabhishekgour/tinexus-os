@@ -580,6 +580,32 @@ if [ "$1" = "configure" ]; then
                 ;;
         esac
     fi
+    # Verify enough free space before modifying Plymouth default or rebuilding initramfs
+    # so a full disk never leaves /boot/initrd.img truncated or corrupted.
+    if [ -z "${DPKG_ROOT:-}" ] && { command -v update-initramfs >/dev/null 2>&1 || command -v dracut >/dev/null 2>&1; }; then
+        MIN_INITRAMFS_MB=250
+        MIN_INITRAMFS_KB=$((MIN_INITRAMFS_MB * 1024))
+        LOW_SPACE=0
+        for CHECK_DIR in /boot /var/tmp "${TMPDIR:-/tmp}"; do
+            [ -d "$CHECK_DIR" ] || continue
+            FREE_KB=$(df -Pk "$CHECK_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+            case "$FREE_KB" in
+                ''|*[!0-9]*)
+                    ;;
+                *)
+                    if [ "$FREE_KB" -lt "$MIN_INITRAMFS_KB" ]; then
+                        echo "tinexus-compositor: ERROR: $CHECK_DIR has only $((FREE_KB / 1024)) MB free (< ${MIN_INITRAMFS_MB} MB required for safe initramfs rebuild)." >&2
+                        LOW_SPACE=1
+                    fi
+                    ;;
+            esac
+        done
+        if [ "$LOW_SPACE" -eq 1 ]; then
+            echo "tinexus-compositor: aborting initramfs rebuild cleanly; existing boot image and default Plymouth theme were NOT modified." >&2
+            echo "tinexus-compositor: free disk space and run 'sudo dpkg --configure -a' (or 'sudo update-initramfs -u')." >&2
+            exit 1
+        fi
+    fi
     # Register Tinexus Plymouth theme for shutdown/restart splash
     THEME_FILE="${DPKG_ROOT:-}/usr/share/plymouth/themes/tinexus/tinexus.plymouth"
     if [ -f "$THEME_FILE" ] && command -v update-alternatives >/dev/null 2>&1; then
@@ -601,9 +627,15 @@ if [ "$1" = "configure" ]; then
     fi
     if [ -z "${DPKG_ROOT:-}" ]; then
         if command -v update-initramfs >/dev/null 2>&1; then
-            update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed; run manually after resolving"
+            update-initramfs -u || {
+                echo "tinexus-compositor: ERROR: update-initramfs -u failed; check /boot, /var/tmp, and ${TMPDIR:-/tmp} free space." >&2
+                exit 1
+            }
         elif command -v dracut >/dev/null 2>&1; then
-            dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed; run manually after resolving"
+            dracut --regenerate-all --force || {
+                echo "tinexus-compositor: ERROR: dracut regeneration failed; check /boot, /var/tmp, and ${TMPDIR:-/tmp} free space." >&2
+                exit 1
+            }
         fi
     fi
 fi
@@ -640,11 +672,30 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ] || [ ! -f "${DPKG_ROOT:-}/usr/share
             default.plymouth \
             /usr/share/plymouth/themes/tinexus/tinexus.plymouth >/dev/null 2>&1 || true
     fi
-    if [ -z "${DPKG_ROOT:-}" ]; then
-        if command -v update-initramfs >/dev/null 2>&1; then
-            update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed during removal"
-        elif command -v dracut >/dev/null 2>&1; then
-            dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed during removal"
+    if [ -z "${DPKG_ROOT:-}" ] && { command -v update-initramfs >/dev/null 2>&1 || command -v dracut >/dev/null 2>&1; }; then
+        MIN_INITRAMFS_MB=250
+        MIN_INITRAMFS_KB=$((MIN_INITRAMFS_MB * 1024))
+        LOW_SPACE=0
+        for CHECK_DIR in /boot /var/tmp "${TMPDIR:-/tmp}"; do
+            [ -d "$CHECK_DIR" ] || continue
+            FREE_KB=$(df -Pk "$CHECK_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+            case "$FREE_KB" in
+                ''|*[!0-9]*)
+                    ;;
+                *)
+                    if [ "$FREE_KB" -lt "$MIN_INITRAMFS_KB" ]; then
+                        echo "tinexus-compositor: warning: $CHECK_DIR has only $((FREE_KB / 1024)) MB free (< ${MIN_INITRAMFS_MB} MB); skipping initramfs rebuild during removal." >&2
+                        LOW_SPACE=1
+                    fi
+                    ;;
+            esac
+        done
+        if [ "$LOW_SPACE" -eq 0 ]; then
+            if command -v update-initramfs >/dev/null 2>&1; then
+                update-initramfs -u || echo "tinexus-compositor: warning: update-initramfs -u failed during removal" >&2
+            elif command -v dracut >/dev/null 2>&1; then
+                dracut --regenerate-all --force || echo "tinexus-compositor: warning: dracut regeneration failed during removal" >&2
+            fi
         fi
     fi
 fi
