@@ -45,6 +45,8 @@ public:
     QStringList callOrder;
     QString mode{"ok"}; // "ok" | "cancel" | "auth_fail" | "hold_cancel" | "hold_nocancel"
     bool cancelCalled{false};
+    bool lastAllowDeps{true};
+    bool lastAutoremove{true};
 
 public slots:
     void SetHints(const QStringList& hints) {
@@ -77,8 +79,10 @@ public slots:
         });
     }
 
-    void RemovePackages(qulonglong /*flags*/, const QStringList& /*ids*/, bool /*allowDeps*/, bool /*autoremove*/) {
+    void RemovePackages(qulonglong /*flags*/, const QStringList& /*ids*/, bool allowDeps, bool autoremove) {
         callOrder.append(QStringLiteral("RemovePackages"));
+        lastAllowDeps = allowDeps;
+        lastAutoremove = autoremove;
         if (mode == QLatin1String("hold_cancel")) {
             QTimer::singleShot(10, this, [this]() {
                 emit ItemProgress(QStringLiteral("demo;1.0;amd64;installed"), 1u, 30u);
@@ -273,11 +277,84 @@ int main(int argc, char* argv[]) {
 
     InstallerBridge bridge;
     bridge.setPackageKitBusConnection(bus);
+    bridge.setSyncOtherAppsRefreshForTest(true);
+    bridge.setDebProtectionChecker([](const std::string& pkg) -> ProtectionVerdict {
+        if (pkg == "tinexus-core") return {true, "Tinexus platform package"};
+        return {false, {}};
+    });
+    bridge.setDebSimulationRunner([](const std::string& pkg) -> RemovalSimulationResult {
+        if (pkg == "risky-app") {
+            return {false, true, {"risky-app", "important-dep"}, {}, "Refused: removing risky-app would also affect other packages (remove: important-dep)."};
+        }
+        return {true, false, {pkg}, {}, {}};
+    });
+    bridge.setOtherAppsProvider([](const std::vector<InstalledAppRecord>&) -> std::vector<OtherAppRecord> {
+        OtherAppRecord prot;
+        prot.desktop_id = "tinexus-core.desktop";
+        prot.name = "Tinexus Core";
+        prot.source_kind = "deb";
+        prot.deb_package = "tinexus-core";
+        prot.is_protected = true;
+        prot.protected_reason = "Tinexus platform package";
+        prot.can_open = true;
+        prot.can_uninstall = false;
+
+        OtherAppRecord risky;
+        risky.desktop_id = "risky-app.desktop";
+        risky.name = "Risky App";
+        risky.source_kind = "deb";
+        risky.deb_package = "risky-app";
+        risky.can_open = true;
+        risky.can_uninstall = true;
+
+        OtherAppRecord safe;
+        safe.desktop_id = "safe-app.desktop";
+        safe.name = "Safe App";
+        safe.source_kind = "deb";
+        safe.deb_package = "safe-app";
+        safe.can_open = true;
+        safe.can_uninstall = true;
+        return {prot, risky, safe};
+    });
     bridge.showApplicationsPage();
     assert(bridge.state() == QLatin1String("apps"));
+    assert(bridge.otherApps().size() == 3);
 
+    // Case E: Protected & multi-package simulation refusal must NOT call PackageKit at all
+    const int txBeforeRefusals = daemon.txs.size();
+    bridge.requestOtherDebUninstall(QStringLiteral("tinexus-core.desktop"));
+    assert(bridge.confirmUninstallBlocked());
+    bridge.confirmUninstall();
+    assert(daemon.txs.size() == txBeforeRefusals);
+    bridge.cancelUninstallConfirm();
+
+    bridge.requestOtherDebUninstall(QStringLiteral("risky-app.desktop"));
+    assert(bridge.confirmUninstallBlocked());
+    assert(bridge.confirmUninstallPackages().contains(QStringLiteral("risky-app")));
+    assert(bridge.confirmUninstallPackages().contains(QStringLiteral("important-dep")));
+    bridge.confirmUninstall();
+    assert(daemon.txs.size() == txBeforeRefusals);
+    bridge.cancelUninstallConfirm();
+
+    // Safe Other .deb app passes simulation and calls PackageKit with allowDeps=false, autoremove=false
+    daemon.nextMode = QStringLiteral("ok");
+    bridge.requestOtherDebUninstall(QStringLiteral("safe-app.desktop"));
+    assert(!bridge.confirmUninstallBlocked());
+    assert(bridge.confirmUninstallPackages() == QStringList({QStringLiteral("safe-app")}));
+    bridge.confirmUninstall();
+    pumpEvents(80);
+    assert(daemon.txs.size() == txBeforeRefusals + 2);
+    assert(!daemon.txs.last()->lastAllowDeps);
+    assert(!daemon.txs.last()->lastAutoremove);
+    assert(bridge.state() == QLatin1String("apps"));
+
+    // Case F: End-to-end InstallerBridge .deb uninstall from Applications page:
+    //   - heading is "Uninstalling DemoDeb..." (not "Installing...")
+    //   - statusText is "Removing package..."
+    //   - cancelOperation() actually invokes PackageKit Cancel!
     daemon.nextMode = QStringLiteral("hold_cancel");
     bridge.requestUninstall(QStringLiteral("deb-demodeb"));
+    assert(!bridge.confirmUninstallBlocked());
     bridge.confirmUninstall();
     assert(bridge.state() == QLatin1String("progress"));
     assert(bridge.progressTitle() == QLatin1String("Uninstalling DemoDeb..."));
@@ -290,7 +367,7 @@ int main(int argc, char* argv[]) {
     assert(bridge.state() == QLatin1String("failed"));
     assert(bridge.failedTitle() == QLatin1String("Uninstall Cancelled"));
 
-    // Case F: When PackageKit sets AllowCancel=false, bridge disables Cancel and does NOT call Cancel
+    // Case G: When PackageKit sets AllowCancel=false, bridge disables Cancel and does NOT call Cancel
     daemon.nextMode = QStringLiteral("hold_nocancel");
     bridge.showApplicationsPage();
     bridge.requestUninstall(QStringLiteral("deb-demodeb"));
@@ -301,7 +378,7 @@ int main(int argc, char* argv[]) {
     pumpEvents(40);
     assert(!daemon.txs.last()->cancelCalled);
 
-    // Case G: Verify progressTitle matches Installing and Extracting actions
+    // Case H: Verify progressTitle matches Installing and Extracting actions
     bridge.applyPreviewState(QStringLiteral("progress"), true);
     assert(bridge.progressTitle() == QLatin1String("Installing Sample Studio..."));
     // Extract-only on missing file fails cleanly without altering real files; verify title transitions.

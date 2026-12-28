@@ -767,85 +767,228 @@ Window {
                     Layout.fillWidth: true
                     ColumnLayout {
                         spacing: 2
-                        Text { text: "Installed Applications"; color: win.textPrimary; font.family: "Inter"; font.pixelSize: 16; font.weight: Font.DemiBold }
-                        Text { text: "Apps added by Tinexus App Installer"; color: win.textSecondary; font.pixelSize: 12 }
+                        Text { text: "Applications"; color: win.textPrimary; font.family: "Inter"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Text { text: "Manage apps installed on this computer"; color: win.textSecondary; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
                     ActionBtn { text: "Install File…"; onClicked: win.openPackageChooser() }
                 }
 
-                ListView {
+                Flickable {
+                    id: appsScroll
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    spacing: 6
-                    model: typeof bridge !== "undefined" ? bridge.installedApps : []
+                    contentWidth: width
+                    contentHeight: appsSections.implicitHeight + 8
+                    boundsBehavior: Flickable.StopAtBounds
 
-                    delegate: Rectangle {
-                        width: ListView.view.width
-                        height: 60
-                        radius: 10
-                        color: win.cardBg
-                        border.color: win.borderColor
-                        border.width: 1
+                    ColumnLayout {
+                        id: appsSections
+                        width: appsScroll.width
+                        spacing: 14
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 10
-                            spacing: 12
+                        // Section 1: Installed by App Installer
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Installed by App Installer"
+                                color: win.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+
+                            Repeater {
+                                model: typeof bridge !== "undefined" ? bridge.installedApps : []
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 60
+                                    radius: 10
+                                    color: win.cardBg
+                                    border.color: win.borderColor
+                                    border.width: 1
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 12
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
+                                            color: win.bgSurface
+                                            Image {
+                                                anchors.fill: parent; anchors.margins: 4
+                                                source: modelData.iconSource || ""
+                                                fillMode: Image.PreserveAspectFit
+                                                visible: source.toString().length > 0
+                                            }
+                                            Text {
+                                                anchors.centerIn: parent
+                                                visible: !(modelData.iconSource && modelData.iconSource.length > 0)
+                                                text: (modelData.kind === "deb") ? "DEB" : ((modelData.kind === "appimage") ? "APP" : "TAR")
+                                                color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
+                                            Text {
+                                                text: [modelData.kind ? modelData.kind.toUpperCase() : "", modelData.version || "", modelData.sizeLabel || ""].filter(Boolean).join("  ·  ")
+                                                color: win.textSecondary; font.pixelSize: 11
+                                            }
+                                        }
+
+                                        ActionBtn {
+                                            visible: modelData.canOpen === true
+                                            implicitHeight: 30
+                                            implicitWidth: 68
+                                            text: "Open"
+                                            onClicked: bridge.openAppById(modelData.appId)
+                                        }
+                                        ActionBtn {
+                                            implicitHeight: 30
+                                            implicitWidth: 82
+                                            text: "Uninstall"
+                                            onClicked: bridge.requestUninstall(modelData.appId)
+                                        }
+                                    }
+                                }
+                            }
 
                             Rectangle {
-                                Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
-                                color: win.bgSurface
-                                Image {
-                                    anchors.fill: parent; anchors.margins: 4
-                                    source: modelData.iconSource || ""
-                                    fillMode: Image.PreserveAspectFit
-                                    visible: source.toString().length > 0
-                                }
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 50
+                                radius: 10
+                                color: win.cardBg
+                                border.color: win.borderColor
+                                border.width: 1
+                                visible: typeof bridge === "undefined" || bridge.installedApps.length === 0
+
                                 Text {
                                     anchors.centerIn: parent
-                                    visible: !(modelData.iconSource && modelData.iconSource.length > 0)
-                                    text: (modelData.kind === "deb") ? "DEB" : ((modelData.kind === "appimage") ? "APP" : "TAR")
-                                    color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
+                                    text: "No apps installed with App Installer yet. Double-click or drag a .tar.gz, .AppImage, or .deb onto Applications."
+                                    color: win.textSecondary
+                                    width: Math.min(parent.width - 24, 420)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
+                                    font.pixelSize: 11
                                 }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-                                Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
-                                Text {
-                                    text: [modelData.kind ? modelData.kind.toUpperCase() : "", modelData.version || "", modelData.sizeLabel || ""].filter(Boolean).join("  ·  ")
-                                    color: win.textSecondary; font.pixelSize: 11
-                                }
-                            }
-
-                            ActionBtn {
-                                visible: modelData.canOpen === true
-                                implicitHeight: 30
-                                implicitWidth: 68
-                                text: "Open"
-                                onClicked: bridge.openAppById(modelData.appId)
-                            }
-                            ActionBtn {
-                                implicitHeight: 30
-                                implicitWidth: 82
-                                text: "Uninstall"
-                                onClicked: bridge.requestUninstall(modelData.appId)
                             }
                         }
-                    }
 
-                    Text {
-                        anchors.centerIn: parent
-                        visible: typeof bridge === "undefined" || bridge.installedApps.length === 0
-                        text: "No apps installed yet. Double-click or drag a .tar.gz, .AppImage, or .deb onto Applications."
-                        color: win.textSecondary
-                        width: 360
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        font.pixelSize: 12
+                        // Section 2: Other Installed Apps
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "Other Installed Apps"
+                                color: win.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+
+                            Repeater {
+                                model: typeof bridge !== "undefined" ? bridge.otherApps : []
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 60
+                                    radius: 10
+                                    color: win.cardBg
+                                    border.color: win.borderColor
+                                    border.width: 1
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 12
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
+                                            color: win.bgSurface
+                                            Image {
+                                                anchors.fill: parent; anchors.margins: 4
+                                                source: modelData.iconSource || ""
+                                                fillMode: Image.PreserveAspectFit
+                                                visible: source.toString().length > 0
+                                            }
+                                            Text {
+                                                anchors.centerIn: parent
+                                                visible: !(modelData.iconSource && modelData.iconSource.length > 0)
+                                                text: (modelData.kind === "deb") ? "DEB" : "APP"
+                                                color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
+                                            Text {
+                                                text: {
+                                                    if (modelData.kind === "deb") {
+                                                        var parts = ["DEB"];
+                                                        if (modelData.debPackage) parts.push(modelData.debPackage);
+                                                        if (modelData.isProtected && modelData.protectedReason) parts.push(modelData.protectedReason);
+                                                        return parts.join("  ·  ");
+                                                    }
+                                                    return "Manual  ·  View & Open only";
+                                                }
+                                                color: win.textSecondary; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        ActionBtn {
+                                            visible: modelData.canOpen === true
+                                            implicitHeight: 30
+                                            implicitWidth: 68
+                                            text: "Open"
+                                            onClicked: bridge.openOtherApp(modelData.desktopId)
+                                        }
+                                        ActionBtn {
+                                            visible: modelData.canUninstall === true
+                                            implicitHeight: 30
+                                            implicitWidth: 82
+                                            text: "Uninstall"
+                                            onClicked: bridge.requestOtherDebUninstall(modelData.desktopId)
+                                        }
+                                        Rectangle {
+                                            visible: modelData.kind === "deb" && modelData.isProtected === true
+                                            implicitWidth: protLabel.implicitWidth + 16
+                                            implicitHeight: 24
+                                            radius: 6
+                                            color: win.btnBg
+                                            border.color: win.borderColor
+                                            border.width: 1
+                                            Text {
+                                                id: protLabel
+                                                anchors.centerIn: parent
+                                                text: "Protected"
+                                                color: win.textSecondary
+                                                font.pixelSize: 10
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                visible: typeof bridge === "undefined" || bridge.otherApps.length === 0
+                                text: "No other launcher apps found."
+                                color: win.textSecondary
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pixelSize: 11
+                            }
+                        }
                     }
                 }
             }
@@ -873,18 +1016,49 @@ Window {
                     anchors.margins: 16
                     spacing: 12
                     Text {
-                        text: typeof bridge !== "undefined" ? ("Uninstall " + bridge.confirmUninstallName + "?") : ""
+                        text: typeof bridge !== "undefined"
+                              ? (bridge.confirmUninstallBlocked ? ("Cannot Uninstall " + bridge.confirmUninstallName) : ("Uninstall " + bridge.confirmUninstallName + "?"))
+                              : ""
                         color: win.textPrimary; font.pixelSize: 15; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; Layout.fillWidth: true
                     }
                     Text {
-                        text: "Only files added by Tinexus App Installer will be removed."
-                        color: win.textSecondary; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                        text: typeof bridge !== "undefined" && bridge.confirmUninstallReason.length > 0
+                              ? bridge.confirmUninstallReason
+                              : "Only files added by Tinexus App Installer will be removed."
+                        color: (typeof bridge !== "undefined" && bridge.confirmUninstallBlocked) ? win.dangerColor : win.textSecondary
+                        font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        visible: typeof bridge !== "undefined" && bridge.confirmUninstallPackages.length > 0
+                        radius: 8
+                        color: bridge && bridge.confirmUninstallBlocked ? win.dangerBg : win.cardBg
+                        border.color: bridge && bridge.confirmUninstallBlocked ? win.dangerColor : win.borderColor
+                        border.width: 1
+                        implicitHeight: pkgListText.implicitHeight + 14
+                        Text {
+                            id: pkgListText
+                            anchors.fill: parent
+                            anchors.margins: 7
+                            wrapMode: Text.WordWrap
+                            color: win.textPrimary
+                            font.pixelSize: 11
+                            text: (typeof bridge !== "undefined" && bridge.confirmUninstallPackages.length > 0)
+                                  ? ("Packages to remove: " + bridge.confirmUninstallPackages.join(", "))
+                                  : ""
+                        }
                     }
                     RowLayout {
                         Layout.fillWidth: true
                         Item { Layout.fillWidth: true }
                         ActionBtn { text: "Cancel"; onClicked: bridge.cancelUninstallConfirm() }
-                        ActionBtn { variant: "danger"; text: "Uninstall"; onClicked: bridge.confirmUninstall() }
+                        ActionBtn {
+                            visible: typeof bridge === "undefined" || !bridge.confirmUninstallBlocked
+                            enabled: typeof bridge === "undefined" || (!bridge.confirmUninstallSimulating && !bridge.confirmUninstallBlocked)
+                            variant: "danger"
+                            text: (typeof bridge !== "undefined" && bridge.confirmUninstallSimulating) ? "Checking…" : "Uninstall"
+                            onClicked: bridge.confirmUninstall()
+                        }
                     }
                 }
             }

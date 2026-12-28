@@ -41,6 +41,43 @@ struct UninstallResult {
     std::string error;
 };
 
+struct DebPackageMeta {
+    bool installed{false};
+    std::string status;
+    bool essential{false};
+    bool is_protected_flag{false};
+    std::string priority;
+    std::string section;
+    std::string source;
+};
+
+struct ProtectionVerdict {
+    bool is_protected{false};
+    std::string reason;
+};
+
+struct RemovalSimulationResult {
+    bool ok{false};             // true iff simulation succeeded and ONLY target package would be removed
+    bool refused_extra{false};  // true if simulation succeeded but would remove/install other packages
+    std::vector<std::string> would_remove;
+    std::vector<std::string> would_install;
+    std::string reason;
+};
+
+struct OtherAppRecord {
+    std::string desktop_id;
+    std::string desktop_file;
+    std::string name;
+    std::string icon_file;
+    std::string exec_cmd;
+    std::string source_kind;    // "deb" | "manual"
+    std::string deb_package;
+    bool is_protected{false};
+    std::string protected_reason;
+    bool can_open{false};
+    bool can_uninstall{false};
+};
+
 class UserAppStore {
 public:
     static std::filesystem::path data_home();
@@ -85,6 +122,26 @@ public:
 
     // Removes ONLY files tracked in the app's manifest (never touches foreign apps).
     static UninstallResult uninstall_user_app(const std::string& app_id);
+
+    // Protection policy & read-only pre-password removal simulation for .deb apps.
+    static ProtectionVerdict evaluate_package_protection(const std::string& pkg_name, const DebPackageMeta& meta);
+    static DebPackageMeta query_deb_package_meta(const std::string& pkg_name);
+    static ProtectionVerdict check_deb_protected(const std::string& pkg_name);
+    static RemovalSimulationResult parse_apt_simulation_output(const std::string& target_pkg,
+                                                               int exit_code,
+                                                               const std::string& stdout_data,
+                                                               const std::string& stderr_data);
+    static RemovalSimulationResult simulate_deb_removal(const std::string& pkg_name);
+
+    // Parses a Desktop Entry Exec= line into an argv vector (strips %f/%u/etc., never uses /bin/sh).
+    static std::vector<std::string> parse_desktop_exec_argv(const std::string& exec_line);
+
+    // Discovers visible launcher apps NOT managed by our App Installer manifests.
+    static std::vector<OtherAppRecord> list_other_installed_apps(
+        const std::vector<InstalledAppRecord>& installer_apps,
+        const std::vector<std::filesystem::path>& extra_data_roots = {},
+        const std::function<std::string(const std::string& desktop_path)>& deb_owner_override = {},
+        const std::function<DebPackageMeta(const std::string& pkg)>& meta_override = {});
 };
 
 } // namespace tinexus::app_installer

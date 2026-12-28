@@ -2,9 +2,11 @@
 #include "InstallerBridge.hpp"
 
 #include <common/AppearanceUtils.hpp>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
+#include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QUrl>
@@ -433,9 +435,87 @@ void InstallerBridge::openAppById(const QString& appId) {
     }
 }
 
+void InstallerBridge::openOtherApp(const QString& desktopId) {
+    for (const auto& rec : m_otherAppRecords) {
+        if (QString::fromStdString(rec.desktop_id) == desktopId) {
+            const auto argv = UserAppStore::parse_desktop_exec_argv(rec.exec_cmd);
+            if (argv.empty()) return;
+            QStringList args;
+            for (size_t i = 1; i < argv.size(); ++i) {
+                args.append(QString::fromStdString(argv[i]));
+            }
+            QProcess::startDetached(QString::fromStdString(argv.front()), args);
+            return;
+        }
+    }
+}
+
 void InstallerBridge::openExtractedFolder() {
     if (m_extractedResultPath.isEmpty()) return;
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_extractedResultPath));
+}
+
+void InstallerBridge::beginDebUninstallCheck(const QString& targetId,
+                                             const QString& displayName,
+                                             const QString& kind,
+                                             const QString& debPkg,
+                                             const QString& iconFile) {
+    m_confirmUninstallId = targetId;
+    m_confirmUninstallName = displayName;
+    m_confirmUninstallKind = kind;
+    m_confirmUninstallDebPkg = debPkg;
+    m_confirmUninstallIcon = iconFile;
+    m_confirmUninstallPackages.clear();
+    m_confirmUninstallBlocked = false;
+    m_confirmUninstallSimulating = true;
+    m_confirmUninstallReason = QStringLiteral("Checking packages that would be removed...");
+    emit confirmUninstallChanged();
+
+    const uint64_t gen = ++m_simGeneration;
+    const std::string pkgStd = debPkg.toStdString();
+    auto protFn = m_debProtectionChecker;
+    auto simFn = m_debSimulationRunner;
+
+    auto runCheck = [protFn, simFn, pkgStd]() -> std::tuple<bool, QString, QStringList> {
+        const ProtectionVerdict pv = protFn ? protFn(pkgStd) : UserAppStore::check_deb_protected(pkgStd);
+        if (pv.is_protected) {
+            return {true, QString::fromStdString(pv.reason.empty() ? "Protected system package." : pv.reason), {}};
+        }
+        const RemovalSimulationResult sim = simFn ? simFn(pkgStd) : UserAppStore::simulate_deb_removal(pkgStd);
+        QStringList pkgs;
+        for (const auto& p : sim.would_remove) pkgs.append(QString::fromStdString(p));
+        for (const auto& p : sim.would_install) pkgs.append(QStringLiteral("+ ") + QString::fromStdString(p));
+        if (!sim.ok) {
+            return {true, QString::fromStdString(sim.reason.empty() ? "Package removal simulation failed." : sim.reason), pkgs};
+        }
+        return {false, QStringLiteral("Only this package will be removed."), pkgs};
+    };
+
+    if (m_syncOtherApps) {
+        auto [blocked, reason, pkgs] = runCheck();
+        if (gen != m_simGeneration) return;
+        m_confirmUninstallSimulating = false;
+        m_confirmUninstallBlocked = blocked;
+        m_confirmUninstallReason = reason;
+        m_confirmUninstallPackages = pkgs;
+        emit confirmUninstallChanged();
+        return;
+    }
+
+    QPointer<InstallerBridge> self(this);
+    std::thread([self, gen, runCheck = std::move(runCheck)]() {
+        auto [blocked, reason, pkgs] = runCheck();
+        if (auto* app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(app, [self, gen, blocked, reason, pkgs]() {
+                if (!self || gen != self->m_simGeneration) return;
+                self->m_confirmUninstallSimulating = false;
+                self->m_confirmUninstallBlocked = blocked;
+                self->m_confirmUninstallReason = reason;
+                self->m_confirmUninstallPackages = pkgs;
+                emit self->confirmUninstallChanged();
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
 }
 
 void InstallerBridge::requestUninstall(const QString& appId) {
@@ -443,33 +523,111 @@ void InstallerBridge::requestUninstall(const QString& appId) {
     if (!UserAppStore::find_by_id_or_desktop(appId.toStdString(), rec)) {
         return;
     }
+    if (rec.kind == "deb") {
+        beginDebUninstallCheck(
+            QString::fromStdString(rec.app_id),
+            QString::fromStdString(rec.name),
+            QStringLiteral("installer"),
+            QString::fromStdString(rec.deb_package),
+            QString::fromStdString(rec.icon_file));
+        return;
+    }
+    ++m_simGeneration;
     m_confirmUninstallId = QString::fromStdString(rec.app_id);
     m_confirmUninstallName = QString::fromStdString(rec.name);
+    m_confirmUninstallKind = QStringLiteral("installer");
+    m_confirmUninstallDebPkg.clear();
+    m_confirmUninstallIcon = QString::fromStdString(rec.icon_file);
+    m_confirmUninstallPackages.clear();
+    m_confirmUninstallBlocked = false;
+    m_confirmUninstallSimulating = false;
+    m_confirmUninstallReason = QStringLiteral("Only files added by Tinexus App Installer will be removed.");
     emit confirmUninstallChanged();
 }
 
+void InstallerBridge::requestOtherDebUninstall(const QString& desktopId) {
+    for (const auto& rec : m_otherAppRecords) {
+        if (QString::fromStdString(rec.desktop_id) != desktopId) continue;
+        if (rec.source_kind != "deb" || rec.deb_package.empty()) return;
+        // Enforce protection policy in C++ even if UI invokes this directly.
+        if (rec.is_protected) {
+            ++m_simGeneration;
+            m_confirmUninstallId = QString::fromStdString(rec.desktop_id);
+            m_confirmUninstallName = QString::fromStdString(rec.name);
+            m_confirmUninstallKind = QStringLiteral("other_deb");
+            m_confirmUninstallDebPkg = QString::fromStdString(rec.deb_package);
+            m_confirmUninstallIcon = QString::fromStdString(rec.icon_file);
+            m_confirmUninstallPackages.clear();
+            m_confirmUninstallBlocked = true;
+            m_confirmUninstallSimulating = false;
+            m_confirmUninstallReason = QString::fromStdString(
+                rec.protected_reason.empty() ? "Protected system package." : rec.protected_reason);
+            emit confirmUninstallChanged();
+            return;
+        }
+        beginDebUninstallCheck(
+            QString::fromStdString(rec.desktop_id),
+            QString::fromStdString(rec.name),
+            QStringLiteral("other_deb"),
+            QString::fromStdString(rec.deb_package),
+            QString::fromStdString(rec.icon_file));
+        return;
+    }
+}
+
 void InstallerBridge::cancelUninstallConfirm() {
+    ++m_simGeneration;
     m_confirmUninstallId.clear();
     m_confirmUninstallName.clear();
+    m_confirmUninstallKind.clear();
+    m_confirmUninstallDebPkg.clear();
+    m_confirmUninstallIcon.clear();
+    m_confirmUninstallReason.clear();
+    m_confirmUninstallPackages.clear();
+    m_confirmUninstallBlocked = false;
+    m_confirmUninstallSimulating = false;
     emit confirmUninstallChanged();
 }
 
 void InstallerBridge::confirmUninstall() {
-    if (m_confirmUninstallId.isEmpty()) return;
+    if (m_confirmUninstallId.isEmpty() || m_confirmUninstallBlocked || m_confirmUninstallSimulating) return;
     const QString targetId = m_confirmUninstallId;
-    InstalledAppRecord rec;
-    if (!UserAppStore::find_by_id_or_desktop(targetId.toStdString(), rec)) {
-        cancelUninstallConfirm();
-        return;
-    }
-    cancelUninstallConfirm();
+    const QString kind = m_confirmUninstallKind;
+    const QString debPkg = m_confirmUninstallDebPkg;
+    const QString displayName = m_confirmUninstallName;
+    const QString iconFile = m_confirmUninstallIcon;
+    const bool isDeb = (kind == QLatin1String("other_deb")) || !debPkg.isEmpty();
 
-    if (rec.kind == "deb") {
-        m_appName = QString::fromStdString(rec.name);
+    if (isDeb) {
+        // Defense in depth: re-verify protection and removal simulation in C++ before PackageKit auth prompt.
+        const std::string pkgStd = debPkg.toStdString();
+        const ProtectionVerdict pv = m_debProtectionChecker
+            ? m_debProtectionChecker(pkgStd)
+            : UserAppStore::check_deb_protected(pkgStd);
+        if (pv.is_protected) {
+            m_confirmUninstallBlocked = true;
+            m_confirmUninstallReason = QString::fromStdString(pv.reason.empty() ? "Protected system package." : pv.reason);
+            emit confirmUninstallChanged();
+            return;
+        }
+        const RemovalSimulationResult sim = m_debSimulationRunner
+            ? m_debSimulationRunner(pkgStd)
+            : UserAppStore::simulate_deb_removal(pkgStd);
+        if (!sim.ok) {
+            QStringList pkgs;
+            for (const auto& p : sim.would_remove) pkgs.append(QString::fromStdString(p));
+            for (const auto& p : sim.would_install) pkgs.append(QStringLiteral("+ ") + QString::fromStdString(p));
+            m_confirmUninstallBlocked = true;
+            m_confirmUninstallPackages = pkgs;
+            m_confirmUninstallReason = QString::fromStdString(sim.reason.empty() ? "Package removal simulation failed." : sim.reason);
+            emit confirmUninstallChanged();
+            return;
+        }
+
+        cancelUninstallConfirm();
+        m_appName = displayName;
         m_packageKind = QStringLiteral("deb");
-        m_iconSource = rec.icon_file.empty()
-            ? QString()
-            : QUrl::fromLocalFile(QString::fromStdString(rec.icon_file)).toString();
+        m_iconSource = iconFile.isEmpty() ? QString() : QUrl::fromLocalFile(iconFile).toString();
         m_progressTitle = QStringLiteral("Uninstalling ") + m_appName + QStringLiteral("...");
         m_progressIndeterminate = true;
         m_canCancelOperation = true;
@@ -478,20 +636,23 @@ void InstallerBridge::confirmUninstall() {
         emit packageChanged();
         emit progressChanged();
         setState(QStringLiteral("progress"));
+        const bool removeManifest = (kind != QLatin1String("other_deb"));
         m_pkClient.removePackage(
-            QString::fromStdString(rec.deb_package),
+            debPkg,
             [this](int pct, const QString& status) {
                 m_progressIndeterminate = (pct < 0);
                 m_progressValue = (pct >= 0) ? (static_cast<double>(pct) / 100.0) : 0.0;
                 m_statusText = status;
                 emit progressChanged();
             },
-            [this, targetId](bool ok, bool cancelled, const QString& err) {
+            [this, targetId, removeManifest](bool ok, bool cancelled, const QString& err) {
                 m_isPackageKitOp = false;
                 m_canCancelOperation = true;
                 emit progressChanged();
                 if (ok) {
-                    UserAppStore::remove_manifest_only(targetId.toStdString());
+                    if (removeManifest) {
+                        UserAppStore::remove_manifest_only(targetId.toStdString());
+                    }
                     refreshInstalledApps();
                     setState(QStringLiteral("apps"));
                 } else {
@@ -514,6 +675,7 @@ void InstallerBridge::confirmUninstall() {
         return;
     }
 
+    cancelUninstallConfirm();
     const auto ur = UserAppStore::uninstall_user_app(targetId.toStdString());
     if (!ur.ok) {
         m_errorText = QString::fromStdString(ur.error);
@@ -524,9 +686,32 @@ void InstallerBridge::confirmUninstall() {
     setState(QStringLiteral("apps"));
 }
 
+void InstallerBridge::applyOtherAppsList(std::vector<OtherAppRecord> list) {
+    m_otherAppRecords = std::move(list);
+    QVariantList out;
+    for (const auto& rec : m_otherAppRecords) {
+        QVariantMap m;
+        m[QStringLiteral("desktopId")] = QString::fromStdString(rec.desktop_id);
+        m[QStringLiteral("name")] = QString::fromStdString(rec.name);
+        m[QStringLiteral("kind")] = QString::fromStdString(rec.source_kind);
+        m[QStringLiteral("debPackage")] = QString::fromStdString(rec.deb_package);
+        m[QStringLiteral("isProtected")] = rec.is_protected;
+        m[QStringLiteral("protectedReason")] = QString::fromStdString(rec.protected_reason);
+        m[QStringLiteral("canOpen")] = rec.can_open;
+        m[QStringLiteral("canUninstall")] = rec.can_uninstall;
+        m[QStringLiteral("iconSource")] = rec.icon_file.empty()
+            ? QString()
+            : QUrl::fromLocalFile(QString::fromStdString(rec.icon_file)).toString();
+        out.append(m);
+    }
+    m_otherApps = std::move(out);
+    emit installedAppsChanged();
+}
+
 void InstallerBridge::refreshInstalledApps() {
+    std::vector<InstalledAppRecord> installed = UserAppStore::list_installed();
     QVariantList list;
-    for (const auto& rec : UserAppStore::list_installed()) {
+    for (const auto& rec : installed) {
         QVariantMap m;
         m[QStringLiteral("appId")] = QString::fromStdString(rec.app_id);
         m[QStringLiteral("name")] = QString::fromStdString(rec.name);
@@ -541,6 +726,24 @@ void InstallerBridge::refreshInstalledApps() {
     }
     m_installedApps = std::move(list);
     emit installedAppsChanged();
+
+    const uint64_t gen = ++m_otherAppsGeneration;
+    auto provider = m_otherAppsProvider;
+    if (m_syncOtherApps) {
+        auto others = provider ? provider(installed) : UserAppStore::list_other_installed_apps(installed);
+        if (gen == m_otherAppsGeneration) applyOtherAppsList(std::move(others));
+        return;
+    }
+    QPointer<InstallerBridge> self(this);
+    std::thread([self, gen, installed = std::move(installed), provider]() {
+        auto others = provider ? provider(installed) : UserAppStore::list_other_installed_apps(installed);
+        if (auto* app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(app, [self, gen, others = std::move(others)]() mutable {
+                if (!self || gen != self->m_otherAppsGeneration) return;
+                self->applyOtherAppsList(std::move(others));
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
 }
 
 void InstallerBridge::applyPreviewState(const QString& targetState, bool dark) {
@@ -579,6 +782,17 @@ void InstallerBridge::applyPreviewState(const QString& targetState, bool dark) {
         sample[QStringLiteral("canOpen")] = true;
         sample[QStringLiteral("iconSource")] = QString();
         m_installedApps = {sample};
+        QVariantMap otherDeb;
+        otherDeb[QStringLiteral("desktopId")] = QStringLiteral("sample-browser.desktop");
+        otherDeb[QStringLiteral("name")] = QStringLiteral("Sample Browser");
+        otherDeb[QStringLiteral("kind")] = QStringLiteral("deb");
+        otherDeb[QStringLiteral("debPackage")] = QStringLiteral("sample-browser");
+        otherDeb[QStringLiteral("isProtected")] = false;
+        otherDeb[QStringLiteral("protectedReason")] = QString();
+        otherDeb[QStringLiteral("canOpen")] = true;
+        otherDeb[QStringLiteral("canUninstall")] = true;
+        otherDeb[QStringLiteral("iconSource")] = QString();
+        m_otherApps = {otherDeb};
         emit installedAppsChanged();
     }
     setState(targetState);

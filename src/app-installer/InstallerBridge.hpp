@@ -48,8 +48,15 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(bool canCancelOperation READ canCancelOperation NOTIFY progressChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY progressChanged)
     Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY installedAppsChanged)
+    Q_PROPERTY(QVariantList otherApps READ otherApps NOTIFY installedAppsChanged)
     Q_PROPERTY(QString confirmUninstallId READ confirmUninstallId NOTIFY confirmUninstallChanged)
     Q_PROPERTY(QString confirmUninstallName READ confirmUninstallName NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(QString confirmUninstallKind READ confirmUninstallKind NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(QString confirmUninstallDebPkg READ confirmUninstallDebPkg NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(QString confirmUninstallReason READ confirmUninstallReason NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(QStringList confirmUninstallPackages READ confirmUninstallPackages NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(bool confirmUninstallBlocked READ confirmUninstallBlocked NOTIFY confirmUninstallChanged)
+    Q_PROPERTY(bool confirmUninstallSimulating READ confirmUninstallSimulating NOTIFY confirmUninstallChanged)
     Q_PROPERTY(QString extractedResultPath READ extractedResultPath NOTIFY stateChanged)
 
 public:
@@ -91,8 +98,15 @@ public:
     bool canCancelOperation() const { return m_canCancelOperation; }
     QString statusText() const { return m_statusText; }
     QVariantList installedApps() const { return m_installedApps; }
+    QVariantList otherApps() const { return m_otherApps; }
     QString confirmUninstallId() const { return m_confirmUninstallId; }
     QString confirmUninstallName() const { return m_confirmUninstallName; }
+    QString confirmUninstallKind() const { return m_confirmUninstallKind; }
+    QString confirmUninstallDebPkg() const { return m_confirmUninstallDebPkg; }
+    QString confirmUninstallReason() const { return m_confirmUninstallReason; }
+    QStringList confirmUninstallPackages() const { return m_confirmUninstallPackages; }
+    bool confirmUninstallBlocked() const { return m_confirmUninstallBlocked; }
+    bool confirmUninstallSimulating() const { return m_confirmUninstallSimulating; }
     QString extractedResultPath() const { return m_extractedResultPath; }
 
     Q_INVOKABLE void loadPackage(const QString& filePath);
@@ -103,16 +117,24 @@ public:
     Q_INVOKABLE void cancelOperation();
     Q_INVOKABLE void openInstalledApp();
     Q_INVOKABLE void openAppById(const QString& appId);
+    Q_INVOKABLE void openOtherApp(const QString& desktopId);
     Q_INVOKABLE void openExtractedFolder();
     Q_INVOKABLE void requestUninstall(const QString& appId);
+    Q_INVOKABLE void requestOtherDebUninstall(const QString& desktopId);
     Q_INVOKABLE void cancelUninstallConfirm();
     Q_INVOKABLE void confirmUninstall();
     Q_INVOKABLE void refreshInstalledApps();
     Q_INVOKABLE void reloadAppearance();
 
-    // Test/preview helpers for deterministic visual verification.
+    // Test/preview helpers for deterministic verification with mocks and temporary HOME.
     void applyPreviewState(const QString& targetState, bool dark);
     void setPackageKitBusConnection(const QDBusConnection& bus) { m_pkClient.setBusConnection(bus); }
+    void setDebProtectionChecker(std::function<ProtectionVerdict(const std::string&)> fn) { m_debProtectionChecker = std::move(fn); }
+    void setDebSimulationRunner(std::function<RemovalSimulationResult(const std::string&)> fn) { m_debSimulationRunner = std::move(fn); }
+    void setOtherAppsProvider(std::function<std::vector<OtherAppRecord>(const std::vector<InstalledAppRecord>&)> fn) {
+        m_otherAppsProvider = std::move(fn);
+    }
+    void setSyncOtherAppsRefreshForTest(bool sync) { m_syncOtherApps = sync; }
 
 signals:
     void appearanceChanged();
@@ -125,6 +147,12 @@ signals:
 private:
     void setState(const QString& next);
     void populateFromPackageInfo(const PackageInfo& info);
+    void beginDebUninstallCheck(const QString& targetId,
+                                const QString& displayName,
+                                const QString& kind,
+                                const QString& debPkg,
+                                const QString& iconFile);
+    void applyOtherAppsList(std::vector<OtherAppRecord> list);
     static QString formatBytes(uint64_t bytes);
 
     bool m_darkMode{true};
@@ -161,9 +189,25 @@ private:
     bool m_isPackageKitOp{false};
     QString m_statusText;
     QVariantList m_installedApps;
+    QVariantList m_otherApps;
+    std::vector<OtherAppRecord> m_otherAppRecords;
     QString m_confirmUninstallId;
     QString m_confirmUninstallName;
+    QString m_confirmUninstallKind;
+    QString m_confirmUninstallDebPkg;
+    QString m_confirmUninstallIcon;
+    QString m_confirmUninstallReason;
+    QStringList m_confirmUninstallPackages;
+    bool m_confirmUninstallBlocked{false};
+    bool m_confirmUninstallSimulating{false};
+    uint64_t m_simGeneration{0};
+    uint64_t m_otherAppsGeneration{0};
+    bool m_syncOtherApps{false};
     QString m_extractedResultPath;
+
+    std::function<ProtectionVerdict(const std::string&)> m_debProtectionChecker;
+    std::function<RemovalSimulationResult(const std::string&)> m_debSimulationRunner;
+    std::function<std::vector<OtherAppRecord>(const std::vector<InstalledAppRecord>&)> m_otherAppsProvider;
 
     PackageInfo m_currentInfo;
     InstalledAppRecord m_lastInstalled;

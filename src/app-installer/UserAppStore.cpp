@@ -4,13 +4,16 @@
 #include "SubprocessHelper.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <map>
 #include <random>
+#include <set>
 #include <sstream>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -914,6 +917,580 @@ UninstallResult UserAppStore::uninstall_user_app(const std::string& app_id) {
     }
     remove_manifest_only(rec.app_id);
     out.ok = true;
+    return out;
+}
+
+namespace {
+
+std::string to_lower_copy(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+std::string trim_copy(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+std::string strip_deb_arch(const std::string& pkg) {
+    const auto colon = pkg.find(':');
+    return (colon == std::string::npos) ? pkg : pkg.substr(0, colon);
+}
+
+bool starts_with_any(const std::string& s, std::initializer_list<const char*> prefixes) {
+    for (const char* p : prefixes) {
+        const size_t len = std::strlen(p);
+        if (s.size() >= len && s.compare(0, len, p) == 0) return true;
+    }
+    return false;
+}
+
+std::string desktop_value(const std::string& content, const std::string& key) {
+    std::istringstream iss(content);
+    std::string line;
+    bool in_entry = false;
+    const std::string prefix = key + "=";
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string t = trim_copy(line);
+        if (t.empty() || t.front() == '#') continue;
+        if (t.front() == '[') {
+            in_entry = (t == "[Desktop Entry]");
+            continue;
+        }
+        if (in_entry && t.rfind(prefix, 0) == 0) {
+            return trim_copy(t.substr(prefix.size()));
+        }
+    }
+    return {};
+}
+
+bool executable_exists_in_path(const std::string& bin) {
+    if (bin.empty()) return false;
+    std::error_code ec;
+    if (bin.find('/') != std::string::npos) {
+        return std::filesystem::is_regular_file(bin, ec) && ::access(bin.c_str(), X_OK) == 0;
+    }
+    const char* path_env = std::getenv("PATH");
+    if (!path_env || !*path_env) path_env = "/usr/local/bin:/usr/bin:/bin";
+    std::istringstream iss(path_env);
+    std::string dir;
+    while (std::getline(iss, dir, ':')) {
+        if (dir.empty()) continue;
+        const std::filesystem::path cand = std::filesystem::path(dir) / bin;
+        if (std::filesystem::is_regular_file(cand, ec) && ::access(cand.c_str(), X_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string resolve_icon_across_roots(const std::string& icon_name,
+                                      const std::vector<std::filesystem::path>& roots) {
+    if (icon_name.empty()) return {};
+    if (icon_name.front() == '/') {
+        std::error_code fec;
+        return std::filesystem::is_regular_file(icon_name, fec) ? icon_name : std::string{};
+    }
+    static constexpr const char* kSizes[] = {"256x256", "512x512", "128x128", "scalable", "64x64", "48x48", "32x32"};
+    static constexpr const char* kExts[] = {".png", ".svg", ""};
+    for (const auto& root : roots) {
+        for (const char* sz : kSizes) {
+            for (const char* ext : kExts) {
+                const auto cand = root / "icons" / "hicolor" / sz / "apps" / (icon_name + ext);
+                std::error_code fec;
+                if (std::filesystem::is_regular_file(cand, fec)) return cand.string();
+            }
+        }
+        for (const char* ext : kExts) {
+            const auto cand = root / "pixmaps" / (icon_name + ext);
+            std::error_code fec;
+            if (std::filesystem::is_regular_file(cand, fec)) return cand.string();
+        }
+    }
+    return {};
+}
+
+DebPackageMeta parse_dpkg_meta_line(const std::string& line) {
+    DebPackageMeta meta;
+    std::vector<std::string> parts;
+    std::stringstream ss(line);
+    std::string field;
+    while (std::getline(ss, field, '|')) {
+        parts.push_back(trim_copy(field));
+    }
+    while (parts.size() < 7) parts.emplace_back();
+    // Format: Package|Status|Essential|Protected|Priority|Section|Source
+    meta.status = parts[1];
+    meta.installed = (meta.status.find("installed") != std::string::npos);
+    meta.essential = (to_lower_copy(parts[2]) == "yes");
+    meta.is_protected_flag = (to_lower_copy(parts[3]) == "yes");
+    meta.priority = to_lower_copy(parts[4]);
+    meta.section = to_lower_copy(parts[5]);
+    meta.source = to_lower_copy(parts[6]);
+    return meta;
+}
+
+bool valid_deb_package_name(const std::string& pkg) {
+    if (pkg.empty() || pkg.size() > 160) return false;
+    if (pkg.front() == '-' || pkg.front() == '.') return false;
+    for (char c : pkg) {
+        const auto ch = static_cast<unsigned char>(c);
+        if (!(std::isalnum(ch) || ch == '-' || ch == '+' || ch == '.' || ch == ':')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+ProtectionVerdict UserAppStore::evaluate_package_protection(const std::string& pkg_name,
+                                                            const DebPackageMeta& meta) {
+    const std::string base = to_lower_copy(strip_deb_arch(pkg_name));
+    const std::string src = to_lower_copy(strip_deb_arch(meta.source));
+
+    if (!valid_deb_package_name(pkg_name)) {
+        return {true, "Invalid package name"};
+    }
+    if (!meta.installed) {
+        return {true, "Package is not currently installed"};
+    }
+    if (base == "tinexus" || starts_with_any(base, {"tinexus-"}) ||
+        src == "tinexus" || starts_with_any(src, {"tinexus-"})) {
+        return {true, "Tinexus platform package"};
+    }
+    if (meta.essential) {
+        return {true, "Essential system package"};
+    }
+    if (meta.is_protected_flag) {
+        return {true, "Protected system package"};
+    }
+    if (meta.priority == "required" || meta.priority == "important") {
+        return {true, "Core system package (priority: " + meta.priority + ")"};
+    }
+
+    // Check section (strip component prefix such as "main/" or "universe/").
+    std::string sec = to_lower_copy(meta.section);
+    if (const auto slash = sec.rfind('/'); slash != std::string::npos) {
+        sec = sec.substr(slash + 1);
+    }
+    static constexpr const char* kProtectedSections[] = {
+        "admin", "base", "kernel", "metapackages", "oldlibs", "libs", "introspection", "tasks"
+    };
+    for (const char* ps : kProtectedSections) {
+        if (sec == ps) {
+            return {true, "System package (section: " + sec + ")"};
+        }
+    }
+
+    static constexpr const char* kProtectedExact[] = {
+        "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr",
+        "xdg-utils", "desktop-file-utils", "shared-mime-info", "fontconfig",
+        "hicolor-icon-theme", "adwaita-icon-theme", "console-setup",
+        "keyboard-configuration", "locales", "sudo", "bash", "dash", "coreutils",
+        "login", "passwd", "pam", "shadow", "util-linux", "findutils", "procps",
+        "tzdata", "ca-certificates", "gnupg", "gpgv", "openssl", "dbus",
+        "network-manager", "bluez", "polkitd", "pkexec", "packagekit", "apt", "dpkg",
+        "calamares", "sddm", "plymouth", "systemd", "udev", "foot"
+    };
+    for (const char* exact : kProtectedExact) {
+        if (base == exact || src == exact) {
+            return {true, "Protected desktop or system package"};
+        }
+    }
+
+    if (starts_with_any(base, {
+            "linux-", "grub", "systemd", "udev", "initramfs-", "dracut",
+            "plymouth", "sddm", "wayland", "wlroots", "xwayland", "xserver-",
+            "mesa", "libqt6", "qt6-", "pipewire", "wireplumber", "polkit",
+            "dbus", "network-manager", "bluez", "openssh", "apt-", "dpkg-",
+            "packagekit", "calamares", "ubuntu-", "base-", "libc", "libglib",
+            "libgtk", "iproute", "netplan", "firmware-", "intel-microcode",
+            "amd64-microcode", "libpam"
+        })) {
+        return {true, "Protected desktop or system package"};
+    }
+
+    return {false, {}};
+}
+
+DebPackageMeta UserAppStore::query_deb_package_meta(const std::string& pkg_name) {
+    DebPackageMeta meta;
+    if (!valid_deb_package_name(pkg_name)) return meta;
+    std::error_code ec;
+    if (!std::filesystem::exists("/usr/bin/dpkg-query", ec)) return meta;
+    const auto r = run_argv({
+        "/usr/bin/dpkg-query", "-W",
+        "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}\\n",
+        pkg_name
+    }, nullptr, 64u * 1024u);
+    if (!r.started || r.exit_code != 0) return meta;
+    std::istringstream iss(r.stdout_data);
+    std::string line;
+    if (std::getline(iss, line)) {
+        meta = parse_dpkg_meta_line(line);
+    }
+    return meta;
+}
+
+ProtectionVerdict UserAppStore::check_deb_protected(const std::string& pkg_name) {
+    const DebPackageMeta meta = query_deb_package_meta(pkg_name);
+    return evaluate_package_protection(pkg_name, meta);
+}
+
+RemovalSimulationResult UserAppStore::parse_apt_simulation_output(const std::string& target_pkg,
+                                                                    int exit_code,
+                                                                    const std::string& stdout_data,
+                                                                    const std::string& stderr_data) {
+    RemovalSimulationResult res;
+    if (exit_code != 0) {
+        const std::string msg = trim_copy(stderr_data.empty() ? stdout_data : stderr_data);
+        res.reason = msg.empty() ? "Package removal simulation failed." : ("Simulation failed: " + msg);
+        return res;
+    }
+
+    const std::string target_base = to_lower_copy(strip_deb_arch(target_pkg));
+    std::istringstream iss(stdout_data);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("Remv ", 0) == 0) {
+            std::istringstream ls(line.substr(5));
+            std::string pkg;
+            if (ls >> pkg) {
+                res.would_remove.push_back(pkg);
+            }
+        } else if (line.rfind("Inst ", 0) == 0) {
+            std::istringstream ls(line.substr(5));
+            std::string pkg;
+            if (ls >> pkg) {
+                res.would_install.push_back(pkg);
+            }
+        }
+    }
+
+    if (res.would_remove.empty()) {
+        res.reason = "Simulation did not find '" + target_pkg + "' as an installed package to remove.";
+        return res;
+    }
+
+    std::vector<std::string> extras;
+    for (const auto& p : res.would_remove) {
+        if (to_lower_copy(strip_deb_arch(p)) != target_base) {
+            extras.push_back(p);
+        }
+    }
+    if (!extras.empty() || !res.would_install.empty()) {
+        res.refused_extra = true;
+        std::ostringstream oss;
+        oss << "Refused: removing " << target_pkg << " would also affect other packages";
+        if (!extras.empty()) {
+            oss << " (remove: ";
+            for (size_t i = 0; i < extras.size(); ++i) {
+                if (i > 0) oss << ", ";
+                oss << extras[i];
+            }
+            oss << ")";
+        }
+        if (!res.would_install.empty()) {
+            oss << " (install: ";
+            for (size_t i = 0; i < res.would_install.size(); ++i) {
+                if (i > 0) oss << ", ";
+                oss << res.would_install[i];
+            }
+            oss << ")";
+        }
+        oss << ".";
+        res.reason = oss.str();
+        return res;
+    }
+
+    res.ok = true;
+    return res;
+}
+
+RemovalSimulationResult UserAppStore::simulate_deb_removal(const std::string& pkg_name) {
+    RemovalSimulationResult res;
+    if (!valid_deb_package_name(pkg_name)) {
+        res.reason = "Invalid package name.";
+        return res;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists("/usr/bin/apt-get", ec)) {
+        res.reason = "apt-get is unavailable to simulate removal safely.";
+        return res;
+    }
+    const auto r = run_argv({
+        "/usr/bin/apt-get", "-s", "--no-auto-remove",
+        "-o", "APT::Get::Show-User-Simulation-Note=false",
+        "remove", "--", pkg_name
+    }, nullptr, 256u * 1024u);
+    if (!r.started) {
+        res.reason = "Failed to start removal simulation.";
+        return res;
+    }
+    return parse_apt_simulation_output(pkg_name, r.exit_code, r.stdout_data, r.stderr_data);
+}
+
+std::vector<std::string> UserAppStore::parse_desktop_exec_argv(const std::string& exec_line) {
+    std::vector<std::string> raw;
+    std::string cur;
+    bool in_double = false;
+    bool in_single = false;
+    bool started = false;
+    for (size_t i = 0; i < exec_line.size(); ++i) {
+        const char c = exec_line[i];
+        if (in_double) {
+            if (c == '\\' && i + 1 < exec_line.size()) {
+                cur.push_back(exec_line[++i]);
+            } else if (c == '"') {
+                in_double = false;
+            } else {
+                cur.push_back(c);
+            }
+        } else if (in_single) {
+            if (c == '\'') {
+                in_single = false;
+            } else {
+                cur.push_back(c);
+            }
+        } else {
+            if (c == '\\' && i + 1 < exec_line.size()) {
+                started = true;
+                cur.push_back(exec_line[++i]);
+            } else if (c == '"') {
+                started = true;
+                in_double = true;
+            } else if (c == '\'') {
+                started = true;
+                in_single = true;
+            } else if (std::isspace(static_cast<unsigned char>(c))) {
+                if (started) {
+                    raw.push_back(std::move(cur));
+                    cur.clear();
+                    started = false;
+                }
+            } else {
+                started = true;
+                cur.push_back(c);
+            }
+        }
+    }
+    if (started) raw.push_back(std::move(cur));
+
+    std::vector<std::string> out;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const std::string& tok = raw[i];
+        // Strip Freedesktop field codes (%f, %F, %u, %U, %d, %D, %n, %N, %i, %c, %k, %v, %m).
+        if (tok.size() == 2 && tok[0] == '%' && tok[1] != '%') {
+            continue;
+        }
+        std::string unesc;
+        for (size_t j = 0; j < tok.size(); ++j) {
+            if (tok[j] == '%' && j + 1 < tok.size() && tok[j + 1] == '%') {
+                unesc.push_back('%');
+                ++j;
+            } else {
+                unesc.push_back(tok[j]);
+            }
+        }
+        if (!unesc.empty()) out.push_back(std::move(unesc));
+    }
+    return out;
+}
+
+std::vector<OtherAppRecord> UserAppStore::list_other_installed_apps(
+    const std::vector<InstalledAppRecord>& installer_apps,
+    const std::vector<std::filesystem::path>& extra_data_roots,
+    const std::function<std::string(const std::string& desktop_path)>& deb_owner_override,
+    const std::function<DebPackageMeta(const std::string& pkg)>& meta_override) {
+    std::vector<OtherAppRecord> out;
+    std::set<std::string> managed_ids;
+    std::set<std::string> managed_desktop_names;
+    std::set<std::string> managed_desktop_paths;
+    std::set<std::string> managed_deb_pkgs;
+
+    for (const auto& rec : installer_apps) {
+        managed_ids.insert(rec.app_id);
+        if (!rec.deb_package.empty()) managed_deb_pkgs.insert(to_lower_copy(strip_deb_arch(rec.deb_package)));
+        if (!rec.desktop_file.empty()) {
+            const std::filesystem::path dp(rec.desktop_file);
+            managed_desktop_paths.insert(dp.string());
+            managed_desktop_names.insert(dp.filename().string());
+        }
+    }
+
+    std::vector<std::filesystem::path> roots;
+    if (!extra_data_roots.empty()) {
+        roots = extra_data_roots;
+    } else {
+        if (const auto dh = data_home(); !dh.empty()) {
+            roots.push_back(dh);
+        }
+        const char* xdg_dirs = std::getenv("XDG_DATA_DIRS");
+        if (xdg_dirs && *xdg_dirs) {
+            std::istringstream iss(xdg_dirs);
+            std::string d;
+            while (std::getline(iss, d, ':')) {
+                if (!d.empty()) roots.emplace_back(d);
+            }
+        } else {
+            roots.emplace_back("/usr/local/share");
+            roots.emplace_back("/usr/share");
+        }
+    }
+
+    // Precedence: earlier roots (user) override later roots (system) by desktop filename.
+    std::set<std::string> seen_desktop_ids;
+    std::vector<OtherAppRecord> candidates;
+    std::vector<std::string> system_desktop_paths;
+    std::error_code ec;
+
+    for (const auto& root : roots) {
+        const auto ad = root / "applications";
+        if (!std::filesystem::is_directory(ad, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(ad, ec)) {
+            if (ec || !entry.is_regular_file(ec)) continue;
+            if (entry.path().extension() != ".desktop") continue;
+            const std::string desk_id = entry.path().filename().string();
+            if (!seen_desktop_ids.insert(desk_id).second) continue;
+            if (managed_desktop_names.count(desk_id) > 0 ||
+                managed_desktop_paths.count(entry.path().string()) > 0) {
+                continue;
+            }
+
+            std::ifstream ifs(entry.path(), std::ios::binary);
+            if (!ifs.is_open()) continue;
+            std::stringstream ss;
+            ss << ifs.rdbuf();
+            const std::string content = ss.str();
+
+            const std::string installer_tag = desktop_value(content, "X-Tinexus-Installer-Id");
+            if (!installer_tag.empty() && managed_ids.count(installer_tag) > 0) continue;
+
+            // Respect OnlyShowIn / NotShowIn for Tinexus.
+            const std::string not_show = to_lower_copy(desktop_value(content, "NotShowIn"));
+            if (not_show.find("tinexus") != std::string::npos) continue;
+            const std::string only_show = to_lower_copy(desktop_value(content, "OnlyShowIn"));
+            if (!only_show.empty() && only_show.find("tinexus") == std::string::npos) continue;
+
+            std::string nm, cm, ic, ex;
+            int sc = 0;
+            if (!AppPackageInspector::is_main_app_desktop(content, desk_id, nm, cm, ic, ex, sc)) {
+                continue;
+            }
+            const std::string try_exec = desktop_value(content, "TryExec");
+            if (!try_exec.empty() && !executable_exists_in_path(try_exec)) {
+                continue;
+            }
+            const auto argv = parse_desktop_exec_argv(ex);
+            if (argv.empty() || !executable_exists_in_path(argv.front())) {
+                continue;
+            }
+
+            OtherAppRecord rec;
+            rec.desktop_id = desk_id;
+            rec.desktop_file = entry.path().string();
+            rec.name = nm.empty() ? desk_id : nm;
+            rec.exec_cmd = ex;
+            rec.can_open = true;
+            rec.icon_file = resolve_icon_across_roots(ic, roots);
+            rec.source_kind = "manual";
+            if (deb_owner_override || rec.desktop_file.rfind("/usr/share/applications/", 0) == 0) {
+                system_desktop_paths.push_back(rec.desktop_file);
+            }
+            candidates.push_back(std::move(rec));
+        }
+    }
+
+    // Batch-resolve owning .deb packages (single dpkg-query -S call).
+    std::map<std::string, std::string> owner_map;
+    if (deb_owner_override) {
+        for (const auto& p : system_desktop_paths) {
+            const std::string own = trim_copy(deb_owner_override(p));
+            if (!own.empty()) owner_map[p] = own;
+        }
+    } else if (!system_desktop_paths.empty() && std::filesystem::exists("/usr/bin/dpkg-query", ec)) {
+        std::vector<std::string> args = {"/usr/bin/dpkg-query", "-S"};
+        for (const auto& p : system_desktop_paths) args.push_back(p);
+        const auto qr = run_argv(args, nullptr, 512u * 1024u);
+        // dpkg-query -S exits non-zero if some paths are unowned, while still printing matches.
+        if (qr.started && !qr.stdout_data.empty()) {
+            std::istringstream iss(qr.stdout_data);
+            std::string line;
+            while (std::getline(iss, line)) {
+                const auto sep = line.find(": ");
+                if (sep == std::string::npos) continue;
+                std::string pkg = trim_copy(line.substr(0, sep));
+                const std::string path = trim_copy(line.substr(sep + 2));
+                // If multiple owners listed (comma-separated), ignore ambiguous ownership.
+                if (pkg.empty() || pkg.find(',') != std::string::npos) continue;
+                owner_map[path] = pkg;
+            }
+        }
+    }
+
+    // Batch-query metadata for all discovered .deb packages.
+    std::map<std::string, DebPackageMeta> meta_map;
+    std::set<std::string> unique_pkgs;
+    for (const auto& [path, pkg] : owner_map) {
+        (void)path;
+        if (valid_deb_package_name(pkg)) unique_pkgs.insert(pkg);
+    }
+    if (meta_override) {
+        for (const auto& pkg : unique_pkgs) {
+            meta_map[pkg] = meta_override(pkg);
+        }
+    } else if (!unique_pkgs.empty() && std::filesystem::exists("/usr/bin/dpkg-query", ec)) {
+        std::vector<std::string> args = {
+            "/usr/bin/dpkg-query", "-W",
+            "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}\\n"
+        };
+        for (const auto& pkg : unique_pkgs) args.push_back(pkg);
+        const auto mr = run_argv(args, nullptr, 512u * 1024u);
+        if (mr.started && !mr.stdout_data.empty()) {
+            std::istringstream iss(mr.stdout_data);
+            std::string line;
+            while (std::getline(iss, line)) {
+                const auto sep = line.find('|');
+                if (sep == std::string::npos) continue;
+                const std::string pkg_key = trim_copy(line.substr(0, sep));
+                meta_map[pkg_key] = parse_dpkg_meta_line(line);
+            }
+        }
+    }
+
+    for (auto& rec : candidates) {
+        const auto it = owner_map.find(rec.desktop_file);
+        if (it != owner_map.end()) {
+            const std::string& pkg = it->second;
+            const std::string base = to_lower_copy(strip_deb_arch(pkg));
+            if (managed_deb_pkgs.count(base) > 0) continue;
+            rec.source_kind = "deb";
+            rec.deb_package = pkg;
+            DebPackageMeta meta;
+            if (const auto mit = meta_map.find(pkg); mit != meta_map.end()) {
+                meta = mit->second;
+            } else if (const auto mit2 = meta_map.find(strip_deb_arch(pkg)); mit2 != meta_map.end()) {
+                meta = mit2->second;
+            }
+            const auto verdict = evaluate_package_protection(pkg, meta);
+            rec.is_protected = verdict.is_protected;
+            rec.protected_reason = verdict.reason;
+            rec.can_uninstall = !verdict.is_protected;
+        }
+        out.push_back(std::move(rec));
+    }
+
+    std::sort(out.begin(), out.end(), [](const OtherAppRecord& a, const OtherAppRecord& b) {
+        return to_lower_copy(a.name) < to_lower_copy(b.name);
+    });
     return out;
 }
 

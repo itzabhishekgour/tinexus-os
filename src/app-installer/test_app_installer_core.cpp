@@ -492,6 +492,120 @@ void test_deb_metadata_and_old_record_enrichment(const std::filesystem::path& tm
     assert(old_rec.icon_file.find("oldapp.png") != std::string::npos);
 }
 
+void test_other_apps_protection_and_simulation(const std::filesystem::path& tmp) {
+    // 1. Package protection policy
+    DebPackageMeta normal_web;
+    normal_web.installed = true;
+    normal_web.status = "install ok installed";
+    normal_web.priority = "optional";
+    normal_web.section = "web";
+    assert(!UserAppStore::evaluate_package_protection("google-chrome-stable", normal_web).is_protected);
+    assert(!UserAppStore::evaluate_package_protection("firefox", normal_web).is_protected);
+
+    DebPackageMeta not_inst = normal_web;
+    not_inst.installed = false;
+    assert(UserAppStore::evaluate_package_protection("firefox", not_inst).is_protected);
+
+    // Tinexus packages (by name or source)
+    assert(UserAppStore::evaluate_package_protection("tinexus-core", normal_web).is_protected);
+    assert(UserAppStore::evaluate_package_protection("tinexus-shell", normal_web).is_protected);
+    DebPackageMeta tnx_src = normal_web;
+    tnx_src.source = "tinexus";
+    assert(UserAppStore::evaluate_package_protection("custom-helper", tnx_src).is_protected);
+
+    // Essential / Protected / Required / Important
+    DebPackageMeta ess = normal_web; ess.essential = true;
+    assert(UserAppStore::evaluate_package_protection("my-tool", ess).is_protected);
+    DebPackageMeta prot = normal_web; prot.is_protected_flag = true;
+    assert(UserAppStore::evaluate_package_protection("my-tool", prot).is_protected);
+    DebPackageMeta req = normal_web; req.priority = "required";
+    assert(UserAppStore::evaluate_package_protection("my-tool", req).is_protected);
+    DebPackageMeta imp = normal_web; imp.priority = "important";
+    assert(UserAppStore::evaluate_package_protection("my-tool", imp).is_protected);
+
+    // System sections & infrastructure packages
+    for (const char* sec : {"admin", "base", "main/kernel", "metapackages", "libs"}) {
+        DebPackageMeta s = normal_web; s.section = sec;
+        assert(UserAppStore::evaluate_package_protection("my-tool", s).is_protected);
+    }
+    for (const char* pkg : {"systemd", "sddm", "plymouth", "libqt6core6t64", "mesa-vulkan-drivers",
+                            "pipewire", "network-manager", "apt", "dpkg", "xdg-desktop-portal", "foot"}) {
+        assert(UserAppStore::evaluate_package_protection(pkg, normal_web).is_protected);
+    }
+
+    // 2. Removal simulation parser
+    const auto ok_sim = UserAppStore::parse_apt_simulation_output(
+        "demo-browser", 0, "Remv demo-browser [1.2.3]\n", "");
+    assert(ok_sim.ok && !ok_sim.refused_extra);
+    assert(ok_sim.would_remove.size() == 1 && ok_sim.would_remove[0] == "demo-browser");
+
+    const auto extra_sim = UserAppStore::parse_apt_simulation_output(
+        "demo-browser", 0, "Remv demo-browser [1.2.3]\nRemv demo-desktop [1.0]\n", "");
+    assert(!extra_sim.ok && extra_sim.refused_extra);
+    assert(extra_sim.would_remove.size() == 2);
+    assert(extra_sim.reason.find("demo-desktop") != std::string::npos);
+
+    const auto inst_sim = UserAppStore::parse_apt_simulation_output(
+        "demo-browser", 0, "Remv demo-browser [1.2.3]\nInst demo-alt [2.0]\n", "");
+    assert(!inst_sim.ok && inst_sim.refused_extra);
+    assert(inst_sim.reason.find("demo-alt") != std::string::npos);
+
+    assert(!UserAppStore::parse_apt_simulation_output("demo-browser", 100, "", "E: Broken").ok);
+    assert(!UserAppStore::parse_apt_simulation_output("demo-browser", 0, "0 to remove\n", "").ok);
+
+    // 3. Exec= parser strips field codes and keeps quoted args safely
+    const auto argv = UserAppStore::parse_desktop_exec_argv("\"/opt/My App/bin\" --flag %U \"a b\"");
+    assert(argv.size() == 3);
+    assert(argv[0] == "/opt/My App/bin");
+    assert(argv[1] == "--flag");
+    assert(argv[2] == "a b");
+
+    // 4. list_other_installed_apps filtering + ownership + protection
+    const auto root = tmp / "other_apps_share";
+    const auto apps = root / "applications";
+    std::filesystem::create_directories(apps);
+    auto write_df = [&](const std::string& name, const std::string& body) {
+        std::ofstream f(apps / name);
+        f << body;
+    };
+    write_df("browser.desktop", "[Desktop Entry]\nType=Application\nName=Demo Browser\nExec=/bin/true %U\nCategories=Network;\n");
+    write_df("tinexus-sys.desktop", "[Desktop Entry]\nType=Application\nName=Tinexus Core Tool\nExec=/bin/true\nCategories=System;\n");
+    write_df("manual.desktop", "[Desktop Entry]\nType=Application\nName=Manual Tool\nExec=/bin/true\nCategories=Utility;\n");
+    write_df("hidden.desktop", "[Desktop Entry]\nType=Application\nName=Hidden\nExec=/bin/true\nNoDisplay=true\nCategories=Utility;\n");
+    write_df("dead.desktop", "[Desktop Entry]\nType=Application\nName=Dead\nTryExec=/no/such/binary\nExec=/bin/true\nCategories=Utility;\n");
+    write_df("url.desktop", "[Desktop Entry]\nType=Application\nName=Handler\nExec=/bin/true %u\nMimeType=x-scheme-handler/foo;\n");
+    write_df("managed.desktop", "[Desktop Entry]\nType=Application\nName=Managed App\nExec=/bin/true\nCategories=Utility;\nX-Tinexus-Installer-Id=managed-1\n");
+
+    InstalledAppRecord managed;
+    managed.app_id = "managed-1";
+    managed.desktop_file = (apps / "managed.desktop").string();
+
+    const auto owner_fn = [&](const std::string& path) -> std::string {
+        if (path.find("browser.desktop") != std::string::npos) return "demo-browser";
+        if (path.find("tinexus-sys.desktop") != std::string::npos) return "tinexus-core";
+        return {};
+    };
+    const auto meta_fn = [&](const std::string& pkg) -> DebPackageMeta {
+        DebPackageMeta m = normal_web;
+        if (pkg == "tinexus-core") m.priority = "required";
+        return m;
+    };
+
+    const auto found = UserAppStore::list_other_installed_apps({managed}, {root}, owner_fn, meta_fn);
+    assert(found.size() == 3);
+    bool saw_browser = false, saw_tinexus = false, saw_manual = false;
+    for (const auto& r : found) {
+        if (r.desktop_id == "browser.desktop") {
+            saw_browser = (r.source_kind == "deb" && r.can_uninstall && !r.is_protected && r.can_open);
+        } else if (r.desktop_id == "tinexus-sys.desktop") {
+            saw_tinexus = (r.source_kind == "deb" && !r.can_uninstall && r.is_protected && r.can_open);
+        } else if (r.desktop_id == "manual.desktop") {
+            saw_manual = (r.source_kind == "manual" && !r.can_uninstall && r.can_open);
+        }
+    }
+    assert(saw_browser && saw_tinexus && saw_manual);
+}
+
 } // namespace
 
 int main() {
@@ -505,6 +619,7 @@ int main() {
     test_install_uninstall_cancel_diskfull_orphan(tmp);
     test_metadata_and_icon_scoring_layouts(tmp);
     test_deb_metadata_and_old_record_enrichment(tmp);
+    test_other_apps_protection_and_simulation(tmp);
     test_deb_version_gate();
 
     std::error_code ec;
