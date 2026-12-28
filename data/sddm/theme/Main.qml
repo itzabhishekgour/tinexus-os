@@ -46,11 +46,11 @@ Rectangle {
     }
 
     function syncKeyboardObject() {
-        if (typeof keyboard === "undefined" || !keyboard) return;
+        if (typeof keyboard === "undefined" || !keyboard || root.lockKeysXhrSeenData) return;
         if (typeof keyboard.capsLock === "boolean") {
             root.capsLockOn = keyboard.capsLock;
         }
-        if (root.lockKeysXhrSeenData && typeof keyboard.numLock === "boolean") {
+        if (typeof keyboard.numLock === "boolean") {
             root.numLockOn = keyboard.numLock;
         }
     }
@@ -88,7 +88,8 @@ Rectangle {
             // Try live lock-key state JSON published by tinexus-greeter-comp in same-UID XDG_RUNTIME_DIR.
             // If Qt blocks local file:// XHR (when SDDM does not forward QML_XHR_ALLOW_FILE_READ=1),
             // disable polling after 2 failed attempts and rely on SDDM's built-in keyboard object
-            // for Caps Lock with zero journal spam.
+            // for Caps Lock and Num Lock with zero journal spam. Keep hasNumpad conservatively true
+            // so "Num Lock is off" is never hidden when hardware capability cannot be queried.
             var rt = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
             if (rt.length > 0) {
                 lockKeysUrl = (rt.indexOf("file://") === 0 ? rt : ("file://" + rt)) + "/tinexus/lock-keys.json";
@@ -102,7 +103,9 @@ Rectangle {
         root.lockKeysXhrFailures += 1;
         if (root.lockKeysXhrFailures >= 2) {
             root.lockKeysXhrDisabled = true;
-            root.hasNumpad = false;
+            // SDDM's QML keyboard object does not expose physical numpad presence,
+            // so match wlroots_backend.cpp's conservative default and keep hasNumpad=true.
+            root.hasNumpad = true;
             root.syncKeyboardObject();
         }
     }
@@ -147,12 +150,12 @@ Rectangle {
 
     Connections {
         target: typeof keyboard !== "undefined" ? keyboard : null
-        function onCapsLockChanged() {
+        function onCapsLockStateChanged() {
             if (!root.lockKeysXhrSeenData && typeof keyboard.capsLock === "boolean") {
                 root.capsLockOn = keyboard.capsLock;
             }
         }
-        function onNumLockChanged() {
+        function onNumLockStateChanged() {
             if (!root.lockKeysXhrSeenData && typeof keyboard.numLock === "boolean") {
                 root.numLockOn = keyboard.numLock;
             }
