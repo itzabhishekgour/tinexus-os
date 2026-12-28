@@ -65,13 +65,115 @@ Window {
         win.fileChooserOpen = true;
     }
 
+    function focusFirstValid(items) {
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i];
+            if (it && it.visible && it.enabled) {
+                it.forceActiveFocus();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function focusNeighbor(items, delta) {
+        var valid = [];
+        var cur = -1;
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i];
+            if (it && it.visible && it.enabled) {
+                if (it.activeFocus) cur = valid.length;
+                valid.push(it);
+            }
+        }
+        if (valid.length === 0) return false;
+        var next = (cur < 0) ? 0 : (cur + delta + valid.length) % valid.length;
+        valid[next].forceActiveFocus();
+        return true;
+    }
+
+    function ensureVisibleInAppsScroll(item) {
+        if (!item || !appsScroll.visible) return;
+        var mapped = item.mapToItem(appsSections, 0, 0);
+        var topY = mapped.y - 12;
+        var botY = mapped.y + item.height + 12;
+        if (topY < appsScroll.contentY) {
+            appsScroll.contentY = Math.max(0, topY);
+        } else if (botY > appsScroll.contentY + appsScroll.height) {
+            appsScroll.contentY = Math.max(0, Math.min(appsScroll.contentHeight - appsScroll.height, botY - appsScroll.height));
+        }
+    }
+
+    function collectAppsFocusableButtons() {
+        var list = [];
+        function walk(node) {
+            if (!node || !node.visible) return;
+            if (node.isActionBtn === true && node.enabled) {
+                list.push(node);
+                return;
+            }
+            var kids = node.children || [];
+            for (var i = 0; i < kids.length; ++i) {
+                walk(kids[i]);
+            }
+        }
+        walk(appsSections);
+        return list;
+    }
+
+    function focusDefaultForState() {
+        if (typeof bridge === "undefined") return;
+        if (bridge.confirmUninstallId && bridge.confirmUninstallId.length > 0) {
+            uninstallCancelBtn.forceActiveFocus();
+            return;
+        }
+        if (bridge.state === "confirm") {
+            win.focusFirstValid([confirmInstallBtn, confirmCancelBtn]);
+        } else if (bridge.state === "not_app") {
+            if (bridge.candidateExecs.length > 0) {
+                notAppList.forceActiveFocus();
+            } else {
+                win.focusFirstValid([notAppCloseBtn, notAppExtractBtn]);
+            }
+        } else if (bridge.state === "progress") {
+            win.focusFirstValid([progressCancelBtn]);
+        } else if (bridge.state === "installed") {
+            win.focusFirstValid([installedOpenBtn, installedDoneBtn, installedAppsBtn]);
+        } else if (bridge.state === "failed") {
+            win.focusFirstValid([failedRetryBtn, failedCloseBtn]);
+        } else if (bridge.state === "apps") {
+            win.focusFirstValid([installFileBtn]);
+        }
+    }
+
+    Component.onCompleted: Qt.callLater(win.focusDefaultForState)
+
+    Connections {
+        target: typeof bridge !== "undefined" ? bridge : null
+        function onStateChanged() {
+            Qt.callLater(win.focusDefaultForState);
+        }
+        function onConfirmUninstallChanged() {
+            if (bridge && bridge.confirmUninstallId && bridge.confirmUninstallId.length > 0) {
+                // Focus MUST always start on Cancel when opening the uninstall confirmation modal.
+                Qt.callLater(function() { uninstallCancelBtn.forceActiveFocus(); });
+            } else if (bridge && bridge.state === "apps") {
+                Qt.callLater(function() { installFileBtn.forceActiveFocus(); });
+            }
+        }
+    }
+
     component ActionBtn: Rectangle {
         id: ab
+        readonly property bool isActionBtn: true
         property string text: ""
         property string variant: "secondary" // "secondary" | "primary" | "danger"
-        property bool enabled: true
+        property var navGroup: null
+        property bool autoScrollApps: false
         signal clicked()
 
+        enabled: true
+        activeFocusOnTab: enabled && visible
         implicitWidth: Math.max(84, abLabel.implicitWidth + 28)
         implicitHeight: 34
         radius: 8
@@ -87,9 +189,94 @@ Window {
             }
             return abMouse.pressed ? win.btnPressBg : (abMouse.containsMouse ? win.btnHoverBg : win.btnBg);
         }
-        border.color: variant === "secondary" ? win.borderColor : "transparent"
-        border.width: variant === "secondary" ? 1 : 0
+        border.color: ab.activeFocus
+                      ? (variant === "secondary" ? win.accentColor : win.textPrimary)
+                      : (variant === "secondary" ? win.borderColor : "transparent")
+        border.width: ab.activeFocus ? 2 : (variant === "secondary" ? 1 : 0)
         Behavior on color { ColorAnimation { duration: 100 } }
+
+        onActiveFocusChanged: {
+            if (activeFocus && autoScrollApps) {
+                win.ensureVisibleInAppsScroll(ab);
+            }
+        }
+
+        Keys.onReturnPressed: function(event) {
+            if (ab.enabled) {
+                event.accepted = true;
+                ab.clicked();
+            }
+        }
+        Keys.onEnterPressed: function(event) {
+            if (ab.enabled) {
+                event.accepted = true;
+                ab.clicked();
+            }
+        }
+        Keys.onSpacePressed: function(event) {
+            if (ab.enabled) {
+                event.accepted = true;
+                ab.clicked();
+            }
+        }
+        Keys.onLeftPressed: function(event) {
+            if (ab.navGroup && win.focusNeighbor(ab.navGroup, -1)) {
+                event.accepted = true;
+            } else if (ab.autoScrollApps && win.focusNeighbor(win.collectAppsFocusableButtons(), -1)) {
+                event.accepted = true;
+            }
+        }
+        Keys.onRightPressed: function(event) {
+            if (ab.navGroup && win.focusNeighbor(ab.navGroup, 1)) {
+                event.accepted = true;
+            } else if (ab.autoScrollApps && win.focusNeighbor(win.collectAppsFocusableButtons(), 1)) {
+                event.accepted = true;
+            }
+        }
+        Keys.onUpPressed: function(event) {
+            if (ab.autoScrollApps) {
+                var btns = win.collectAppsFocusableButtons();
+                var idx = btns.indexOf(ab);
+                if (idx <= 0) {
+                    installFileBtn.forceActiveFocus();
+                } else {
+                    btns[Math.max(0, idx - 1)].forceActiveFocus();
+                }
+                event.accepted = true;
+            } else if (typeof bridge !== "undefined" && bridge.state === "confirm" && nameInput.visible) {
+                nameInput.forceActiveFocus();
+                event.accepted = true;
+            } else if (typeof bridge !== "undefined" && bridge.state === "not_app" && notAppList.visible) {
+                notAppList.forceActiveFocus();
+                event.accepted = true;
+            }
+        }
+        Keys.onDownPressed: function(event) {
+            if (ab.autoScrollApps) {
+                var btns = win.collectAppsFocusableButtons();
+                var idx = btns.indexOf(ab);
+                if (idx >= 0 && idx + 1 < btns.length) {
+                    btns[idx + 1].forceActiveFocus();
+                }
+                event.accepted = true;
+            } else if (ab === installFileBtn) {
+                var listBtns = win.collectAppsFocusableButtons();
+                if (listBtns.length > 0) listBtns[0].forceActiveFocus();
+                event.accepted = true;
+            }
+        }
+
+        // Outer halo ring on primary/danger buttons so keyboard focus reads cleanly.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: 10
+            color: "transparent"
+            border.color: win.accentColor
+            border.width: 2
+            visible: ab.activeFocus && ab.variant !== "secondary"
+            opacity: 0.75
+        }
 
         Text {
             id: abLabel
@@ -108,7 +295,10 @@ Window {
             hoverEnabled: true
             enabled: ab.enabled
             cursorShape: ab.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: ab.clicked()
+            onClicked: {
+                ab.forceActiveFocus();
+                ab.clicked();
+            }
         }
     }
 
@@ -178,6 +368,20 @@ Window {
         borderColor: win.borderColor
         cornerRadius: 12
 
+        Shortcut {
+            sequence: "Escape"
+            enabled: !win.fileChooserOpen
+            onActivated: {
+                if (typeof bridge !== "undefined" && bridge.confirmUninstallId.length > 0) {
+                    bridge.cancelUninstallConfirm();
+                } else if (typeof bridge !== "undefined" && bridge.state === "progress") {
+                    if (bridge.canCancelOperation) bridge.cancelOperation();
+                } else {
+                    win.close();
+                }
+            }
+        }
+
         // Title bar
         Item {
             id: titleBar
@@ -223,8 +427,10 @@ Window {
             }
         }
 
-        // Main content area
+        // Main content area (disabled while uninstall modal is open so focus/clicks stay trapped)
         Item {
+            id: mainContent
+            enabled: !uninstallModal.visible
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: titleBar.bottom
@@ -294,6 +500,7 @@ Window {
                                     anchors.leftMargin: 8
                                     anchors.rightMargin: 8
                                     verticalAlignment: TextInput.AlignVCenter
+                                    activeFocusOnTab: true
                                     clip: true
                                     color: win.textPrimary
                                     selectionColor: win.accentColor
@@ -303,6 +510,23 @@ Window {
                                     font.weight: Font.DemiBold
                                     text: typeof bridge !== "undefined" ? bridge.appName : ""
                                     onTextEdited: if (typeof bridge !== "undefined") bridge.appName = text
+                                    Keys.onDownPressed: function(event) {
+                                        if (chooseIconBtn.visible) chooseIconBtn.forceActiveFocus();
+                                        else win.focusFirstValid([confirmInstallBtn, confirmCancelBtn]);
+                                        event.accepted = true;
+                                    }
+                                    Keys.onReturnPressed: function(event) {
+                                        if (confirmInstallBtn.enabled) {
+                                            event.accepted = true;
+                                            confirmInstallBtn.clicked();
+                                        }
+                                    }
+                                    Keys.onEnterPressed: function(event) {
+                                        if (confirmInstallBtn.enabled) {
+                                            event.accepted = true;
+                                            confirmInstallBtn.clicked();
+                                        }
+                                    }
                                 }
                             }
                             Text {
@@ -372,6 +596,7 @@ Window {
                     }
                     Item { Layout.fillWidth: true }
                     ActionBtn {
+                        id: chooseIconBtn
                         implicitHeight: 26
                         implicitWidth: 96
                         text: "Choose Icon…"
@@ -440,19 +665,25 @@ Window {
                     spacing: 10
 
                     ActionBtn {
+                        id: confirmExtractBtn
                         visible: typeof bridge !== "undefined" && bridge.canExtractOnly
                         text: "Extract Only"
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
                         onClicked: bridge.startExtractOnly()
                     }
                     Item { Layout.fillWidth: true }
                     ActionBtn {
+                        id: confirmCancelBtn
                         text: "Cancel"
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
                         onClicked: win.close()
                     }
                     ActionBtn {
+                        id: confirmInstallBtn
                         variant: "primary"
                         text: "Install"
                         enabled: typeof bridge !== "undefined" && bridge.canInstall
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
                         onClicked: bridge.startInstall()
                     }
                 }
@@ -480,19 +711,45 @@ Window {
                 }
 
                 ListView {
+                    id: notAppList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
+                    activeFocusOnTab: visible && count > 0
+                    keyNavigationEnabled: true
                     visible: typeof bridge !== "undefined" && bridge.candidateExecs.length > 0
                     model: typeof bridge !== "undefined" ? bridge.candidateExecs : []
+                    onCurrentIndexChanged: {
+                        if (typeof bridge !== "undefined" && currentIndex >= 0 && currentIndex < bridge.candidateExecs.length) {
+                            bridge.selectedExec = bridge.candidateExecs[currentIndex];
+                        }
+                    }
+                    Keys.onReturnPressed: function(event) {
+                        if (notAppInstallBtn.visible && notAppInstallBtn.enabled) {
+                            event.accepted = true;
+                            notAppInstallBtn.clicked();
+                        }
+                    }
+                    Keys.onEnterPressed: function(event) {
+                        if (notAppInstallBtn.visible && notAppInstallBtn.enabled) {
+                            event.accepted = true;
+                            notAppInstallBtn.clicked();
+                        }
+                    }
+                    Keys.onRightPressed: function(event) {
+                        win.focusFirstValid([notAppInstallBtn, notAppCloseBtn, notAppExtractBtn]);
+                        event.accepted = true;
+                    }
                     delegate: Rectangle {
+                        required property string modelData
+                        required property int index
                         width: ListView.view.width
                         height: 34
                         radius: 7
                         readonly property bool sel: typeof bridge !== "undefined" && bridge.selectedExec === modelData
                         color: sel ? Qt.rgba(win.accentColor.r, win.accentColor.g, win.accentColor.b, 0.22) : win.cardBg
                         border.color: sel ? win.accentColor : "transparent"
-                        border.width: 1
+                        border.width: sel ? (notAppList.activeFocus ? 2 : 1) : 0
                         Text {
                             anchors.left: parent.left; anchors.leftMargin: 10
                             anchors.right: parent.right; anchors.rightMargin: 10
@@ -504,7 +761,11 @@ Window {
                         }
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: if (typeof bridge !== "undefined") bridge.selectedExec = modelData
+                            onClicked: {
+                                notAppList.currentIndex = index;
+                                notAppList.forceActiveFocus();
+                                if (typeof bridge !== "undefined") bridge.selectedExec = modelData;
+                            }
                         }
                     }
                 }
@@ -518,17 +779,26 @@ Window {
                     Layout.fillWidth: true
                     spacing: 10
                     ActionBtn {
+                        id: notAppExtractBtn
                         visible: typeof bridge !== "undefined" && bridge.canExtractOnly
                         text: "Extract Only"
+                        navGroup: [notAppExtractBtn, notAppCloseBtn, notAppInstallBtn]
                         onClicked: bridge.startExtractOnly()
                     }
                     Item { Layout.fillWidth: true }
-                    ActionBtn { text: "Close"; onClicked: win.close() }
                     ActionBtn {
+                        id: notAppCloseBtn
+                        text: "Close"
+                        navGroup: [notAppExtractBtn, notAppCloseBtn, notAppInstallBtn]
+                        onClicked: win.close()
+                    }
+                    ActionBtn {
+                        id: notAppInstallBtn
                         variant: "primary"
                         visible: typeof bridge !== "undefined" && bridge.candidateExecs.length > 0
                         enabled: typeof bridge !== "undefined" && bridge.selectedExec.length > 0
                         text: "Install Selected"
+                        navGroup: [notAppExtractBtn, notAppCloseBtn, notAppInstallBtn]
                         onClicked: bridge.startInstall()
                     }
                 }
@@ -623,6 +893,7 @@ Window {
                     Layout.fillWidth: true
                     Item { Layout.fillWidth: true }
                     ActionBtn {
+                        id: progressCancelBtn
                         enabled: typeof bridge === "undefined" || bridge.canCancelOperation
                         text: "Cancel"
                         onClicked: if (typeof bridge !== "undefined") bridge.cancelOperation()
@@ -699,13 +970,25 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    ActionBtn { text: "Applications"; onClicked: bridge.showApplicationsPage() }
-                    Item { Layout.fillWidth: true }
-                    ActionBtn { text: "Done"; onClicked: win.close() }
                     ActionBtn {
+                        id: installedAppsBtn
+                        text: "Applications"
+                        navGroup: [installedAppsBtn, installedDoneBtn, installedOpenBtn]
+                        onClicked: bridge.showApplicationsPage()
+                    }
+                    Item { Layout.fillWidth: true }
+                    ActionBtn {
+                        id: installedDoneBtn
+                        text: "Done"
+                        navGroup: [installedAppsBtn, installedDoneBtn, installedOpenBtn]
+                        onClicked: win.close()
+                    }
+                    ActionBtn {
+                        id: installedOpenBtn
                         variant: "primary"
                         visible: typeof bridge !== "undefined" && (bridge.canOpenInstalled || bridge.extractedResultPath.length > 0)
                         text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0) ? "Open Folder" : "Open"
+                        navGroup: [installedAppsBtn, installedDoneBtn, installedOpenBtn]
                         onClicked: {
                             if (bridge.extractedResultPath.length > 0) bridge.openExtractedFolder();
                             else bridge.openInstalledApp();
@@ -748,12 +1031,19 @@ Window {
                     Layout.fillWidth: true
                     spacing: 10
                     ActionBtn {
+                        id: failedRetryBtn
                         visible: typeof bridge !== "undefined" && bridge.sourcePath.length > 0 && bridge.canInstall
                         text: "Try Again"
+                        navGroup: [failedRetryBtn, failedCloseBtn]
                         onClicked: bridge.backToConfirm()
                     }
                     Item { Layout.fillWidth: true }
-                    ActionBtn { text: "Close"; onClicked: win.close() }
+                    ActionBtn {
+                        id: failedCloseBtn
+                        text: "Close"
+                        navGroup: [failedRetryBtn, failedCloseBtn]
+                        onClicked: win.close()
+                    }
                 }
             }
 
@@ -771,7 +1061,11 @@ Window {
                         Text { text: "Manage apps installed on this computer"; color: win.textSecondary; font.pixelSize: 12 }
                     }
                     Item { Layout.fillWidth: true }
-                    ActionBtn { text: "Install File…"; onClicked: win.openPackageChooser() }
+                    ActionBtn {
+                        id: installFileBtn
+                        text: "Install File…"
+                        onClicked: win.openPackageChooser()
+                    }
                 }
 
                 Flickable {
@@ -848,12 +1142,14 @@ Window {
                                             implicitHeight: 30
                                             implicitWidth: 68
                                             text: "Open"
+                                            autoScrollApps: true
                                             onClicked: bridge.openAppById(modelData.appId)
                                         }
                                         ActionBtn {
                                             implicitHeight: 30
                                             implicitWidth: 82
                                             text: "Uninstall"
+                                            autoScrollApps: true
                                             onClicked: bridge.requestUninstall(modelData.appId)
                                         }
                                     }
@@ -949,6 +1245,7 @@ Window {
                                             implicitHeight: 30
                                             implicitWidth: 68
                                             text: "Open"
+                                            autoScrollApps: true
                                             onClicked: bridge.openOtherApp(modelData.desktopId)
                                         }
                                         ActionBtn {
@@ -956,6 +1253,7 @@ Window {
                                             implicitHeight: 30
                                             implicitWidth: 82
                                             text: "Uninstall"
+                                            autoScrollApps: true
                                             onClicked: bridge.requestOtherDebUninstall(modelData.desktopId)
                                         }
                                         Rectangle {
@@ -994,12 +1292,23 @@ Window {
             }
         }
 
-        // Inline uninstall confirmation modal
+        // Inline uninstall confirmation modal (focus starts on Cancel and stays trapped)
         Rectangle {
+            id: uninstallModal
             anchors.fill: parent
             color: Qt.rgba(0, 0, 0, 0.45)
             radius: 14
             visible: typeof bridge !== "undefined" && bridge.confirmUninstallId.length > 0
+            onVisibleChanged: {
+                if (visible) {
+                    Qt.callLater(function() { uninstallCancelBtn.forceActiveFocus(); });
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+            }
 
             Rectangle {
                 anchors.centerIn: parent
@@ -1051,12 +1360,23 @@ Window {
                     RowLayout {
                         Layout.fillWidth: true
                         Item { Layout.fillWidth: true }
-                        ActionBtn { text: "Cancel"; onClicked: bridge.cancelUninstallConfirm() }
                         ActionBtn {
+                            id: uninstallCancelBtn
+                            text: "Cancel"
+                            navGroup: [uninstallCancelBtn, uninstallConfirmBtn]
+                            KeyNavigation.tab: (uninstallConfirmBtn.visible && uninstallConfirmBtn.enabled) ? uninstallConfirmBtn : uninstallCancelBtn
+                            KeyNavigation.backtab: (uninstallConfirmBtn.visible && uninstallConfirmBtn.enabled) ? uninstallConfirmBtn : uninstallCancelBtn
+                            onClicked: bridge.cancelUninstallConfirm()
+                        }
+                        ActionBtn {
+                            id: uninstallConfirmBtn
                             visible: typeof bridge === "undefined" || !bridge.confirmUninstallBlocked
                             enabled: typeof bridge === "undefined" || (!bridge.confirmUninstallSimulating && !bridge.confirmUninstallBlocked)
                             variant: "danger"
                             text: (typeof bridge !== "undefined" && bridge.confirmUninstallSimulating) ? "Checking…" : "Uninstall"
+                            navGroup: [uninstallCancelBtn, uninstallConfirmBtn]
+                            KeyNavigation.tab: uninstallCancelBtn
+                            KeyNavigation.backtab: uninstallCancelBtn
                             onClicked: bridge.confirmUninstall()
                         }
                     }

@@ -136,3 +136,35 @@ find_program(DBUS_RUN_SESSION dbus-run-session)
 if(DBUS_RUN_SESSION)
     add_test(NAME test_packagekit_client COMMAND "${DBUS_RUN_SESSION}" -- "$<TARGET_FILE:test_packagekit_client>")
 endif()
+
+add_executable(test_installer_qml_keys
+    test_installer_qml_keys.cpp
+    InstallerBridge.cpp
+    InstallerBridge.hpp
+    PackageKitClient.cpp
+    PackageKitClient.hpp
+)
+
+target_include_directories(test_installer_qml_keys PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ui_helpers/include
+)
+
+target_link_libraries(test_installer_qml_keys PRIVATE
+    tinexus_app_installer_core
+    tinexus_chooser_core
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+    Qt6::DBus
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::Svg
+)
+
+set_target_properties(test_installer_qml_keys PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_test(NAME test_installer_qml_keys COMMAND test_installer_qml_keys)

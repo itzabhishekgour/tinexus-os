@@ -321,7 +321,7 @@ int main(int argc, char* argv[]) {
     assert(bridge.otherApps().size() == 3);
 
     // Case E: Protected & multi-package simulation refusal must NOT call PackageKit at all
-    const int txBeforeRefusals = daemon.txs.size();
+    const qsizetype txBeforeRefusals = daemon.txs.size();
     bridge.requestOtherDebUninstall(QStringLiteral("tinexus-core.desktop"));
     assert(bridge.confirmUninstallBlocked());
     bridge.confirmUninstall();
