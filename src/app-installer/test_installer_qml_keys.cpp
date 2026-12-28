@@ -61,7 +61,24 @@ int main(int argc, char* argv[]) {
         safe.deb_package = "safe-app";
         safe.can_open = true;
         safe.can_uninstall = true;
-        return {safe};
+
+        OtherAppRecord manual;
+        manual.desktop_id = "manual-tool.desktop";
+        manual.name = "Manual Tool";
+        manual.source_kind = "manual";
+        manual.can_open = true;
+        manual.can_uninstall = false;
+
+        OtherAppRecord sys;
+        sys.desktop_id = "tinexus-files.desktop";
+        sys.name = "Files";
+        sys.source_kind = "deb";
+        sys.deb_package = "tinexus-apps";
+        sys.is_protected = true;
+        sys.protected_reason = "Tinexus platform package";
+        sys.can_open = true;
+        sys.can_uninstall = false;
+        return {safe, manual, sys};
     });
     bridge.setDebProtectionChecker([](const std::string&) -> ProtectionVerdict {
         return {false, {}};
@@ -132,13 +149,34 @@ int main(int argc, char* argv[]) {
         assert(win->property("accentIndex").toInt() == 0);
     }
 
-    // 1. Applications page initial focus on Install File…
+    // 1. Applications page initial focus on Install File…, split sections & collapsible header toggle
     assert(focusedButtonText(win) == QStringLiteral("Install File…"));
+    assert(win->property("installedSectionExpanded").toBool() == true);
+    assert(win->property("systemSectionExpanded").toBool() == false);
+    assert(win->property("installedSectionItems").toList().size() == 2); // Safe App + Manual Tool
+    assert(win->property("systemSectionItems").toList().size() == 1);    // Files (protected)
 
-    // Down arrow moves into app list buttons, Up arrow returns to Install File…
+    // Down arrow moves to Installed Apps header; Space collapses it and restores it
+    sendKey(win, Qt::Key_Down);
+    assert(win->activeFocusItem() != nullptr);
+    assert(win->activeFocusItem()->property("title").toString() == QLatin1String("Installed Apps"));
+    sendKey(win, Qt::Key_Space);
+    assert(win->property("installedSectionExpanded").toBool() == false);
+    // Down from collapsed Installed Apps jumps straight to System & Built-in header
+    sendKey(win, Qt::Key_Down);
+    assert(win->activeFocusItem()->property("title").toString() == QLatin1String("System & Built-in"));
+    sendKey(win, Qt::Key_Return);
+    assert(win->property("systemSectionExpanded").toBool() == true);
+    sendKey(win, Qt::Key_Space);
+    assert(win->property("systemSectionExpanded").toBool() == false);
+    // Up back to Installed Apps, expand it, then Down to first row button, Up twice back to Install File…
+    sendKey(win, Qt::Key_Up);
+    sendKey(win, Qt::Key_Return);
+    assert(win->property("installedSectionExpanded").toBool() == true);
     sendKey(win, Qt::Key_Down);
     const QString firstRowBtn = focusedButtonText(win);
     assert(firstRowBtn == QLatin1String("Open") || firstRowBtn == QLatin1String("Uninstall"));
+    sendKey(win, Qt::Key_Up);
     sendKey(win, Qt::Key_Up);
     assert(focusedButtonText(win) == QStringLiteral("Install File…"));
 

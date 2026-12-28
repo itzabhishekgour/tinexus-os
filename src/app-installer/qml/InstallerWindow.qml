@@ -40,6 +40,85 @@ Window {
     property bool fileChooserOpen: false
     property string fileChooserKind: "package" // "package" | "icon"
 
+    // Collapsible Applications sections (Installed Apps expanded, System & Built-in collapsed)
+    property bool installedSectionExpanded: true
+    property bool systemSectionExpanded: false
+
+    readonly property var installedSectionItems: {
+        var out = [];
+        if (typeof bridge === "undefined") return out;
+        var managed = bridge.installedApps || [];
+        for (var i = 0; i < managed.length; ++i) {
+            var a = managed[i];
+            var k = (a.kind || "tar").toUpperCase();
+            var parts = [k, "App Installer"];
+            if (a.version) parts.push(a.version);
+            if (a.sizeLabel) parts.push(a.sizeLabel);
+            out.push({
+                origin: "installer",
+                itemId: a.appId || "",
+                name: a.name || "",
+                kind: a.kind || "tar",
+                badge: (a.kind === "deb") ? "DEB" : ((a.kind === "appimage") ? "APP" : "TAR"),
+                subtitle: parts.join("  ·  "),
+                iconSource: a.iconSource || "",
+                canOpen: a.canOpen === true,
+                canUninstall: true,
+                isProtected: false
+            });
+        }
+        var others = bridge.otherApps || [];
+        for (var j = 0; j < others.length; ++j) {
+            var b = others[j];
+            if (b.isProtected === true) continue;
+            var sub = "";
+            if (b.kind === "deb") {
+                sub = b.debPackage ? ("DEB  ·  " + b.debPackage) : "DEB";
+            } else {
+                sub = "Manual  ·  View & Open only";
+            }
+            out.push({
+                origin: "other",
+                itemId: b.desktopId || "",
+                name: b.name || "",
+                kind: b.kind || "manual",
+                badge: (b.kind === "deb") ? "DEB" : "APP",
+                subtitle: sub,
+                iconSource: b.iconSource || "",
+                canOpen: b.canOpen === true,
+                canUninstall: b.canUninstall === true,
+                isProtected: false
+            });
+        }
+        return out;
+    }
+
+    readonly property var systemSectionItems: {
+        var out = [];
+        if (typeof bridge === "undefined") return out;
+        var others = bridge.otherApps || [];
+        for (var j = 0; j < others.length; ++j) {
+            var b = others[j];
+            if (b.isProtected !== true) continue;
+            var parts = ["System"];
+            if (b.debPackage) parts.push(b.debPackage);
+            if (b.protectedReason) parts.push(b.protectedReason);
+            out.push({
+                origin: "other",
+                itemId: b.desktopId || "",
+                name: b.name || "",
+                kind: b.kind || "deb",
+                badge: "SYS",
+                subtitle: parts.join("  ·  "),
+                iconSource: b.iconSource || "",
+                canOpen: b.canOpen === true,
+                canUninstall: false,
+                isProtected: true
+            });
+        }
+        return out;
+    }
+
     function openPackageChooser() {
         if (!win.hasQmlChooser || chooserLoader.status === Loader.Error) {
             openPkgDialog.open();
@@ -301,6 +380,202 @@ Window {
             onClicked: {
                 ab.forceActiveFocus();
                 ab.clicked();
+            }
+        }
+    }
+
+    component SectionHeader: Rectangle {
+        id: sh
+        readonly property bool isActionBtn: true
+        property string title: ""
+        property int count: 0
+        property bool expanded: true
+        signal toggled()
+
+        Layout.fillWidth: true
+        Layout.preferredHeight: 32
+        radius: 8
+        activeFocusOnTab: visible && enabled
+        color: shMouse.pressed ? win.btnPressBg : (shMouse.containsMouse ? win.btnHoverBg : "transparent")
+        border.color: sh.activeFocus ? win.accentColor : "transparent"
+        border.width: sh.activeFocus ? 2 : 0
+
+        onActiveFocusChanged: {
+            if (activeFocus) win.ensureVisibleInAppsScroll(sh);
+        }
+
+        Keys.onReturnPressed: function(event) { event.accepted = true; sh.toggled(); }
+        Keys.onEnterPressed: function(event) { event.accepted = true; sh.toggled(); }
+        Keys.onSpacePressed: function(event) { event.accepted = true; sh.toggled(); }
+        Keys.onUpPressed: function(event) {
+            var btns = win.collectAppsFocusableButtons();
+            var idx = btns.indexOf(sh);
+            if (idx <= 0) installFileBtn.forceActiveFocus();
+            else btns[idx - 1].forceActiveFocus();
+            event.accepted = true;
+        }
+        Keys.onDownPressed: function(event) {
+            var btns = win.collectAppsFocusableButtons();
+            var idx = btns.indexOf(sh);
+            if (idx >= 0 && idx + 1 < btns.length) btns[idx + 1].forceActiveFocus();
+            event.accepted = true;
+        }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 8
+
+            Text {
+                text: "▾"
+                color: win.textSecondary
+                font.pixelSize: 13
+                rotation: sh.expanded ? 0 : -90
+                transformOrigin: Item.Center
+                Behavior on rotation { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            }
+            Text {
+                text: sh.title
+                color: win.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+            }
+            Rectangle {
+                implicitWidth: Math.max(22, countTxt.implicitWidth + 10)
+                implicitHeight: 18
+                radius: 9
+                color: win.btnBg
+                border.color: win.borderColor
+                border.width: 1
+                Text {
+                    id: countTxt
+                    anchors.centerIn: parent
+                    text: String(sh.count)
+                    color: win.textSecondary
+                    font.pixelSize: 10
+                    font.weight: Font.Medium
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        MouseArea {
+            id: shMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                sh.forceActiveFocus();
+                sh.toggled();
+            }
+        }
+    }
+
+    component AppRow: Rectangle {
+        id: rowItem
+        required property var modelData
+        Layout.fillWidth: true
+        Layout.preferredHeight: 60
+        radius: 10
+        color: win.cardBg
+        border.color: win.borderColor
+        border.width: 1
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 12
+
+            Rectangle {
+                Layout.preferredWidth: 38
+                Layout.preferredHeight: 38
+                radius: 9
+                color: win.bgSurface
+                border.color: win.borderColor
+                border.width: 1
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    source: rowItem.modelData.iconSource || ""
+                    fillMode: Image.PreserveAspectFit
+                    visible: source.toString().length > 0
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: !(rowItem.modelData.iconSource && rowItem.modelData.iconSource.length > 0)
+                    text: rowItem.modelData.badge || "APP"
+                    color: win.accentColor
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    text: rowItem.modelData.name || ""
+                    color: win.textPrimary
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: rowItem.modelData.subtitle || ""
+                    color: win.textSecondary
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+            }
+
+            ActionBtn {
+                visible: rowItem.modelData.canOpen === true
+                implicitHeight: 30
+                implicitWidth: 68
+                text: "Open"
+                autoScrollApps: true
+                onClicked: {
+                    if (rowItem.modelData.origin === "installer") {
+                        bridge.openAppById(rowItem.modelData.itemId);
+                    } else {
+                        bridge.openOtherApp(rowItem.modelData.itemId);
+                    }
+                }
+            }
+            ActionBtn {
+                visible: rowItem.modelData.canUninstall === true
+                implicitHeight: 30
+                implicitWidth: 82
+                text: "Uninstall"
+                autoScrollApps: true
+                onClicked: {
+                    if (rowItem.modelData.origin === "installer") {
+                        bridge.requestUninstall(rowItem.modelData.itemId);
+                    } else {
+                        bridge.requestOtherDebUninstall(rowItem.modelData.itemId);
+                    }
+                }
+            }
+            Rectangle {
+                visible: rowItem.modelData.isProtected === true
+                implicitWidth: protLabel.implicitWidth + 16
+                implicitHeight: 24
+                radius: 6
+                color: win.btnBg
+                border.color: win.borderColor
+                border.width: 1
+                Text {
+                    id: protLabel
+                    anchors.centerIn: parent
+                    text: "Protected"
+                    color: win.textSecondary
+                    font.pixelSize: 10
+                    font.weight: Font.Medium
+                }
             }
         }
     }
@@ -1088,209 +1363,83 @@ Window {
                         width: appsScroll.width
                         spacing: 14
 
-                        // Section 1: Installed by App Installer
+                        // Section 1: Installed Apps (expanded by default)
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
 
-                            Text {
-                                text: "Installed by App Installer"
-                                color: win.textSecondary
-                                font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
+                            SectionHeader {
+                                id: installedHeader
+                                title: "Installed Apps"
+                                count: win.installedSectionItems.length
+                                expanded: win.installedSectionExpanded
+                                onToggled: win.installedSectionExpanded = !win.installedSectionExpanded
                             }
 
-                            Repeater {
-                                model: typeof bridge !== "undefined" ? bridge.installedApps : []
-                                delegate: Rectangle {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                visible: win.installedSectionExpanded
+
+                                Repeater {
+                                    model: win.installedSectionItems
+                                    delegate: AppRow {}
+                                }
+
+                                Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 60
+                                    Layout.preferredHeight: 50
                                     radius: 10
                                     color: win.cardBg
                                     border.color: win.borderColor
                                     border.width: 1
+                                    visible: win.installedSectionItems.length === 0
 
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: 10
-                                        spacing: 12
-
-                                        Rectangle {
-                                            Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
-                                            color: win.bgSurface
-                                            Image {
-                                                anchors.fill: parent; anchors.margins: 4
-                                                source: modelData.iconSource || ""
-                                                fillMode: Image.PreserveAspectFit
-                                                visible: source.toString().length > 0
-                                            }
-                                            Text {
-                                                anchors.centerIn: parent
-                                                visible: !(modelData.iconSource && modelData.iconSource.length > 0)
-                                                text: (modelData.kind === "deb") ? "DEB" : ((modelData.kind === "appimage") ? "APP" : "TAR")
-                                                color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 2
-                                            Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
-                                            Text {
-                                                text: [modelData.kind ? modelData.kind.toUpperCase() : "", modelData.version || "", modelData.sizeLabel || ""].filter(Boolean).join("  ·  ")
-                                                color: win.textSecondary; font.pixelSize: 11
-                                            }
-                                        }
-
-                                        ActionBtn {
-                                            visible: modelData.canOpen === true
-                                            implicitHeight: 30
-                                            implicitWidth: 68
-                                            text: "Open"
-                                            autoScrollApps: true
-                                            onClicked: bridge.openAppById(modelData.appId)
-                                        }
-                                        ActionBtn {
-                                            implicitHeight: 30
-                                            implicitWidth: 82
-                                            text: "Uninstall"
-                                            autoScrollApps: true
-                                            onClicked: bridge.requestUninstall(modelData.appId)
-                                        }
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "No installed apps yet. Drop a .tar.gz, .AppImage, or .deb here."
+                                        color: win.textSecondary
+                                        width: Math.min(parent.width - 24, 420)
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 11
                                     }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 50
-                                radius: 10
-                                color: win.cardBg
-                                border.color: win.borderColor
-                                border.width: 1
-                                visible: typeof bridge === "undefined" || bridge.installedApps.length === 0
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "No apps installed with App Installer yet. Double-click or drag a .tar.gz, .AppImage, or .deb onto Applications."
-                                    color: win.textSecondary
-                                    width: Math.min(parent.width - 24, 420)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.WordWrap
-                                    font.pixelSize: 11
                                 }
                             }
                         }
 
-                        // Section 2: Other Installed Apps
+                        // Section 2: System & Built-in (collapsed by default)
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
 
-                            Text {
-                                text: "Other Installed Apps"
-                                color: win.textSecondary
-                                font.family: "Inter"
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
+                            SectionHeader {
+                                id: systemHeader
+                                title: "System & Built-in"
+                                count: win.systemSectionItems.length
+                                expanded: win.systemSectionExpanded
+                                onToggled: win.systemSectionExpanded = !win.systemSectionExpanded
                             }
 
-                            Repeater {
-                                model: typeof bridge !== "undefined" ? bridge.otherApps : []
-                                delegate: Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 60
-                                    radius: 10
-                                    color: win.cardBg
-                                    border.color: win.borderColor
-                                    border.width: 1
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.margins: 10
-                                        spacing: 12
-
-                                        Rectangle {
-                                            Layout.preferredWidth: 38; Layout.preferredHeight: 38; radius: 9
-                                            color: win.bgSurface
-                                            Image {
-                                                anchors.fill: parent; anchors.margins: 4
-                                                source: modelData.iconSource || ""
-                                                fillMode: Image.PreserveAspectFit
-                                                visible: source.toString().length > 0
-                                            }
-                                            Text {
-                                                anchors.centerIn: parent
-                                                visible: !(modelData.iconSource && modelData.iconSource.length > 0)
-                                                text: (modelData.kind === "deb") ? "DEB" : "APP"
-                                                color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 2
-                                            Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
-                                            Text {
-                                                text: {
-                                                    if (modelData.kind === "deb") {
-                                                        var parts = ["DEB"];
-                                                        if (modelData.debPackage) parts.push(modelData.debPackage);
-                                                        if (modelData.isProtected && modelData.protectedReason) parts.push(modelData.protectedReason);
-                                                        return parts.join("  ·  ");
-                                                    }
-                                                    return "Manual  ·  View & Open only";
-                                                }
-                                                color: win.textSecondary; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true
-                                            }
-                                        }
-
-                                        ActionBtn {
-                                            visible: modelData.canOpen === true
-                                            implicitHeight: 30
-                                            implicitWidth: 68
-                                            text: "Open"
-                                            autoScrollApps: true
-                                            onClicked: bridge.openOtherApp(modelData.desktopId)
-                                        }
-                                        ActionBtn {
-                                            visible: modelData.canUninstall === true
-                                            implicitHeight: 30
-                                            implicitWidth: 82
-                                            text: "Uninstall"
-                                            autoScrollApps: true
-                                            onClicked: bridge.requestOtherDebUninstall(modelData.desktopId)
-                                        }
-                                        Rectangle {
-                                            visible: modelData.kind === "deb" && modelData.isProtected === true
-                                            implicitWidth: protLabel.implicitWidth + 16
-                                            implicitHeight: 24
-                                            radius: 6
-                                            color: win.btnBg
-                                            border.color: win.borderColor
-                                            border.width: 1
-                                            Text {
-                                                id: protLabel
-                                                anchors.centerIn: parent
-                                                text: "Protected"
-                                                color: win.textSecondary
-                                                font.pixelSize: 10
-                                                font.weight: Font.Medium
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                Layout.topMargin: 6
-                                visible: typeof bridge === "undefined" || bridge.otherApps.length === 0
-                                text: "No other launcher apps found."
-                                color: win.textSecondary
-                                horizontalAlignment: Text.AlignHCenter
-                                font.pixelSize: 11
+                                spacing: 6
+                                visible: win.systemSectionExpanded
+
+                                Repeater {
+                                    model: win.systemSectionItems
+                                    delegate: AppRow {}
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 6
+                                    visible: win.systemSectionItems.length === 0
+                                    text: "No system or built-in apps found."
+                                    color: win.textSecondary
+                                    horizontalAlignment: Text.AlignHCenter
+                                    font.pixelSize: 11
+                                }
                             }
                         }
                     }
