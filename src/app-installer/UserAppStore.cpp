@@ -1168,6 +1168,269 @@ ProtectionVerdict UserAppStore::check_deb_protected(const std::string& pkg_name)
     return evaluate_package_protection(pkg_name, meta);
 }
 
+ProtectionVerdict UserAppStore::evaluate_deb_install_protection(const std::string& pkg_name,
+                                                                const DebPackageMeta& installed_meta) {
+    // For installs, block protected names/prefixes EVEN IF the package is not currently installed.
+    DebPackageMeta check_meta = installed_meta;
+    check_meta.installed = true;
+    const auto v = evaluate_package_protection(pkg_name, check_meta);
+    if (v.is_protected) {
+        return {true, "Cannot install protected package '" + pkg_name + "': " + v.reason + ". System updates must use the system updater."};
+    }
+    return {false, {}};
+}
+
+ProtectionVerdict UserAppStore::check_deb_install_protected(const std::string& pkg_name) {
+    const DebPackageMeta meta = query_deb_package_meta(pkg_name);
+    return evaluate_deb_install_protection(pkg_name, meta);
+}
+
+namespace {
+
+std::vector<std::string> normalize_pkg_set_sorted(const std::vector<std::string>& in) {
+    std::set<std::string> s;
+    for (const auto& p : in) {
+        s.insert(to_lower_copy(strip_deb_arch(p)));
+    }
+    return std::vector<std::string>(s.begin(), s.end());
+}
+
+std::string join_pkgs(const std::vector<std::string>& pkgs) {
+    std::ostringstream oss;
+    for (size_t i = 0; i < pkgs.size(); ++i) {
+        if (i > 0) oss << ", ";
+        oss << pkgs[i];
+    }
+    return oss.str();
+}
+
+void push_unique_pkg(std::vector<std::string>& vec, const std::string& pkg) {
+    const std::string norm = to_lower_copy(strip_deb_arch(pkg));
+    for (const auto& existing : vec) {
+        if (to_lower_copy(strip_deb_arch(existing)) == norm) return;
+    }
+    vec.push_back(strip_deb_arch(pkg));
+}
+
+bool dpkg_ver_lt(const std::string& a, const std::string& b) {
+    if (a.empty() || b.empty()) return false;
+    std::error_code ec;
+    if (!std::filesystem::exists("/usr/bin/dpkg", ec)) return false;
+    const auto r = run_argv({"/usr/bin/dpkg", "--compare-versions", a, "lt", b}, nullptr, 16u * 1024u);
+    return r.started && r.exit_code == 0;
+}
+
+} // namespace
+
+InstallPlanResult UserAppStore::parse_apt_install_simulation_output(const std::string& target_pkg,
+                                                                    int exit_code,
+                                                                    const std::string& stdout_data,
+                                                                    const std::string& stderr_data) {
+    InstallPlanResult res;
+    if (exit_code != 0) {
+        const std::string msg = trim_copy(stderr_data.empty() ? stdout_data : stderr_data);
+        res.parse_error = true;
+        res.refused = true;
+        res.reason = msg.empty() ? "Package install simulation failed." : ("Install simulation failed: " + msg);
+        return res;
+    }
+
+    // Track packages listed under "The following packages will be DOWNGRADED:" (C locale).
+    std::set<std::string> downgraded_section;
+    bool in_downgrade_list = false;
+    {
+        std::istringstream iss(stdout_data);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.find("will be DOWNGRADED:") != std::string::npos) {
+                in_downgrade_list = true;
+                continue;
+            }
+            if (in_downgrade_list) {
+                if (!line.empty() && std::isspace(static_cast<unsigned char>(line.front()))) {
+                    std::istringstream ls(line);
+                    std::string tok;
+                    while (ls >> tok) downgraded_section.insert(to_lower_copy(strip_deb_arch(tok)));
+                } else {
+                    in_downgrade_list = false;
+                }
+            }
+        }
+    }
+
+    std::istringstream iss(stdout_data);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("Remv ", 0) == 0) {
+            std::istringstream ls(line.substr(5));
+            std::string pkg;
+            if (ls >> pkg) push_unique_pkg(res.to_remove, pkg);
+        } else if (line.rfind("Inst ", 0) == 0) {
+            std::istringstream ls(line.substr(5));
+            std::string pkg;
+            if (!(ls >> pkg)) continue;
+            const std::string rest = line.substr(5 + pkg.size());
+            std::string old_ver;
+            std::string new_ver;
+            const auto par_open = rest.find('(');
+            const auto br_open = rest.find('[');
+            const auto br_close = (br_open != std::string::npos) ? rest.find(']', br_open + 1) : std::string::npos;
+            // Only treat [...] as [old_ver] when it appears BEFORE '(' (not [all]/[amd64] inside (...)).
+            if (br_open != std::string::npos && br_close != std::string::npos &&
+                (par_open == std::string::npos || br_open < par_open)) {
+                old_ver = trim_copy(rest.substr(br_open + 1, br_close - br_open - 1));
+            }
+            if (par_open != std::string::npos) {
+                std::istringstream vs(rest.substr(par_open + 1));
+                vs >> new_ver;
+            }
+            const std::string norm = to_lower_copy(strip_deb_arch(pkg));
+            const bool is_downgrade =
+                (downgraded_section.count(norm) > 0) ||
+                (!old_ver.empty() && !new_ver.empty() && dpkg_ver_lt(new_ver, old_ver));
+            if (is_downgrade) {
+                push_unique_pkg(res.to_downgrade, pkg);
+            } else if (!old_ver.empty()) {
+                push_unique_pkg(res.to_upgrade, pkg);
+            } else {
+                push_unique_pkg(res.to_install, pkg);
+            }
+        }
+    }
+
+    if (res.to_install.empty() && res.to_upgrade.empty() &&
+        res.to_remove.empty() && res.to_downgrade.empty()) {
+        res.parse_error = true;
+        res.refused = true;
+        res.reason = "Could not determine install plan for '" + target_pkg + "' (simulation output was empty or package is already at this version).";
+        return res;
+    }
+
+    if (!res.to_remove.empty()) {
+        res.refused = true;
+        res.reason = "Refused: installing this package would remove: " + join_pkgs(res.to_remove) + ".";
+        return res;
+    }
+    if (!res.to_downgrade.empty()) {
+        res.refused = true;
+        res.reason = "Refused: installing this package would downgrade: " + join_pkgs(res.to_downgrade) + ".";
+        return res;
+    }
+
+    res.ok = true;
+    return res;
+}
+
+InstallPlanResult UserAppStore::simulate_deb_install_apt(const std::filesystem::path& deb_path,
+                                                         const std::string& target_pkg) {
+    InstallPlanResult res;
+    std::error_code ec;
+    if (!std::filesystem::exists("/usr/bin/apt-get", ec)) {
+        res.parse_error = true;
+        res.refused = true;
+        res.reason = "apt-get is unavailable to simulate installation safely.";
+        return res;
+    }
+    const auto r = run_argv({
+        "/usr/bin/apt-get", "-s", "--no-auto-remove",
+        "-o", "APT::Get::Show-User-Simulation-Note=false",
+        "install", "--", deb_path.string()
+    }, nullptr, 512u * 1024u);
+    if (!r.started) {
+        res.parse_error = true;
+        res.refused = true;
+        res.reason = "Failed to start apt-get install simulation.";
+        return res;
+    }
+    return parse_apt_install_simulation_output(target_pkg, r.exit_code, r.stdout_data, r.stderr_data);
+}
+
+InstallPlanResult UserAppStore::verify_and_merge_install_plans(
+    const std::string& target_pkg,
+    const InstallPlanResult& apt_plan,
+    const InstallPlanResult& pk_plan,
+    const std::function<ProtectionVerdict(const std::string&)>& prot_checker) {
+    InstallPlanResult out;
+    auto check_prot = [&](const std::string& pkg) -> ProtectionVerdict {
+        return prot_checker ? prot_checker(pkg) : check_deb_install_protected(pkg);
+    };
+
+    // Merge unique lists for display even when refusing.
+    for (const auto& p : apt_plan.to_install) push_unique_pkg(out.to_install, p);
+    for (const auto& p : pk_plan.to_install) push_unique_pkg(out.to_install, p);
+    for (const auto& p : apt_plan.to_upgrade) push_unique_pkg(out.to_upgrade, p);
+    for (const auto& p : pk_plan.to_upgrade) push_unique_pkg(out.to_upgrade, p);
+    for (const auto& p : apt_plan.to_remove) push_unique_pkg(out.to_remove, p);
+    for (const auto& p : pk_plan.to_remove) push_unique_pkg(out.to_remove, p);
+    for (const auto& p : apt_plan.to_downgrade) push_unique_pkg(out.to_downgrade, p);
+    for (const auto& p : pk_plan.to_downgrade) push_unique_pkg(out.to_downgrade, p);
+
+    // 1. Refuse protected target package immediately.
+    if (const auto pv = check_prot(target_pkg); pv.is_protected) {
+        out.refused = true;
+        out.reason = pv.reason.empty() ? ("Cannot install protected package '" + target_pkg + "'.") : pv.reason;
+        return out;
+    }
+
+    // 2. Refuse if either engine failed / could not be parsed.
+    if (apt_plan.parse_error) {
+        out.parse_error = true;
+        out.refused = true;
+        out.reason = apt_plan.reason.empty() ? "apt-get simulation failed." : apt_plan.reason;
+        return out;
+    }
+    if (pk_plan.parse_error) {
+        out.parse_error = true;
+        out.refused = true;
+        out.reason = pk_plan.reason.empty() ? "PackageKit simulation failed." : pk_plan.reason;
+        return out;
+    }
+
+    // 3. Refuse ANY removal or downgrade reported by either engine.
+    if (!out.to_remove.empty()) {
+        out.refused = true;
+        out.reason = "Refused: installing this package would remove: " + join_pkgs(out.to_remove) + ".";
+        return out;
+    }
+    if (!out.to_downgrade.empty()) {
+        out.refused = true;
+        out.reason = "Refused: installing this package would downgrade: " + join_pkgs(out.to_downgrade) + ".";
+        return out;
+    }
+
+    // 4. Both engines must agree on install, upgrade, remove, and downgrade sets.
+    if (normalize_pkg_set_sorted(apt_plan.to_install) != normalize_pkg_set_sorted(pk_plan.to_install) ||
+        normalize_pkg_set_sorted(apt_plan.to_upgrade) != normalize_pkg_set_sorted(pk_plan.to_upgrade) ||
+        normalize_pkg_set_sorted(apt_plan.to_remove) != normalize_pkg_set_sorted(pk_plan.to_remove) ||
+        normalize_pkg_set_sorted(apt_plan.to_downgrade) != normalize_pkg_set_sorted(pk_plan.to_downgrade)) {
+        out.refused = true;
+        out.reason = "Refused: apt-get and PackageKit simulations disagree on the install plan.";
+        return out;
+    }
+
+    // 5. Refuse if ANY package in install/upgrade set is protected (e.g. Tinexus / essential / system).
+    for (const auto& p : out.to_upgrade) {
+        if (const auto pv = check_prot(p); pv.is_protected) {
+            out.refused = true;
+            out.reason = pv.reason.empty() ? ("Refused: would modify protected package '" + p + "'.") : pv.reason;
+            return out;
+        }
+    }
+    for (const auto& p : out.to_install) {
+        if (const auto pv = check_prot(p); pv.is_protected) {
+            out.refused = true;
+            out.reason = pv.reason.empty() ? ("Refused: would install protected package '" + p + "'.") : pv.reason;
+            return out;
+        }
+    }
+
+    out.ok = true;
+    out.reason = "Verified by both apt-get and PackageKit: no packages will be removed or downgraded.";
+    return out;
+}
+
 RemovalSimulationResult UserAppStore::parse_apt_simulation_output(const std::string& target_pkg,
                                                                     int exit_code,
                                                                     const std::string& stdout_data,

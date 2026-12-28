@@ -6,6 +6,8 @@
 #include <QtCore/QDir>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtDBus/QDBusConnection>
@@ -43,7 +45,9 @@ public:
 
     QStringList hintsReceived;
     QStringList callOrder;
-    QString mode{"ok"}; // "ok" | "cancel" | "auth_fail" | "hold_cancel" | "hold_nocancel"
+    QStringList installPathsReceived;
+    qulonglong lastInstallFlags{0};
+    QString mode{"ok"}; // "ok" | "cancel" | "auth_fail" | "hold_cancel" | "hold_nocancel" | "sim_ok" | "sim_remove" | "sim_downgrade"
     bool cancelCalled{false};
     bool lastAllowDeps{true};
     bool lastAutoremove{true};
@@ -54,9 +58,27 @@ public slots:
         callOrder.append(QStringLiteral("SetHints"));
     }
 
-    void InstallFiles(qulonglong /*flags*/, const QStringList& /*paths*/) {
+    void InstallFiles(qulonglong flags, const QStringList& paths) {
         callOrder.append(QStringLiteral("InstallFiles"));
+        lastInstallFlags = flags;
+        installPathsReceived = paths;
         QTimer::singleShot(10, this, [this]() {
+            if (mode == QLatin1String("sim_ok")) {
+                emit Package(12u, QStringLiteral("safe-demo;1.0.0;all;local"), QStringLiteral("Safe Demo"));
+                emit Finished(1u, 5u);
+                return;
+            }
+            if (mode == QLatin1String("sim_remove")) {
+                emit Package(13u, QStringLiteral("firefox;162.0.2~build1;amd64;installed"), QStringLiteral("Firefox"));
+                emit Package(12u, QStringLiteral("conflict-pkg;1.0.0;all;local"), QStringLiteral("Conflict"));
+                emit Finished(1u, 5u);
+                return;
+            }
+            if (mode == QLatin1String("sim_downgrade")) {
+                emit Package(20u, QStringLiteral("firefox;1.0.0;all;local"), QStringLiteral("Firefox"));
+                emit Finished(1u, 5u);
+                return;
+            }
             emit ItemProgress(QStringLiteral("demo;1.0;amd64;local"), 1u, 45u);
             if (mode == QLatin1String("cancel")) {
                 emit ErrorCode(17u, QStringLiteral("Transaction cancelled by user"));
@@ -381,6 +403,131 @@ int main(int argc, char* argv[]) {
     // Case H: Verify progressTitle matches Installing and Extracting actions
     bridge.applyPreviewState(QStringLiteral("progress"), true);
     assert(bridge.progressTitle() == QLatin1String("Installing Sample Studio..."));
+
+    // Case I: PackageKitClient::simulateInstallDebFile uses SIMULATE flag (4) and does NOT call SetHints
+    {
+        daemon.nextMode = QStringLiteral("sim_remove");
+        InstallPlanResult got;
+        bool done = false;
+        QEventLoop sloop;
+        client.simulateInstallDebFile(QStringLiteral("/tmp/dummy-never-installed.deb"), [&](const InstallPlanResult& p) {
+            got = p;
+            done = true;
+            sloop.quit();
+        });
+        QTimer::singleShot(2000, &sloop, &QEventLoop::quit);
+        if (!done) sloop.exec();
+        assert(done);
+        assert(daemon.txs.last()->lastInstallFlags == 4ULL);
+        assert(daemon.txs.last()->hintsReceived.isEmpty());
+        assert(!got.ok && got.refused);
+        assert(got.to_remove == std::vector<std::string>({"firefox"}));
+    }
+
+    // Case J: End-to-end InstallerBridge .deb install safety using dummy .debs in temp dir
+    // (Use a fresh InstallerBridge so Case G's intentionally-hanging hold_nocancel tx does not hold m_busy.)
+    InstallerBridge debBridge;
+    debBridge.setPackageKitBusConnection(bus);
+    debBridge.setSyncOtherAppsRefreshForTest(true);
+    auto buildDummyDeb = [](const QString& dir, const QString& pkg, const QString& ver, const QString& extra = {}) -> QString {
+        QDir().mkpath(dir + QStringLiteral("/DEBIAN"));
+        QFile cf(dir + QStringLiteral("/DEBIAN/control"));
+        assert(cf.open(QIODevice::WriteOnly));
+        cf.write(("Package: " + pkg + "\nVersion: " + ver + "\nSection: utils\nPriority: optional\nArchitecture: all\n"
+                  + extra + "Maintainer: Test <test@example.invalid>\nDescription: Mock deb\n").toUtf8());
+        cf.close();
+        const QString outDeb = dir + QStringLiteral(".deb");
+        assert(QProcess::execute(QStringLiteral("dpkg-deb"), {QStringLiteral("--root-owner-group"), QStringLiteral("--build"), dir, outDeb}) == 0);
+        return outDeb;
+    };
+
+    QTemporaryDir debTmp;
+    assert(debTmp.isValid());
+    const QString protDeb = buildDummyDeb(debTmp.filePath(QStringLiteral("tcore")), QStringLiteral("tinexus-core"), QStringLiteral("99.0.0"));
+    const QString conflictDeb = buildDummyDeb(debTmp.filePath(QStringLiteral("conf")), QStringLiteral("conflict-pkg"), QStringLiteral("1.0.0"), QStringLiteral("Conflicts: firefox\n"));
+    const QString downDeb = buildDummyDeb(debTmp.filePath(QStringLiteral("down")), QStringLiteral("firefox"), QStringLiteral("1.0.0"));
+    const QString safeDeb = buildDummyDeb(debTmp.filePath(QStringLiteral("safe")), QStringLiteral("safe-demo"), QStringLiteral("1.0.0"));
+
+    debBridge.setDebInstallProtectionChecker([](const std::string& p) -> ProtectionVerdict {
+        return UserAppStore::evaluate_deb_install_protection(p, DebPackageMeta{});
+    });
+
+    // J1: tinexus-core refused with 0 InstallFiles(0) calls
+    const qsizetype txJ0 = daemon.txs.size();
+    debBridge.loadPackage(protDeb);
+    pumpEvents(150);
+    assert(debBridge.debPlanBlocked());
+    assert(!debBridge.canInstall());
+    debBridge.startInstall();
+    pumpEvents(60);
+    assert(daemon.txs.size() == txJ0);
+
+    // J2: Conflicts: firefox refused with firefox listed and 0 InstallFiles(0) calls
+    debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {
+        InstallPlanResult r; r.refused = true; r.to_install = {"conflict-pkg"}; r.to_remove = {"firefox"}; return r;
+    });
+    daemon.nextMode = QStringLiteral("sim_remove");
+    debBridge.loadPackage(conflictDeb);
+    pumpEvents(150);
+    assert(debBridge.debPlanBlocked());
+    assert(debBridge.debPlanRemove().contains(QStringLiteral("firefox")));
+    assert(!debBridge.canInstall());
+    debBridge.startInstall();
+    pumpEvents(60);
+    assert(daemon.txs.last()->lastInstallFlags == 4ULL); // only SIMULATE ran, never flag 0
+
+    // J3: Downgrade refused with firefox in debPlanDowngrade and 0 InstallFiles(0) calls
+    debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {
+        InstallPlanResult r; r.refused = true; r.to_downgrade = {"firefox"}; return r;
+    });
+    daemon.nextMode = QStringLiteral("sim_downgrade");
+    debBridge.loadPackage(downDeb);
+    pumpEvents(150);
+    assert(debBridge.debPlanBlocked());
+    assert(debBridge.debPlanDowngrade().contains(QStringLiteral("firefox")));
+    assert(!debBridge.canInstall());
+    debBridge.startInstall();
+    pumpEvents(60);
+    assert(daemon.txs.last()->lastInstallFlags == 4ULL);
+
+    // J4: Disagreement between apt-get and PackageKit refused
+    debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {
+        InstallPlanResult r; r.ok = true; r.to_install = {"safe-demo", "extra-one"}; return r;
+    });
+    daemon.nextMode = QStringLiteral("sim_ok");
+    debBridge.loadPackage(safeDeb);
+    pumpEvents(150);
+    assert(debBridge.debPlanBlocked());
+    assert(!debBridge.canInstall());
+    debBridge.startInstall();
+    pumpEvents(60);
+    assert(daemon.txs.last()->lastInstallFlags == 4ULL);
+
+    // J5: Normal safe package passes both engines and installs from PINNED private copy (not original path!)
+    debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {
+        InstallPlanResult r; r.ok = true; r.to_install = {"safe-demo"}; return r;
+    });
+    daemon.nextMode = QStringLiteral("sim_ok");
+    debBridge.loadPackage(safeDeb);
+    pumpEvents(150);
+    assert(!debBridge.debPlanBlocked());
+    assert(debBridge.canInstall());
+    assert(debBridge.debPlanInstall() == QStringList({QStringLiteral("safe-demo")}));
+    // Mutate original file AFTER check to prove pinned copy is unaffected
+    {
+        QFile origMut(safeDeb);
+        assert(origMut.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        origMut.write("CORRUPTED_ORIGINAL");
+    }
+    daemon.nextMode = QStringLiteral("ok");
+    debBridge.startInstall();
+    pumpEvents(120);
+    assert(daemon.txs.last()->lastInstallFlags == 0ULL);
+    assert(daemon.txs.last()->installPathsReceived.size() == 1);
+    assert(daemon.txs.last()->installPathsReceived.first() != safeDeb);
+    assert(daemon.txs.last()->installPathsReceived.first().endsWith(QLatin1String("package.deb")));
+    assert(debBridge.state() == QLatin1String("installed"));
+
     // Extract-only on missing file fails cleanly without altering real files; verify title transitions.
     QTemporaryDir extDir;
     assert(extDir.isValid());

@@ -3,6 +3,7 @@
 
 #include <common/AppearanceUtils.hpp>
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFileInfo>
 #include <QtCore/QMetaObject>
@@ -12,9 +13,115 @@
 #include <QtCore/QUrl>
 #include <QtDBus/QDBusConnection>
 #include <QtGui/QDesktopServices>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 
 namespace tinexus::app_installer {
+namespace {
+
+bool copyDebPinnedWithSha256(const std::string& srcPath,
+                             const std::string& dstPath,
+                             QByteArray& outSha256,
+                             QString& outErr) {
+    outSha256.clear();
+    const int inFd = ::open(srcPath.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (inFd < 0) {
+        outErr = QStringLiteral("Failed to open package file safely: ") + QString::fromLocal8Bit(std::strerror(errno));
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(inFd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(inFd);
+        outErr = QStringLiteral("Package path must be a regular file (symlinks are not allowed).");
+        return false;
+    }
+    const int outFd = ::open(dstPath.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (outFd < 0) {
+        const int saved = errno;
+        ::close(inFd);
+        outErr = QStringLiteral("Failed to create private staging copy: ") + QString::fromLocal8Bit(std::strerror(saved));
+        return false;
+    }
+
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char buf[65536];
+    while (true) {
+        const ssize_t n = ::read(inFd, buf, sizeof(buf));
+        if (n == 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            const int saved = errno;
+            ::close(inFd);
+            ::close(outFd);
+            ::unlink(dstPath.c_str());
+            outErr = QStringLiteral("Failed to read package file: ") + QString::fromLocal8Bit(std::strerror(saved));
+            return false;
+        }
+        hash.addData(QByteArrayView(buf, n));
+        const char* p = buf;
+        size_t left = static_cast<size_t>(n);
+        while (left > 0) {
+            const ssize_t w = ::write(outFd, p, left);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                const int saved = errno;
+                ::close(inFd);
+                ::close(outFd);
+                ::unlink(dstPath.c_str());
+                outErr = QStringLiteral("Failed to stage package copy: ") + QString::fromLocal8Bit(std::strerror(saved));
+                return false;
+            }
+            p += w;
+            left -= static_cast<size_t>(w);
+        }
+    }
+    ::close(inFd);
+    ::fsync(outFd);
+    ::fchmod(outFd, 0600);
+    ::close(outFd);
+    outSha256 = hash.result();
+    return true;
+}
+
+bool computeSha256NoFollow(const QString& path, QByteArray& outSha256) {
+    outSha256.clear();
+    const std::string p = path.toStdString();
+    const int fd = ::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    char buf[65536];
+    while (true) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n == 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            return false;
+        }
+        hash.addData(QByteArrayView(buf, n));
+    }
+    ::close(fd);
+    outSha256 = hash.result();
+    return true;
+}
+
+QStringList toQStringList(const std::vector<std::string>& v) {
+    QStringList out;
+    out.reserve(static_cast<qsizetype>(v.size()));
+    for (const auto& s : v) out.append(QString::fromStdString(s));
+    return out;
+}
+
+} // namespace
 
 InstallerBridge::InstallerBridge(QObject* parent)
     : QObject(parent)
@@ -167,6 +274,13 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
     }
 
     m_canExtractOnly = (info.kind == PackageKind::TarArchive);
+    m_debPlanPending = false;
+    m_debPlanBlocked = false;
+    m_debPlanInstall.clear();
+    m_debPlanUpgrade.clear();
+    m_debPlanRemove.clear();
+    m_debPlanDowngrade.clear();
+    m_debPlanSummary.clear();
     switch (info.kind) {
         case PackageKind::TarArchive:
             m_packageKind = QStringLiteral("tar");
@@ -181,7 +295,12 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
         case PackageKind::DebPackage:
             m_packageKind = QStringLiteral("deb");
             m_destinationLabel = QStringLiteral("System via PackageKit (admin approval required)");
-            m_canInstall = info.ok && info.deb_allowed;
+            // Stay disabled until BOTH protection check AND dual-engine simulation pass.
+            m_canInstall = false;
+            if (info.ok && !info.deb_allowed) {
+                m_debPlanBlocked = true;
+                m_debPlanSummary = QString::fromStdString(info.warning);
+            }
             break;
         default:
             m_packageKind = QStringLiteral("other");
@@ -200,7 +319,110 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
         setState(QStringLiteral("not_app"));
     } else {
         setState(QStringLiteral("confirm"));
+        if (info.kind == PackageKind::DebPackage && info.deb_allowed) {
+            beginDebInstallPlanCheck();
+        }
     }
+}
+
+void InstallerBridge::clearPinnedDeb() {
+    ++m_debPlanGeneration;
+    m_pinnedDebDir.reset();
+    m_pinnedDebPath.clear();
+    m_pinnedDebSha256.clear();
+    m_debPlanPending = false;
+    m_debPlanBlocked = false;
+    m_debPlanInstall.clear();
+    m_debPlanUpgrade.clear();
+    m_debPlanRemove.clear();
+    m_debPlanDowngrade.clear();
+    m_debPlanSummary.clear();
+}
+
+void InstallerBridge::applyDebInstallPlan(const InstallPlanResult& plan) {
+    m_debPlanPending = false;
+    m_debPlanInstall = toQStringList(plan.to_install);
+    m_debPlanUpgrade = toQStringList(plan.to_upgrade);
+    m_debPlanRemove = toQStringList(plan.to_remove);
+    m_debPlanDowngrade = toQStringList(plan.to_downgrade);
+    m_debPlanBlocked = !plan.ok;
+    m_debPlanSummary = QString::fromStdString(plan.reason);
+    m_canInstall = plan.ok && m_currentInfo.deb_allowed && !m_pinnedDebPath.isEmpty();
+    emit packageChanged();
+}
+
+void InstallerBridge::beginDebInstallPlanCheck() {
+    const uint64_t gen = ++m_debPlanGeneration;
+    m_debPlanPending = true;
+    m_debPlanBlocked = false;
+    m_debPlanInstall.clear();
+    m_debPlanUpgrade.clear();
+    m_debPlanRemove.clear();
+    m_debPlanDowngrade.clear();
+    m_debPlanSummary = QStringLiteral("Checking install plan with apt-get and PackageKit…");
+    m_canInstall = false;
+    emit packageChanged();
+
+    const std::string pkgStd = m_currentInfo.deb_package;
+    auto protFn = m_debInstallProtectionChecker;
+
+    // 1. Refuse protected package names/metadata immediately (before running simulators or polkit).
+    const ProtectionVerdict pv = protFn ? protFn(pkgStd) : UserAppStore::check_deb_install_protected(pkgStd);
+    if (pv.is_protected) {
+        InstallPlanResult refused;
+        refused.refused = true;
+        refused.reason = pv.reason.empty()
+            ? ("Cannot install protected package '" + pkgStd + "'.")
+            : pv.reason;
+        applyDebInstallPlan(refused);
+        return;
+    }
+
+    if (m_pinnedDebPath.isEmpty() || m_pinnedDebSha256.isEmpty()) {
+        InstallPlanResult err;
+        err.parse_error = true;
+        err.refused = true;
+        err.reason = "Pinned package copy is missing.";
+        applyDebInstallPlan(err);
+        return;
+    }
+
+    const std::filesystem::path pinnedFs(m_pinnedDebPath.toStdString());
+    const QString pinnedQ = m_pinnedDebPath;
+    auto aptFn = m_debAptInstallSimulator;
+    auto pkFn = m_debPkInstallSimulator;
+    QPointer<InstallerBridge> self(this);
+
+    auto runPkThenMerge = [self, gen, pkgStd, pinnedQ, protFn, pkFn](InstallPlanResult aptPlan) {
+        if (!self || gen != self->m_debPlanGeneration) return;
+        auto finish = [self, gen, pkgStd, aptPlan = std::move(aptPlan), protFn](const InstallPlanResult& pkPlan) {
+            if (!self || gen != self->m_debPlanGeneration) return;
+            const InstallPlanResult merged =
+                UserAppStore::verify_and_merge_install_plans(pkgStd, aptPlan, pkPlan, protFn);
+            self->applyDebInstallPlan(merged);
+        };
+        if (pkFn) {
+            pkFn(pinnedQ, std::move(finish));
+        } else {
+            self->m_pkClient.simulateInstallDebFile(pinnedQ, std::move(finish));
+        }
+    };
+
+    if (aptFn && m_syncOtherApps) {
+        runPkThenMerge(aptFn(pinnedFs, pkgStd));
+        return;
+    }
+
+    std::thread([self, gen, pinnedFs, pkgStd, aptFn, runPkThenMerge = std::move(runPkThenMerge)]() mutable {
+        InstallPlanResult aptPlan = aptFn
+            ? aptFn(pinnedFs, pkgStd)
+            : UserAppStore::simulate_deb_install_apt(pinnedFs, pkgStd);
+        if (auto* app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(app, [runPkThenMerge = std::move(runPkThenMerge), aptPlan = std::move(aptPlan)]() mutable {
+                runPkThenMerge(std::move(aptPlan));
+            }, Qt::QueuedConnection);
+        }
+    }).detach();
 }
 
 bool InstallerBridge::isInstallablePackage(const QString& path) {
@@ -265,6 +487,7 @@ bool InstallerBridge::handleDroppedUrls(const QList<QUrl>& urls) {
 
 void InstallerBridge::loadPackage(const QString& filePath) {
     clearDropNotice();
+    clearPinnedDeb();
     if (m_inspectCancelFlag) {
         m_inspectCancelFlag->store(true, std::memory_order_relaxed);
     }
@@ -277,10 +500,40 @@ void InstallerBridge::loadPackage(const QString& filePath) {
     const std::filesystem::path previewRoot =
         (m_previewDir && m_previewDir->isValid()) ? std::filesystem::path(m_previewDir->path().toStdString()) : std::filesystem::path{};
 
+    const bool isDeb = cleanPath.endsWith(QLatin1String(".deb"), Qt::CaseInsensitive);
+    std::string inspectPathStd = cleanPath.toStdString();
+    if (isDeb) {
+        m_pinnedDebDir = std::make_unique<QTemporaryDir>();
+        if (!m_pinnedDebDir || !m_pinnedDebDir->isValid()) {
+            PackageInfo errInfo;
+            errInfo.kind = PackageKind::DebPackage;
+            errInfo.ok = false;
+            errInfo.error = "Failed to create private staging directory for .deb verification.";
+            populateFromPackageInfo(errInfo);
+            return;
+        }
+        ::chmod(m_pinnedDebDir->path().toLocal8Bit().constData(), 0700);
+        const QString pinnedTarget = m_pinnedDebDir->filePath(QStringLiteral("package.deb"));
+        QByteArray sha;
+        QString pinErr;
+        if (!copyDebPinnedWithSha256(cleanPath.toStdString(), pinnedTarget.toStdString(), sha, pinErr)) {
+            m_pinnedDebDir.reset();
+            PackageInfo errInfo;
+            errInfo.kind = PackageKind::DebPackage;
+            errInfo.ok = false;
+            errInfo.error = pinErr.toStdString();
+            populateFromPackageInfo(errInfo);
+            return;
+        }
+        m_pinnedDebPath = pinnedTarget;
+        m_pinnedDebSha256 = sha;
+        inspectPathStd = pinnedTarget.toStdString();
+    }
+
     const QString fileName = QFileInfo(cleanPath).fileName();
     m_iconSource.clear();
     m_candidateIconPreviews.clear();
-    m_packageKind = cleanPath.endsWith(QLatin1String(".deb"), Qt::CaseInsensitive) ? QStringLiteral("deb") : QStringLiteral("tar");
+    m_packageKind = isDeb ? QStringLiteral("deb") : QStringLiteral("tar");
     m_progressTitle = QStringLiteral("Reading ") + (fileName.isEmpty() ? QStringLiteral("package") : fileName) + QStringLiteral("...");
     m_progressValue = 0.0;
     m_progressIndeterminate = true;
@@ -296,21 +549,26 @@ void InstallerBridge::loadPackage(const QString& filePath) {
     const uint64_t gen = ++m_loadGeneration;
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     m_inspectCancelFlag = cancel;
-    const std::string pathStd = cleanPath.toStdString();
 
-    std::thread([this, gen, pathStd, previewRoot, cancel]() {
-        PackageInfo info = AppPackageInspector::inspect(pathStd, previewRoot, cancel.get());
-        QMetaObject::invokeMethod(this, [this, gen, info = std::move(info)]() mutable {
-            if (gen != m_loadGeneration) return;
-            m_inspectCancelFlag.reset();
-            m_isInspecting = false;
-            if (info.cancelled) {
-                refreshInstalledApps();
-                setState(QStringLiteral("apps"));
-                return;
-            }
-            populateFromPackageInfo(info);
-        }, Qt::QueuedConnection);
+    QPointer<InstallerBridge> self(this);
+    std::thread([self, gen, inspectPathStd, cleanPath, previewRoot, cancel]() {
+        PackageInfo info = AppPackageInspector::inspect(inspectPathStd, previewRoot, cancel.get());
+        // Keep original source path strictly for display metadata; install ALWAYS uses m_pinnedDebPath.
+        info.source_path = cleanPath.toStdString();
+        if (auto* app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(app, [self, gen, info = std::move(info)]() mutable {
+                if (!self || gen != self->m_loadGeneration) return;
+                self->m_inspectCancelFlag.reset();
+                self->m_isInspecting = false;
+                if (info.cancelled) {
+                    self->clearPinnedDeb();
+                    self->refreshInstalledApps();
+                    self->setState(QStringLiteral("apps"));
+                    return;
+                }
+                self->populateFromPackageInfo(info);
+            }, Qt::QueuedConnection);
+        }
     }).detach();
 }
 
@@ -321,12 +579,51 @@ void InstallerBridge::backToConfirm() {
 }
 
 void InstallerBridge::showApplicationsPage() {
+    clearPinnedDeb();
     refreshInstalledApps();
     setState(QStringLiteral("apps"));
 }
 
 void InstallerBridge::startInstall() {
     if (!m_canInstall) return;
+
+    if (m_currentInfo.kind == PackageKind::DebPackage) {
+        // Defense in depth in C++: never invoke PackageKit InstallFiles unless pinned, hashed,
+        // unprotected, and verified by both apt-get -s and PackageKit SIMULATE.
+        if (m_debPlanPending || m_debPlanBlocked || m_pinnedDebPath.isEmpty() || m_pinnedDebSha256.isEmpty()) {
+            m_failedTitle = QStringLiteral("Installation Refused");
+            m_errorText = m_debPlanSummary.isEmpty()
+                ? QStringLiteral("This .deb package did not pass safety verification.")
+                : m_debPlanSummary;
+            setState(QStringLiteral("failed"));
+            return;
+        }
+        const std::string pkgStd = m_currentInfo.deb_package;
+        const ProtectionVerdict pv = m_debInstallProtectionChecker
+            ? m_debInstallProtectionChecker(pkgStd)
+            : UserAppStore::check_deb_install_protected(pkgStd);
+        if (pv.is_protected) {
+            m_debPlanBlocked = true;
+            m_debPlanSummary = QString::fromStdString(pv.reason);
+            m_canInstall = false;
+            emit packageChanged();
+            m_failedTitle = QStringLiteral("Installation Refused");
+            m_errorText = m_debPlanSummary;
+            setState(QStringLiteral("failed"));
+            return;
+        }
+        QByteArray currentSha;
+        if (!computeSha256NoFollow(m_pinnedDebPath, currentSha) || currentSha != m_pinnedDebSha256) {
+            m_debPlanBlocked = true;
+            m_debPlanSummary = QStringLiteral("Package file changed after verification. Install aborted.");
+            m_canInstall = false;
+            emit packageChanged();
+            m_failedTitle = QStringLiteral("Installation Refused");
+            m_errorText = m_debPlanSummary;
+            setState(QStringLiteral("failed"));
+            return;
+        }
+    }
 
     m_progressTitle = QStringLiteral("Installing ") + m_appName + QStringLiteral("...");
     m_progressValue = 0.0;
@@ -341,8 +638,9 @@ void InstallerBridge::startInstall() {
 
     if (m_currentInfo.kind == PackageKind::DebPackage) {
         const PackageInfo infoCopy = m_currentInfo;
+        const QString pinnedInstallPath = m_pinnedDebPath;
         m_pkClient.installDebFile(
-            QString::fromStdString(infoCopy.source_path.string()),
+            pinnedInstallPath,
             [this](int pct, const QString& status) {
                 m_progressIndeterminate = (pct < 0);
                 m_progressValue = (pct >= 0) ? (static_cast<double>(pct) / 100.0) : 0.0;

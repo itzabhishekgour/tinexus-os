@@ -2,6 +2,7 @@
 #pragma once
 
 #include "DebVersionGate.hpp"
+#include "UserAppStore.hpp"
 
 #include <QtCore/QObject>
 #include <QtCore/QString>
@@ -31,7 +32,9 @@ public:
     using ProgressCb = std::function<void(int percent, const QString& statusText)>;
     using DoneCb = std::function<void(bool ok, bool cancelled, const QString& error)>;
     using AllowCancelCb = std::function<void(bool allowed)>;
+    using SimulateDoneCb = std::function<void(const InstallPlanResult& plan)>;
 
+    void simulateInstallDebFile(const QString& debPath, SimulateDoneCb onDone);
     void installDebFile(const QString& debPath, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel = {});
     void removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel = {});
     bool cancel();
@@ -62,8 +65,11 @@ private:
     QString m_lastError;
     QString m_resolvedPackageId;
     bool m_isInstallOp{true};
+    bool m_simulatingInstall{false};
     bool m_resolvingForRemove{false};
     bool m_allowCancel{true};
+    InstallPlanResult m_simPlan;
+    SimulateDoneCb m_onSimulateDone;
     ProgressCb m_onProgress;
     DoneCb m_onDone;
     AllowCancelCb m_onAllowCancel;

@@ -64,6 +64,17 @@ struct RemovalSimulationResult {
     std::string reason;
 };
 
+struct InstallPlanResult {
+    bool ok{false};             // true iff plan succeeded AND is safe (no protected target/upgrade, no remove, no downgrade)
+    bool refused{false};        // true if policy/safety refused the plan
+    bool parse_error{false};    // true if simulation failed or output could not be parsed
+    std::vector<std::string> to_install;
+    std::vector<std::string> to_upgrade;
+    std::vector<std::string> to_remove;
+    std::vector<std::string> to_downgrade;
+    std::string reason;
+};
+
 struct OtherAppRecord {
     std::string desktop_id;
     std::string desktop_file;
@@ -125,13 +136,28 @@ public:
 
     // Protection policy & read-only pre-password removal simulation for .deb apps.
     static ProtectionVerdict evaluate_package_protection(const std::string& pkg_name, const DebPackageMeta& meta);
+    static ProtectionVerdict evaluate_deb_install_protection(const std::string& pkg_name, const DebPackageMeta& installed_meta);
     static DebPackageMeta query_deb_package_meta(const std::string& pkg_name);
     static ProtectionVerdict check_deb_protected(const std::string& pkg_name);
+    static ProtectionVerdict check_deb_install_protected(const std::string& pkg_name);
     static RemovalSimulationResult parse_apt_simulation_output(const std::string& target_pkg,
                                                                int exit_code,
                                                                const std::string& stdout_data,
                                                                const std::string& stderr_data);
     static RemovalSimulationResult simulate_deb_removal(const std::string& pkg_name);
+
+    // Pre-auth .deb install simulation & cross-engine agreement check (apt-get -s + PackageKit SIMULATE).
+    static InstallPlanResult parse_apt_install_simulation_output(const std::string& target_pkg,
+                                                               int exit_code,
+                                                               const std::string& stdout_data,
+                                                               const std::string& stderr_data);
+    static InstallPlanResult simulate_deb_install_apt(const std::filesystem::path& deb_path,
+                                                      const std::string& target_pkg);
+    static InstallPlanResult verify_and_merge_install_plans(
+        const std::string& target_pkg,
+        const InstallPlanResult& apt_plan,
+        const InstallPlanResult& pk_plan,
+        const std::function<ProtectionVerdict(const std::string&)>& prot_checker = {});
 
     // Parses a Desktop Entry Exec= line into an argv vector (strips %f/%u/etc., never uses /bin/sh).
     static std::vector<std::string> parse_desktop_exec_argv(const std::string& exec_line);

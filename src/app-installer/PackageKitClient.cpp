@@ -18,10 +18,28 @@ constexpr const char* kPkPath = "/org/freedesktop/PackageKit";
 constexpr const char* kPkIface = "org.freedesktop.PackageKit";
 constexpr const char* kPkTxIface = "org.freedesktop.PackageKit.Transaction";
 
-// PkTransactionFlagEnum: 0 = none (local .deb requires polkit auth via InstallFiles).
+// PkTransactionFlagEnum values verified against libpackagekit-glib2.so.18.
 constexpr quint64 kPkTxFlagNone = 0;
+constexpr quint64 kPkTxFlagSimulate = (1ULL << 2); // 4 = read-only simulate, no polkit prompt
 // PkFilterEnum: installed = 1 << 2 (4)
 constexpr quint64 kPkFilterInstalled = (1ULL << 2);
+// PkInfoEnum values verified against libpackagekit-glib2.so.18.
+constexpr uint kPkInfoInstalled = 1u;
+constexpr uint kPkInfoAvailable = 2u;
+constexpr uint kPkInfoBlocked = 9u;
+constexpr uint kPkInfoUpdating = 11u;
+constexpr uint kPkInfoInstalling = 12u;
+constexpr uint kPkInfoRemoving = 13u;
+constexpr uint kPkInfoCleanup = 14u;
+constexpr uint kPkInfoObsoleting = 15u;
+constexpr uint kPkInfoReinstalling = 19u;
+constexpr uint kPkInfoDowngrading = 20u;
+constexpr uint kPkInfoUntrusted = 23u;
+constexpr uint kPkInfoTrusted = 24u;
+constexpr uint kPkInfoInstall = 27u;
+constexpr uint kPkInfoRemove = 28u;
+constexpr uint kPkInfoObsolete = 29u;
+constexpr uint kPkInfoDowngrade = 30u;
 // PkErrorEnum values from libpackagekit-glib2 (verified against installed library).
 constexpr uint kPkErrorTransactionCancelled = 17u;
 constexpr uint kPkErrorNotAuthorized = 48u;
@@ -101,6 +119,100 @@ void PackageKitClient::installDebFile(const QString& debPath, ProgressCb onProgr
     beginTransaction(true, debPath, std::move(onProgress), std::move(onDone), std::move(onAllowCancel));
 }
 
+void PackageKitClient::simulateInstallDebFile(const QString& debPath, SimulateDoneCb onDone) {
+    if (m_busy) {
+        InstallPlanResult r;
+        r.parse_error = true;
+        r.refused = true;
+        r.reason = "Another PackageKit operation is already running.";
+        if (onDone) onDone(r);
+        return;
+    }
+
+    const auto gate = check_host_packagekit_cve_gate();
+    if (!gate.allowed) {
+        InstallPlanResult r;
+        r.parse_error = true;
+        r.refused = true;
+        r.reason = gate.reason;
+        if (onDone) onDone(r);
+        return;
+    }
+
+    auto bus = busConnection();
+    if (!bus.isConnected()) {
+        InstallPlanResult r;
+        r.parse_error = true;
+        r.refused = true;
+        r.reason = "System D-Bus is unavailable for PackageKit simulation.";
+        if (onDone) onDone(r);
+        return;
+    }
+
+    QDBusInterface pk(QLatin1String(kPkService), QLatin1String(kPkPath),
+                      QLatin1String(kPkIface), bus);
+    if (!pk.isValid()) {
+        InstallPlanResult r;
+        r.parse_error = true;
+        r.refused = true;
+        r.reason = "PackageKit service is unavailable for simulation.";
+        if (onDone) onDone(r);
+        return;
+    }
+
+    QDBusReply<QDBusObjectPath> txReply = pk.call(QStringLiteral("CreateTransaction"));
+    if (!txReply.isValid()) {
+        InstallPlanResult r;
+        r.parse_error = true;
+        r.refused = true;
+        r.reason = "Failed to create PackageKit simulation transaction: " + txReply.error().message().toStdString();
+        if (onDone) onDone(r);
+        return;
+    }
+
+    m_activeTxPath = txReply.value().path();
+    m_lastErrorCode = 0;
+    m_lastError.clear();
+    m_simPlan = InstallPlanResult{};
+    m_isInstallOp = true;
+    m_simulatingInstall = true;
+    m_resolvingForRemove = false;
+    m_onSimulateDone = std::move(onDone);
+    m_onProgress = {};
+    m_onDone = {};
+    m_onAllowCancel = {};
+    m_allowCancel = true;
+    m_busy = true;
+
+    bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
+                QStringLiteral("Package"), this,
+                SLOT(onTxPackage(uint,QString,QString)));
+    bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
+                QStringLiteral("ErrorCode"), this,
+                SLOT(onTxErrorCode(uint,QString)));
+    bus.connect(QLatin1String(kPkService), m_activeTxPath, QLatin1String(kPkTxIface),
+                QStringLiteral("Finished"), this,
+                SLOT(onTxFinished(uint,uint)));
+
+    QDBusInterface tx(QLatin1String(kPkService), m_activeTxPath,
+                      QLatin1String(kPkTxIface), bus);
+    // Do NOT set interactive=true during read-only SIMULATE.
+    QDBusPendingCall call = tx.asyncCall(QStringLiteral("InstallFiles"), kPkTxFlagSimulate, QStringList{debPath});
+    auto* watcher = new QDBusPendingCallWatcher(call, this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
+        if (w->isError() && m_busy && m_simulatingInstall) {
+            InstallPlanResult r;
+            r.parse_error = true;
+            r.refused = true;
+            r.reason = "PackageKit simulation call failed: " + w->error().message().toStdString();
+            const SimulateDoneCb cb = std::move(m_onSimulateDone);
+            cleanupTx();
+            if (cb) cb(r);
+        }
+    });
+}
+
 void PackageKitClient::removePackage(const QString& packageName, ProgressCb onProgress, DoneCb onDone, AllowCancelCb onAllowCancel) {
     beginTransaction(false, packageName, std::move(onProgress), std::move(onDone), std::move(onAllowCancel));
 }
@@ -127,6 +239,7 @@ void PackageKitClient::cleanupTx() {
         m_activeTxPath.clear();
     }
     m_resolvingForRemove = false;
+    m_simulatingInstall = false;
     m_busy = false;
 }
 
@@ -139,7 +252,58 @@ void PackageKitClient::onTxPropertiesChanged(const QString& iface,
     }
 }
 
-void PackageKitClient::onTxPackage(uint /*info*/, const QString& packageId, const QString& /*summary*/) {
+void PackageKitClient::onTxPackage(uint info, const QString& packageId, const QString& /*summary*/) {
+    if (m_simulatingInstall) {
+        const QString pkgName = packageId.section(QLatin1Char(';'), 0, 0).trimmed();
+        if (pkgName.isEmpty()) {
+            m_simPlan.parse_error = true;
+            m_simPlan.reason = "PackageKit simulation returned an invalid package identifier.";
+            return;
+        }
+        const std::string p = pkgName.toStdString();
+        auto addUnique = [](std::vector<std::string>& vec, const std::string& name) {
+            const std::string base = name.substr(0, name.find(':'));
+            for (const auto& e : vec) {
+                if (e == base) return;
+            }
+            vec.push_back(base);
+        };
+        switch (info) {
+            case kPkInfoUpdating:
+                addUnique(m_simPlan.to_upgrade, p);
+                break;
+            case kPkInfoInstalling:
+            case kPkInfoInstall:
+            case kPkInfoReinstalling:
+                addUnique(m_simPlan.to_install, p);
+                break;
+            case kPkInfoRemoving:
+            case kPkInfoRemove:
+            case kPkInfoObsoleting:
+            case kPkInfoObsolete:
+                addUnique(m_simPlan.to_remove, p);
+                break;
+            case kPkInfoDowngrading:
+            case kPkInfoDowngrade:
+                addUnique(m_simPlan.to_downgrade, p);
+                break;
+            case kPkInfoBlocked:
+                m_simPlan.refused = true;
+                m_simPlan.reason = "PackageKit reported package '" + p + "' as blocked.";
+                break;
+            case kPkInfoInstalled:
+            case kPkInfoAvailable:
+            case kPkInfoCleanup:
+            case kPkInfoUntrusted:
+            case kPkInfoTrusted:
+                break;
+            default:
+                m_simPlan.parse_error = true;
+                m_simPlan.reason = "PackageKit simulation returned unrecognized action code " + std::to_string(info) + ".";
+                break;
+        }
+        return;
+    }
     if (m_resolvingForRemove && m_resolvedPackageId.isEmpty() && !packageId.isEmpty()) {
         m_resolvedPackageId = packageId;
     }
@@ -160,6 +324,37 @@ void PackageKitClient::onTxErrorCode(uint code, const QString& details) {
 }
 
 void PackageKitClient::onTxFinished(uint exitCode, uint /*runtimeMs*/) {
+    if (m_simulatingInstall) {
+        InstallPlanResult plan = std::move(m_simPlan);
+        const SimulateDoneCb cb = std::move(m_onSimulateDone);
+        const QString err = m_lastError;
+        m_lastErrorCode = 0;
+        m_lastError.clear();
+        m_onSimulateDone = {};
+        cleanupTx();
+
+        if (exitCode != kPkExitSuccess) {
+            plan.parse_error = true;
+            plan.refused = true;
+            plan.reason = err.isEmpty() ? "PackageKit install simulation failed." : ("PackageKit simulation failed: " + err.toStdString());
+        } else if (plan.parse_error) {
+            plan.refused = true;
+        } else if (plan.to_install.empty() && plan.to_upgrade.empty() &&
+                   plan.to_remove.empty() && plan.to_downgrade.empty()) {
+            plan.parse_error = true;
+            plan.refused = true;
+            plan.reason = "PackageKit simulation returned an empty install plan.";
+        } else if (plan.refused) {
+            plan.ok = false;
+        } else if (!plan.to_remove.empty() || !plan.to_downgrade.empty()) {
+            plan.refused = true;
+            plan.ok = false;
+        } else {
+            plan.ok = true;
+        }
+        if (cb) cb(plan);
+        return;
+    }
     if (m_resolvingForRemove) {
         const QString resolved = m_resolvedPackageId;
         m_resolvedPackageId.clear();

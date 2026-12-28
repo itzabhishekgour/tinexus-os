@@ -63,6 +63,13 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(QString extractedResultPath READ extractedResultPath NOTIFY stateChanged)
     Q_PROPERTY(QString dropNoticeText READ dropNoticeText NOTIFY dropNoticeChanged)
     Q_PROPERTY(bool dropNoticeError READ dropNoticeError NOTIFY dropNoticeChanged)
+    Q_PROPERTY(bool debPlanPending READ debPlanPending NOTIFY packageChanged)
+    Q_PROPERTY(bool debPlanBlocked READ debPlanBlocked NOTIFY packageChanged)
+    Q_PROPERTY(QStringList debPlanInstall READ debPlanInstall NOTIFY packageChanged)
+    Q_PROPERTY(QStringList debPlanUpgrade READ debPlanUpgrade NOTIFY packageChanged)
+    Q_PROPERTY(QStringList debPlanRemove READ debPlanRemove NOTIFY packageChanged)
+    Q_PROPERTY(QStringList debPlanDowngrade READ debPlanDowngrade NOTIFY packageChanged)
+    Q_PROPERTY(QString debPlanSummary READ debPlanSummary NOTIFY packageChanged)
 
 public:
     explicit InstallerBridge(QObject* parent = nullptr);
@@ -116,6 +123,13 @@ public:
     QString extractedResultPath() const { return m_extractedResultPath; }
     QString dropNoticeText() const { return m_dropNoticeText; }
     bool dropNoticeError() const { return m_dropNoticeError; }
+    bool debPlanPending() const { return m_debPlanPending; }
+    bool debPlanBlocked() const { return m_debPlanBlocked; }
+    QStringList debPlanInstall() const { return m_debPlanInstall; }
+    QStringList debPlanUpgrade() const { return m_debPlanUpgrade; }
+    QStringList debPlanRemove() const { return m_debPlanRemove; }
+    QStringList debPlanDowngrade() const { return m_debPlanDowngrade; }
+    QString debPlanSummary() const { return m_debPlanSummary; }
 
     Q_INVOKABLE static bool isInstallablePackage(const QString& path);
     Q_INVOKABLE bool handleDroppedUrls(const QList<QUrl>& urls);
@@ -142,7 +156,14 @@ public:
     void applyPreviewState(const QString& targetState, bool dark);
     void setPackageKitBusConnection(const QDBusConnection& bus) { m_pkClient.setBusConnection(bus); }
     void setDebProtectionChecker(std::function<ProtectionVerdict(const std::string&)> fn) { m_debProtectionChecker = std::move(fn); }
+    void setDebInstallProtectionChecker(std::function<ProtectionVerdict(const std::string&)> fn) { m_debInstallProtectionChecker = std::move(fn); }
     void setDebSimulationRunner(std::function<RemovalSimulationResult(const std::string&)> fn) { m_debSimulationRunner = std::move(fn); }
+    void setDebAptInstallSimulator(std::function<InstallPlanResult(const std::filesystem::path&, const std::string&)> fn) {
+        m_debAptInstallSimulator = std::move(fn);
+    }
+    void setDebPkInstallSimulator(std::function<void(const QString&, std::function<void(const InstallPlanResult&)>)> fn) {
+        m_debPkInstallSimulator = std::move(fn);
+    }
     void setOtherAppsProvider(std::function<std::vector<OtherAppRecord>(const std::vector<InstalledAppRecord>&)> fn) {
         m_otherAppsProvider = std::move(fn);
     }
@@ -165,6 +186,9 @@ private:
                                 const QString& kind,
                                 const QString& debPkg,
                                 const QString& iconFile);
+    void beginDebInstallPlanCheck();
+    void applyDebInstallPlan(const InstallPlanResult& plan);
+    void clearPinnedDeb();
     void applyOtherAppsList(std::vector<OtherAppRecord> list);
     static QString formatBytes(uint64_t bytes);
 
@@ -221,9 +245,23 @@ private:
     QString m_extractedResultPath;
     QString m_dropNoticeText;
     bool m_dropNoticeError{false};
+    bool m_debPlanPending{false};
+    bool m_debPlanBlocked{false};
+    QStringList m_debPlanInstall;
+    QStringList m_debPlanUpgrade;
+    QStringList m_debPlanRemove;
+    QStringList m_debPlanDowngrade;
+    QString m_debPlanSummary;
+    uint64_t m_debPlanGeneration{0};
+    std::unique_ptr<QTemporaryDir> m_pinnedDebDir;
+    QString m_pinnedDebPath;
+    QByteArray m_pinnedDebSha256;
 
     std::function<ProtectionVerdict(const std::string&)> m_debProtectionChecker;
+    std::function<ProtectionVerdict(const std::string&)> m_debInstallProtectionChecker;
     std::function<RemovalSimulationResult(const std::string&)> m_debSimulationRunner;
+    std::function<InstallPlanResult(const std::filesystem::path&, const std::string&)> m_debAptInstallSimulator;
+    std::function<void(const QString&, std::function<void(const InstallPlanResult&)>)> m_debPkInstallSimulator;
     std::function<std::vector<OtherAppRecord>(const std::vector<InstalledAppRecord>&)> m_otherAppsProvider;
 
     PackageInfo m_currentInfo;

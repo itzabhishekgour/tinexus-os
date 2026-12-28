@@ -673,6 +673,92 @@ void test_symlink_chain_loop_and_icon_guards(const std::filesystem::path& tmp) {
     UserAppStore::uninstall_user_app(ir.record.app_id);
 }
 
+void test_deb_install_protection_and_plan_verification() {
+    DebPackageMeta not_inst;
+    DebPackageMeta normal;
+    normal.installed = true;
+    normal.status = "install ok installed";
+    normal.priority = "optional";
+    normal.section = "utils";
+
+    // Protected names blocked even when NOT installed
+    assert(UserAppStore::evaluate_deb_install_protection("tinexus-core", not_inst).is_protected);
+    assert(UserAppStore::evaluate_deb_install_protection("systemd", not_inst).is_protected);
+    assert(UserAppStore::evaluate_deb_install_protection("apt", not_inst).is_protected);
+    assert(UserAppStore::evaluate_deb_install_protection("sddm", not_inst).is_protected);
+
+    // Installed Essential / Priority: required blocked even with harmless name
+    DebPackageMeta ess = normal;
+    ess.essential = true;
+    assert(UserAppStore::evaluate_deb_install_protection("my-helper", ess).is_protected);
+    DebPackageMeta req = normal;
+    req.priority = "required";
+    assert(UserAppStore::evaluate_deb_install_protection("my-helper", req).is_protected);
+
+    // Normal third-party app allowed
+    assert(!UserAppStore::evaluate_deb_install_protection("safe-demo", not_inst).is_protected);
+    assert(!UserAppStore::evaluate_deb_install_protection("safe-demo", normal).is_protected);
+
+    // apt-get -s install parser
+    const auto ok_apt = UserAppStore::parse_apt_install_simulation_output(
+        "safe-demo", 0, "Inst safe-demo (1.0.0 local-deb [all])\nConf safe-demo (1.0.0 local-deb [all])\n", "");
+    assert(ok_apt.ok && !ok_apt.refused && !ok_apt.parse_error);
+    assert(ok_apt.to_install == std::vector<std::string>({"safe-demo"}));
+
+    const auto conflict_apt = UserAppStore::parse_apt_install_simulation_output(
+        "conflict-pkg", 0,
+        "The following packages will be REMOVED:\n  firefox\n"
+        "Remv firefox [162.0.2~build1]\n"
+        "Inst conflict-pkg (1.0.0 local-deb [all])\n", "");
+    assert(!conflict_apt.ok && conflict_apt.refused);
+    assert(conflict_apt.to_remove == std::vector<std::string>({"firefox"}));
+
+    const auto down_apt = UserAppStore::parse_apt_install_simulation_output(
+        "firefox", 0,
+        "The following packages will be DOWNGRADED:\n  firefox\n"
+        "Inst firefox [162.0.2~build1] (1.0.0 local-deb [all])\n", "");
+    assert(!down_apt.ok && down_apt.refused);
+    assert(down_apt.to_downgrade == std::vector<std::string>({"firefox"}));
+
+    assert(UserAppStore::parse_apt_install_simulation_output("safe-demo", 100, "", "E: Broken").parse_error);
+    assert(UserAppStore::parse_apt_install_simulation_output("safe-demo", 0, "0 upgraded, 0 newly installed\n", "").parse_error);
+
+    // Cross-engine verification
+    auto mock_prot = [](const std::string& p) -> ProtectionVerdict {
+        if (p == "tinexus-core") return {true, "Tinexus platform package"};
+        return {false, {}};
+    };
+
+    InstallPlanResult pk_ok;
+    pk_ok.ok = true;
+    pk_ok.to_install = {"safe-demo"};
+    const auto merged_ok = UserAppStore::verify_and_merge_install_plans("safe-demo", ok_apt, pk_ok, mock_prot);
+    assert(merged_ok.ok && !merged_ok.refused);
+
+    // Engine disagreement must refuse
+    InstallPlanResult pk_extra;
+    pk_extra.ok = true;
+    pk_extra.to_install = {"safe-demo", "extra-dep"};
+    const auto merged_disagree = UserAppStore::verify_and_merge_install_plans("safe-demo", ok_apt, pk_extra, mock_prot);
+    assert(!merged_disagree.ok && merged_disagree.refused);
+
+    // Protected upgrade must refuse
+    InstallPlanResult upg_prot;
+    upg_prot.ok = true;
+    upg_prot.to_upgrade = {"tinexus-core"};
+    const auto merged_prot = UserAppStore::verify_and_merge_install_plans("safe-demo", upg_prot, upg_prot, mock_prot);
+    assert(!merged_prot.ok && merged_prot.refused);
+
+    // Removal or downgrade in either engine must refuse
+    InstallPlanResult pk_rem;
+    pk_rem.refused = true;
+    pk_rem.to_install = {"safe-demo"};
+    pk_rem.to_remove = {"firefox"};
+    const auto merged_rem = UserAppStore::verify_and_merge_install_plans("safe-demo", ok_apt, pk_rem, mock_prot);
+    assert(!merged_rem.ok && merged_rem.refused);
+    assert(merged_rem.to_remove == std::vector<std::string>({"firefox"}));
+}
+
 } // namespace
 
 int main() {
@@ -688,6 +774,7 @@ int main() {
     test_deb_metadata_and_old_record_enrichment(tmp);
     test_other_apps_protection_and_simulation(tmp);
     test_symlink_chain_loop_and_icon_guards(tmp);
+    test_deb_install_protection_and_plan_verification();
     test_deb_version_gate();
 
     std::error_code ec;

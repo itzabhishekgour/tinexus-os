@@ -958,6 +958,75 @@ Window {
                     }
                 }
 
+                // Full .deb install plan (computed before polkit prompt; no override button)
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: typeof bridge !== "undefined" && bridge.packageKind === "deb"
+                    radius: 9
+                    color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerBg : win.cardBg
+                    border.color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.borderColor
+                    border.width: 1
+                    implicitHeight: planCol.implicitHeight + 16
+
+                    ColumnLayout {
+                        id: planCol
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 4
+
+                        Text {
+                            text: (typeof bridge !== "undefined" && bridge.debPlanPending) ? "Checking install plan…"
+                                  : ((typeof bridge !== "undefined" && bridge.debPlanBlocked) ? "Install Refused" : "Verified Install Plan")
+                            color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: typeof bridge !== "undefined" && bridge.debPlanInstall.length > 0
+                            text: typeof bridge !== "undefined" ? ("Install: " + bridge.debPlanInstall.join(", ")) : ""
+                            color: win.textSecondary
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: typeof bridge !== "undefined" && bridge.debPlanUpgrade.length > 0
+                            text: typeof bridge !== "undefined" ? ("Upgrade: " + bridge.debPlanUpgrade.join(", ")) : ""
+                            color: win.textSecondary
+                            font.pixelSize: 11
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: typeof bridge !== "undefined" && bridge.debPlanRemove.length > 0
+                            text: typeof bridge !== "undefined" ? ("Would remove: " + bridge.debPlanRemove.join(", ")) : ""
+                            color: win.dangerColor
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: typeof bridge !== "undefined" && bridge.debPlanDowngrade.length > 0
+                            text: typeof bridge !== "undefined" ? ("Would downgrade: " + bridge.debPlanDowngrade.join(", ")) : ""
+                            color: win.dangerColor
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            visible: typeof bridge !== "undefined" && bridge.debPlanSummary.length > 0
+                            text: typeof bridge !== "undefined" ? bridge.debPlanSummary : ""
+                            color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textSecondary
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
                 Rectangle {
                     Layout.fillWidth: true
                     radius: 9
@@ -965,6 +1034,7 @@ Window {
                     border.color: (typeof bridge !== "undefined" && !bridge.canInstall && bridge.packageKind === "deb") ? win.dangerColor : win.warnBorder
                     border.width: 1
                     implicitHeight: warnLabel.implicitHeight + 18
+                    visible: typeof bridge === "undefined" || bridge.packageKind !== "deb" || !bridge.debPlanBlocked
 
                     Text {
                         id: warnLabel
