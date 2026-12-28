@@ -32,6 +32,10 @@ Rectangle {
     property bool numLockOn: true
     property bool hasNumpad: true
     property string lockKeysUrl: ""
+    property bool lockKeysXhrDisabled: false
+    property int lockKeysXhrFailures: 0
+    property bool lockKeysXhrSeenData: false
+    property bool lockKeysXhrInFlight: false
     property int currentUserIdx: (typeof userModel !== "undefined" && userModel && userModel.lastIndex >= 0) ? userModel.lastIndex : 0
     property string selectedUsername: ""
     property string selectedDisplayName: ""
@@ -39,6 +43,16 @@ Rectangle {
         if (typeof sessionModel === "undefined" || !sessionModel) return 0;
         var last = sessionModel.lastIndex;
         return (last >= 0 && last < sessionModel.count) ? last : 0;
+    }
+
+    function syncKeyboardObject() {
+        if (typeof keyboard === "undefined" || !keyboard) return;
+        if (typeof keyboard.capsLock === "boolean") {
+            root.capsLockOn = keyboard.capsLock;
+        }
+        if (root.lockKeysXhrSeenData && typeof keyboard.numLock === "boolean") {
+            root.numLockOn = keyboard.numLock;
+        }
     }
 
     function syncSelectedUser() {
@@ -69,8 +83,12 @@ Rectangle {
 
     Component.onCompleted: {
         syncSelectedUser();
+        syncKeyboardObject();
         if (typeof sddm !== "undefined") {
-            // Read live lock-key state JSON published by tinexus-greeter-comp in same-UID XDG_RUNTIME_DIR.
+            // Try live lock-key state JSON published by tinexus-greeter-comp in same-UID XDG_RUNTIME_DIR.
+            // If Qt blocks local file:// XHR (when SDDM does not forward QML_XHR_ALLOW_FILE_READ=1),
+            // disable polling after 2 failed attempts and rely on SDDM's built-in keyboard object
+            // for Caps Lock with zero journal spam.
             var rt = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation) || "");
             if (rt.length > 0) {
                 lockKeysUrl = (rt.indexOf("file://") === 0 ? rt : ("file://" + rt)) + "/tinexus/lock-keys.json";
@@ -79,31 +97,71 @@ Rectangle {
         passwordField.forceActiveFocus();
     }
 
+    function noteLockKeysXhrFailure() {
+        if (root.lockKeysXhrSeenData) return;
+        root.lockKeysXhrFailures += 1;
+        if (root.lockKeysXhrFailures >= 2) {
+            root.lockKeysXhrDisabled = true;
+            root.hasNumpad = false;
+            root.syncKeyboardObject();
+        }
+    }
+
     function pollLockKeys() {
+        if (root.lockKeysXhrDisabled) return;
         var url = root.lockKeysUrl;
         if (!url || url.length === 0) return;
+        // Qt 6 silently drops blocked local file:// XHR without always invoking
+        // onreadystatechange(DONE) or throwing, so count a stalled request as a failure.
+        if (root.lockKeysXhrInFlight && !root.lockKeysXhrSeenData) {
+            root.lockKeysXhrInFlight = false;
+            root.noteLockKeysXhrFailure();
+            if (root.lockKeysXhrDisabled) return;
+        }
         try {
             var xhr = new XMLHttpRequest();
             xhr.open("GET", url, true);
+            root.lockKeysXhrInFlight = true;
             xhr.onreadystatechange = function() {
                 if (xhr.readyState !== XMLHttpRequest.DONE) return;
-                if (xhr.status === 200 || xhr.status === 0) {
-                    if (!xhr.responseText || xhr.responseText.length < 2) return;
+                root.lockKeysXhrInFlight = false;
+                if ((xhr.status === 200 || xhr.status === 0) && xhr.responseText && xhr.responseText.length >= 2) {
                     try {
                         var obj = JSON.parse(xhr.responseText);
+                        root.lockKeysXhrSeenData = true;
+                        root.lockKeysXhrFailures = 0;
                         if (typeof obj.caps === "boolean") root.capsLockOn = obj.caps;
                         if (typeof obj.num === "boolean") root.numLockOn = obj.num;
                         if (typeof obj.hasNumpad === "boolean") root.hasNumpad = obj.hasNumpad;
+                        return;
                     } catch (e) {}
                 }
+                root.noteLockKeysXhrFailure();
             };
             xhr.send();
-        } catch (e) {}
+        } catch (e) {
+            root.lockKeysXhrInFlight = false;
+            root.noteLockKeysXhrFailure();
+        }
+    }
+
+    Connections {
+        target: typeof keyboard !== "undefined" ? keyboard : null
+        function onCapsLockChanged() {
+            if (!root.lockKeysXhrSeenData && typeof keyboard.capsLock === "boolean") {
+                root.capsLockOn = keyboard.capsLock;
+            }
+        }
+        function onNumLockChanged() {
+            if (!root.lockKeysXhrSeenData && typeof keyboard.numLock === "boolean") {
+                root.numLockOn = keyboard.numLock;
+            }
+        }
     }
 
     Timer {
         interval: 200
-        running: root.lockKeysUrl.length > 0
+        running: root.lockKeysUrl.length > 0 && !root.lockKeysXhrDisabled
         repeat: true
         onTriggered: root.pollLockKeys()
     }
