@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Ensure QML_XHR_ALLOW_FILE_READ=1 reaches ONLY sddm-greeter-qt6 so the
+# Tinexus SDDM theme can read same-UID lock-keys.json without exposing it
+# to user desktop sessions, browsers, or any other process.
+export QML_XHR_ALLOW_FILE_READ=1
+if [ -x /usr/bin/sddm-greeter-qt6.distrib ]; then
+    exec -a /usr/bin/sddm-greeter-qt6 /usr/bin/sddm-greeter-qt6.distrib "$@"
+fi
+echo "tinexus-greeter-wrapper: /usr/bin/sddm-greeter-qt6.distrib not found" >&2
+exit 1

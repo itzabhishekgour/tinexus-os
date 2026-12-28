@@ -268,8 +268,8 @@ EOF_LD
 cat << 'EOF_POSTINST' > "$CORE_DIR/DEBIAN/postinst"
 #!/bin/sh
 set -e
-if [ "$1" = "configure" ]; then
-    if command -v ldconfig >/dev/null 2>&1; then
+if [ "$1" = "configure" ] || [ "$1" = "triggered" ]; then
+    if [ "$1" = "configure" ] && command -v ldconfig >/dev/null 2>&1; then
         ldconfig
     fi
     if command -v systemd-tmpfiles >/dev/null 2>&1; then
@@ -332,6 +332,19 @@ if [ "$1" = "configure" ]; then
         fi
         ln -sf /usr/lib/tinexus-os-release /etc/os-release
     fi
+    # Ensure QML_XHR_ALLOW_FILE_READ=1 reaches ONLY sddm-greeter-qt6 regardless of
+    # whether SDDM forwards GreeterEnvironment on Wayland (also runs on dpkg trigger
+    # if sddm is installed after tinexus-core).
+    if [ -x /usr/libexec/tinexus/sddm-greeter-qt6-wrapper ] && command -v dpkg-divert >/dev/null 2>&1; then
+        if ! dpkg-divert --list /usr/bin/sddm-greeter-qt6 2>/dev/null | grep -Fq 'to /usr/bin/sddm-greeter-qt6.distrib'; then
+            if [ -e /usr/bin/sddm-greeter-qt6 ] || [ -L /usr/bin/sddm-greeter-qt6 ]; then
+                dpkg-divert --local --rename --divert /usr/bin/sddm-greeter-qt6.distrib --add /usr/bin/sddm-greeter-qt6
+            fi
+        fi
+        if [ -x /usr/bin/sddm-greeter-qt6.distrib ]; then
+            ln -sf /usr/libexec/tinexus/sddm-greeter-qt6-wrapper /usr/bin/sddm-greeter-qt6
+        fi
+    fi
     # Clean up temporary downgrade fallback greeter theme & generated /etc config if present.
     if [ -d /usr/share/sddm/themes/tinexus-legacy-fallback ]; then
         rm -rf /usr/share/sddm/themes/tinexus-legacy-fallback
@@ -370,15 +383,21 @@ cat << 'EOF_POSTRM' > "$CORE_DIR/DEBIAN/postrm"
 set -e
 FIRST_TINEXUS_OS_RELEASE_VER="0.1.0+20261226.652.gbaa5352"
 FIRST_SDDM_PKG_VER="0.1.0+20261226.658"
+LAST_NO_SDDM_WRAPPER_VER="0.1.0+20261228.822.g51d330b"
 restore_os_release=0
+restore_sddm_greeter=0
 preserve_sddm_fallback=0
 case "$1" in
     remove|purge)
         restore_os_release=1
+        restore_sddm_greeter=1
         ;;
     upgrade)
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_TINEXUS_OS_RELEASE_VER"; then
             restore_os_release=1
+        fi
+        if [ -n "${2:-}" ] && dpkg --compare-versions "$2" le "$LAST_NO_SDDM_WRAPPER_VER"; then
+            restore_sddm_greeter=1
         fi
         if [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt "$FIRST_SDDM_PKG_VER"; then
             preserve_sddm_fallback=1
@@ -421,9 +440,21 @@ if [ "$restore_os_release" -eq 1 ]; then
         ln -sf ../usr/lib/os-release /etc/os-release
     fi
 fi
+if [ "$restore_sddm_greeter" -eq 1 ]; then
+    if command -v dpkg-divert >/dev/null 2>&1 \
+       && dpkg-divert --list /usr/bin/sddm-greeter-qt6 2>/dev/null | grep -Fq 'to /usr/bin/sddm-greeter-qt6.distrib'; then
+        rm -f /usr/bin/sddm-greeter-qt6
+        dpkg-divert --local --rename --remove /usr/bin/sddm-greeter-qt6
+    fi
+fi
 exit 0
 EOF_POSTRM
 chmod 0755 "$CORE_DIR/DEBIAN/postrm"
+
+cat << 'EOF_TRIGGERS' > "$CORE_DIR/DEBIAN/triggers"
+interest-noawait /usr/bin/sddm-greeter-qt6
+EOF_TRIGGERS
+chmod 0644 "$CORE_DIR/DEBIAN/triggers"
 
 # Stage Tinexus os-release payload (separate from base-files' /usr/lib/os-release)
 if [ -f "$PROJECT_DIR/data/branding/tinexus-os-release" ]; then
@@ -438,6 +469,11 @@ if [ -f "$PROJECT_DIR/data/sddm/tinexus.conf" ]; then
     mkdir -p "$CORE_DIR/usr/lib/sddm/sddm.conf.d"
     tr -d '\r' < "$PROJECT_DIR/data/sddm/tinexus.conf" > "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
     chmod 0644 "$CORE_DIR/usr/lib/sddm/sddm.conf.d/10-tinexus.conf"
+fi
+if [ -f "$PROJECT_DIR/data/sddm/sddm-greeter-qt6-wrapper" ]; then
+    mkdir -p "$CORE_DIR/usr/libexec/tinexus"
+    tr -d '\r' < "$PROJECT_DIR/data/sddm/sddm-greeter-qt6-wrapper" > "$CORE_DIR/usr/libexec/tinexus/sddm-greeter-qt6-wrapper"
+    chmod 0755 "$CORE_DIR/usr/libexec/tinexus/sddm-greeter-qt6-wrapper"
 fi
 if [ -d "$PROJECT_DIR/data/sddm/theme" ]; then
     mkdir -p "$CORE_DIR/usr/share/sddm/themes/tinexus"
