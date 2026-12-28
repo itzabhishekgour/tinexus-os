@@ -452,15 +452,45 @@ int main(int argc, char* argv[]) {
         return UserAppStore::evaluate_deb_install_protection(p, DebPackageMeta{});
     });
 
-    // J1: tinexus-core refused with 0 InstallFiles(0) calls
+    // J1: tinexus-core refused even if already-installed version matches, with 0 PackageKit calls
+    debBridge.setDebAlreadyInstalledChecker([](const std::string& p, const std::string&, std::string& ver) {
+        if (p == "tinexus-core") { ver = "99.0.0"; return true; }
+        return false;
+    });
     const qsizetype txJ0 = daemon.txs.size();
     debBridge.loadPackage(protDeb);
     pumpEvents(150);
     assert(debBridge.debPlanBlocked());
+    assert(!debBridge.debAlreadyInstalled());
     assert(!debBridge.canInstall());
     debBridge.startInstall();
     pumpEvents(60);
     assert(daemon.txs.size() == txJ0);
+
+    // J1b: Exact same version of a NON-protected app shows neutral "Already installed" (0 PackageKit calls)
+    debBridge.setDebAlreadyInstalledChecker([](const std::string& p, const std::string& debVer, std::string& ver) {
+        if (p == "safe-demo" && debVer == "1.0.0") { ver = "1.0.0"; return true; }
+        return false;
+    });
+    debBridge.loadPackage(safeDeb);
+    pumpEvents(150);
+    assert(debBridge.debAlreadyInstalled());
+    assert(!debBridge.debPlanBlocked());
+    assert(!debBridge.canInstall());
+    assert(daemon.txs.size() == txJ0);
+    // Reset checker so J2-J5 test simulation paths
+    debBridge.setDebAlreadyInstalledChecker([](const std::string&, const std::string&, std::string&) { return false; });
+
+    // J1c: Empty simulation output when NOT already installed MUST still refuse
+    debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {
+        InstallPlanResult r; r.parse_error = true; r.refused = true; r.reason = "empty"; return r;
+    });
+    daemon.nextMode = QStringLiteral("sim_ok");
+    debBridge.loadPackage(safeDeb);
+    pumpEvents(150);
+    assert(!debBridge.debAlreadyInstalled());
+    assert(debBridge.debPlanBlocked());
+    assert(!debBridge.canInstall());
 
     // J2: Conflicts: firefox refused with firefox listed and 0 InstallFiles(0) calls
     debBridge.setDebAptInstallSimulator([](const std::filesystem::path&, const std::string&) {

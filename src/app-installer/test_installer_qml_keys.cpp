@@ -292,6 +292,30 @@ int main(int argc, char* argv[]) {
         assert(QFileInfo::exists(dirPath));
     }
 
-    std::cout << "PASS: test_installer_qml_keys (theme live reload, sections, search+restore, drop validation, Cancel default focus, modal trap, arrows, Tab, Return, Escape, ListView)\n";
+    // 6. .deb confirm states: already installed (Open + Close, no Install), long refusal (Close only, fits in window)
+    {
+        bridge.applyPreviewState(QStringLiteral("deb_already_installed"), true);
+        pumpEvents(40);
+        assert(bridge.debAlreadyInstalled());
+        assert(!bridge.debPlanBlocked());
+        assert(focusedButtonText(win) == QLatin1String("Open"));
+        sendKey(win, Qt::Key_Left);
+        assert(focusedButtonText(win) == QLatin1String("Close"));
+
+        bridge.applyPreviewState(QStringLiteral("deb_refused_long"), true);
+        pumpEvents(40);
+        assert(bridge.debPlanBlocked());
+        assert(bridge.debPlanRemove().size() == 28);
+        assert(focusedButtonText(win) == QLatin1String("Close"));
+        auto* closeItem = win->activeFocusItem();
+        assert(closeItem != nullptr);
+        const QPointF bottomRight = closeItem->mapToScene(QPointF(closeItem->width(), closeItem->height()));
+        assert(bottomRight.y() <= win->height() + 0.5);
+        // Pressing Tab on refusal must NOT find any disabled/hidden Install button
+        sendKey(win, Qt::Key_Tab);
+        assert(focusedButtonText(win) != QLatin1String("Install"));
+    }
+
+    std::cout << "PASS: test_installer_qml_keys (theme live reload, sections, search+restore, drop validation, Cancel default focus, modal trap, arrows, Tab, Return, Escape, ListView, deb states)\n";
     return 0;
 }

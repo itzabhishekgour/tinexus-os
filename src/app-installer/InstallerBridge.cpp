@@ -276,6 +276,9 @@ void InstallerBridge::populateFromPackageInfo(const PackageInfo& info) {
     m_canExtractOnly = (info.kind == PackageKind::TarArchive);
     m_debPlanPending = false;
     m_debPlanBlocked = false;
+    m_debAlreadyInstalled = false;
+    m_debInstalledVersion.clear();
+    m_alreadyInstalledExec.clear();
     m_debPlanInstall.clear();
     m_debPlanUpgrade.clear();
     m_debPlanRemove.clear();
@@ -332,6 +335,9 @@ void InstallerBridge::clearPinnedDeb() {
     m_pinnedDebSha256.clear();
     m_debPlanPending = false;
     m_debPlanBlocked = false;
+    m_debAlreadyInstalled = false;
+    m_debInstalledVersion.clear();
+    m_alreadyInstalledExec.clear();
     m_debPlanInstall.clear();
     m_debPlanUpgrade.clear();
     m_debPlanRemove.clear();
@@ -366,7 +372,7 @@ void InstallerBridge::beginDebInstallPlanCheck() {
     const std::string pkgStd = m_currentInfo.deb_package;
     auto protFn = m_debInstallProtectionChecker;
 
-    // 1. Refuse protected package names/metadata immediately (before running simulators or polkit).
+    // 1. Refuse protected package names/metadata immediately (before already-installed check, simulators, or polkit).
     const ProtectionVerdict pv = protFn ? protFn(pkgStd) : UserAppStore::check_deb_install_protected(pkgStd);
     if (pv.is_protected) {
         InstallPlanResult refused;
@@ -375,6 +381,36 @@ void InstallerBridge::beginDebInstallPlanCheck() {
             ? ("Cannot install protected package '" + pkgStd + "'.")
             : pv.reason;
         applyDebInstallPlan(refused);
+        return;
+    }
+
+    // 2. Compare directly against installed package version (never inferred from empty simulation).
+    std::string installedVer;
+    const bool exactInstalled = m_debAlreadyInstalledChecker
+        ? m_debAlreadyInstalledChecker(pkgStd, m_currentInfo.version, installedVer)
+        : UserAppStore::check_deb_already_installed(pkgStd, m_currentInfo.version, installedVer);
+    if (exactInstalled) {
+        m_debPlanPending = false;
+        m_debPlanBlocked = false;
+        m_debAlreadyInstalled = true;
+        m_debInstalledVersion = QString::fromStdString(installedVer);
+        m_canInstall = false;
+        m_debPlanSummary = QStringLiteral("Version ") + m_debInstalledVersion + QStringLiteral(" is already installed on this computer.");
+        m_alreadyInstalledExec.clear();
+        if (!m_currentInfo.deb_desktop_id.empty()) {
+            const QString deskPath = QStringLiteral("/usr/share/applications/") + QString::fromStdString(m_currentInfo.deb_desktop_id);
+            QFile df(deskPath);
+            if (df.open(QIODevice::ReadOnly)) {
+                const QString body = QString::fromUtf8(df.readAll());
+                for (const QString& ln : body.split(QLatin1Char('\n'))) {
+                    if (ln.trimmed().startsWith(QLatin1String("Exec="))) {
+                        m_alreadyInstalledExec = ln.trimmed().mid(5).trimmed();
+                        break;
+                    }
+                }
+            }
+        }
+        emit packageChanged();
         return;
     }
 
@@ -391,14 +427,15 @@ void InstallerBridge::beginDebInstallPlanCheck() {
     const QString pinnedQ = m_pinnedDebPath;
     auto aptFn = m_debAptInstallSimulator;
     auto pkFn = m_debPkInstallSimulator;
+    auto depProtFn = m_debDepProtectionChecker;
     QPointer<InstallerBridge> self(this);
 
-    auto runPkThenMerge = [self, gen, pkgStd, pinnedQ, protFn, pkFn](InstallPlanResult aptPlan) {
+    auto runPkThenMerge = [self, gen, pkgStd, pinnedQ, protFn, depProtFn, pkFn](InstallPlanResult aptPlan) {
         if (!self || gen != self->m_debPlanGeneration) return;
-        auto finish = [self, gen, pkgStd, aptPlan = std::move(aptPlan), protFn](const InstallPlanResult& pkPlan) {
+        auto finish = [self, gen, pkgStd, aptPlan = std::move(aptPlan), protFn, depProtFn](const InstallPlanResult& pkPlan) {
             if (!self || gen != self->m_debPlanGeneration) return;
             const InstallPlanResult merged =
-                UserAppStore::verify_and_merge_install_plans(pkgStd, aptPlan, pkPlan, protFn);
+                UserAppStore::verify_and_merge_install_plans(pkgStd, aptPlan, pkPlan, protFn, depProtFn);
             self->applyDebInstallPlan(merged);
         };
         if (pkFn) {
@@ -832,6 +869,17 @@ void InstallerBridge::openOtherApp(const QString& desktopId) {
     }
 }
 
+void InstallerBridge::openAlreadyInstalledDeb() {
+    if (m_alreadyInstalledExec.isEmpty()) return;
+    const auto argv = UserAppStore::parse_desktop_exec_argv(m_alreadyInstalledExec.toStdString());
+    if (argv.empty()) return;
+    QStringList args;
+    for (size_t i = 1; i < argv.size(); ++i) {
+        args.append(QString::fromStdString(argv[i]));
+    }
+    QProcess::startDetached(QString::fromStdString(argv.front()), args);
+}
+
 void InstallerBridge::openExtractedFolder() {
     if (m_extractedResultPath.isEmpty()) return;
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_extractedResultPath));
@@ -1154,6 +1202,82 @@ void InstallerBridge::applyPreviewState(const QString& targetState, bool dark) {
         : QStringLiteral("Not enough free disk space to install this app safely.");
     emit packageChanged();
     emit progressChanged();
+    m_debPlanPending = false;
+    m_debPlanBlocked = false;
+    m_debAlreadyInstalled = false;
+    m_debInstalledVersion.clear();
+    m_alreadyInstalledExec.clear();
+    m_debPlanInstall.clear();
+    m_debPlanUpgrade.clear();
+    m_debPlanRemove.clear();
+    m_debPlanDowngrade.clear();
+    m_debPlanSummary.clear();
+
+    if (targetState == QLatin1String("deb_clean_plan")) {
+        m_appName = QStringLiteral("Visual Studio Code");
+        m_appVersion = QStringLiteral("1.151.1-1797643246");
+        m_sourceLabel = QStringLiteral("Local Debian package (.deb)");
+        m_destinationLabel = QStringLiteral("System via PackageKit (admin approval required)");
+        m_sizeLabel = QStringLiteral("956.0 MB");
+        m_packageKind = QStringLiteral("deb");
+        m_warningText = QStringLiteral("Installing a .deb package requires administrator permission (polkit) and runs package maintainer scripts as root.");
+        m_debPlanInstall = {QStringLiteral("code")};
+        m_debPlanUpgrade = {QStringLiteral("libnss3"), QStringLiteral("xdg-utils")};
+        m_debPlanSummary = QStringLiteral("Verified by both apt-get and PackageKit: no packages will be removed or downgraded.");
+        m_canInstall = true;
+        m_canExtractOnly = false;
+        emit packageChanged();
+        setState(QStringLiteral("confirm"));
+        return;
+    }
+    if (targetState == QLatin1String("deb_already_installed")) {
+        m_appName = QStringLiteral("Google Chrome");
+        m_appVersion = QStringLiteral("159.0.8154.112-1");
+        m_sourceLabel = QStringLiteral("Local Debian package (.deb)");
+        m_destinationLabel = QStringLiteral("System via PackageKit");
+        m_sizeLabel = QStringLiteral("381.4 MB");
+        m_packageKind = QStringLiteral("deb");
+        m_debAlreadyInstalled = true;
+        m_debInstalledVersion = QStringLiteral("159.0.8154.112-1");
+        m_alreadyInstalledExec = QStringLiteral("/bin/true");
+        m_debPlanSummary = QStringLiteral("Version 159.0.8154.112-1 is already installed on this computer.");
+        m_canInstall = false;
+        m_canExtractOnly = false;
+        emit packageChanged();
+        setState(QStringLiteral("confirm"));
+        return;
+    }
+    if (targetState == QLatin1String("deb_refused_long")) {
+        m_appName = QStringLiteral("Incompatible Suite");
+        m_appVersion = QStringLiteral("9.0.0");
+        m_sourceLabel = QStringLiteral("Local Debian package (.deb)");
+        m_destinationLabel = QStringLiteral("System via PackageKit");
+        m_sizeLabel = QStringLiteral("120.0 MB");
+        m_packageKind = QStringLiteral("deb");
+        m_debPlanBlocked = true;
+        m_debPlanRemove.clear();
+        for (int i = 1; i <= 28; ++i) {
+            m_debPlanRemove.append(QStringLiteral("desktop-component-%1").arg(i));
+        }
+        m_debPlanDowngrade = {QStringLiteral("firefox"), QStringLiteral("libexample-core")};
+        m_debPlanSummary = QStringLiteral("Refused: installing this package would remove or downgrade existing packages. No override is available.");
+        m_canInstall = false;
+        m_canExtractOnly = false;
+        emit packageChanged();
+        setState(QStringLiteral("confirm"));
+        return;
+    }
+    if (targetState == QLatin1String("empty_file")) {
+        m_packageKind = QStringLiteral("deb");
+        m_canInstall = false;
+        m_canExtractOnly = false;
+        m_candidateExecs.clear();
+        m_errorText = QStringLiteral("This .deb file is empty or incomplete. Please check that the download finished completely.");
+        emit packageChanged();
+        setState(QStringLiteral("not_app"));
+        return;
+    }
+
     if (targetState == QLatin1String("apps")) {
         QVariantMap sample;
         sample[QStringLiteral("appId")] = QStringLiteral("sample-studio");

@@ -1123,6 +1123,14 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
     info.archive_size_bytes = std::filesystem::file_size(path, ec);
     info.kind = detect_kind(path);
 
+    if (info.archive_size_bytes == 0) {
+        info.ok = false;
+        info.error = (info.kind == PackageKind::DebPackage)
+            ? "This .deb file is empty (0 bytes). The download may be incomplete."
+            : "This file is empty (0 bytes). The download may be incomplete.";
+        return info;
+    }
+
     if (info.kind == PackageKind::NotAnApp) {
         info.ok = false;
         info.error = "This file does not appear to be an installable app (.tar.gz, .AppImage, or .deb).";
@@ -1130,6 +1138,18 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
     }
 
     if (info.kind == PackageKind::DebPackage) {
+        // Verify Debian archive magic ("!<arch>\n") before invoking dpkg-deb so
+        // truncated/incomplete downloads get a clear message instead of a generic error.
+        {
+            std::ifstream mf(path, std::ios::binary);
+            char magic[8]{};
+            mf.read(magic, sizeof(magic));
+            if (mf.gcount() < 8 || std::string_view(magic, 8) != "!<arch>\n") {
+                info.ok = false;
+                info.error = "This .deb file is empty or incomplete. Please check that the download finished completely.";
+                return info;
+            }
+        }
         const auto res = run_argv({
             "/usr/bin/dpkg-deb", "-f", path.string(),
             "Package", "Version", "Architecture", "Description", "Maintainer", "Installed-Size"
@@ -1137,7 +1157,9 @@ PackageInfo AppPackageInspector::inspect(const std::filesystem::path& path,
         if (!res.started || res.cancelled || res.exit_code != 0) {
             info.ok = false;
             info.cancelled = res.cancelled;
-            info.error = res.cancelled ? "Reading cancelled." : "Failed to read .deb package metadata.";
+            info.error = res.cancelled
+                ? "Reading cancelled."
+                : "This .deb file is empty or incomplete. Please check that the download finished completely.";
             return info;
         }
         std::istringstream iss(res.stdout_data);

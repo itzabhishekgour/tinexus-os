@@ -70,6 +70,9 @@ class InstallerBridge : public QObject {
     Q_PROPERTY(QStringList debPlanRemove READ debPlanRemove NOTIFY packageChanged)
     Q_PROPERTY(QStringList debPlanDowngrade READ debPlanDowngrade NOTIFY packageChanged)
     Q_PROPERTY(QString debPlanSummary READ debPlanSummary NOTIFY packageChanged)
+    Q_PROPERTY(bool debAlreadyInstalled READ debAlreadyInstalled NOTIFY packageChanged)
+    Q_PROPERTY(QString debInstalledVersion READ debInstalledVersion NOTIFY packageChanged)
+    Q_PROPERTY(bool canOpenAlreadyInstalled READ canOpenAlreadyInstalled NOTIFY packageChanged)
 
 public:
     explicit InstallerBridge(QObject* parent = nullptr);
@@ -130,6 +133,9 @@ public:
     QStringList debPlanRemove() const { return m_debPlanRemove; }
     QStringList debPlanDowngrade() const { return m_debPlanDowngrade; }
     QString debPlanSummary() const { return m_debPlanSummary; }
+    bool debAlreadyInstalled() const { return m_debAlreadyInstalled; }
+    QString debInstalledVersion() const { return m_debInstalledVersion; }
+    bool canOpenAlreadyInstalled() const { return !m_alreadyInstalledExec.isEmpty(); }
 
     Q_INVOKABLE static bool isInstallablePackage(const QString& path);
     Q_INVOKABLE bool handleDroppedUrls(const QList<QUrl>& urls);
@@ -144,6 +150,7 @@ public:
     Q_INVOKABLE void openInstalledApp();
     Q_INVOKABLE void openAppById(const QString& appId);
     Q_INVOKABLE void openOtherApp(const QString& desktopId);
+    Q_INVOKABLE void openAlreadyInstalledDeb();
     Q_INVOKABLE void openExtractedFolder();
     Q_INVOKABLE void requestUninstall(const QString& appId);
     Q_INVOKABLE void requestOtherDebUninstall(const QString& desktopId);
@@ -163,6 +170,12 @@ public:
     }
     void setDebPkInstallSimulator(std::function<void(const QString&, std::function<void(const InstallPlanResult&)>)> fn) {
         m_debPkInstallSimulator = std::move(fn);
+    }
+    void setDebAlreadyInstalledChecker(std::function<bool(const std::string&, const std::string&, std::string&)> fn) {
+        m_debAlreadyInstalledChecker = std::move(fn);
+    }
+    void setDebDepProtectionChecker(std::function<ProtectionVerdict(const std::string&, bool)> fn) {
+        m_debDepProtectionChecker = std::move(fn);
     }
     void setOtherAppsProvider(std::function<std::vector<OtherAppRecord>(const std::vector<InstalledAppRecord>&)> fn) {
         m_otherAppsProvider = std::move(fn);
@@ -252,6 +265,9 @@ private:
     QStringList m_debPlanRemove;
     QStringList m_debPlanDowngrade;
     QString m_debPlanSummary;
+    bool m_debAlreadyInstalled{false};
+    QString m_debInstalledVersion;
+    QString m_alreadyInstalledExec;
     uint64_t m_debPlanGeneration{0};
     std::unique_ptr<QTemporaryDir> m_pinnedDebDir;
     QString m_pinnedDebPath;
@@ -259,6 +275,8 @@ private:
 
     std::function<ProtectionVerdict(const std::string&)> m_debProtectionChecker;
     std::function<ProtectionVerdict(const std::string&)> m_debInstallProtectionChecker;
+    std::function<ProtectionVerdict(const std::string&, bool)> m_debDepProtectionChecker;
+    std::function<bool(const std::string&, const std::string&, std::string&)> m_debAlreadyInstalledChecker;
     std::function<RemovalSimulationResult(const std::string&)> m_debSimulationRunner;
     std::function<InstallPlanResult(const std::filesystem::path&, const std::string&)> m_debAptInstallSimulator;
     std::function<void(const QString&, std::function<void(const InstallPlanResult&)>)> m_debPkInstallSimulator;

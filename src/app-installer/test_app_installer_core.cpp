@@ -757,6 +757,62 @@ void test_deb_install_protection_and_plan_verification() {
     const auto merged_rem = UserAppStore::verify_and_merge_install_plans("safe-demo", ok_apt, pk_rem, mock_prot);
     assert(!merged_rem.ok && merged_rem.refused);
     assert(merged_rem.to_remove == std::vector<std::string>({"firefox"}));
+
+    // Dependency policy: normal deps (xdg-utils, libnss3, libgtk-3-0t64) allowed for both install and upgrade;
+    // Tinexus, essential, and OS core upgrades refused.
+    DebPackageMeta lib_meta;
+    lib_meta.installed = true;
+    lib_meta.status = "install ok installed";
+    lib_meta.priority = "optional";
+    lib_meta.section = "libs";
+
+    DebPackageMeta xdg_meta = lib_meta;
+    xdg_meta.section = "utils";
+
+    assert(!UserAppStore::evaluate_deb_dependency_protection("xdg-utils", xdg_meta, false).is_protected);
+    assert(!UserAppStore::evaluate_deb_dependency_protection("xdg-utils", xdg_meta, true).is_protected);
+    assert(!UserAppStore::evaluate_deb_dependency_protection("libnss3", lib_meta, false).is_protected);
+    assert(!UserAppStore::evaluate_deb_dependency_protection("libnss3", lib_meta, true).is_protected);
+    assert(!UserAppStore::evaluate_deb_dependency_protection("libgtk-3-0t64", lib_meta, true).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("tinexus-core", normal, false).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("tinexus-shell", normal, true).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("my-ess", ess, false).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("systemd", normal, true).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("libc6", lib_meta, true).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("apt", normal, true).is_protected);
+    assert(UserAppStore::evaluate_deb_dependency_protection("sddm", normal, true).is_protected);
+
+    InstallPlanResult dep_apt;
+    dep_apt.ok = true;
+    dep_apt.to_install = {"safe-demo", "xdg-utils"};
+    dep_apt.to_upgrade = {"libnss3"};
+    auto mock_dep_prot = [&](const std::string& p, bool is_upg) -> ProtectionVerdict {
+        const DebPackageMeta& m = (p == "xdg-utils") ? xdg_meta : lib_meta;
+        return UserAppStore::evaluate_deb_dependency_protection(p, m, is_upg);
+    };
+    const auto merged_deps = UserAppStore::verify_and_merge_install_plans("safe-demo", dep_apt, dep_apt, mock_prot, mock_dep_prot);
+    assert(merged_deps.ok && !merged_deps.refused);
+
+    // Empty (0-byte) and truncated .deb files report clear empty/incomplete error message
+    {
+        char dt[] = "/tmp/tnx-empty-deb-XXXXXX";
+        char* dpath = ::mkdtemp(dt);
+        assert(dpath != nullptr);
+        const std::filesystem::path ddir(dpath);
+        const auto zero_deb = ddir / "zero.deb";
+        { std::ofstream z(zero_deb, std::ios::binary); }
+        const auto zi = AppPackageInspector::inspect(zero_deb);
+        assert(!zi.ok);
+        assert(zi.error.find("empty") != std::string::npos);
+
+        const auto trunc_deb = ddir / "truncated.deb";
+        { std::ofstream tr(trunc_deb, std::ios::binary); tr << "!<ar"; }
+        const auto ti = AppPackageInspector::inspect(trunc_deb);
+        assert(!ti.ok);
+        assert(ti.error.find("incomplete") != std::string::npos);
+        std::error_code ec;
+        std::filesystem::remove_all(ddir, ec);
+    }
 }
 
 } // namespace

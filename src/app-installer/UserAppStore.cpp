@@ -1048,8 +1048,8 @@ DebPackageMeta parse_dpkg_meta_line(const std::string& line) {
     while (std::getline(ss, field, '|')) {
         parts.push_back(trim_copy(field));
     }
-    while (parts.size() < 7) parts.emplace_back();
-    // Format: Package|Status|Essential|Protected|Priority|Section|Source
+    while (parts.size() < 8) parts.emplace_back();
+    // Format: Package|Status|Essential|Protected|Priority|Section|Source|Version
     meta.status = parts[1];
     meta.installed = (meta.status.find("installed") != std::string::npos);
     meta.essential = (to_lower_copy(parts[2]) == "yes");
@@ -1057,6 +1057,7 @@ DebPackageMeta parse_dpkg_meta_line(const std::string& line) {
     meta.priority = to_lower_copy(parts[4]);
     meta.section = to_lower_copy(parts[5]);
     meta.source = to_lower_copy(parts[6]);
+    meta.version = parts[7];
     return meta;
 }
 
@@ -1151,7 +1152,7 @@ DebPackageMeta UserAppStore::query_deb_package_meta(const std::string& pkg_name)
     if (!std::filesystem::exists("/usr/bin/dpkg-query", ec)) return meta;
     const auto r = run_argv({
         "/usr/bin/dpkg-query", "-W",
-        "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}\\n",
+        "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}|${Version}\\n",
         pkg_name
     }, nullptr, 64u * 1024u);
     if (!r.started || r.exit_code != 0) return meta;
@@ -1178,6 +1179,74 @@ ProtectionVerdict UserAppStore::evaluate_deb_install_protection(const std::strin
         return {true, "Cannot install protected package '" + pkg_name + "': " + v.reason + ". System updates must use the system updater."};
     }
     return {false, {}};
+}
+
+ProtectionVerdict UserAppStore::evaluate_deb_dependency_protection(const std::string& pkg_name,
+                                                                   const DebPackageMeta& meta,
+                                                                   bool is_upgrade) {
+    const std::string base = to_lower_copy(strip_deb_arch(pkg_name));
+    const std::string src = to_lower_copy(strip_deb_arch(meta.source));
+    if (!valid_deb_package_name(pkg_name)) {
+        return {true, "Invalid dependency package name"};
+    }
+    // Never allow a third-party .deb to install or upgrade Tinexus, essential, or protected packages.
+    if (base == "tinexus" || starts_with_any(base, {"tinexus-"}) ||
+        src == "tinexus" || starts_with_any(src, {"tinexus-"})) {
+        return {true, "Would modify Tinexus platform package '" + pkg_name + "'"};
+    }
+    if (meta.essential) {
+        return {true, "Would modify essential system package '" + pkg_name + "'"};
+    }
+    if (meta.is_protected_flag) {
+        return {true, "Would modify protected system package '" + pkg_name + "'"};
+    }
+    if (!is_upgrade) {
+        // Normal newly-installed dependencies (e.g. xdg-utils, lib* shared libraries) are allowed.
+        return {false, {}};
+    }
+    // For upgrading already-installed dependencies, block critical OS core while allowing
+    // regular shared libraries (Section: libs) and desktop helper tools (e.g. xdg-utils, libgtk*, libqt6*).
+    if (meta.priority == "required") {
+        return {true, "Would upgrade required core system package '" + pkg_name + "'"};
+    }
+    static constexpr const char* kCoreDepExact[] = {
+        "sudo", "bash", "dash", "coreutils", "login", "passwd", "pam", "shadow",
+        "util-linux", "dbus", "polkitd", "pkexec", "packagekit", "apt", "dpkg",
+        "calamares", "sddm", "plymouth", "systemd", "udev"
+    };
+    for (const char* exact : kCoreDepExact) {
+        if (base == exact || src == exact) {
+            return {true, "Would upgrade core OS package '" + pkg_name + "'"};
+        }
+    }
+    if (starts_with_any(base, {
+            "linux-", "grub", "systemd", "udev", "initramfs-", "dracut",
+            "plymouth", "sddm", "wayland", "wlroots", "xwayland",
+            "apt-", "dpkg-", "packagekit", "calamares", "openssh",
+            "polkit", "dbus", "libc6", "libpam"
+        })) {
+        return {true, "Would upgrade core OS package '" + pkg_name + "'"};
+    }
+    return {false, {}};
+}
+
+bool UserAppStore::check_deb_already_installed(const std::string& pkg_name,
+                                               const std::string& deb_version,
+                                               std::string& out_installed_version) {
+    out_installed_version.clear();
+    if (!valid_deb_package_name(pkg_name) || deb_version.empty()) return false;
+    const DebPackageMeta meta = query_deb_package_meta(pkg_name);
+    if (!meta.installed || meta.version.empty()) return false;
+    std::error_code ec;
+    if (!std::filesystem::exists("/usr/bin/dpkg", ec)) return false;
+    const auto r = run_argv({
+        "/usr/bin/dpkg", "--compare-versions", deb_version, "eq", meta.version
+    }, nullptr, 16u * 1024u);
+    if (r.started && r.exit_code == 0) {
+        out_installed_version = meta.version;
+        return true;
+    }
+    return false;
 }
 
 ProtectionVerdict UserAppStore::check_deb_install_protected(const std::string& pkg_name) {
@@ -1351,11 +1420,18 @@ InstallPlanResult UserAppStore::verify_and_merge_install_plans(
     const std::string& target_pkg,
     const InstallPlanResult& apt_plan,
     const InstallPlanResult& pk_plan,
-    const std::function<ProtectionVerdict(const std::string&)>& prot_checker) {
+    const std::function<ProtectionVerdict(const std::string&)>& prot_checker,
+    const std::function<ProtectionVerdict(const std::string&, bool)>& dep_prot_checker) {
     InstallPlanResult out;
     auto check_prot = [&](const std::string& pkg) -> ProtectionVerdict {
         return prot_checker ? prot_checker(pkg) : check_deb_install_protected(pkg);
     };
+    auto check_dep_prot = [&](const std::string& pkg, bool is_upgrade) -> ProtectionVerdict {
+        if (dep_prot_checker) return dep_prot_checker(pkg, is_upgrade);
+        const DebPackageMeta m = query_deb_package_meta(pkg);
+        return evaluate_deb_dependency_protection(pkg, m, is_upgrade);
+    };
+    const std::string target_base = to_lower_copy(strip_deb_arch(target_pkg));
 
     // Merge unique lists for display even when refusing.
     for (const auto& p : apt_plan.to_install) push_unique_pkg(out.to_install, p);
@@ -1410,16 +1486,20 @@ InstallPlanResult UserAppStore::verify_and_merge_install_plans(
         return out;
     }
 
-    // 5. Refuse if ANY package in install/upgrade set is protected (e.g. Tinexus / essential / system).
+    // 5. Refuse if target or ANY dependency violates protection (dependencies allow normal libs/xdg-utils).
     for (const auto& p : out.to_upgrade) {
-        if (const auto pv = check_prot(p); pv.is_protected) {
+        const bool is_target = (to_lower_copy(strip_deb_arch(p)) == target_base);
+        const auto pv = is_target ? check_prot(p) : check_dep_prot(p, true);
+        if (pv.is_protected) {
             out.refused = true;
             out.reason = pv.reason.empty() ? ("Refused: would modify protected package '" + p + "'.") : pv.reason;
             return out;
         }
     }
     for (const auto& p : out.to_install) {
-        if (const auto pv = check_prot(p); pv.is_protected) {
+        const bool is_target = (to_lower_copy(strip_deb_arch(p)) == target_base);
+        const auto pv = is_target ? check_prot(p) : check_dep_prot(p, false);
+        if (pv.is_protected) {
             out.refused = true;
             out.reason = pv.reason.empty() ? ("Refused: would install protected package '" + p + "'.") : pv.reason;
             return out;
@@ -1737,7 +1817,7 @@ std::vector<OtherAppRecord> UserAppStore::list_other_installed_apps(
     } else if (!unique_pkgs.empty() && std::filesystem::exists("/usr/bin/dpkg-query", ec)) {
         std::vector<std::string> args = {
             "/usr/bin/dpkg-query", "-W",
-            "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}\\n"
+            "-f=${Package}|${Status}|${Essential}|${Protected}|${Priority}|${Section}|${Source}|${Version}\\n"
         };
         for (const auto& pkg : unique_pkgs) args.push_back(pkg);
         const auto mr = run_argv(args, nullptr, 512u * 1024u);

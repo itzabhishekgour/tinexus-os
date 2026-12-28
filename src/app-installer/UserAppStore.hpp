@@ -49,6 +49,7 @@ struct DebPackageMeta {
     std::string priority;
     std::string section;
     std::string source;
+    std::string version;
 };
 
 struct ProtectionVerdict {
@@ -137,9 +138,15 @@ public:
     // Protection policy & read-only pre-password removal simulation for .deb apps.
     static ProtectionVerdict evaluate_package_protection(const std::string& pkg_name, const DebPackageMeta& meta);
     static ProtectionVerdict evaluate_deb_install_protection(const std::string& pkg_name, const DebPackageMeta& installed_meta);
+    static ProtectionVerdict evaluate_deb_dependency_protection(const std::string& pkg_name,
+                                                                const DebPackageMeta& meta,
+                                                                bool is_upgrade);
     static DebPackageMeta query_deb_package_meta(const std::string& pkg_name);
     static ProtectionVerdict check_deb_protected(const std::string& pkg_name);
     static ProtectionVerdict check_deb_install_protected(const std::string& pkg_name);
+    static bool check_deb_already_installed(const std::string& pkg_name,
+                                            const std::string& deb_version,
+                                            std::string& out_installed_version);
     static RemovalSimulationResult parse_apt_simulation_output(const std::string& target_pkg,
                                                                int exit_code,
                                                                const std::string& stdout_data,
@@ -157,7 +164,8 @@ public:
         const std::string& target_pkg,
         const InstallPlanResult& apt_plan,
         const InstallPlanResult& pk_plan,
-        const std::function<ProtectionVerdict(const std::string&)>& prot_checker = {});
+        const std::function<ProtectionVerdict(const std::string&)>& prot_checker = {},
+        const std::function<ProtectionVerdict(const std::string&, bool is_upgrade)>& dep_prot_checker = {});
 
     // Parses a Desktop Entry Exec= line into an argv vector (strips %f/%u/etc., never uses /bin/sh).
     static std::vector<std::string> parse_desktop_exec_argv(const std::string& exec_line);

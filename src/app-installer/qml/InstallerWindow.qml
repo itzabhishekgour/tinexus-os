@@ -7,8 +7,15 @@ import "../../common/qml"
 Window {
     id: win
     visible: true
-    width: (typeof bridge !== "undefined" && bridge.state === "apps") ? 640 : 520
-    height: (typeof bridge !== "undefined" && bridge.state === "apps") ? 460 : 420
+    readonly property bool isAppsPage: typeof bridge !== "undefined" && bridge.state === "apps"
+    readonly property bool isConfirmPage: typeof bridge !== "undefined" && bridge.state === "confirm"
+    readonly property int maxWindowHeight: (typeof Screen !== "undefined" && Screen.desktopAvailableHeight > 0)
+                                           ? Math.max(400, Screen.desktopAvailableHeight - 80)
+                                           : 680
+    readonly property int desiredConfirmHeight: Math.min(maxWindowHeight, Math.max(460, confirmBodyColumn.implicitHeight + 190))
+
+    width: isAppsPage ? 640 : 540
+    height: isAppsPage ? Math.min(maxWindowHeight, 520) : (isConfirmPage ? desiredConfirmHeight : 420)
     minimumWidth: 460
     minimumHeight: 360
     color: "transparent"
@@ -231,7 +238,11 @@ Window {
             return;
         }
         if (bridge.state === "confirm") {
-            win.focusFirstValid([confirmInstallBtn, confirmCancelBtn]);
+            if (bridge.packageKind === "deb" && (bridge.debPlanBlocked || bridge.debAlreadyInstalled)) {
+                win.focusFirstValid([confirmOpenBtn, confirmCancelBtn]);
+            } else {
+                win.focusFirstValid([confirmInstallBtn, confirmCancelBtn]);
+            }
         } else if (bridge.state === "not_app") {
             if (bridge.candidateExecs.length > 0) {
                 notAppList.forceActiveFocus();
@@ -760,9 +771,10 @@ Window {
             // ── CONFIRM STATE ─────────────────────────────────────────────
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 14
+                spacing: 12
                 visible: typeof bridge !== "undefined" && bridge.state === "confirm"
 
+                // Header (always pinned at top)
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 14
@@ -799,6 +811,7 @@ Window {
                             Layout.fillWidth: true
                             spacing: 6
                             Text {
+                                visible: typeof bridge === "undefined" || bridge.packageKind !== "deb" || (!bridge.debPlanBlocked && !bridge.debAlreadyInstalled)
                                 text: "Install"
                                 color: win.textSecondary
                                 font.family: "Inter"
@@ -836,13 +849,13 @@ Window {
                                         event.accepted = true;
                                     }
                                     Keys.onReturnPressed: function(event) {
-                                        if (confirmInstallBtn.enabled) {
+                                        if (confirmInstallBtn.visible && confirmInstallBtn.enabled) {
                                             event.accepted = true;
                                             confirmInstallBtn.clicked();
                                         }
                                     }
                                     Keys.onEnterPressed: function(event) {
-                                        if (confirmInstallBtn.enabled) {
+                                        if (confirmInstallBtn.visible && confirmInstallBtn.enabled) {
                                             event.accepted = true;
                                             confirmInstallBtn.clicked();
                                         }
@@ -851,8 +864,13 @@ Window {
                             }
                             Text {
                                 visible: typeof bridge !== "undefined" && bridge.packageKind === "deb"
-                                text: typeof bridge !== "undefined" ? (bridge.appName + "?") : ""
-                                color: win.textPrimary
+                                text: {
+                                    if (typeof bridge === "undefined") return "";
+                                    if (bridge.debAlreadyInstalled) return bridge.appName + " is Already Installed";
+                                    if (bridge.debPlanBlocked) return "Cannot Install " + bridge.appName;
+                                    return bridge.appName + "?";
+                                }
+                                color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textPrimary
                                 font.family: "Inter"
                                 font.pixelSize: 17
                                 font.weight: Font.DemiBold
@@ -877,6 +895,21 @@ Window {
                         }
                     }
                 }
+
+                // Scrollable middle content so long plans/refusal lists never push buttons off-screen
+                Flickable {
+                    id: confirmScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: confirmBodyColumn.implicitHeight + 4
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    ColumnLayout {
+                        id: confirmBodyColumn
+                        width: confirmScroll.width
+                        spacing: 12
 
                 // Icon selector strip for archives / AppImages (allows picking a detected candidate or custom PNG/SVG)
                 RowLayout {
@@ -958,7 +991,7 @@ Window {
                     }
                 }
 
-                // Full .deb install plan (computed before polkit prompt; no override button)
+                // Full .deb install plan or neutral Already Installed banner (no override button)
                 Rectangle {
                     Layout.fillWidth: true
                     visible: typeof bridge !== "undefined" && bridge.packageKind === "deb"
@@ -975,8 +1008,13 @@ Window {
                         spacing: 4
 
                         Text {
-                            text: (typeof bridge !== "undefined" && bridge.debPlanPending) ? "Checking install plan…"
-                                  : ((typeof bridge !== "undefined" && bridge.debPlanBlocked) ? "Install Refused" : "Verified Install Plan")
+                            text: {
+                                if (typeof bridge === "undefined") return "";
+                                if (bridge.debAlreadyInstalled) return "Already Installed";
+                                if (bridge.debPlanPending) return "Checking install plan…";
+                                if (bridge.debPlanBlocked) return "Install Refused";
+                                return "Verified Install Plan";
+                            }
                             color: (typeof bridge !== "undefined" && bridge.debPlanBlocked) ? win.dangerColor : win.textPrimary
                             font.family: "Inter"
                             font.pixelSize: 12
@@ -1034,7 +1072,7 @@ Window {
                     border.color: (typeof bridge !== "undefined" && !bridge.canInstall && bridge.packageKind === "deb") ? win.dangerColor : win.warnBorder
                     border.width: 1
                     implicitHeight: warnLabel.implicitHeight + 18
-                    visible: typeof bridge === "undefined" || bridge.packageKind !== "deb" || !bridge.debPlanBlocked
+                    visible: typeof bridge === "undefined" || bridge.packageKind !== "deb" || (!bridge.debPlanBlocked && !bridge.debAlreadyInstalled)
 
                     Text {
                         id: warnLabel
@@ -1047,9 +1085,10 @@ Window {
                         font.pixelSize: 12
                     }
                 }
+                    }
+                }
 
-                Item { Layout.fillHeight: true }
-
+                // Always-visible pinned bottom buttons
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
@@ -1058,22 +1097,32 @@ Window {
                         id: confirmExtractBtn
                         visible: typeof bridge !== "undefined" && bridge.canExtractOnly
                         text: "Extract Only"
-                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmOpenBtn, confirmInstallBtn]
                         onClicked: bridge.startExtractOnly()
                     }
                     Item { Layout.fillWidth: true }
                     ActionBtn {
                         id: confirmCancelBtn
-                        text: "Cancel"
-                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
+                        text: (typeof bridge !== "undefined" && bridge.packageKind === "deb" && (bridge.debPlanBlocked || bridge.debAlreadyInstalled))
+                              ? "Close" : "Cancel"
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmOpenBtn, confirmInstallBtn]
                         onClicked: win.close()
+                    }
+                    ActionBtn {
+                        id: confirmOpenBtn
+                        variant: "primary"
+                        visible: typeof bridge !== "undefined" && bridge.packageKind === "deb" && bridge.debAlreadyInstalled && bridge.canOpenAlreadyInstalled
+                        text: "Open"
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmOpenBtn, confirmInstallBtn]
+                        onClicked: bridge.openAlreadyInstalledDeb()
                     }
                     ActionBtn {
                         id: confirmInstallBtn
                         variant: "primary"
+                        visible: typeof bridge === "undefined" || bridge.packageKind !== "deb" || (!bridge.debPlanBlocked && !bridge.debAlreadyInstalled)
                         text: "Install"
                         enabled: typeof bridge !== "undefined" && bridge.canInstall
-                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmInstallBtn]
+                        navGroup: [confirmExtractBtn, confirmCancelBtn, confirmOpenBtn, confirmInstallBtn]
                         onClicked: bridge.startInstall()
                     }
                 }
