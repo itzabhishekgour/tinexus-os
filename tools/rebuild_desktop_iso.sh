@@ -863,7 +863,6 @@ EOF_NM_MANAGED
         systemctl enable power-profiles-daemon.service 2>/dev/null || true
         systemctl enable tinexus-session.target 2>/dev/null || true
         systemctl enable tinexus-session-prep.service 2>/dev/null || true
-        systemctl enable tinexus-splash.service 2>/dev/null || true
         systemctl enable tinexus-hardware-env.service 2>/dev/null || true
         systemctl enable seatd.service 2>/dev/null || true
         systemctl enable tinexus-comp.service 2>/dev/null || true

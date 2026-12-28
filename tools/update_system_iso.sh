@@ -517,12 +517,6 @@ if [ -d "$PROJECT_DIR"/data/plymouth/themes/tinexus ]; then
     chroot /mnt/rootfs update-alternatives --set default.plymouth \
         /usr/share/plymouth/themes/tinexus/tinexus.plymouth 2>/dev/null || true
 fi
-if [ -f "$PROJECT_DIR"/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf ]; then
-    mkdir -p /mnt/rootfs/usr/lib/systemd/system/plymouth-start.service.d
-    tr -d '\r' < "$PROJECT_DIR"/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf \
-        > /mnt/rootfs/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf
-    chmod 0644 /mnt/rootfs/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf
-fi
 chroot /mnt/rootfs systemctl enable plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service 2>/dev/null || true
 chroot /mnt/rootfs /usr/bin/update-desktop-database /usr/share/applications 2>/dev/null || true
 if [ -f "$PROJECT_DIR"/data/sysctl/99-tinexus-userns.conf ]; then

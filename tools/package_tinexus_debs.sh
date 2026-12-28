@@ -531,17 +531,12 @@ if [ -f "$PROJECT_DIR/assets/portals/tinexus-portals.conf" ]; then
     chmod 0644 "$COMP_DIR/usr/share/xdg-desktop-portal/tinexus-portals.conf"
 fi
 
-# Stage Tinexus Plymouth shutdown/restart theme + boot-ownership drop-in
+# Stage Tinexus Plymouth boot/shutdown/restart theme (Plymouth owns boot & shutdown
+# on installed systems; tinexus-splash stays available for live ISO initramfs).
 if [ -d "$PROJECT_DIR/data/plymouth/themes/tinexus" ]; then
     mkdir -p "$COMP_DIR/usr/share/plymouth/themes/tinexus"
     cp -L "$PROJECT_DIR/data/plymouth/themes/tinexus/"* "$COMP_DIR/usr/share/plymouth/themes/tinexus/"
     chmod 0644 "$COMP_DIR/usr/share/plymouth/themes/tinexus/"*
-fi
-if [ -f "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" ]; then
-    mkdir -p "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d"
-    cp -L "$PROJECT_DIR/data/systemd/plymouth-start.service.d/10-tinexus-boot-owner.conf" \
-        "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
-    chmod 0644 "$COMP_DIR/usr/lib/systemd/system/plymouth-start.service.d/10-tinexus-boot-owner.conf"
 fi
 
 cat << 'EOF' > "$COMP_DIR/etc/udev/rules.d/72-tinexus-seat.rules"
