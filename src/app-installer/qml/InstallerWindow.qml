@@ -44,6 +44,27 @@ Window {
     property bool installedSectionExpanded: true
     property bool systemSectionExpanded: false
 
+    // Live search across both sections without mutating saved collapsed/expanded state.
+    property string searchQuery: ""
+    readonly property bool searchActive: searchQuery.trim().length > 0
+
+    function filterAppList(items, query) {
+        var q = String(query || "").trim().toLowerCase();
+        if (q.length === 0) return items;
+        var res = [];
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i];
+            var hay = ((it.name || "") + " " + (it.subtitle || "") + " " + (it.badge || "") + " " + (it.kind || "")).toLowerCase();
+            if (hay.indexOf(q) >= 0) res.push(it);
+        }
+        return res;
+    }
+
+    readonly property var filteredInstalledItems: win.filterAppList(win.installedSectionItems, win.searchQuery)
+    readonly property var filteredSystemItems: win.filterAppList(win.systemSectionItems, win.searchQuery)
+    readonly property bool effectiveInstalledExpanded: win.searchActive ? (win.filteredInstalledItems.length > 0) : win.installedSectionExpanded
+    readonly property bool effectiveSystemExpanded: win.searchActive ? (win.filteredSystemItems.length > 0) : win.systemSectionExpanded
+
     readonly property var installedSectionItems: {
         var out = [];
         if (typeof bridge === "undefined") return out;
@@ -320,7 +341,8 @@ Window {
                 var btns = win.collectAppsFocusableButtons();
                 var idx = btns.indexOf(ab);
                 if (idx <= 0) {
-                    installFileBtn.forceActiveFocus();
+                    if (searchInput.visible) searchInput.forceActiveFocus();
+                    else installFileBtn.forceActiveFocus();
                 } else {
                     btns[Math.max(0, idx - 1)].forceActiveFocus();
                 }
@@ -342,8 +364,12 @@ Window {
                 }
                 event.accepted = true;
             } else if (ab === installFileBtn) {
-                var listBtns = win.collectAppsFocusableButtons();
-                if (listBtns.length > 0) listBtns[0].forceActiveFocus();
+                if (searchInput.visible) {
+                    searchInput.forceActiveFocus();
+                } else {
+                    var listBtns = win.collectAppsFocusableButtons();
+                    if (listBtns.length > 0) listBtns[0].forceActiveFocus();
+                }
                 event.accepted = true;
             }
         }
@@ -410,8 +436,12 @@ Window {
         Keys.onUpPressed: function(event) {
             var btns = win.collectAppsFocusableButtons();
             var idx = btns.indexOf(sh);
-            if (idx <= 0) installFileBtn.forceActiveFocus();
-            else btns[idx - 1].forceActiveFocus();
+            if (idx <= 0) {
+                if (searchInput.visible) searchInput.forceActiveFocus();
+                else installFileBtn.forceActiveFocus();
+            } else {
+                btns[idx - 1].forceActiveFocus();
+            }
             event.accepted = true;
         }
         Keys.onDownPressed: function(event) {
@@ -648,6 +678,12 @@ Window {
         cornerRadius: 12
 
         Shortcut {
+            sequence: "Ctrl+F"
+            enabled: !win.fileChooserOpen && !uninstallModal.visible && typeof bridge !== "undefined" && bridge.state === "apps"
+            onActivated: searchInput.forceActiveFocus()
+        }
+
+        Shortcut {
             sequence: "Escape"
             enabled: !win.fileChooserOpen
             onActivated: {
@@ -655,6 +691,9 @@ Window {
                     bridge.cancelUninstallConfirm();
                 } else if (typeof bridge !== "undefined" && bridge.state === "progress") {
                     if (bridge.canCancelOperation) bridge.cancelOperation();
+                } else if (typeof bridge !== "undefined" && bridge.state === "apps" && win.searchActive) {
+                    searchInput.text = "";
+                    win.searchQuery = "";
                 } else {
                     win.close();
                 }
@@ -1349,6 +1388,91 @@ Window {
                     }
                 }
 
+                // Search bar (filters both Installed Apps and System & Built-in; restores collapsed state on clear)
+                Rectangle {
+                    id: searchBarBox
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    radius: 8
+                    color: win.pal.inputBg
+                    border.color: searchInput.activeFocus ? win.accentColor : win.pal.inputBorder
+                    border.width: searchInput.activeFocus ? 2 : 1
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 8
+                        spacing: 6
+
+                        Text {
+                            text: "⌕"
+                            color: win.textSecondary
+                            font.pixelSize: 15
+                        }
+
+                        TextInput {
+                            id: searchInput
+                            Layout.fillWidth: true
+                            verticalAlignment: TextInput.AlignVCenter
+                            activeFocusOnTab: true
+                            clip: true
+                            color: win.textPrimary
+                            selectionColor: win.accentColor
+                            selectedTextColor: win.accentBtnText
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            onTextChanged: win.searchQuery = text
+
+                            Keys.onUpPressed: function(event) {
+                                installFileBtn.forceActiveFocus();
+                                event.accepted = true;
+                            }
+                            Keys.onDownPressed: function(event) {
+                                var listBtns = win.collectAppsFocusableButtons();
+                                if (listBtns.length > 0) listBtns[0].forceActiveFocus();
+                                event.accepted = true;
+                            }
+
+                            Text {
+                                anchors.fill: parent
+                                verticalAlignment: Text.AlignVCenter
+                                visible: searchInput.text.length === 0
+                                text: "Search installed and system apps… (Ctrl+F)"
+                                color: win.textSecondary
+                                font.family: "Inter"
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Rectangle {
+                            id: clearSearchBtn
+                            visible: win.searchActive
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+                            radius: 10
+                            color: clearSearchMouse.containsMouse ? win.btnHoverBg : "transparent"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "×"
+                                color: win.textSecondary
+                                font.pixelSize: 14
+                            }
+                            MouseArea {
+                                id: clearSearchMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    searchInput.text = "";
+                                    win.searchQuery = "";
+                                    searchInput.forceActiveFocus();
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Flickable {
                     id: appsScroll
                     Layout.fillWidth: true
@@ -1367,22 +1491,25 @@ Window {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
+                            visible: !win.searchActive || win.filteredInstalledItems.length > 0
 
                             SectionHeader {
                                 id: installedHeader
                                 title: "Installed Apps"
-                                count: win.installedSectionItems.length
-                                expanded: win.installedSectionExpanded
-                                onToggled: win.installedSectionExpanded = !win.installedSectionExpanded
+                                count: win.filteredInstalledItems.length
+                                expanded: win.effectiveInstalledExpanded
+                                onToggled: {
+                                    if (!win.searchActive) win.installedSectionExpanded = !win.installedSectionExpanded;
+                                }
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                visible: win.installedSectionExpanded
+                                visible: win.effectiveInstalledExpanded
 
                                 Repeater {
-                                    model: win.installedSectionItems
+                                    model: win.filteredInstalledItems
                                     delegate: AppRow {}
                                 }
 
@@ -1393,7 +1520,7 @@ Window {
                                     color: win.cardBg
                                     border.color: win.borderColor
                                     border.width: 1
-                                    visible: win.installedSectionItems.length === 0
+                                    visible: !win.searchActive && win.filteredInstalledItems.length === 0
 
                                     Text {
                                         anchors.centerIn: parent
@@ -1412,34 +1539,55 @@ Window {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
+                            visible: !win.searchActive || win.filteredSystemItems.length > 0
 
                             SectionHeader {
                                 id: systemHeader
                                 title: "System & Built-in"
-                                count: win.systemSectionItems.length
-                                expanded: win.systemSectionExpanded
-                                onToggled: win.systemSectionExpanded = !win.systemSectionExpanded
+                                count: win.filteredSystemItems.length
+                                expanded: win.effectiveSystemExpanded
+                                onToggled: {
+                                    if (!win.searchActive) win.systemSectionExpanded = !win.systemSectionExpanded;
+                                }
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                visible: win.systemSectionExpanded
+                                visible: win.effectiveSystemExpanded
 
                                 Repeater {
-                                    model: win.systemSectionItems
+                                    model: win.filteredSystemItems
                                     delegate: AppRow {}
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
                                     Layout.topMargin: 6
-                                    visible: win.systemSectionItems.length === 0
+                                    visible: !win.searchActive && win.filteredSystemItems.length === 0
                                     text: "No system or built-in apps found."
                                     color: win.textSecondary
                                     horizontalAlignment: Text.AlignHCenter
                                     font.pixelSize: 11
                                 }
+                            }
+                        }
+
+                        // Empty search state across both sections
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 68
+                            radius: 10
+                            color: win.cardBg
+                            border.color: win.borderColor
+                            border.width: 1
+                            visible: win.searchActive && win.filteredInstalledItems.length === 0 && win.filteredSystemItems.length === 0
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "No apps match \"" + win.searchQuery.trim() + "\"."
+                                color: win.textSecondary
+                                font.pixelSize: 12
                             }
                         }
                     }

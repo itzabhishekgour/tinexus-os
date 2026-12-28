@@ -156,7 +156,8 @@ int main(int argc, char* argv[]) {
     assert(win->property("installedSectionItems").toList().size() == 2); // Safe App + Manual Tool
     assert(win->property("systemSectionItems").toList().size() == 1);    // Files (protected)
 
-    // Down arrow moves to Installed Apps header; Space collapses it and restores it
+    // Down arrow moves from Install File… -> search box -> Installed Apps header; Space collapses and restores it
+    sendKey(win, Qt::Key_Down);
     sendKey(win, Qt::Key_Down);
     assert(win->activeFocusItem() != nullptr);
     assert(win->activeFocusItem()->property("title").toString() == QLatin1String("Installed Apps"));
@@ -169,7 +170,7 @@ int main(int argc, char* argv[]) {
     assert(win->property("systemSectionExpanded").toBool() == true);
     sendKey(win, Qt::Key_Space);
     assert(win->property("systemSectionExpanded").toBool() == false);
-    // Up back to Installed Apps, expand it, then Down to first row button, Up twice back to Install File…
+    // Up back to Installed Apps, expand it, then Down to first row button, Up through search back to Install File…
     sendKey(win, Qt::Key_Up);
     sendKey(win, Qt::Key_Return);
     assert(win->property("installedSectionExpanded").toBool() == true);
@@ -178,7 +179,22 @@ int main(int argc, char* argv[]) {
     assert(firstRowBtn == QLatin1String("Open") || firstRowBtn == QLatin1String("Uninstall"));
     sendKey(win, Qt::Key_Up);
     sendKey(win, Qt::Key_Up);
+    sendKey(win, Qt::Key_Up);
     assert(focusedButtonText(win) == QStringLiteral("Install File…"));
+
+    // 1b. Search across both sections + auto-expand + restore collapsed state when cleared
+    assert(win->property("systemSectionExpanded").toBool() == false);
+    win->setProperty("searchQuery", QStringLiteral("files"));
+    pumpEvents(25);
+    assert(win->property("filteredInstalledItems").toList().isEmpty());
+    assert(win->property("filteredSystemItems").toList().size() == 1);
+    assert(win->property("effectiveSystemExpanded").toBool() == true);
+    // Clear via Escape restores System & Built-in to collapsed without closing window
+    sendKey(win, Qt::Key_Escape);
+    assert(win->property("searchActive").toBool() == false);
+    assert(win->property("systemSectionExpanded").toBool() == false);
+    assert(win->property("effectiveSystemExpanded").toBool() == false);
+    assert(win->isVisible());
 
     // 2. Open uninstall modal for a removable Other .deb app -> focus MUST start on Cancel
     bridge.requestOtherDebUninstall(QStringLiteral("safe-app.desktop"));
