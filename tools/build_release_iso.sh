@@ -1390,7 +1390,7 @@ build_initramfs() {
 
     local bb_bin="$(command -v busybox || command -v sh || echo /bin/sh)"
     cp -L "$bb_bin" "$init_staging/bin/busybox"
-    for cmd in sh cat ls mkdir mount umount mdev switch_root sleep chroot grep dmesg clear head tail uname df; do 
+    for cmd in sh cat ls mkdir rmdir mount umount mdev switch_root sleep usleep chroot grep dmesg clear head tail uname df seq basename dirname sed awk ln rm cp mv chmod chown tr cut wc find readlink stat touch lsmod insmod kill ps sync poweroff reboot losetup sort uniq setsid cttyhack; do
         ln -sf busybox "$init_staging/bin/$cmd" || true
     done
 
