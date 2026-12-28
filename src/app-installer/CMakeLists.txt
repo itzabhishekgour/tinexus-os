@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+cmake_minimum_required(VERSION 3.28)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+
+find_package(Qt6 REQUIRED COMPONENTS
+    Core
+    DBus
+    Gui
+    Qml
+    Quick
+)
+
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTOUIC OFF)
+set(CMAKE_AUTORCC OFF)
+
+add_library(tinexus_app_installer_core STATIC
+    SafeArchiveExtractor.cpp
+    SafeArchiveExtractor.hpp
+    AppPackageInspector.cpp
+    AppPackageInspector.hpp
+    UserAppStore.cpp
+    UserAppStore.hpp
+    DebVersionGate.hpp
+    SubprocessHelper.hpp
+)
+
+target_include_directories(tinexus_app_installer_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+
+target_link_libraries(tinexus_app_installer_core PUBLIC
+    PkgConfig::LIBARCHIVE
+    tinexus_warnings
+)
+
+add_executable(tinexus-app-installer
+    main.cpp
+    InstallerBridge.cpp
+    InstallerBridge.hpp
+    PackageKitClient.cpp
+    PackageKitClient.hpp
+)
+
+target_include_directories(tinexus-app-installer PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/src/common/include
+)
+
+target_link_libraries(tinexus-app-installer PRIVATE
+    tinexus_app_installer_core
+    tinexus_common
+    tinexus_warnings
+    Qt6::Core
+    Qt6::DBus
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+)
+
+set_target_properties(tinexus-app-installer PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_custom_command(TARGET tinexus-app-installer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/qml/app-installer"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/common/qml"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/qml/InstallerWindow.qml"
+        "${CMAKE_BINARY_DIR}/bin/qml/app-installer/InstallerWindow.qml"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/src/common/qml/WindowControls.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/Theme.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/JellyFluid.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/RoundedWindowFrame.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/WindowResizeEdges.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/BaseModal.qml"
+        "${CMAKE_SOURCE_DIR}/src/common/qml/qmldir"
+        "${CMAKE_BINARY_DIR}/bin/common/qml/"
+)
+
+install(TARGETS tinexus-app-installer RUNTIME DESTINATION bin)
+install(FILES qml/InstallerWindow.qml DESTINATION share/tinexus/app-installer/qml)
+
+add_executable(unit_test_app_installer_core
+    test_app_installer_core.cpp
+)
+
+target_link_libraries(unit_test_app_installer_core PRIVATE
+    tinexus_app_installer_core
+    tinexus_warnings
+)
+
+set_target_properties(unit_test_app_installer_core PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_test(NAME unit_test_app_installer_core COMMAND unit_test_app_installer_core)

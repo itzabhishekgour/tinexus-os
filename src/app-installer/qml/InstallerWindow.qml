@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import "../../common/qml"
+
+Window {
+    id: win
+    visible: true
+    width: (typeof bridge !== "undefined" && bridge.state === "apps") ? 640 : 520
+    height: (typeof bridge !== "undefined" && bridge.state === "apps") ? 460 : 420
+    minimumWidth: 460
+    minimumHeight: 360
+    color: "transparent"
+    flags: Qt.Window | Qt.FramelessWindowHint
+    title: (typeof bridge !== "undefined" && bridge.state === "apps") ? "Applications" : "App Installer"
+
+    readonly property bool dark: typeof bridge !== "undefined" ? bridge.darkMode : true
+    readonly property color bgSurface: dark ? "#1C1C1E" : "#F6F6F4"
+    readonly property color cardBg: dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.035)
+    readonly property color borderColor: dark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(0, 0, 0, 0.10)
+    readonly property color textPrimary: dark ? "#F4F2ED" : "#1B1B1D"
+    readonly property color textSecondary: dark ? "#A5A7AE" : "#5B5D66"
+    readonly property color accentColor: typeof bridge !== "undefined" ? bridge.accentColor : "#4E88EB"
+    readonly property color accentBtnText: typeof bridge !== "undefined" ? bridge.accentBtnText : "#FFFFFF"
+    readonly property color warnBg: dark ? Qt.rgba(0.96, 0.62, 0.04, 0.14) : Qt.rgba(0.96, 0.62, 0.04, 0.12)
+    readonly property color warnBorder: dark ? Qt.rgba(0.98, 0.75, 0.14, 0.45) : Qt.rgba(0.85, 0.47, 0.02, 0.35)
+    readonly property color warnText: dark ? "#FCD34D" : "#92400E"
+    readonly property color dangerBg: dark ? Qt.rgba(0.94, 0.27, 0.27, 0.16) : Qt.rgba(0.94, 0.27, 0.27, 0.10)
+    readonly property color dangerColor: dark ? "#F87171" : "#DC2626"
+    readonly property color okColor: dark ? "#34D399" : "#059669"
+
+    FileDialog {
+        id: openPkgDialog
+        title: "Choose App Package"
+        nameFilters: ["App Packages (*.tar.gz *.tgz *.tar.xz *.tar.bz2 *.tar.zst *.AppImage *.deb)", "All files (*)"]
+        onAccepted: {
+            if (typeof bridge !== "undefined") bridge.loadPackage(selectedFile.toString());
+        }
+    }
+
+    RoundedWindowFrame {
+        id: frame
+        anchors.fill: parent
+        fillColor: win.bgSurface
+        borderColor: win.borderColor
+        cornerRadius: 12
+
+        // Title bar
+        Item {
+            id: titleBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 44
+
+            DragHandler {
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                onActiveChanged: {
+                    if (active) win.startSystemMove();
+                }
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                text: (typeof bridge !== "undefined" && bridge.state === "apps") ? "Applications" : "App Installer"
+                color: win.textPrimary
+                font.family: "Inter"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+
+            WindowControls {
+                anchors.right: parent.right
+                anchors.rightMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                targetWindow: win
+                showMaximize: false
+                showMinimize: true
+                isDark: win.dark
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: win.borderColor
+            }
+        }
+
+        // Main content area
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: titleBar.bottom
+            anchors.bottom: parent.bottom
+            anchors.margins: 20
+
+            // ── CONFIRM STATE ─────────────────────────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 14
+                visible: typeof bridge !== "undefined" && bridge.state === "confirm"
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 14
+
+                    Rectangle {
+                        width: 58; height: 58; radius: 14
+                        color: win.cardBg
+                        border.color: win.borderColor
+                        border.width: 1
+
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            source: typeof bridge !== "undefined" ? bridge.iconSource : ""
+                            fillMode: Image.PreserveAspectFit
+                            visible: source.toString().length > 0
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            visible: typeof bridge === "undefined" || bridge.iconSource.length === 0
+                            text: (typeof bridge !== "undefined" && bridge.packageKind === "deb") ? "DEB"
+                                  : ((typeof bridge !== "undefined" && bridge.packageKind === "appimage") ? "APP" : "TAR")
+                            color: win.accentColor
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: typeof bridge !== "undefined" ? ("Install " + bridge.appName + "?") : ""
+                            color: win.textPrimary
+                            font.family: "Inter"
+                            font.pixelSize: 18
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: typeof bridge !== "undefined" ? bridge.sourceLabel : ""
+                            color: win.textSecondary
+                            font.family: "Inter"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    radius: 10
+                    color: win.cardBg
+                    border.color: win.borderColor
+                    border.width: 1
+                    implicitHeight: metaGrid.implicitHeight + 20
+
+                    GridLayout {
+                        id: metaGrid
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        columns: 2
+                        columnSpacing: 16
+                        rowSpacing: 6
+
+                        Text { text: "Size"; color: win.textSecondary; font.pixelSize: 12 }
+                        Text { text: typeof bridge !== "undefined" ? bridge.sizeLabel : ""; color: win.textPrimary; font.pixelSize: 12; font.weight: Font.Medium }
+
+                        Text { text: "Location"; color: win.textSecondary; font.pixelSize: 12 }
+                        Text { text: typeof bridge !== "undefined" ? bridge.destinationLabel : ""; color: win.textPrimary; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+
+                        Text {
+                            visible: typeof bridge !== "undefined" && bridge.appVersion.length > 0
+                            text: "Version"; color: win.textSecondary; font.pixelSize: 12
+                        }
+                        Text {
+                            visible: typeof bridge !== "undefined" && bridge.appVersion.length > 0
+                            text: typeof bridge !== "undefined" ? bridge.appVersion : ""
+                            color: win.textPrimary; font.pixelSize: 12
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    radius: 9
+                    color: (typeof bridge !== "undefined" && !bridge.canInstall && bridge.packageKind === "deb") ? win.dangerBg : win.warnBg
+                    border.color: (typeof bridge !== "undefined" && !bridge.canInstall && bridge.packageKind === "deb") ? win.dangerColor : win.warnBorder
+                    border.width: 1
+                    implicitHeight: warnLabel.implicitHeight + 18
+
+                    Text {
+                        id: warnLabel
+                        anchors.fill: parent
+                        anchors.margins: 9
+                        wrapMode: Text.WordWrap
+                        text: typeof bridge !== "undefined" ? bridge.warningText : ""
+                        color: (typeof bridge !== "undefined" && !bridge.canInstall && bridge.packageKind === "deb") ? win.dangerColor : win.warnText
+                        font.family: "Inter"
+                        font.pixelSize: 12
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Button {
+                        visible: typeof bridge !== "undefined" && bridge.canExtractOnly
+                        text: "Extract Only"
+                        onClicked: bridge.startExtractOnly()
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        text: "Cancel"
+                        onClicked: win.close()
+                    }
+                    Rectangle {
+                        implicitWidth: 108; implicitHeight: 34; radius: 8
+                        opacity: (typeof bridge !== "undefined" && bridge.canInstall) ? 1.0 : 0.45
+                        color: installBtnMouse.pressed ? Qt.darker(win.accentColor, 1.12) : win.accentColor
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Install"
+                            color: win.accentBtnText
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            id: installBtnMouse
+                            anchors.fill: parent
+                            enabled: typeof bridge !== "undefined" && bridge.canInstall
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: bridge.startInstall()
+                        }
+                    }
+                }
+            }
+
+            // ── NOT AN APP / PICK PROGRAM STATE ──────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 12
+                visible: typeof bridge !== "undefined" && bridge.state === "not_app"
+
+                Text {
+                    text: (typeof bridge !== "undefined" && bridge.canExtractOnly) ? "Choose a Program to Launch" : "Not an Installable App"
+                    color: win.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: typeof bridge !== "undefined" ? bridge.errorText : ""
+                    color: win.textSecondary
+                    font.pixelSize: 12
+                }
+
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    visible: typeof bridge !== "undefined" && bridge.candidateExecs.length > 0
+                    model: typeof bridge !== "undefined" ? bridge.candidateExecs : []
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: 34
+                        radius: 7
+                        readonly property bool sel: typeof bridge !== "undefined" && bridge.selectedExec === modelData
+                        color: sel ? Qt.rgba(win.accentColor.r, win.accentColor.g, win.accentColor.b, 0.22) : win.cardBg
+                        border.color: sel ? win.accentColor : "transparent"
+                        border.width: 1
+                        Text {
+                            anchors.left: parent.left; anchors.leftMargin: 10
+                            anchors.right: parent.right; anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData
+                            color: win.textPrimary
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: if (typeof bridge !== "undefined") bridge.selectedExec = modelData
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillHeight: true
+                    visible: typeof bridge === "undefined" || bridge.candidateExecs.length === 0
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Button {
+                        visible: typeof bridge !== "undefined" && bridge.canExtractOnly
+                        text: "Extract Only"
+                        onClicked: bridge.startExtractOnly()
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button { text: "Close"; onClicked: win.close() }
+                    Button {
+                        visible: typeof bridge !== "undefined" && bridge.candidateExecs.length > 0
+                        enabled: typeof bridge !== "undefined" && bridge.selectedExec.length > 0
+                        text: "Install Selected"
+                        onClicked: bridge.startInstall()
+                    }
+                }
+            }
+
+            // ── PROGRESS STATE ───────────────────────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 16
+                visible: typeof bridge !== "undefined" && bridge.state === "progress"
+
+                Item { Layout.fillHeight: true }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: typeof bridge !== "undefined" ? ("Installing " + bridge.appName + "...") : "Installing..."
+                    color: win.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
+                }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 24
+                    Layout.rightMargin: 24
+                    indeterminate: typeof bridge !== "undefined" ? bridge.progressIndeterminate : false
+                    value: typeof bridge !== "undefined" ? bridge.progressValue : 0
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideMiddle
+                    text: typeof bridge !== "undefined" ? bridge.statusText : ""
+                    color: win.textSecondary
+                    font.pixelSize: 12
+                }
+                Item { Layout.fillHeight: true }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    Button {
+                        text: "Cancel"
+                        onClicked: if (typeof bridge !== "undefined") bridge.cancelOperation()
+                    }
+                }
+            }
+
+            // ── INSTALLED STATE ──────────────────────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 12
+                visible: typeof bridge !== "undefined" && bridge.state === "installed"
+
+                Item { Layout.fillHeight: true }
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    width: 56; height: 56; radius: 28
+                    color: Qt.rgba(win.okColor.r, win.okColor.g, win.okColor.b, 0.16)
+                    Text { anchors.centerIn: parent; text: "✓"; color: win.okColor; font.pixelSize: 28; font.weight: Font.Bold }
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0)
+                          ? "Archive Extracted"
+                          : (typeof bridge !== "undefined" ? (bridge.appName + " is Installed") : "Installed")
+                    color: win.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0)
+                          ? bridge.extractedResultPath
+                          : "It is now available in the Launcher and Overview."
+                    color: win.textSecondary
+                    font.pixelSize: 12
+                }
+                Item { Layout.fillHeight: true }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Button { text: "Applications"; onClicked: bridge.showApplicationsPage() }
+                    Item { Layout.fillWidth: true }
+                    Button { text: "Done"; onClicked: win.close() }
+                    Rectangle {
+                        visible: typeof bridge !== "undefined" && (bridge.canOpenInstalled || bridge.extractedResultPath.length > 0)
+                        implicitWidth: 108; implicitHeight: 34; radius: 8
+                        color: win.accentColor
+                        Text {
+                            anchors.centerIn: parent
+                            text: (typeof bridge !== "undefined" && bridge.extractedResultPath.length > 0) ? "Open Folder" : "Open"
+                            color: win.accentBtnText
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (bridge.extractedResultPath.length > 0) bridge.openExtractedFolder();
+                                else bridge.openInstalledApp();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── FAILED STATE ─────────────────────────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 12
+                visible: typeof bridge !== "undefined" && bridge.state === "failed"
+
+                Item { Layout.fillHeight: true }
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    width: 56; height: 56; radius: 28
+                    color: win.dangerBg
+                    Text { anchors.centerIn: parent; text: "!"; color: win.dangerColor; font.pixelSize: 28; font.weight: Font.Bold }
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Installation Failed"
+                    color: win.textPrimary
+                    font.family: "Inter"
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: typeof bridge !== "undefined" ? bridge.errorText : ""
+                    color: win.textSecondary
+                    font.pixelSize: 12
+                }
+                Item { Layout.fillHeight: true }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    Button { text: "Close"; onClicked: win.close() }
+                }
+            }
+
+            // ── APPLICATIONS LIST PAGE ───────────────────────────────────
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 12
+                visible: typeof bridge !== "undefined" && bridge.state === "apps"
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        spacing: 2
+                        Text { text: "Installed Applications"; color: win.textPrimary; font.family: "Inter"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                        Text { text: "Apps added by Tinexus App Installer"; color: win.textSecondary; font.pixelSize: 12 }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Button { text: "Install File…"; onClicked: openPkgDialog.open() }
+                }
+
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 6
+                    model: typeof bridge !== "undefined" ? bridge.installedApps : []
+
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: 60
+                        radius: 10
+                        color: win.cardBg
+                        border.color: win.borderColor
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 12
+
+                            Rectangle {
+                                width: 38; height: 38; radius: 9
+                                color: win.bgSurface
+                                Image {
+                                    anchors.fill: parent; anchors.margins: 4
+                                    source: modelData.iconSource || ""
+                                    fillMode: Image.PreserveAspectFit
+                                    visible: source.toString().length > 0
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: !(modelData.iconSource && modelData.iconSource.length > 0)
+                                    text: (modelData.kind === "deb") ? "DEB" : ((modelData.kind === "appimage") ? "APP" : "TAR")
+                                    color: win.accentColor; font.pixelSize: 10; font.weight: Font.Bold
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { text: modelData.name || ""; color: win.textPrimary; font.pixelSize: 13; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Text {
+                                    text: [modelData.kind ? modelData.kind.toUpperCase() : "", modelData.version || "", modelData.sizeLabel || ""].filter(Boolean).join("  ·  ")
+                                    color: win.textSecondary; font.pixelSize: 11
+                                }
+                            }
+
+                            Button {
+                                visible: modelData.canOpen === true
+                                text: "Open"
+                                onClicked: bridge.openAppById(modelData.appId)
+                            }
+                            Button {
+                                text: "Uninstall"
+                                onClicked: bridge.requestUninstall(modelData.appId)
+                            }
+                        }
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: typeof bridge === "undefined" || bridge.installedApps.length === 0
+                        text: "No apps installed yet. Double-click or drag a .tar.gz, .AppImage, or .deb onto Applications."
+                        color: win.textSecondary
+                        width: 360
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 12
+                    }
+                }
+            }
+        }
+
+        // Inline uninstall confirmation modal
+        Rectangle {
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.45)
+            radius: 14
+            visible: typeof bridge !== "undefined" && bridge.confirmUninstallId.length > 0
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 340
+                implicitHeight: cuCol.implicitHeight + 32
+                radius: 12
+                color: win.bgSurface
+                border.color: win.borderColor
+                border.width: 1
+
+                ColumnLayout {
+                    id: cuCol
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+                    Text {
+                        text: typeof bridge !== "undefined" ? ("Uninstall " + bridge.confirmUninstallName + "?") : ""
+                        color: win.textPrimary; font.pixelSize: 15; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                    }
+                    Text {
+                        text: "Only files added by Tinexus App Installer will be removed."
+                        color: win.textSecondary; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Item { Layout.fillWidth: true }
+                        Button { text: "Cancel"; onClicked: bridge.cancelUninstallConfirm() }
+                        Button { text: "Uninstall"; onClicked: bridge.confirmUninstall() }
+                    }
+                }
+            }
+        }
+    }
+
+    WindowResizeEdges {
+        targetWindow: win
+    }
+}
