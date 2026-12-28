@@ -2907,55 +2907,11 @@ void ShellBridge::requestSleep() {
 }
 
 void ShellBridge::powerReboot() {
-    tinexus::log::info("[Shell] Executing system Reboot");
-    closeAllFlyouts();
-    bool dbusSuccess = false;
-    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                          QStringLiteral("/org/freedesktop/login1"),
-                          QStringLiteral("org.freedesktop.login1.Manager"),
-                          QDBusConnection::systemBus());
-    if (login1.isValid()) {
-        QDBusMessage reply = login1.call(QStringLiteral("Reboot"), false);
-        if (reply.type() != QDBusMessage::ErrorMessage) {
-            dbusSuccess = true;
-        } else {
-            tinexus::log::warn("[Shell] logind Reboot D-Bus call returned error: {}",
-                              reply.errorMessage().toStdString());
-        }
-    }
-    if (!dbusSuccess) {
-        tinexus::log::info("[Shell] Falling back to systemctl reboot");
-        bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("reboot")});
-        if (!ok) {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
-        }
-    }
+    beginGracefulPowerAction(QStringLiteral("reboot"));
 }
 
 void ShellBridge::powerShutdown() {
-    tinexus::log::info("[Shell] Executing system PowerOff");
-    closeAllFlyouts();
-    bool dbusSuccess = false;
-    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
-                          QStringLiteral("/org/freedesktop/login1"),
-                          QStringLiteral("org.freedesktop.login1.Manager"),
-                          QDBusConnection::systemBus());
-    if (login1.isValid()) {
-        QDBusMessage reply = login1.call(QStringLiteral("PowerOff"), false);
-        if (reply.type() != QDBusMessage::ErrorMessage) {
-            dbusSuccess = true;
-        } else {
-            tinexus::log::warn("[Shell] logind PowerOff D-Bus call returned error: {}",
-                              reply.errorMessage().toStdString());
-        }
-    }
-    if (!dbusSuccess) {
-        tinexus::log::info("[Shell] Falling back to systemctl poweroff");
-        bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), QStringLiteral("poweroff")});
-        if (!ok) {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
-        }
-    }
+    beginGracefulPowerAction(QStringLiteral("shutdown"));
 }
 
 void ShellBridge::powerSleep() {
@@ -2966,6 +2922,18 @@ void ShellBridge::powerSleep() {
             tinexus::log::warn("[Shell] Failed to request pre-sleep lock via compositor FIFO.");
         }
         QThread::msleep(200);
+    }
+    if (qEnvironmentVariable( "TINEXUS_POWER_ACTION_DRY_RUN" ) == QLatin1String("1")) {
+        tinexus::log::info("[Shell][DRY-RUN] Would execute power action: sleep");
+        const QString logPath = qEnvironmentVariable("TINEXUS_POWER_DRY_RUN_LOG");
+        if (!logPath.isEmpty()) {
+            QFile lf(logPath);
+            if (lf.open(QIODevice::Append | QIODevice::Text)) {
+                lf.write("sleep\n");
+                lf.flush();
+            }
+        }
+        return;
     }
     bool dbusSuccess = false;
     QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
@@ -2999,10 +2967,241 @@ void ShellBridge::powerLock() {
 }
 
 void ShellBridge::powerLogout() {
-    tinexus::log::info("[Shell] Executing session Log Out");
+    beginGracefulPowerAction(QStringLiteral("logout"));
+}
+
+void ShellBridge::sendCloseWindowRaw(quint64 winId) {
+    if (winId == 0) return;
+    tinexus::ipcd::protocol::CloseWindowPayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLOSE_WINDOW_REQUEST),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::beginGracefulPowerAction(const QString& action) {
+    if (action != QLatin1String("reboot") &&
+        action != QLatin1String("shutdown") &&
+        action != QLatin1String("logout")) {
+        return;
+    }
+    if (m_shutdownPhase == QLatin1String("executing")) {
+        return;
+    }
+    tinexus::log::info("[Shell] Starting graceful power action '{}'", action.toStdString());
+    ++m_shutdownEpoch;
     closeAllFlyouts();
-    QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
-                            {QStringLiteral("logout")});
+    m_shutdownAction = action;
+    m_shutdownPhase = QStringLiteral("closing");
+    m_shutdownBlockers.clear();
+    m_shutdownCloseSentIds.clear();
+    m_shutdownGotSnapshot = false;
+    m_shutdownElapsed.start();
+
+    const bool ipcConnected = m_ipcSocket && m_ipcSocket->state() == QLocalSocket::ConnectedState;
+    if (ipcConnected) {
+        requestWorkspaceSnapshot();
+    } else {
+        m_shutdownGotSnapshot = true;
+    }
+
+    m_shutdownPollTimer.stop();
+    disconnect(&m_shutdownPollTimer, &QTimer::timeout, nullptr, nullptr);
+    connect(&m_shutdownPollTimer, &QTimer::timeout, this, &ShellBridge::updateShutdownBlockersAndCheck);
+    m_shutdownPollTimer.setInterval(200);
+    m_shutdownPollTimer.start();
+
+    emit shutdownStateChanged();
+    emit flyoutStateChanged();
+
+    // Immediately issue graceful close requests to currently known windows (without removing them locally).
+    updateShutdownBlockersAndCheck();
+}
+
+void ShellBridge::updateShutdownBlockersAndCheck() {
+    if (m_shutdownPhase != QLatin1String("closing") &&
+        m_shutdownPhase != QLatin1String("blocked")) {
+        m_shutdownPollTimer.stop();
+        return;
+    }
+
+    const qint64 elapsedMs = m_shutdownElapsed.isValid() ? m_shutdownElapsed.elapsed() : 0;
+    const bool ipcConnected = m_ipcSocket && m_ipcSocket->state() == QLocalSocket::ConnectedState;
+
+    // Wait briefly for at least one fresh snapshot when IPC is connected so we never
+    // mistakenly declare zero open windows before the compositor replies.
+    if (ipcConnected && !m_shutdownGotSnapshot && elapsedMs < 450) {
+        return;
+    }
+
+    QVariantList nextBlockers;
+    for (const QVariant& v : m_workspaceWindowsRaw) {
+        const QVariantMap wm = v.toMap();
+        const QString winIdStr = wm.value(QStringLiteral("windowId")).toString();
+        bool ok = false;
+        const quint64 winId = winIdStr.toULongLong(&ok);
+        if (!ok || winId == 0) continue;
+
+        if (!m_shutdownCloseSentIds.contains(winId)) {
+            m_shutdownCloseSentIds.insert(winId);
+            sendCloseWindowRaw(winId);
+        }
+
+        const QString appId = wm.value(QStringLiteral("appId")).toString();
+        QString appName = appId;
+        if (!appId.isEmpty()) {
+            if (auto resolved = tinexus::common::DesktopEntryResolver::instance().resolve(appId.toStdString())) {
+                if (!resolved->name.empty()) {
+                    appName = QString::fromStdString(resolved->name);
+                }
+            }
+        }
+        if (appName.isEmpty()) {
+            appName = QStringLiteral("Application");
+        }
+
+        QVariantMap b;
+        b[QStringLiteral("windowId")] = winIdStr;
+        b[QStringLiteral("appId")] = appId;
+        b[QStringLiteral("appName")] = appName;
+        b[QStringLiteral("title")] = wm.value(QStringLiteral("title")).toString();
+        b[QStringLiteral("iconName")] = wm.value(QStringLiteral("iconName")).toString();
+        nextBlockers.append(b);
+    }
+
+    const bool blockersChanged = (nextBlockers != m_shutdownBlockers);
+    m_shutdownBlockers = std::move(nextBlockers);
+
+    if (m_shutdownBlockers.isEmpty()) {
+        enterExecutingPowerPhase();
+        return;
+    }
+
+    // Never force automatically: after the 3.5s grace period, show the blocking apps modal.
+    constexpr qint64 kGraceTimeoutMs = 3500;
+    if (m_shutdownPhase == QLatin1String("closing") && elapsedMs >= kGraceTimeoutMs) {
+        m_shutdownPhase = QStringLiteral("blocked");
+        m_shutdownPollTimer.setInterval(450);
+        tinexus::log::info("[Shell] Graceful '{}' blocked by {} open window(s)",
+                           m_shutdownAction.toStdString(), m_shutdownBlockers.size());
+        emit shutdownStateChanged();
+        emit flyoutStateChanged();
+        return;
+    }
+
+    if (blockersChanged) {
+        emit shutdownStateChanged();
+    }
+}
+
+void ShellBridge::enterExecutingPowerPhase() {
+    m_shutdownPollTimer.stop();
+    const quint64 epoch = ++m_shutdownEpoch;
+    const QString action = m_shutdownAction.isEmpty() ? QStringLiteral("shutdown") : m_shutdownAction;
+    m_shutdownBlockers.clear();
+    m_shutdownCloseSentIds.clear();
+    m_shutdownPhase = QStringLiteral("executing");
+    emit shutdownStateChanged();
+    emit flyoutStateChanged();
+
+    // Give the fullscreen executing curtain ~350 ms to render on screen before ending the session.
+    QTimer::singleShot(350, this, [this, epoch, action]() {
+        if (m_shutdownEpoch != epoch || m_shutdownPhase != QLatin1String("executing")) {
+            return;
+        }
+        executePowerActionNow(action);
+    });
+}
+
+void ShellBridge::executePowerActionNow(const QString& action) {
+    if (qEnvironmentVariable("TINEXUS_POWER_ACTION_DRY_RUN") == QLatin1String("1")) {
+        tinexus::log::info("[Shell][DRY-RUN] Would execute power action: {}", action.toStdString());
+        const QString logPath = qEnvironmentVariable("TINEXUS_POWER_DRY_RUN_LOG");
+        if (!logPath.isEmpty()) {
+            QFile lf(logPath);
+            if (lf.open(QIODevice::Append | QIODevice::Text)) {
+                lf.write(action.toUtf8());
+                lf.write("\n");
+                lf.flush();
+            }
+        }
+        return;
+    }
+
+    if (action == QLatin1String("logout")) {
+        tinexus::log::info("[Shell] Executing session Log Out");
+        QProcess::startDetached(QStringLiteral("/usr/bin/tinexus-session"),
+                                {QStringLiteral("logout")});
+        return;
+    }
+
+    const bool isReboot = (action == QLatin1String("reboot"));
+    const QString dbusMethod = isReboot ? QStringLiteral("Reboot") : QStringLiteral("PowerOff");
+    const QString sysArg = isReboot ? QStringLiteral("reboot") : QStringLiteral("poweroff");
+    tinexus::log::info("[Shell] Executing system {}", dbusMethod.toStdString());
+
+    bool dbusSuccess = false;
+    QDBusInterface login1(QStringLiteral("org.freedesktop.login1"),
+                          QStringLiteral("/org/freedesktop/login1"),
+                          QStringLiteral("org.freedesktop.login1.Manager"),
+                          QDBusConnection::systemBus());
+    if (login1.isValid()) {
+        QDBusMessage reply = login1.call(dbusMethod, false);
+        if (reply.type() != QDBusMessage::ErrorMessage) {
+            dbusSuccess = true;
+        } else {
+            tinexus::log::warn("[Shell] logind {} D-Bus call returned error: {}",
+                               dbusMethod.toStdString(), reply.errorMessage().toStdString());
+        }
+    }
+    if (!dbusSuccess) {
+        tinexus::log::info("[Shell] Falling back to systemctl {}", sysArg.toStdString());
+        bool ok = QProcess::startDetached(QStringLiteral("sudo"), {QStringLiteral("/bin/systemctl"), sysArg});
+        if (!ok) {
+            QProcess::startDetached(QStringLiteral("systemctl"), {sysArg});
+        }
+    }
+}
+
+void ShellBridge::focusBlockerWindow(const QString& windowIdStr) {
+    bool ok = false;
+    const quint64 winId = windowIdStr.toULongLong(&ok);
+    if (!ok || winId == 0) return;
+    tinexus::log::info("[Shell] Switching to blocking window {} and cancelling '{}'",
+                       winId, m_shutdownAction.toStdString());
+    cancelPowerAction();
+    tinexus::ipcd::protocol::CloseWindowPayload pld{};
+    pld.window_id = static_cast<uint64_t>(winId);
+    sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUS_WINDOW_REQUEST),
+                 &pld, sizeof(pld));
+}
+
+void ShellBridge::cancelPowerAction() {
+    if (m_shutdownPhase == QLatin1String("idle") && !powerConfirmationOpen() && !m_powerMenuOpen) {
+        return;
+    }
+    tinexus::log::info("[Shell] Cancelled power action '{}'", m_shutdownAction.toStdString());
+    ++m_shutdownEpoch;
+    m_shutdownPollTimer.stop();
+    m_shutdownPhase = QStringLiteral("idle");
+    m_shutdownAction.clear();
+    m_shutdownBlockers.clear();
+    m_shutdownCloseSentIds.clear();
+    m_shutdownGotSnapshot = false;
+    m_rebootConfirmationOpen = false;
+    m_shutdownConfirmationOpen = false;
+    m_pendingPowerAction.clear();
+    m_powerMenuOpen = false;
+    emit shutdownStateChanged();
+    emit flyoutStateChanged();
+}
+
+void ShellBridge::forcePowerAction() {
+    if (m_shutdownPhase == QLatin1String("idle") || m_shutdownPhase == QLatin1String("executing")) {
+        return;
+    }
+    tinexus::log::info("[Shell] User chose Force for '{}' ({} blocker(s))",
+                       m_shutdownAction.toStdString(), m_shutdownBlockers.size());
+    enterExecutingPowerPhase();
 }
 
 void ShellBridge::closeAptUpdate() {
@@ -3481,6 +3680,7 @@ void ShellBridge::onIpcdConnected() {
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_THUMB_REVS),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST),
+        static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_ACTION_REQUEST),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::FOCUSED_WINDOW_CHANGED),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE),
         static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_GRID_TOGGLE),
@@ -3650,6 +3850,10 @@ void ShellBridge::onIpcdReadyRead() {
                 emit thumbRevsChanged();
             }
             rebuildWorkspaceCards();
+            if (m_shutdownPhase == QLatin1String("closing") || m_shutdownPhase == QLatin1String("blocked")) {
+                m_shutdownGotSnapshot = true;
+                updateShutdownBlockersAndCheck();
+            }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::ALTTAB_STATE_CHANGED) &&
                    hdr.payload_len >= sizeof(tinexus::ipcd::protocol::AltTabStatePayload)) {
             tinexus::ipcd::protocol::AltTabStatePayload pld{};
@@ -3803,6 +4007,28 @@ void ShellBridge::onIpcdReadyRead() {
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_DIALOG_REQUEST)) {
             tinexus::log::info("[Shell] Received POWER_DIALOG_REQUEST (Alt+F4 on desktop)");
             setPowerMenuOpen(true);
+        } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_ACTION_REQUEST) &&
+                   hdr.payload_len >= sizeof(tinexus::ipcd::protocol::PowerActionRequestPayload)) {
+            tinexus::ipcd::protocol::PowerActionRequestPayload pld{};
+            std::memcpy(&pld, m_ipcReadBuf.constData() + kHdrSize, sizeof(pld));
+            char safeAct[17]{};
+            std::memcpy(safeAct, pld.action, sizeof(pld.action));
+            const QString act = QString::fromLatin1(safeAct).trimmed().toLower();
+            tinexus::log::info("[Shell] Received POWER_ACTION_REQUEST action='{}' skip_confirm={}",
+                               act.toStdString(), static_cast<int>(pld.skip_confirm));
+            if (act == QLatin1String("sleep")) {
+                if (pld.skip_confirm != 0) powerSleep();
+                else requestSleep();
+            } else if (act == QLatin1String("reboot")) {
+                if (pld.skip_confirm != 0) beginGracefulPowerAction(act);
+                else requestReboot();
+            } else if (act == QLatin1String("shutdown")) {
+                if (pld.skip_confirm != 0) beginGracefulPowerAction(act);
+                else requestShutdown();
+            } else if (act == QLatin1String("logout")) {
+                if (pld.skip_confirm != 0) beginGracefulPowerAction(act);
+                else requestLogout();
+            }
         } else if (hdr.msg_type == static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::CLIPBOARD_HISTORY_TOGGLE)) {
             tinexus::log::info("[Shell] Received CLIPBOARD_HISTORY_TOGGLE (Super+V)");
             toggleClipboardHistory();

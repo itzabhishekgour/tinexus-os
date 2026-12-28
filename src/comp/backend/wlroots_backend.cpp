@@ -7013,6 +7013,53 @@ private:
         return false;
     }
 
+    bool focus_window_by_id(uint64_t window_id) noexcept override {
+        if (m_is_locked || window_id == 0) {
+            return false;
+        }
+        for (const auto& w : m_toplevels) {
+            if (!w || reinterpret_cast<uint64_t>(w.get()) != window_id) continue;
+            if (w->is_closing || !w->toplevel) return false;
+            if (w->workspace_id > 0 &&
+                w->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
+                WorkspaceManager::instance().switch_workspace(w->workspace_id);
+            }
+            if (w->state_machine.state() == WindowState::Minimized) {
+                toplevel_set_minimized(w.get(), false);
+            } else {
+                focus_toplevel(w.get());
+            }
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+            }
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+            log::info("[Workspace] Focused native toplevel {}", window_id);
+            return true;
+        }
+        for (const auto& xw : m_xwayland_surfaces) {
+            if (!xw || reinterpret_cast<uint64_t>(xw.get()) != window_id) continue;
+            if (xw->is_closing || !xw->xsurface) return false;
+            if (xw->workspace_id > 0 &&
+                xw->workspace_id != WorkspaceManager::instance().active_workspace_id()) {
+                WorkspaceManager::instance().switch_workspace(xw->workspace_id);
+            }
+            if (xw->state_machine.state() == WindowState::Minimized) {
+                xwayland_set_minimized(xw.get(), false);
+            } else {
+                focus_xwayland(xw.get());
+            }
+            if (TinexusServer::instance()) {
+                TinexusServer::instance()->notify_workspace_state();
+            }
+            mark_all_outputs_overlay_dirty(true);
+            schedule_all_outputs_frame();
+            log::info("[Workspace] Focused XWayland window {}", window_id);
+            return true;
+        }
+        return false;
+    }
+
     void snap_active_window(SnapMode mode) noexcept override {
         if (m_active_toplevel) {
             toplevel_set_snap(m_active_toplevel, mode);

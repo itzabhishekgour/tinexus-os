@@ -205,6 +205,21 @@ if(Qt6Test_FOUND)
     set_target_properties(test-power-dialog-cancel PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
     add_test(NAME shell-power-dialog-cancel COMMAND test-power-dialog-cancel "${CMAKE_SOURCE_DIR}")
+
+    add_executable(test-graceful-shutdown-ui
+        test_graceful_shutdown_ui.cpp
+    )
+    target_link_libraries(test-graceful-shutdown-ui PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::Test
+        tinexus_warnings
+    )
+    set_target_properties(test-graceful-shutdown-ui PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    add_test(NAME shell-graceful-shutdown-ui COMMAND test-graceful-shutdown-ui "${CMAKE_SOURCE_DIR}")
 endif()
 
 # ── Live Functional Verification Test ─────────────────────────────────────────

@@ -12,18 +12,19 @@ Window {
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     // Dynamically expand window height when a flyout is open or closing, toast arrives, or AuraStatusCapsule expands
+    readonly property bool shutdownActive: typeof bridge !== "undefined" && bridge.shutdownPhase !== "idle"
     readonly property bool anyFlyoutOpen: typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.appGridOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
-        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen || shutdownActive ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )
     readonly property bool anyNonGridFlyoutVisible: (typeof bridge !== "undefined" && (
         bridge.logoMenuOpen || bridge.appMenuOpen || bridge.calendarOpen || bridge.notificationsOpen ||
         bridge.volumeFlyoutOpen || bridge.brightnessFlyoutOpen || bridge.wifiFlyoutOpen ||
         bridge.auraHubOpen || bridge.clipboardHistoryOpen ||
-        bridge.powerConfirmationOpen || bridge.powerMenuOpen ||
+        bridge.powerConfirmationOpen || bridge.powerMenuOpen || shutdownActive ||
         bridge.aptUpdateOpen || bridge.notchExpanded
     )) || statusPopoverHost.animatingVisible || logoFlyoutHost.animatingVisible ||
         appsFlyoutHost.animatingVisible || calFlyoutHost.animatingVisible ||
@@ -54,7 +55,11 @@ Window {
         enabled: rootWindow.anyFlyoutOpen && !(typeof bridge !== "undefined" && bridge.appGridOpen)
         onActivated: {
             if (typeof bridge !== "undefined") {
-                bridge.closeAllFlyouts();
+                if (bridge.shutdownPhase === "closing" || bridge.shutdownPhase === "blocked") {
+                    bridge.cancelPowerAction();
+                } else if (bridge.shutdownPhase === "idle") {
+                    bridge.closeAllFlyouts();
+                }
             }
         }
     }
@@ -735,7 +740,7 @@ Window {
             readonly property real pad: 120
             anchors.horizontalCenter: parent.horizontalCenter
             y: 60 - pad
-            open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+            open: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen || bridge.shutdownPhase === "closing" || bridge.shutdownPhase === "blocked")
             sourceComponent: Component {
                 PowerConfirmationDialog {
                     id: powerDialog
@@ -793,6 +798,88 @@ Window {
                             bridge.syncOverlayGeometry();
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ── Fullscreen Shutdown / Restart / Log Out Curtain ─────────────
+    // Seamless handoff to the Tinexus Plymouth shutdown/restart theme
+    // on hardware/software GPUs without flicker.
+    Rectangle {
+        id: shutdownCurtain
+        objectName: "shutdownCurtain"
+        anchors.fill: parent
+        z: 9999
+        color: "#191816"
+        visible: typeof bridge !== "undefined" && bridge.shutdownPhase === "executing"
+        opacity: visible ? 1.0 : 0.0
+
+        Behavior on opacity {
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: shutdownCurtain.visible
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 22
+
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 72
+                height: 72
+                source: (typeof bridge !== "undefined" && bridge.logoUrl) ? bridge.logoUrl : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: {
+                    const act = (typeof bridge !== "undefined" && bridge.shutdownAction) ? bridge.shutdownAction : "shutdown";
+                    if (act === "reboot") return "Restarting...";
+                    if (act === "logout") return "Logging out...";
+                    return "Shutting down...";
+                }
+                color: "#F4F2ED"
+                font.pixelSize: 20
+                font.weight: Font.Medium
+            }
+
+            Canvas {
+                id: curtainSpinner
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 30
+                height: 30
+                onPaint: {
+                    const ctx = getContext("2d");
+                    ctx.reset();
+                    const cx = width / 2;
+                    const cy = height / 2;
+                    const r = Math.min(cx, cy) - 3;
+                    ctx.lineWidth = 2.6;
+                    ctx.lineCap = "round";
+                    ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.16);
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.strokeStyle = "#F4F2ED";
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, r, -Math.PI * 0.5, Math.PI * 0.55);
+                    ctx.stroke();
+                }
+                RotationAnimator on rotation {
+                    running: shutdownCurtain.visible
+                    from: 0
+                    to: 360
+                    duration: 950
+                    loops: Animation.Infinite
                 }
             }
         }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ============================================================================
-// PowerConfirmationDialog.qml — System Restart & Shutdown Confirmation Modal
+// PowerConfirmationDialog.qml — System Restart, Shutdown & Graceful Close Modal
 // Ref: Design Doc §14.2
 // ============================================================================
 import QtQuick
@@ -12,25 +12,45 @@ Item {
     readonly property int shadowPad: 120
     property string latchedAct: "shutdown"
     property bool latchedMenu: false
-    readonly property bool isDialogActive: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+    readonly property string shutdownPhase: (typeof bridge !== "undefined" && bridge && bridge.shutdownPhase !== undefined) ? String(bridge.shutdownPhase) : "idle"
+    readonly property string shutdownAction: (typeof bridge !== "undefined" && bridge && bridge.shutdownAction !== undefined && String(bridge.shutdownAction).length > 0) ? String(bridge.shutdownAction) : "shutdown"
+    readonly property var shutdownBlockers: (typeof bridge !== "undefined" && bridge && bridge.shutdownBlockers !== undefined) ? bridge.shutdownBlockers : []
+    readonly property bool isClosingPhase: shutdownPhase === "closing"
+    readonly property bool isBlockedPhase: shutdownPhase === "blocked"
+    readonly property bool isDialogActive: typeof bridge !== "undefined" && (bridge.powerConfirmationOpen || bridge.powerMenuOpen || isClosingPhase || isBlockedPhase)
     readonly property string liveAct: {
         if (typeof bridge === "undefined") return "shutdown";
+        if (isClosingPhase || isBlockedPhase) return shutdownAction;
         if (bridge.pendingPowerAction && bridge.pendingPowerAction.length > 0) return bridge.pendingPowerAction;
         return bridge.rebootConfirmationOpen ? "reboot" : "shutdown";
     }
-    readonly property bool liveIsMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.powerConfirmationOpen
+    readonly property bool liveIsMenu: typeof bridge !== "undefined" && bridge.powerMenuOpen && !bridge.powerConfirmationOpen && !isClosingPhase && !isBlockedPhase
     readonly property string pendingAct: isDialogActive ? liveAct : latchedAct
     readonly property bool isDesktopPowerMenu: isDialogActive ? liveIsMenu : latchedMenu
     readonly property bool isDark: (typeof bridge === "undefined") ? true : bridge.darkMode
     readonly property var pal: Theme.palette(isDark)
     readonly property var acc: Theme.accent(isDark, (typeof bridge !== "undefined") ? bridge.accentIndex : 0)
-    readonly property int cardWidth: isDesktopPowerMenu ? 440 : 380
-    readonly property int cardHeight: isDesktopPowerMenu ? 196 : 186
+    readonly property int blockerListHeight: Math.min(200, Math.max(52, shutdownBlockers.length * 52))
+    readonly property int cardWidth: isBlockedPhase ? 460 : (isDesktopPowerMenu ? 488 : 380)
+    readonly property int cardHeight: isBlockedPhase ? (174 + blockerListHeight) : (isClosingPhase ? 186 : (isDesktopPowerMenu ? 202 : 192))
     width: cardWidth + shadowPad * 2
     height: cardHeight + shadowPad * 2
 
-    readonly property bool hasCountdown: pendingAct === "shutdown" || pendingAct === "reboot" || pendingAct === "logout"
+    readonly property bool hasCountdown: !isClosingPhase && !isBlockedPhase && (pendingAct === "shutdown" || pendingAct === "reboot" || pendingAct === "logout")
     property int countdown: 60
+
+    function actionVerbTitle(act) {
+        if (act === "reboot") return "Restart";
+        if (act === "logout") return "Log Out";
+        if (act === "sleep") return "Sleep";
+        return "Shut Down";
+    }
+
+    function actionGerund(act) {
+        if (act === "reboot") return "restarting";
+        if (act === "logout") return "logging out";
+        return "shutting down";
+    }
 
     function syncLatchAndTimer() {
         if (isDialogActive) {
@@ -65,7 +85,7 @@ Item {
         repeat: true
         running: root.isDialogActive && !root.isDesktopPowerMenu && root.hasCountdown
         onTriggered: {
-            if (!root.isDialogActive || root.isDesktopPowerMenu) {
+            if (!root.isDialogActive || root.isDesktopPowerMenu || !root.hasCountdown) {
                 countdownTimer.stop();
                 return;
             }
@@ -81,6 +101,7 @@ Item {
     onIsDialogActiveChanged: syncLatchAndTimer()
     onLiveActChanged: syncLatchAndTimer()
     onLiveIsMenuChanged: syncLatchAndTimer()
+    onShutdownPhaseChanged: syncLatchAndTimer()
     Component.onCompleted: syncLatchAndTimer()
 
     Item {
@@ -99,7 +120,7 @@ Item {
             jellyStyleV1: true
             useModalOpacity: true
             jellyEnabled: true
-            jellyOpen: typeof bridge !== "undefined" && bridge && (bridge.powerConfirmationOpen || bridge.powerMenuOpen)
+            jellyOpen: root.isDialogActive
             openEdge: "center"
             elevation: 3
             darkMode: root.isDark
@@ -110,196 +131,452 @@ Item {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: Theme.jelly.spaceLg
+            anchors.leftMargin: Theme.jelly.spaceLg
+            anchors.rightMargin: Theme.jelly.spaceLg
+            anchors.topMargin: Theme.jelly.spaceLg + 6
+            anchors.bottomMargin: Theme.jelly.spaceLg + 4
             spacing: Theme.jelly.spaceSm
 
-        // Title
-        Text {
-            text: {
-                if (root.isDesktopPowerMenu) return "Power Options";
-                if (root.pendingAct === "reboot") return "Restart Computer";
-                if (root.pendingAct === "logout") return "Log Out of Tinexus";
-                if (root.pendingAct === "sleep") return "Put Computer to Sleep";
-                return "Shut Down Computer";
+            // Title
+            Text {
+                text: {
+                    if (root.isClosingPhase) {
+                        return "Closing Open Applications";
+                    }
+                    if (root.isBlockedPhase) {
+                        return "Applications Are Preventing " + root.actionVerbTitle(root.pendingAct);
+                    }
+                    if (root.isDesktopPowerMenu) return "Power Options";
+                    if (root.pendingAct === "reboot") return "Restart Computer";
+                    if (root.pendingAct === "logout") return "Log Out of Tinexus";
+                    if (root.pendingAct === "sleep") return "Put Computer to Sleep";
+                    return "Shut Down Computer";
+                }
+                color: root.pal.textPrimary
+                font.pixelSize: 16
+                font.bold: true
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
             }
-            color: root.pal.textPrimary
-            font.pixelSize: 16
-            font.bold: true
-            Layout.alignment: Qt.AlignHCenter
-        }
 
-        // Message
-        Text {
-            text: {
-                if (root.isDesktopPowerMenu) return "Choose an action for your Tinexus session:";
-                if (root.pendingAct === "reboot") {
-                    return "Are you sure you want to restart now?\nSystem will automatically restart in " + root.countdown + " seconds.";
+            // Closing Phase Spinner
+            Item {
+                visible: root.isClosingPhase
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+
+                Canvas {
+                    id: closingSpinner
+                    anchors.fill: parent
+                    onPaint: {
+                        const ctx = getContext("2d");
+                        ctx.reset();
+                        const cx = width / 2;
+                        const cy = height / 2;
+                        const r = Math.min(cx, cy) - 3;
+                        ctx.lineWidth = 2.6;
+                        ctx.lineCap = "round";
+                        ctx.strokeStyle = root.pal.borderSubtle;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                        ctx.stroke();
+                        ctx.strokeStyle = root.acc.primary;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, r, -Math.PI * 0.5, Math.PI * 0.65);
+                        ctx.stroke();
+                    }
+                    RotationAnimator on rotation {
+                        running: root.isClosingPhase
+                        from: 0
+                        to: 360
+                        duration: 900
+                        loops: Animation.Infinite
+                    }
+                    Connections {
+                        target: root
+                        function onIsDarkChanged() { closingSpinner.requestPaint(); }
+                        function onAccChanged() { closingSpinner.requestPaint(); }
+                    }
                 }
-                if (root.pendingAct === "logout") {
-                    return "Unsaved work in open applications may be lost.\nSession will automatically log out in " + root.countdown + " seconds.";
-                }
-                if (root.pendingAct === "sleep") {
-                    return "Are you sure you want to put this computer to sleep now?";
-                }
-                return "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.";
             }
-            color: root.pal.glassTextSecondary
-            font.pixelSize: 12
-            horizontalAlignment: Text.AlignHCenter
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            Layout.alignment: Qt.AlignHCenter
-        }
 
-        Rectangle {
-            Layout.fillWidth: true
-            height: 1
-            color: root.pal.borderSubtle
-        }
+            // Message
+            Text {
+                text: {
+                    if (root.isClosingPhase) {
+                        return "Waiting for apps to save and close before " + root.actionGerund(root.pendingAct) + "...";
+                    }
+                    if (root.isBlockedPhase) {
+                        return "Switch to an app to save your work, cancel, or force " + root.actionVerbTitle(root.pendingAct).toLowerCase() + ".";
+                    }
+                    if (root.isDesktopPowerMenu) return "Choose an action for your Tinexus session:";
+                    if (root.pendingAct === "reboot") {
+                        return "Are you sure you want to restart now?\nSystem will automatically restart in " + root.countdown + " seconds.";
+                    }
+                    if (root.pendingAct === "logout") {
+                        return "Unsaved work in open applications may be lost.\nSession will automatically log out in " + root.countdown + " seconds.";
+                    }
+                    if (root.pendingAct === "sleep") {
+                        return "Are you sure you want to put this computer to sleep now?";
+                    }
+                    return "Are you sure you want to shut down now?\nSystem will automatically power off in " + root.countdown + " seconds.";
+                }
+                color: root.pal.glassTextSecondary
+                font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                Layout.alignment: Qt.AlignHCenter
+            }
 
-        Item { Layout.fillHeight: true }
+            // Blocked Apps List
+            Rectangle {
+                visible: root.isBlockedPhase
+                Layout.fillWidth: true
+                Layout.preferredHeight: root.blockerListHeight
+                radius: 10
+                color: root.isDark ? Qt.rgba(0, 0, 0, 0.25) : Qt.rgba(0, 0, 0, 0.05)
+                border.color: root.pal.borderSubtle
+                border.width: 1
+                clip: true
 
-        // Desktop Alt+F4 Power Action Row (Shutdown / Restart / Sleep / Lock)
-        RowLayout {
-            visible: root.isDesktopPowerMenu
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 8
+                ListView {
+                    id: blockerList
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    spacing: 4
+                    clip: true
+                    model: root.shutdownBlockers
+                    delegate: Rectangle {
+                        width: blockerList.width
+                        height: 44
+                        radius: 7
+                        color: rowHover.hovered ? root.pal.hoverFill : "transparent"
 
-            Repeater {
-                model: [
-                    { label: "Shut Down", color: "#DC2626", hover: "#B91C1C", textCol: "#FFFFFF", act: "shutdown" },
-                    { label: "Restart",   color: root.acc.primary, hover: root.acc.hover, textCol: root.acc.btn_text, act: "reboot" },
-                    { label: "Sleep",     color: "#7C3AED", hover: "#6D28D9", textCol: "#FFFFFF", act: "sleep"    },
-                    { label: "Lock",      color: root.isDark ? "#33312D" : "#5E5C56", hover: root.isDark ? "#46433E" : "#3F3D38", textCol: "#F4F2ED", act: "lock" }
-                ]
-                delegate: Rectangle {
-                    Layout.preferredWidth: 82
-                    Layout.preferredHeight: 32
+                        HoverHandler { id: rowHover }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 10
+
+                            Image {
+                                Layout.preferredWidth: 26
+                                Layout.preferredHeight: 26
+                                source: {
+                                    const icon = modelData.iconName ? String(modelData.iconName) : "";
+                                    return icon.length > 0 ? ("image://tinexus/" + icon) : "";
+                                }
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                visible: status === Image.Ready
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Text {
+                                    text: modelData.appName ? String(modelData.appName) : "Application"
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: modelData.title ? String(modelData.title) : ""
+                                    color: root.pal.glassTextSecondary
+                                    font.pixelSize: 11
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredHeight: 26
+                                Layout.preferredWidth: switchLbl.implicitWidth + 18
+                                radius: 6
+                                color: switchMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                                border.color: root.pal.borderHairline
+                                border.width: 1
+
+                                Text {
+                                    id: switchLbl
+                                    anchors.centerIn: parent
+                                    text: "Switch to App"
+                                    color: root.pal.textPrimary
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+
+                                MouseArea {
+                                    id: switchMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (typeof bridge !== "undefined" && typeof bridge.focusBlockerWindow === "function") {
+                                            bridge.focusBlockerWindow(String(modelData.windowId));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: !root.isClosingPhase && !root.isBlockedPhase
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: root.pal.borderSubtle
+            }
+
+            Item { Layout.fillHeight: true }
+
+            // Closing Phase Cancel Button
+            RowLayout {
+                visible: root.isClosingPhase
+                Layout.alignment: Qt.AlignHCenter
+
+                Rectangle {
+                    Layout.preferredWidth: 110
+                    Layout.preferredHeight: 30
                     radius: 8
-                    color: pBtnMouse.containsMouse ? modelData.hover : modelData.color
-                    border.color: root.pal.borderSubtle
+                    color: cancelClosingMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                    border.color: root.pal.borderHairline
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
-                        text: modelData.label
-                        color: modelData.textCol
+                        text: "Cancel"
+                        color: root.pal.textPrimary
                         font.pixelSize: 12
-                        font.bold: true
+                        font.weight: Font.Medium
                     }
 
                     MouseArea {
-                        id: pBtnMouse
+                        id: cancelClosingMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (typeof bridge === "undefined") return;
-                            if (modelData.act === "shutdown") bridge.requestShutdown();
-                            else if (modelData.act === "reboot") bridge.requestReboot();
-                            else if (modelData.act === "sleep") bridge.requestSleep();
-                            else if (modelData.act === "lock") bridge.powerLock();
-                        }
-                    }
-                }
-            }
-        }
-
-        RowLayout {
-            visible: root.isDesktopPowerMenu
-            Layout.alignment: Qt.AlignHCenter
-            Rectangle {
-                width: 110
-                height: 28
-                radius: 7
-                color: cancelDesktopMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
-                border.color: root.pal.borderHairline
-                border.width: 1
-                Text {
-                    anchors.centerIn: parent
-                    text: "Cancel"
-                    color: root.pal.textPrimary
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                }
-                MouseArea {
-                    id: cancelDesktopMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (typeof bridge !== "undefined") bridge.closeAllFlyouts()
-                }
-            }
-        }
-
-        // Single-action Confirmation Buttons
-        RowLayout {
-            visible: !root.isDesktopPowerMenu
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 16
-
-            // Cancel Button
-            Rectangle {
-                width: 110
-                height: 32
-                radius: 8
-                color: cancelMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
-                border.color: root.pal.borderHairline
-                border.width: 1
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "Cancel"
-                    color: root.pal.textPrimary
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                }
-
-                MouseArea {
-                    id: cancelMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (typeof bridge !== "undefined") {
-                            bridge.closeAllFlyouts();
+                            if (typeof bridge !== "undefined" && typeof bridge.cancelPowerAction === "function") {
+                                bridge.cancelPowerAction();
+                            }
                         }
                     }
                 }
             }
 
-            // Confirm Button
-            Rectangle {
-                width: 118
-                height: 32
-                radius: 8
-                color: {
-                    if (root.pendingAct === "shutdown") return confirmMouse.containsMouse ? "#B91C1C" : "#DC2626";
-                    return confirmMouse.containsMouse ? root.acc.hover : root.acc.primary;
-                }
+            // Blocked Phase Buttons: Cancel (default) + Force <Action>
+            RowLayout {
+                visible: root.isBlockedPhase
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 14
 
-                Text {
-                    anchors.centerIn: parent
-                    text: {
-                        if (root.pendingAct === "reboot") return "Restart";
-                        if (root.pendingAct === "logout") return "Log Out";
-                        if (root.pendingAct === "sleep") return "Sleep";
-                        return "Shut Down";
+                Rectangle {
+                    Layout.preferredWidth: 116
+                    Layout.preferredHeight: 32
+                    radius: 8
+                    color: cancelBlockedMouse.containsMouse ? root.acc.hover : root.acc.primary
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: root.acc.btn_text
+                        font.pixelSize: 13
+                        font.bold: true
                     }
-                    color: (root.pendingAct === "shutdown") ? "#FFFFFF" : root.acc.btn_text
-                    font.pixelSize: 13
-                    font.bold: true
+
+                    MouseArea {
+                        id: cancelBlockedMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined" && typeof bridge.cancelPowerAction === "function") {
+                                bridge.cancelPowerAction();
+                            }
+                        }
+                    }
                 }
 
-                MouseArea {
-                    id: confirmMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.confirmPending()
+                Rectangle {
+                    Layout.preferredWidth: forceLbl.implicitWidth + 28
+                    Layout.minimumWidth: 126
+                    Layout.preferredHeight: 32
+                    radius: 8
+                    color: forceMouse.containsMouse ? "#B91C1C" : "#DC2626"
+
+                    Text {
+                        id: forceLbl
+                        anchors.centerIn: parent
+                        text: "Force " + root.actionVerbTitle(root.pendingAct)
+                        color: "#FFFFFF"
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: forceMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined" && typeof bridge.forcePowerAction === "function") {
+                                bridge.forcePowerAction();
+                            }
+                        }
+                    }
                 }
             }
-        }
+
+            // Desktop Alt+F4 Power Action Row (Shutdown / Restart / Log Out / Sleep / Lock)
+            RowLayout {
+                visible: !root.isClosingPhase && !root.isBlockedPhase && root.isDesktopPowerMenu
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { label: "Shut Down", color: "#DC2626", hover: "#B91C1C", textCol: "#FFFFFF", act: "shutdown" },
+                        { label: "Restart",   color: root.acc.primary, hover: root.acc.hover, textCol: root.acc.btn_text, act: "reboot" },
+                        { label: "Log Out",   color: "#D97706", hover: "#B45309", textCol: "#FFFFFF", act: "logout"   },
+                        { label: "Sleep",     color: "#7C3AED", hover: "#6D28D9", textCol: "#FFFFFF", act: "sleep"    },
+                        { label: "Lock",      color: root.isDark ? "#33312D" : "#5E5C56", hover: root.isDark ? "#46433E" : "#3F3D38", textCol: "#F4F2ED", act: "lock" }
+                    ]
+                    delegate: Rectangle {
+                        Layout.preferredWidth: 82
+                        Layout.preferredHeight: 32
+                        radius: 8
+                        color: pBtnMouse.containsMouse ? modelData.hover : modelData.color
+                        border.color: root.pal.borderSubtle
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: modelData.textCol
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        MouseArea {
+                            id: pBtnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (typeof bridge === "undefined") return;
+                                if (modelData.act === "shutdown") bridge.requestShutdown();
+                                else if (modelData.act === "reboot") bridge.requestReboot();
+                                else if (modelData.act === "logout") bridge.requestLogout();
+                                else if (modelData.act === "sleep") bridge.requestSleep();
+                                else if (modelData.act === "lock") bridge.powerLock();
+                            }
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                visible: !root.isClosingPhase && !root.isBlockedPhase && root.isDesktopPowerMenu
+                Layout.alignment: Qt.AlignHCenter
+                Rectangle {
+                    Layout.preferredWidth: 110
+                    Layout.preferredHeight: 28
+                    radius: 7
+                    color: cancelDesktopMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                    border.color: root.pal.borderHairline
+                    border.width: 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: root.pal.textPrimary
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: cancelDesktopMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: if (typeof bridge !== "undefined") bridge.closeAllFlyouts()
+                    }
+                }
+            }
+
+            // Single-action Confirmation Buttons
+            RowLayout {
+                visible: !root.isClosingPhase && !root.isBlockedPhase && !root.isDesktopPowerMenu
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 16
+
+                // Cancel Button
+                Rectangle {
+                    Layout.preferredWidth: 110
+                    Layout.preferredHeight: 32
+                    radius: 8
+                    color: cancelMouse.containsMouse ? root.pal.pressedFill : root.pal.hoverFill
+                    border.color: root.pal.borderHairline
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        color: root.pal.textPrimary
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                    }
+
+                    MouseArea {
+                        id: cancelMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (typeof bridge !== "undefined") {
+                                bridge.closeAllFlyouts();
+                            }
+                        }
+                    }
+                }
+
+                // Confirm Button
+                Rectangle {
+                    Layout.preferredWidth: 118
+                    Layout.preferredHeight: 32
+                    radius: 8
+                    color: {
+                        if (root.pendingAct === "shutdown") return confirmMouse.containsMouse ? "#B91C1C" : "#DC2626";
+                        return confirmMouse.containsMouse ? root.acc.hover : root.acc.primary;
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.actionVerbTitle(root.pendingAct)
+                        color: (root.pendingAct === "shutdown") ? "#FFFFFF" : root.acc.btn_text
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    MouseArea {
+                        id: confirmMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.confirmPending()
+                    }
+                }
+            }
         }
     }
 }

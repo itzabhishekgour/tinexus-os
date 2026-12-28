@@ -434,6 +434,43 @@ void LauncherBridge::confirmPendingAction() {
     m_confirmOpen = false;
     m_confirmExec.clear();
     emit confirmChanged();
+
+    QString mappedAction;
+    if (execCmd == QLatin1String("systemctl reboot")) {
+        mappedAction = QStringLiteral("reboot");
+    } else if (execCmd == QLatin1String("systemctl poweroff")) {
+        mappedAction = QStringLiteral("shutdown");
+    } else if (execCmd == QLatin1String("systemctl suspend")) {
+        mappedAction = QStringLiteral("sleep");
+    } else if (execCmd == QLatin1String("tinexus-session logout")) {
+        mappedAction = QStringLiteral("logout");
+    }
+
+    if (!mappedAction.isEmpty()) {
+        if (m_ipcSocket && m_ipcSocket->state() == QLocalSocket::ConnectedState) {
+            struct {
+                tinexus::ipcd::protocol::Header hdr;
+                tinexus::ipcd::protocol::PowerActionRequestPayload pld;
+            } __attribute__((packed)) msg{};
+            msg.hdr.magic = tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+            msg.hdr.version = tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+            msg.hdr.msg_type = static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::POWER_ACTION_REQUEST);
+            msg.hdr.payload_len = sizeof(msg.pld);
+            const QByteArray actBytes = mappedAction.toLatin1();
+            std::memcpy(msg.pld.action, actBytes.constData(),
+                        std::min<size_t>(static_cast<size_t>(actBytes.size()), sizeof(msg.pld.action) - 1));
+            msg.pld.skip_confirm = 1;
+            m_ipcSocket->write(reinterpret_cast<const char*>(&msg), sizeof(msg));
+            m_ipcSocket->flush();
+            closeLauncher();
+            return;
+        }
+        if (qEnvironmentVariable("TINEXUS_POWER_ACTION_DRY_RUN") == QLatin1String("1")) {
+            closeLauncher();
+            return;
+        }
+    }
+
     spawnApp(execCmd, false);
     closeLauncher();
 }

@@ -1034,6 +1034,14 @@ void TinexusServer::process_ipc_message(uint16_t msg_type, const void* payload, 
         }
         return;
     }
+    if (msg_type == static_cast<uint16_t>(DisplayMessageType::FOCUS_WINDOW_REQUEST) &&
+        payload_len >= sizeof(CloseWindowPayload)) {
+        const auto* p = static_cast<const CloseWindowPayload*>(payload);
+        if (m_backend && p->window_id != 0) {
+            m_backend->focus_window_by_id(p->window_id);
+        }
+        return;
+    }
     if (msg_type == static_cast<uint16_t>(DockMessageType::DOCK_ICON_POSITION) &&
         payload_len >= sizeof(DockIconPositionPayload)) {
         const auto* p = static_cast<const DockIconPositionPayload*>(payload);
