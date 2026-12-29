@@ -25,11 +25,24 @@ int main(int argc, char* /*argv*/[]) {
     }
 
     char prog[] = "/usr/bin/apt-get";
-    char opt_flag[] = "-o";
-    char opt_val[] = "APT::Color=0";
+    char opt_flag1[] = "-o";
+    char opt_val1[] = "APT::Color=0";
+    char opt_flag2[] = "-o";
+    char opt_val2[] = "Acquire::http::Timeout=15";
+    char opt_flag3[] = "-o";
+    char opt_val3[] = "Acquire::https::Timeout=15";
+    char opt_flag4[] = "-o";
+    char opt_val4[] = "Acquire::Retries=2";
     char cmd[] = "update";
     char quiet[] = "-q";
-    char* const exec_argv[] = {prog, opt_flag, opt_val, cmd, quiet, nullptr};
+    char* const exec_argv[] = {
+        prog,
+        opt_flag1, opt_val1,
+        opt_flag2, opt_val2,
+        opt_flag3, opt_val3,
+        opt_flag4, opt_val4,
+        cmd, quiet, nullptr
+    };
 
     char env_path[] = "PATH=/usr/sbin:/usr/bin:/sbin:/bin";
     char env_fe[] = "DEBIAN_FRONTEND=noninteractive";
