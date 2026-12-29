@@ -84,6 +84,7 @@ class SettingsBridge : public QObject {
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString wallpaperMode READ wallpaperMode WRITE setWallpaperMode NOTIFY wallpaperModeChanged)
     Q_PROPERTY(QString numLockStartup READ numLockStartup WRITE setNumLockStartup NOTIFY numLockStartupChanged)
+    Q_PROPERTY(bool disableWhileTyping READ disableWhileTyping WRITE setDisableWhileTyping NOTIFY disableWhileTypingChanged)
     Q_PROPERTY(int selectedWallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(int wallpaperIndex READ selectedWallpaperIndex WRITE setSelectedWallpaperIndex NOTIFY selectedWallpaperIndexChanged)
     Q_PROPERTY(QVariantList wallpapers READ wallpapers NOTIFY wallpapersChanged)
@@ -336,6 +337,7 @@ public:
     QVariantList shortcuts() const { return m_shortcuts->shortcuts(); }
     QString recordingShortcutAction() const { return m_shortcuts->recordingAction(); }
     QString numLockStartup() const { return m_shortcuts->numLockStartup(); }
+    bool disableWhileTyping() const { return m_shortcuts->disableWhileTyping(); }
 
     // Privacy
     QVariantList unverifiedApps() const { return m_privacy->unverifiedApps(); }
@@ -455,6 +457,7 @@ public slots:
     void setReducedMotion(bool enabled) { m_personalization->setReducedMotion(enabled); }
     void setWallpaperMode(const QString& mode) { m_personalization->setWallpaperMode(mode); }
     void setNumLockStartup(const QString& mode) { m_shortcuts->setNumLockStartup(mode); }
+    void setDisableWhileTyping(bool enabled) { m_shortcuts->setDisableWhileTyping(enabled); }
     void setSelectedWallpaperIndex(int index) { m_personalization->setSelectedWallpaperIndex(index); }
     void importWallpaper(const QUrl& fileUrl) { m_personalization->importAndSelectWallpaper(fileUrl); }
     void pickWallpaperFile() { m_personalization->pickWallpaperFile(); }
@@ -611,6 +614,7 @@ signals:
     void reducedMotionChanged();
     void wallpaperModeChanged();
     void numLockStartupChanged();
+    void disableWhileTypingChanged();
     void selectedWallpaperIndexChanged();
     void wallpapersChanged();
     void wallpaperPickerChanged();

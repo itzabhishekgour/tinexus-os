@@ -119,6 +119,7 @@ void SettingsBridge::initControllers() {
     connect(m_shortcuts.get(), &ShortcutsController::shortcutsChanged, this, &SettingsBridge::shortcutsChanged);
     connect(m_shortcuts.get(), &ShortcutsController::recordingChanged, this, &SettingsBridge::shortcutRecordingChanged);
     connect(m_shortcuts.get(), &ShortcutsController::numLockStartupChanged, this, &SettingsBridge::numLockStartupChanged);
+    connect(m_shortcuts.get(), &ShortcutsController::disableWhileTypingChanged, this, &SettingsBridge::disableWhileTypingChanged);
     connect(m_shortcuts.get(), &ShortcutsController::settingModified, this, &SettingsBridge::syncSettingToDaemon);
     connect(m_shortcuts.get(), &ShortcutsController::toastRequested, this, &SettingsBridge::toastNotification);
 
@@ -313,6 +314,8 @@ void SettingsBridge::onDaemonConfigChanged(const QString& key, const QDBusVarian
         m_personalization->setWallpaperModeSilent(val.toString());
     } else if (lower == QStringLiteral("num_lock_startup")) {
         m_shortcuts->setNumLockStartupSilent(val.toString());
+    } else if (lower == QStringLiteral("disable_while_typing") && val.typeId() == QMetaType::Bool) {
+        m_shortcuts->setDisableWhileTypingSilent(val.toBool());
     }
 }
 
@@ -431,6 +434,9 @@ void SettingsBridge::loadConfig() {
             } else {
                 m_shortcuts->setNumLockStartupSilent(QStringLiteral("last"));
             }
+        } else if (line.starts_with("disable_while_typing")) {
+            const bool dwt = !(line.find("false") != std::string::npos || line.find("= 0") != std::string::npos || line.find("=0") != std::string::npos);
+            m_shortcuts->setDisableWhileTypingSilent(dwt);
         }
     }
 
@@ -527,6 +533,7 @@ void SettingsBridge::saveConfig() {
         out << "alttab_style = \"" << m_personalization->alttabStyle().toStdString() << "\"\n";
         out << "reduced_motion = " << (m_personalization->reducedMotion() ? "true" : "false") << "\n";
         out << "num_lock_startup = \"" << m_shortcuts->numLockStartup().toStdString() << "\"\n";
+        out << "disable_while_typing = " << (m_shortcuts->disableWhileTyping() ? "true" : "false") << "\n";
         out << "lock_on_sleep = " << (m_system->lockOnSleep() ? "true" : "false") << "\n";
         out << "pam_auth = " << (m_system->pamAuth() ? "true" : "false") << "\n";
         out << "clipboard_history_size = " << m_system->clipboardHistorySize() << "\n";

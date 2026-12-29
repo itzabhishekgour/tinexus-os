@@ -14,6 +14,7 @@ class ShortcutsController : public QObject {
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY shortcutsChanged)
     Q_PROPERTY(QString recordingAction READ recordingAction NOTIFY recordingChanged)
     Q_PROPERTY(QString numLockStartup READ numLockStartup WRITE setNumLockStartup NOTIFY numLockStartupChanged)
+    Q_PROPERTY(bool disableWhileTyping READ disableWhileTyping WRITE setDisableWhileTyping NOTIFY disableWhileTypingChanged)
 
 public:
     explicit ShortcutsController(QObject* parent = nullptr);
@@ -22,6 +23,7 @@ public:
     QVariantList shortcuts() const { return m_shortcuts; }
     QString recordingAction() const { return m_recordingAction; }
     QString numLockStartup() const { return m_numLockStartup; }
+    bool disableWhileTyping() const { return m_disableWhileTyping; }
 
 public slots:
     void beginRecording(const QString& action);
@@ -31,11 +33,14 @@ public slots:
     void loadShortcuts();
     void setNumLockStartup(const QString& mode);
     void setNumLockStartupSilent(const QString& mode);
+    void setDisableWhileTyping(bool enabled);
+    void setDisableWhileTypingSilent(bool enabled);
 
 signals:
     void shortcutsChanged();
     void recordingChanged();
     void numLockStartupChanged();
+    void disableWhileTypingChanged();
     void settingModified(const QString& key, const QVariant& value);
     void toastRequested(const QString& message, bool isError);
 
@@ -57,6 +62,7 @@ private:
     QVariantList m_shortcuts;
     QString m_recordingAction;
     QString m_numLockStartup{QStringLiteral("last")};
+    bool m_disableWhileTyping{true};
     mutable int m_ipcFd{-1};
 };
 

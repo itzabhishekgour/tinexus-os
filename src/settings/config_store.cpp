@@ -133,6 +133,11 @@ bool ConfigStore::load_settings(const std::filesystem::path& config_path) {
                     m_settings.num_lock_startup = "last";
                 }
             }
+            else if (key == "disable_while_typing") {
+                std::string low = val;
+                std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+                m_settings.disable_while_typing = !(low == "false" || low == "0" || low == "no");
+            }
             else if (key == "lock_on_sleep") m_settings.lock_on_sleep = (val == "true" || val == "1");
             else if (key == "pam_auth") m_settings.pam_auth = (val == "true" || val == "1");
             else if (key == "clipboard_history_size") m_settings.clipboard_history_size = std::stoi(val);
@@ -246,6 +251,7 @@ bool ConfigStore::save_settings_atomic(const std::filesystem::path& config_path)
         << "alttab_style = \"" << escape_toml(m_settings.alttab_style) << "\"\n"
         << "reduced_motion = " << (m_settings.reduced_motion ? "true" : "false") << "\n"
         << "num_lock_startup = \"" << escape_toml(m_settings.num_lock_startup) << "\"\n"
+        << "disable_while_typing = " << (m_settings.disable_while_typing ? "true" : "false") << "\n"
         << "lock_on_sleep = " << (m_settings.lock_on_sleep ? "true" : "false") << "\n"
         << "pam_auth = " << (m_settings.pam_auth ? "true" : "false") << "\n"
         << "clipboard_history_size = " << m_settings.clipboard_history_size << "\n"

@@ -41,6 +41,7 @@ struct PlatformSettings {
     uint32_t key_repeat_delay{250};
     uint32_t key_repeat_rate{30};
     std::string num_lock_startup{"last"}; // "last" (first boot: on) | "on" | "off"
+    bool disable_while_typing{true};      // libinput touchpad palm rejection while typing
 
     // Power & System
     uint32_t screen_timeout_min{15};

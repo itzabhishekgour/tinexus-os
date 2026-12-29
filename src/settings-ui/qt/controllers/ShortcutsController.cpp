@@ -416,4 +416,19 @@ void ShortcutsController::setNumLockStartup(const QString& mode) {
     }
 }
 
+void ShortcutsController::setDisableWhileTypingSilent(bool enabled) {
+    if (m_disableWhileTyping != enabled) {
+        m_disableWhileTyping = enabled;
+        emit disableWhileTypingChanged();
+    }
+}
+
+void ShortcutsController::setDisableWhileTyping(bool enabled) {
+    if (m_disableWhileTyping != enabled) {
+        m_disableWhileTyping = enabled;
+        emit disableWhileTypingChanged();
+        emit settingModified(QStringLiteral("disable_while_typing"), enabled);
+    }
+}
+
 } // namespace tinexus::settings_ui

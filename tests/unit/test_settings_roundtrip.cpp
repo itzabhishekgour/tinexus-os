@@ -150,6 +150,7 @@ int main() {
         {"alttab_style", "stage"},
         {"reduced_motion", "true"},
         {"num_lock_startup", "on"},
+        {"disable_while_typing", "false"},
         {"lock_on_sleep", "false"},
         {"pam_auth", "false"},
         {"clipboard_history_size", "75"},

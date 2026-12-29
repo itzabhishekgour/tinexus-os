@@ -7815,6 +7815,7 @@ private:
     struct TouchpadPreferences {
         bool tap_to_click{true};
         bool natural_scroll{true};
+        bool disable_while_typing{true};
     };
 
     static TouchpadPreferences load_touchpad_preferences() {
@@ -7863,6 +7864,8 @@ private:
                     parse_bool(val, prefs.tap_to_click);
                 } else if (key == "natural_scroll") {
                     parse_bool(val, prefs.natural_scroll);
+                } else if (key == "disable_while_typing") {
+                    parse_bool(val, prefs.disable_while_typing);
                 }
             }
             break;
@@ -7898,8 +7901,15 @@ private:
             nat_applied = (nat_st == LIBINPUT_CONFIG_STATUS_SUCCESS);
         }
 
+        const bool dwt_avail = libinput_device_config_dwt_is_available(li_dev) != 0;
+        enum libinput_config_status dwt_st = LIBINPUT_CONFIG_STATUS_UNSUPPORTED;
+        if (dwt_avail) {
+            dwt_st = libinput_device_config_dwt_set_enabled(
+                li_dev, prefs.disable_while_typing ? LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED);
+        }
+
         const char* dev_name = libinput_device_get_name(li_dev);
-        log::info("[Input] Touchpad '{}' ({} fingers): tap={} (status={}), map=LRM (status={}), drag=enabled (status={}), natural_scroll={} (applied={})",
+        log::info("[Input] Touchpad '{}' ({} fingers): tap={} (status={}), map=LRM (status={}), drag=enabled (status={}), natural_scroll={} (applied={}), dwt={} (avail={}, status={})",
                   dev_name ? dev_name : "unknown",
                   finger_count,
                   prefs.tap_to_click ? "enabled" : "disabled",
@@ -7907,7 +7917,10 @@ private:
                   static_cast<int>(map_st),
                   static_cast<int>(drag_st),
                   prefs.natural_scroll ? "enabled" : "disabled",
-                  nat_applied ? "yes" : "no");
+                  nat_applied ? "yes" : "no",
+                  prefs.disable_while_typing ? "enabled" : "disabled",
+                  dwt_avail ? "yes" : "no",
+                  static_cast<int>(dwt_st));
     }
 
     void schedule_all_outputs_frame() noexcept {
@@ -8304,6 +8317,12 @@ private:
             }
             log::info("[Power] Loaded idle policy: screen_off={}m (on battery), sleep={}m, power_profile_idx={}, lock_on_sleep={}",
                       m_screen_timeout_min, m_sleep_after_min, m_power_profile_idx, m_lock_on_sleep);
+
+            for (const auto& pw : m_pointers) {
+                if (pw && pw->device) {
+                    configure_pointer_device(pw->device);
+                }
+            }
 
             const auto app_st = tinexus::common::load_appearance_settings();
             if (m_dark_mode != app_st.dark_mode) {

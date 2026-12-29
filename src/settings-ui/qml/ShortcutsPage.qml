@@ -101,55 +101,108 @@ ScrollView {
             }
         }
 
-        // ── Keyboard Behavior (Num Lock at startup) ────────────────────────
+        // ── Keyboard & Touchpad Behavior ───────────────────────────────────
         TinexusCard {
             Layout.fillWidth: true
-            implicitHeight: kbBehaviorRow.implicitHeight + 22
+            implicitHeight: kbBehaviorCol.implicitHeight
 
-            RowLayout {
-                id: kbBehaviorRow
+            ColumnLayout {
+                id: kbBehaviorCol
                 anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                anchors.topMargin: 11
-                anchors.bottomMargin: 11
-                spacing: 12
+                spacing: 0
 
-                ColumnLayout {
-                    spacing: 2
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 160
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    Layout.topMargin: 11
+                    Layout.bottomMargin: 11
+                    spacing: 12
 
-                    Text {
-                        text: "Num Lock at startup"
-                        color: root.pal.textPrimary
-                        font.pixelSize: Theme.sp(13)
-                        font.weight: Font.Medium
+                    ColumnLayout {
+                        spacing: 2
                         Layout.fillWidth: true
-                        elide: Text.ElideRight
+                        Layout.minimumWidth: 160
+
+                        Text {
+                            text: "Num Lock at startup"
+                            color: root.pal.textPrimary
+                            font.pixelSize: Theme.sp(13)
+                            font.weight: Font.Medium
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            text: "Preserves state across sign-in, lock, and unlock (first boot: On)"
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
                     }
 
-                    Text {
-                        text: "Preserves state across sign-in, lock, and unlock (first boot: On)"
-                        color: root.pal.textSecondary
-                        font.pixelSize: Theme.sp(11)
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
+                    TinexusComboBox {
+                        id: numLockCombo
+                        model: ["Last state", "On", "Off"]
+                        currentIndex: {
+                            if (typeof bridge === "undefined") return 0
+                            if (bridge.numLockStartup === "on") return 1
+                            if (bridge.numLockStartup === "off") return 2
+                            return 0
+                        }
+                        onActivated: (idx) => {
+                            if (typeof bridge === "undefined") return
+                            bridge.numLockStartup = (idx === 1 ? "on" : (idx === 2 ? "off" : "last"))
+                        }
                     }
                 }
 
-                TinexusComboBox {
-                    id: numLockCombo
-                    model: ["Last state", "On", "Off"]
-                    currentIndex: {
-                        if (typeof bridge === "undefined") return 0
-                        if (bridge.numLockStartup === "on") return 1
-                        if (bridge.numLockStartup === "off") return 2
-                        return 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    height: 1
+                    color: root.pal.borderSubtle
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    Layout.topMargin: 11
+                    Layout.bottomMargin: 11
+                    spacing: 12
+
+                    ColumnLayout {
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 160
+
+                        Text {
+                            text: "Disable touchpad while typing"
+                            color: root.pal.textPrimary
+                            font.pixelSize: Theme.sp(13)
+                            font.weight: Font.Medium
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            text: "Palm rejection (applies right away). Turn off to move cursor while typing."
+                            color: root.pal.textSecondary
+                            font.pixelSize: Theme.sp(11)
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
                     }
-                    onActivated: (idx) => {
-                        if (typeof bridge === "undefined") return
-                        bridge.numLockStartup = (idx === 1 ? "on" : (idx === 2 ? "off" : "last"))
+
+                    TinexusSwitch {
+                        id: dwtSwitch
+                        checked: (typeof bridge !== "undefined") ? bridge.disableWhileTyping : true
+                        onToggled: (val) => {
+                            if (typeof bridge !== "undefined") bridge.disableWhileTyping = val
+                        }
                     }
                 }
             }
