@@ -117,6 +117,7 @@ private:
     bool m_canNtp{true};
     bool m_automaticTime{true};
     bool m_ntpSynchronized{false};
+    bool m_ntpCallInFlight{false};
     bool m_localRtc{false};
     bool m_clock24h{false};
     bool m_syncInProgress{false};

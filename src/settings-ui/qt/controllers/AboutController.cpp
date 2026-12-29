@@ -203,13 +203,58 @@ void AboutController::checkForUpdates() {
 
     QPointer<AboutController> self(this);
     std::thread([self]() {
-        // Refresh remote APT indexes cleanly if pkexec is available; tolerate cancel cleanly
-        if (QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"))) {
+        const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
+        const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-refresh"));
+        if (!hasPkexec || !hasHelper) {
+            const QString errMsg = !hasPkexec
+                ? QStringLiteral("Cannot check for updates: /usr/bin/pkexec is missing")
+                : QStringLiteral("Cannot check for updates: /usr/bin/tinexus-apt-refresh is missing");
+            if (!self) return;
+            QMetaObject::invokeMethod(self, [self, errMsg]() {
+                if (!self) return;
+                self->m_updateChecking = false;
+                self->m_updatesAvailable = 0;
+                self->m_updateStatus = errMsg;
+                emit self->updateStateChanged();
+                emit self->toastRequested(errMsg, true);
+            }, Qt::QueuedConnection);
+            return;
+        }
+        {
             QProcess upd;
             upd.start(QStringLiteral("/usr/bin/pkexec"),
-                      {QStringLiteral("/usr/bin/apt-get"), QStringLiteral("update"), QStringLiteral("-q")});
+                      {QStringLiteral("/usr/bin/tinexus-apt-refresh")});
             if (!upd.waitForFinished(30000)) {
                 upd.kill();
+                upd.waitForFinished(1000);
+                if (!self) return;
+                const QString errMsg = QStringLiteral("Update check timed out");
+                QMetaObject::invokeMethod(self, [self, errMsg]() {
+                    if (!self) return;
+                    self->m_updateChecking = false;
+                    self->m_updatesAvailable = 0;
+                    self->m_updateStatus = errMsg;
+                    emit self->updateStateChanged();
+                    emit self->toastRequested(errMsg, true);
+                }, Qt::QueuedConnection);
+                return;
+            }
+            if (upd.exitStatus() != QProcess::NormalExit || upd.exitCode() != 0) {
+                const int rc = upd.exitCode();
+                const bool cancelled = (rc == 126 || rc == 127);
+                const QString errMsg = cancelled
+                    ? QStringLiteral("Update check cancelled")
+                    : QStringLiteral("Failed to refresh package lists (exit %1)").arg(rc);
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, errMsg, cancelled]() {
+                    if (!self) return;
+                    self->m_updateChecking = false;
+                    self->m_updatesAvailable = 0;
+                    self->m_updateStatus = errMsg;
+                    emit self->updateStateChanged();
+                    emit self->toastRequested(errMsg, !cancelled);
+                }, Qt::QueuedConnection);
+                return;
             }
         }
 
@@ -285,14 +330,25 @@ void AboutController::installUpdates() {
 
     QPointer<AboutController> self(this);
     std::thread([self]() {
-        QProcess upg;
-        if (QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"))) {
-            upg.start(QStringLiteral("/usr/bin/pkexec"),
-                      {QStringLiteral("/usr/bin/apt-get"), QStringLiteral("upgrade"), QStringLiteral("-y")});
-        } else {
-            upg.start(QStringLiteral("/usr/bin/apt-get"),
-                      {QStringLiteral("upgrade"), QStringLiteral("-y")});
+        const bool hasPkexec = QFileInfo::exists(QStringLiteral("/usr/bin/pkexec"));
+        const bool hasHelper = QFileInfo::exists(QStringLiteral("/usr/bin/tinexus-apt-upgrade"));
+        if (!hasPkexec || !hasHelper) {
+            const QString errMsg = !hasPkexec
+                ? QStringLiteral("Cannot install updates: /usr/bin/pkexec is missing")
+                : QStringLiteral("Cannot install updates: /usr/bin/tinexus-apt-upgrade is missing");
+            if (!self) return;
+            QMetaObject::invokeMethod(self, [self, errMsg]() {
+                if (!self) return;
+                self->m_updateInstalling = false;
+                self->m_updateStatus = errMsg;
+                emit self->updateStateChanged();
+                emit self->toastRequested(errMsg, true);
+            }, Qt::QueuedConnection);
+            return;
         }
+        QProcess upg;
+        upg.start(QStringLiteral("/usr/bin/pkexec"),
+                  {QStringLiteral("/usr/bin/tinexus-apt-upgrade")});
         QString msg;
         bool isErr = false;
         int remaining = self ? self->m_updatesAvailable : 0;

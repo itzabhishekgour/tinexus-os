@@ -3399,8 +3399,8 @@ void ShellBridge::requestAptUpdate() {
                 return;
             }
 
-            self->m_aptUpdateStatus = QStringLiteral("Authenticating and running apt-get update...");
-            self->m_aptUpdateLog = QStringLiteral("$ pkexec apt-get update\n");
+            self->m_aptUpdateStatus = QStringLiteral("Authenticating to check for updates...");
+            self->m_aptUpdateLog = QStringLiteral("$ pkexec /usr/bin/tinexus-apt-refresh\n");
             emit self->aptUpdateChanged();
 
             if (self->m_aptProcess) {
@@ -3465,17 +3465,31 @@ void ShellBridge::requestAptUpdate() {
                 if (!self || self->m_aptUpdateCancelled) return;
                 self->m_aptUpdateRunning = false;
                 self->m_aptUpdateSuccess = false;
-                self->m_aptUpdateStatus = QStringLiteral("Failed to launch pkexec / apt-get");
+                self->m_aptUpdateStatus = QStringLiteral("Failed to launch update check helper");
                 emit self->aptUpdateChanged();
             });
 
-            if (fs::exists("/usr/bin/pkexec")) {
-                self->m_aptProcess->start(QStringLiteral("/usr/bin/pkexec"),
-                                          {QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
-            } else {
-                self->m_aptProcess->start(QStringLiteral("/usr/bin/sudo"),
-                                          {QStringLiteral("-n"), QStringLiteral("/usr/bin/apt-get"), QStringLiteral("-o"), QStringLiteral("APT::Color=0"), QStringLiteral("update")});
+            if (!fs::exists("/usr/bin/pkexec") || !fs::exists("/usr/bin/tinexus-apt-refresh")) {
+                self->m_aptUpdateRunning = false;
+                self->m_aptUpdateSuccess = false;
+                self->m_aptUpdateOpen = true;
+                self->m_aptUpdateStatus = !fs::exists("/usr/bin/pkexec")
+                    ? QStringLiteral("Update check unavailable: /usr/bin/pkexec is missing")
+                    : QStringLiteral("Update check unavailable: /usr/bin/tinexus-apt-refresh is missing");
+                self->m_aptUpdateLog = self->m_aptUpdateStatus + QLatin1Char('\n');
+                emit self->aptUpdateChanged();
+                emit self->flyoutStateChanged();
+
+                self->m_toastTitle = QStringLiteral("APT Update Failed");
+                self->m_toastMessage = self->m_aptUpdateStatus;
+                self->m_toastIcon = QStringLiteral("dialog-warning-symbolic");
+                emit self->toastContentChanged();
+                self->setToastVisible(true);
+                self->m_toastTimer.start(5000);
+                return;
             }
+            self->m_aptProcess->start(QStringLiteral("/usr/bin/pkexec"),
+                                      {QStringLiteral("/usr/bin/tinexus-apt-refresh")});
         }, Qt::QueuedConnection);
     }).detach();
 }

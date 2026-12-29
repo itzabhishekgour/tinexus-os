@@ -223,3 +223,26 @@ set_target_properties(tinexus-user-admin PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 install(TARGETS tinexus-user-admin RUNTIME DESTINATION bin)
+
+# Zero-argument root helpers for polkit-gated update check and upgrade
+add_executable(tinexus-apt-refresh
+    AptRefreshHelper.cpp
+)
+target_link_libraries(tinexus-apt-refresh PRIVATE
+    tinexus_warnings
+)
+set_target_properties(tinexus-apt-refresh PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+install(TARGETS tinexus-apt-refresh RUNTIME DESTINATION bin)
+
+add_executable(tinexus-apt-upgrade
+    AptUpgradeHelper.cpp
+)
+target_link_libraries(tinexus-apt-upgrade PRIVATE
+    tinexus_warnings
+)
+set_target_properties(tinexus-apt-upgrade PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+install(TARGETS tinexus-apt-upgrade RUNTIME DESTINATION bin)

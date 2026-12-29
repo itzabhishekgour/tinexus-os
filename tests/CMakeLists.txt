@@ -621,6 +621,50 @@ target_link_libraries(unit_test_settings_roundtrip PRIVATE
 
 add_test(NAME unit_test_settings_roundtrip COMMAND unit_test_settings_roundtrip)
 
+add_executable(unit_test_polkit_caller_verifier
+    unit/test_polkit_caller_verifier.cpp
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent/PolkitCallerVerifier.cpp
+)
+
+target_include_directories(unit_test_polkit_caller_verifier PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent
+)
+
+target_link_libraries(unit_test_polkit_caller_verifier PRIVATE
+    Qt6::Core
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME unit_test_polkit_caller_verifier COMMAND unit_test_polkit_caller_verifier)
+
+add_executable(test_polkit_dialog_render
+    unit/test_polkit_dialog_render.cpp
+)
+
+set_target_properties(test_polkit_dialog_render PROPERTIES AUTOMOC ON)
+
+target_include_directories(test_polkit_dialog_render PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/polkit-agent
+)
+
+target_compile_definitions(test_polkit_dialog_render PRIVATE
+    TINEXUS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    TINEXUS_STATUS_ICONS_DIR="${CMAKE_SOURCE_DIR}/assets/icons/status"
+)
+
+target_link_libraries(test_polkit_dialog_render PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Svg
+    tinexus_warnings
+    tinexus_sanitizers
+)
+
+add_test(NAME test_polkit_dialog_render COMMAND test_polkit_dialog_render)
+
 add_executable(integration_test_notifications
     integration/test_notifications.cpp
     ${CMAKE_SOURCE_DIR}/src/notifications/notification_item.cpp
