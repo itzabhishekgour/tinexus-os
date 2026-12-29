@@ -514,6 +514,59 @@ void test_bottom_anchor_tray_diffusion() {
     std::cout << "[PASS] test_bottom_anchor_tray_diffusion" << std::endl;
 }
 
+void test_reduced_motion_setting_and_play_mode() {
+    assert(parse_reduced_motion_setting("") == false);
+    assert(parse_reduced_motion_setting("# reduced_motion = true\n") == false);
+    assert(parse_reduced_motion_setting("reduced_motion = true\n") == true);
+    assert(parse_reduced_motion_setting("reduced_motion = 1\n") == true);
+    assert(parse_reduced_motion_setting("reduced_motion = \"true\" # inline comment\n") == true);
+    assert(parse_reduced_motion_setting("reduced_motion = true\nreduced_motion = false\n") == false);
+    assert(parse_reduced_motion_setting("reduced_motion = 0\n", true) == false);
+    assert(parse_reduced_motion_setting("screen_timeout_min = 5\n", true) == true);
+
+    assert(select_diffusion_play_mode(true, 0) == DiffusionPlayMode::Fade);
+    assert(select_diffusion_play_mode(true, 2) == DiffusionPlayMode::Fade);
+    assert(select_diffusion_play_mode(false, 0) == DiffusionPlayMode::Warp);
+    std::cout << "[PASS] test_reduced_motion_setting_and_play_mode" << std::endl;
+}
+
+void test_concurrency_cap_and_close_duration() {
+    assert(kMaxConcurrentDiffusions == 4);
+    assert(kDefaultDiffusionCloseDurationSec == 0.350);
+    assert(kDefaultDiffusionDurationSec == 0.600);
+    assert(kDiffusionFadeDurationSec > 0.0 && kDiffusionFadeDurationSec < kDefaultDiffusionCloseDurationSec);
+
+    assert(select_diffusion_play_mode(false, 0) == DiffusionPlayMode::Warp);
+    assert(select_diffusion_play_mode(false, 1) == DiffusionPlayMode::Warp);
+    assert(select_diffusion_play_mode(false, 2) == DiffusionPlayMode::Warp);
+    assert(select_diffusion_play_mode(false, 3) == DiffusionPlayMode::Warp);
+    assert(select_diffusion_play_mode(false, 4) == DiffusionPlayMode::Fade);
+    assert(select_diffusion_play_mode(false, 9) == DiffusionPlayMode::Fade);
+    std::cout << "[PASS] test_concurrency_cap_and_close_duration" << std::endl;
+}
+
+void test_refused_close_discards_stale_snapshot() {
+    PendingCloseTracker tracker;
+    // Normal close consumes cached snapshot while fresh.
+    tracker.record(101, 555, 1000);
+    assert(tracker.size() == 1);
+    assert(tracker.consume_if_fresh(101, 1150) == 555);
+    assert(tracker.size() == 0);
+
+    // Refused close (e.g. save dialog) discards cached snapshot so next unmap takes a fresh one.
+    tracker.record(202, 777, 2000);
+    tracker.record(303, 888, 2000); // unrelated window must stay untouched
+    assert(tracker.discard(202) == true);
+    assert(tracker.consume_if_fresh(202, 2300) == 0); // must capture fresh snapshot!
+    assert(tracker.consume_if_fresh(303, 2300) == 888);
+    assert(tracker.size() == 0);
+
+    // Expired snapshot (> 5000 ms) is also rejected.
+    tracker.record(404, 999, 1000);
+    assert(tracker.consume_if_fresh(404, 6500) == 0);
+    std::cout << "[PASS] test_refused_close_discards_stale_snapshot" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -530,6 +583,9 @@ int main() {
     test_launch_id_case_insensitive_exact_match();
     test_close_diffusion_reverse_symmetry();
     test_bottom_anchor_tray_diffusion();
+    test_reduced_motion_setting_and_play_mode();
+    test_concurrency_cap_and_close_duration();
+    test_refused_close_discards_stale_snapshot();
     std::cout << "All diffusion geometry & AnimationManager tests passed." << std::endl;
     return 0;
 }

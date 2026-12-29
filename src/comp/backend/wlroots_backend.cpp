@@ -3820,6 +3820,7 @@ private:
         struct wlr_buffer* snapshot_buf{nullptr};
         struct wlr_texture* snapshot_tex{nullptr};
         struct wlr_scene_buffer* warp_scene_buf{nullptr};
+        struct wlr_scene_buffer* fade_scene_buf{nullptr};
         std::array<struct wlr_buffer*, 3> warp_buffers{nullptr, nullptr, nullptr};
         std::vector<struct wlr_scene_buffer*> strips;
         DiffusionRect win_rect{};
@@ -3843,6 +3844,7 @@ private:
         int64_t warp_us_max{0};
         struct wlr_scene_tree* real_scene_tree{nullptr};
         bool use_gl_warp{false};
+        bool is_fade{false};
         bool is_xwayland{false};
         bool is_close{false};
         bool log_ticks{false};
@@ -3937,6 +3939,7 @@ private:
     int32_t m_sleep_after_min{15};
     int32_t m_power_profile_idx{1};
     bool m_lock_on_sleep{true};
+    bool m_reduced_motion{false};
     bool m_dpms_blanked{false};
     bool m_sleep_triggered{false};
     uint32_t m_idle_tick_counter{0};
@@ -8240,8 +8243,11 @@ private:
                 if (!std::filesystem::exists(p, ec)) continue;
                 std::ifstream in(p);
                 if (!in.is_open()) continue;
+                std::string raw_text;
                 std::string line;
                 while (std::getline(in, line)) {
+                    raw_text += line;
+                    raw_text.push_back('\n');
                     auto eq = line.find('=');
                     if (eq == std::string::npos) continue;
                     auto trim = [](std::string s) {
@@ -8281,6 +8287,11 @@ private:
                     } else if (k == "num_lock_startup") {
                         m_num_lock_policy = tinexus::common::lockkeys::parse_num_lock_startup_policy(v);
                     }
+                }
+                const bool new_reduced = parse_reduced_motion_setting(raw_text, false);
+                if (new_reduced != m_reduced_motion) {
+                    m_reduced_motion = new_reduced;
+                    log::info("[Diffusion] reduced_motion updated live to {}", m_reduced_motion ? "true" : "false");
                 }
                 std::error_code ec2;
                 auto mt = std::filesystem::last_write_time(p, ec2);
@@ -8394,7 +8405,8 @@ private:
         auto* self = static_cast<WlrootsBackend*>(data);
         if (!self || self->m_shutting_down) return 0;
 
-        if ((++self->m_idle_tick_counter % 5) == 0) {
+        ++self->m_idle_tick_counter;
+        {
             std::filesystem::path cfg_p;
             if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
                 cfg_p = std::filesystem::path(xdg) / "tinexus" / "settings.toml";
@@ -11253,7 +11265,9 @@ private:
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         if (diffusion_close) {
             // Keep the window crisp while waiting for unmap; if the client declines close
-            // (e.g. unsaved prompt), reset is_closing after 180 ms so it stays usable.
+            // (e.g. unsaved prompt), reset is_closing after 180 ms and discard the cached
+            // snapshot so the eventual close captures a fresh image.
+            const std::weak_ptr<bool> alive = m_alive_token;
             AnimationManager::instance().start_animation({
                 .window_id = anim_id,
                 .target_handle = wrapper,
@@ -11262,7 +11276,10 @@ private:
                 .duration_sec = 0.180,
                 .use_spring = false,
                 .use_monotonic_clock = true,
-                .on_complete = [wrapper](const WindowAnimation&) {
+                .on_complete = [this, alive, wrapper, anim_id](const WindowAnimation&) {
+                    if (auto tok = alive.lock(); tok && *tok) {
+                        discard_pending_close_snapshot(anim_id);
+                    }
                     if (wrapper && wrapper->scene_tree) {
                         wrapper->is_closing = false;
                         wrapper->opacity = 1.0;
@@ -11332,6 +11349,7 @@ private:
 
         uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
         if (diffusion_close) {
+            const std::weak_ptr<bool> alive = m_alive_token;
             AnimationManager::instance().start_animation({
                 .window_id = anim_id,
                 .target_handle = wrapper,
@@ -11340,7 +11358,10 @@ private:
                 .duration_sec = 0.180,
                 .use_spring = false,
                 .use_monotonic_clock = true,
-                .on_complete = [wrapper](const WindowAnimation&) {
+                .on_complete = [this, alive, wrapper, anim_id](const WindowAnimation&) {
+                    if (auto tok = alive.lock(); tok && *tok) {
+                        discard_pending_close_snapshot(anim_id);
+                    }
                     if (wrapper && wrapper->scene_tree) {
                         wrapper->is_closing = false;
                         wrapper->opacity = 1.0;
@@ -14885,8 +14906,49 @@ private:
         st.use_gl_warp = false;
     }
 
+    [[nodiscard]] size_t active_warp_diffusion_count() const noexcept {
+        size_t n = 0;
+        for (const auto& [id, st] : m_active_diffusions) {
+            (void)id;
+            if (st && !st->is_fade) ++n;
+        }
+        return n;
+    }
+
+    bool init_fade_node(DiffusionAnimState& st) noexcept {
+        if (!st.diffusion_tree || !st.snapshot_buf) return false;
+        struct wlr_scene_buffer* sb = wlr_scene_buffer_create(st.diffusion_tree, st.snapshot_buf);
+        if (!sb) return false;
+        const int32_t dst_w = std::max<int32_t>(
+            1, static_cast<int32_t>(std::lround(st.win_rect.w + st.pad.left + st.pad.right)));
+        const int32_t dst_h = std::max<int32_t>(
+            1, static_cast<int32_t>(std::lround(st.win_rect.h + st.pad.top + st.pad.bottom)));
+        wlr_scene_buffer_set_dest_size(sb, dst_w, dst_h);
+        wlr_scene_buffer_set_filter_mode(sb, WLR_SCALE_FILTER_BILINEAR);
+        wlr_scene_node_set_position(
+            &sb->node,
+            static_cast<int32_t>(std::lround(st.win_rect.x - st.pad.left)),
+            static_cast<int32_t>(std::lround(st.win_rect.y - st.pad.top)));
+        st.fade_scene_buf = sb;
+        st.is_fade = true;
+        return true;
+    }
+
     void apply_diffusion_frame_to_nodes(DiffusionAnimState& st, double t, double elapsed_ms) noexcept {
         st.last_t = std::clamp(t, 0.0, 1.0);
+        if (st.is_fade) {
+            if (st.fade_scene_buf) {
+                const float op = static_cast<float>(st.last_t);
+                wlr_scene_buffer_set_opacity(st.fade_scene_buf, op);
+                wlr_scene_node_set_enabled(&st.fade_scene_buf->node, op > 0.005f);
+            }
+            ++st.frame_count;
+            if (st.log_ticks) {
+                log::info("[DiffusionTick] mode=fade win={} elapsed_ms={:.2f} t={:.4f}",
+                          st.window_id, elapsed_ms, st.last_t);
+            }
+            return;
+        }
         if (st.use_gl_warp) {
             const DiffusionMeshParams mp = compute_diffusion_mesh(
                 st.win_rect, st.pad, st.canvas_rect, st.logo_x, st.logo_y, t, st.mesh_rows,
@@ -15042,6 +15104,10 @@ private:
         const int64_t max_us = st->warp_us_max;
 
         release_gl_warp_resources(*st);
+        if (st->fade_scene_buf) {
+            wlr_scene_buffer_set_buffer(st->fade_scene_buf, nullptr);
+            st->fade_scene_buf = nullptr;
+        }
         for (auto* sb : st->strips) {
             if (sb) {
                 wlr_scene_buffer_set_buffer(sb, nullptr);
@@ -15421,8 +15487,17 @@ private:
         st->is_close = true;
         st->log_ticks = log_ticks;
 
+        const size_t active_warps = active_warp_diffusion_count();
+        const DiffusionPlayMode play_mode = select_diffusion_play_mode(m_reduced_motion, active_warps);
+        const bool use_fade = (play_mode == DiffusionPlayMode::Fade);
         const bool force_strips = (std::getenv("TINEXUS_DIFFUSION_FORCE_STRIPS") != nullptr);
-        if (force_strips || !init_gl_warp_resources(*st)) {
+        if (use_fade) {
+            if (!init_fade_node(*st)) {
+                wlr_scene_node_destroy(&diffusion_tree->node);
+                wlr_buffer_drop(snapshot_buf);
+                return false;
+            }
+        } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
                 wlr_buffer_drop(snapshot_buf);
@@ -15432,19 +15507,24 @@ private:
 
         apply_diffusion_frame_to_nodes(*st, clamped_start_t, 0.0);
         if (log_ticks) {
-            log::info("[Diffusion] Started close diffusion mode={} win={} xw={} start_t={:.3f} logo=({:.1f},{:.1f}) win=({:.0f},{:.0f} {:.0f}x{:.0f}) out_w={:.0f}",
-                      st->use_gl_warp ? "gl_warp" : "strips", close_id, is_xwayland ? 1 : 0, clamped_start_t,
+            const char* mode_str = st->is_fade ? "fade" : (st->use_gl_warp ? "gl_warp" : "strips");
+            const char* reason_str = st->is_fade ? (m_reduced_motion ? "reduced_motion" : "cap") : "ok";
+            log::info("[Diffusion] Started close diffusion mode={} reason={} win={} xw={} start_t={:.3f} active_warps={} logo=({:.1f},{:.1f}) win=({:.0f},{:.0f} {:.0f}x{:.0f}) out_w={:.0f}",
+                      mode_str, reason_str, close_id, is_xwayland ? 1 : 0, clamped_start_t, active_warps,
                       logo_x, logo_y, win_rect.x, win_rect.y, win_rect.w, win_rect.h, output_w);
         }
         m_active_diffusions[close_id] = std::move(st);
 
         const std::weak_ptr<bool> alive = m_alive_token;
-        const double duration_sec = kDefaultDiffusionDurationSec * clamped_start_t;
+        const double base_duration_sec = use_fade
+            ? kDiffusionFadeDurationSec
+            : kDefaultDiffusionCloseDurationSec;
+        const double duration_sec = base_duration_sec * clamped_start_t;
         AnimationManager::instance().start_animation({
             .window_id = close_id,
             .target_handle = nullptr,
             .type = WindowAnimationType::CloseDiffusion,
-            .curve = AnimationCurve::Linear,
+            .curve = use_fade ? AnimationCurve::EaseInCubic : AnimationCurve::Linear,
             .duration_sec = duration_sec,
             .use_spring = false,
             .use_monotonic_clock = true,
@@ -15752,8 +15832,17 @@ private:
         st->is_close = is_minimize;
         st->log_ticks = log_ticks;
 
+        const size_t active_warps = active_warp_diffusion_count();
+        const DiffusionPlayMode play_mode = select_diffusion_play_mode(m_reduced_motion, active_warps);
+        const bool use_fade = (play_mode == DiffusionPlayMode::Fade);
         const bool force_strips = (std::getenv("TINEXUS_DIFFUSION_FORCE_STRIPS") != nullptr);
-        if (force_strips || !init_gl_warp_resources(*st)) {
+        if (use_fade) {
+            if (!init_fade_node(*st)) {
+                wlr_scene_node_destroy(&diffusion_tree->node);
+                wlr_buffer_drop(snapshot_buf);
+                return false;
+            }
+        } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
                 wlr_buffer_drop(snapshot_buf);
@@ -15764,20 +15853,25 @@ private:
         wlr_scene_node_set_enabled(&real_scene_tree->node, false);
         apply_diffusion_frame_to_nodes(*st, clamped_start_t, 0.0);
         if (log_ticks) {
-            log::info("[Diffusion] Started {} diffusion mode={} win={} xw={} start_t={:.3f} anchor=({:.1f},{:.1f}) neck={:.1f} win=({:.0f},{:.0f} {:.0f}x{:.0f}) out_w={:.0f}",
+            const char* mode_str = st->is_fade ? "fade" : (st->use_gl_warp ? "gl_warp" : "strips");
+            const char* reason_str = st->is_fade ? (m_reduced_motion ? "reduced_motion" : "cap") : "ok";
+            log::info("[Diffusion] Started {} diffusion mode={} reason={} win={} xw={} start_t={:.3f} active_warps={} anchor=({:.1f},{:.1f}) neck={:.1f} win=({:.0f},{:.0f} {:.0f}x{:.0f}) out_w={:.0f}",
                       is_minimize ? "minimize" : "restore",
-                      st->use_gl_warp ? "gl_warp" : "strips", anim_id, is_xwayland ? 1 : 0, clamped_start_t,
+                      mode_str, reason_str, anim_id, is_xwayland ? 1 : 0, clamped_start_t, active_warps,
                       anchor_x, anchor_y, neck_half_w, win_rect.x, win_rect.y, win_rect.w, win_rect.h, output_w);
         }
         m_active_diffusions[anim_id] = std::move(st);
 
         const std::weak_ptr<bool> alive = m_alive_token;
-        const double duration_sec = kDefaultDiffusionDurationSec * dist_t;
+        const double base_duration_sec = use_fade
+            ? kDiffusionFadeDurationSec
+            : kDefaultDiffusionDurationSec;
+        const double duration_sec = base_duration_sec * dist_t;
         AnimationManager::instance().start_animation({
             .window_id = anim_id,
             .target_handle = nullptr,
             .type = is_minimize ? WindowAnimationType::MinimizeDiffusion : WindowAnimationType::RestoreDiffusion,
-            .curve = AnimationCurve::Linear,
+            .curve = use_fade ? (is_minimize ? AnimationCurve::EaseInCubic : AnimationCurve::EaseOutCubic) : AnimationCurve::Linear,
             .duration_sec = duration_sec,
             .use_spring = false,
             .use_monotonic_clock = true,
@@ -16049,8 +16143,17 @@ private:
         st->is_xwayland = is_xwayland;
         st->log_ticks = log_ticks;
 
+        const size_t active_warps = active_warp_diffusion_count();
+        const DiffusionPlayMode play_mode = select_diffusion_play_mode(m_reduced_motion, active_warps);
+        const bool use_fade = (play_mode == DiffusionPlayMode::Fade);
         const bool force_strips = (std::getenv("TINEXUS_DIFFUSION_FORCE_STRIPS") != nullptr);
-        if (force_strips || !init_gl_warp_resources(*st)) {
+        if (use_fade) {
+            if (!init_fade_node(*st)) {
+                wlr_scene_node_destroy(&diffusion_tree->node);
+                wlr_buffer_drop(snapshot_buf);
+                return false;
+            }
+        } else if (force_strips || !init_gl_warp_resources(*st)) {
             if (!init_strip_fallback_nodes(*st)) {
                 wlr_scene_node_destroy(&diffusion_tree->node);
                 wlr_buffer_drop(snapshot_buf);
@@ -16062,8 +16165,10 @@ private:
         wlr_scene_node_set_enabled(&real_scene_tree->node, false);
         apply_diffusion_frame_to_nodes(*st, 0.0, 0.0);
         if (log_ticks) {
-            log::info("[Diffusion] Started open diffusion mode={} win={} xw={} logo=({:.1f},{:.1f}) win=({:.0f},{:.0f} {:.0f}x{:.0f}) pad=({:.0f},{:.0f},{:.0f},{:.0f})",
-                      st->use_gl_warp ? "gl_warp" : "strips", anim_id, is_xwayland ? 1 : 0, logo_x, logo_y,
+            const char* mode_str = st->is_fade ? "fade" : (st->use_gl_warp ? "gl_warp" : "strips");
+            const char* reason_str = st->is_fade ? (m_reduced_motion ? "reduced_motion" : "cap") : "ok";
+            log::info("[Diffusion] Started open diffusion mode={} reason={} win={} xw={} active_warps={} logo=({:.1f},{:.1f}) win=({:.0f},{:.0f} {:.0f}x{:.0f}) pad=({:.0f},{:.0f},{:.0f},{:.0f})",
+                      mode_str, reason_str, anim_id, is_xwayland ? 1 : 0, active_warps, logo_x, logo_y,
                       win_rect.x, win_rect.y, win_rect.w, win_rect.h,
                       pad.left, pad.top, pad.right, pad.bottom);
         }
@@ -16074,8 +16179,8 @@ private:
             .window_id = anim_id,
             .target_handle = nullptr,
             .type = WindowAnimationType::OpenDiffusion,
-            .curve = AnimationCurve::Linear,
-            .duration_sec = kDefaultDiffusionDurationSec,
+            .curve = use_fade ? AnimationCurve::EaseOutCubic : AnimationCurve::Linear,
+            .duration_sec = use_fade ? kDiffusionFadeDurationSec : kDefaultDiffusionDurationSec,
             .use_spring = false,
             .use_monotonic_clock = true,
             .on_step = [this, alive, anim_id](const WindowAnimation& a) {

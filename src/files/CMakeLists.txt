@@ -40,6 +40,7 @@ target_include_directories(tinexus_files_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src/common/include
+    ${CMAKE_SOURCE_DIR}/src/ipcd/include
 )
 target_link_libraries(tinexus_files_core PUBLIC
     tinexus_common

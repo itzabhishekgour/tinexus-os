@@ -7,7 +7,10 @@
 #include <common/AppearanceUtils.hpp>
 #include <common/DBusNames.hpp>
 #include <common/DesktopEntryResolver.hpp>
+#include <common/RuntimePaths.hpp>
 #include <common/logger.hpp>
+#include <ipcd/protocol/display_protocol.hpp>
+#include <ipcd/protocol/header.hpp>
 #include <files/TagManager.hpp>
 #include <files/trash_manager.hpp>
 #include <files/file_operations.hpp>
@@ -37,7 +40,9 @@
 #include <QtGui/QPixmap>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <cerrno>
@@ -54,6 +59,82 @@ QString format_size_str(qint64 bytes) {
     if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(static_cast<double>(bytes) / 1024.0, 0, 'f', 1);
     if (bytes < 1024 * 1024 * 1024) return QStringLiteral("%1 MB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
     return QStringLiteral("%1 GB").arg(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
+void notify_app_launch_started_ipc(const QString& desktopIdOrFile) {
+    if (desktopIdOrFile.isEmpty() || qEnvironmentVariableIsSet("TINEXUS_NO_DETACHED_LAUNCH")) {
+        return;
+    }
+    QString id = desktopIdOrFile.trimmed();
+    if (id.endsWith(QStringLiteral(".desktop"), Qt::CaseInsensitive)) {
+        id.chop(8);
+    }
+    if (id.isEmpty()) return;
+
+    const std::string sockPath = tinexus::common::RuntimePaths::get_ipc_socket_path();
+    if (sockPath.empty() || sockPath.size() >= sizeof(sockaddr_un::sun_path)) return;
+
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return;
+
+    struct sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, sockPath.c_str(), sizeof(addr.sun_path) - 1);
+    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        ::close(fd);
+        return;
+    }
+
+    using tinexus::ipcd::protocol::AppLaunchStartedPayload;
+    using tinexus::ipcd::protocol::DisplayMessageType;
+    using tinexus::ipcd::protocol::Header;
+    using tinexus::ipcd::protocol::TINEXUS_IPC_MAGIC;
+    using tinexus::ipcd::protocol::TINEXUS_IPC_VERSION_1;
+
+    AppLaunchStartedPayload pld{};
+    const QByteArray utf8 = id.toUtf8();
+    std::strncpy(pld.app_id, utf8.constData(), sizeof(pld.app_id) - 1);
+
+    Header hdr{};
+    hdr.magic = TINEXUS_IPC_MAGIC;
+    hdr.version = TINEXUS_IPC_VERSION_1;
+    hdr.msg_type = static_cast<uint16_t>(DisplayMessageType::APP_LAUNCH_STARTED);
+    hdr.flags = 0;
+    hdr.sequence_id = 1;
+    hdr.payload_len = static_cast<uint32_t>(sizeof(pld));
+    hdr.checksum = 0;
+
+    uint8_t buf[sizeof(Header) + sizeof(AppLaunchStartedPayload)];
+    std::memcpy(buf, &hdr, sizeof(Header));
+    std::memcpy(buf + sizeof(Header), &pld, sizeof(AppLaunchStartedPayload));
+    (void)::send(fd, buf, sizeof(buf), MSG_NOSIGNAL | MSG_DONTWAIT);
+    ::close(fd);
+}
+
+bool desktop_file_is_application(const QString& path, QString* launchIdOut = nullptr) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    bool inDesktopEntry = false;
+    bool isApp = false;
+    QString startupWmClass;
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QLatin1Char('['))) {
+            inDesktopEntry = (line == QStringLiteral("[Desktop Entry]"));
+            continue;
+        }
+        if (!inDesktopEntry) continue;
+        if (line.startsWith(QStringLiteral("Type="))) {
+            isApp = (line.mid(5).trimmed() == QStringLiteral("Application"));
+        } else if (line.startsWith(QStringLiteral("StartupWMClass="))) {
+            startupWmClass = line.mid(15).trimmed();
+        }
+    }
+    if (isApp && launchIdOut) {
+        *launchIdOut = QFileInfo(path).fileName();
+    }
+    (void)startupWmClass;
+    return isApp;
 }
 
 QString folder_views_config_path() {
@@ -2291,6 +2372,10 @@ void FilesBridge::openItem(const QString& path, bool isDir) {
         }
     } else if (path.endsWith(QStringLiteral(".desktop"), Qt::CaseInsensitive)) {
         tinexus::log::info("[files] Launching desktop entry: {}", path.toStdString());
+        QString launchId;
+        if (desktop_file_is_application(path, &launchId)) {
+            notify_app_launch_started_ipc(launchId);
+        }
         if (!QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("launch"), path})) {
             if (!QProcess::startDetached(QStringLiteral("xdg-open"), {path})) {
                 QProcess::startDetached(QStringLiteral("gio"), {QStringLiteral("open"), path});
@@ -5347,6 +5432,9 @@ bool FilesBridge::openWithApp(const QString& path, const QString& execCmd,
 
     if (qEnvironmentVariableIsSet("TINEXUS_NO_DETACHED_LAUNCH")) {
         return true;
+    }
+    if (!desktopFile.isEmpty()) {
+        notify_app_launch_started_ipc(desktopFile);
     }
     QStringList args = QProcess::splitCommand(execCmd);
     if (args.isEmpty()) return false;

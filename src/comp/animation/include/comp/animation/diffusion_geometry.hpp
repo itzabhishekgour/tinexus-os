@@ -7,11 +7,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace tinexus::comp {
 
-constexpr double kDefaultDiffusionDurationSec = 0.600;
+constexpr double kDefaultDiffusionDurationSec = 0.600;       // Open & minimize/restore
+constexpr double kDefaultDiffusionCloseDurationSec = 0.350;  // Close only (single constant)
+constexpr double kDiffusionFadeDurationSec = 0.140;          // Reduced motion / concurrency cap fade
+constexpr size_t kMaxConcurrentDiffusions = 4;               // Max simultaneous warp diffusions
 constexpr double kDefaultDiffusionNeckHalfWidth = 18.0;
 constexpr double kDefaultDiffusionLeftEdgeExponent = 0.55;
 constexpr double kDefaultDiffusionRightEdgeExponent = 1.8;
@@ -19,6 +24,91 @@ constexpr size_t kDefaultDiffusionStripCount = 40;
 constexpr size_t kDefaultDiffusionMeshRows = 64;
 constexpr size_t kMinDiffusionStripCount = 4;
 constexpr size_t kMaxDiffusionStripCount = 128;
+
+enum class DiffusionPlayMode {
+    Warp,
+    Fade
+};
+
+// Selects full Fluid Diffusion warp vs short opacity fade when reduced motion is active
+// or when simultaneous warp diffusions have reached the concurrency cap.
+[[nodiscard]] inline DiffusionPlayMode select_diffusion_play_mode(
+    bool reduced_motion,
+    size_t active_warp_count,
+    size_t max_concurrent_warps = kMaxConcurrentDiffusions) noexcept {
+    if (reduced_motion || active_warp_count >= max_concurrent_warps) {
+        return DiffusionPlayMode::Fade;
+    }
+    return DiffusionPlayMode::Warp;
+}
+
+// Parses `reduced_motion` boolean key from settings.toml content (ignores comments/quotes).
+[[nodiscard]] inline bool parse_reduced_motion_setting(
+    std::string_view toml_text,
+    bool default_value = false) noexcept {
+    bool result = default_value;
+    size_t pos = 0;
+    while (pos < toml_text.size()) {
+        size_t nl = toml_text.find('\n', pos);
+        if (nl == std::string_view::npos) nl = toml_text.size();
+        std::string_view line = toml_text.substr(pos, nl - pos);
+        pos = nl + 1;
+
+        const size_t hash = line.find('#');
+        if (hash != std::string_view::npos) line = line.substr(0, hash);
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+
+        auto trim = [](std::string_view s) noexcept {
+            const size_t a = s.find_first_not_of(" \t\r\n\"'");
+            if (a == std::string_view::npos) return std::string_view{};
+            const size_t b = s.find_last_not_of(" \t\r\n\"'");
+            return s.substr(a, b - a + 1);
+        };
+        const std::string_view key = trim(line.substr(0, eq));
+        if (key != "reduced_motion") continue;
+        const std::string_view val = trim(line.substr(eq + 1));
+        if (val == "true" || val == "1") {
+            result = true;
+        } else if (val == "false" || val == "0") {
+            result = false;
+        }
+    }
+    return result;
+}
+
+// Minimal pure tracker modeling pending close snapshot cache lifetime across refused closes.
+struct PendingCloseState {
+    uint64_t snapshot_token{0};
+    int64_t captured_ms{0};
+};
+
+class PendingCloseTracker {
+public:
+    void record(uint64_t window_id, uint64_t snapshot_token, int64_t now_ms) {
+        m_entries[window_id] = PendingCloseState{snapshot_token, now_ms};
+    }
+
+    // Called when a client declines close (e.g. save dialog) so next unmap takes a fresh snapshot.
+    bool discard(uint64_t window_id) noexcept {
+        return m_entries.erase(window_id) > 0;
+    }
+
+    // Returns cached token (and erases it) if present and within max_age_ms; otherwise 0.
+    uint64_t consume_if_fresh(uint64_t window_id, int64_t now_ms, int64_t max_age_ms = 5000) noexcept {
+        auto it = m_entries.find(window_id);
+        if (it == m_entries.end()) return 0;
+        const PendingCloseState st = it->second;
+        m_entries.erase(it);
+        if (st.snapshot_token == 0 || (now_ms - st.captured_ms) > max_age_ms) return 0;
+        return st.snapshot_token;
+    }
+
+    [[nodiscard]] size_t size() const noexcept { return m_entries.size(); }
+
+private:
+    std::unordered_map<uint64_t, PendingCloseState> m_entries;
+};
 
 struct DiffusionRect {
     double x{0.0};
