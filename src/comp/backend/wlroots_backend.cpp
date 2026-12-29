@@ -10395,7 +10395,6 @@ private:
             int32_t cur_w = wrapper->toplevel->base->current.geometry.width;
             int32_t cur_h = wrapper->toplevel->base->current.geometry.height;
             if (cur_w <= 0) cur_w = 800;
-            if (cur_h <= 0) cur_h = 600;
             uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             WindowBox start_box{wrapper->scene_tree->node.x, wrapper->scene_tree->node.y,
                                 cur_w + frame_dw, cur_h + frame_dh};
@@ -12457,6 +12456,7 @@ private:
             wrapper->backend->clear_pending_launch_for_app(app_id_str);
         }
         bool launched_in_bg_ws = false;
+        const bool launched_from_overview = (launch_target_ws > 0);
         if (launch_target_ws > 0 && wrapper->backend && wrapper->scene_tree) {
             auto& ws_mgr = WorkspaceManager::instance();
             const Workspace* target_ws = ws_mgr.get_workspace(launch_target_ws);
@@ -12495,7 +12495,7 @@ private:
                 ? wrapper->toplevel->base->current.geometry.x : 0;
             const int32_t geom_y = (!wrapper->frame && wrapper->toplevel->base->current.geometry.width > 0)
                 ? wrapper->toplevel->base->current.geometry.y : 0;
-            if (launched_in_bg_ws) {
+            if (launched_in_bg_ws || launched_from_overview) {
                 if (wrapper->frame) {
                     wrapper->frame->update_geometry(init_w, init_h);
                 }
@@ -12618,11 +12618,11 @@ private:
                       wrapper->toplevel->parent->app_id ? wrapper->toplevel->parent->app_id : "unknown",
                       is_toplevel_modal(wrapper));
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, wrapper->toplevel->parent, nullptr);
-            if (!launched_in_bg_ws && is_toplevel_mapped_live(wrapper)) {
+            if (!launched_in_bg_ws && !launched_from_overview && is_toplevel_mapped_live(wrapper)) {
                 wrapper->backend->raise_family_above(wrapper);
             }
         }
-        if (launched_in_bg_ws) {
+        if (launched_in_bg_ws || launched_from_overview) {
             wrapper->backend->capture_window_thumbnail(wrapper, true);
             wrapper->backend->schedule_workspace_windows_notify();
             wrapper->backend->mark_all_outputs_overlay_dirty(true);
@@ -13134,6 +13134,7 @@ private:
             wrapper->backend->clear_pending_launch_for_app(app_id_str);
         }
         bool launched_in_bg_ws = false;
+        const bool launched_from_overview = (launch_target_ws > 0);
         if (launch_target_ws > 0 && wrapper->backend && wrapper->scene_tree) {
             auto& ws_mgr = WorkspaceManager::instance();
             const Workspace* target_ws = ws_mgr.get_workspace(launch_target_ws);
@@ -13160,7 +13161,7 @@ private:
             const uint64_t anim_id = reinterpret_cast<uint64_t>(wrapper);
             const int32_t total_w = init_w + (wrapper->frame ? 2 : 0);
             const int32_t total_h = init_h + (wrapper->frame ? 30 : 0);
-            if (launched_in_bg_ws) {
+            if (launched_in_bg_ws || launched_from_overview) {
                 if (wrapper->frame) {
                     wrapper->frame->update_geometry(init_w, init_h);
                 }
@@ -13277,7 +13278,7 @@ private:
         if (wrapper->backend && wrapper->xsurface && wrapper->xsurface->parent) {
             wrapper->backend->maybe_focus_pending_close_dialog(wrapper, nullptr, wrapper->xsurface->parent);
         }
-        if (launched_in_bg_ws) {
+        if (launched_in_bg_ws || launched_from_overview) {
             wrapper->backend->capture_window_thumbnail(wrapper, true);
             wrapper->backend->schedule_workspace_windows_notify();
             wrapper->backend->mark_all_outputs_overlay_dirty(true);

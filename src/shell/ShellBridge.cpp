@@ -5042,8 +5042,11 @@ void ShellBridge::launchAppInWorkspaceWithId(const QString& execCmd, const QStri
             std::memcpy(pld.app_id, utf8.constData(),
                         std::min<size_t>(static_cast<size_t>(utf8.size()), sizeof(pld.app_id) - 1));
             pld.target_workspace_id = static_cast<uint32_t>(workspaceId);
-            sendIpcFrame(static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_ON_WORKSPACE),
-                         &pld, sizeof(pld));
+            sendIpcFrame(
+                static_cast<uint16_t>(tinexus::ipcd::protocol::DisplayMessageType::APP_LAUNCH_ON_WORKSPACE),
+                &pld, sizeof(pld));
+            tinexus::log::info("[Shell] launchAppInWorkspace: app='{}' target_ws={}",
+                               launchId.toStdString(), workspaceId);
         }
     }
     launchApp(execCmd);
