@@ -447,22 +447,27 @@ Window {
                                         required property string modelData
                                         radius: 6
                                         color: root.isDark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.04)
-                                        implicitHeight: argRowText.implicitHeight + 8
+                                        implicitHeight: Math.max(24, argRowText.implicitHeight + 8)
                                         Layout.fillWidth: true
 
                                         RowLayout {
                                             anchors {
                                                 fill: parent
-                                                leftMargin: 7
-                                                rightMargin: 7
+                                                leftMargin: 8
+                                                rightMargin: 8
+                                                topMargin: 4
+                                                bottomMargin: 4
                                             }
-                                            spacing: 6
+                                            spacing: 8
 
                                             Text {
                                                 text: "[" + index + "]"
                                                 color: root.pal.textDisabled
                                                 font.family: "monospace"
-                                                font.pixelSize: 10
+                                                font.pixelSize: 11
+                                                lineHeight: 1.25
+                                                horizontalAlignment: Text.AlignRight
+                                                Layout.preferredWidth: root.allArgs.length >= 10 ? 32 : 24
                                                 Layout.alignment: Qt.AlignTop
                                             }
 
@@ -472,8 +477,10 @@ Window {
                                                 color: modelData.length === 0 ? root.pal.textDisabled : root.pal.textSecondary
                                                 font.family: "monospace"
                                                 font.pixelSize: 11
+                                                lineHeight: 1.25
                                                 wrapMode: Text.WrapAnywhere
                                                 Layout.fillWidth: true
+                                                Layout.alignment: Qt.AlignTop
                                             }
                                         }
                                     }
