@@ -999,7 +999,7 @@ Description: Tinexus Core User Applications
  Terminal Emulator, Text Editor, Photo Viewer, Calculator, and App Installer.
 EOF
 
-for b in tinexus-settings-ui tinexus-user-admin tinexus-files tinexus-desktop tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc tinexus-app-installer; do
+for b in tinexus-settings-ui tinexus-user-admin tinexus-apt-refresh tinexus-apt-upgrade tinexus-files tinexus-desktop tinexus-about tinexus-monitor tinexus-terminal tinexus-edit tinexus-photos tinexus-calc tinexus-app-installer; do
     stage_bin "$b" "$APPS_DIR/usr/bin"
 done
 
